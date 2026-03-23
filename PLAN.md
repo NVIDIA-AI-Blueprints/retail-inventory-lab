@@ -4,9 +4,13 @@ GPU-native tensorized simulator for multi-echelon inventory control.
 Scoped to the baseline-structure scenario (1 supplier, 2 warehouses, 2 retailers, 7 edges, 10 SKUs), (s,S) baseline, centralized MLP, single-GPU.
 Primary audience: Claude, as a working document to guide implementation sessions.
 
-**Current state:** Well-documented scaffold with governance rules (`CLAUDE.md`), math formulation (`docs/math_appendix.md`), data contract (`docs/data_contract.md`), config YAML/CSV files, test fixtures (`tests/conftest.py`), and an empty `src/inventory_lab/__init__.py`. No implementation code yet.
-
 **Build order follows `CLAUDE.md`:** config schema, graph-to-tensor compilation, batched simulator state, transition kernel, demand and lead-time modules, cost and KPI accounting, baseline policies, vectorized environment interface, RL training integration, experiment orchestration.
+
+## Current Phase
+
+**Phase 1A: Config Schema** — not started
+
+Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]` (e.g., `### [DONE] Phase 1A: Config Schema (Pydantic Models)`). This file is the single source of truth for which phase is active.
 
 # Execution Rules
 
@@ -53,6 +57,8 @@ For each phase, prepare:
   - switch to `main`
   - pull latest changes
   - delete the phase branch
+  - update the **Current Phase** marker at the top of this file
+  - prefix the completed phase heading with `[DONE]`
   - create the next phase branch from updated `main`
 
 ## Stop conditions

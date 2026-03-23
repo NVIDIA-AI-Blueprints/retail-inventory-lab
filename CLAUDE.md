@@ -174,6 +174,10 @@ Before starting any implementation phase, verify:
 
 If CUDA is not available, run `pytest -m "not gpu"` to skip GPU-requiring tests. The `device` fixture in `tests/conftest.py` falls back to CPU automatically.
 
+## Claude CLI Permissions
+
+`.claude/settings.json` defines the allowed shell commands for Claude CLI sessions. Currently permitted: `git`, `pytest`, `python`, `ruff`, `mypy`, `pip install`, `conda`, `gh`. Do not invoke commands outside this set without updating the permissions file.
+
 ## Detailed Reference Docs
 
 When working on a related area, read the relevant doc before proceeding:
@@ -184,6 +188,7 @@ When working on a related area, read the relevant doc before proceeding:
 - `docs/simulator_tests.md` — testing layers, milestone acceptance criteria
 - `docs/training_rules.md` — RL integration rules, PPO scope, observation/action rules
 - `docs/agents.md` — agent orchestration scope and boundaries
+- `.claude/settings.json` — Claude CLI permission allowlist
 
 Keep this root file dense, stable, and limited to governing rules.
 
