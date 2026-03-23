@@ -12,7 +12,7 @@ policy evaluation, RL training, and experiment orchestration.
 
 ```bash
 conda env create -f environment.yaml
-conda activate inventory-rl
+conda activate inventory-lab
 pip install -e ".[dev]"
 ```
 

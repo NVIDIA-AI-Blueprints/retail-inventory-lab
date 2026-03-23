@@ -1,5 +1,9 @@
 # CLAUDE.md
 
+## Session Start
+
+At the beginning of each session, read `PLAN.md` to determine the current phase and what work remains. Do not begin implementation without knowing which phase is active.
+
 ## Purpose
 
 This repository builds a **GPU-native, tensorized simulator for multi-echelon inventory control** and uses that simulator as the source of truth for baseline policy evaluation, RL training, and later experiment orchestration.
@@ -74,57 +78,15 @@ Before changing core simulator logic, Claude must state which of these five elem
 
 ## Simulator Contract
 
-### State
+The full simulator contract — state tensors, action semantics, 10-step transition order, cost decomposition, and constraint equations — is defined in `docs/math_appendix.md`. Read that file before implementing or modifying any simulator logic.
 
-The batched simulator state must explicitly represent, on GPU:
+Key invariants enforced by the contract:
 
-- on-hand inventory per node
-- pipeline or in-transit inventory per edge and time bucket
-- time index within episode
-- unmet demand / lost sales / backorders according to scenario semantics
-- current-step demand and shipment realizations as needed
-- masks for feasible actions or valid graph structure where needed
-
-### Actions
-
-The first control interface is a **centralized controller** with an MLP policy.
-Action semantics must be explicit:
-
-- whether actions are requested orders or realized shipments
-- where clipping happens
-- where nonnegativity is enforced
-- how capacity constraints are applied
-- how infeasible actions are handled
-
-### Transition Order
-
-Unless overridden by scenario config, the default step order is:
-
-1. receive arrivals due this step
-2. realize available inventory
-3. sample or load exogenous demand
-4. apply fulfillment / lost-sales / backorder logic
-5. apply replenishment or shipment actions
-6. enforce constraints and allocation rules
-7. append new flows into pipelines
-8. compute decomposed costs and scalar reward
-9. update KPI accumulators
-10. advance time and terminal flags
-
-Do not leave event order implicit.
-
-### Costs and Reward
-
-Compute decomposed costs before scalar reward. Required cost components:
-
-- holding cost
-- stockout or lost-sales penalty
-- fixed ordering cost
-- variable ordering cost
-- shipping cost
-- optional backorder or expedite cost
-
-Reward is normally negative total cost, but cost decomposition must always be preserved.
+- State is `(inventory, pipeline, time)` on GPU; shapes follow A.9.
+- Actions are per-edge per-SKU shipments over the eligible subset `F`.
+- The 10-step transition order (A.5) is the canonical event sequence. Do not reorder without updating the contract.
+- Costs decompose into 5 named components (A.6) before scalar reward.
+- Proportional rationing (T6a) guarantees inventory nonnegativity.
 
 ## Performance Rules
 
@@ -194,16 +156,34 @@ Stop and surface the issue if:
 - the wrapper would become the source of truth
 - the change introduces CPU-heavy logic in the hot path without measurement
 
+## Phase Boundary Rule
+
+After completing a phase (all tests passing, branch created, PR description drafted): stop, present the results, and wait for explicit human approval before starting the next phase. Do not auto-start the next phase.
+
+## Environment Verification
+
+Before starting any implementation phase, verify:
+
+1. `conda activate inventory-lab`
+2. `pip install -e ".[dev]"`
+3. `python -c "import inventory_lab; print(inventory_lab.__version__)"`
+4. `pytest --collect-only` (should find `conftest.py`, zero test failures)
+5. `ruff check src/ tests/` (should pass)
+
+## Test Execution
+
+If CUDA is not available, run `pytest -m "not gpu"` to skip GPU-requiring tests. The `device` fixture in `tests/conftest.py` falls back to CPU automatically.
+
 ## Detailed Reference Docs
 
-Use these supporting docs for details that should not live in always-loaded memory:
+When working on a related area, read the relevant doc before proceeding:
 
-- `@docs/math_appendix.md`
-- `@docs/config_schema.md`
-- `@docs/data_contract.md`
-- `@docs/simulator_tests.md`
-- `@docs/training_rules.md`
-- `@docs/agents.md`
+- `docs/math_appendix.md` — formal MDP notation, tensor shapes, transition equations
+- `docs/config_schema.md` — config design rules, layout, schema guidance
+- `docs/data_contract.md` — node/SKU mappings, supplier model, broadcasting rules
+- `docs/simulator_tests.md` — testing layers, milestone acceptance criteria
+- `docs/training_rules.md` — RL integration rules, PPO scope, observation/action rules
+- `docs/agents.md` — agent orchestration scope and boundaries
 
 Keep this root file dense, stable, and limited to governing rules.
 

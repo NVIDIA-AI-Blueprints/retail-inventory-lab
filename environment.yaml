@@ -1,4 +1,4 @@
-name: inventory-rl
+name: inventory-lab
 channels:
   - pytorch
   - nvidia
@@ -19,7 +19,6 @@ dependencies:
   - pytest-cov
   - pytest-xdist
   - hypothesis
-  - black
   - ruff
   - mypy
   - ipykernel
