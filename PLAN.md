@@ -8,6 +8,62 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 **Build order follows `CLAUDE.md`:** config schema, graph-to-tensor compilation, batched simulator state, transition kernel, demand and lead-time modules, cost and KPI accounting, baseline policies, vectorized environment interface, RL training integration, experiment orchestration.
 
+# Execution Rules
+
+## General workflow
+- Complete exactly one phase at a time.
+- Do not begin the next phase until the current phase has:
+  1. passing tests,
+  2. its own branch,
+  3. its own PR description,
+  4. been merged into `main`.
+
+## Branching
+- For each phase, create a fresh branch from the latest `main`.
+- Branch name format: `phase-<N>-<short-name>`
+- Example: `phase-1-auth-foundation`
+
+## Scope control
+- Only change files required for the current phase.
+- Do not include work from future phases.
+- If a prerequisite is missing, stop and explain it before proceeding.
+
+## Commits
+- Make small, logical commits.
+- Commit message format:
+  - `phase-<N>: <what changed>`
+- Example:
+  - `phase-1: add auth service skeleton`
+
+## Pull requests
+For each phase, prepare:
+- a PR title
+- a PR body with:
+  - summary
+  - files changed
+  - test plan
+  - risks / follow-ups
+- PR title format:
+  - `Phase <N>: <phase title>`
+
+## Merge process
+- Rebase the phase branch onto the latest `main` before merging.
+- Prefer squash merge unless preserving commit history is important.
+- After merge:
+  - switch to `main`
+  - pull latest changes
+  - delete the phase branch
+  - create the next phase branch from updated `main`
+
+## Stop conditions
+- Stop after finishing one phase and present:
+  - what was implemented
+  - commands run
+  - tests run
+  - proposed PR title/body
+  - exact git commands for merge
+- Do not auto-start the next phase.
+
 ---
 
 ## Milestone 1: Simulator Core
