@@ -1,0 +1,31 @@
+name: normal_iid_retail_demand
+family: normal
+on_device_sampling: true
+nonnegative_projection: clamp_zero
+integer_projection: round
+seed_strategy: per_env_stream
+
+target_nodes:
+  retailer_0:
+    mean: 30.0
+    std: 8.0
+  retailer_1:
+    mean: 25.0
+    std: 6.0
+
+sku_broadcast: uniform
+
+sampling:
+  dtype: float32
+  device_source: simulator_device
+  deterministic_replay_supported: true
+
+notes:
+  description: >
+    Exogenous-demand process aligned with the baseline_structure network
+    (2 retailers: retailer_0 = node 4, retailer_1 = node 5).
+    When sku_broadcast is 'uniform', every eligible SKU at a target node draws
+    independently from the same (mean, std) distribution. Total expected demand
+    at a node is approximately K_active * mean.
+    Future extensions may add per-SKU parameters, seasonality, correlation,
+    promotions, and shock processes.

@@ -1,0 +1,46 @@
+name: inventory-rl
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+  - defaults
+
+dependencies:
+  - python=3.11
+  - pip
+  - numpy
+  - scipy
+  - pandas
+  - pyyaml
+  - pydantic>=2
+  - networkx
+  - matplotlib
+  - pytest
+  - pytest-cov
+  - pytest-xdist
+  - hypothesis
+  - black
+  - ruff
+  - mypy
+  - ipykernel
+  - pytorch>=2.4
+  - pip:
+      - gymnasium>=0.29
+      # tensordict is available for optional use (e.g. rollout buffers)
+      # but SimState uses a flat dataclass of tensors, not TensorDict.
+      - tensordict>=0.5
+      - hydra-core>=1.3
+      - omegaconf>=2.3
+      - rich>=13
+      - typer>=0.12
+      - tensorboard>=2.17
+      - nemo-toolkit
+      - nemo-agent-toolkit
+
+# Notes:
+# - This environment is a research-oriented starting point for a PyTorch-on-CUDA simulator.
+# - Assume CUDA 12.x (12.4+) is available on the host environment and validate the PyTorch build accordingly.
+# - Isaac Sim is not a dependency for the inventory simulator.
+# - Add Triton or custom CUDA build dependencies later only if profiling shows a true bottleneck.
+# - This repo should use NVIDIA NeMo, NeMo Agent Toolkit, and NIM endpoints rather than OpenAI client libraries.
+# - Validate NeMo / NeMo Agent Toolkit package compatibility against your internal environment and NIM deployment standards.

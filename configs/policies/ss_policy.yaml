@@ -1,0 +1,42 @@
+name: ss_baseline_paper
+family: sS
+inventory_position_definition: on_hand_plus_pipeline
+action_space: reorder_quantity
+nonnegative_orders: true
+clip_to_capacity: true
+edge_selection: primary_inbound
+sku_broadcast: uniform
+
+parameters:
+  warehouse_0:
+    s: 120
+    S: 400
+  warehouse_1:
+    s: 130
+    S: 450
+  retailer_0:
+    s: 50
+    S: 150
+  retailer_1:
+    s: 30
+    S: 100
+
+notes:
+  description: >
+    Nominal (s,S) baseline for the baseline_structure network.
+    warehouse_0 (node 2): supplier lead time = 3d, serves retailer_0 and retailer_1.
+    warehouse_1 (node 3): supplier lead time = 5d, serves retailer_1 and retailer_0.
+    retailer_0 (node 4): demand ~30/day, fastest resupply = 2d from warehouse_0.
+    retailer_1 (node 5): demand ~25/day, fastest resupply = 1d from warehouse_1.
+    These values are initial placeholders and should be tuned during evaluation studies.
+    When sku_broadcast is 'uniform', the same (s,S) thresholds apply to every SKU
+    at a node independently. IP is computed per SKU and each SKU triggers its own
+    reorder decision.
+    When edge_selection is 'primary_inbound', the full order quantity (S - IP) is
+    placed on the inbound edge with the lowest priority_rank from compiled_edges.csv.
+    Ties are broken by edge_id lexicographic order. For multi-source nodes, only the
+    primary edge carries baseline orders; lateral transfers require the NN policy.
+    See docs/data_contract.md for the primary inbound edge table.
+  validation_rules:
+    - s_must_be_less_than_S
+    - node_must_exist_and_be_controllable

@@ -1,0 +1,50 @@
+name: baseline_costs
+reward_mode: negative_total_cost
+track_risk_metrics: true
+risk_metrics:
+  - var_95
+  - cvar_95
+
+sku_broadcast: uniform
+
+holding_cost:
+  supplier_0: 0.0
+  warehouse_0: 0.50
+  warehouse_1: 0.50
+  retailer_0: 1.00
+  retailer_1: 1.00
+
+lost_sales_penalty:
+  retailer_0: 10.0
+  retailer_1: 10.0
+
+fixed_order_cost:
+  warehouse_0: 100.0
+  warehouse_1: 150.0
+  retailer_0: 50.0
+  retailer_1: 40.0
+
+variable_order_cost:
+  default_per_unit: 1.0
+
+shipping_cost:
+  default_per_unit: 0.5
+
+accounting:
+  preserve_cost_decomposition: true
+  aggregate_on_device: true
+
+notes:
+  description: >
+    Objective function aligned with the baseline_structure network
+    (2 warehouses: warehouse_0 = node 2, warehouse_1 = node 3;
+     2 retailers: retailer_0 = node 4, retailer_1 = node 5).
+    Edge-level transport costs (cost_per_unit, cost_per_shipment) are defined
+    in the compiled graph and are complementary to these node-level costs.
+    Costs should be preserved as decomposed components even when the trainer
+    consumes only scalar reward.
+    When sku_broadcast is 'uniform', all per-node cost parameters apply
+    identically to every SKU at that node. Per-SKU cost overrides may be
+    added via optional per_sku sections.
+    Supplier holding cost is explicitly zero (supplier has infinite stock).
+    See docs/data_contract.md for the full data source authority table.

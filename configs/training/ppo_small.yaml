@@ -1,0 +1,37 @@
+name: ppo_mlp_small
+algorithm: ppo
+
+policy:
+  family: mlp
+  hidden_sizes: [256, 256]
+  activation: relu
+  shared_backbone: true
+
+optimizer:
+  name: adam
+  lr: 3.0e-4
+  eps: 1.0e-8
+
+training:
+  total_steps: 1000000
+  rollout_length: 256
+  minibatch_size: 8192
+  update_epochs: 4
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_ratio: 0.2
+  value_loss_coef: 0.5
+  entropy_coef: 0.0
+  max_grad_norm: 0.5
+  normalize_advantages: true
+
+runtime:
+  device: cuda:0
+  mixed_precision: false
+  checkpoint_every_updates: 50
+  log_every_updates: 10
+
+notes:
+  description: >
+    Initial PPO config for centralized MLP control after simulator and baseline validation.
+    Keep disabled in the first experiment manifest until the simulator is validated.

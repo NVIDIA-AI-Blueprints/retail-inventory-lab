@@ -1,0 +1,529 @@
+# docs/config_schema.md
+
+## Purpose
+
+This document defines the detailed configuration standards for the GPU-native inventory simulation and RL repository.
+
+All simulator behavior must be driven by validated configuration. Configuration is part of the modeling contract, not an implementation detail.
+
+Every major config or sub-config should be classifiable under the five MDP elements:
+
+- state variables
+- decision variables
+- exogenous information
+- transition function
+- objective function
+
+A config must make it obvious which element it changes.
+
+---
+
+## Design Rules
+
+1. Every config must be schema-validated before simulation starts.
+2. Important modeling choices must be explicit, not hidden in fallback defaults.
+3. The initial paper-style scenario must be expressible entirely via config.
+4. Network size, graph shape, and node count must never be hardcoded in simulator logic.
+5. Config changes that alter simulator semantics must be treated as model changes, not tuning changes.
+6. Training configs must not silently redefine environment semantics.
+7. Evaluation configs must preserve reproducibility through explicit seeds and metadata.
+
+---
+
+## Recommended Layout
+
+```text
+configs/
+  networks/
+    paper_reference.yaml
+    arbitrary_multiechelon.yaml
+  demand/
+    normal_iid.yaml
+    seasonal.yaml
+    correlated.yaml
+  lead_times/
+    fixed.yaml
+    stochastic.yaml
+  costs/
+    baseline_costs.yaml
+    risk_sensitive_costs.yaml
+  policies/
+    ss_policy.yaml
+    mlp_policy.yaml
+  simulator/
+    gpu_batched.yaml
+  training/
+    ppo_small.yaml
+  evaluation/
+    monte_carlo.yaml
+  experiments/
+    paper_reproduction.yaml
+```
+
+The reproducible unit of execution should be an **experiment config** that composes validated sub-configs.
+
+---
+
+## Top-Level Experiment Schema
+
+Each experiment config should compose the following sections:
+
+- `metadata`
+- `network`
+- `demand`
+- `lead_time`
+- `cost`
+- `policy`
+- `simulator`
+- `training`
+- `evaluation`
+
+### Example
+
+```yaml
+metadata:
+  name: paper_reproduction_single_gpu
+  description: Reproduce paper-style scenario with GPU batched simulator
+  tags: [paper, baseline, single_gpu]
+  owner: jeremy
+  seed: 1234
+
+network: configs/networks/paper_reference.yaml
+demand: configs/demand/normal_iid.yaml
+lead_time: configs/lead_times/fixed.yaml
+cost: configs/costs/baseline_costs.yaml
+policy: configs/policies/ss_policy.yaml
+simulator: configs/simulator/gpu_batched.yaml
+training: configs/training/ppo_small.yaml
+evaluation: configs/evaluation/monte_carlo.yaml
+```
+
+---
+
+## Network Topology Schema
+
+This config defines the graph structure and structural constraints of the inventory network.
+
+### Required concepts
+
+- nodes
+- edges
+- node types
+- source/sink semantics where needed
+- storage capacities
+- initial inventory
+- control points
+- demand-bearing nodes
+- review cadence
+- allocation rule
+- lost-sales/backorder semantics
+
+### Example
+
+```yaml
+name: baseline_structure_network
+review_period: daily
+allocation_rule: proportional_rationing
+lost_sales: true
+backorders: false
+
+nodes:
+  - id: supplier_0
+    type: supplier
+    capacity: null
+  - id: warehouse_0
+    type: warehouse
+    storage_capacity: 10000
+    initial_inventory: 500
+  - id: warehouse_1
+    type: warehouse
+    storage_capacity: 8000
+    initial_inventory: 400
+  - id: retailer_0
+    type: retailer
+    storage_capacity: 500
+    initial_inventory: 100
+  - id: retailer_1
+    type: retailer
+    storage_capacity: 500
+    initial_inventory: 100
+
+edges:
+  - id: E-1
+    source: supplier_0
+    target: warehouse_0
+    default_lead_time_config: fixed_supplier_to_warehouse
+  - id: E-2
+    source: supplier_0
+    target: warehouse_1
+    default_lead_time_config: fixed_supplier_to_warehouse
+  - id: E-3
+    source: warehouse_0
+    target: retailer_0
+    default_lead_time_config: fixed_warehouse_to_retail
+  - id: E-4
+    source: warehouse_0
+    target: retailer_1
+    default_lead_time_config: fixed_warehouse_to_retail
+  - id: E-5
+    source: warehouse_1
+    target: retailer_1
+    default_lead_time_config: fixed_warehouse_to_retail
+  - id: E-6
+    source: warehouse_0
+    target: warehouse_1
+    default_lead_time_config: fixed_warehouse_to_warehouse
+  - id: E-7
+    source: warehouse_1
+    target: retailer_0
+    default_lead_time_config: fixed_warehouse_to_retail
+```
+
+### Validation rules
+
+- node ids must be unique
+- edge ids must be unique
+- all edge endpoints must reference existing nodes
+- lost sales and backorders may not both be enabled unless explicitly supported
+- initial inventory must not exceed storage capacity where capacity is defined
+- all demand-bearing nodes must exist in `nodes`
+
+---
+
+## Demand Model Schema
+
+This config defines the exogenous information process for demand.
+
+### Required concepts
+
+- demand-bearing nodes
+- distribution family
+- distribution parameters
+- device-side sampling flag
+- clipping or rounding semantics
+- correlation structure if present
+- deterministic replay support
+- seed strategy
+
+### Example
+
+```yaml
+name: normal_iid_retail_demand
+family: normal
+on_device_sampling: true
+nonnegative_projection: clamp_zero
+integer_projection: round
+seed_strategy: per_env_stream
+
+target_nodes:
+  retailer_0:
+    mean: 30.0
+    std: 8.0
+  retailer_1:
+    mean: 25.0
+    std: 6.0
+```
+
+### Future-supported concepts
+
+- seasonal processes
+- promotional lifts
+- correlated multivariate demand
+- regime switching
+- shock or disruption processes
+- deterministic trace replay
+
+### Validation rules
+
+- all target nodes must exist and be valid demand nodes
+- all parameters must be valid for the selected family
+- projection rules must be explicit when negative or fractional values are possible
+
+---
+
+## Lead-Time Model Schema
+
+This config defines deterministic or stochastic delays on edges.
+
+### Required concepts
+
+- scope by edge or edge class
+- mode: fixed or stochastic
+- distribution family where stochastic
+- support/bounds where needed
+- pipeline bucket semantics
+- disruption override hooks
+
+### Example
+
+```yaml
+name: fixed_baseline_lead_times
+mode: fixed
+bucket_semantics: discrete_arrival_buckets
+
+edge_groups:
+  supplier_to_warehouse:
+    lead_time: 3
+  warehouse_to_retail:
+    lead_time: 2
+  warehouse_to_warehouse:
+    lead_time: 2
+
+edge_overrides:
+  E-2:
+    lead_time: 5
+  E-4:
+    lead_time: 4
+  E-5:
+    lead_time: 1
+  E-7:
+    lead_time: 3
+```
+
+### Validation rules
+
+- all referenced edges must exist
+- lead times must be nonnegative integers for bucketed pipelines
+- stochastic families must define all required parameters
+
+---
+
+## Cost Model Schema
+
+This config defines the objective function and reward conversion.
+
+### Required concepts
+
+- holding cost
+- stockout/lost-sales penalty
+- fixed ordering cost
+- variable ordering cost
+- shipping cost
+- optional expedite or backorder cost
+- reward conversion rule
+- risk metric settings
+
+### Example
+
+```yaml
+name: baseline_costs
+reward_mode: negative_total_cost
+track_risk_metrics: true
+risk_metrics:
+  - cvar_95
+  - var_95
+
+holding_cost:
+  warehouse_0: 0.50
+  warehouse_1: 0.50
+  retailer_0: 1.00
+  retailer_1: 1.00
+
+lost_sales_penalty:
+  retailer_0: 10.0
+  retailer_1: 10.0
+
+fixed_order_cost:
+  warehouse_0: 100.0
+  warehouse_1: 150.0
+  retailer_0: 50.0
+  retailer_1: 40.0
+
+variable_order_cost:
+  default_per_unit: 1.0
+
+shipping_cost:
+  default_per_unit: 0.5
+```
+
+### Validation rules
+
+- required cost terms must be defined for all controlled or demand-bearing entities as appropriate
+- reward conversion mode must be explicit
+- risk metrics must have clear confidence levels and naming
+
+---
+
+## Baseline Policy Schema
+
+This config defines the baseline policy used for simulator validation and benchmarking.
+
+### Required initial baseline
+
+A configurable `(s, S)` policy.
+
+### Required concepts
+
+- policy family
+- inventory-position definition
+- per-node `s` thresholds
+- per-node `S` order-up-to targets
+- action clipping semantics
+- optional node eligibility masks
+
+### Example
+
+```yaml
+name: ss_baseline_paper
+family: sS
+inventory_position_definition: on_hand_plus_pipeline
+
+parameters:
+  warehouse_0:
+    s: 120
+    S: 400
+  warehouse_1:
+    s: 130
+    S: 450
+  retailer_0:
+    s: 50
+    S: 150
+  retailer_1:
+    s: 30
+    S: 100
+```
+
+### Validation rules
+
+- `s < S` for all entries
+- all referenced nodes must exist and be controllable
+- inventory-position definition must be supported by simulator state
+
+---
+
+## Simulator Config Schema
+
+This config defines batched execution behavior.
+
+### Required concepts
+
+- device
+- dtype
+- number of parallel environments
+- episode horizon
+- reset mode
+- deterministic mode flags
+- on-device metric settings
+- profiling toggles
+
+### Example
+
+```yaml
+name: gpu_batched_default
+device: cuda:0
+dtype: float32
+num_envs: 4096
+episode_horizon: 365
+reset_mode: masked_batched_reset
+on_device_metrics: true
+profile_step_timing: true
+strict_determinism: false
+```
+
+### Validation rules
+
+- device string must be valid
+- dtype must be supported by simulator kernels
+- horizon and env count must be positive
+- deterministic flags must be compatible with enabled features
+
+---
+
+## Training Config Schema
+
+This config defines the neural-control training path.
+
+### Required concepts
+
+- algorithm
+- policy family
+- architecture
+- optimizer
+- rollout length
+- minibatch size
+- update epochs
+- discounting and advantage parameters
+- checkpoint cadence
+- device placement
+
+### Example
+
+```yaml
+name: ppo_mlp_small
+algorithm: ppo
+policy:
+  family: mlp
+  hidden_sizes: [256, 256]
+  activation: relu
+optimizer:
+  name: adam
+  lr: 3.0e-4
+training:
+  total_steps: 1000000
+  rollout_length: 256
+  minibatch_size: 8192
+  update_epochs: 4
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_ratio: 0.2
+  value_loss_coef: 0.5
+  entropy_coef: 0.0
+```
+
+### Validation rules
+
+- training config must not redefine transition or reward semantics
+- model input size must match observation schema
+- action head size must match action schema
+
+---
+
+## Evaluation Config Schema
+
+This config defines policy assessment and Monte Carlo analysis.
+
+### Required concepts
+
+- episode count
+- seed strategy
+- baseline comparisons
+- metric list
+- tail-risk settings
+- stress-test scenarios
+- output artifact configuration
+
+### Example
+
+```yaml
+name: monte_carlo_eval
+num_episodes: 10000
+seed_mode: explicit_list
+seeds: [0, 1, 2, 3, 4]
+compare_against:
+  - ss_baseline_paper
+metrics:
+  - total_cost
+  - fill_rate
+  - lost_sales
+  - stockout_events
+  - service_level
+  - inventory_turns
+  - cvar_95
+```
+
+---
+
+## Schema Validation Expectations
+
+The config layer must reject:
+
+- missing referenced nodes or edges
+- invalid graph semantics for the chosen scenario
+- inconsistent lost-sales/backorder flags
+- invalid `(s, S)` relationships
+- impossible capacity or inventory settings
+- malformed demand or lead-time parameters
+- unsupported device or dtype settings
+- training configs that do not match observation/action schema
+
+Validation failures must be explicit, actionable, and tied to the config field that failed.

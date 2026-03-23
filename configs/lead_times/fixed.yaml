@@ -1,0 +1,42 @@
+name: fixed_baseline_lead_times
+mode: fixed
+bucket_semantics: discrete_arrival_buckets
+
+edge_groups:
+  supplier_to_warehouse:
+    lead_time: 3
+  warehouse_to_retail:
+    lead_time: 2
+  warehouse_to_warehouse:
+    lead_time: 2
+
+edge_overrides:
+  E-2:
+    lead_time: 5
+  E-4:
+    lead_time: 4
+  E-5:
+    lead_time: 1
+  E-7:
+    lead_time: 3
+
+notes:
+  description: >
+    Fixed lead times aligned with baseline_structure compiled edges.
+    Edge groups set defaults by lane_type; edge_overrides carry per-edge values
+    that differ from the group default.
+    E-1 supplier(1)->warehouse_0(2): 3d (group default)
+    E-2 supplier(1)->warehouse_1(3): 5d (override)
+    E-3 warehouse_0(2)->retailer_0(4): 2d (group default)
+    E-4 warehouse_0(2)->retailer_1(5): 4d (override)
+    E-5 warehouse_1(3)->retailer_1(5): 1d (override)
+    E-6 warehouse_0(2)->warehouse_1(3): 2d (group default)
+    E-7 warehouse_1(3)->retailer_0(4): 3d (override)
+    DATA SOURCE NOTE: The compiled graph CSVs (compiled_edges.csv and
+    compiled_edge_skus.csv) are the authoritative source for lead times at
+    runtime. This YAML file documents the same values for human readability
+    and serves as input to the config validation layer, but the simulator
+    reads lead times from the compiled tensors produced by the graph compiler.
+    See docs/data_contract.md for the full data source authority table.
+    The simulator architecture should support later replacement with stochastic
+    lead-time modules without changing the network schema.

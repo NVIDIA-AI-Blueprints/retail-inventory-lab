@@ -1,0 +1,37 @@
+name: monte_carlo_eval
+num_episodes: 10000
+seed_mode: explicit_list
+seeds: [0, 1, 2, 3, 4]
+
+gamma: 1.0
+
+compare_against:
+  - ss_baseline_paper
+
+metrics:
+  - total_cost
+  - fill_rate
+  - lost_sales
+  - stockout_events
+  - service_level
+  - inventory_turns
+  - working_capital_proxy
+  - var_95
+  - cvar_95
+
+aggregation:
+  compute_mean: true
+  compute_std: true
+  compute_quantiles: [0.05, 0.5, 0.95]
+
+stress_tests:
+  enabled: false
+  scenarios: []
+
+notes:
+  description: >
+    Monte Carlo evaluation settings for baseline and neural policies.
+    Tail-risk metrics are included from the start.
+    gamma=1.0 means baseline evaluation uses undiscounted total cost,
+    matching standard inventory management practice. The training config
+    uses gamma=0.99 for RL discounting. See docs/data_contract.md.

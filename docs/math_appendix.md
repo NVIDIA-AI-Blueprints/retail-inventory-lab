@@ -1,0 +1,434 @@
+# Mathematical Appendix: Multi-Echelon Multi-SKU Inventory MDP
+
+This appendix generalizes the formulation in equations (2)–(6) of the base document
+(*Simulation-Based Reinforcement Learning for Inventory Management*, NVIDIA Retail & CPG Team)
+to an arbitrary directed supply-chain graph with multiple SKUs, per-edge shipment actions,
+stochastic lead times, and explicit supply capacity constraints. Notation is chosen so that
+each definition maps back to one of the five MDP elements.
+
+---
+
+## A.1 Network Graph and Index Sets
+
+Define the supply-chain network as a directed graph $\mathcal{G} = (\mathcal{N}, \mathcal{E})$
+over a set of SKUs $\mathcal{K}$.
+
+**Nodes.** $\mathcal{N}$ is partitioned by role:
+
+$$
+\mathcal{N} = \mathcal{N}^{\text{sup}} \cup \mathcal{N}^{\text{wh}} \cup \mathcal{N}^{\text{ret}}
+$$
+
+where $\mathcal{N}^{\text{sup}}$ are suppliers, $\mathcal{N}^{\text{wh}}$ are warehouses, and
+$\mathcal{N}^{\text{ret}}$ are retailers (demand-bearing nodes). Let $N = |\mathcal{N}|$,
+$K = |\mathcal{K}|$.
+
+**Edges.** Each directed edge $e \in \mathcal{E}$ has:
+
+- $\text{src}(e), \text{dst}(e) \in \mathcal{N}$: source and destination nodes
+- $\mathcal{A}_e \subseteq \mathcal{K}$: the set of SKUs eligible to flow on $e$
+  (from the compiled edge-SKU table)
+- $\underline{q}_{e}$, $\bar{q}_{e}$: minimum and maximum per-shipment quantities
+
+Let $E = |\mathcal{E}|$.
+
+**Eligible action set.** Define the set of controllable (edge, SKU) pairs:
+
+$$
+\mathcal{F} = \{(e, k) : e \in \mathcal{E},\; k \in \mathcal{A}_e\}
+$$
+
+This is a strict subset of $\mathcal{E} \times \mathcal{K}$. For the baseline\_structure
+network, $|\mathcal{F}| = 37$ versus $|\mathcal{E}| \times |\mathcal{K}| = 70$.
+
+**Derived sets.** For any node $n$:
+
+$$
+\mathcal{E}^{\text{in}}(n) = \{e \in \mathcal{E} : \text{dst}(e) = n\}, \qquad
+\mathcal{E}^{\text{out}}(n) = \{e \in \mathcal{E} : \text{src}(e) = n\}
+$$
+
+---
+
+## A.2 State Variables
+
+*MDP element: state variables.*
+
+The Markov state at the end of period $t$ is:
+
+$$
+S_t = \bigl(\mathbf{I}_t,\; \mathbf{P}_t,\; t\bigr) \tag{S}
+$$
+
+**On-hand inventory.** $\mathbf{I}_t \in \mathbb{R}_{\geq 0}^{N \times K}$, where $I_{n,k,t}$
+is the on-hand stock of SKU $k$ at node $n$ after all period-$t$ events.
+
+This generalizes the paper's scalar $I^w_{t}$ and vector
+$\mathbf{I}^r_{t} = (I^1_t, \ldots, I^K_t)$ in equation (2) to a full node-by-SKU matrix.
+
+**Pipeline inventory.** $\mathbf{P}_t \in \mathbb{R}_{\geq 0}^{E \times K \times L_{\max}}$,
+where $P_{e,k,t,\tau}$ is the quantity of SKU $k$ in transit on edge $e$ due to arrive in
+$\tau$ more periods, and $L_{\max}$ is the maximum realizable lead time across all edges.
+
+This generalizes the paper's pipeline vectors $\mathbf{Q}^w_{t}$ and $\mathbf{Q}^r_{t}$ in
+equation (2) from per-echelon fixed-length vectors to a 3-D tensor indexed by
+(edge, SKU, remaining time).
+
+**Inventory position** (derived, not stored separately):
+
+$$
+\text{IP}_{n,k,t} = I_{n,k,t} + \sum_{e \in \mathcal{E}^{\text{in}}(n)}
+\sum_{\tau=1}^{L_{\max}} P_{e,k,t,\tau} \tag{IP}
+$$
+
+---
+
+## A.3 Decision Variables (Action Space)
+
+*MDP element: decision variables.*
+
+At each period $t$, the controller chooses a shipment quantity for every eligible
+(edge, SKU) pair:
+
+$$
+\mathbf{a}_t = \{a_{e,k,t}\}_{(e,k) \in \mathcal{F}}, \qquad a_{e,k,t} \geq 0 \tag{A}
+$$
+
+where $a_{e,k,t}$ is the requested shipment of SKU $k$ along edge $e$.
+
+This generalizes equation (3), which defines actions as per-node order quantities
+$(q^w_t, q^1_t, \ldots, q^K_t)$, to per-edge per-SKU shipment decisions over the eligible
+subset $\mathcal{F}$.
+
+---
+
+## A.4 Exogenous Information
+
+*MDP element: exogenous information.*
+
+Two stochastic processes are realized each period.
+
+**Demand.** For each demand node $n \in \mathcal{N}^{\text{ret}}$ and SKU $k \in \mathcal{K}$:
+
+$$
+\tilde{D}_{n,k,t} \sim \text{Normal}\bigl(\mu^D_{n,k},\; \sigma^D_{n,k}\bigr), \qquad
+D_{n,k,t} = \max\!\bigl(0,\; \lfloor \tilde{D}_{n,k,t} \rceil\bigr) \tag{D}
+$$
+
+where $\lfloor \cdot \rceil$ denotes rounding to the nearest integer. For
+$n \notin \mathcal{N}^{\text{ret}}$, $D_{n,k,t} = 0$. The normal family is the initial
+default; the interface accepts any distribution $F^D_{n,k}$ with the same projection.
+
+**Lead times.** For each edge $e$ and SKU $k \in \mathcal{A}_e$, when an order is placed in
+period $t$:
+
+$$
+\tilde{L}_{e,k,t} \sim \text{Normal}\bigl(\mu^L_{e,k},\; \sigma^L_{e,k}\bigr), \qquad
+L_{e,k,t} = \max\!\bigl(1,\; \lfloor \tilde{L}_{e,k,t} \rceil\bigr) \tag{L}
+$$
+
+clamped to $\{1, \ldots, L_{\max}\}$. The lead time is realized at order placement: once an
+order enters the pipeline, its arrival time is deterministic. Per-edge-SKU parameters
+$(\mu^L_{e,k}, \sigma^L_{e,k})$ default to edge-level values with optional SKU-specific
+overrides (matching the compiled graph's attribute resolution rule). As with demand, the
+normal family is replaceable.
+
+---
+
+## A.5 Transition Function
+
+*MDP element: transition function.*
+
+Given the state $S_{t-1}$ at the end of period $t-1$, the action $\mathbf{a}_t$, demand
+realization $\mathbf{D}_t$, and lead-time realizations $\mathbf{L}_t$, the next state $S_t$
+is produced by the following ordered steps. The numbering matches the 10-step contract in
+CLAUDE.md.
+
+---
+
+**Step 1. Receive arrivals.** For each node $n$ and SKU $k$, pipeline orders with one
+remaining period are delivered:
+
+$$
+R_{n,k,t} = \sum_{e \in \mathcal{E}^{\text{in}}(n)} P_{e,k,t-1,1} \tag{T1}
+$$
+
+**Step 2. Realize available inventory.** Arrivals and (for supplier nodes) exogenous
+production are added to on-hand:
+
+$$
+\tilde{I}_{n,k,t} =
+\begin{cases}
+I_{n,k,t-1} + R_{n,k,t} + Y_{n,k,t} & \text{if } n \in \mathcal{N}^{\text{sup}} \\
+I_{n,k,t-1} + R_{n,k,t} & \text{otherwise}
+\end{cases}
+\tag{T2}
+$$
+
+where $Y_{n,k,t} \geq 0$ is the exogenous production quantity at supplier $n$, subject to
+supply capacity (see A.7).
+
+**Step 3. Sample demand.** Draw $D_{n,k,t}$ per equation (D) for all
+$n \in \mathcal{N}^{\text{ret}},\; k \in \mathcal{K}$.
+
+**Step 4. Fulfillment and lost sales.** At each demand node, available inventory satisfies
+demand up to what is on hand:
+
+$$
+\text{sales}_{n,k,t} = \min\!\bigl(\tilde{I}_{n,k,t},\; D_{n,k,t}\bigr) \tag{T4a}
+$$
+
+$$
+\text{lost}_{n,k,t} = D_{n,k,t} - \text{sales}_{n,k,t} \tag{T4b}
+$$
+
+$$
+\hat{I}_{n,k,t} = \tilde{I}_{n,k,t} - \text{sales}_{n,k,t} \tag{T4c}
+$$
+
+For non-demand nodes: $\hat{I}_{n,k,t} = \tilde{I}_{n,k,t}$.
+
+This generalizes the paper's equation (4),
+$I^i_t = [I^i_{t-1} + q^i_{t-L_r} - d^i_t]^+$, from a single-echelon scalar balance to a
+per-node per-SKU fulfillment with explicit lost-sales accounting. The paper's $[\cdot]^+$
+operator is decomposed into (T4a)–(T4c) so that lost sales are tracked as a named quantity.
+
+**Step 5. Controller action.** The controller observes the post-fulfillment state
+$(\hat{\mathbf{I}}_t,\, \mathbf{P}_{t-1},\, \mathbf{D}_t,\, t)$ and chooses $\mathbf{a}_t$
+per equation (A).
+
+**Step 6. Constraint enforcement and proportional rationing.** The requested actions are
+projected to feasible shipments $\bar{\mathbf{a}}_t$ in two stages.
+
+*Stage 1: Proportional rationing.* For each source node $n$ and SKU $k$, compute total
+outbound requests:
+
+$$
+O_{n,k,t} = \sum_{\substack{e \in \mathcal{E}^{\text{out}}(n) \\ k \in \mathcal{A}_e}}
+a_{e,k,t}
+$$
+
+If $O_{n,k,t} > \hat{I}_{n,k,t}$, each request is scaled proportionally:
+
+$$
+\bar{a}_{e,k,t}^{\text{(rat)}} =
+\begin{cases}
+a_{e,k,t} \cdot \dfrac{\hat{I}_{n,k,t}}{O_{n,k,t}}
+  & \text{if } O_{n,k,t} > \hat{I}_{n,k,t},\; n = \text{src}(e) \\[6pt]
+a_{e,k,t} & \text{otherwise}
+\end{cases}
+\tag{T6a}
+$$
+
+*Stage 2: Edge and capacity constraints.* After rationing, enforce per-edge shipment bounds
+and capacity pool limits (see A.7) to produce the final realized shipment
+$\bar{a}_{e,k,t}$. If the rationed quantity falls below the edge minimum, the shipment is
+cancelled:
+
+$$
+\bar{a}_{e,k,t} \in \{0\} \cup \bigl[\underline{q}_e,\; \bar{q}_e\bigr] \tag{T6b}
+$$
+
+**Step 7. Deduct shipments from source inventory.** The post-shipment on-hand at each node
+is:
+
+$$
+I_{n,k,t} = \hat{I}_{n,k,t} - \sum_{\substack{e \in \mathcal{E}^{\text{out}}(n) \\
+k \in \mathcal{A}_e}} \bar{a}_{e,k,t} \tag{T7}
+$$
+
+By construction of the rationing step, $I_{n,k,t} \geq 0$.
+
+**Step 8. Pipeline shift and new entries.** First, age all in-transit inventory by one
+period. Then insert new shipments at the realized lead-time bucket:
+
+$$
+P_{e,k,t,\tau} =
+\begin{cases}
+P_{e,k,t-1,\tau+1} + \bar{a}_{e,k,t}
+  & \text{if } \tau = L_{e,k,t} \text{ and } \bar{a}_{e,k,t} > 0 \\
+P_{e,k,t-1,\tau+1}
+  & \text{for } \tau = 1, \ldots, L_{\max} - 1,\; \tau \neq L_{e,k,t} \\
+0
+  & \text{if } \tau = L_{\max} \text{ and } L_{e,k,t} \neq L_{\max}
+\end{cases}
+\tag{T8}
+$$
+
+An order placed at period $t$ with realized lead time $L_{e,k,t}$ enters bucket
+$L_{e,k,t}$. It shifts down by one each subsequent period and arrives (enters Step 1) at
+period $t + L_{e,k,t}$.
+
+**Step 9. Compute costs.** See A.6.
+
+**Step 10. Advance time.** Set $t \leftarrow t + 1$. The episode terminates when $t > T$.
+
+---
+
+## A.6 One-Period Cost and Reward
+
+*MDP element: objective function.*
+
+The one-period cost decomposes into five components, generalizing equation (6):
+
+$$
+c(S_t, \mathbf{a}_t) = c^{\text{hold}}_t + c^{\text{lost}}_t + c^{\text{fixed}}_t
++ c^{\text{var}}_t + c^{\text{ship}}_t \tag{C}
+$$
+
+**Holding cost** (charged on end-of-period on-hand):
+
+$$
+c^{\text{hold}}_t = \sum_{n \in \mathcal{N}} \sum_{k \in \mathcal{K}}
+h_{n,k} \cdot I_{n,k,t}
+$$
+
+**Lost-sales penalty:**
+
+$$
+c^{\text{lost}}_t = \sum_{n \in \mathcal{N}^{\text{ret}}} \sum_{k \in \mathcal{K}}
+p_{n,k} \cdot \text{lost}_{n,k,t}
+$$
+
+**Fixed ordering cost** (charged per edge activation, not per SKU):
+
+$$
+c^{\text{fixed}}_t = \sum_{e \in \mathcal{E}} K_e \cdot
+\mathbb{1}\!\!\left[\sum_{k \in \mathcal{A}_e} \bar{a}_{e,k,t} > 0\right]
+$$
+
+**Variable ordering cost:**
+
+$$
+c^{\text{var}}_t = \sum_{(e,k) \in \mathcal{F}} c^v_{e,k} \cdot \bar{a}_{e,k,t}
+$$
+
+**Shipping cost:**
+
+$$
+c^{\text{ship}}_t = \sum_{(e,k) \in \mathcal{F}} c^s_{e,k} \cdot \bar{a}_{e,k,t}
+$$
+
+Scalar reward is $r_t = -c(S_t, \mathbf{a}_t)$. Cost decomposition is always preserved
+alongside the scalar.
+
+---
+
+## A.7 Constraints
+
+**Storage capacity.** Total on-hand at any node must not exceed node capacity:
+
+$$
+\sum_{k \in \mathcal{K}} I_{n,k,t} \leq \bar{I}_n \qquad \forall\, n \in \mathcal{N}
+\tag{X1}
+$$
+
+**Supply capacity.** Total outbound flow from each supplier is bounded per period:
+
+$$
+\sum_{\substack{e \in \mathcal{E}^{\text{out}}(n) \\ k \in \mathcal{A}_e}}
+\bar{a}_{e,k,t} \leq C^{\text{sup}}_{n,t} \qquad \forall\, n \in \mathcal{N}^{\text{sup}}
+\tag{X2}
+$$
+
+The uncapacitated supplier is the special case $C^{\text{sup}}_{n,t} = \infty$.
+
+**Edge shipment bounds.** Each shipment is either zero or within the per-edge band:
+
+$$
+\bar{a}_{e,k,t} \in \{0\} \cup [\underline{q}_e,\; \bar{q}_e]
+\qquad \forall\, (e,k) \in \mathcal{F} \tag{X3}
+$$
+
+**Shared capacity pools.** For each capacity pool $p$ with member edge set $\mathcal{M}_p$,
+consumption coefficient $\alpha^p_e$, and time-bucketed capacity $C^p_t$:
+
+$$
+\sum_{e \in \mathcal{M}_p} \alpha^p_e \sum_{k \in \mathcal{A}_e}
+\bar{a}_{e,k,t} \leq C^p_t \tag{X4}
+$$
+
+**Inventory nonnegativity** (guaranteed by rationing):
+
+$$
+I_{n,k,t} \geq 0 \qquad \forall\, n, k \tag{X5}
+$$
+
+---
+
+## A.8 Objective
+
+The optimal policy minimizes expected discounted cost, generalizing equation (1):
+
+$$
+\pi^{\star} \in \arg\min_{\pi} \;
+\mathbb{E}_{\pi}\!\left[\sum_{t=1}^{T} \gamma^{t-1}\, c(S_t, \mathbf{a}_t)\right] \tag{O}
+$$
+
+or equivalently maximizes discounted reward $r_t = -c(S_t, \mathbf{a}_t)$. The Bellman
+equation is:
+
+$$
+V^{\star}(s) = \min_{\mathbf{a} \in \mathcal{A}(s)}
+\Bigl\{ c(s, \mathbf{a}) + \gamma\, \mathbb{E}\bigl[V^{\star}(S_{t+1})
+\mid S_t = s,\, \mathbf{a}_t = \mathbf{a}\bigr] \Bigr\}
+$$
+
+---
+
+## A.9 Tensor Shapes for Batched GPU Implementation
+
+For $B$ parallel environments:
+
+| Tensor | Shape | Description |
+|---|---|---|
+| $\mathbf{I}_t$ | $(B,\, N,\, K)$ | On-hand inventory |
+| $\mathbf{P}_t$ | $(B,\, E,\, K,\, L_{\max})$ | Pipeline inventory |
+| $\mathbf{D}_t$ | $(B,\, |\mathcal{N}^{\text{ret}}|,\, K)$ | Demand realizations |
+| $\mathbf{a}_t$ | $(B,\, |\mathcal{F}|)$ | Requested actions (eligible subset) |
+| $\bar{\mathbf{a}}_t$ | $(B,\, |\mathcal{F}|)$ | Post-rationing realized shipments |
+| $\mathbf{R}_t$ | $(B,\, N,\, K)$ | Arrivals |
+| $\mathbf{c}_t$ | $(B,\, 5)$ | Decomposed cost components |
+| $r_t$ | $(B,)$ | Scalar reward |
+| $\text{lost}_t$ | $(B,\, |\mathcal{N}^{\text{ret}}|,\, K)$ | Lost-sales quantities |
+
+A static index map $\phi : \{1, \ldots, |\mathcal{F}|\} \to \mathcal{E} \times \mathcal{K}$
+maps each position in the flat action vector to its (edge, SKU) pair. This map is computed
+once at graph compilation time.
+
+For the baseline\_structure network ($N=5, E=7, K=10, |\mathcal{F}|=37$) with $B=4096$ and
+$L_{\max}$ determined by the lead-time distribution support, the total state tensor footprint
+per environment is $5 \times 10 + 7 \times 10 \times L_{\max}$ floats.
+
+---
+
+## A.10 Relationship to Base Document Equations
+
+| Base document | This appendix | Generalization |
+|---|---|---|
+| Eq. (2): $S_t = (I^w_{t-1}, \mathbf{Q}^w_{t-1}, \mathbf{I}^r_{t-1}, \mathbf{Q}^r_{t-1})$ | Eq. (S): $S_t = (\mathbf{I}_t, \mathbf{P}_t, t)$ | Scalars/vectors $\to$ $(N \times K)$ matrix + $(E \times K \times L_{\max})$ tensor; fixed lead-time pipeline vectors $\to$ stochastic lead-time buckets |
+| Eq. (3): $\mathbf{a}_t = (q^w_t, q^1_t, \ldots, q^K_t)$ | Eq. (A): $\mathbf{a}_t \in \mathbb{R}_{\geq 0}^{|\mathcal{F}|}$ | Per-node orders $\to$ per-edge per-SKU shipments over eligible subset |
+| Eq. (4): $I^i_t = [I^i_{t-1} + q^i_{t-L_r} - d^i_t]^+$ | Eqs. (T1)–(T4c), (T7) | Scalar balance with fixed lead time $\to$ explicit arrivals, fulfillment, lost-sales decomposition, stochastic lead times |
+| Eq. (5): warehouse balance | Eqs. (T2), (T6a), (T7) | Single warehouse $\to$ any node with outbound edges; implicit rationing $\to$ explicit proportional rationing |
+| Eq. (6): $c = h^w I^w_t + h^r \sum I^i_t + \text{penalties}$ | Eq. (C) | Per-echelon aggregate $\to$ per-node per-SKU costs; 5 named components |
+
+---
+
+## A.11 Extensibility Notes
+
+The formulation is parameterized so that the following changes require only substituting the
+relevant module, not restructuring the state or transition:
+
+- **Demand distribution.** Replace $F^D_{n,k}$ in equation (D). The projection
+  $\max(0, \lfloor \cdot \rceil)$ applies regardless of family.
+- **Lead-time distribution.** Replace $F^L_{e,k}$ in equation (L). The bucket-based pipeline
+  representation in (T8) is invariant to the distribution family.
+- **Rationing rule.** Replace proportional scaling in (T6a) with priority-based sequential
+  allocation using the `priority_rank` attribute on edges, or any other allocation rule. The
+  interface is: given requests $\{a_{e,k,t}\}$ and available stock $\hat{I}_{n,k,t}$, produce
+  feasible shipments $\{\bar{a}_{e,k,t}\}$ satisfying
+  $\sum_e \bar{a}_{e,k,t} \leq \hat{I}_{n,k,t}$.
+- **Backorders.** Replace (T4b) with a backlog accumulator and modify (T4c) to allow negative
+  inventory position. Requires adding backorder state $B_{n,k,t}$ to $S_t$.
+- **Supply model.** The exogenous production term $Y_{n,k,t}$ in (T2) can be replaced with
+  any supply process (stochastic yield, scheduled production, etc.) subject to constraint (X2).
