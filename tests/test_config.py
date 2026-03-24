@@ -1,0 +1,572 @@
+"""Unit tests for Phase 1A: Config Schema (Pydantic Models).
+
+Coverage:
+- All existing YAML files parse and validate successfully.
+- Invalid configs (missing nodes, s >= S, bad device strings, etc.) raise
+  clear ValidationError with field-level messages.
+- Experiment config loader resolves sub-config path references correctly.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+from pydantic import ValidationError
+
+from inventory_lab.config import (
+    CostConfig,
+    DemandConfig,
+    EvaluationConfig,
+    LeadTimeConfig,
+    NetworkConfig,
+    SimulatorConfig,
+    SSNodeParams,
+    SSPolicyConfig,
+    TrainingConfig,
+    load_experiment,
+)
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CONFIGS_DIR = REPO_ROOT / "configs"
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _load_yaml(path: Path) -> dict:
+    with path.open() as f:
+        return yaml.safe_load(f)
+
+
+# ---------------------------------------------------------------------------
+# Existing YAML round-trip tests
+# ---------------------------------------------------------------------------
+
+
+class TestExistingYAMLs:
+    """All YAML files in configs/ must parse without error."""
+
+    def test_demand_normal_iid(self) -> None:
+        raw = _load_yaml(CONFIGS_DIR / "demand" / "normal_iid.yaml")
+        cfg = DemandConfig(**raw)
+        assert cfg.name == "normal_iid_retail_demand"
+        assert cfg.family == "normal"
+        assert cfg.on_device_sampling is True
+        assert "retailer_0" in cfg.target_nodes
+        assert cfg.target_nodes["retailer_0"].mean == 30.0
+        assert cfg.target_nodes["retailer_1"].std == 6.0
+
+    def test_lead_times_fixed(self) -> None:
+        raw = _load_yaml(CONFIGS_DIR / "lead_times" / "fixed.yaml")
+        cfg = LeadTimeConfig(**raw)
+        assert cfg.name == "fixed_baseline_lead_times"
+        assert cfg.mode == "fixed"
+        assert cfg.family == "deterministic"
+        assert "INBOUND" in cfg.edge_groups
+        assert cfg.edge_groups["INBOUND"].mean == 3
+        assert "E-2" in cfg.edge_overrides
+        assert cfg.edge_overrides["E-2"].mean == 5
+
+    def test_lead_times_stochastic(self) -> None:
+        raw = _load_yaml(CONFIGS_DIR / "lead_times" / "stochastic.yaml")
+        cfg = LeadTimeConfig(**raw)
+        assert cfg.name == "stochastic_baseline_lead_times"
+        assert cfg.mode == "stochastic"
+        assert cfg.on_device_sampling is True
+        assert cfg.edge_groups["INBOUND"].std == 1.0
+        # E-4 override has mean but no std (inherits from DELIVERY group)
+        assert cfg.edge_overrides["E-4"].mean == 4
+        assert cfg.edge_overrides["E-4"].std is None
+
+    def test_costs_baseline(self) -> None:
+        raw = _load_yaml(CONFIGS_DIR / "costs" / "baseline_costs.yaml")
+        cfg = CostConfig(**raw)
+        assert cfg.name == "baseline_costs"
+        assert cfg.reward_mode == "negative_total_cost"
+        assert cfg.holding_cost["warehouse_0"] == 0.50
+        assert cfg.lost_sales_penalty["retailer_0"] == 10.0
+        assert cfg.variable_order_cost.default_per_unit == 1.0
+
+    def test_policy_ss(self) -> None:
+        raw = _load_yaml(CONFIGS_DIR / "policies" / "ss_policy.yaml")
+        cfg = SSPolicyConfig(**raw)
+        assert cfg.family == "sS"
+        assert cfg.parameters["warehouse_0"].s == 120
+        assert cfg.parameters["warehouse_0"].S == 400
+        assert cfg.parameters["retailer_1"].s < cfg.parameters["retailer_1"].S
+
+    def test_simulator_gpu_batched(self) -> None:
+        raw = _load_yaml(CONFIGS_DIR / "simulator" / "gpu_batched.yaml")
+        cfg = SimulatorConfig(**raw)
+        assert cfg.device == "cuda:0"
+        assert cfg.dtype == "float32"
+        assert cfg.num_envs == 4096
+        assert cfg.episode_horizon == 365
+
+    def test_training_ppo_small(self) -> None:
+        raw = _load_yaml(CONFIGS_DIR / "training" / "ppo_small.yaml")
+        cfg = TrainingConfig(**raw)
+        assert cfg.algorithm == "ppo"
+        assert cfg.policy.family == "mlp"
+        assert cfg.policy.hidden_sizes == [256, 256]
+        assert cfg.optimizer.lr == pytest.approx(3e-4)
+
+    def test_evaluation_monte_carlo(self) -> None:
+        raw = _load_yaml(CONFIGS_DIR / "evaluation" / "monte_carlo.yaml")
+        cfg = EvaluationConfig(**raw)
+        assert cfg.num_episodes == 10000
+        assert cfg.seed_mode == "explicit_list"
+        assert "fill_rate" in cfg.metrics
+        assert "cvar_95" in cfg.metrics
+
+    def test_experiment_paper_reproduction(self) -> None:
+        exp = load_experiment(
+            CONFIGS_DIR / "experiments" / "paper_reproduction.yaml",
+            base_dir=REPO_ROOT,
+        )
+        assert exp.metadata.name == "baseline_structure_single_gpu"
+        assert exp.metadata.seed == 42
+        assert exp.demand.family == "normal"
+        assert exp.lead_time.mode == "fixed"
+        assert exp.simulator.device == "cuda:0"
+        assert exp.policy.family == "sS"
+        assert exp.network.exists()
+        # Execution flags
+        assert exp.execution is not None
+        assert exp.execution.enable_training is False
+
+
+# ---------------------------------------------------------------------------
+# NetworkConfig validators
+# ---------------------------------------------------------------------------
+
+
+class TestNetworkConfig:
+    """Structural validators for NetworkConfig."""
+
+    def _minimal_network(self) -> dict:
+        return {
+            "name": "test_net",
+            "nodes": [
+                {"id": "S", "type": "supplier"},
+                {"id": "W", "type": "warehouse"},
+                {"id": "R", "type": "retailer"},
+            ],
+            "edges": [
+                {"id": "E1", "source": "S", "target": "W"},
+                {"id": "E2", "source": "W", "target": "R"},
+            ],
+        }
+
+    def test_valid_network(self) -> None:
+        cfg = NetworkConfig(**self._minimal_network())
+        assert len(cfg.nodes) == 3
+        assert len(cfg.edges) == 2
+
+    def test_duplicate_node_ids_rejected(self) -> None:
+        data = self._minimal_network()
+        data["nodes"].append({"id": "W", "type": "warehouse"})  # duplicate
+        with pytest.raises(ValidationError, match=r"[Nn]ode ID"):
+            NetworkConfig(**data)
+
+    def test_duplicate_edge_ids_rejected(self) -> None:
+        data = self._minimal_network()
+        data["edges"].append({"id": "E1", "source": "S", "target": "W"})
+        with pytest.raises(ValidationError, match=r"[Ee]dge ID"):
+            NetworkConfig(**data)
+
+    def test_unknown_edge_source_rejected(self) -> None:
+        data = self._minimal_network()
+        data["edges"].append({"id": "E3", "source": "GHOST", "target": "W"})
+        with pytest.raises(ValidationError, match=r"[Ss]ource"):
+            NetworkConfig(**data)
+
+    def test_unknown_edge_target_rejected(self) -> None:
+        data = self._minimal_network()
+        data["edges"].append({"id": "E3", "source": "S", "target": "GHOST"})
+        with pytest.raises(ValidationError, match=r"[Tt]arget"):
+            NetworkConfig(**data)
+
+    def test_lost_sales_and_backorders_both_true_rejected(self) -> None:
+        data = self._minimal_network()
+        data["lost_sales"] = True
+        data["backorders"] = True
+        with pytest.raises(ValidationError, match="backorder"):
+            NetworkConfig(**data)
+
+    def test_initial_inventory_exceeds_storage_rejected(self) -> None:
+        data = self._minimal_network()
+        data["nodes"][1]["storage_capacity"] = 100
+        data["nodes"][1]["initial_inventory"] = 200
+        with pytest.raises(ValidationError, match=r"[Ss]torage"):
+            NetworkConfig(**data)
+
+    def test_initial_inventory_equal_to_capacity_ok(self) -> None:
+        data = self._minimal_network()
+        data["nodes"][1]["storage_capacity"] = 100
+        data["nodes"][1]["initial_inventory"] = 100
+        cfg = NetworkConfig(**data)
+        assert cfg.nodes[1].initial_inventory == 100
+
+
+# ---------------------------------------------------------------------------
+# SSNodeParams: s < S validator
+# ---------------------------------------------------------------------------
+
+
+class TestSSNodeParams:
+    def test_valid_ss(self) -> None:
+        p = SSNodeParams(s=50, S=150)
+        assert p.s < p.S
+
+    def test_s_equal_S_rejected(self) -> None:
+        with pytest.raises(ValidationError, match=r"[Ss]"):
+            SSNodeParams(s=100, S=100)
+
+    def test_s_greater_than_S_rejected(self) -> None:
+        with pytest.raises(ValidationError, match=r"[Ss]"):
+            SSNodeParams(s=200, S=100)
+
+    def test_s_negative_valid(self) -> None:
+        # Negative s is allowed (IP can go below zero in some models)
+        p = SSNodeParams(s=-10, S=100)
+        assert p.s < p.S
+
+
+# ---------------------------------------------------------------------------
+# SimulatorConfig: device and dtype validators
+# ---------------------------------------------------------------------------
+
+
+class TestSimulatorConfig:
+    def _base_data(self) -> dict:
+        return {
+            "name": "test_sim",
+            "device": "cuda:0",
+            "dtype": "float32",
+            "num_envs": 8,
+            "episode_horizon": 10,
+            "reset_mode": "masked_batched_reset",
+            "on_device_metrics": True,
+            "profile_step_timing": False,
+            "strict_determinism": False,
+        }
+
+    def test_valid_device_cpu(self) -> None:
+        data = self._base_data()
+        data["device"] = "cpu"
+        cfg = SimulatorConfig(**data)
+        assert cfg.device == "cpu"
+
+    def test_valid_device_cuda(self) -> None:
+        data = self._base_data()
+        data["device"] = "cuda"
+        cfg = SimulatorConfig(**data)
+        assert cfg.device == "cuda"
+
+    def test_valid_device_cuda_n(self) -> None:
+        data = self._base_data()
+        data["device"] = "cuda:3"
+        cfg = SimulatorConfig(**data)
+        assert cfg.device == "cuda:3"
+
+    def test_invalid_device_string(self) -> None:
+        data = self._base_data()
+        data["device"] = "gpu:0"
+        with pytest.raises(ValidationError, match="device"):
+            SimulatorConfig(**data)
+
+    def test_invalid_device_empty(self) -> None:
+        data = self._base_data()
+        data["device"] = ""
+        with pytest.raises(ValidationError, match="device"):
+            SimulatorConfig(**data)
+
+    def test_invalid_dtype(self) -> None:
+        data = self._base_data()
+        data["dtype"] = "int32"
+        with pytest.raises(ValidationError, match="dtype"):
+            SimulatorConfig(**data)
+
+    def test_zero_num_envs_rejected(self) -> None:
+        data = self._base_data()
+        data["num_envs"] = 0
+        with pytest.raises(ValidationError, match="num_envs"):
+            SimulatorConfig(**data)
+
+    def test_zero_horizon_rejected(self) -> None:
+        data = self._base_data()
+        data["episode_horizon"] = 0
+        with pytest.raises(ValidationError, match="episode_horizon"):
+            SimulatorConfig(**data)
+
+
+# ---------------------------------------------------------------------------
+# LeadTimeConfig: stochastic mode validators
+# ---------------------------------------------------------------------------
+
+
+class TestLeadTimeConfig:
+    def _fixed_data(self) -> dict:
+        return {
+            "name": "test_fixed",
+            "mode": "fixed",
+            "family": "deterministic",
+            "bucket_semantics": "discrete_arrival_buckets",
+            "integer_projection": "floor",
+            "edge_groups": {"INBOUND": {"mean": 3}},
+        }
+
+    def _stochastic_data(self) -> dict:
+        return {
+            "name": "test_stoch",
+            "mode": "stochastic",
+            "family": "normal",
+            "bucket_semantics": "discrete_arrival_buckets",
+            "integer_projection": "round",
+            "clamp_min": 1,
+            "on_device_sampling": True,
+            "seed_strategy": "per_env_stream",
+            "edge_groups": {"INBOUND": {"mean": 3, "std": 1.0}},
+        }
+
+    def test_valid_fixed(self) -> None:
+        cfg = LeadTimeConfig(**self._fixed_data())
+        assert cfg.mode == "fixed"
+
+    def test_valid_stochastic(self) -> None:
+        cfg = LeadTimeConfig(**self._stochastic_data())
+        assert cfg.mode == "stochastic"
+        assert cfg.edge_groups["INBOUND"].std == 1.0
+
+    def test_stochastic_missing_std_in_group(self) -> None:
+        data = self._stochastic_data()
+        data["edge_groups"]["INBOUND"].pop("std")
+        with pytest.raises(ValidationError, match=r"[Ss]td"):
+            LeadTimeConfig(**data)
+
+    def test_stochastic_missing_on_device_sampling(self) -> None:
+        data = self._stochastic_data()
+        data.pop("on_device_sampling")
+        with pytest.raises(ValidationError, match="on_device_sampling"):
+            LeadTimeConfig(**data)
+
+    def test_stochastic_missing_seed_strategy(self) -> None:
+        data = self._stochastic_data()
+        data.pop("seed_strategy")
+        with pytest.raises(ValidationError, match="seed_strategy"):
+            LeadTimeConfig(**data)
+
+    def test_clamp_min_zero_rejected(self) -> None:
+        data = self._fixed_data()
+        data["clamp_min"] = 0
+        with pytest.raises(ValidationError, match="clamp_min"):
+            LeadTimeConfig(**data)
+
+    def test_edge_group_mean_zero_rejected(self) -> None:
+        data = self._fixed_data()
+        data["edge_groups"]["INBOUND"]["mean"] = 0
+        with pytest.raises(ValidationError, match="mean"):
+            LeadTimeConfig(**data)
+
+    def test_edge_group_mean_negative_rejected(self) -> None:
+        data = self._fixed_data()
+        data["edge_groups"]["INBOUND"]["mean"] = -1
+        with pytest.raises(ValidationError, match="mean"):
+            LeadTimeConfig(**data)
+
+
+# ---------------------------------------------------------------------------
+# DemandConfig validators
+# ---------------------------------------------------------------------------
+
+
+class TestDemandConfig:
+    def _base_data(self) -> dict:
+        return {
+            "name": "test_demand",
+            "family": "normal",
+            "on_device_sampling": True,
+            "nonnegative_projection": "clamp_zero",
+            "integer_projection": "round",
+            "seed_strategy": "per_env_stream",
+            "target_nodes": {
+                "retailer_0": {"mean": 30.0, "std": 8.0},
+            },
+        }
+
+    def test_valid_demand(self) -> None:
+        cfg = DemandConfig(**self._base_data())
+        assert cfg.target_nodes["retailer_0"].mean == 30.0
+
+    def test_mean_zero_rejected(self) -> None:
+        data = self._base_data()
+        data["target_nodes"]["retailer_0"]["mean"] = 0.0
+        with pytest.raises(ValidationError, match="mean"):
+            DemandConfig(**data)
+
+    def test_mean_negative_rejected(self) -> None:
+        data = self._base_data()
+        data["target_nodes"]["retailer_0"]["mean"] = -5.0
+        with pytest.raises(ValidationError, match="mean"):
+            DemandConfig(**data)
+
+    def test_std_negative_rejected(self) -> None:
+        data = self._base_data()
+        data["target_nodes"]["retailer_0"]["std"] = -1.0
+        with pytest.raises(ValidationError, match="std"):
+            DemandConfig(**data)
+
+
+# ---------------------------------------------------------------------------
+# CostConfig validators
+# ---------------------------------------------------------------------------
+
+
+class TestCostConfig:
+    def _base_data(self) -> dict:
+        return {
+            "name": "test_costs",
+            "reward_mode": "negative_total_cost",
+            "holding_cost": {"warehouse_0": 0.5},
+            "lost_sales_penalty": {"retailer_0": 10.0},
+            "fixed_order_cost": {"warehouse_0": 100.0},
+            "variable_order_cost": {"default_per_unit": 1.0},
+            "shipping_cost": {"default_per_unit": 0.5},
+        }
+
+    def test_valid_cost(self) -> None:
+        cfg = CostConfig(**self._base_data())
+        assert cfg.holding_cost["warehouse_0"] == 0.5
+
+    def test_negative_holding_cost_rejected(self) -> None:
+        data = self._base_data()
+        data["holding_cost"]["warehouse_0"] = -1.0
+        with pytest.raises(ValidationError, match="holding_cost"):
+            CostConfig(**data)
+
+    def test_negative_lost_sales_penalty_rejected(self) -> None:
+        data = self._base_data()
+        data["lost_sales_penalty"]["retailer_0"] = -5.0
+        with pytest.raises(ValidationError, match="lost_sales_penalty"):
+            CostConfig(**data)
+
+    def test_negative_variable_order_cost_rejected(self) -> None:
+        data = self._base_data()
+        data["variable_order_cost"]["default_per_unit"] = -1.0
+        with pytest.raises(ValidationError):
+            CostConfig(**data)
+
+
+# ---------------------------------------------------------------------------
+# TrainingConfig validators
+# ---------------------------------------------------------------------------
+
+
+class TestTrainingConfig:
+    def _base_data(self) -> dict:
+        return {
+            "name": "test_ppo",
+            "algorithm": "ppo",
+            "policy": {
+                "family": "mlp",
+                "hidden_sizes": [256, 256],
+                "activation": "relu",
+            },
+            "optimizer": {"name": "adam", "lr": 3e-4},
+            "training": {
+                "total_steps": 1000000,
+                "rollout_length": 256,
+                "minibatch_size": 8192,
+                "update_epochs": 4,
+                "gamma": 0.99,
+                "gae_lambda": 0.95,
+                "clip_ratio": 0.2,
+                "value_loss_coef": 0.5,
+                "entropy_coef": 0.0,
+            },
+        }
+
+    def test_valid_training(self) -> None:
+        cfg = TrainingConfig(**self._base_data())
+        assert cfg.algorithm == "ppo"
+        assert cfg.policy.hidden_sizes == [256, 256]
+
+    def test_negative_lr_rejected(self) -> None:
+        data = self._base_data()
+        data["optimizer"]["lr"] = -1e-4
+        with pytest.raises(ValidationError, match="lr"):
+            TrainingConfig(**data)
+
+    def test_empty_hidden_sizes_rejected(self) -> None:
+        data = self._base_data()
+        data["policy"]["hidden_sizes"] = []
+        with pytest.raises(ValidationError, match="hidden_sizes"):
+            TrainingConfig(**data)
+
+    def test_gamma_out_of_range_rejected(self) -> None:
+        data = self._base_data()
+        data["training"]["gamma"] = 1.5
+        with pytest.raises(ValidationError):
+            TrainingConfig(**data)
+
+
+# ---------------------------------------------------------------------------
+# load_experiment: path resolution and validation
+# ---------------------------------------------------------------------------
+
+
+class TestLoadExperiment:
+    def test_loads_paper_reproduction(self, repo_root: Path) -> None:
+        exp = load_experiment(
+            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            base_dir=repo_root,
+        )
+        assert exp.metadata.name == "baseline_structure_single_gpu"
+        assert exp.demand is not None
+        assert exp.lead_time is not None
+        assert exp.cost is not None
+        assert exp.policy is not None
+        assert exp.simulator is not None
+        assert exp.training is not None
+        assert exp.evaluation is not None
+
+    def test_network_path_exists(self, repo_root: Path) -> None:
+        exp = load_experiment(
+            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            base_dir=repo_root,
+        )
+        assert exp.network.exists()
+        assert exp.network.is_dir()
+
+    def test_all_ss_params_valid(self, repo_root: Path) -> None:
+        exp = load_experiment(
+            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            base_dir=repo_root,
+        )
+        for node_id, params in exp.policy.parameters.items():
+            assert params.s < params.S, f"s >= S for node '{node_id}'"
+
+    def test_missing_experiment_file_raises(self, repo_root: Path) -> None:
+        with pytest.raises(FileNotFoundError):
+            load_experiment(repo_root / "configs" / "experiments" / "nonexistent.yaml")
+
+    def test_experiment_metadata_seed(self, repo_root: Path) -> None:
+        exp = load_experiment(
+            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            base_dir=repo_root,
+        )
+        assert isinstance(exp.metadata.seed, int)
+
+    def test_execution_mode(self, repo_root: Path) -> None:
+        exp = load_experiment(
+            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            base_dir=repo_root,
+        )
+        assert exp.execution is not None
+        assert exp.execution.mode == "baseline_only"
+        assert exp.execution.enable_training is False

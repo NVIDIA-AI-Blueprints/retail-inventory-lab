@@ -1,0 +1,86 @@
+"""Evaluation configuration.
+
+Defines Monte Carlo evaluation settings: episode count, seed strategy,
+metrics, tail-risk settings, and aggregation.
+Evaluation config must preserve reproducibility through explicit seeds.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, field_validator
+
+SUPPORTED_METRICS = frozenset(
+    {
+        "total_cost",
+        "fill_rate",
+        "lost_sales",
+        "stockout_events",
+        "service_level",
+        "inventory_turns",
+        "working_capital_proxy",
+        "var_95",
+        "cvar_95",
+    }
+)
+
+
+class AggregationConfig(BaseModel):
+    """Statistical aggregation settings for episode KPIs."""
+
+    compute_mean: bool = True
+    compute_std: bool = True
+    compute_quantiles: list[float] = []
+
+    @field_validator("compute_quantiles")
+    @classmethod
+    def quantiles_in_unit_interval(cls, v: list[float]) -> list[float]:
+        for q in v:
+            if not (0.0 <= q <= 1.0):
+                raise ValueError(f"Quantile values must be in [0, 1], got {q}")
+        return v
+
+
+class StressTestConfig(BaseModel):
+    """Stress-test scenario settings (reserved for future use)."""
+
+    enabled: bool = False
+    scenarios: list[str] = []
+
+
+class EvaluationConfig(BaseModel):
+    """Full evaluation configuration.
+
+    Controls episode count, seeds, metrics, and tail-risk aggregation.
+    Seeds must be explicit when seed_mode='explicit_list' to ensure
+    reproducibility across runs.
+    """
+
+    name: str
+    num_episodes: int
+    seed_mode: Literal["explicit_list", "sequential"]
+    seeds: list[int]
+    gamma: float | None = None
+    compare_against: list[str] = []
+    metrics: list[str]
+    aggregation: AggregationConfig | None = None
+    stress_tests: StressTestConfig | None = None
+    notes: Any | None = None
+
+    @field_validator("num_episodes")
+    @classmethod
+    def num_episodes_positive(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError(f"num_episodes must be positive, got {v}")
+        return v
+
+    @field_validator("seeds")
+    @classmethod
+    def seeds_not_empty(cls, v: list[int]) -> list[int]:
+        if not v:
+            raise ValueError("seeds list must not be empty")
+        return v
+
+
+__all__ = ["AggregationConfig", "EvaluationConfig", "StressTestConfig"]

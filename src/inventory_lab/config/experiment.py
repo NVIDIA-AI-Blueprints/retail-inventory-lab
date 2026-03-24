@@ -1,0 +1,169 @@
+"""Experiment configuration and loader.
+
+Top-level experiment config composes all sub-configs by path reference.
+load_experiment() resolves each path, loads the YAML, and validates
+the full configuration tree before any GPU allocation occurs.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, field_validator
+
+from .cost import CostConfig
+from .demand import DemandConfig
+from .evaluation import EvaluationConfig
+from .lead_time import LeadTimeConfig
+from .policy import SSPolicyConfig
+from .simulator import SimulatorConfig
+from .training import TrainingConfig
+
+
+class MetadataConfig(BaseModel):
+    """Experiment identification and provenance metadata."""
+
+    name: str
+    description: str | None = None
+    tags: list[str] = []
+    owner: str | None = None
+    seed: int
+
+
+class ExecutionConfig(BaseModel):
+    """Experiment execution mode flags."""
+
+    mode: str
+    enable_training: bool = False
+    enable_evaluation: bool = True
+
+
+class ExperimentConfig(BaseModel):
+    """Fully resolved and validated experiment configuration.
+
+    All sub-config fields hold parsed Pydantic objects (not path strings).
+    The network field holds a Path to either a compiled graph directory
+    (for Phase 1B+) or a network YAML file.
+    """
+
+    metadata: MetadataConfig
+    network: Path
+    demand: DemandConfig
+    lead_time: LeadTimeConfig
+    cost: CostConfig
+    policy: SSPolicyConfig
+    simulator: SimulatorConfig
+    training: TrainingConfig
+    evaluation: EvaluationConfig
+    execution: ExecutionConfig | None = None
+    notes: Any | None = None
+
+    @field_validator("network")
+    @classmethod
+    def network_path_must_exist(cls, v: Path) -> Path:
+        if not v.exists():
+            raise ValueError(f"Network path does not exist: {v}")
+        return v
+
+
+def _find_repo_root(start: Path) -> Path:
+    """Walk up from start to find the repo root (directory containing pyproject.toml)."""
+    current = start.resolve()
+    if not current.is_dir():
+        current = current.parent
+    for _ in range(12):
+        if (current / "pyproject.toml").exists():
+            return current
+        parent = current.parent
+        if parent == current:
+            break
+        current = parent
+    raise FileNotFoundError(
+        f"Could not find repository root (pyproject.toml not found above {start})"
+    )
+
+
+def _load_yaml(path: Path) -> dict[str, Any]:
+    with path.open() as f:
+        return yaml.safe_load(f)  # type: ignore[no-any-return]
+
+
+def _resolve_sub_config(raw_value: str, base_dir: Path) -> dict[str, Any]:
+    """Load a YAML sub-config from a path string resolved against base_dir."""
+    sub_path = base_dir / raw_value
+    if not sub_path.exists():
+        raise FileNotFoundError(
+            f"Sub-config file not found: {sub_path}\n"
+            f"  (resolved from '{raw_value}' relative to '{base_dir}')"
+        )
+    return _load_yaml(sub_path)
+
+
+def load_experiment(
+    path: Path | str,
+    base_dir: Path | str | None = None,
+) -> ExperimentConfig:
+    """Load, resolve, and validate a full experiment config from a YAML file.
+
+    Sub-config paths in the experiment YAML (e.g. ``demand: configs/demand/normal_iid.yaml``)
+    are resolved relative to ``base_dir``. If ``base_dir`` is None, it is auto-detected
+    as the repository root (the nearest ancestor directory containing ``pyproject.toml``).
+
+    Args:
+        path: Path to the experiment YAML file.
+        base_dir: Base directory for resolving sub-config paths. Defaults to
+            auto-detected repository root.
+
+    Returns:
+        Fully validated ExperimentConfig with all sub-configs parsed.
+
+    Raises:
+        FileNotFoundError: If the experiment YAML or any sub-config file is missing.
+        pydantic.ValidationError: If any config field fails validation.
+    """
+    path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError(f"Experiment config not found: {path}")
+
+    if base_dir is None:
+        base_dir = _find_repo_root(path)
+    base_dir = Path(base_dir)
+
+    raw = _load_yaml(path)
+
+    # Resolve network path (may be a directory or YAML file)
+    network_ref = raw.get("network", "")
+    network_path = (base_dir / network_ref).resolve()
+
+    # Resolve and parse each sub-config
+    demand = DemandConfig(**_resolve_sub_config(raw["demand"], base_dir))
+    lead_time = LeadTimeConfig(**_resolve_sub_config(raw["lead_time"], base_dir))
+    cost = CostConfig(**_resolve_sub_config(raw["cost"], base_dir))
+    policy = SSPolicyConfig(**_resolve_sub_config(raw["policy"], base_dir))
+    simulator = SimulatorConfig(**_resolve_sub_config(raw["simulator"], base_dir))
+    training = TrainingConfig(**_resolve_sub_config(raw["training"], base_dir))
+    evaluation = EvaluationConfig(**_resolve_sub_config(raw["evaluation"], base_dir))
+
+    resolved: dict[str, Any] = {
+        "metadata": raw["metadata"],
+        "network": network_path,
+        "demand": demand,
+        "lead_time": lead_time,
+        "cost": cost,
+        "policy": policy,
+        "simulator": simulator,
+        "training": training,
+        "evaluation": evaluation,
+    }
+
+    if "execution" in raw:
+        resolved["execution"] = raw["execution"]
+    if "notes" in raw:
+        resolved["notes"] = raw["notes"]
+
+    return ExperimentConfig(**resolved)
+
+
+__all__ = ["ExecutionConfig", "ExperimentConfig", "MetadataConfig", "load_experiment"]

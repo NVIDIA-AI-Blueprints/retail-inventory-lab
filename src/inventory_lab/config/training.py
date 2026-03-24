@@ -1,0 +1,117 @@
+"""RL training configuration.
+
+Defines the neural-control training path: algorithm, architecture,
+optimizer, rollout settings, and discount parameters.
+Training config must not redefine transition or reward semantics
+(those are owned by the simulator config and cost config).
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, field_validator
+
+
+class PolicyArchConfig(BaseModel):
+    """Neural policy architecture specification."""
+
+    family: Literal["mlp"]
+    hidden_sizes: list[int]
+    activation: Literal["relu", "tanh"]
+    shared_backbone: bool = True
+
+    @field_validator("hidden_sizes")
+    @classmethod
+    def hidden_sizes_positive(cls, v: list[int]) -> list[int]:
+        if not v:
+            raise ValueError("hidden_sizes must not be empty")
+        for size in v:
+            if size <= 0:
+                raise ValueError(f"All hidden_sizes must be positive, got {size}")
+        return v
+
+
+class OptimizerConfig(BaseModel):
+    """Optimizer settings."""
+
+    name: Literal["adam", "sgd"]
+    lr: float
+    eps: float | None = None
+
+    @field_validator("lr")
+    @classmethod
+    def lr_must_be_positive(cls, v: float) -> float:
+        if v <= 0:
+            raise ValueError(f"lr must be positive, got {v}")
+        return v
+
+
+class TrainingParams(BaseModel):
+    """PPO rollout and update hyperparameters."""
+
+    total_steps: int
+    rollout_length: int
+    minibatch_size: int
+    update_epochs: int
+    gamma: float
+    gae_lambda: float
+    clip_ratio: float
+    value_loss_coef: float
+    entropy_coef: float
+    max_grad_norm: float | None = None
+    normalize_advantages: bool | None = None
+
+    @field_validator("total_steps", "rollout_length", "minibatch_size", "update_epochs")
+    @classmethod
+    def must_be_positive(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError(f"Value must be positive, got {v}")
+        return v
+
+    @field_validator("gamma", "gae_lambda")
+    @classmethod
+    def discount_in_unit_interval(cls, v: float) -> float:
+        if not (0.0 <= v <= 1.0):
+            raise ValueError(f"Must be in [0, 1], got {v}")
+        return v
+
+    @field_validator("clip_ratio")
+    @classmethod
+    def clip_ratio_positive(cls, v: float) -> float:
+        if v <= 0:
+            raise ValueError(f"clip_ratio must be positive, got {v}")
+        return v
+
+
+class RuntimeConfig(BaseModel):
+    """Training runtime and logging settings."""
+
+    device: str
+    mixed_precision: bool = False
+    checkpoint_every_updates: int | None = None
+    log_every_updates: int | None = None
+
+
+class TrainingConfig(BaseModel):
+    """Full RL training configuration.
+
+    Training config may not redefine environment transition or reward semantics.
+    """
+
+    name: str
+    algorithm: Literal["ppo"]
+    policy: PolicyArchConfig
+    optimizer: OptimizerConfig
+    training: TrainingParams
+    runtime: RuntimeConfig | None = None
+    notes: Any | None = None
+
+
+__all__ = [
+    "OptimizerConfig",
+    "PolicyArchConfig",
+    "RuntimeConfig",
+    "TrainingConfig",
+    "TrainingParams",
+]
