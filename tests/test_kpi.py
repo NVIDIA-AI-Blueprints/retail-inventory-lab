@@ -1,0 +1,585 @@
+"""Tests for Phase 1F: KPI Module (src/inventory_lab/sim/kpi.py).
+
+Acceptance criteria (from PLAN.md):
+- fill_rate, service_level correct on hand-computed scenarios.
+- working_capital_proxy and inventory_turns are zero without cost_module,
+  non-zero with it.
+- VaR / CVaR match expected quantile formulas.
+- All expected dict keys present.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import torch
+import yaml
+
+from inventory_lab.config.cost import CostConfig
+from inventory_lab.graph.compiler import compile_graph
+from inventory_lab.sim.costs import CostModule
+from inventory_lab.sim.kpi import compute_episode_kpis
+from inventory_lab.sim.state import SimState
+
+BASELINE_CSV_DIR = Path(__file__).parent.parent / "configs" / "networks" / "baseline_structure"
+CONFIGS_DIR = Path(__file__).parent.parent / "configs"
+
+# Expected KPI keys.
+EXPECTED_KEYS = {
+    "fill_rate",
+    "fill_rate_by_node_sku",
+    "service_level",
+    "total_cost",
+    "cost_by_component",
+    "holding_cost",
+    "lost_sales_cost",
+    "fixed_cost",
+    "variable_cost",
+    "shipping_cost",
+    "working_capital_proxy",
+    "inventory_turns",
+    "var_95",
+    "cvar_95",
+}
+
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def graph():
+    return compile_graph(BASELINE_CSV_DIR, device="cpu")
+
+
+@pytest.fixture(scope="module")
+def cost_config():
+    path = CONFIGS_DIR / "costs" / "baseline_costs.yaml"
+    with open(path) as f:
+        raw = yaml.safe_load(f)
+    return CostConfig.model_validate(raw)
+
+
+@pytest.fixture(scope="module")
+def cost_module(cost_config, graph):
+    return CostModule(cost_config, graph, device="cpu")
+
+
+def _make_state(B: int, graph, L_max: int = 5) -> SimState:
+    """Return a zeroed SimState."""
+    return SimState.zeros(B, graph, L_max, "cpu")
+
+
+# ---------------------------------------------------------------------------
+# Output contract
+# ---------------------------------------------------------------------------
+
+
+class TestAllKeysPresent:
+    def test_all_keys_without_cost_module(self, graph):
+        B = 2
+        state = _make_state(B, graph)
+        state.time_step[:] = 10
+        kpis = compute_episode_kpis(state, graph, cost_module=None)
+        assert set(kpis.keys()) >= EXPECTED_KEYS, (
+            f"Missing keys: {EXPECTED_KEYS - set(kpis.keys())}"
+        )
+
+    def test_all_keys_with_cost_module(self, graph, cost_module):
+        B = 2
+        state = _make_state(B, graph)
+        state.time_step[:] = 10
+        kpis = compute_episode_kpis(state, graph, cost_module=cost_module)
+        assert set(kpis.keys()) >= EXPECTED_KEYS
+
+    def test_output_shapes(self, graph):
+        B = 8
+        N_ret = int(graph.retailer_mask.sum().item())
+        K = graph.num_skus
+        state = _make_state(B, graph)
+        state.time_step[:] = 20
+        kpis = compute_episode_kpis(state, graph, cost_module=None)
+
+        assert kpis["fill_rate"].shape == (B,)
+        assert kpis["fill_rate_by_node_sku"].shape == (B, N_ret, K)
+        assert kpis["service_level"].shape == (B,)
+        assert kpis["total_cost"].shape == (B,)
+        assert kpis["cost_by_component"].shape == (B, 5)
+        # VaR / CVaR are scalars (0-dim tensors or at most (1,)).
+        assert kpis["var_95"].numel() == 1
+        assert kpis["cvar_95"].numel() == 1
+
+
+# ---------------------------------------------------------------------------
+# Fill rate
+# ---------------------------------------------------------------------------
+
+
+class TestFillRate:
+    def test_perfect_fill_rate(self, graph):
+        """No lost sales → fill rate = 1 everywhere."""
+        B = 4
+        state = _make_state(B, graph)
+        state.time_step[:] = 10
+
+        # Demand=100, lost=0 → sales=100.
+        state.cumulative_demand[:] = 100.0
+        state.cumulative_lost_sales[:] = 0.0
+
+        kpis = compute_episode_kpis(state, graph)
+        torch.testing.assert_close(
+            kpis["fill_rate"], torch.ones(B), atol=1e-5, rtol=0.0
+        )
+        torch.testing.assert_close(
+            kpis["fill_rate_by_node_sku"], torch.ones_like(kpis["fill_rate_by_node_sku"]),
+            atol=1e-5, rtol=0.0,
+        )
+
+    def test_zero_fill_rate(self, graph):
+        """All demand lost → fill rate = 0."""
+        B = 4
+        state = _make_state(B, graph)
+        state.time_step[:] = 10
+
+        state.cumulative_demand[:] = 50.0
+        state.cumulative_lost_sales[:] = 50.0  # lost = demand → sales = 0
+
+        kpis = compute_episode_kpis(state, graph)
+        torch.testing.assert_close(
+            kpis["fill_rate"], torch.zeros(B), atol=1e-5, rtol=0.0
+        )
+
+    def test_partial_fill_rate(self, graph):
+        """Half demand fulfilled → fill rate = 0.5."""
+        B = 1
+        state = _make_state(B, graph)
+        state.time_step[:] = 10
+
+        state.cumulative_demand[:] = 100.0
+        state.cumulative_lost_sales[:] = 50.0  # half lost
+
+        kpis = compute_episode_kpis(state, graph)
+        assert abs(kpis["fill_rate"][0].item() - 0.5) < 1e-5
+
+    def test_no_demand_fill_rate_one(self, graph):
+        """Convention: if no demand, fill rate = 1."""
+        B = 3
+        state = _make_state(B, graph)
+        state.time_step[:] = 10
+        # All accumulators zero (no demand).
+
+        kpis = compute_episode_kpis(state, graph)
+        torch.testing.assert_close(
+            kpis["fill_rate"], torch.ones(B), atol=1e-5, rtol=0.0
+        )
+
+    def test_fill_rate_bounded(self, graph):
+        """Fill rate must always be in [0, 1]."""
+        B = 16
+        state = _make_state(B, graph)
+        state.time_step[:] = 10
+        state.cumulative_demand[:] = torch.rand(B, 2, graph.num_skus).abs() * 100
+        state.cumulative_lost_sales[:] = state.cumulative_demand * torch.rand_like(
+            state.cumulative_demand
+        )
+        kpis = compute_episode_kpis(state, graph)
+        assert (kpis["fill_rate"] >= 0.0).all()
+        assert (kpis["fill_rate"] <= 1.0 + 1e-6).all()
+
+    def test_fill_rate_per_env_independent(self, graph):
+        """Different batch entries compute fill rates independently."""
+        B = 2
+        state = _make_state(B, graph)
+        state.time_step[:] = 10
+
+        state.cumulative_demand[0] = 100.0
+        state.cumulative_lost_sales[0] = 0.0   # env 0: perfect fill
+
+        state.cumulative_demand[1] = 100.0
+        state.cumulative_lost_sales[1] = 100.0  # env 1: zero fill
+
+        kpis = compute_episode_kpis(state, graph)
+        assert abs(kpis["fill_rate"][0].item() - 1.0) < 1e-5
+        assert abs(kpis["fill_rate"][1].item() - 0.0) < 1e-5
+
+
+# ---------------------------------------------------------------------------
+# Service level
+# ---------------------------------------------------------------------------
+
+
+class TestServiceLevel:
+    def test_no_stockouts_service_one(self, graph):
+        """Zero stockout_steps → service_level = 1."""
+        B = 4
+        state = _make_state(B, graph)
+        state.time_step[:] = 20
+        # stockout_steps stays zero (default).
+
+        kpis = compute_episode_kpis(state, graph)
+        torch.testing.assert_close(
+            kpis["service_level"], torch.ones(B), atol=1e-5, rtol=0.0
+        )
+
+    def test_all_periods_stockout_service_zero(self, graph):
+        """Stockout every period at every retailer-SKU → service_level ≈ 0."""
+        B = 2
+        T = 10
+        state = _make_state(B, graph)
+        state.time_step[:] = T
+        state.stockout_steps[:] = T  # every period had stockout
+
+        kpis = compute_episode_kpis(state, graph)
+        torch.testing.assert_close(
+            kpis["service_level"], torch.zeros(B), atol=1e-5, rtol=0.0
+        )
+
+    def test_half_periods_stockout(self, graph):
+        """Stockout in half the periods → service_level = 0.5."""
+        B = 1
+        T = 20
+        state = _make_state(B, graph)
+        state.time_step[:] = T
+        state.stockout_steps[:] = T // 2  # half the periods
+
+        kpis = compute_episode_kpis(state, graph)
+        assert abs(kpis["service_level"][0].item() - 0.5) < 1e-5
+
+    def test_service_level_bounded(self, graph):
+        """Service level must be in [0, 1]."""
+        B = 8
+        T = 15
+        state = _make_state(B, graph)
+        state.time_step[:] = T
+        state.stockout_steps[:] = torch.randint(0, T + 1, state.stockout_steps.shape)
+
+        kpis = compute_episode_kpis(state, graph)
+        assert (kpis["service_level"] >= 0.0).all()
+        assert (kpis["service_level"] <= 1.0 + 1e-6).all()
+
+    def test_service_level_at_t_zero(self, graph):
+        """time_step=0 → denominator clamped to 1 → no division by zero."""
+        B = 2
+        state = _make_state(B, graph)
+        # time_step stays 0.
+        kpis = compute_episode_kpis(state, graph)
+        assert not kpis["service_level"].isnan().any()
+
+
+# ---------------------------------------------------------------------------
+# Cost KPIs
+# ---------------------------------------------------------------------------
+
+
+class TestCostKpis:
+    def test_total_cost_matches_cumulative_cost(self, graph):
+        """total_cost KPI must equal state.cumulative_cost."""
+        B = 4
+        state = _make_state(B, graph)
+        state.time_step[:] = 10
+        state.cumulative_cost[:] = torch.tensor([10.0, 20.0, 30.0, 40.0])
+
+        kpis = compute_episode_kpis(state, graph)
+        torch.testing.assert_close(kpis["total_cost"], state.cumulative_cost)
+
+    def test_cost_by_component_matches_accumulator(self, graph):
+        """cost_by_component KPI must equal state.cumulative_costs_by_component."""
+        B = 2
+        state = _make_state(B, graph)
+        state.time_step[:] = 5
+        state.cumulative_costs_by_component[:] = torch.tensor(
+            [[10.0, 20.0, 5.0, 3.0, 2.0], [15.0, 25.0, 8.0, 4.0, 3.0]]
+        )
+        state.cumulative_cost[:] = state.cumulative_costs_by_component.sum(dim=1)
+
+        kpis = compute_episode_kpis(state, graph)
+        torch.testing.assert_close(kpis["cost_by_component"], state.cumulative_costs_by_component)
+
+    def test_individual_cost_columns(self, graph):
+        """Each named cost KPI is the correct column slice of cost_by_component."""
+        B = 3
+        state = _make_state(B, graph)
+        state.time_step[:] = 8
+        costs = torch.tensor([
+            [1.0, 2.0, 3.0, 4.0, 5.0],
+            [6.0, 7.0, 8.0, 9.0, 10.0],
+            [11.0, 12.0, 13.0, 14.0, 15.0],
+        ])
+        state.cumulative_costs_by_component[:] = costs
+
+        kpis = compute_episode_kpis(state, graph)
+        torch.testing.assert_close(kpis["holding_cost"], costs[:, 0])
+        torch.testing.assert_close(kpis["lost_sales_cost"], costs[:, 1])
+        torch.testing.assert_close(kpis["fixed_cost"], costs[:, 2])
+        torch.testing.assert_close(kpis["variable_cost"], costs[:, 3])
+        torch.testing.assert_close(kpis["shipping_cost"], costs[:, 4])
+
+
+# ---------------------------------------------------------------------------
+# Working capital proxy and inventory turns
+# ---------------------------------------------------------------------------
+
+
+class TestWorkingCapitalAndTurns:
+    def test_zeros_without_cost_module(self, graph):
+        """Without cost_module, working_capital_proxy and inventory_turns are zero."""
+        B = 4
+        state = _make_state(B, graph)
+        state.time_step[:] = 10
+        state.cumulative_inventory[:] = 100.0
+        state.cumulative_demand[:] = 50.0
+
+        kpis = compute_episode_kpis(state, graph, cost_module=None)
+        assert kpis["working_capital_proxy"].sum().item() == 0.0
+        assert kpis["inventory_turns"].sum().item() == 0.0
+
+    def test_working_capital_nonzero_with_cost_module(self, graph, cost_module):
+        """With cost_module and positive cumulative_inventory, WC proxy > 0."""
+        B = 4
+        state = _make_state(B, graph)
+        state.time_step[:] = 10
+        state.cumulative_inventory[:] = 100.0  # non-zero inventory across all nodes
+
+        kpis = compute_episode_kpis(state, graph, cost_module=cost_module)
+        # Working capital proxy = avg_inventory * holding_costs > 0 for non-supplier nodes.
+        assert (kpis["working_capital_proxy"] > 0.0).all()
+
+    def test_inventory_turns_nonzero_with_cost_module(self, graph, cost_module):
+        """With cost_module, non-zero demand and inventory give positive turns."""
+        B = 4
+        state = _make_state(B, graph)
+        state.time_step[:] = 10
+        state.cumulative_inventory[:] = 50.0
+        state.cumulative_demand[:] = 200.0
+
+        kpis = compute_episode_kpis(state, graph, cost_module=cost_module)
+        assert (kpis["inventory_turns"] > 0.0).all()
+
+    def test_inventory_turns_scales_with_demand(self, graph, cost_module):
+        """Doubling demand doubles inventory turns (avg inventory fixed)."""
+        B = 1
+        state_low = _make_state(B, graph)
+        state_low.time_step[:] = 10
+        state_low.cumulative_inventory[:] = 50.0
+        state_low.cumulative_demand[:] = 100.0
+
+        state_high = _make_state(B, graph)
+        state_high.time_step[:] = 10
+        state_high.cumulative_inventory[:] = 50.0
+        state_high.cumulative_demand[:] = 200.0
+
+        kpis_low = compute_episode_kpis(state_low, graph, cost_module=cost_module)
+        kpis_high = compute_episode_kpis(state_high, graph, cost_module=cost_module)
+
+        ratio = kpis_high["inventory_turns"][0].item() / kpis_low["inventory_turns"][0].item()
+        assert abs(ratio - 2.0) < 1e-4, f"Expected ratio=2.0, got {ratio}"
+
+    def test_working_capital_supplier_zero_holding(self, graph, cost_module):
+        """Supplier nodes have h=0, so they don't contribute to WC proxy."""
+        B = 1
+        state = _make_state(B, graph)
+        state.time_step[:] = 10
+
+        # Only put inventory at supplier nodes.
+        state.cumulative_inventory[:] = 0.0
+        state.cumulative_inventory[:, graph.supplier_mask, :] = 1000.0
+
+        kpis = compute_episode_kpis(state, graph, cost_module=cost_module)
+        assert kpis["working_capital_proxy"].sum().item() == 0.0
+
+
+# ---------------------------------------------------------------------------
+# VaR and CVaR
+# ---------------------------------------------------------------------------
+
+
+class TestVarCvar:
+    def test_single_env_var_equals_cost(self, graph):
+        """With B=1, VaR and CVaR equal the single episode cost."""
+        B = 1
+        state = _make_state(B, graph)
+        state.time_step[:] = 10
+        state.cumulative_cost[:] = 42.5
+
+        kpis = compute_episode_kpis(state, graph)
+        assert abs(kpis["var_95"].item() - 42.5) < 1e-4
+        assert abs(kpis["cvar_95"].item() - 42.5) < 1e-4
+
+    def test_var_cvar_scalar(self, graph):
+        """VaR and CVaR are scalar tensors (numel == 1)."""
+        B = 100
+        state = _make_state(B, graph)
+        state.time_step[:] = 20
+        state.cumulative_cost[:] = torch.arange(B, dtype=torch.float32)
+
+        kpis = compute_episode_kpis(state, graph)
+        assert kpis["var_95"].numel() == 1
+        assert kpis["cvar_95"].numel() == 1
+
+    def test_var_at_95th_percentile(self, graph):
+        """VaR_95 is the 95th-percentile episode cost.
+
+        With B=100 costs [0..99], 95th percentile index = 95, value = 95.
+        CVaR = mean of costs[95:] = (95+96+97+98+99)/5 = 97.
+        """
+        B = 100
+        state = _make_state(B, graph)
+        state.time_step[:] = 20
+        state.cumulative_cost[:] = torch.arange(B, dtype=torch.float32)
+
+        kpis = compute_episode_kpis(state, graph)
+        assert abs(kpis["var_95"].item() - 95.0) < 1e-4
+        assert abs(kpis["cvar_95"].item() - 97.0) < 1e-4
+
+    def test_cvar_geq_var(self, graph):
+        """CVaR >= VaR by definition."""
+        B = 50
+        state = _make_state(B, graph)
+        state.time_step[:] = 10
+        state.cumulative_cost[:] = torch.rand(B) * 100.0
+
+        kpis = compute_episode_kpis(state, graph)
+        assert kpis["cvar_95"].item() >= kpis["var_95"].item() - 1e-5
+
+    def test_var_cvar_uniform_costs(self, graph):
+        """Uniform costs → VaR = CVaR = that cost."""
+        B = 20
+        state = _make_state(B, graph)
+        state.time_step[:] = 5
+        state.cumulative_cost[:] = 10.0  # identical costs
+
+        kpis = compute_episode_kpis(state, graph)
+        assert abs(kpis["var_95"].item() - 10.0) < 1e-4
+        assert abs(kpis["cvar_95"].item() - 10.0) < 1e-4
+
+
+# ---------------------------------------------------------------------------
+# End-to-end: multi-step rollout with cost_module
+# ---------------------------------------------------------------------------
+
+
+class TestEndToEndKpis:
+    def test_kpis_after_multi_step_rollout(self, graph, cost_module):
+        """Run T steps with deterministic zero actions, verify KPI consistency."""
+        from pathlib import Path
+
+        import yaml
+
+        from inventory_lab.config.demand import DemandConfig
+        from inventory_lab.config.lead_time import LeadTimeConfig
+        from inventory_lab.sim.demand import DemandSampler
+        from inventory_lab.sim.lead_time import LeadTimeModule
+        from inventory_lab.sim.transition import step
+
+        configs_dir = Path(__file__).parent.parent / "configs"
+        with open(configs_dir / "lead_times" / "fixed.yaml") as f:
+            lt_cfg = LeadTimeConfig.model_validate(yaml.safe_load(f))
+        lt_module = LeadTimeModule(lt_cfg, graph, device="cpu")
+
+        demand_cfg = DemandConfig.model_validate(
+            {
+                "name": "kpi_test_demand",
+                "family": "normal",
+                "on_device_sampling": True,
+                "nonnegative_projection": "clamp_zero",
+                "integer_projection": "round",
+                "seed_strategy": "per_env_stream",
+                "target_nodes": {
+                    "retailer_0": {"mean": 5.0, "std": 0.0},
+                    "retailer_1": {"mean": 3.0, "std": 0.0},
+                },
+            }
+        )
+        demand_sampler = DemandSampler(demand_cfg, graph, device="cpu")
+
+        B = 8
+        T = 20
+        state = SimState.zeros(B, graph, lt_module.L_max, "cpu")
+        state.inventory[:] = 200.0  # large initial stock, no stockouts
+
+        gen = torch.Generator()
+        gen.manual_seed(0)
+
+        for _ in range(T):
+            actions = torch.zeros(B, graph.num_actions)
+            step(state, actions, graph, demand_sampler, lt_module,
+                 episode_length=T, cost_module=cost_module, generator=gen)
+
+        kpis = compute_episode_kpis(state, graph, cost_module=cost_module)
+
+        # time_step = T after T steps.
+        assert (state.time_step == T).all()
+
+        # With large initial stock and zero actions, demand should be served.
+        # Fill rate should be close to 1 (demand ≤ inventory each step).
+        assert (kpis["fill_rate"] > 0.9).all(), (
+            f"Expected fill_rate > 0.9, got {kpis['fill_rate']}"
+        )
+
+        # Service level close to 1.
+        assert (kpis["service_level"] > 0.9).all()
+
+        # Total cost equals sum of cost_by_component.
+        cost_sum = kpis["cost_by_component"].sum(dim=1)
+        torch.testing.assert_close(kpis["total_cost"], cost_sum, atol=1e-4, rtol=0.0)
+
+        # Working capital and inventory turns are positive.
+        assert (kpis["working_capital_proxy"] > 0.0).all()
+        assert (kpis["inventory_turns"] > 0.0).all()
+
+        # CVaR >= VaR.
+        assert kpis["cvar_95"].item() >= kpis["var_95"].item() - 1e-5
+
+    def test_cumulative_cost_equals_sum_of_step_costs(self, graph, cost_module):
+        """cumulative_cost must equal sum of per-step total_cost from step()."""
+        from pathlib import Path
+
+        import yaml
+
+        from inventory_lab.config.demand import DemandConfig
+        from inventory_lab.config.lead_time import LeadTimeConfig
+        from inventory_lab.sim.demand import DemandSampler
+        from inventory_lab.sim.lead_time import LeadTimeModule
+        from inventory_lab.sim.transition import step
+
+        configs_dir = Path(__file__).parent.parent / "configs"
+        with open(configs_dir / "lead_times" / "fixed.yaml") as f:
+            lt_cfg = LeadTimeConfig.model_validate(yaml.safe_load(f))
+        lt_module = LeadTimeModule(lt_cfg, graph, device="cpu")
+
+        demand_cfg = DemandConfig.model_validate(
+            {
+                "name": "kpi_accum_test",
+                "family": "normal",
+                "on_device_sampling": True,
+                "nonnegative_projection": "clamp_zero",
+                "integer_projection": "round",
+                "seed_strategy": "per_env_stream",
+                "target_nodes": {
+                    "retailer_0": {"mean": 2.0, "std": 0.0},
+                    "retailer_1": {"mean": 2.0, "std": 0.0},
+                },
+            }
+        )
+        demand_sampler = DemandSampler(demand_cfg, graph, device="cpu")
+
+        B = 4
+        T = 15
+        state = SimState.zeros(B, graph, lt_module.L_max, "cpu")
+        state.inventory[:] = 100.0
+
+        gen = torch.Generator()
+        gen.manual_seed(7)
+
+        running_cost = torch.zeros(B)
+        for _ in range(T):
+            actions = torch.zeros(B, graph.num_actions)
+            reward = step(state, actions, graph, demand_sampler, lt_module,
+                          episode_length=T, cost_module=cost_module, generator=gen)
+            running_cost += -reward  # reward = -cost
+
+        torch.testing.assert_close(
+            state.cumulative_cost, running_cost, atol=1e-4, rtol=0.0
+        )

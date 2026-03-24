@@ -20,8 +20,11 @@ Tensor shapes:
     demand            (B, N_ret, K)      float32  per-step realized demand
     costs             (B, 5)             float32  decomposed cost components
     cumulative_cost   (B,)               float32  episode-level total cost
+    cumulative_costs_by_component (B, 5) float32  episode-level per-component costs
     cumulative_lost_sales (B, N_ret, K)  float32  episode-level cumulative lost sales
     cumulative_demand (B, N_ret, K)      float32  episode-level cumulative demand
+    stockout_steps    (B, N_ret, K)      int64    count of steps with lost_sales > 0
+    cumulative_inventory (B, N, K)       float32  sum of end-of-period on-hand (for turns)
 """
 
 from __future__ import annotations
@@ -61,10 +64,21 @@ class SimState:
                        variable_ordering, shipping].
     cumulative_cost : Tensor, shape (B,), float32
         Episode-accumulated total cost across all completed steps.
+    cumulative_costs_by_component : Tensor, shape (B, 5), float32
+        Episode-accumulated per-component costs.  Column order matches
+        ``costs``: [holding, lost_sales_penalty, fixed_ordering,
+                    variable_ordering, shipping].
     cumulative_lost_sales : Tensor, shape (B, N_ret, K), float32
         Episode-accumulated lost-sales quantities.
     cumulative_demand : Tensor, shape (B, N_ret, K), float32
         Episode-accumulated demand quantities.
+    stockout_steps : Tensor, shape (B, N_ret, K), int64
+        Per-retailer per-SKU count of steps where lost_sales > 0.
+        Used for service-level computation.
+    cumulative_inventory : Tensor, shape (B, N, K), float32
+        Sum of end-of-period on-hand inventory across all steps.
+        Dividing by ``time_step`` gives the time-average inventory,
+        used for inventory-turns and working-capital KPIs.
     """
 
     # Core state (S)
@@ -79,9 +93,12 @@ class SimState:
     costs: Tensor                 # (B, 5)            float32
 
     # KPI accumulators (reset with the environment)
-    cumulative_cost: Tensor           # (B,)              float32
-    cumulative_lost_sales: Tensor     # (B, N_ret, K)     float32
-    cumulative_demand: Tensor         # (B, N_ret, K)     float32
+    cumulative_cost: Tensor                  # (B,)              float32
+    cumulative_costs_by_component: Tensor    # (B, 5)            float32
+    cumulative_lost_sales: Tensor            # (B, N_ret, K)     float32
+    cumulative_demand: Tensor                # (B, N_ret, K)     float32
+    stockout_steps: Tensor                   # (B, N_ret, K)     int64
+    cumulative_inventory: Tensor             # (B, N, K)         float32
 
     # -----------------------------------------------------------------------
     # Factory
@@ -139,8 +156,11 @@ class SimState:
             demand=_f(B, N_ret, K),
             costs=_f(B, 5),
             cumulative_cost=_f(B),
+            cumulative_costs_by_component=_f(B, 5),
             cumulative_lost_sales=_f(B, N_ret, K),
             cumulative_demand=_f(B, N_ret, K),
+            stockout_steps=_i(B, N_ret, K),
+            cumulative_inventory=_f(B, N, K),
         )
 
     # -----------------------------------------------------------------------
@@ -171,5 +191,8 @@ class SimState:
         self.demand[mask] = 0.0
         self.costs[mask] = 0.0
         self.cumulative_cost[mask] = 0.0
+        self.cumulative_costs_by_component[mask] = 0.0
         self.cumulative_lost_sales[mask] = 0.0
         self.cumulative_demand[mask] = 0.0
+        self.stockout_steps[mask] = 0
+        self.cumulative_inventory[mask] = 0.0

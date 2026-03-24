@@ -12,7 +12,7 @@ The ten steps in order:
   6. Constraint enforcement -- proportional rationing + edge bounds + capacity pools
   7. Deduct shipments     -- subtract a_bar from source inventory (skip suppliers)
   8. Pipeline shift       -- roll pipeline, insert new shipments at lead-time bucket
-  9. Compute costs        -- stub returning zeros (implemented in Phase 1F)
+  9. Compute costs        -- CostModule if provided, else zeros
  10. Advance time         -- increment time_step, set done flags
 
 All hot-path operations are vectorised over the batch dimension B.
@@ -27,6 +27,7 @@ import torch
 from torch import Tensor
 
 from inventory_lab.graph.types import CompiledGraph
+from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.rationing import proportional_rationing
@@ -40,13 +41,14 @@ def step(
     demand_sampler: DemandSampler,
     lead_time_module: LeadTimeModule,
     episode_length: int,
+    cost_module: CostModule | None = None,
     generator: torch.Generator | None = None,
 ) -> Tensor:
     """Execute one period of the inventory MDP transition in-place on *state*.
 
     Implements the 10-step contract from docs/math_appendix.md A.5.
     State tensors are updated in-place; the function also returns the scalar
-    reward ``r_t = -total_cost_t`` (zeros until Phase 1F implements costs).
+    reward ``r_t = -total_cost_t``.
 
     Parameters
     ----------
@@ -68,14 +70,19 @@ def step(
     episode_length:
         Total number of periods T.  ``done`` is set when
         ``time_step >= episode_length``.
+    cost_module:
+        Optional :class:`~inventory_lab.sim.costs.CostModule` instance.
+        When provided, Step 9 computes real decomposed costs and updates
+        accumulators.  When ``None``, costs remain zero (backwards-compatible
+        with tests that do not require cost computation).
     generator:
         Optional :class:`torch.Generator` for reproducible stochastic samples.
 
     Returns
     -------
     Tensor
-        Scalar reward ``r_t``, shape ``(B,)`` float32.
-        Currently returns zeros (cost computation deferred to Phase 1F).
+        Scalar reward ``r_t = -total_cost_t``, shape ``(B,)`` float32.
+        Returns zeros when *cost_module* is ``None``.
     """
     B = state.inventory.shape[0]
     dev = state.inventory.device
@@ -183,11 +190,23 @@ def step(
     state.pipeline = new_pipeline
 
     # ------------------------------------------------------------------
-    # Step 9. Compute decomposed costs (stub; Phase 1F).
-    # state.costs stays zeros; reward is zero.
+    # Step 9. Compute decomposed costs.
+    # CostModule computes all 5 components and updates accumulators.
+    # Falls back to zeros when cost_module is None (backwards compatible).
     # ------------------------------------------------------------------
-    state.costs = torch.zeros(B, 5, dtype=torch.float32, device=dev)
-    reward = torch.zeros(B, dtype=torch.float32, device=dev)
+    if cost_module is not None:
+        state.costs = cost_module.compute(state.inventory, state.lost_sales, a_bar)
+    else:
+        state.costs = torch.zeros(B, 5, dtype=torch.float32, device=dev)
+
+    total_cost = state.costs.sum(dim=1)  # (B,)
+    state.cumulative_cost += total_cost
+    state.cumulative_costs_by_component += state.costs
+    reward = -total_cost
+
+    # Update stockout and cumulative-inventory accumulators.
+    state.stockout_steps += (state.lost_sales > 0).long()
+    state.cumulative_inventory += state.inventory
 
     # ------------------------------------------------------------------
     # Step 10. Advance time, set done flags.

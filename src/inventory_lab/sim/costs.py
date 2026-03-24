@@ -1,0 +1,219 @@
+"""Cost module: 5-component decomposed cost per docs/math_appendix.md A.6.
+
+One-period cost equation (C):
+
+    c_t = c_hold + c_lost + c_fixed + c_var + c_ship
+
+where:
+  c_hold  = sum_{n,k}  h[n,k]  * I[n,k,t]           (holding, all nodes)
+  c_lost  = sum_{n,k}  p[n,k]  * lost[n,k,t]         (lost-sales penalty, retailers only)
+  c_fixed = sum_e      K_e      * 1[any flow on e]    (fixed ordering, per-edge activation)
+  c_var   = sum_{e,k}  c_v[e,k] * a_bar[e,k,t]       (variable ordering, per unit)
+  c_ship  = sum_{e,k}  c_s[e,k] * a_bar[e,k,t]       (shipping, per unit)
+
+Cost parameter resolution (from docs/data_contract.md Data Source Authority):
+  h[n,k]   -- config.holding_cost[node_name], broadcast across K (sku_broadcast: uniform)
+  p[n,k]   -- config.lost_sales_penalty[node_name], broadcast across K, retailer-indexed
+  K_e      -- graph.edge_fixed_costs[e] (compiled, physical fixed/setup cost)
+               + config.fixed_order_cost[dst_node_name] (config, business ordering overhead)
+  c_v[e,k] -- config.variable_order_cost.default_per_unit (uniform default)
+  c_s[e,k] -- graph.edge_costs[e,k] (compiled transport cost)
+               + config.shipping_cost.default_per_unit (flat surcharge)
+
+state.costs column order: [holding, lost_sales_penalty, fixed_ordering, variable_ordering, shipping]
+
+MDP element: objective function.
+"""
+
+from __future__ import annotations
+
+import torch
+from torch import Tensor
+
+from inventory_lab.config.cost import CostConfig
+from inventory_lab.graph.types import CompiledGraph
+
+# Column indices in the (B, 5) cost tensor.
+COL_HOLDING = 0
+COL_LOST = 1
+COL_FIXED = 2
+COL_VAR = 3
+COL_SHIP = 4
+
+
+class CostModule:
+    """Resolves cost parameters at init and computes per-step costs on GPU.
+
+    Parameters
+    ----------
+    config:
+        Validated :class:`CostConfig` loaded from ``costs/*.yaml``.
+    graph:
+        Compiled graph.  Provides node names, edge endpoints, compiled
+        transport costs (``edge_costs``), and compiled fixed costs
+        (``edge_fixed_costs``).
+    device:
+        PyTorch device for all pre-computed tensors.
+    """
+
+    def __init__(
+        self,
+        config: CostConfig,
+        graph: CompiledGraph,
+        device: torch.device | str,
+    ) -> None:
+        self._device = torch.device(device)
+        N = graph.num_nodes
+        E = graph.num_edges
+        K = graph.num_skus
+
+        retailer_node_idxs = torch.where(graph.retailer_mask)[0].tolist()
+        N_ret = len(retailer_node_idxs)
+
+        # ------------------------------------------------------------------
+        # h[n,k]: (N, K) float32 -- holding cost per unit per node per SKU.
+        # sku_broadcast: uniform → same scalar for all K.
+        # Nodes not listed in config default to 0.
+        # ------------------------------------------------------------------
+        h = torch.zeros(N, K, dtype=torch.float32, device=self._device)
+        for n_idx in range(N):
+            name = graph.node_idx_to_name[n_idx]
+            if name in config.holding_cost:
+                h[n_idx, :] = config.holding_cost[name]
+        self._h = h  # (N, K)
+
+        # ------------------------------------------------------------------
+        # p[n,k]: (N_ret, K) float32 -- lost-sales penalty per retailer SKU.
+        # Indexed in the same order as graph.retailer_mask.
+        # Retailers not listed in config default to 0.
+        # ------------------------------------------------------------------
+        p = torch.zeros(N_ret, K, dtype=torch.float32, device=self._device)
+        for ret_pos, n_idx in enumerate(retailer_node_idxs):
+            name = graph.node_idx_to_name[n_idx]
+            if name in config.lost_sales_penalty:
+                p[ret_pos, :] = config.lost_sales_penalty[name]
+        self._p = p  # (N_ret, K)
+
+        # ------------------------------------------------------------------
+        # K_e: (E,) float32 -- total fixed cost per edge activation.
+        # = graph.edge_fixed_costs[e]  (compiled, per-shipment setup)
+        #   + config.fixed_order_cost at dst(e) (config, ordering overhead)
+        # Edges whose dst is not in config.fixed_order_cost contribute only
+        # the compiled component.
+        # ------------------------------------------------------------------
+        k_e = graph.edge_fixed_costs.clone().to(self._device)  # (E,) float32
+        for e_idx in range(E):
+            dst_name = graph.node_idx_to_name[int(graph.edge_dst[e_idx].item())]
+            if dst_name in config.fixed_order_cost:
+                k_e[e_idx] = k_e[e_idx] + config.fixed_order_cost[dst_name]
+        self._k_e = k_e  # (E,)
+
+        # ------------------------------------------------------------------
+        # c_v[e,k]: (E, K) float32 -- variable ordering cost per unit.
+        # Applied only to eligible (e,k) pairs via edge_sku_mask.
+        # Uses config.variable_order_cost.default_per_unit as a flat default.
+        # ------------------------------------------------------------------
+        c_v = (
+            torch.ones(E, K, dtype=torch.float32, device=self._device)
+            * config.variable_order_cost.default_per_unit
+        )
+        c_v = c_v * graph.edge_sku_mask.float()  # zero out ineligible pairs
+        self._c_v = c_v  # (E, K)
+
+        # ------------------------------------------------------------------
+        # c_s[e,k]: (E, K) float32 -- shipping cost per unit.
+        # = graph.edge_costs[e,k] (compiled transport)
+        #   + config.shipping_cost.default_per_unit (flat surcharge)
+        # Applied only to eligible (e,k) pairs.
+        # ------------------------------------------------------------------
+        c_s = (
+            graph.edge_costs.clone().to(self._device)
+            + config.shipping_cost.default_per_unit
+        )
+        c_s = c_s * graph.edge_sku_mask.float()
+        self._c_s = c_s  # (E, K)
+
+    # ------------------------------------------------------------------
+    # Public accessors (useful for tests and KPI module)
+    # ------------------------------------------------------------------
+
+    @property
+    def holding_costs(self) -> Tensor:
+        """(N, K) float32 holding cost per node per SKU."""
+        return self._h
+
+    @property
+    def lost_sales_penalties(self) -> Tensor:
+        """(N_ret, K) float32 lost-sales penalty per retailer per SKU."""
+        return self._p
+
+    @property
+    def fixed_costs_per_edge(self) -> Tensor:
+        """(E,) float32 total fixed cost per edge activation."""
+        return self._k_e
+
+    @property
+    def variable_costs(self) -> Tensor:
+        """(E, K) float32 variable ordering cost per unit."""
+        return self._c_v
+
+    @property
+    def shipping_costs(self) -> Tensor:
+        """(E, K) float32 shipping cost per unit."""
+        return self._c_s
+
+    # ------------------------------------------------------------------
+    # Core compute
+    # ------------------------------------------------------------------
+
+    def compute(
+        self,
+        inventory: Tensor,
+        lost_sales: Tensor,
+        a_bar_ek: Tensor,
+    ) -> Tensor:
+        """Compute the 5-component cost tensor for one period.
+
+        Implements equation (C) from docs/math_appendix.md A.6.
+        All operations are batched over B environments with no Python loops.
+
+        Parameters
+        ----------
+        inventory:
+            Post-step on-hand inventory, shape ``(B, N, K)`` float32.
+            This is the end-of-period stock after shipment deductions,
+            used for holding cost computation.
+        lost_sales:
+            Lost-sales quantities realized this period, shape
+            ``(B, N_ret, K)`` float32.
+        a_bar_ek:
+            Realized (post-rationing) shipments, shape ``(B, E, K)``
+            float32.
+
+        Returns
+        -------
+        Tensor
+            Shape ``(B, 5)`` float32, with columns:
+            [holding, lost_sales_penalty, fixed_ordering,
+             variable_ordering, shipping].
+        """
+        # Component 0: holding cost -- sum_{n,k} h[n,k] * I[b,n,k]
+        c_hold = (inventory * self._h.unsqueeze(0)).sum(dim=(1, 2))  # (B,)
+
+        # Component 1: lost-sales penalty -- sum_{n,k} p[n,k] * lost[b,n,k]
+        c_lost = (lost_sales * self._p.unsqueeze(0)).sum(dim=(1, 2))  # (B,)
+
+        # Component 2: fixed ordering -- sum_e K_e * 1[sum_k a_bar[b,e,k] > 0]
+        edge_activated = (a_bar_ek.sum(dim=2) > 0).float()  # (B, E)
+        c_fixed = (edge_activated * self._k_e.unsqueeze(0)).sum(dim=1)  # (B,)
+
+        # Component 3: variable ordering -- sum_{e,k} c_v[e,k] * a_bar[b,e,k]
+        c_var = (a_bar_ek * self._c_v.unsqueeze(0)).sum(dim=(1, 2))  # (B,)
+
+        # Component 4: shipping -- sum_{e,k} c_s[e,k] * a_bar[b,e,k]
+        c_ship = (a_bar_ek * self._c_s.unsqueeze(0)).sum(dim=(1, 2))  # (B,)
+
+        return torch.stack([c_hold, c_lost, c_fixed, c_var, c_ship], dim=1)  # (B, 5)
+
+
+__all__ = ["COL_FIXED", "COL_HOLDING", "COL_LOST", "COL_SHIP", "COL_VAR", "CostModule"]

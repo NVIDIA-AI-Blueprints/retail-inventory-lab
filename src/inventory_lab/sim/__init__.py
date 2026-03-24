@@ -1,9 +1,19 @@
 """Batched simulator state package."""
 
+from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
+from inventory_lab.sim.kpi import compute_episode_kpis
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.rationing import proportional_rationing
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step
 
-__all__ = ["DemandSampler", "LeadTimeModule", "SimState", "proportional_rationing", "step"]
+__all__ = [
+    "CostModule",
+    "DemandSampler",
+    "LeadTimeModule",
+    "SimState",
+    "compute_episode_kpis",
+    "proportional_rationing",
+    "step",
+]
