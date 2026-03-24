@@ -13,7 +13,7 @@ At the beginning of each session, follow this checklist before writing any code:
 
 ## Quick Reference
 
-- **Current phase:** Phase 1A (Config Schema) -- see `PLAN.md` Current Phase marker
+- **Current phase:** Phase 1B (Graph-to-Tensor Compiler) -- see `PLAN.md` Current Phase marker
 - **Baseline scenario:** 1 supplier, 2 warehouses, 2 retailers, 7 edges, 10 SKUs
 - **Key dimensions:** N=5, E=7, K=10, |F|=37, N_ret=2, L_max=5
 - **Source root:** `src/inventory_lab/`
@@ -186,6 +186,7 @@ Before starting any implementation phase, verify:
 3. `python -c "import inventory_lab; print(inventory_lab.__version__)"`
 4. `pytest --collect-only` (should find `conftest.py`, zero test failures)
 5. `ruff check src/ tests/` (should pass)
+6. `git config core.hooksPath .githooks` (ensures commit-msg hook is active; required on every fresh clone)
 
 ## Test Execution
 
