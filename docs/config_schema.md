@@ -272,11 +272,11 @@ bucket_semantics: discrete_arrival_buckets
 integer_projection: floor
 
 edge_groups:
-  supplier_to_warehouse:
+  INBOUND:
     mean: 3
-  warehouse_to_retail:
+  DELIVERY:
     mean: 2
-  warehouse_to_warehouse:
+  TRANSFER:
     mean: 2
 
 edge_overrides:
@@ -304,13 +304,13 @@ on_device_sampling: true
 seed_strategy: per_env_stream
 
 edge_groups:
-  supplier_to_warehouse:
+  INBOUND:
     mean: 3
     std: 1.0
-  warehouse_to_retail:
+  DELIVERY:
     mean: 2
     std: 0.5
-  warehouse_to_warehouse:
+  TRANSFER:
     mean: 2
     std: 0.5
 

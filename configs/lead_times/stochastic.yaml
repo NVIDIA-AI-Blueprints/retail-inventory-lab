@@ -9,13 +9,13 @@ on_device_sampling: true
 seed_strategy: per_env_stream
 
 edge_groups:
-  supplier_to_warehouse:
+  INBOUND:
     mean: 3
     std: 1.0
-  warehouse_to_retail:
+  DELIVERY:
     mean: 2
     std: 0.5
-  warehouse_to_warehouse:
+  TRANSFER:
     mean: 2
     std: 0.5
 
@@ -41,15 +41,16 @@ sampling:
 notes:
   description: >
     Stochastic lead times aligned with baseline_structure compiled edges.
-    Edge groups set defaults by lane_type; edge_overrides carry per-edge values
+    Edge-group keys match the lane_type column in compiled_edges.csv:
+    INBOUND, DELIVERY, TRANSFER. Edge overrides carry per-edge values
     that differ from the group default.
-    E-1 supplier(1)->warehouse_0(2): mean=3, std=1.0 (group default)
+    E-1 supplier(1)->warehouse_0(2): mean=3, std=1.0 (INBOUND group default)
     E-2 supplier(1)->warehouse_1(3): mean=5, std=1.5 (override)
-    E-3 warehouse_0(2)->retailer_0(4): mean=2, std=0.5 (group default)
-    E-4 warehouse_0(2)->retailer_1(5): mean=4, std=0.5 (group std, override mean)
+    E-3 warehouse_0(2)->retailer_0(4): mean=2, std=0.5 (DELIVERY group default)
+    E-4 warehouse_0(2)->retailer_1(5): mean=4, std=0.5 (DELIVERY group std, override mean)
     E-5 warehouse_1(3)->retailer_1(5): mean=1, std=0.3 (override)
-    E-6 warehouse_0(2)->warehouse_1(3): mean=2, std=0.5 (group default)
-    E-7 warehouse_1(3)->retailer_0(4): mean=3, std=0.5 (group std, override mean)
+    E-6 warehouse_0(2)->warehouse_1(3): mean=2, std=0.5 (TRANSFER group default)
+    E-7 warehouse_1(3)->retailer_0(4): mean=3, std=0.5 (DELIVERY group std, override mean)
     This YAML file is the authoritative source for lead-time values at runtime.
     The compiled graph CSVs retain lead_time_days as operational reference
     metadata but the simulator reads lead times from this config.

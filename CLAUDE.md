@@ -2,7 +2,14 @@
 
 ## Session Start
 
-At the beginning of each session, read `PLAN.md` to determine the current phase and what work remains. Do not begin implementation without knowing which phase is active.
+At the beginning of each session, follow this checklist before writing any code:
+
+1. Read `PLAN.md`. Find the **Current Phase** marker near the top. That is the only phase you may work on.
+2. Read the current phase's section in `PLAN.md` to understand its goal, files to create, key decisions, and acceptance criteria.
+3. Read the reference docs listed for the current phase (e.g., `docs/math_appendix.md` for simulator work, `docs/config_schema.md` for config work, `docs/data_contract.md` for graph/data work).
+4. Run the environment verification commands listed in the **Environment Verification** section below. Fix any failures before proceeding.
+5. Run `git status` to confirm you are on the correct branch or on `main` (if starting a new phase, create a fresh branch from `main`).
+6. Do not begin implementation until steps 1–5 are complete.
 
 ## Purpose
 

@@ -5,11 +5,11 @@ bucket_semantics: discrete_arrival_buckets
 integer_projection: floor
 
 edge_groups:
-  supplier_to_warehouse:
+  INBOUND:
     mean: 3
-  warehouse_to_retail:
+  DELIVERY:
     mean: 2
-  warehouse_to_warehouse:
+  TRANSFER:
     mean: 2
 
 edge_overrides:
@@ -25,14 +25,15 @@ edge_overrides:
 notes:
   description: >
     Fixed lead times aligned with baseline_structure compiled edges.
-    Edge groups set defaults by lane_type; edge_overrides carry per-edge values
+    Edge-group keys match the lane_type column in compiled_edges.csv:
+    INBOUND, DELIVERY, TRANSFER. Edge overrides carry per-edge values
     that differ from the group default.
-    E-1 supplier(1)->warehouse_0(2): 3d (group default)
+    E-1 supplier(1)->warehouse_0(2): 3d (INBOUND group default)
     E-2 supplier(1)->warehouse_1(3): 5d (override)
-    E-3 warehouse_0(2)->retailer_0(4): 2d (group default)
+    E-3 warehouse_0(2)->retailer_0(4): 2d (DELIVERY group default)
     E-4 warehouse_0(2)->retailer_1(5): 4d (override)
     E-5 warehouse_1(3)->retailer_1(5): 1d (override)
-    E-6 warehouse_0(2)->warehouse_1(3): 2d (group default)
+    E-6 warehouse_0(2)->warehouse_1(3): 2d (TRANSFER group default)
     E-7 warehouse_1(3)->retailer_0(4): 3d (override)
     This YAML file is the authoritative source for lead-time values at runtime.
     The compiled graph CSVs retain lead_time_days as operational reference
