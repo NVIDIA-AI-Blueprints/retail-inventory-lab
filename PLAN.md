@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Phase 1D: Demand and Lead-Time Modules** — not started
+**Phase 1E: Transition Kernel** — not started
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]` (e.g., `### [DONE] Phase 1A: Config Schema (Pydantic Models)`). This file is the single source of truth for which phase is active.
 
@@ -176,7 +176,7 @@ Note: `lead_times` and `L_max` are **not** produced by the graph compiler. They 
 
 ---
 
-### Phase 1D: Demand and Lead-Time Modules
+### [DONE] Phase 1D: Demand and Lead-Time Modules
 
 **Goal:** GPU-side stochastic samplers for exogenous information.
 
