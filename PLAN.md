@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Phase 1C: Batched Simulator State** — not started
+**Phase 1D: Demand and Lead-Time Modules** — not started
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]` (e.g., `### [DONE] Phase 1A: Config Schema (Pydantic Models)`). This file is the single source of truth for which phase is active.
 
@@ -142,7 +142,7 @@ Note: `lead_times` and `L_max` are **not** produced by the graph compiler. They 
 
 ---
 
-### Phase 1C: Batched Simulator State
+### [DONE] Phase 1C: Batched Simulator State
 
 **Goal:** Define the `SimState` container holding all per-environment state on GPU.
 
