@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Phase 1B: Graph-to-Tensor Compiler** — not started
+**Phase 1C: Batched Simulator State** — not started
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]` (e.g., `### [DONE] Phase 1A: Config Schema (Pydantic Models)`). This file is the single source of truth for which phase is active.
 
@@ -107,7 +107,7 @@ Build the config layer, graph compiler, state representation, transition kernel,
 
 ---
 
-### Phase 1B: Graph-to-Tensor Compiler
+### [DONE] Phase 1B: Graph-to-Tensor Compiler
 
 **Goal:** Load the 6 compiled-graph CSVs and produce indexed GPU tensors that the simulator consumes at runtime.
 
