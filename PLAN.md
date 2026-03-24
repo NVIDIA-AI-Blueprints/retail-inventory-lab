@@ -126,12 +126,13 @@ Build the config layer, graph compiler, state representation, transition kernel,
 | `edge_sku_mask` | `(E, K)` | Bool from `compiled_edge_skus.csv` |
 | `action_map` | `(|F|,) -> (E, K)` | Eligible (edge, SKU) pair index |
 | `inbound_edges`, `outbound_edges` | padded per-node | Derived from edge endpoints |
-| `lead_times` | `(E, K)` | Edge defaults + SKU overrides resolved |
 | `edge_costs` | `(E, K)` | Variable costs resolved |
 | `edge_ship_bounds` | `(E, 2)` | Min/max shipment quantities |
 | `retailer_mask` | `(N,)` | Bool marking demand-bearing nodes |
 | `capacity_pools` | structured | From capacity CSVs |
-| `L_max` | scalar | Max lead time across all edges |
+| `lane_types` | `(E,)` | Lane type enum from `compiled_edges.csv`, used by lead-time config to resolve edge-groups |
+
+Note: `lead_times` and `L_max` are **not** produced by the graph compiler. They are constructed from `lead_times/*.yaml` by the config layer. See `docs/data_contract.md`.
 
 **Acceptance:**
 - Baseline-structure CSVs compile to tensors with shapes: N=5, E=7, K=10, |F|=37.
@@ -192,8 +193,10 @@ Build the config layer, graph compiler, state representation, transition kernel,
 - Returns `(B, N_ret, K)` tensor on device.
 
 **Lead-time module:**
-- For fixed mode: returns precomputed `(E, K)` int tensor (from graph compiler).
-- Stochastic mode deferred to a later milestone.
+- Constructs `(E, K)` mu tensor (and sigma tensor for stochastic mode) from `lead_times/*.yaml`, resolved through edge-groups, edge-overrides, and SKU broadcasting. Uses `lane_types` from the graph compiler to map edge-group keys to edges.
+- For fixed mode: returns precomputed `(E, K)` int tensor from the resolved YAML config values.
+- For stochastic mode: samples `Normal(mu, sigma)`, clamps to `{1, ..., L_max}`, rounds to integer, on GPU using per-env streams.
+- `L_max` is computed from the lead-time config, not from the compiled graph.
 
 **Acceptance:**
 - Normal demand sampler runs on GPU, respects mean/std, produces non-negative integers.

@@ -243,48 +243,115 @@ target_nodes:
 
 ## Lead-Time Model Schema
 
-This config defines deterministic or stochastic delays on edges.
+This config defines deterministic or stochastic delays on edges. The lead-time
+YAML config is the **authoritative source** for all lead-time parameters at
+simulation runtime. The compiled graph's `lead_time_days` column is retained as
+operational reference metadata but is not consumed by the simulator.
 
 ### Required concepts
 
-- scope by edge or edge class
-- mode: fixed or stochastic
-- distribution family where stochastic
-- support/bounds where needed
+- scope by edge or edge class (via `edge_groups` keyed by `lane_type`)
+- mode: `fixed` or `stochastic`
+- distribution family: `deterministic` or `normal` (extensible)
+- `mean` per edge-group and optional per-edge override (required in all modes)
+- `std` per edge-group (required when `mode: stochastic`); optional in edge overrides (inherits from group)
+- support/bounds: `clamp_min`, `clamp_max`
 - pipeline bucket semantics
-- disruption override hooks
+- integer projection rule
+- device-side sampling settings (stochastic mode)
+- SKU broadcasting rule
+- disruption override hooks (future)
 
-### Example
+### Fixed example
 
 ```yaml
 name: fixed_baseline_lead_times
 mode: fixed
+family: deterministic
 bucket_semantics: discrete_arrival_buckets
+integer_projection: floor
 
 edge_groups:
   supplier_to_warehouse:
-    lead_time: 3
+    mean: 3
   warehouse_to_retail:
-    lead_time: 2
+    mean: 2
   warehouse_to_warehouse:
-    lead_time: 2
+    mean: 2
 
 edge_overrides:
   E-2:
-    lead_time: 5
+    mean: 5
   E-4:
-    lead_time: 4
+    mean: 4
   E-5:
-    lead_time: 1
+    mean: 1
   E-7:
-    lead_time: 3
+    mean: 3
 ```
+
+### Stochastic example
+
+```yaml
+name: stochastic_baseline_lead_times
+mode: stochastic
+family: normal
+bucket_semantics: discrete_arrival_buckets
+clamp_min: 1
+clamp_max: null
+integer_projection: round
+on_device_sampling: true
+seed_strategy: per_env_stream
+
+edge_groups:
+  supplier_to_warehouse:
+    mean: 3
+    std: 1.0
+  warehouse_to_retail:
+    mean: 2
+    std: 0.5
+  warehouse_to_warehouse:
+    mean: 2
+    std: 0.5
+
+edge_overrides:
+  E-2:
+    mean: 5
+    std: 1.5
+  E-4:
+    mean: 4
+  E-5:
+    mean: 1
+    std: 0.3
+  E-7:
+    mean: 3
+
+sku_broadcast: uniform
+
+sampling:
+  dtype: float32
+  device_source: simulator_device
+  deterministic_replay_supported: true
+```
+
+### Future-supported concepts
+
+- non-normal distribution families (lognormal, discrete empirical)
+- per-SKU lead-time parameter overrides
+- disruption-driven lead-time shocks
+- time-varying lead-time regimes
 
 ### Validation rules
 
-- all referenced edges must exist
-- lead times must be nonnegative integers for bucketed pipelines
-- stochastic families must define all required parameters
+- `mean` must be a positive value in all edge-groups and edge-overrides
+- `std` must be non-negative when present
+- `std` is required in every edge-group when `mode: stochastic`; in edge overrides it is optional (inherits from its edge-group)
+- `clamp_min >= 1` (pipeline bucket semantics require at least 1 period)
+- all edge IDs in `edge_overrides` must exist in the compiled graph
+- all `lane_type` keys in `edge_groups` must match lane types in `compiled_edges.csv`
+- `integer_projection` must be one of `floor`, `round`, `ceil`
+- when `mode: stochastic`, `on_device_sampling` and `seed_strategy` must be specified
+- when `sku_broadcast: uniform`, the same `(mean, std)` applies to all eligible SKUs on an edge
 
 ---
 

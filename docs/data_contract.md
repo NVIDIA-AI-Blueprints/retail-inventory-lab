@@ -65,7 +65,7 @@ SKU tensor indices are assigned by sorting `sku_id` values from `compiled_edge_s
 | $K$            | 10    | Unique SKUs in `compiled_edge_skus.csv` |
 | $\|\mathcal{F}\|$ | 37    | Total rows in `compiled_edge_skus.csv` |
 | $N_{\text{ret}}$ | 2   | Nodes with `node_type=RETAILER` |
-| $L_{\max}$     | 5     | Max `lead_time_days` across all edges and SKU overrides |
+| $L_{\max}$     | 5     | Max `mean` across all edge-groups and edge-overrides in `lead_times/*.yaml` |
 
 ### Per-Edge Eligible SKU Counts
 
@@ -85,13 +85,13 @@ SKU tensor indices are assigned by sorting `sku_id` values from `compiled_edge_s
 ## Data Source Authority
 
 When both a YAML config file and a compiled CSV define the same quantity, the
-**compiled CSV is authoritative for graph-structural and edge-level parameters**.
-YAML configs are authoritative for simulation-level, policy-level, and
-evaluation-level settings.
+**compiled CSV is authoritative for graph-structural parameters** (topology,
+eligibility, shipment bounds, transport costs). YAML configs are authoritative
+for simulation-level parameters (lead times, demand, costs, policies).
 
 | Parameter               | Authoritative Source           | Notes |
 |-------------------------|-------------------------------|-------|
-| Lead times per edge/SKU | `compiled_edges.csv` + `compiled_edge_skus.csv` | YAML `lead_times/fixed.yaml` documents the same values for human readability but the simulator reads from compiled tensors |
+| Lead times per edge/SKU | `lead_times/*.yaml`           | Authoritative for simulation. `compiled_edges.csv` retains `lead_time_days` as operational reference metadata but is not consumed by the simulator for lead-time values. |
 | Edge transport costs    | `compiled_edges.csv` + `compiled_edge_skus.csv` | `cost_per_unit`, `cost_per_shipment` |
 | Edge shipment bounds    | `compiled_edges.csv` + `compiled_edge_skus.csv` | `min_ship_qty`, `max_ship_qty` |
 | Node holding costs      | `costs/baseline_costs.yaml`   | Node-level, not in compiled graph |
@@ -159,6 +159,14 @@ independently. Total demand at a retailer is approximately `K_active * mean`.
 `costs/baseline_costs.yaml` defines per-node holding costs and lost-sales penalties.
 These apply uniformly to all SKUs at each node. Per-SKU cost overrides may be added
 via optional `per_sku` sections in the cost config.
+
+### Lead Times
+
+`lead_times/*.yaml` defines per-edge `(mean, std)` through edge-groups (by
+`lane_type`) and optional per-edge overrides. When `sku_broadcast: uniform`
+(the default), every eligible SKU on an edge uses the same lead-time
+parameters. Per-SKU lead-time overrides may be added via optional `per_sku`
+sections in the lead-time config.
 
 ### (s,S) Policy Parameters
 
@@ -250,4 +258,4 @@ After graph compilation, the following counts must hold for the baseline structu
 | Warehouse nodes                    | 2        |
 | Capacity constraint buckets        | 4        |
 | Capacity constraint member entries | 8        |
-| Max lead time (L_max)              | 5        |
+| Max lead time (L_max)              | 5        | From `lead_times/*.yaml`, not compiled CSVs |
