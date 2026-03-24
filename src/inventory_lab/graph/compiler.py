@@ -1,0 +1,447 @@
+"""Graph-to-tensor compiler.
+
+Loads the 6 compiled-graph CSVs from a directory and produces a
+:class:`CompiledGraph` with all index tensors placed on ``device``.
+
+Loading order follows the spec in ``configs/networks/COMPILED_GRAPH_SPEC.md``:
+  1. compiled_graphs.csv
+  2. compiled_nodes.csv
+  3. compiled_edges.csv
+  4. compiled_edge_skus.csv
+  5. compiled_capacity_constraints.csv
+  6. compiled_capacity_constraint_members.csv
+"""
+
+from __future__ import annotations
+
+import datetime
+import math
+from pathlib import Path
+
+import torch
+
+from inventory_lab.graph.types import (
+    LANE_TYPE_MAP,
+    NODE_TYPE_MAP,
+    CapacityPools,
+    CompiledGraph,
+)
+
+# ---------------------------------------------------------------------------
+# Public entry point
+# ---------------------------------------------------------------------------
+
+
+def compile_graph(
+    csv_dir: str | Path,
+    device: str | torch.device = "cpu",
+) -> CompiledGraph:
+    """Load CSVs from *csv_dir* and return a :class:`CompiledGraph`.
+
+    Parameters
+    ----------
+    csv_dir:
+        Directory that contains the 6 compiled-graph CSV files.
+    device:
+        PyTorch device string or object.  All tensors are placed here.
+
+    Raises
+    ------
+    FileNotFoundError
+        If any required CSV is missing.
+    ValueError
+        If the graph data is structurally invalid (unknown endpoints, etc.).
+    """
+    csv_dir = Path(csv_dir)
+    dev = torch.device(device)
+
+    # ------------------------------------------------------------------
+    # Step 1: compiled_graphs.csv
+    # ------------------------------------------------------------------
+    graphs_rows = _read_csv(csv_dir / "compiled_graphs.csv")
+    if not graphs_rows:
+        raise ValueError("compiled_graphs.csv is empty")
+    meta = graphs_rows[0]
+    compiled_graph_id: str = meta["compiled_graph_id"]
+    graph_name: str = meta["graph_name"]
+
+    # ------------------------------------------------------------------
+    # Step 2: compiled_nodes.csv
+    # ------------------------------------------------------------------
+    nodes_rows = _read_csv(csv_dir / "compiled_nodes.csv")
+    nodes_rows = [r for r in nodes_rows if r["compiled_graph_id"] == compiled_graph_id]
+    # Sort by node_id for stable tensor indexing
+    nodes_rows.sort(key=lambda r: int(r["node_id"]))
+
+    node_id_to_idx: dict[int, int] = {}
+    node_idx_to_name: dict[int, str] = {}
+    node_type_list: list[int] = []
+
+    for idx, row in enumerate(nodes_rows):
+        nid = int(row["node_id"])
+        ntype_str = row["node_type"].strip().upper()
+        if ntype_str not in NODE_TYPE_MAP:
+            raise ValueError(f"Unknown node_type '{ntype_str}' for node_id={nid}")
+        node_id_to_idx[nid] = idx
+        # Build a readable name: e.g. "SUPPLIER_1" -> used internally; the
+        # data_contract canonical names are inferred from type+order.
+        node_idx_to_name[idx] = f"{ntype_str.lower()}_{nid}"
+        node_type_list.append(NODE_TYPE_MAP[ntype_str])
+
+    N = len(nodes_rows)
+    if N == 0:
+        raise ValueError("compiled_nodes.csv contains no rows for this graph_id")
+
+    node_types_t = torch.tensor(node_type_list, dtype=torch.int64, device=dev)
+
+    # ------------------------------------------------------------------
+    # Step 3: compiled_edges.csv
+    # ------------------------------------------------------------------
+    edges_rows = _read_csv(csv_dir / "compiled_edges.csv")
+    edges_rows = [r for r in edges_rows if r["compiled_graph_id"] == compiled_graph_id]
+    # Stable ordering by edge_id (lexicographic; E-1 < E-2 ... < E-7 etc.)
+    edges_rows.sort(key=lambda r: _edge_sort_key(r["edge_id"]))
+
+    edge_id_to_idx: dict[str, int] = {}
+    edge_src_list: list[int] = []
+    edge_dst_list: list[int] = []
+    lane_type_list: list[int] = []
+    edge_priority_list: list[int] = []
+    edge_cost_per_unit: list[float] = []
+    edge_cost_per_ship: list[float] = []
+    edge_min_ship: list[float] = []
+    edge_max_ship: list[float] = []
+    # Map lane_id -> edge_idx (for capacity member resolution)
+    lane_id_to_edge_idx: dict[int, int] = {}
+
+    for idx, row in enumerate(edges_rows):
+        eid = row["edge_id"].strip()
+        from_nid = int(row["from_node_id"])
+        to_nid = int(row["to_node_id"])
+
+        if from_nid not in node_id_to_idx:
+            raise ValueError(
+                f"Edge {eid}: from_node_id={from_nid} not in compiled_nodes"
+            )
+        if to_nid not in node_id_to_idx:
+            raise ValueError(
+                f"Edge {eid}: to_node_id={to_nid} not in compiled_nodes"
+            )
+
+        lane_str = row["lane_type"].strip().upper()
+        if lane_str not in LANE_TYPE_MAP:
+            raise ValueError(f"Edge {eid}: unknown lane_type '{lane_str}'")
+
+        edge_id_to_idx[eid] = idx
+        edge_src_list.append(node_id_to_idx[from_nid])
+        edge_dst_list.append(node_id_to_idx[to_nid])
+        lane_type_list.append(LANE_TYPE_MAP[lane_str])
+        edge_priority_list.append(int(row["priority_rank"]))
+        edge_cost_per_unit.append(float(row["cost_per_unit"]))
+        edge_cost_per_ship.append(_parse_float_or(row.get("cost_per_shipment", ""), 0.0))
+        edge_min_ship.append(_parse_float_or(row.get("min_ship_qty", ""), 0.0))
+        edge_max_ship.append(_parse_float_or(row.get("max_ship_qty", ""), math.inf))
+        lane_id_to_edge_idx[int(row["lane_id"])] = idx
+
+    E = len(edges_rows)
+    if E == 0:
+        raise ValueError("compiled_edges.csv contains no rows for this graph_id")
+
+    edge_src_t = torch.tensor(edge_src_list, dtype=torch.int64, device=dev)
+    edge_dst_t = torch.tensor(edge_dst_list, dtype=torch.int64, device=dev)
+    lane_types_t = torch.tensor(lane_type_list, dtype=torch.int64, device=dev)
+    edge_priority_t = torch.tensor(edge_priority_list, dtype=torch.int64, device=dev)
+
+    # ------------------------------------------------------------------
+    # Step 4: compiled_edge_skus.csv
+    # ------------------------------------------------------------------
+    edge_skus_rows = _read_csv(csv_dir / "compiled_edge_skus.csv")
+    edge_skus_rows = [
+        r for r in edge_skus_rows if r["compiled_graph_id"] == compiled_graph_id
+    ]
+
+    # Build sorted SKU index from unique sku_id values
+    all_sku_ids = sorted({int(r["sku_id"]) for r in edge_skus_rows})
+    sku_id_to_idx: dict[int, int] = {sid: i for i, sid in enumerate(all_sku_ids)}
+    K = len(all_sku_ids)
+    if K == 0:
+        raise ValueError("compiled_edge_skus.csv contains no SKUs for this graph_id")
+
+    # Build edge_sku_mask (E, K) and resolve per-(edge,SKU) cost/min overrides
+    edge_sku_mask_arr = [[False] * K for _ in range(E)]
+    # cost_per_unit resolved: start with edge default, apply SKU override
+    edge_costs_arr = [[edge_cost_per_unit[e] for _ in range(K)] for e in range(E)]
+    # min_ship_qty resolved per (edge, SKU)
+    edge_sku_min_arr = [[edge_min_ship[e] for _ in range(K)] for e in range(E)]
+
+    for row in edge_skus_rows:
+        eid = row["edge_id"].strip()
+        if eid not in edge_id_to_idx:
+            raise ValueError(
+                f"compiled_edge_skus references unknown edge_id '{eid}'"
+            )
+        e = edge_id_to_idx[eid]
+        k = sku_id_to_idx[int(row["sku_id"])]
+        edge_sku_mask_arr[e][k] = True
+
+        cpu_override = row.get("cost_per_unit", "").strip()
+        if cpu_override:
+            edge_costs_arr[e][k] = float(cpu_override)
+
+        msq_override = row.get("min_ship_qty", "").strip()
+        if msq_override:
+            edge_sku_min_arr[e][k] = float(msq_override)
+
+    edge_sku_mask_t = torch.tensor(edge_sku_mask_arr, dtype=torch.bool, device=dev)  # (E,K)
+    edge_costs_t = torch.tensor(edge_costs_arr, dtype=torch.float32, device=dev)     # (E,K)
+    edge_sku_min_t = torch.tensor(edge_sku_min_arr, dtype=torch.float32, device=dev) # (E,K)
+
+    # action_edge, action_sku: indices of eligible (edge,SKU) pairs, sorted by (edge, sku)
+    F_pairs = [
+        (e, k)
+        for e in range(E)
+        for k in range(K)
+        if edge_sku_mask_arr[e][k]
+    ]
+    F = len(F_pairs)
+    action_edge_t = torch.tensor([p[0] for p in F_pairs], dtype=torch.int64, device=dev)
+    action_sku_t  = torch.tensor([p[1] for p in F_pairs], dtype=torch.int64, device=dev)
+
+    # ------------------------------------------------------------------
+    # Derived node masks
+    # ------------------------------------------------------------------
+    retailer_mask_t = node_types_t == NODE_TYPE_MAP["RETAILER"]
+    supplier_mask_t = node_types_t == NODE_TYPE_MAP["SUPPLIER"]
+
+    # ------------------------------------------------------------------
+    # Padded adjacency lists
+    # ------------------------------------------------------------------
+    inbound_edges_t, outbound_edges_t = _build_adjacency(
+        N, E, edge_src_list, edge_dst_list, dev
+    )
+
+    # ------------------------------------------------------------------
+    # Edge cost/bounds tensors
+    # ------------------------------------------------------------------
+    edge_fixed_costs_t = torch.tensor(edge_cost_per_ship, dtype=torch.float32, device=dev)
+    edge_ship_bounds_arr = list(zip(edge_min_ship, edge_max_ship, strict=True))
+    edge_ship_bounds_t = torch.tensor(
+        edge_ship_bounds_arr, dtype=torch.float32, device=dev
+    )  # (E, 2)
+
+    # ------------------------------------------------------------------
+    # Step 5 & 6: capacity constraints
+    # ------------------------------------------------------------------
+    cap_constraints_rows = _read_csv(csv_dir / "compiled_capacity_constraints.csv")
+    cap_constraints_rows = [
+        r for r in cap_constraints_rows
+        if r["compiled_graph_id"] == compiled_graph_id
+    ]
+    cap_members_rows = _read_csv(csv_dir / "compiled_capacity_constraint_members.csv")
+    cap_members_rows = [
+        r for r in cap_members_rows
+        if r["compiled_graph_id"] == compiled_graph_id
+    ]
+
+    capacity_pools = _build_capacity_pools(
+        E, cap_constraints_rows, cap_members_rows, lane_id_to_edge_idx, dev
+    )
+
+    return CompiledGraph(
+        compiled_graph_id=compiled_graph_id,
+        graph_name=graph_name,
+        num_nodes=N,
+        num_edges=E,
+        num_skus=K,
+        num_actions=F,
+        node_id_to_idx=node_id_to_idx,
+        edge_id_to_idx=edge_id_to_idx,
+        sku_id_to_idx=sku_id_to_idx,
+        node_idx_to_name=node_idx_to_name,
+        node_types=node_types_t,
+        retailer_mask=retailer_mask_t,
+        supplier_mask=supplier_mask_t,
+        edge_src=edge_src_t,
+        edge_dst=edge_dst_t,
+        lane_types=lane_types_t,
+        edge_priority=edge_priority_t,
+        edge_sku_mask=edge_sku_mask_t,
+        action_edge=action_edge_t,
+        action_sku=action_sku_t,
+        inbound_edges=inbound_edges_t,
+        outbound_edges=outbound_edges_t,
+        edge_costs=edge_costs_t,
+        edge_fixed_costs=edge_fixed_costs_t,
+        edge_ship_bounds=edge_ship_bounds_t,
+        edge_sku_min_ship=edge_sku_min_t,
+        capacity_pools=capacity_pools,
+        device=dev,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+
+
+def _read_csv(path: Path) -> list[dict[str, str]]:
+    """Read a CSV file and return a list of dicts (one per row)."""
+    if not path.exists():
+        raise FileNotFoundError(f"Required CSV not found: {path}")
+    rows: list[dict[str, str]] = []
+    with path.open(newline="", encoding="utf-8") as fh:
+        lines = [ln.rstrip("\n\r") for ln in fh if ln.strip()]
+    if not lines:
+        return rows
+    headers = [h.strip() for h in lines[0].split(",")]
+    for line in lines[1:]:
+        values = line.split(",")
+        # Pad with empty strings if the row is shorter than the header
+        while len(values) < len(headers):
+            values.append("")
+        rows.append({h: v.strip() for h, v in zip(headers, values, strict=False)})
+    return rows
+
+
+def _parse_float_or(value: str, default: float) -> float:
+    """Return float(value) if non-empty, else default."""
+    v = value.strip()
+    if v == "":
+        return default
+    return float(v)
+
+
+def _edge_sort_key(edge_id: str) -> tuple[str, int]:
+    """Sort key for edge IDs like 'E-1', 'E-7', 'E-10'.
+
+    Returns (prefix, numeric_suffix) so that 'E-2' < 'E-10'.
+    """
+    parts = edge_id.rsplit("-", 1)
+    try:
+        return (parts[0], int(parts[1]))
+    except (IndexError, ValueError):
+        return (edge_id, 0)
+
+
+def _build_adjacency(
+    N: int,
+    E: int,
+    edge_src: list[int],
+    edge_dst: list[int],
+    device: torch.device,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Build padded inbound and outbound edge-index tensors.
+
+    Returns
+    -------
+    inbound_edges  : (N, max_in_degree)  int64, padding = -1
+    outbound_edges : (N, max_out_degree) int64, padding = -1
+    """
+    inbound: list[list[int]] = [[] for _ in range(N)]
+    outbound: list[list[int]] = [[] for _ in range(N)]
+    for e, (src, dst) in enumerate(zip(edge_src, edge_dst, strict=True)):
+        outbound[src].append(e)
+        inbound[dst].append(e)
+
+    max_in = max((len(lst) for lst in inbound), default=0)
+    max_out = max((len(lst) for lst in outbound), default=0)
+    # Ensure at least width 1 so shape is well-defined
+    max_in = max(max_in, 1)
+    max_out = max(max_out, 1)
+
+    in_arr = [lst + [-1] * (max_in - len(lst)) for lst in inbound]
+    out_arr = [lst + [-1] * (max_out - len(lst)) for lst in outbound]
+
+    return (
+        torch.tensor(in_arr, dtype=torch.int64, device=device),
+        torch.tensor(out_arr, dtype=torch.int64, device=device),
+    )
+
+
+def _build_capacity_pools(
+    E: int,
+    constraints_rows: list[dict[str, str]],
+    members_rows: list[dict[str, str]],
+    lane_id_to_edge_idx: dict[int, int],
+    device: torch.device,
+) -> CapacityPools:
+    """Build CapacityPools tensors from constraint and member CSV rows.
+
+    Strategy: one pool per distinct capacity_pool_id.  Daily cap = sum of
+    bucket totals divided by number of simulation days in that bucket,
+    averaged across all buckets for the pool (simplified precomputation).
+
+    For Phase 1B we use a simple approach: compute the average daily capacity
+    across all buckets for each pool, store as a scalar per pool.
+    The simulator can refine this to time-varying caps in a later phase.
+    """
+    if not constraints_rows:
+        # No capacity constraints: all edges unconstrained
+        edge_pool_idx = torch.full((E,), -1, dtype=torch.int64, device=device)
+        pool_daily_cap = torch.zeros(0, dtype=torch.float32, device=device)
+        pool_edge_coeff = torch.zeros(E, dtype=torch.float32, device=device)
+        return CapacityPools(edge_pool_idx, pool_daily_cap, pool_edge_coeff)
+
+    # Gather pool_ids in sorted order for stable indexing
+    pool_ids_sorted = sorted({int(r["capacity_pool_id"]) for r in constraints_rows})
+    pool_id_to_idx: dict[int, int] = {pid: i for i, pid in enumerate(pool_ids_sorted)}
+    # Compute per-pool average daily capacity across its time buckets
+    pool_total_cap: dict[int, float] = {pid: 0.0 for pid in pool_ids_sorted}
+    pool_total_days: dict[int, float] = {pid: 0.0 for pid in pool_ids_sorted}
+
+    for row in constraints_rows:
+        pid = int(row["capacity_pool_id"])
+        cap_val = float(row["capacity_value"])
+        start = _parse_date(row["bucket_start_ts"])
+        end = _parse_date(row["bucket_end_ts"])
+        days = max((end - start).days, 1)
+        pool_total_cap[pid] += cap_val
+        pool_total_days[pid] += days
+
+    pool_daily_cap_list = [
+        pool_total_cap[pid] / pool_total_days[pid]
+        for pid in pool_ids_sorted
+    ]
+    pool_daily_cap_t = torch.tensor(pool_daily_cap_list, dtype=torch.float32, device=device)
+
+    # Assign each edge to a pool via member table (member_type=LANE)
+    edge_pool_idx_list = [-1] * E
+    edge_coeff_list = [0.0] * E
+
+    for row in members_rows:
+        if row["member_type"].strip().upper() != "LANE":
+            continue
+        lane_id = int(row["member_id"])
+        if lane_id not in lane_id_to_edge_idx:
+            continue
+        e = lane_id_to_edge_idx[lane_id]
+        # Find which constraint this member belongs to, then get pool_id
+        constraint_id = row["capacity_constraint_id"].strip()
+        # Find pool_id for this constraint
+        pool_id = _find_pool_id(constraint_id, constraints_rows)
+        if pool_id is None:
+            continue
+        edge_pool_idx_list[e] = pool_id_to_idx[pool_id]
+        edge_coeff_list[e] = float(row["coefficient"])
+
+    edge_pool_idx_t = torch.tensor(edge_pool_idx_list, dtype=torch.int64, device=device)
+    pool_edge_coeff_t = torch.tensor(edge_coeff_list, dtype=torch.float32, device=device)
+
+    return CapacityPools(edge_pool_idx_t, pool_daily_cap_t, pool_edge_coeff_t)
+
+
+def _find_pool_id(
+    constraint_id: str,
+    constraints_rows: list[dict[str, str]],
+) -> int | None:
+    for row in constraints_rows:
+        if row["capacity_constraint_id"].strip() == constraint_id:
+            return int(row["capacity_pool_id"])
+    return None
+
+
+def _parse_date(ts_str: str) -> datetime.date:
+    """Parse an ISO date string (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS) to datetime.date."""
+    ts_str = ts_str.strip().split("T")[0]
+    parts = ts_str.split("-")
+    return datetime.date(int(parts[0]), int(parts[1]), int(parts[2]))
