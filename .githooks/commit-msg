@@ -1,12 +1,10 @@
 #!/bin/sh
 # Ensure every commit credits Claude as co-author.
 # Activated via: git config core.hooksPath .githooks
+#
+# Uses git interpret-trailers which correctly places the trailer after a
+# blank line separator and is idempotent (won't duplicate an existing trailer).
 
-COMMIT_MSG_FILE="$1"
-TRAILER="Co-Authored-By: Claude <claude@anthropic.com>"
-
-if ! grep -qF "$TRAILER" "$COMMIT_MSG_FILE"; then
-    # Append a blank line before the trailer if the file doesn't already end with one
-    tail -c1 "$COMMIT_MSG_FILE" | grep -qx '' || echo "" >> "$COMMIT_MSG_FILE"
-    echo "$TRAILER" >> "$COMMIT_MSG_FILE"
-fi
+git interpret-trailers \
+    --trailer "Co-Authored-By: Claude <claude@anthropic.com>" \
+    --in-place "$1"
