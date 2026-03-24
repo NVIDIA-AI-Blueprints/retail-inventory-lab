@@ -2,6 +2,8 @@
 
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.rationing import proportional_rationing
 from inventory_lab.sim.state import SimState
+from inventory_lab.sim.transition import step
 
-__all__ = ["DemandSampler", "LeadTimeModule", "SimState"]
+__all__ = ["DemandSampler", "LeadTimeModule", "SimState", "proportional_rationing", "step"]

@@ -1,0 +1,201 @@
+"""Transition kernel for the multi-echelon inventory MDP.
+
+Implements the 10-step transition function from docs/math_appendix.md A.5 as a
+single batched GPU function operating on (B, ...) tensors.
+
+The ten steps in order:
+  1. Receive arrivals     -- pipeline[:,:,:,0] scatter-added to inventory by edge_dst
+  2. Realize inventory    -- add arrivals; supplier nodes are treated as infinite stock
+  3. Sample demand        -- call DemandSampler
+  4. Fulfillment/lost sales -- min(inv, demand); deduct sales; record lost
+  5. Controller action    -- provided externally (parameter)
+  6. Constraint enforcement -- proportional rationing + edge bounds + capacity pools
+  7. Deduct shipments     -- subtract a_bar from source inventory (skip suppliers)
+  8. Pipeline shift       -- roll pipeline, insert new shipments at lead-time bucket
+  9. Compute costs        -- stub returning zeros (implemented in Phase 1F)
+ 10. Advance time         -- increment time_step, set done flags
+
+All hot-path operations are vectorised over the batch dimension B.
+No Python loops over environments or nodes.
+
+MDP element: transition function.
+"""
+
+from __future__ import annotations
+
+import torch
+from torch import Tensor
+
+from inventory_lab.graph.types import CompiledGraph
+from inventory_lab.sim.demand import DemandSampler
+from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.rationing import proportional_rationing
+from inventory_lab.sim.state import SimState
+
+
+def step(
+    state: SimState,
+    actions: Tensor,
+    graph: CompiledGraph,
+    demand_sampler: DemandSampler,
+    lead_time_module: LeadTimeModule,
+    episode_length: int,
+    generator: torch.Generator | None = None,
+) -> Tensor:
+    """Execute one period of the inventory MDP transition in-place on *state*.
+
+    Implements the 10-step contract from docs/math_appendix.md A.5.
+    State tensors are updated in-place; the function also returns the scalar
+    reward ``r_t = -total_cost_t`` (zeros until Phase 1F implements costs).
+
+    Parameters
+    ----------
+    state:
+        Current :class:`SimState`.  Modified in-place to hold the next state
+        after all 10 steps.
+    actions:
+        Requested shipments, shape ``(B, |F|)`` float32.  Indexed by the
+        ``graph.action_edge`` / ``graph.action_sku`` eligible-pair maps.
+        The controller provides this **after** observing the post-fulfillment
+        state (Step 5 in the contract).
+    graph:
+        Compiled graph (read-only).  Provides topology, eligibility, bounds,
+        and capacity tensors.
+    demand_sampler:
+        :class:`DemandSampler` instance for Step 3.
+    lead_time_module:
+        :class:`LeadTimeModule` instance for Step 8.
+    episode_length:
+        Total number of periods T.  ``done`` is set when
+        ``time_step >= episode_length``.
+    generator:
+        Optional :class:`torch.Generator` for reproducible stochastic samples.
+
+    Returns
+    -------
+    Tensor
+        Scalar reward ``r_t``, shape ``(B,)`` float32.
+        Currently returns zeros (cost computation deferred to Phase 1F).
+    """
+    B = state.inventory.shape[0]
+    dev = state.inventory.device
+
+    N = graph.num_nodes
+    E = graph.num_edges
+    K = graph.num_skus
+    L_max = state.pipeline.shape[3]
+
+    retailer_idxs = torch.where(graph.retailer_mask)[0]  # (N_ret,)
+
+    # ------------------------------------------------------------------
+    # Step 1. Receive arrivals.
+    # R[b, n, k] = sum_{e: edge_dst[e]==n} pipeline[b, e, k, 0]
+    # ------------------------------------------------------------------
+    arrivals_ek = state.pipeline[:, :, :, 0]  # (B, E, K)
+    edge_dst_exp = graph.edge_dst.view(1, E, 1).expand(B, E, K)  # (B, E, K)
+    arrivals = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
+    arrivals.scatter_add_(1, edge_dst_exp, arrivals_ek)
+
+    # ------------------------------------------------------------------
+    # Step 2. Realize available inventory.
+    # I_tilde = I_{t-1} + arrivals.
+    # (Supplier exogenous production Y = 0 stub; supplier is handled
+    #  by skipping inventory deduction in Step 7 per data_contract.md.)
+    # ------------------------------------------------------------------
+    inv_avail = state.inventory + arrivals  # (B, N, K)
+
+    # ------------------------------------------------------------------
+    # Step 3. Sample demand.
+    # demand: (B, N_ret, K) float32, non-negative integers.
+    # ------------------------------------------------------------------
+    demand = demand_sampler.sample(B, generator=generator)  # (B, N_ret, K)
+
+    # ------------------------------------------------------------------
+    # Step 4. Fulfillment and lost sales (T4a-T4c).
+    # At retailer nodes only; non-retailer nodes are unaffected.
+    # ------------------------------------------------------------------
+    inv_ret = inv_avail[:, retailer_idxs, :]  # (B, N_ret, K)
+    sales = torch.minimum(inv_ret, demand)     # (B, N_ret, K)
+    lost = demand - sales                       # (B, N_ret, K)
+
+    # Apply sales deduction to retailer slots.
+    inv_post_fulfill = inv_avail.clone()
+    inv_post_fulfill[:, retailer_idxs, :] -= sales
+
+    # Record per-step demand and lost sales in state.
+    state.demand = demand
+    state.lost_sales = lost
+
+    # Update KPI accumulators.
+    state.cumulative_demand += demand
+    state.cumulative_lost_sales += lost
+
+    # ------------------------------------------------------------------
+    # Step 5. Controller action.
+    # Already provided as the `actions` parameter.
+    # ------------------------------------------------------------------
+
+    # ------------------------------------------------------------------
+    # Step 6. Constraint enforcement.
+    # Returns (B, E, K) float32 realized shipments.
+    # ------------------------------------------------------------------
+    a_bar = proportional_rationing(actions, inv_post_fulfill, graph)  # (B, E, K)
+
+    # ------------------------------------------------------------------
+    # Step 7. Deduct shipments from source inventory.
+    # I_{n,k,t} = I_hat_{n,k,t} - sum_{e: src(e)=n} a_bar[e,k]
+    # Skip supplier-sourced edges (infinite stock).
+    # ------------------------------------------------------------------
+    edge_src_exp = graph.edge_src.view(1, E, 1).expand(B, E, K)  # (B, E, K)
+    deductions = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
+    deductions.scatter_add_(1, edge_src_exp, a_bar)
+
+    # Zero out deductions for supplier nodes (do not decrement supplier stock).
+    deductions[:, graph.supplier_mask, :] = 0.0
+
+    state.inventory = inv_post_fulfill - deductions
+
+    # ------------------------------------------------------------------
+    # Step 8. Pipeline shift + new entries (T8).
+    # Age all in-transit orders by one period, then insert new shipments
+    # at the realized lead-time bucket.
+    # ------------------------------------------------------------------
+    # Shift: new slot i = old slot i+1; slot L_max-1 becomes 0.
+    new_pipeline = torch.zeros(B, E, K, L_max, dtype=torch.float32, device=dev)
+    new_pipeline[:, :, :, :-1] = state.pipeline[:, :, :, 1:]
+
+    # Insert new shipments at the lead-time bucket.
+    # Fixed mode: lead_times_ek (E, K) -- same for all environments.
+    # Stochastic mode: lead_times_bek (B, E, K) -- environment-dependent.
+    lead_times = lead_time_module.sample(B, generator=generator)
+    # lead_times is (E, K) for fixed or (B, E, K) for stochastic.
+    if lead_times.dim() == 2:
+        # Fixed: broadcast across batch; bucket index = lead_time - 1.
+        bucket_idx = (lead_times - 1).view(1, E, K, 1).expand(B, E, K, 1)  # (B, E, K, 1)
+    else:
+        # Stochastic: (B, E, K) already, unsqueeze last dim.
+        bucket_idx = (lead_times - 1).unsqueeze(-1)  # (B, E, K, 1)
+
+    # Clamp bucket index to valid range [0, L_max-1] for safety.
+    bucket_idx = bucket_idx.clamp(min=0, max=L_max - 1)
+    new_pipeline.scatter_add_(3, bucket_idx, a_bar.unsqueeze(-1))
+
+    state.pipeline = new_pipeline
+
+    # ------------------------------------------------------------------
+    # Step 9. Compute decomposed costs (stub; Phase 1F).
+    # state.costs stays zeros; reward is zero.
+    # ------------------------------------------------------------------
+    state.costs = torch.zeros(B, 5, dtype=torch.float32, device=dev)
+    reward = torch.zeros(B, dtype=torch.float32, device=dev)
+
+    # ------------------------------------------------------------------
+    # Step 10. Advance time, set done flags.
+    # ------------------------------------------------------------------
+    state.time_step += 1
+    state.done = state.time_step >= episode_length
+
+    return reward
+
+
+__all__ = ["step"]

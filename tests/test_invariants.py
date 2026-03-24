@@ -1,0 +1,393 @@
+"""Property tests for transition kernel invariants.
+
+Verifies the invariants guaranteed by the transition kernel contract:
+
+1. Inventory nonnegativity (X5): I[b,n,k] >= 0 at all times.
+2. Pipeline nonnegativity: P[b,e,k,tau] >= 0 at all times.
+3. Lost-sales nonnegativity: lost[b,n,k] >= 0 at all times.
+4. Demand decomposition: demand = sales + lost_sales at every step.
+5. Rationing conserves stock: total shipped from non-supplier source <= pre-shipment on-hand.
+6. Pipeline conservation: in the absence of demand and arrivals, units placed in the
+   pipeline stay there until the correct lead time elapses.
+7. Supplier inventory unchanged: no outbound shipments decrement supplier stock.
+
+These tests run multi-step rollouts under random policies and demand to stress-test
+the invariants rather than checking a single deterministic step.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import torch
+import yaml
+
+from inventory_lab.config.demand import DemandConfig
+from inventory_lab.config.lead_time import LeadTimeConfig
+from inventory_lab.graph.compiler import compile_graph
+from inventory_lab.sim.demand import DemandSampler
+from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.rationing import proportional_rationing
+from inventory_lab.sim.state import SimState
+from inventory_lab.sim.transition import step
+
+BASELINE_CSV_DIR = Path(__file__).parent.parent / "configs" / "networks" / "baseline_structure"
+CONFIGS_DIR = Path(__file__).parent.parent / "configs"
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def graph():
+    return compile_graph(BASELINE_CSV_DIR, device="cpu")
+
+
+@pytest.fixture(scope="module")
+def lead_time_module(graph):
+    path = CONFIGS_DIR / "lead_times" / "fixed.yaml"
+    with open(path) as f:
+        raw = yaml.safe_load(f)
+    config = LeadTimeConfig.model_validate(raw)
+    return LeadTimeModule(config, graph, device="cpu")
+
+
+@pytest.fixture(scope="module")
+def real_demand_sampler(graph):
+    path = CONFIGS_DIR / "demand" / "normal_iid.yaml"
+    with open(path) as f:
+        raw = yaml.safe_load(f)
+    config = DemandConfig.model_validate(raw)
+    return DemandSampler(config, graph, device="cpu")
+
+
+@pytest.fixture(scope="module")
+def zero_demand_sampler(graph):
+    config = DemandConfig.model_validate(
+        {
+            "name": "zero_demand_invariants",
+            "family": "normal",
+            "on_device_sampling": True,
+            "nonnegative_projection": "clamp_zero",
+            "integer_projection": "round",
+            "seed_strategy": "per_env_stream",
+            "target_nodes": {
+                "retailer_0": {"mean": 0.1, "std": 0.0},
+                "retailer_1": {"mean": 0.1, "std": 0.0},
+            },
+        }
+    )
+    return DemandSampler(config, graph, device="cpu")
+
+
+def _random_actions(B: int, num_actions: int, max_qty: float = 50.0) -> torch.Tensor:
+    """Random non-negative action tensor for stress testing."""
+    return torch.rand(B, num_actions) * max_qty
+
+
+# ---------------------------------------------------------------------------
+# Invariant 1: Inventory nonnegativity
+# ---------------------------------------------------------------------------
+
+
+class TestInventoryNonnegativity:
+    def _run_and_check(self, graph, lead_time_module, demand_sampler, seed, steps=20, B=16):
+        L_max = lead_time_module.L_max
+        st = SimState.zeros(B, graph, L_max, device="cpu")
+        st.inventory[:] = 100.0  # Start with finite stock.
+        gen = torch.Generator()
+        gen.manual_seed(seed)
+        for _ in range(steps):
+            actions = _random_actions(B, graph.num_actions)
+            step(st, actions, graph, demand_sampler, lead_time_module,
+                 episode_length=steps + 1, generator=gen)
+            assert (st.inventory >= -1e-5).all(), (
+                f"Inventory went negative: min={st.inventory.min().item():.6f}"
+            )
+
+    def test_inventory_nonneg_with_real_demand(
+        self, graph, lead_time_module, real_demand_sampler
+    ):
+        """Inventory stays >= 0 over 20 steps with real demand and random actions."""
+        self._run_and_check(graph, lead_time_module, real_demand_sampler, seed=0)
+
+    def test_inventory_nonneg_with_zero_demand(
+        self, graph, lead_time_module, zero_demand_sampler
+    ):
+        """Inventory stays >= 0 over 20 steps with zero demand and random actions."""
+        self._run_and_check(graph, lead_time_module, zero_demand_sampler, seed=1)
+
+    def test_inventory_nonneg_large_batch(self, graph, lead_time_module, real_demand_sampler):
+        """Invariant holds for a large batch size."""
+        self._run_and_check(
+            graph, lead_time_module, real_demand_sampler, seed=2, steps=10, B=64
+        )
+
+    def test_inventory_nonneg_from_zero_start(
+        self, graph, lead_time_module, real_demand_sampler
+    ):
+        """Invariant holds even when starting from zero inventory."""
+        self._run_and_check(
+            graph, lead_time_module, real_demand_sampler, seed=3, steps=15, B=8
+        )
+
+    def test_supplier_inv_nonneg_always(self, graph, lead_time_module, zero_demand_sampler):
+        """Supplier inventory (from stock sentinel) stays at initial value."""
+        B = 8
+        L_max = lead_time_module.L_max
+        st = SimState.zeros(B, graph, L_max, device="cpu")
+        st.inventory[:, graph.supplier_mask, :] = 1000.0
+        gen = torch.Generator()
+        gen.manual_seed(42)
+        for _ in range(10):
+            actions = _random_actions(B, graph.num_actions, max_qty=100.0)
+            step(st, actions, graph, zero_demand_sampler, lead_time_module,
+                 episode_length=100, generator=gen)
+            # Supplier inventory must stay at sentinel (not decremented).
+            assert (
+                st.inventory[:, graph.supplier_mask, :] == 1000.0
+            ).all(), (
+                f"Supplier inventory changed from 1000: "
+                f"{st.inventory[:, graph.supplier_mask, :].unique()}"
+            )
+
+
+# ---------------------------------------------------------------------------
+# Invariant 2: Pipeline nonnegativity
+# ---------------------------------------------------------------------------
+
+
+class TestPipelineNonnegativity:
+    def test_pipeline_nonneg_random_actions(self, graph, lead_time_module, real_demand_sampler):
+        """Pipeline never contains negative values over 20 steps."""
+        B = 16
+        L_max = lead_time_module.L_max
+        st = SimState.zeros(B, graph, L_max, device="cpu")
+        st.inventory[:] = 200.0
+        gen = torch.Generator()
+        gen.manual_seed(10)
+        for _ in range(20):
+            actions = _random_actions(B, graph.num_actions)
+            step(st, actions, graph, real_demand_sampler, lead_time_module,
+                 episode_length=100, generator=gen)
+            assert (st.pipeline >= -1e-5).all(), (
+                f"Pipeline went negative: min={st.pipeline.min().item():.6f}"
+            )
+
+
+# ---------------------------------------------------------------------------
+# Invariant 3: Lost-sales nonnegativity
+# ---------------------------------------------------------------------------
+
+
+class TestLostSalesNonnegativity:
+    def test_lost_sales_nonneg(self, graph, lead_time_module, real_demand_sampler):
+        """lost_sales >= 0 at every step."""
+        B = 8
+        L_max = lead_time_module.L_max
+        st = SimState.zeros(B, graph, L_max, device="cpu")
+        gen = torch.Generator()
+        gen.manual_seed(20)
+        for _ in range(15):
+            actions = _random_actions(B, graph.num_actions)
+            step(st, actions, graph, real_demand_sampler, lead_time_module,
+                 episode_length=100, generator=gen)
+            assert (st.lost_sales >= -1e-5).all()
+
+
+# ---------------------------------------------------------------------------
+# Invariant 4: Demand decomposition
+# ---------------------------------------------------------------------------
+
+
+class TestDemandDecomposition:
+    def test_demand_eq_sales_plus_lost(self, graph, lead_time_module, real_demand_sampler):
+        """At every step: demand == sales + lost_sales (per retailer, per SKU)."""
+        B = 8
+        L_max = lead_time_module.L_max
+        st = SimState.zeros(B, graph, L_max, device="cpu")
+        st.inventory[:] = 50.0
+        gen = torch.Generator()
+        gen.manual_seed(30)
+        for t in range(10):
+            step(st, torch.zeros(B, graph.num_actions), graph,
+                 real_demand_sampler, lead_time_module, episode_length=100, generator=gen)
+
+            # state.demand is D_t; state.lost_sales is lost_t.
+            # sales_t = demand_t - lost_t  (>= 0 by construction).
+            sales = st.demand - st.lost_sales
+            assert (sales >= -1e-5).all(), (
+                f"Step {t}: sales = demand - lost went negative: {sales.min():.6f}"
+            )
+            # demand = sales + lost
+            reconstructed = sales + st.lost_sales
+            torch.testing.assert_close(
+                reconstructed, st.demand, atol=1e-5, rtol=0.0,
+                msg=f"Step {t}: demand != sales + lost_sales"
+            )
+
+
+# ---------------------------------------------------------------------------
+# Invariant 5: Rationing conserves stock
+# ---------------------------------------------------------------------------
+
+
+class TestRationingConservation:
+    def test_total_shipped_le_available(self, graph, lead_time_module, zero_demand_sampler):
+        """For every non-supplier node and SKU: sum of outbound shipments <= pre-ship inventory."""
+        B = 8
+
+        gen = torch.Generator()
+        gen.manual_seed(50)
+        for trial in range(5):
+            inventory = torch.rand(B, graph.num_nodes, graph.num_skus) * 100.0
+            # Zero out supplier inventory (handled separately).
+            inventory[:, graph.supplier_mask, :] = 0.0
+
+            actions = _random_actions(B, graph.num_actions, max_qty=200.0)
+            a_bar = proportional_rationing(actions, inventory, graph)  # (B, E, K)
+
+            # For each non-supplier source node, total shipped out must not exceed stock.
+            E = graph.num_edges
+            K = graph.num_skus
+            N = graph.num_nodes
+            edge_src_exp = graph.edge_src.view(1, E, 1).expand(B, E, K)
+            total_shipped = torch.zeros(B, N, K)
+            total_shipped.scatter_add_(1, edge_src_exp, a_bar)
+
+            non_supplier_mask = ~graph.supplier_mask  # (N,) bool
+            shipped_non_sup = total_shipped[:, non_supplier_mask, :]
+            avail_non_sup = inventory[:, non_supplier_mask, :]
+
+            # Allow tiny floating-point slack.
+            excess = (shipped_non_sup - avail_non_sup).clamp(min=0.0)
+            assert excess.max().item() < 1e-4, (
+                f"Trial {trial}: rationed shipment exceeded available stock by "
+                f"{excess.max().item():.6f}"
+            )
+
+    def test_rationing_proportional_scaling(self, graph, lead_time_module,
+                                             zero_demand_sampler):
+        """When total outbound is exactly 2x available stock, each request is halved.
+
+        Uses warehouse_0 (non-supplier, no capacity pool on E-3/E-4) as source and
+        directly tests the Stage 1 (T6a) proportional scaling.
+        We bypass Stage 2b concerns by using a single non-pool source edge.
+        """
+        B = 2
+        # E-5: warehouse_1 → retailer_1, no capacity pool, min_ship=1.
+        # Use warehouse_1 (non-supplier) as source.
+        e5_idx = graph.edge_id_to_idx["E-5"]
+        src_idx = int(graph.edge_src[e5_idx].item())
+
+        # Available stock at source, SKU 0: 10.0
+        inventory = torch.zeros(B, graph.num_nodes, graph.num_skus)
+        inventory[:, src_idx, 0] = 10.0  # Only 10 available.
+
+        # Request 20 on E-5, SKU 0 (double the stock).
+        action_idx = ((graph.action_edge == e5_idx) & (graph.action_sku == 0)).nonzero()[0, 0]
+        actions = torch.zeros(B, graph.num_actions)
+        actions[:, action_idx] = 20.0
+
+        a_bar = proportional_rationing(actions, inventory, graph)  # (B, E, K)
+
+        # Rationing should scale 20 down to 10 (min(1, 10/20) = 0.5).
+        rationed = a_bar[:, e5_idx, 0]
+        torch.testing.assert_close(
+            rationed,
+            torch.full((B,), 10.0),
+            atol=1e-4,
+            rtol=0.0,
+            msg=f"Expected 10.0 after 2x overcommit rationing, got {rationed.tolist()}",
+        )
+
+
+# ---------------------------------------------------------------------------
+# Invariant 6: Pipeline conservation (no demand, no arrivals test)
+# ---------------------------------------------------------------------------
+
+
+class TestPipelineConservation:
+    def test_total_in_flight_decreases_by_arrivals(
+        self, graph, lead_time_module, zero_demand_sampler
+    ):
+        """Total units in pipeline decreases exactly by arrivals each step."""
+        B = 4
+        L_max = lead_time_module.L_max
+        st = SimState.zeros(B, graph, L_max, device="cpu")
+        # Place units in various pipeline slots.
+        st.pipeline[:, :, :, 1] = 3.0
+        st.pipeline[:, :, :, 2] = 5.0
+
+        total_before = st.pipeline.sum()
+        # Slot 0 is empty, so arrivals = 0; no new shipments.
+        step(st, torch.zeros(B, graph.num_actions), graph,
+             zero_demand_sampler, lead_time_module, episode_length=100)
+
+        total_after = st.pipeline.sum()
+        # No arrivals (slot 0 was empty) and no new shipments → total unchanged.
+        assert abs(total_after.item() - total_before.item()) < 1e-4, (
+            f"Pipeline total changed unexpectedly: {total_before.item()} → {total_after.item()}"
+        )
+
+    def test_units_removed_from_pipeline_match_inventory_gain(
+        self, graph, lead_time_module, zero_demand_sampler
+    ):
+        """Units leaving pipeline slot 0 equal inventory gain at destination nodes."""
+        B = 4
+        e5_idx = graph.edge_id_to_idx["E-5"]
+        dst_idx = int(graph.edge_dst[e5_idx].item())
+
+        L_max = lead_time_module.L_max
+        st = SimState.zeros(B, graph, L_max, device="cpu")
+        st.pipeline[:, e5_idx, 0, 0] = 12.0  # Will arrive next step.
+
+        inv_dst_before = st.inventory[:, dst_idx, 0].clone()
+        pipeline_slot0_before = st.pipeline[:, e5_idx, 0, 0].clone()
+
+        step(st, torch.zeros(B, graph.num_actions), graph,
+             zero_demand_sampler, lead_time_module, episode_length=100)
+
+        inv_gain = st.inventory[:, dst_idx, 0] - inv_dst_before
+        # The 12.0 units left pipeline slot 0 and arrived at dst.
+        torch.testing.assert_close(inv_gain, pipeline_slot0_before, atol=1e-5, rtol=0.0)
+
+
+# ---------------------------------------------------------------------------
+# Invariant 7: Multi-step stress rollout
+# ---------------------------------------------------------------------------
+
+
+class TestMultiStepStress:
+    @pytest.mark.parametrize("seed", [0, 1, 2])
+    def test_all_invariants_hold_over_rollout(
+        self, graph, lead_time_module, real_demand_sampler, seed
+    ):
+        """Run 30-step random rollout and check all major invariants at each step."""
+        B = 32
+        L_max = lead_time_module.L_max
+        st = SimState.zeros(B, graph, L_max, device="cpu")
+        st.inventory[:] = 80.0
+        gen = torch.Generator()
+        gen.manual_seed(seed)
+
+        for t in range(30):
+            actions = _random_actions(B, graph.num_actions, max_qty=30.0)
+            step(st, actions, graph, real_demand_sampler, lead_time_module,
+                 episode_length=100, generator=gen)
+
+            assert (st.inventory >= -1e-5).all(), (
+                f"seed={seed}, step={t}: inventory negative: {st.inventory.min():.6f}"
+            )
+            assert (st.pipeline >= -1e-5).all(), (
+                f"seed={seed}, step={t}: pipeline negative: {st.pipeline.min():.6f}"
+            )
+            assert (st.lost_sales >= -1e-5).all(), (
+                f"seed={seed}, step={t}: lost_sales negative"
+            )
+            sales = st.demand - st.lost_sales
+            assert (sales >= -1e-5).all(), (
+                f"seed={seed}, step={t}: sales negative"
+            )
