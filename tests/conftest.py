@@ -49,8 +49,36 @@ def device() -> str:
 
 
 @pytest.fixture
+def gpu_device() -> str:
+    """Return 'cuda:0' or skip if CUDA is unavailable."""
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            return "cuda:0"
+    except ImportError:
+        pass
+    pytest.skip("CUDA not available")
+
+
+@pytest.fixture
 def small_batch_size() -> int:
     return 4
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Auto-skip tests marked @pytest.mark.gpu when CUDA is unavailable."""
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            return
+    except ImportError:
+        pass
+    skip_gpu = pytest.mark.skip(reason="CUDA not available")
+    for item in items:
+        if "gpu" in item.keywords:
+            item.add_marker(skip_gpu)
 
 
 @pytest.fixture

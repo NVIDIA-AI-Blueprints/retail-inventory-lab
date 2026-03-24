@@ -45,13 +45,29 @@ EXPECTED_KEYS = {
 
 
 # ---------------------------------------------------------------------------
+# Device parametrization
+# ---------------------------------------------------------------------------
+
+
+def _available_devices():
+    devices = ["cpu"]
+    if torch.cuda.is_available():
+        devices.append("cuda:0")
+    return devices
+
+
+def _dev(graph) -> torch.device:
+    return graph.node_types.device
+
+
+# ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(scope="module")
-def graph():
-    return compile_graph(BASELINE_CSV_DIR, device="cpu")
+@pytest.fixture(params=_available_devices(), scope="module")
+def graph(request):
+    return compile_graph(BASELINE_CSV_DIR, device=request.param)
 
 
 @pytest.fixture(scope="module")
@@ -64,12 +80,12 @@ def cost_config():
 
 @pytest.fixture(scope="module")
 def cost_module(cost_config, graph):
-    return CostModule(cost_config, graph, device="cpu")
+    return CostModule(cost_config, graph, device=str(_dev(graph)))
 
 
 def _make_state(B: int, graph, L_max: int = 5) -> SimState:
     """Return a zeroed SimState."""
-    return SimState.zeros(B, graph, L_max, "cpu")
+    return SimState.zeros(B, graph, L_max, str(_dev(graph)))
 
 
 # ---------------------------------------------------------------------------
@@ -121,16 +137,16 @@ class TestFillRate:
     def test_perfect_fill_rate(self, graph):
         """No lost sales → fill rate = 1 everywhere."""
         B = 4
+        device = _dev(graph)
         state = _make_state(B, graph)
         state.time_step[:] = 10
 
-        # Demand=100, lost=0 → sales=100.
         state.cumulative_demand[:] = 100.0
         state.cumulative_lost_sales[:] = 0.0
 
         kpis = compute_episode_kpis(state, graph)
         torch.testing.assert_close(
-            kpis["fill_rate"], torch.ones(B), atol=1e-5, rtol=0.0
+            kpis["fill_rate"], torch.ones(B, device=device), atol=1e-5, rtol=0.0
         )
         torch.testing.assert_close(
             kpis["fill_rate_by_node_sku"], torch.ones_like(kpis["fill_rate_by_node_sku"]),
@@ -140,15 +156,16 @@ class TestFillRate:
     def test_zero_fill_rate(self, graph):
         """All demand lost → fill rate = 0."""
         B = 4
+        device = _dev(graph)
         state = _make_state(B, graph)
         state.time_step[:] = 10
 
         state.cumulative_demand[:] = 50.0
-        state.cumulative_lost_sales[:] = 50.0  # lost = demand → sales = 0
+        state.cumulative_lost_sales[:] = 50.0
 
         kpis = compute_episode_kpis(state, graph)
         torch.testing.assert_close(
-            kpis["fill_rate"], torch.zeros(B), atol=1e-5, rtol=0.0
+            kpis["fill_rate"], torch.zeros(B, device=device), atol=1e-5, rtol=0.0
         )
 
     def test_partial_fill_rate(self, graph):
@@ -166,21 +183,22 @@ class TestFillRate:
     def test_no_demand_fill_rate_one(self, graph):
         """Convention: if no demand, fill rate = 1."""
         B = 3
+        device = _dev(graph)
         state = _make_state(B, graph)
         state.time_step[:] = 10
-        # All accumulators zero (no demand).
 
         kpis = compute_episode_kpis(state, graph)
         torch.testing.assert_close(
-            kpis["fill_rate"], torch.ones(B), atol=1e-5, rtol=0.0
+            kpis["fill_rate"], torch.ones(B, device=device), atol=1e-5, rtol=0.0
         )
 
     def test_fill_rate_bounded(self, graph):
         """Fill rate must always be in [0, 1]."""
         B = 16
+        device = _dev(graph)
         state = _make_state(B, graph)
         state.time_step[:] = 10
-        state.cumulative_demand[:] = torch.rand(B, 2, graph.num_skus).abs() * 100
+        state.cumulative_demand[:] = torch.rand(B, 2, graph.num_skus, device=device).abs() * 100
         state.cumulative_lost_sales[:] = state.cumulative_demand * torch.rand_like(
             state.cumulative_demand
         )
@@ -214,26 +232,27 @@ class TestServiceLevel:
     def test_no_stockouts_service_one(self, graph):
         """Zero stockout_steps → service_level = 1."""
         B = 4
+        device = _dev(graph)
         state = _make_state(B, graph)
         state.time_step[:] = 20
-        # stockout_steps stays zero (default).
 
         kpis = compute_episode_kpis(state, graph)
         torch.testing.assert_close(
-            kpis["service_level"], torch.ones(B), atol=1e-5, rtol=0.0
+            kpis["service_level"], torch.ones(B, device=device), atol=1e-5, rtol=0.0
         )
 
     def test_all_periods_stockout_service_zero(self, graph):
         """Stockout every period at every retailer-SKU → service_level ≈ 0."""
         B = 2
         T = 10
+        device = _dev(graph)
         state = _make_state(B, graph)
         state.time_step[:] = T
-        state.stockout_steps[:] = T  # every period had stockout
+        state.stockout_steps[:] = T
 
         kpis = compute_episode_kpis(state, graph)
         torch.testing.assert_close(
-            kpis["service_level"], torch.zeros(B), atol=1e-5, rtol=0.0
+            kpis["service_level"], torch.zeros(B, device=device), atol=1e-5, rtol=0.0
         )
 
     def test_half_periods_stockout(self, graph):
@@ -253,7 +272,9 @@ class TestServiceLevel:
         T = 15
         state = _make_state(B, graph)
         state.time_step[:] = T
-        state.stockout_steps[:] = torch.randint(0, T + 1, state.stockout_steps.shape)
+        state.stockout_steps[:] = torch.randint(
+            0, T + 1, state.stockout_steps.shape, device=_dev(graph)
+        )
 
         kpis = compute_episode_kpis(state, graph)
         assert (kpis["service_level"] >= 0.0).all()
@@ -277,9 +298,10 @@ class TestCostKpis:
     def test_total_cost_matches_cumulative_cost(self, graph):
         """total_cost KPI must equal state.cumulative_cost."""
         B = 4
+        device = _dev(graph)
         state = _make_state(B, graph)
         state.time_step[:] = 10
-        state.cumulative_cost[:] = torch.tensor([10.0, 20.0, 30.0, 40.0])
+        state.cumulative_cost[:] = torch.tensor([10.0, 20.0, 30.0, 40.0], device=device)
 
         kpis = compute_episode_kpis(state, graph)
         torch.testing.assert_close(kpis["total_cost"], state.cumulative_cost)
@@ -287,10 +309,11 @@ class TestCostKpis:
     def test_cost_by_component_matches_accumulator(self, graph):
         """cost_by_component KPI must equal state.cumulative_costs_by_component."""
         B = 2
+        device = _dev(graph)
         state = _make_state(B, graph)
         state.time_step[:] = 5
         state.cumulative_costs_by_component[:] = torch.tensor(
-            [[10.0, 20.0, 5.0, 3.0, 2.0], [15.0, 25.0, 8.0, 4.0, 3.0]]
+            [[10.0, 20.0, 5.0, 3.0, 2.0], [15.0, 25.0, 8.0, 4.0, 3.0]], device=device
         )
         state.cumulative_cost[:] = state.cumulative_costs_by_component.sum(dim=1)
 
@@ -300,13 +323,14 @@ class TestCostKpis:
     def test_individual_cost_columns(self, graph):
         """Each named cost KPI is the correct column slice of cost_by_component."""
         B = 3
+        device = _dev(graph)
         state = _make_state(B, graph)
         state.time_step[:] = 8
         costs = torch.tensor([
             [1.0, 2.0, 3.0, 4.0, 5.0],
             [6.0, 7.0, 8.0, 9.0, 10.0],
             [11.0, 12.0, 13.0, 14.0, 15.0],
-        ])
+        ], device=device)
         state.cumulative_costs_by_component[:] = costs
 
         kpis = compute_episode_kpis(state, graph)
@@ -410,9 +434,10 @@ class TestVarCvar:
     def test_var_cvar_scalar(self, graph):
         """VaR and CVaR are scalar tensors (numel == 1)."""
         B = 100
+        device = _dev(graph)
         state = _make_state(B, graph)
         state.time_step[:] = 20
-        state.cumulative_cost[:] = torch.arange(B, dtype=torch.float32)
+        state.cumulative_cost[:] = torch.arange(B, dtype=torch.float32, device=device)
 
         kpis = compute_episode_kpis(state, graph)
         assert kpis["var_95"].numel() == 1
@@ -425,9 +450,10 @@ class TestVarCvar:
         CVaR = mean of costs[95:] = (95+96+97+98+99)/5 = 97.
         """
         B = 100
+        device = _dev(graph)
         state = _make_state(B, graph)
         state.time_step[:] = 20
-        state.cumulative_cost[:] = torch.arange(B, dtype=torch.float32)
+        state.cumulative_cost[:] = torch.arange(B, dtype=torch.float32, device=device)
 
         kpis = compute_episode_kpis(state, graph)
         assert abs(kpis["var_95"].item() - 95.0) < 1e-4
@@ -436,9 +462,10 @@ class TestVarCvar:
     def test_cvar_geq_var(self, graph):
         """CVaR >= VaR by definition."""
         B = 50
+        device = _dev(graph)
         state = _make_state(B, graph)
         state.time_step[:] = 10
-        state.cumulative_cost[:] = torch.rand(B) * 100.0
+        state.cumulative_cost[:] = torch.rand(B, device=device) * 100.0
 
         kpis = compute_episode_kpis(state, graph)
         assert kpis["cvar_95"].item() >= kpis["var_95"].item() - 1e-5
@@ -474,9 +501,10 @@ class TestEndToEndKpis:
         from inventory_lab.sim.transition import step
 
         configs_dir = Path(__file__).parent.parent / "configs"
+        device = str(_dev(graph))
         with open(configs_dir / "lead_times" / "fixed.yaml") as f:
             lt_cfg = LeadTimeConfig.model_validate(yaml.safe_load(f))
-        lt_module = LeadTimeModule(lt_cfg, graph, device="cpu")
+        lt_module = LeadTimeModule(lt_cfg, graph, device=device)
 
         demand_cfg = DemandConfig.model_validate(
             {
@@ -492,18 +520,18 @@ class TestEndToEndKpis:
                 },
             }
         )
-        demand_sampler = DemandSampler(demand_cfg, graph, device="cpu")
+        demand_sampler = DemandSampler(demand_cfg, graph, device=device)
 
         B = 8
         T = 20
-        state = SimState.zeros(B, graph, lt_module.L_max, "cpu")
-        state.inventory[:] = 200.0  # large initial stock, no stockouts
+        state = SimState.zeros(B, graph, lt_module.L_max, device)
+        state.inventory[:] = 200.0
 
-        gen = torch.Generator()
+        gen = torch.Generator(device=device)
         gen.manual_seed(0)
 
         for _ in range(T):
-            actions = torch.zeros(B, graph.num_actions)
+            actions = torch.zeros(B, graph.num_actions, device=device)
             step(state, actions, graph, demand_sampler, lt_module,
                  episode_length=T, cost_module=cost_module, generator=gen)
 
@@ -545,9 +573,10 @@ class TestEndToEndKpis:
         from inventory_lab.sim.transition import step
 
         configs_dir = Path(__file__).parent.parent / "configs"
+        device = str(_dev(graph))
         with open(configs_dir / "lead_times" / "fixed.yaml") as f:
             lt_cfg = LeadTimeConfig.model_validate(yaml.safe_load(f))
-        lt_module = LeadTimeModule(lt_cfg, graph, device="cpu")
+        lt_module = LeadTimeModule(lt_cfg, graph, device=device)
 
         demand_cfg = DemandConfig.model_validate(
             {
@@ -563,23 +592,53 @@ class TestEndToEndKpis:
                 },
             }
         )
-        demand_sampler = DemandSampler(demand_cfg, graph, device="cpu")
+        demand_sampler = DemandSampler(demand_cfg, graph, device=device)
 
         B = 4
         T = 15
-        state = SimState.zeros(B, graph, lt_module.L_max, "cpu")
+        state = SimState.zeros(B, graph, lt_module.L_max, device)
         state.inventory[:] = 100.0
 
-        gen = torch.Generator()
+        gen = torch.Generator(device=device)
         gen.manual_seed(7)
 
-        running_cost = torch.zeros(B)
+        running_cost = torch.zeros(B, device=device)
         for _ in range(T):
-            actions = torch.zeros(B, graph.num_actions)
+            actions = torch.zeros(B, graph.num_actions, device=device)
             reward = step(state, actions, graph, demand_sampler, lt_module,
                           episode_length=T, cost_module=cost_module, generator=gen)
-            running_cost += -reward  # reward = -cost
+            running_cost += -reward
 
         torch.testing.assert_close(
             state.cumulative_cost, running_cost, atol=1e-4, rtol=0.0
         )
+
+
+# ---------------------------------------------------------------------------
+# GPU-specific smoke tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.gpu
+class TestGPUKpis:
+    """GPU-only test verifying KPI computation on CUDA tensors."""
+
+    def test_kpis_on_gpu(self, gpu_device):
+        """compute_episode_kpis with GPU tensors returns correct device and values."""
+        graph = compile_graph(BASELINE_CSV_DIR, device=gpu_device)
+
+        B = 16
+        state = SimState.zeros(B, graph, 5, gpu_device)
+        state.time_step[:] = 10
+        state.cumulative_demand[:] = 100.0
+        state.cumulative_lost_sales[:] = 20.0
+        state.cumulative_cost[:] = torch.arange(B, dtype=torch.float32, device=gpu_device)
+
+        kpis = compute_episode_kpis(state, graph, cost_module=None)
+
+        assert str(kpis["fill_rate"].device).startswith("cuda")
+        assert str(kpis["service_level"].device).startswith("cuda")
+        assert str(kpis["total_cost"].device).startswith("cuda")
+
+        expected_fill = 0.8  # 1 - 20/100
+        assert (kpis["fill_rate"] - expected_fill).abs().max().item() < 1e-4

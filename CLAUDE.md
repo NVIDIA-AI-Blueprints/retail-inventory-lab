@@ -190,7 +190,15 @@ Before starting any implementation phase, verify:
 
 ## Test Execution
 
-If CUDA is not available, run `pytest -m "not gpu"` to skip GPU-requiring tests. The `device` fixture in `tests/conftest.py` falls back to CPU automatically.
+Tests are device-parametrized: core test files (`test_transition`, `test_invariants`, `test_costs`, `test_kpi`) run on both CPU and CUDA when CUDA is available. On CPU-only machines, CUDA parametrizations are automatically skipped.
+
+```
+pytest                 # all tests (GPU tests auto-skip if no CUDA)
+pytest -m gpu          # GPU-only smoke tests
+pytest -m "not gpu"    # skip @pytest.mark.gpu tests explicitly
+```
+
+The `device` fixture in `tests/conftest.py` returns `"cuda:0"` when available, else `"cpu"`. The `gpu_device` fixture skips the test if CUDA is unavailable. The `pytest_collection_modifyitems` hook auto-skips any test marked `@pytest.mark.gpu` on CPU-only machines.
 
 ## Claude CLI Permissions
 
