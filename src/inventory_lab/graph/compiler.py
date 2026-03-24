@@ -76,6 +76,9 @@ def compile_graph(
     node_id_to_idx: dict[int, int] = {}
     node_idx_to_name: dict[int, str] = {}
     node_type_list: list[int] = []
+    # Per-type sequential counters for canonical names (supplier_0, warehouse_0, ...)
+    # per docs/data_contract.md node ID mapping convention.
+    _type_counters: dict[str, int] = {}
 
     for idx, row in enumerate(nodes_rows):
         nid = int(row["node_id"])
@@ -83,9 +86,12 @@ def compile_graph(
         if ntype_str not in NODE_TYPE_MAP:
             raise ValueError(f"Unknown node_type '{ntype_str}' for node_id={nid}")
         node_id_to_idx[nid] = idx
-        # Build a readable name: e.g. "SUPPLIER_1" -> used internally; the
-        # data_contract canonical names are inferred from type+order.
-        node_idx_to_name[idx] = f"{ntype_str.lower()}_{nid}"
+        # Canonical name: <type_lower>_<sequential_index_within_type>
+        # Matches the data_contract convention: retailer_0, retailer_1, etc.
+        type_key = ntype_str.lower()
+        type_seq = _type_counters.get(type_key, 0)
+        node_idx_to_name[idx] = f"{type_key}_{type_seq}"
+        _type_counters[type_key] = type_seq + 1
         node_type_list.append(NODE_TYPE_MAP[ntype_str])
 
     N = len(nodes_rows)

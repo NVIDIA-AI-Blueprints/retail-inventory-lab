@@ -1,0 +1,131 @@
+"""Demand sampler module.
+
+GPU-side stochastic sampler for exogenous retail demand.
+
+Implements equation (D) from docs/math_appendix.md A.4:
+
+    D_{n,k,t} = max(0, round(Normal(mu, sigma)))
+
+Output tensor shape: (B, N_ret, K) float32, non-negative integer values.
+
+MDP element: exogenous information (W) -- demand process.
+"""
+
+from __future__ import annotations
+
+import torch
+from torch import Tensor
+
+from inventory_lab.config.demand import DemandConfig
+from inventory_lab.graph.types import CompiledGraph
+
+
+class DemandSampler:
+    """GPU-side demand sampler from Normal(mu, sigma) distribution.
+
+    Implements equation (D) from math_appendix.md A.4:
+        D = max(0, round(Normal(mu, sigma)))
+
+    Parameters
+    ----------
+    config:
+        Validated DemandConfig loaded from demand/*.yaml.
+    graph:
+        Compiled graph. Used to resolve retailer node names to tensor indices
+        and to determine N_ret.
+    device:
+        PyTorch device for all tensors.
+    """
+
+    def __init__(
+        self,
+        config: DemandConfig,
+        graph: CompiledGraph,
+        device: torch.device | str,
+    ) -> None:
+        self._device = torch.device(device)
+        self._config = config
+
+        # Build name -> retailer_idx mapping from graph.
+        # Retailer indices are 0..N_ret-1 in ascending node-index order.
+        retailer_node_indices: list[int] = (
+            torch.where(graph.retailer_mask)[0].tolist()
+        )
+        name_to_ret_idx: dict[str, int] = {
+            graph.node_idx_to_name[node_idx]: ret_idx
+            for ret_idx, node_idx in enumerate(retailer_node_indices)
+        }
+
+        N_ret = len(retailer_node_indices)
+        K = graph.num_skus
+
+        # Build mu and sigma tensors of shape (N_ret, K).
+        # sku_broadcast: uniform -- same (mean, std) for all K SKUs at a node.
+        mu = torch.zeros(N_ret, K, dtype=torch.float32, device=self._device)
+        sigma = torch.zeros(N_ret, K, dtype=torch.float32, device=self._device)
+
+        for node_name, params in config.target_nodes.items():
+            if node_name not in name_to_ret_idx:
+                raise ValueError(
+                    f"Demand config target node '{node_name}' not found in "
+                    f"graph retailer nodes: {list(name_to_ret_idx)}"
+                )
+            ret_idx = name_to_ret_idx[node_name]
+            mu[ret_idx, :] = params.mean
+            sigma[ret_idx, :] = params.std
+
+        self._mu = mu       # (N_ret, K)
+        self._sigma = sigma  # (N_ret, K)
+        self._N_ret = N_ret
+        self._K = K
+
+    @property
+    def mu(self) -> Tensor:
+        """Mean demand parameters, shape (N_ret, K)."""
+        return self._mu
+
+    @property
+    def sigma(self) -> Tensor:
+        """Std-dev demand parameters, shape (N_ret, K)."""
+        return self._sigma
+
+    def sample(
+        self,
+        batch_size: int,
+        generator: torch.Generator | None = None,
+    ) -> Tensor:
+        """Sample demand for one period across *batch_size* environments.
+
+        Implements equation (D): D = max(0, round(Normal(mu, sigma))).
+
+        Parameters
+        ----------
+        batch_size:
+            Number of parallel environments (B).
+        generator:
+            Optional RNG generator for reproducible sampling.  Passing the
+            same seeded generator on successive calls reproduces the same
+            trajectory.
+
+        Returns
+        -------
+        Tensor, shape (B, N_ret, K), dtype float32
+            Non-negative integer demand values stored as float32 for direct
+            use in arithmetic with inventory tensors.
+        """
+        # Allocate (B, N_ret, K) and fill with standard normal samples.
+        raw = torch.empty(
+            batch_size, self._N_ret, self._K,
+            dtype=torch.float32,
+            device=self._device,
+        )
+        raw.normal_(mean=0.0, std=1.0, generator=generator)
+
+        # Scale and shift: raw = mu + sigma * z
+        raw.mul_(self._sigma.unsqueeze(0)).add_(self._mu.unsqueeze(0))
+
+        # Project to non-negative integers per equation (D).
+        return raw.clamp(min=0.0).round()
+
+
+__all__ = ["DemandSampler"]
