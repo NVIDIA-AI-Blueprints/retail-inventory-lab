@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Phase 1A: Config Schema** — not started
+**Phase 1B: Graph-to-Tensor Compiler** — not started
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]` (e.g., `### [DONE] Phase 1A: Config Schema (Pydantic Models)`). This file is the single source of truth for which phase is active.
 
@@ -76,7 +76,7 @@ For each phase, prepare:
 
 Build the config layer, graph compiler, state representation, transition kernel, stochastic modules, and cost accounting. This is the largest milestone and the foundation for everything else.
 
-### Phase 1A: Config Schema (Pydantic Models)
+### [DONE] Phase 1A: Config Schema (Pydantic Models)
 
 **Goal:** Validated Pydantic models for every config section so that malformed configs are rejected before simulation starts.
 
