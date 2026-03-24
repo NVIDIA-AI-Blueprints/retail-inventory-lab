@@ -1,0 +1,175 @@
+"""SimState: flat dataclass of tensors representing batched simulator state.
+
+All tensors are placed on the device specified at construction time.
+Shapes follow docs/math_appendix.md A.2 and A.9.
+
+Dimensions:
+    B       -- number of parallel environments (batch size)
+    N       -- number of nodes
+    E       -- number of edges
+    K       -- number of SKUs
+    N_ret   -- number of retailer (demand-bearing) nodes
+    L_max   -- maximum lead time in periods
+
+Tensor shapes:
+    inventory         (B, N, K)          float32  on-hand inventory
+    pipeline          (B, E, K, L_max)   float32  in-transit inventory
+    time_step         (B,)               int64    current period within episode
+    done              (B,)               bool     terminal environment flags
+    lost_sales        (B, N_ret, K)      float32  per-step lost sales
+    demand            (B, N_ret, K)      float32  per-step realized demand
+    costs             (B, 5)             float32  decomposed cost components
+    cumulative_cost   (B,)               float32  episode-level total cost
+    cumulative_lost_sales (B, N_ret, K)  float32  episode-level cumulative lost sales
+    cumulative_demand (B, N_ret, K)      float32  episode-level cumulative demand
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import torch
+from torch import Tensor
+
+from inventory_lab.graph.types import CompiledGraph
+
+
+@dataclass
+class SimState:
+    """Flat dataclass holding all per-environment simulator state tensors.
+
+    Do not construct directly; use :meth:`zeros` to create an initial state.
+
+    Attributes
+    ----------
+    inventory : Tensor, shape (B, N, K), float32
+        On-hand inventory at every node after all period events.
+    pipeline : Tensor, shape (B, E, K, L_max), float32
+        In-transit inventory indexed by (edge, SKU, remaining-periods-to-arrival).
+        Slot 0 (index 0 along the last axis) holds orders arriving next period.
+    time_step : Tensor, shape (B,), int64
+        Current period index within the episode for each environment.
+    done : Tensor, shape (B,), bool
+        True for environments that have reached their terminal step.
+    lost_sales : Tensor, shape (B, N_ret, K), float32
+        Lost-sales quantities realized in the most recent step.
+    demand : Tensor, shape (B, N_ret, K), float32
+        Demand realizations from the most recent step.
+    costs : Tensor, shape (B, 5), float32
+        Decomposed cost components for the most recent step.
+        Column order: [holding, lost_sales_penalty, fixed_ordering,
+                       variable_ordering, shipping].
+    cumulative_cost : Tensor, shape (B,), float32
+        Episode-accumulated total cost across all completed steps.
+    cumulative_lost_sales : Tensor, shape (B, N_ret, K), float32
+        Episode-accumulated lost-sales quantities.
+    cumulative_demand : Tensor, shape (B, N_ret, K), float32
+        Episode-accumulated demand quantities.
+    """
+
+    # Core state (S)
+    inventory: Tensor             # (B, N, K)        float32
+    pipeline: Tensor              # (B, E, K, L_max)  float32
+    time_step: Tensor             # (B,)              int64
+    done: Tensor                  # (B,)              bool
+
+    # Per-step exogenous / derived quantities
+    lost_sales: Tensor            # (B, N_ret, K)     float32
+    demand: Tensor                # (B, N_ret, K)     float32
+    costs: Tensor                 # (B, 5)            float32
+
+    # KPI accumulators (reset with the environment)
+    cumulative_cost: Tensor           # (B,)              float32
+    cumulative_lost_sales: Tensor     # (B, N_ret, K)     float32
+    cumulative_demand: Tensor         # (B, N_ret, K)     float32
+
+    # -----------------------------------------------------------------------
+    # Factory
+    # -----------------------------------------------------------------------
+
+    @classmethod
+    def zeros(
+        cls,
+        batch_size: int,
+        graph: CompiledGraph,
+        L_max: int,
+        device: torch.device | str,
+    ) -> SimState:
+        """Create a zero-initialised SimState on *device*.
+
+        Parameters
+        ----------
+        batch_size:
+            Number of parallel environments (B).
+        graph:
+            Compiled graph produced by Phase 1B.  Provides N, E, K, N_ret.
+        L_max:
+            Maximum lead time in periods.  Determined by the lead-time config,
+            not by the graph compiler (see docs/data_contract.md).
+        device:
+            PyTorch device string or object (e.g. ``"cpu"``, ``"cuda:0"``).
+        """
+        if batch_size <= 0:
+            raise ValueError(f"batch_size must be positive, got {batch_size}")
+        if L_max <= 0:
+            raise ValueError(f"L_max must be positive, got {L_max}")
+
+        dev = torch.device(device)
+        B = batch_size
+        N = graph.num_nodes
+        E = graph.num_edges
+        K = graph.num_skus
+        N_ret = int(graph.retailer_mask.sum().item())
+
+        def _f(*shape: int) -> Tensor:
+            return torch.zeros(list(shape), dtype=torch.float32, device=dev)
+
+        def _i(*shape: int) -> Tensor:
+            return torch.zeros(list(shape), dtype=torch.int64, device=dev)
+
+        def _b(*shape: int) -> Tensor:
+            return torch.zeros(list(shape), dtype=torch.bool, device=dev)
+
+        return cls(
+            inventory=_f(B, N, K),
+            pipeline=_f(B, E, K, L_max),
+            time_step=_i(B),
+            done=_b(B),
+            lost_sales=_f(B, N_ret, K),
+            demand=_f(B, N_ret, K),
+            costs=_f(B, 5),
+            cumulative_cost=_f(B),
+            cumulative_lost_sales=_f(B, N_ret, K),
+            cumulative_demand=_f(B, N_ret, K),
+        )
+
+    # -----------------------------------------------------------------------
+    # Reset
+    # -----------------------------------------------------------------------
+
+    def reset(self, mask: Tensor) -> None:
+        """Zero all state tensors for environments flagged by *mask*.
+
+        Parameters
+        ----------
+        mask:
+            Boolean tensor of shape ``(B,)``.  Environments where
+            ``mask[b] == True`` are reset to their zero-initialised values.
+            Environments where ``mask[b] == False`` are left unchanged.
+        """
+        if mask.shape != (self.inventory.shape[0],):
+            raise ValueError(
+                f"mask shape {tuple(mask.shape)} does not match batch size "
+                f"{self.inventory.shape[0]}"
+            )
+
+        self.inventory[mask] = 0.0
+        self.pipeline[mask] = 0.0
+        self.time_step[mask] = 0
+        self.done[mask] = False
+        self.lost_sales[mask] = 0.0
+        self.demand[mask] = 0.0
+        self.costs[mask] = 0.0
+        self.cumulative_cost[mask] = 0.0
+        self.cumulative_lost_sales[mask] = 0.0
+        self.cumulative_demand[mask] = 0.0
