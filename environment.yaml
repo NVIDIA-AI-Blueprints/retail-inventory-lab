@@ -33,12 +33,14 @@ dependencies:
       - rich>=13
       - typer>=0.12
       - tensorboard>=2.17
-      - nemo-toolkit
-      - nemo-agent-toolkit
+      # Deferred to Phase 4B (agent orchestration). Install manually when needed:
+      #   pip install nemo-toolkit nemo-agent-toolkit
+      # - nemo-toolkit
+      # - nemo-agent-toolkit
 
 # Notes:
 # - This environment is a research-oriented starting point for a PyTorch-on-CUDA simulator.
-# - Assume CUDA 13 is available on the host environment and validate the PyTorch build accordingly.
+# - Assume CUDA 12.x is available on the host (H100 target). Validate the PyTorch build accordingly.
 # - Isaac Sim is not a dependency for the inventory simulator.
 # - Add Triton or custom CUDA build dependencies later only if profiling shows a true bottleneck.
 # - This repo should use NVIDIA NeMo, NeMo Agent Toolkit, and NIM endpoints rather than OpenAI client libraries.

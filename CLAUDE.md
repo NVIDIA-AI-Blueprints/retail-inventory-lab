@@ -11,6 +11,16 @@ At the beginning of each session, follow this checklist before writing any code:
 5. Run `git status` to confirm you are on the correct branch or on `main` (if starting a new phase, create a fresh branch from `main`).
 6. Do not begin implementation until steps 1–5 are complete.
 
+## Quick Reference
+
+- **Current phase:** Phase 1A (Config Schema) -- see `PLAN.md` Current Phase marker
+- **Baseline scenario:** 1 supplier, 2 warehouses, 2 retailers, 7 edges, 10 SKUs
+- **Key dimensions:** N=5, E=7, K=10, |F|=37, N_ret=2, L_max=5
+- **Source root:** `src/inventory_lab/`
+- **Test root:** `tests/`
+- **Config root:** `configs/`
+- **Key docs:** `docs/math_appendix.md`, `docs/config_schema.md`, `docs/data_contract.md`
+
 ## Purpose
 
 This repository builds a **GPU-native, tensorized simulator for multi-echelon inventory control** and uses that simulator as the source of truth for baseline policy evaluation, RL training, and later experiment orchestration.
@@ -183,7 +193,15 @@ If CUDA is not available, run `pytest -m "not gpu"` to skip GPU-requiring tests.
 
 ## Claude CLI Permissions
 
-`.claude/settings.json` defines the allowed shell commands for Claude CLI sessions. Currently permitted: `git`, `pytest`, `python`, `ruff`, `mypy`, `pip install`, `conda`, `gh`. Do not invoke commands outside this set without updating the permissions file.
+`.claude/settings.json` defines the allowed shell commands for Claude CLI sessions. Do not invoke commands outside this set without updating the permissions file.
+
+## Claude CLI Custom Commands
+
+Three slash commands are available in `.claude/commands/`:
+
+- `/start-phase` — run the Session Start checklist, identify current phase, read docs, verify env, create branch
+- `/finish-phase` — run tests, prepare PR description, present results, wait for approval
+- `/verify-env` — run just the environment verification steps
 
 ## Detailed Reference Docs
 

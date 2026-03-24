@@ -8,7 +8,20 @@
       "Bash(mypy *)",
       "Bash(pip install *)",
       "Bash(conda *)",
-      "Bash(gh *)"
+      "Bash(gh *)",
+      "Bash(ls *)",
+      "Bash(cat *)",
+      "Bash(head *)",
+      "Bash(tail *)",
+      "Bash(mkdir *)",
+      "Bash(wc *)",
+      "Bash(find *)",
+      "Bash(grep *)",
+      "Bash(rg *)",
+      "Bash(echo *)",
+      "Bash(touch *)",
+      "Bash(diff *)",
+      "Bash(which *)"
     ],
     "deny": [
       "Bash(git push --force*)",
@@ -18,8 +31,7 @@
       "Bash(pip uninstall *)",
       "Bash(conda remove *)",
       "Bash(conda env remove *)",
-      "Bash(rm -rf *)",
-      "Bash(rm -r *)"
+      "Bash(rm *)"
     ]
   }
 }

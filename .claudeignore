@@ -1,0 +1,22 @@
+# Compiled graph CSV data files (read on demand, not auto-indexed)
+configs/networks/baseline_structure/*.csv
+
+# Build artifacts
+*.egg-info/
+__pycache__/
+dist/
+build/
+
+# Tool caches
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+
+# Experiment outputs
+runs/
+tb_logs/
+tensorboard/
+checkpoints/
+
+# OS files
+.DS_Store
