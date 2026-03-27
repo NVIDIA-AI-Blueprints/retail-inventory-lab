@@ -1,0 +1,217 @@
+"""(s, S) baseline replenishment policy.
+
+Computes inventory position per node per SKU and places orders on primary
+inbound edges when IP drops below the reorder point s.
+
+All computation is batched on GPU — no Python loops over environments,
+nodes, or SKUs in the hot path.
+"""
+
+from __future__ import annotations
+
+import torch
+from torch import Tensor
+
+from inventory_lab.config.policy import SSPolicyConfig
+from inventory_lab.graph.types import CompiledGraph
+from inventory_lab.sim.state import SimState
+
+
+class SSPolicy:
+    """Batched (s, S) inventory replenishment policy.
+
+    Parameters
+    ----------
+    config : SSPolicyConfig
+        Policy configuration with per-node (s, S) thresholds.
+    graph : CompiledGraph
+        Compiled graph providing topology and action mapping.
+
+    After construction, call :meth:`__call__` with a :class:`SimState` to
+    produce a ``(B, |F|)`` action tensor.
+    """
+
+    def __init__(self, config: SSPolicyConfig, graph: CompiledGraph) -> None:
+        self.config = config
+        self.graph = graph
+
+        N = graph.num_nodes
+        K = graph.num_skus
+        device = graph.device
+
+        # Build (N, K) tensors for s and S thresholds.
+        # Supplier nodes are not controllable — leave their thresholds at 0
+        # so they never trigger orders.
+        s_thresh = torch.zeros(N, K, dtype=torch.float32, device=device)
+        S_thresh = torch.zeros(N, K, dtype=torch.float32, device=device)
+
+        for node_name, params in config.parameters.items():
+            # Find node tensor index from name
+            idx = _node_name_to_idx(node_name, graph)
+            if idx is None:
+                continue
+            s_thresh[idx, :] = params.s
+            S_thresh[idx, :] = params.S
+
+        self._s = s_thresh          # (N, K)
+        self._S = S_thresh          # (N, K)
+
+        # Build primary-edge mapping: for each (node, SKU) pair that has
+        # a policy entry, find the primary inbound edge and its action index.
+        # Result: (N, K) tensor of action indices into the |F|-length vector,
+        # with -1 for (node, SKU) pairs that have no inbound edge or no policy.
+        self._primary_action_idx = _build_primary_action_map(config, graph)
+
+        # Edge shipment upper bounds mapped to (|F|,) for clipping
+        # action_edge gives the edge index for each action slot
+        self._max_ship = graph.edge_ship_bounds[graph.action_edge, 1]  # (|F|,)
+
+    def __call__(self, state: SimState) -> Tensor:
+        """Compute replenishment actions from current state.
+
+        Parameters
+        ----------
+        state : SimState
+            Current simulator state. Uses ``inventory`` and ``pipeline``.
+
+        Returns
+        -------
+        actions : Tensor, shape (B, |F|)
+            Requested shipment quantities for each eligible (edge, SKU) pair.
+        """
+        graph = self.graph
+        B = state.inventory.shape[0]
+        F = graph.num_actions
+
+        # -- Inventory position: IP[b, n, k] = I[b,n,k] + sum of inbound pipeline
+        ip = _compute_inventory_position(state, graph)  # (B, N, K)
+
+        # -- Reorder decision: where IP < s, order (S - IP); else 0
+        order_qty = torch.where(
+            ip < self._s.unsqueeze(0),  # (1, N, K) broadcast to (B, N, K)
+            self._S.unsqueeze(0) - ip,
+            torch.zeros_like(ip),
+        )  # (B, N, K)
+
+        # -- Map node/SKU orders to the (B, |F|) action tensor via primary edges
+        actions = torch.zeros(B, F, dtype=torch.float32, device=ip.device)
+        primary = self._primary_action_idx  # (N, K) int64, -1 = no action
+
+        valid = primary >= 0  # (N, K) mask
+        if valid.any():
+            # Gather valid (node, SKU) indices
+            node_idx, sku_idx = torch.where(valid)  # each (num_valid,)
+            act_idx = primary[node_idx, sku_idx]     # (num_valid,) action indices
+
+            # Gather order quantities for valid (node, SKU) across all batches
+            qty = order_qty[:, node_idx, sku_idx]    # (B, num_valid)
+
+            # Scatter into action tensor
+            actions.scatter_(1, act_idx.unsqueeze(0).expand(B, -1), qty)
+
+        # -- Clip to edge max shipment bounds
+        actions = torch.clamp(actions, max=self._max_ship.unsqueeze(0))
+
+        return actions
+
+
+def _compute_inventory_position(state: SimState, graph: CompiledGraph) -> Tensor:
+    """Compute inventory position per node per SKU.
+
+    IP[b, n, k] = I[b, n, k] + sum_{e in E_in(n)} sum_{tau} P[b, e, k, tau]
+
+    Equation (IP) from docs/math_appendix.md A.2.
+    """
+    B, N, K = state.inventory.shape
+
+    # Sum pipeline across all lead-time buckets: (B, E, K)
+    pipeline_total = state.pipeline.sum(dim=-1)  # (B, E, K)
+
+    # Sum inbound pipeline per destination node using scatter_add
+    # edge_dst: (E,) -> destination node index for each edge
+    edge_dst = graph.edge_dst  # (E,)
+
+    # Expand edge_dst for scatter: (1, E, 1) -> (B, E, K)
+    dst_expanded = edge_dst.view(1, -1, 1).expand(B, -1, K)
+
+    # Scatter-add pipeline totals to destination nodes
+    inbound_pipeline = torch.zeros(
+        B, N, K, dtype=torch.float32, device=state.inventory.device
+    )
+    inbound_pipeline.scatter_add_(1, dst_expanded, pipeline_total)
+
+    return state.inventory + inbound_pipeline
+
+
+def _node_name_to_idx(name: str, graph: CompiledGraph) -> int | None:
+    """Resolve a node string name to its tensor index."""
+    for idx, n_name in graph.node_idx_to_name.items():
+        if n_name == name:
+            return idx
+    return None
+
+
+def _build_primary_action_map(
+    config: SSPolicyConfig, graph: CompiledGraph
+) -> Tensor:
+    """Build (N, K) tensor mapping each (node, SKU) to its primary action index.
+
+    For each controllable node with a policy entry, and for each SKU eligible
+    on at least one inbound edge, find the primary inbound edge (lowest
+    priority_rank, ties broken by edge tensor index which preserves edge_id
+    lexicographic order from compilation).
+
+    Returns -1 for (node, SKU) pairs without a valid primary edge.
+    """
+    N = graph.num_nodes
+    K = graph.num_skus
+    device = graph.device
+
+    primary_map = torch.full(
+        (N, K), -1, dtype=torch.int64, device=device
+    )
+
+    # Build a reverse lookup: action index for a given (edge_idx, sku_idx)
+    # action_edge and action_sku are sorted by (edge, sku) from compilation
+    action_lookup: dict[tuple[int, int], int] = {}
+    for f_idx in range(graph.num_actions):
+        e = int(graph.action_edge[f_idx].item())
+        k = int(graph.action_sku[f_idx].item())
+        action_lookup[(e, k)] = f_idx
+
+    # For each node with policy parameters, find primary inbound edge per SKU
+    for node_name in config.parameters:
+        n_idx = _node_name_to_idx(node_name, graph)
+        if n_idx is None:
+            continue
+
+        # Get inbound edges for this node (from padded tensor, -1 = pad)
+        inbound = graph.inbound_edges[n_idx]  # (max_in_degree,)
+        valid_inbound = inbound[inbound >= 0].tolist()
+
+        if not valid_inbound:
+            continue
+
+        # For each SKU, find the primary inbound edge that carries it
+        for k_idx in range(K):
+            # Filter to edges that are eligible for this SKU
+            candidates = []
+            for e_idx in valid_inbound:
+                if graph.edge_sku_mask[e_idx, k_idx]:
+                    priority = graph.edge_priority[e_idx].item()
+                    candidates.append((priority, e_idx))
+
+            if not candidates:
+                continue
+
+            # Sort by (priority_rank, edge_idx) — edge_idx preserves
+            # edge_id lexicographic order from compilation
+            candidates.sort()
+            primary_edge = candidates[0][1]
+
+            # Look up the action index for this (edge, SKU)
+            act_idx = action_lookup.get((primary_edge, k_idx))
+            if act_idx is not None:
+                primary_map[n_idx, k_idx] = act_idx
+
+    return primary_map
