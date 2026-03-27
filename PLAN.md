@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Phase 2C: Monte Carlo Evaluation and KPI Reporting** — not started
+**Phase 2D: KPI Dashboard** — not started
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]` (e.g., `### [DONE] Phase 1A: Config Schema (Pydantic Models)`). This file is the single source of truth for which phase is active.
 
@@ -329,7 +329,7 @@ Build the (s,S) baseline policy, episode rollout runner, Monte Carlo evaluation 
 
 ---
 
-### Phase 2C: Monte Carlo Evaluation and KPI Reporting
+### [DONE] Phase 2C: Monte Carlo Evaluation and KPI Reporting
 
 **Goal:** Run the (s,S) baseline on the baseline-structure scenario and report all KPIs from the evaluation config.
 
