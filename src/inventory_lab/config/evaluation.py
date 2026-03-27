@@ -64,6 +64,18 @@ class EvaluationConfig(BaseModel):
     gamma: float | None = None
     compare_against: list[str] = []
     metrics: list[str]
+
+    @field_validator("metrics")
+    @classmethod
+    def metrics_must_be_supported(cls, v: list[str]) -> list[str]:
+        unknown = [m for m in v if m not in SUPPORTED_METRICS]
+        if unknown:
+            raise ValueError(
+                f"Unknown metric(s): {unknown}. "
+                f"Supported: {sorted(SUPPORTED_METRICS)}"
+            )
+        return v
+
     aggregation: AggregationConfig | None = None
     stress_tests: StressTestConfig | None = None
     notes: Any | None = None

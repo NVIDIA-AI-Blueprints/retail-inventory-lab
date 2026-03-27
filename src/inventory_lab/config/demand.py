@@ -52,6 +52,7 @@ class DemandConfig(BaseModel):
     on_device_sampling: bool
     nonnegative_projection: Literal["clamp_zero"]
     integer_projection: Literal["floor", "round", "ceil"]
+    # Note: per_env_stream accepted but not yet implemented; treated as global.
     seed_strategy: Literal["per_env_stream", "global"]
     target_nodes: dict[str, TargetNodeDemandParams]
     sku_broadcast: Literal["uniform"] | None = None

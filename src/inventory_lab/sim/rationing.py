@@ -145,6 +145,14 @@ def proportional_rationing(
 
         a_bar = a_bar * edge_scale.unsqueeze(2)  # (B, E, K)
 
+    # ------------------------------------------------------------------
+    # Stage 3: Re-apply T6b after capacity pool scaling.
+    # Pool scaling can push shipments below min_q, violating
+    # the zero-or-above-minimum rule.
+    # ------------------------------------------------------------------
+    below_min = (a_bar > 0.0) & (a_bar < min_q.view(1, E, 1))
+    a_bar = a_bar.masked_fill(below_min, 0.0)
+
     return a_bar
 
 

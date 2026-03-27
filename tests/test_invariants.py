@@ -108,6 +108,7 @@ def _random_actions(B: int, num_actions: int, graph, max_qty: float = 50.0) -> t
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.property
 class TestInventoryNonnegativity:
     def _run_and_check(self, graph, lead_time_module, demand_sampler, seed, steps=20, B=16):
         L_max = lead_time_module.L_max
@@ -177,6 +178,7 @@ class TestInventoryNonnegativity:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.property
 class TestPipelineNonnegativity:
     def test_pipeline_nonneg_random_actions(self, graph, lead_time_module, real_demand_sampler):
         """Pipeline never contains negative values over 20 steps."""
@@ -201,6 +203,7 @@ class TestPipelineNonnegativity:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.property
 class TestLostSalesNonnegativity:
     def test_lost_sales_nonneg(self, graph, lead_time_module, real_demand_sampler):
         """lost_sales >= 0 at every step."""
@@ -222,6 +225,7 @@ class TestLostSalesNonnegativity:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.property
 class TestDemandDecomposition:
     def test_demand_eq_sales_plus_lost(self, graph, lead_time_module, real_demand_sampler):
         """At every step: demand == sales + lost_sales (per retailer, per SKU)."""
@@ -255,6 +259,7 @@ class TestDemandDecomposition:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.property
 class TestRationingConservation:
     def test_total_shipped_le_available(self, graph, lead_time_module, zero_demand_sampler):
         """For every non-supplier node and SKU: sum of outbound shipments <= pre-ship inventory."""
@@ -324,6 +329,7 @@ class TestRationingConservation:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.property
 class TestPipelineConservation:
     def test_total_in_flight_decreases_by_arrivals(
         self, graph, lead_time_module, zero_demand_sampler
@@ -373,6 +379,8 @@ class TestPipelineConservation:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.smoke
+@pytest.mark.property
 class TestMultiStepStress:
     @pytest.mark.parametrize("seed", [0, 1, 2])
     def test_all_invariants_hold_over_rollout(
@@ -413,6 +421,8 @@ class TestMultiStepStress:
 
 
 @pytest.mark.gpu
+@pytest.mark.smoke
+@pytest.mark.property
 class TestGPUInvariants:
     """GPU-only invariant stress tests with larger batches."""
 

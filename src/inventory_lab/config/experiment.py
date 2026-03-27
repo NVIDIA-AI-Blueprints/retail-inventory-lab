@@ -8,7 +8,7 @@ the full configuration tree before any GPU allocation occurs.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, field_validator
@@ -35,7 +35,7 @@ class MetadataConfig(BaseModel):
 class ExecutionConfig(BaseModel):
     """Experiment execution mode flags."""
 
-    mode: str
+    mode: Literal["baseline_only", "train", "evaluate"]
     enable_training: bool = False
     enable_evaluation: bool = True
 
@@ -166,4 +166,99 @@ def load_experiment(
     return ExperimentConfig(**resolved)
 
 
-__all__ = ["ExecutionConfig", "ExperimentConfig", "MetadataConfig", "load_experiment"]
+def validate_experiment_consistency(
+    config: ExperimentConfig,
+    graph: object,
+) -> list[str]:
+    """Cross-check sub-configs against the compiled graph.
+
+    Returns a list of error messages.  An empty list means all checks passed.
+    Call this after ``load_experiment()`` and ``compile_graph()`` to fail fast
+    before any GPU allocation.
+
+    Parameters
+    ----------
+    config:
+        Fully loaded experiment config.
+    graph:
+        Compiled graph (``CompiledGraph``) with node/edge mappings.
+    """
+    errors: list[str] = []
+    node_names = set(graph.node_idx_to_name.values())
+
+    # Retailer names from graph
+    retailer_names = {
+        graph.node_idx_to_name[i]
+        for i in range(graph.num_nodes)
+        if graph.retailer_mask[i]
+    }
+
+    # Demand target_nodes must be retailer nodes
+    for name in config.demand.target_nodes:
+        if name not in retailer_names:
+            errors.append(
+                f"Demand target_node '{name}' not in graph retailer nodes: "
+                f"{sorted(retailer_names)}"
+            )
+
+    # Policy parameter nodes must be known nodes
+    for name in config.policy.parameters:
+        if name not in node_names:
+            errors.append(
+                f"Policy parameter node '{name}' not in graph nodes: "
+                f"{sorted(node_names)}"
+            )
+
+    # Cost holding_cost / lost_sales_penalty / fixed_order_cost node names
+    for name in config.cost.holding_cost:
+        if name not in node_names:
+            errors.append(
+                f"Cost holding_cost node '{name}' not in graph nodes: "
+                f"{sorted(node_names)}"
+            )
+
+    for name in config.cost.lost_sales_penalty:
+        if name not in node_names:
+            errors.append(
+                f"Cost lost_sales_penalty node '{name}' not in graph nodes: "
+                f"{sorted(node_names)}"
+            )
+
+    for name in config.cost.fixed_order_cost:
+        if name not in node_names:
+            errors.append(
+                f"Cost fixed_order_cost node '{name}' not in graph nodes: "
+                f"{sorted(node_names)}"
+            )
+
+    # Lead-time edge_overrides keys must be valid edge IDs
+    edge_ids = set(graph.edge_id_to_idx.keys())
+    for eid in config.lead_time.edge_overrides:
+        if eid not in edge_ids:
+            errors.append(
+                f"Lead-time edge_override '{eid}' not in graph edges: "
+                f"{sorted(edge_ids)}"
+            )
+
+    # Lead-time edge_groups keys should match graph lane_type values
+    from inventory_lab.graph.types import LANE_TYPE_MAP
+
+    valid_lane_types = set(LANE_TYPE_MAP.keys())
+    for group_name in config.lead_time.edge_groups:
+        upper = group_name.strip().upper()
+        if upper not in valid_lane_types:
+            errors.append(
+                f"Lead-time edge_group '{group_name}' not a known lane_type: "
+                f"{sorted(valid_lane_types)}"
+            )
+
+    return errors
+
+
+__all__ = [
+    "ExecutionConfig",
+    "ExperimentConfig",
+    "MetadataConfig",
+    "load_experiment",
+    "validate_experiment_consistency",
+]

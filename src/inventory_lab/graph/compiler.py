@@ -377,9 +377,15 @@ def _build_capacity_pools(
     bucket totals divided by number of simulation days in that bucket,
     averaged across all buckets for the pool (simplified precomputation).
 
-    For Phase 1B we use a simple approach: compute the average daily capacity
-    across all buckets for each pool, store as a scalar per pool.
-    The simulator can refine this to time-varying caps in a later phase.
+    **Phase 1 simplification:** The baseline structure defines 4 quarterly
+    buckets with different capacities (5000, 6000, 5500, 7000). This
+    function averages them into a single ``pool_daily_cap`` scalar per pool,
+    losing the time-varying information. Capacity constraint members with
+    ``member_type=NODE`` are ignored (only ``LANE`` members are processed).
+
+    A future phase may introduce time-varying capacity tensors (shape
+    ``(num_pools, T)`` or bucket-based lookup) if seasonal accuracy is
+    required.
     """
     if not constraints_rows:
         # No capacity constraints: all edges unconstrained

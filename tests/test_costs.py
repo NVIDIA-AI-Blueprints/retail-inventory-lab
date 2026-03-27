@@ -528,6 +528,7 @@ class TestFullDecompositionAndReward:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.smoke
 class TestCostsInTransition:
     """Verify that step() correctly updates state.costs and cumulative_cost."""
 
@@ -634,6 +635,7 @@ class TestCostsInTransition:
 
 
 @pytest.mark.gpu
+@pytest.mark.smoke
 class TestGPUCosts:
     """GPU-only test verifying cost decomposition matches CPU values."""
 

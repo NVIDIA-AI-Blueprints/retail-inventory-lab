@@ -550,6 +550,7 @@ class TestRationing:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.regression
 class TestDeterministicReplay:
     def _run_trajectory(self, graph, lead_time_module, real_demand_sampler, seed):
         B = 8
@@ -584,6 +585,7 @@ class TestDeterministicReplay:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.smoke
 class TestKpiAccumulators:
     def test_cumulative_demand_accumulates(self, graph, lead_time_module, real_demand_sampler):
         """cumulative_demand sums demand across steps."""
@@ -605,6 +607,7 @@ class TestKpiAccumulators:
 
 
 @pytest.mark.gpu
+@pytest.mark.smoke
 class TestGPUTransition:
     """GPU-only tests verifying device placement and CPU/GPU numerical parity."""
 

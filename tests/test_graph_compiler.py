@@ -361,6 +361,7 @@ class TestDevicePlacement:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.regression
 class TestStableOrdering:
     def _write_csv(self, path: Path, rows: list[dict]) -> None:
         if not rows:

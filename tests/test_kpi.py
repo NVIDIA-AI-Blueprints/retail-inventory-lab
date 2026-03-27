@@ -419,6 +419,7 @@ class TestWorkingCapitalAndTurns:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.regression
 class TestVarCvar:
     def test_single_env_var_equals_cost(self, graph):
         """With B=1, VaR and CVaR equal the single episode cost."""
@@ -446,8 +447,8 @@ class TestVarCvar:
     def test_var_at_95th_percentile(self, graph):
         """VaR_95 is the 95th-percentile episode cost.
 
-        With B=100 costs [0..99], 95th percentile index = 95, value = 95.
-        CVaR = mean of costs[95:] = (95+96+97+98+99)/5 = 97.
+        With B=100 costs [0..99], index = ceil(0.95*100)-1 = 94, value = 94.
+        CVaR = mean of costs[94:] = (94+95+96+97+98+99)/6 = 96.5.
         """
         B = 100
         device = _dev(graph)
@@ -456,8 +457,8 @@ class TestVarCvar:
         state.cumulative_cost[:] = torch.arange(B, dtype=torch.float32, device=device)
 
         kpis = compute_episode_kpis(state, graph)
-        assert abs(kpis["var_95"].item() - 95.0) < 1e-4
-        assert abs(kpis["cvar_95"].item() - 97.0) < 1e-4
+        assert abs(kpis["var_95"].item() - 94.0) < 1e-4
+        assert abs(kpis["cvar_95"].item() - 96.5) < 1e-4
 
     def test_cvar_geq_var(self, graph):
         """CVaR >= VaR by definition."""
@@ -487,6 +488,7 @@ class TestVarCvar:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.smoke
 class TestEndToEndKpis:
     def test_kpis_after_multi_step_rollout(self, graph, cost_module):
         """Run T steps with deterministic zero actions, verify KPI consistency."""
@@ -620,6 +622,7 @@ class TestEndToEndKpis:
 
 
 @pytest.mark.gpu
+@pytest.mark.smoke
 class TestGPUKpis:
     """GPU-only test verifying KPI computation on CUDA tensors."""
 
