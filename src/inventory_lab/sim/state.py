@@ -233,7 +233,7 @@ class SimState:
 
         if self._initial_inventory is not None:
             self.inventory[mask] = self._initial_inventory.unsqueeze(0).expand(
-                mask.sum().item(), -1, -1
+                int(mask.sum().item()), -1, -1
             )
         else:
             self.inventory[mask] = 0.0

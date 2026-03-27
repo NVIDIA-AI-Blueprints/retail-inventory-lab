@@ -299,7 +299,7 @@ def run_rollout(
                         else:
                             kpis[k] = v[local_i : local_i + 1].clone()
                     collected_kpis.append(kpis)
-                    collected_seeds.append(env_seed[done_indices[local_i].item()])
+                    collected_seeds.append(env_seed[int(done_indices[local_i].item())])
 
                 # Collect trajectories: batch-slice all done envs at once.
                 if store_trajectories:

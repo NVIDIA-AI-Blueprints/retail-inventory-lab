@@ -8,7 +8,10 @@ the full configuration tree before any GPU allocation occurs.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from inventory_lab.graph.types import CompiledGraph
 
 import yaml
 from pydantic import BaseModel, field_validator
@@ -168,7 +171,7 @@ def load_experiment(
 
 def validate_experiment_consistency(
     config: ExperimentConfig,
-    graph: object,
+    graph: CompiledGraph,
 ) -> list[str]:
     """Cross-check sub-configs against the compiled graph.
 
