@@ -280,7 +280,7 @@ Note: `lead_times` and `L_max` are **not** produced by the graph compiler. They 
 
 ## Milestone 2: Baseline Evaluation
 
-Build the (s,S) baseline policy, episode rollout runner, and Monte Carlo evaluation with KPI reporting.
+Build the (s,S) baseline policy, episode rollout runner, Monte Carlo evaluation with KPI reporting, and interactive KPI dashboard.
 
 ### Phase 2A: (s,S) Baseline Policy
 
@@ -315,10 +315,11 @@ Build the (s,S) baseline policy, episode rollout runner, and Monte Carlo evaluat
 - `tests/test_rollout.py`
 
 **Interface:**
-- `run_rollout(simulator, policy, num_episodes, seeds) -> RolloutResult`
+- `run_rollout(simulator, policy, num_episodes, seeds, store_trajectories=False) -> RolloutResult`
 - Handles batched reset, step loop for `episode_horizon` steps, masked auto-reset.
 - Collects per-episode KPIs without host synchronization during rollout.
 - Returns `RolloutResult` with episode costs, KPI tensors, optional trajectory storage.
+- When `store_trajectories=True`, `RolloutResult` includes per-step snapshots: `inventory (B, T, N, K)`, `demand (B, T, N_ret, K)`, `lost_sales (B, T, N_ret, K)`, `costs (B, T, 5)`, `actions (B, T, |F|)`. Snapshots are collected on-device during rollout and transferred to CPU only at the end. Off by default due to memory cost.
 
 **Acceptance:**
 - Completes 4096-env rollout of 365-step episodes on GPU.
@@ -344,12 +345,86 @@ Build the (s,S) baseline policy, episode rollout runner, and Monte Carlo evaluat
 - Compute tail-risk metrics: VaR-95, CVaR-95 on total episode cost.
 - Per-node service level, fill rate.
 - Output to console (Rich tables) and optionally TensorBoard.
+- Serialize evaluation results to disk in a structured format consumable by the dashboard and other downstream tools:
+  - `summary.json` -- scalar/aggregate KPIs: mean, std, quantiles for each metric in `EvaluationConfig.metrics`, plus VaR-95 and CVaR-95.
+  - `episodes.parquet` -- per-episode row with columns: `episode_id`, `seed`, `total_cost`, per-component costs, `fill_rate`, `service_level`, `inventory_turns`, `working_capital_proxy`.
+  - `node_sku_kpis.parquet` -- per-episode, per-node, per-SKU breakdowns: `fill_rate`, `stockout_rate`, `cumulative_lost_sales`, `cumulative_demand`.
+  - `trajectories/` directory (optional, when trajectory storage is enabled) -- per-episode Parquet or `.pt` files with step-level state snapshots.
+- Output directory structure: `<results_dir>/<experiment_name>/<timestamp>/`.
+- Add `output_dir: str` field to `EvaluationConfig` (or `ExperimentConfig`).
 
 **Acceptance:**
 - Baseline KPIs are sensible: fill rate in (0,1), costs are positive, stockouts are non-zero but bounded.
 - Results are reproducible across runs with same seeds.
 - Regression reference values are established and recorded.
+- Serialized artifacts (`summary.json`, `episodes.parquet`, `node_sku_kpis.parquet`) are written to the output directory.
 - Integration test passes.
+
+---
+
+### Phase 2D: KPI Dashboard
+
+**Goal:** Interactive Dash/Plotly web dashboard for exploring and comparing policy evaluation results.
+
+**Files to create:**
+- `src/inventory_lab/dashboard/__init__.py`
+- `src/inventory_lab/dashboard/app.py` -- Dash app factory, layout composition, server config
+- `src/inventory_lab/dashboard/pages/overview.py` -- summary KPI cards and cost decomposition
+- `src/inventory_lab/dashboard/pages/distributions.py` -- cost distribution and tail-risk panels
+- `src/inventory_lab/dashboard/pages/node_sku.py` -- per-node and per-SKU drill-down
+- `src/inventory_lab/dashboard/pages/trajectories.py` -- time-series trajectory viewer
+- `src/inventory_lab/dashboard/components/figures.py` -- reusable Plotly figure builders
+- `src/inventory_lab/dashboard/components/filters.py` -- shared filter dropdowns (node, SKU, episode)
+- `src/inventory_lab/dashboard/data_loader.py` -- load and cache serialized evaluation artifacts
+- `tests/test_dashboard.py`
+
+**Dependencies to add** (to `pyproject.toml` and `environment.yaml`):
+- `dash` (includes Plotly)
+- `dash-bootstrap-components` (for layout/theming)
+- `pandas` (already in conda env, add to `pyproject.toml` if missing)
+
+**Dashboard pages and panels:**
+
+1. **Overview page** (`/`)
+   - KPI summary cards: total cost (mean +/- std), fill rate, service level, VaR-95, CVaR-95, inventory turns
+   - Cost decomposition: stacked bar chart of the 5 cost components (holding, lost-sales, fixed, variable, shipping) with mean and error bars
+   - Cost waterfall: contribution of each component to total
+
+2. **Distributions page** (`/distributions`)
+   - Histogram of total episode cost across the Monte Carlo batch, with vertical lines at VaR-95 and CVaR-95
+   - Empirical CDF of total cost with shaded tail region
+   - Per-component cost distribution violin/box plots
+   - Quantile table (5th, 25th, 50th, 75th, 95th)
+
+3. **Node and SKU drill-down page** (`/node-sku`)
+   - Grouped bar chart: fill rate by node, colored by SKU
+   - Heatmap: stockout rate by (node, SKU)
+   - Dropdown selectors for node and SKU filtering
+   - Per-node service level comparison
+
+4. **Trajectory viewer page** (`/trajectories`)
+   - Time-series line charts (selectable episode, node, SKU):
+     - On-hand inventory vs. time
+     - Demand and lost sales vs. time
+     - Cumulative cost by component vs. time
+     - Replenishment actions vs. time
+   - Episode selector dropdown (or slider)
+   - Greyed out / informational message when trajectory data is not available
+
+**Key decisions:**
+- Use Dash multi-page app pattern with `dash.page_container`.
+- The dashboard is **read-only**: it loads serialized artifacts from disk; it does not run simulations.
+- `data_loader.py` validates that the artifact directory matches the expected schema before rendering.
+- Use `dash-bootstrap-components` for responsive layout and theming (dark-mode compatible).
+- The dashboard is launched via a CLI command: `inventory-lab dashboard <results-dir> [--port 8050]`.
+
+**Acceptance:**
+- `inventory-lab dashboard <results-dir>` launches a local Dash server and opens the browser.
+- All four pages render correctly with real Monte Carlo evaluation data from Phase 2C.
+- Dropdowns for node, SKU, and episode filtering trigger callbacks and update charts.
+- Trajectory page gracefully handles missing trajectory data (informational message, no crash).
+- Summary KPI values match the values in `summary.json` exactly (dashboard does not recompute KPIs).
+- Smoke test: app layout builds, callbacks register, test client can GET each page.
 
 ---
 
@@ -479,6 +554,7 @@ Wire up CLI entrypoints and experiment manifest execution.
 - `inventory-lab baseline <experiment.yaml>` -- run (s,S) baseline evaluation.
 - `inventory-lab train <experiment.yaml>` -- run PPO training.
 - `inventory-lab evaluate <experiment.yaml> --checkpoint <path>` -- evaluate trained policy.
+- `inventory-lab dashboard <results-dir> [--port PORT]` -- launch KPI dashboard.
 
 **Acceptance:**
 - `baseline` command reproduces Monte Carlo KPIs from Phase 2C.
@@ -524,7 +600,7 @@ Wire up CLI entrypoints and experiment manifest execution.
 Each phase depends on all prior phases. The strict ordering is:
 
 ```
-1A -> 1B -> 1C -> 1D -> 1E -> 1F -> 2A -> 2B -> 2C -> 3A -> 3B -> 3C -> 3D -> 4A -> 4B
+1A -> 1B -> 1C -> 1D -> 1E -> 1F -> 2A -> 2B -> 2C -> 2D -> 3A -> 3B -> 3C -> 3D -> 4A -> 4B
 ```
 
 No phase should be started before its predecessor is validated with passing tests.
@@ -581,6 +657,18 @@ src/inventory_lab/
     monte_carlo.py
     reporting.py
     manifest.py
+  dashboard/
+    __init__.py
+    app.py
+    data_loader.py
+    pages/
+      overview.py
+      distributions.py
+      node_sku.py
+      trajectories.py
+    components/
+      figures.py
+      filters.py
 
 tests/
   conftest.py
@@ -596,6 +684,7 @@ tests/
   test_ss_policy.py
   test_rollout.py
   test_evaluation.py
+  test_dashboard.py
   test_vec_env.py
   test_observations.py
   test_actions.py
