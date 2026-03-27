@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Phase 2A: (s,S) Baseline Policy** — not started
+**Phase 2B: Rollout Runner** — not started
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]` (e.g., `### [DONE] Phase 1A: Config Schema (Pydantic Models)`). This file is the single source of truth for which phase is active.
 
@@ -282,7 +282,7 @@ Note: `lead_times` and `L_max` are **not** produced by the graph compiler. They 
 
 Build the (s,S) baseline policy, episode rollout runner, Monte Carlo evaluation with KPI reporting, and interactive KPI dashboard.
 
-### Phase 2A: (s,S) Baseline Policy
+### [DONE] Phase 2A: (s,S) Baseline Policy
 
 **Goal:** Configurable (s,S) policy that generates valid replenishment actions from simulator state.
 
