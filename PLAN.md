@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Phase 2B: Rollout Runner** — not started
+**Phase 2C: Monte Carlo Evaluation and KPI Reporting** — not started
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]` (e.g., `### [DONE] Phase 1A: Config Schema (Pydantic Models)`). This file is the single source of truth for which phase is active.
 
@@ -306,7 +306,7 @@ Build the (s,S) baseline policy, episode rollout runner, Monte Carlo evaluation 
 
 ---
 
-### Phase 2B: Rollout Runner
+### [DONE] Phase 2B: Rollout Runner
 
 **Goal:** Execute full episodes (reset -> step loop -> collect KPIs) on GPU.
 
