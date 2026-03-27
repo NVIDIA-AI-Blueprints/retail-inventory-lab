@@ -1,0 +1,365 @@
+"""Reusable Plotly figure builders for the KPI dashboard."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pandas as pd
+import plotly.graph_objects as go
+
+# Consistent color palette for cost components
+COST_COMPONENTS = [
+    ("holding_cost", "Holding", "#636EFA"),
+    ("lost_sales_cost", "Lost Sales", "#EF553B"),
+    ("fixed_cost", "Fixed Order", "#00CC96"),
+    ("variable_cost", "Variable Order", "#AB63FA"),
+    ("shipping_cost", "Shipping", "#FFA15A"),
+]
+
+_TEMPLATE = "plotly_dark"
+
+
+def kpi_card_value(stats: dict[str, Any]) -> str:
+    """Format a KPI stat dict into a display string."""
+    if "value" in stats:
+        return _fmt(stats["value"])
+    mean = stats.get("mean")
+    std = stats.get("std")
+    if mean is not None and std is not None:
+        return f"{_fmt(mean)} ± {_fmt(std)}"
+    if mean is not None:
+        return _fmt(mean)
+    return "-"
+
+
+def cost_decomposition_bar(episodes: pd.DataFrame) -> go.Figure:
+    """Stacked bar chart of the 5 cost components with mean and error bars."""
+    fig = go.Figure()
+    for col, label, color in COST_COMPONENTS:
+        if col in episodes.columns:
+            mean_val = episodes[col].mean()
+            std_val = episodes[col].std()
+            fig.add_trace(go.Bar(
+                name=label,
+                x=[label],
+                y=[mean_val],
+                error_y=dict(type="data", array=[std_val], visible=True),
+                marker_color=color,
+            ))
+    fig.update_layout(
+        title="Cost Decomposition (Mean ± Std)",
+        yaxis_title="Cost",
+        barmode="group",
+        template=_TEMPLATE,
+    )
+    return fig
+
+
+def cost_waterfall(episodes: pd.DataFrame) -> go.Figure:
+    """Waterfall chart showing contribution of each component to total cost."""
+    means = []
+    labels = []
+    for col, label, _color in COST_COMPONENTS:
+        if col in episodes.columns:
+            means.append(episodes[col].mean())
+            labels.append(label)
+
+    measures = ["relative"] * len(means) + ["total"]
+    labels.append("Total")
+    means.append(sum(means))
+
+    fig = go.Figure(go.Waterfall(
+        x=labels,
+        y=[*means[:-1], 0],  # waterfall auto-computes total
+        measure=measures,
+        textposition="outside",
+    ))
+    fig.update_layout(
+        title="Cost Waterfall",
+        yaxis_title="Cost",
+        template=_TEMPLATE,
+    )
+    return fig
+
+
+def cost_histogram(
+    episodes: pd.DataFrame,
+    var_95: float | None = None,
+    cvar_95: float | None = None,
+) -> go.Figure:
+    """Histogram of total episode cost with VaR/CVaR vertical lines."""
+    fig = go.Figure()
+    fig.add_trace(go.Histogram(
+        x=episodes["total_cost"],
+        nbinsx=50,
+        name="Total Cost",
+        marker_color="#636EFA",
+        opacity=0.7,
+    ))
+    if var_95 is not None:
+        fig.add_vline(x=var_95, line_dash="dash", line_color="#EF553B",
+                       annotation_text=f"VaR-95: {var_95:,.1f}")
+    if cvar_95 is not None:
+        fig.add_vline(x=cvar_95, line_dash="dot", line_color="#FFA15A",
+                       annotation_text=f"CVaR-95: {cvar_95:,.1f}")
+    fig.update_layout(
+        title="Total Cost Distribution",
+        xaxis_title="Total Episode Cost",
+        yaxis_title="Count",
+        template=_TEMPLATE,
+    )
+    return fig
+
+
+def cost_ecdf(
+    episodes: pd.DataFrame,
+    var_95: float | None = None,
+) -> go.Figure:
+    """Empirical CDF of total cost with shaded tail region."""
+    sorted_costs = episodes["total_cost"].sort_values().values
+    n = len(sorted_costs)
+    cdf = [(i + 1) / n for i in range(n)]
+
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=sorted_costs,
+        y=cdf,
+        mode="lines",
+        name="ECDF",
+        line=dict(color="#636EFA"),
+    ))
+
+    if var_95 is not None:
+        # Shade the tail region (above 95th percentile)
+        tail_x = sorted_costs[sorted_costs >= var_95]
+        tail_cdf = [c for c, x in zip(cdf, sorted_costs, strict=True) if x >= var_95]
+        fig.add_trace(go.Scatter(
+            x=tail_x,
+            y=tail_cdf,
+            fill="tozeroy",
+            mode="lines",
+            name="Tail (>95th)",
+            fillcolor="rgba(239, 85, 59, 0.3)",
+            line=dict(color="#EF553B"),
+        ))
+
+    fig.update_layout(
+        title="Empirical CDF — Total Cost",
+        xaxis_title="Total Episode Cost",
+        yaxis_title="Cumulative Probability",
+        template=_TEMPLATE,
+    )
+    return fig
+
+
+def component_violin(episodes: pd.DataFrame) -> go.Figure:
+    """Violin/box plots for each cost component."""
+    fig = go.Figure()
+    for col, label, color in COST_COMPONENTS:
+        if col in episodes.columns:
+            fig.add_trace(go.Violin(
+                y=episodes[col],
+                name=label,
+                box_visible=True,
+                meanline_visible=True,
+                marker_color=color,
+            ))
+    fig.update_layout(
+        title="Per-Component Cost Distributions",
+        yaxis_title="Cost",
+        template=_TEMPLATE,
+    )
+    return fig
+
+
+def fill_rate_by_node_sku(node_sku_kpis: pd.DataFrame) -> go.Figure:
+    """Grouped bar chart: fill rate by node, colored by SKU."""
+    if node_sku_kpis.empty:
+        return _empty_figure("No node-SKU data available")
+
+    # Average fill rate across episodes per (node, sku)
+    grouped = (
+        node_sku_kpis.groupby(["node", "sku_idx"])["fill_rate"]
+        .mean()
+        .reset_index()
+    )
+    nodes = sorted(grouped["node"].unique())
+    skus = sorted(grouped["sku_idx"].unique())
+
+    fig = go.Figure()
+    for sku in skus:
+        sku_data = grouped[grouped["sku_idx"] == sku]
+        fig.add_trace(go.Bar(
+            name=f"SKU {sku}",
+            x=[sku_data[sku_data["node"] == n]["fill_rate"].values[0]
+               if n in sku_data["node"].values else 0
+               for n in nodes],
+            y=nodes,
+            orientation="h",
+        ))
+
+    fig.update_layout(
+        title="Fill Rate by Node and SKU",
+        xaxis_title="Fill Rate",
+        barmode="group",
+        template=_TEMPLATE,
+    )
+    return fig
+
+
+def stockout_heatmap(node_sku_kpis: pd.DataFrame) -> go.Figure:
+    """Heatmap of stockout rate by (node, SKU)."""
+    if node_sku_kpis.empty:
+        return _empty_figure("No node-SKU data available")
+
+    grouped = (
+        node_sku_kpis.groupby(["node", "sku_idx"])["fill_rate"]
+        .mean()
+        .reset_index()
+    )
+    grouped["stockout_rate"] = 1.0 - grouped["fill_rate"]
+
+    nodes = sorted(grouped["node"].unique())
+    skus = sorted(grouped["sku_idx"].unique())
+
+    z = []
+    for node in nodes:
+        row = []
+        for sku in skus:
+            match = grouped[(grouped["node"] == node) & (grouped["sku_idx"] == sku)]
+            row.append(float(match["stockout_rate"].values[0]) if len(match) > 0 else 0)
+        z.append(row)
+
+    fig = go.Figure(go.Heatmap(
+        z=z,
+        x=[f"SKU {s}" for s in skus],
+        y=nodes,
+        colorscale="RdYlGn_r",
+        colorbar_title="Stockout Rate",
+    ))
+    fig.update_layout(
+        title="Stockout Rate Heatmap (Node x SKU)",
+        template=_TEMPLATE,
+    )
+    return fig
+
+
+def trajectory_line(
+    data: Any,
+    episode_idx: int,
+    node_idx: int,
+    sku_idx: int,
+    key: str,
+    title: str,
+) -> go.Figure:
+    """Time-series line chart for a trajectory tensor.
+
+    Parameters
+    ----------
+    data : Tensor
+        Shape depends on key:
+        - inventory: (B, T, N, K)
+        - demand/lost_sales: (B, T, N_ret, K)
+        - costs: (B, T, 5)
+        - actions: (B, T, |F|)
+    """
+    import torch
+
+    if data is None or not isinstance(data, torch.Tensor):
+        return _empty_figure(f"No {key} trajectory data available")
+
+    if data.dim() < 2:
+        return _empty_figure(f"Unexpected shape for {key}")
+
+    fig = go.Figure()
+
+    if key == "costs" and data.dim() == 3:
+        # (B, T, 5) — plot all 5 cost components
+        ep_data = data[episode_idx]  # (T, 5)
+        T = ep_data.shape[0]
+        steps = list(range(T))
+        component_names = ["Holding", "Lost Sales", "Fixed", "Variable", "Shipping"]
+        colors = [c for _, _, c in COST_COMPONENTS]
+        for i, (name, color) in enumerate(zip(component_names, colors, strict=True)):
+            if i < ep_data.shape[1]:
+                cumulative = ep_data[:, i].cumsum(0).numpy()
+                fig.add_trace(go.Scatter(
+                    x=steps, y=cumulative, mode="lines", name=name,
+                    line=dict(color=color),
+                ))
+        fig.update_layout(title=title, xaxis_title="Step", yaxis_title="Cumulative Cost",
+                          template=_TEMPLATE)
+    elif key == "actions" and data.dim() == 3:
+        # (B, T, |F|) — sum actions for the selected episode
+        ep_data = data[episode_idx]  # (T, |F|)
+        T = ep_data.shape[0]
+        steps = list(range(T))
+        total_actions = ep_data.sum(dim=1).numpy()
+        fig.add_trace(go.Scatter(
+            x=steps, y=total_actions, mode="lines", name="Total Actions",
+            line=dict(color="#636EFA"),
+        ))
+        fig.update_layout(title=title, xaxis_title="Step", yaxis_title="Total Actions",
+                          template=_TEMPLATE)
+    elif data.dim() == 4:
+        # (B, T, N, K) — single node/sku
+        n_idx = min(node_idx, data.shape[2] - 1)
+        k_idx = min(sku_idx, data.shape[3] - 1)
+        ep_data = data[episode_idx, :, n_idx, k_idx].numpy()
+        T = len(ep_data)
+        steps = list(range(T))
+        fig.add_trace(go.Scatter(
+            x=steps, y=ep_data, mode="lines", name=key.replace("_", " ").title(),
+            line=dict(color="#636EFA"),
+        ))
+        fig.update_layout(
+            title=title, xaxis_title="Step",
+            yaxis_title=key.replace("_", " ").title(), template=_TEMPLATE,
+        )
+    else:
+        return _empty_figure(f"Unsupported shape for {key}: {data.shape}")
+
+    return fig
+
+
+def _empty_figure(message: str) -> go.Figure:
+    """Return an empty figure with an annotation message."""
+    fig = go.Figure()
+    fig.add_annotation(
+        text=message,
+        xref="paper", yref="paper",
+        x=0.5, y=0.5,
+        showarrow=False,
+        font=dict(size=16, color="gray"),
+    )
+    fig.update_layout(
+        template=_TEMPLATE,
+        xaxis=dict(visible=False),
+        yaxis=dict(visible=False),
+    )
+    return fig
+
+
+def _fmt(value: float | None) -> str:
+    """Format a float for display."""
+    if value is None:
+        return "-"
+    if abs(value) >= 1000:
+        return f"{value:,.1f}"
+    if abs(value) >= 1:
+        return f"{value:.3f}"
+    return f"{value:.4f}"
+
+
+__all__ = [
+    "COST_COMPONENTS",
+    "component_violin",
+    "cost_decomposition_bar",
+    "cost_ecdf",
+    "cost_histogram",
+    "cost_waterfall",
+    "fill_rate_by_node_sku",
+    "kpi_card_value",
+    "stockout_heatmap",
+    "trajectory_line",
+]

@@ -21,6 +21,8 @@ dependencies = [
     "tensorboard>=2.17",
     "pandas>=2",
     "pyarrow>=14",
+    "dash>=2.14",
+    "dash-bootstrap-components>=1.5",
 ]
 
 [project.optional-dependencies]
@@ -77,6 +79,9 @@ module = [
     "hypothesis.*",
     "pandas.*",
     "pyarrow.*",
+    "dash.*",
+    "dash_bootstrap_components.*",
+    "plotly.*",
 ]
 ignore_missing_imports = true
 
