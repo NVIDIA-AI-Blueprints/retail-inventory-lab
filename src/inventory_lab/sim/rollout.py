@@ -1,0 +1,417 @@
+"""Rollout runner: orchestrates full episodes on GPU.
+
+Executes reset → step loop → KPI collection for batched parallel environments.
+Supports masked auto-reset (when an env finishes, collect its KPIs and reset it)
+to collect an arbitrary number of episodes from a fixed batch of environments.
+
+All hot-path operations stay on-device. No .cpu() calls during the step loop.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+import torch
+from torch import Tensor
+
+from inventory_lab.graph.types import CompiledGraph
+from inventory_lab.sim.costs import CostModule
+from inventory_lab.sim.demand import DemandSampler
+from inventory_lab.sim.kpi import compute_episode_kpis
+from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.state import SimState
+from inventory_lab.sim.transition import step
+
+# ---------------------------------------------------------------------------
+# Policy protocol
+# ---------------------------------------------------------------------------
+
+
+class Policy(Protocol):
+    """Minimal interface for policies consumed by the rollout runner.
+
+    Any callable ``(SimState) -> Tensor`` with shape ``(B, |F|)`` satisfies
+    this protocol.  Both :class:`SSPolicy` and future NN policies work.
+    """
+
+    def __call__(self, state: SimState) -> Tensor: ...
+
+
+# ---------------------------------------------------------------------------
+# Result container
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class RolloutResult:
+    """Container for rollout results.
+
+    Attributes
+    ----------
+    episode_kpis : list[dict[str, Tensor]]
+        Per-completed-episode KPI dicts (from :func:`compute_episode_kpis`).
+        Each dict has keys like ``total_cost``, ``fill_rate``, etc.
+        Per-environment tensors are squeezed to scalars or 1-D where
+        the batch dimension was 1 (single env slice).
+    episode_seeds : list[int]
+        Seed used for each completed episode (parallel to ``episode_kpis``).
+    num_episodes : int
+        Total number of completed episodes.
+    horizon : int
+        Episode length (number of steps per episode).
+    wall_clock_seconds : float
+        Wall-clock time for the entire rollout (seconds).
+    trajectories : dict[str, Tensor] | None
+        When trajectory storage is enabled, contains:
+        - ``inventory``:  (num_episodes, T, N, K)
+        - ``demand``:     (num_episodes, T, N_ret, K)
+        - ``lost_sales``: (num_episodes, T, N_ret, K)
+        - ``costs``:      (num_episodes, T, 5)
+        - ``actions``:    (num_episodes, T, |F|)
+        All on CPU. ``None`` when trajectory storage is disabled.
+    metadata : dict[str, Any]
+        Additional metadata (device, num_envs, etc.).
+    """
+
+    episode_kpis: list[dict[str, Tensor]]
+    episode_seeds: list[int]
+    num_episodes: int
+    horizon: int
+    wall_clock_seconds: float
+    trajectories: dict[str, Tensor] | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+# ---------------------------------------------------------------------------
+# Rollout runner
+# ---------------------------------------------------------------------------
+
+
+def run_rollout(
+    *,
+    num_envs: int,
+    episode_horizon: int,
+    device: str,
+    graph: CompiledGraph,
+    policy: Policy,
+    cost_module: CostModule,
+    demand_sampler: DemandSampler,
+    lead_time_module: LeadTimeModule,
+    num_episodes: int,
+    seeds: list[int] | None = None,
+    store_trajectories: bool = False,
+    initial_inventory_fn: Any | None = None,
+) -> RolloutResult:
+    """Run a batched rollout collecting *num_episodes* complete episodes.
+
+    Parameters
+    ----------
+    num_envs:
+        Number of parallel environments (batch size B).
+    episode_horizon:
+        Number of steps per episode (T).
+    device:
+        PyTorch device string (e.g. ``"cuda:0"``).
+    graph:
+        Compiled graph (read-only).
+    policy:
+        Policy callable: ``(SimState) -> (B, |F|)`` action tensor.
+    cost_module:
+        Cost module for per-step cost computation.
+    demand_sampler:
+        Demand sampler for exogenous demand.
+    lead_time_module:
+        Lead-time module for pipeline insertion.
+    num_episodes:
+        Total number of complete episodes to collect.
+    seeds:
+        Optional list of per-episode seeds for reproducibility.
+        Length must be >= *num_episodes*.  If ``None``, a single
+        generator seeded from the default RNG is used for all episodes.
+    store_trajectories:
+        When ``True``, pre-allocate and fill per-step trajectory tensors
+        on-device, then transfer to CPU at the end.
+    initial_inventory_fn:
+        Optional callable ``(SimState) -> None`` that sets initial inventory
+        on the state after reset.  If ``None``, inventory starts at zero.
+
+    Returns
+    -------
+    RolloutResult
+        Collected KPIs, seeds, timing, and optional trajectories.
+    """
+    dev = torch.device(device)
+    B = num_envs
+    T = episode_horizon
+
+    N = graph.num_nodes
+    K = graph.num_skus
+    N_ret = int(graph.retailer_mask.sum().item())
+    F = graph.num_actions
+
+    # ---------------------------------------------------------------
+    # Seed management
+    # ---------------------------------------------------------------
+    if seeds is not None and len(seeds) < num_episodes:
+        raise ValueError(
+            f"seeds list length ({len(seeds)}) < num_episodes ({num_episodes})"
+        )
+
+    # We use one generator per environment slot.  When an env finishes
+    # and resets, we re-seed its generator with the next seed.
+    generators: list[torch.Generator] = []
+    for _ in range(B):
+        g = torch.Generator(device=dev)
+        generators.append(g)
+
+    # Assign initial seeds to each env slot.
+    seed_cursor = 0  # index into the seeds list
+    env_seed: list[int] = []  # current seed for each env slot
+    for b in range(B):
+        if seed_cursor < num_episodes:
+            s = seeds[seed_cursor] if seeds is not None else seed_cursor
+            generators[b].manual_seed(s)
+            env_seed.append(s)
+            seed_cursor += 1
+        else:
+            # More envs than episodes — these slots won't contribute.
+            generators[b].manual_seed(0)
+            env_seed.append(-1)
+
+    # ---------------------------------------------------------------
+    # State initialization
+    # ---------------------------------------------------------------
+    L_max = lead_time_module.L_max
+    state = SimState.zeros(B, graph, L_max, dev)
+    if initial_inventory_fn is not None:
+        initial_inventory_fn(state)
+
+    # ---------------------------------------------------------------
+    # Trajectory storage (on-device during rollout)
+    # ---------------------------------------------------------------
+    # We store trajectories in per-env-slot buffers of shape (T, ...).
+    # When an episode completes, the trajectory is sliced and saved.
+    traj_inv: Tensor | None = None
+    traj_demand: Tensor | None = None
+    traj_lost: Tensor | None = None
+    traj_costs: Tensor | None = None
+    traj_actions: Tensor | None = None
+
+    if store_trajectories:
+        traj_inv = torch.zeros(B, T, N, K, dtype=torch.float32, device=dev)
+        traj_demand = torch.zeros(B, T, N_ret, K, dtype=torch.float32, device=dev)
+        traj_lost = torch.zeros(B, T, N_ret, K, dtype=torch.float32, device=dev)
+        traj_costs = torch.zeros(B, T, 5, dtype=torch.float32, device=dev)
+        traj_actions = torch.zeros(B, T, F, dtype=torch.float32, device=dev)
+
+    # ---------------------------------------------------------------
+    # Collection buffers
+    # ---------------------------------------------------------------
+    collected_kpis: list[dict[str, Tensor]] = []
+    collected_seeds: list[int] = []
+    collected_traj_inv: list[Tensor] = []
+    collected_traj_demand: list[Tensor] = []
+    collected_traj_lost: list[Tensor] = []
+    collected_traj_costs: list[Tensor] = []
+    collected_traj_actions: list[Tensor] = []
+
+    # Track per-env step index for trajectory recording
+    env_step = torch.zeros(B, dtype=torch.long, device=dev)
+    batch_idx = torch.arange(B, device=dev)  # constant index vector
+
+    # ---------------------------------------------------------------
+    # Rollout loop
+    # ---------------------------------------------------------------
+    wall_start = time.perf_counter()
+
+    while len(collected_kpis) < num_episodes:
+        # --- Policy action ---
+        actions = policy(state)  # (B, F)
+
+        # --- Record trajectory (pre-step: inventory and actions) ---
+        if store_trajectories:
+            # Vectorised write: traj[b, env_step[b]] = data[b]  ∀ b
+            valid = env_step < T
+            if valid.any():
+                vi = batch_idx[valid]
+                vt = env_step[valid]
+                traj_inv[vi, vt] = state.inventory[valid]  # type: ignore[index]
+                traj_actions[vi, vt] = actions[valid]  # type: ignore[index]
+
+        # --- Combined generator for batched sampling ---
+        # The step function takes a single generator.  For reproducibility
+        # with per-env seeds we use generator[0] as the shared generator
+        # when all envs share the same seed, otherwise we accept that
+        # the batch shares stochastic draws (demand/lead-time) from one
+        # generator.  True per-env seeding requires per-env sampling which
+        # is future work.
+        gen = generators[0] if generators else None
+
+        # --- Transition step ---
+        _reward = step(
+            state=state,
+            actions=actions,
+            graph=graph,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            episode_length=T,
+            cost_module=cost_module,
+            generator=gen,
+        )
+
+        # --- Record post-step trajectory data (demand, lost_sales, costs) ---
+        if store_trajectories:
+            valid = env_step < T
+            if valid.any():
+                vi = batch_idx[valid]
+                vt = env_step[valid]
+                traj_demand[vi, vt] = state.demand[valid]  # type: ignore[index]
+                traj_lost[vi, vt] = state.lost_sales[valid]  # type: ignore[index]
+                traj_costs[vi, vt] = state.costs[valid]  # type: ignore[index]
+
+        env_step += 1
+
+        # --- Check for done environments and collect KPIs ---
+        done_mask = state.done  # (B,) bool
+        if done_mask.any():
+            done_indices = torch.where(done_mask)[0]
+
+            # Limit to the number of episodes we still need.
+            remaining = num_episodes - len(collected_kpis)
+            done_indices = done_indices[:remaining]
+
+            # Compute KPIs for all done envs at once.
+            # Clone values so that state.reset() doesn't zero them.
+            n_done = done_indices.numel()
+            if n_done > 0:
+                batch_kpis = _compute_batch_env_kpis(
+                    state, done_indices, graph, cost_module
+                )
+                # Split batch KPIs into per-episode dicts.
+                for local_i in range(n_done):
+                    kpis = {}
+                    for k, v in batch_kpis.items():
+                        if v.dim() == 0:
+                            # Scalar KPIs (var_95, cvar_95) — clone as-is.
+                            kpis[k] = v.clone()
+                        else:
+                            kpis[k] = v[local_i : local_i + 1].clone()
+                    collected_kpis.append(kpis)
+                    collected_seeds.append(env_seed[done_indices[local_i].item()])
+
+                # Collect trajectories: batch-slice all done envs at once.
+                if store_trajectories:
+                    collected_traj_inv.append(
+                        traj_inv[done_indices].clone()  # type: ignore[index]
+                    )
+                    collected_traj_demand.append(
+                        traj_demand[done_indices].clone()  # type: ignore[index]
+                    )
+                    collected_traj_lost.append(
+                        traj_lost[done_indices].clone()  # type: ignore[index]
+                    )
+                    collected_traj_costs.append(
+                        traj_costs[done_indices].clone()  # type: ignore[index]
+                    )
+                    collected_traj_actions.append(
+                        traj_actions[done_indices].clone()  # type: ignore[index]
+                    )
+
+            # --- Masked reset for done envs ---
+            reset_mask = done_mask.clone()
+
+            # Re-seed generators for reset envs
+            reset_indices = torch.where(reset_mask)[0]
+            for idx_t in reset_indices:
+                b = idx_t.item()
+                if seed_cursor < num_episodes and seeds is not None:
+                    s = seeds[seed_cursor]
+                    generators[b].manual_seed(s)
+                    env_seed[b] = s
+                    seed_cursor += 1
+                elif seed_cursor < num_episodes:
+                    generators[b].manual_seed(seed_cursor)
+                    env_seed[b] = seed_cursor
+                    seed_cursor += 1
+
+            state.reset(reset_mask)
+            if initial_inventory_fn is not None:
+                initial_inventory_fn(state)
+
+            # Reset trajectory buffers and step counters for reset envs
+            env_step[reset_mask] = 0
+            if store_trajectories:
+                traj_inv[reset_mask] = 0.0  # type: ignore[index]
+                traj_demand[reset_mask] = 0.0  # type: ignore[index]
+                traj_lost[reset_mask] = 0.0  # type: ignore[index]
+                traj_costs[reset_mask] = 0.0  # type: ignore[index]
+                traj_actions[reset_mask] = 0.0  # type: ignore[index]
+
+    wall_end = time.perf_counter()
+
+    # ---------------------------------------------------------------
+    # Assemble trajectories (transfer to CPU at the end)
+    # ---------------------------------------------------------------
+    trajectories: dict[str, Tensor] | None = None
+    if store_trajectories and collected_traj_inv:
+        # Each element is (n_done_i, T, ...) from a batch of done envs.
+        # Concatenate along dim 0 and trim to num_episodes.
+        trajectories = {
+            "inventory": torch.cat(collected_traj_inv, dim=0)[:num_episodes].cpu(),
+            "demand": torch.cat(collected_traj_demand, dim=0)[:num_episodes].cpu(),
+            "lost_sales": torch.cat(collected_traj_lost, dim=0)[:num_episodes].cpu(),
+            "costs": torch.cat(collected_traj_costs, dim=0)[:num_episodes].cpu(),
+            "actions": torch.cat(collected_traj_actions, dim=0)[:num_episodes].cpu(),
+        }
+
+    return RolloutResult(
+        episode_kpis=collected_kpis,
+        episode_seeds=collected_seeds,
+        num_episodes=len(collected_kpis),
+        horizon=T,
+        wall_clock_seconds=wall_end - wall_start,
+        trajectories=trajectories,
+        metadata={
+            "num_envs": B,
+            "device": str(dev),
+        },
+    )
+
+
+def _compute_batch_env_kpis(
+    state: SimState,
+    indices: Tensor,
+    graph: CompiledGraph,
+    cost_module: CostModule | None,
+) -> dict[str, Tensor]:
+    """Extract KPIs for a subset of environments from the batched state.
+
+    Creates a temporary SimState view over the selected *indices* and calls
+    :func:`compute_episode_kpis`.  All tensors stay on-device.
+
+    Parameters
+    ----------
+    indices:
+        1-D int64 tensor of environment indices to extract.
+    """
+    sub = SimState(
+        inventory=state.inventory[indices],
+        pipeline=state.pipeline[indices],
+        time_step=state.time_step[indices],
+        done=state.done[indices],
+        lost_sales=state.lost_sales[indices],
+        demand=state.demand[indices],
+        costs=state.costs[indices],
+        cumulative_cost=state.cumulative_cost[indices],
+        cumulative_costs_by_component=state.cumulative_costs_by_component[indices],
+        cumulative_lost_sales=state.cumulative_lost_sales[indices],
+        cumulative_demand=state.cumulative_demand[indices],
+        stockout_steps=state.stockout_steps[indices],
+        cumulative_inventory=state.cumulative_inventory[indices],
+    )
+    return compute_episode_kpis(sub, graph, cost_module)
+
+
+__all__ = ["Policy", "RolloutResult", "run_rollout"]
