@@ -1,0 +1,237 @@
+"""Evaluation reporting: Rich console tables, TensorBoard logging, disk serialization.
+
+Produces:
+  - ``summary.json`` — aggregate KPI statistics
+  - ``episodes.parquet`` — per-episode flat records
+  - ``node_sku_kpis.parquet`` — per-episode, per-node, per-SKU breakdowns
+  - ``trajectories/`` — optional per-episode trajectory files
+
+Output directory: ``<output_dir>/<experiment_name>/<timestamp>/``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+_log = logging.getLogger(__name__)
+
+
+def save_results(
+    result: Any,
+    output_dir: str | Path | None = None,
+) -> Path | None:
+    """Serialize evaluation results to disk.
+
+    Parameters
+    ----------
+    result:
+        :class:`~inventory_lab.evaluation.monte_carlo.MonteCarloResult`.
+    output_dir:
+        Root output directory. If ``None``, uses ``result.config.evaluation.output_dir``.
+        If still ``None``, skips serialization and returns ``None``.
+
+    Returns
+    -------
+    Path or None
+        The run-specific output directory, or ``None`` if serialization was skipped.
+    """
+    if output_dir is None:
+        output_dir = result.config.evaluation.output_dir
+    if output_dir is None:
+        _log.info("No output_dir specified; skipping result serialization.")
+        return None
+
+    import pandas as pd
+
+    output_dir = Path(output_dir)
+    exp_name = result.config.metadata.name
+    timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+    run_dir = output_dir / exp_name / timestamp
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    # --- summary.json ---
+    summary_path = run_dir / "summary.json"
+    summary_payload: dict[str, Any] = {
+        "experiment_name": exp_name,
+        "num_episodes": result.metadata.get("num_episodes", len(result.episode_records)),
+        "num_seeds": result.metadata.get("num_seeds", 0),
+        "wall_clock_seconds": result.wall_clock_seconds,
+        "metrics": result.summary,
+    }
+    with open(summary_path, "w") as f:
+        json.dump(summary_payload, f, indent=2, default=str)
+    _log.info("Saved summary to %s", summary_path)
+
+    # --- episodes.parquet ---
+    if result.episode_records:
+        episodes_df = pd.DataFrame(result.episode_records)
+        episodes_path = run_dir / "episodes.parquet"
+        episodes_df.to_parquet(episodes_path, index=False)
+        _log.info("Saved %d episode records to %s", len(episodes_df), episodes_path)
+
+    # --- node_sku_kpis.parquet ---
+    if result.node_sku_records:
+        node_sku_df = pd.DataFrame(result.node_sku_records)
+        node_sku_path = run_dir / "node_sku_kpis.parquet"
+        node_sku_df.to_parquet(node_sku_path, index=False)
+        _log.info(
+            "Saved %d node-SKU records to %s", len(node_sku_df), node_sku_path
+        )
+
+    # --- trajectories/ (optional) ---
+    _save_trajectories(result, run_dir)
+
+    return Path(run_dir)
+
+
+def _save_trajectories(result: Any, run_dir: Path) -> None:
+    """Save per-episode trajectories if available."""
+    import torch
+
+    has_traj = False
+    for rr in result.rollout_results:
+        if rr.trajectories is not None:
+            has_traj = True
+            break
+
+    if not has_traj:
+        return
+
+    traj_dir = run_dir / "trajectories"
+    traj_dir.mkdir(exist_ok=True)
+
+    episode_offset = 0
+    for rr in result.rollout_results:
+        if rr.trajectories is None:
+            episode_offset += rr.num_episodes
+            continue
+        for key, tensor in rr.trajectories.items():
+            path = traj_dir / f"{key}.pt"
+            if path.exists():
+                existing = torch.load(path, weights_only=True)
+                tensor = torch.cat([existing, tensor], dim=0)
+            torch.save(tensor, path)
+        episode_offset += rr.num_episodes
+
+    _log.info("Saved trajectories to %s", traj_dir)
+
+
+def print_summary_table(result: Any) -> None:
+    """Print a Rich console table with aggregated KPI summaries.
+
+    Parameters
+    ----------
+    result:
+        :class:`~inventory_lab.evaluation.monte_carlo.MonteCarloResult`.
+    """
+    from rich.console import Console
+    from rich.table import Table
+
+    console = Console()
+
+    # --- Header ---
+    exp_name = result.config.metadata.name
+    n_eps = len(result.episode_records)
+    n_seeds = result.metadata.get("num_seeds", 0)
+    wall_s = result.wall_clock_seconds
+
+    console.print()
+    console.print(
+        f"[bold]Monte Carlo Evaluation:[/bold] {exp_name}",
+        highlight=False,
+    )
+    console.print(
+        f"  Episodes: {n_eps}  |  Seeds: {n_seeds}  |  "
+        f"Wall time: {wall_s:.1f}s",
+        highlight=False,
+    )
+    console.print()
+
+    # --- Summary table ---
+    table = Table(title="KPI Summary", show_header=True, header_style="bold cyan")
+    table.add_column("Metric", style="bold")
+    table.add_column("Mean", justify="right")
+    table.add_column("Std", justify="right")
+    table.add_column("Q5", justify="right")
+    table.add_column("Q50", justify="right")
+    table.add_column("Q95", justify="right")
+
+    for metric, stats in result.summary.items():
+        if "value" in stats:
+            # Scalar metrics like var_95, cvar_95
+            table.add_row(
+                metric,
+                _fmt(stats["value"]),
+                "-",
+                "-",
+                "-",
+                "-",
+            )
+        else:
+            table.add_row(
+                metric,
+                _fmt(stats.get("mean")),
+                _fmt(stats.get("std")),
+                _fmt(stats.get("q0.05")),
+                _fmt(stats.get("q0.5")),
+                _fmt(stats.get("q0.95")),
+            )
+
+    console.print(table)
+    console.print()
+
+
+def log_to_tensorboard(
+    result: Any,
+    log_dir: str | Path,
+    global_step: int = 0,
+) -> None:
+    """Log aggregated KPIs to TensorBoard.
+
+    Parameters
+    ----------
+    result:
+        :class:`~inventory_lab.evaluation.monte_carlo.MonteCarloResult`.
+    log_dir:
+        TensorBoard log directory.
+    global_step:
+        Step index for TensorBoard (useful for tracking across evaluations).
+    """
+    from torch.utils.tensorboard import SummaryWriter
+
+    writer = SummaryWriter(log_dir=str(log_dir))
+
+    for metric, stats in result.summary.items():
+        if "value" in stats:
+            writer.add_scalar(f"eval/{metric}", stats["value"], global_step)
+        else:
+            if "mean" in stats:
+                writer.add_scalar(f"eval/{metric}/mean", stats["mean"], global_step)
+            if "std" in stats:
+                writer.add_scalar(f"eval/{metric}/std", stats["std"], global_step)
+
+    writer.flush()
+    writer.close()
+    _log.info("Logged KPIs to TensorBoard at %s", log_dir)
+
+
+def _fmt(value: float | None) -> str:
+    """Format a float for table display."""
+    if value is None:
+        return "-"
+    if abs(value) >= 1000:
+        return f"{value:,.1f}"
+    if abs(value) >= 1:
+        return f"{value:.3f}"
+    return f"{value:.4f}"
+
+
+__all__ = [
+    "log_to_tensorboard",
+    "print_summary_table",
+    "save_results",
+]

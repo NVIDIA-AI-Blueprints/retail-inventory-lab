@@ -78,6 +78,7 @@ class EvaluationConfig(BaseModel):
 
     aggregation: AggregationConfig | None = None
     stress_tests: StressTestConfig | None = None
+    output_dir: str | None = None
     notes: Any | None = None
 
     @field_validator("num_episodes")

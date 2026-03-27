@@ -1,0 +1,429 @@
+"""Monte Carlo evaluation runner.
+
+Orchestrates batched rollouts across multiple seeds, aggregates episode-level
+KPIs into statistical summaries (mean, std, quantiles, VaR, CVaR), and returns
+a structured result object.
+
+Usage::
+
+    from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
+    result = run_monte_carlo_evaluation(experiment_config)
+
+MDP element: objective function (evaluation/reporting side).
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import torch
+from torch import Tensor
+
+from inventory_lab.config.experiment import ExperimentConfig
+from inventory_lab.graph.compiler import compile_graph
+from inventory_lab.graph.types import CompiledGraph
+from inventory_lab.policies.ss_policy import SSPolicy
+from inventory_lab.sim.costs import CostModule
+from inventory_lab.sim.demand import DemandSampler
+from inventory_lab.sim.lead_time import LeadTimeModule
+from inventory_lab.sim.rollout import RolloutResult, run_rollout
+from inventory_lab.sim.state import SimState
+
+_log = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Result container
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class MonteCarloResult:
+    """Aggregated results from a multi-seed Monte Carlo evaluation.
+
+    Attributes
+    ----------
+    summary : dict[str, dict[str, float]]
+        Per-metric aggregation: ``{metric_name: {"mean": ..., "std": ..., "q0.05": ...}}``.
+    episode_records : list[dict[str, float]]
+        Per-episode flat dicts (one per completed episode across all seeds).
+        Each dict has keys: ``episode_id``, ``seed``, ``total_cost``, per-component
+        costs, ``fill_rate``, ``service_level``, ``inventory_turns``,
+        ``working_capital_proxy``.
+    node_sku_records : list[dict[str, Any]]
+        Per-episode, per-node, per-SKU breakdowns: ``fill_rate``,
+        ``stockout_rate``, ``cumulative_lost_sales``, ``cumulative_demand``.
+    rollout_results : list[RolloutResult]
+        Raw per-seed rollout results (for trajectory access).
+    wall_clock_seconds : float
+        Total wall-clock time for the full evaluation.
+    config : ExperimentConfig
+        The experiment config used (for provenance).
+    """
+
+    summary: dict[str, dict[str, float]]
+    episode_records: list[dict[str, float]]
+    node_sku_records: list[dict[str, Any]]
+    rollout_results: list[RolloutResult]
+    wall_clock_seconds: float
+    config: ExperimentConfig
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
+
+
+def run_monte_carlo_evaluation(
+    experiment_config: ExperimentConfig,
+    output_dir: str | Path | None = None,
+    store_trajectories: bool = False,
+) -> MonteCarloResult:
+    """Run Monte Carlo evaluation across multiple seeds.
+
+    Parameters
+    ----------
+    experiment_config:
+        Fully resolved experiment config.
+    output_dir:
+        Optional output directory for serialized results. If ``None``, uses
+        ``experiment_config.evaluation.output_dir`` or skips serialization.
+    store_trajectories:
+        Whether to store per-step trajectory snapshots in rollout results.
+
+    Returns
+    -------
+    MonteCarloResult
+        Aggregated evaluation results.
+    """
+    wall_start = time.perf_counter()
+
+    eval_cfg = experiment_config.evaluation
+    sim_cfg = experiment_config.simulator
+
+    # Resolve device — fall back to CPU if CUDA unavailable
+    device = sim_cfg.device
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        _log.warning("CUDA not available, falling back to cpu")
+        device = "cpu"
+
+    # --- Build components ---
+    graph = compile_graph(experiment_config.network, device=device)
+    cost_module = CostModule(experiment_config.cost, graph, device=device)
+    demand_sampler = DemandSampler(experiment_config.demand, graph, device=device)
+    lead_time_module = LeadTimeModule(
+        experiment_config.lead_time, graph, device=device
+    )
+    policy = SSPolicy(experiment_config.policy, graph)
+
+    # Initial inventory function
+    initial_inv_fn = _build_initial_inventory_fn(sim_cfg, graph, device)
+
+    # --- Seed management ---
+    seeds = eval_cfg.seeds
+    num_episodes = eval_cfg.num_episodes
+    episodes_per_seed = math.ceil(num_episodes / len(seeds))
+
+    _log.info(
+        "Monte Carlo evaluation: %d episodes across %d seeds (%d eps/seed), "
+        "%d envs, %d-step horizon",
+        num_episodes,
+        len(seeds),
+        episodes_per_seed,
+        sim_cfg.num_envs,
+        sim_cfg.episode_horizon,
+    )
+
+    # --- Run rollouts per seed ---
+    all_rollout_results: list[RolloutResult] = []
+    all_episode_records: list[dict[str, float]] = []
+    all_node_sku_records: list[dict[str, Any]] = []
+    total_collected = 0
+    global_episode_id = 0
+
+    for seed_idx, seed in enumerate(seeds):
+        if total_collected >= num_episodes:
+            break
+
+        remaining = num_episodes - total_collected
+        eps_this_seed = min(episodes_per_seed, remaining)
+        num_envs = min(sim_cfg.num_envs, eps_this_seed)
+
+        # Generate per-episode seeds derived from this master seed
+        rng = torch.Generator()
+        rng.manual_seed(seed)
+        ep_seeds = [
+            int(torch.randint(0, 2**31, (1,), generator=rng).item())
+            for _ in range(eps_this_seed)
+        ]
+
+        _log.info(
+            "  Seed %d/%d (master=%d): collecting %d episodes with %d envs",
+            seed_idx + 1,
+            len(seeds),
+            seed,
+            eps_this_seed,
+            num_envs,
+        )
+
+        result = run_rollout(
+            num_envs=num_envs,
+            episode_horizon=sim_cfg.episode_horizon,
+            device=device,
+            graph=graph,
+            policy=policy,
+            cost_module=cost_module,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            num_episodes=eps_this_seed,
+            seeds=ep_seeds,
+            store_trajectories=store_trajectories,
+            initial_inventory_fn=initial_inv_fn,
+        )
+        all_rollout_results.append(result)
+
+        # Extract per-episode flat records
+        for _i, kpis in enumerate(result.episode_kpis):
+            rec = _kpi_dict_to_flat_record(
+                kpis, episode_id=global_episode_id, seed=seed
+            )
+            all_episode_records.append(rec)
+
+            # Node-SKU breakdowns
+            node_sku_recs = _extract_node_sku_records(
+                kpis, episode_id=global_episode_id, graph=graph
+            )
+            all_node_sku_records.extend(node_sku_recs)
+
+            global_episode_id += 1
+
+        total_collected += result.num_episodes
+
+    # Trim to exactly num_episodes
+    all_episode_records = all_episode_records[:num_episodes]
+
+    # --- Aggregate ---
+    summary = _aggregate_summary(all_episode_records, eval_cfg)
+
+    wall_end = time.perf_counter()
+
+    mc_result = MonteCarloResult(
+        summary=summary,
+        episode_records=all_episode_records,
+        node_sku_records=all_node_sku_records[:],
+        rollout_results=all_rollout_results,
+        wall_clock_seconds=wall_end - wall_start,
+        config=experiment_config,
+        metadata={
+            "device": device,
+            "num_seeds": len(seeds),
+            "num_episodes": len(all_episode_records),
+            "num_envs_per_rollout": sim_cfg.num_envs,
+            "episode_horizon": sim_cfg.episode_horizon,
+        },
+    )
+
+    return mc_result
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+
+
+def _build_initial_inventory_fn(
+    sim_cfg: Any, graph: CompiledGraph, device: str
+) -> Any:
+    """Build a callable that sets initial inventory on a SimState."""
+    inv_cfg = sim_cfg.initial_inventory
+    if inv_cfg is None:
+        return None
+
+    N = graph.num_nodes
+    K = graph.num_skus
+    dev = torch.device(device)
+
+    # Build (N, K) initial inventory tensor from config
+    init_inv = torch.zeros(N, K, dtype=torch.float32, device=dev)
+
+    # Get per-node values from the config (extra fields beyond sku_broadcast)
+    for node_name, value in inv_cfg.model_extra.items():
+        idx = _node_name_to_idx(node_name, graph)
+        if idx is not None:
+            init_inv[idx, :] = float(value)
+
+    # Supplier gets large sentinel value (infinite stock model)
+    supplier_cfg = sim_cfg.supplier_model
+    if supplier_cfg is not None and supplier_cfg.infinite_stock:
+        supplier_mask = graph.supplier_mask  # (N,) bool
+        init_inv[supplier_mask] = 1e9
+
+    def _set_initial_inventory(state: SimState) -> None:
+        B = state.inventory.shape[0]
+        state.inventory[:] = init_inv.unsqueeze(0).expand(B, -1, -1)
+
+    return _set_initial_inventory
+
+
+def _node_name_to_idx(name: str, graph: CompiledGraph) -> int | None:
+    """Resolve a node string name to its tensor index."""
+    for idx, n_name in graph.node_idx_to_name.items():
+        if n_name == name:
+            return idx
+    return None
+
+
+def _kpi_dict_to_flat_record(
+    kpis: dict[str, Tensor], episode_id: int, seed: int
+) -> dict[str, float]:
+    """Convert a per-episode KPI dict (Tensors) to a flat dict of floats."""
+    # stockout_events: fraction of demand-periods with stockout = 1 - service_level
+    stockout_events = 1.0 - _scalar(kpis["service_level"])
+    return {
+        "episode_id": float(episode_id),
+        "seed": float(seed),
+        "total_cost": _scalar(kpis["total_cost"]),
+        "holding_cost": _scalar(kpis["holding_cost"]),
+        "lost_sales_cost": _scalar(kpis["lost_sales_cost"]),
+        "fixed_cost": _scalar(kpis["fixed_cost"]),
+        "variable_cost": _scalar(kpis["variable_cost"]),
+        "shipping_cost": _scalar(kpis["shipping_cost"]),
+        "fill_rate": _scalar(kpis["fill_rate"]),
+        "service_level": _scalar(kpis["service_level"]),
+        "stockout_events": stockout_events,
+        "inventory_turns": _scalar(kpis["inventory_turns"]),
+        "working_capital_proxy": _scalar(kpis["working_capital_proxy"]),
+    }
+
+
+def _scalar(t: Tensor) -> float:
+    """Extract a scalar float from a tensor."""
+    if t.numel() == 1:
+        return float(t.detach().cpu().item())
+    return float(t.detach().cpu().mean().item())
+
+
+def _extract_node_sku_records(
+    kpis: dict[str, Tensor],
+    episode_id: int,
+    graph: CompiledGraph,
+) -> list[dict[str, Any]]:
+    """Extract per-node per-SKU KPI records from episode KPIs."""
+    records: list[dict[str, Any]] = []
+
+    fill_rate_ns = kpis.get("fill_rate_by_node_sku")  # (1, N_ret, K) or (N_ret, K)
+    if fill_rate_ns is None:
+        return records
+
+    fr = fill_rate_ns.detach().cpu()
+    if fr.dim() == 3:
+        fr = fr.squeeze(0)  # (N_ret, K)
+
+    _N_ret, K = fr.shape
+
+    # Map retailer indices to node names
+    retailer_indices = []
+    for n_idx in range(graph.num_nodes):
+        if graph.retailer_mask[n_idx]:
+            retailer_indices.append(n_idx)
+
+    for r_local, n_idx in enumerate(retailer_indices):
+        node_name = graph.node_idx_to_name.get(n_idx, f"node_{n_idx}")
+        for k in range(K):
+            records.append({
+                "episode_id": episode_id,
+                "node": node_name,
+                "node_idx": n_idx,
+                "sku_idx": k,
+                "fill_rate": float(fr[r_local, k].item()),
+            })
+
+    return records
+
+
+def _aggregate_summary(
+    episode_records: list[dict[str, float]],
+    eval_cfg: Any,
+) -> dict[str, dict[str, float]]:
+    """Aggregate per-episode records into statistical summaries per metric."""
+    if not episode_records:
+        return {}
+
+    agg_cfg = eval_cfg.aggregation
+
+    # Collect metric values as tensors
+    metric_keys = {
+        "total_cost": "total_cost",
+        "fill_rate": "fill_rate",
+        "lost_sales": "lost_sales_cost",
+        "stockout_events": "stockout_events",
+        "service_level": "service_level",
+        "inventory_turns": "inventory_turns",
+        "working_capital_proxy": "working_capital_proxy",
+        "var_95": None,  # computed from total_cost distribution
+        "cvar_95": None,  # computed from total_cost distribution
+    }
+
+    summary: dict[str, dict[str, float]] = {}
+    requested = set(eval_cfg.metrics)
+
+    # Build tensors from episode records
+    values: dict[str, Tensor] = {}
+    for key, rec_key in metric_keys.items():
+        if rec_key and rec_key in episode_records[0]:
+            values[key] = torch.tensor(
+                [r[rec_key] for r in episode_records], dtype=torch.float64
+            )
+
+    # total_cost tensor for VaR/CVaR
+    total_costs = values.get("total_cost")
+
+    for metric in requested:
+        stats: dict[str, float] = {}
+
+        if metric == "var_95" and total_costs is not None:
+            sorted_costs, _ = torch.sort(total_costs)
+            idx = min(
+                math.ceil(0.95 * total_costs.numel()) - 1,
+                total_costs.numel() - 1,
+            )
+            stats["value"] = float(sorted_costs[idx].item())
+            summary[metric] = stats
+            continue
+
+        if metric == "cvar_95" and total_costs is not None:
+            sorted_costs, _ = torch.sort(total_costs)
+            idx = min(
+                math.ceil(0.95 * total_costs.numel()) - 1,
+                total_costs.numel() - 1,
+            )
+            stats["value"] = float(sorted_costs[idx:].mean().item())
+            summary[metric] = stats
+            continue
+
+        if metric not in values:
+            continue
+
+        v = values[metric]
+
+        if agg_cfg is not None and agg_cfg.compute_mean:
+            stats["mean"] = float(v.mean().item())
+        if agg_cfg is not None and agg_cfg.compute_std:
+            stats["std"] = float(v.std().item()) if v.numel() > 1 else 0.0
+        if agg_cfg is not None and agg_cfg.compute_quantiles:
+            for q in agg_cfg.compute_quantiles:
+                q_val = float(torch.quantile(v, q).item())
+                stats[f"q{q}"] = q_val
+
+        summary[metric] = stats
+
+    return summary
+
+
+__all__ = ["MonteCarloResult", "run_monte_carlo_evaluation"]

@@ -1,0 +1,335 @@
+"""Tests for Monte Carlo evaluation and reporting (Phase 2C).
+
+Covers:
+- Unit: aggregation logic, flat record extraction, summary statistics
+- Integration: full Monte Carlo evaluation on small scenario
+- Serialization: summary.json, episodes.parquet, node_sku_kpis.parquet
+- Reporting: Rich table printing (smoke)
+- Reproducibility: same seeds produce same results
+- Sanity: KPI values are in sensible ranges
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+import torch
+
+from inventory_lab.config.evaluation import AggregationConfig, EvaluationConfig
+from inventory_lab.config.experiment import ExperimentConfig, load_experiment
+from inventory_lab.config.simulator import SimulatorConfig
+from inventory_lab.evaluation.monte_carlo import (
+    MonteCarloResult,
+    _aggregate_summary,
+    _kpi_dict_to_flat_record,
+    run_monte_carlo_evaluation,
+)
+from inventory_lab.evaluation.reporting import print_summary_table, save_results
+
+CONFIGS_DIR = Path(__file__).parent.parent / "configs"
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _available_devices():
+    devices = ["cpu"]
+    if torch.cuda.is_available():
+        devices.append("cuda:0")
+    return devices
+
+
+def _load_experiment_config() -> ExperimentConfig:
+    """Load the paper_reproduction experiment config."""
+    path = CONFIGS_DIR / "experiments" / "paper_reproduction.yaml"
+    return load_experiment(path)
+
+
+def _small_experiment_config(device: str = "cpu") -> ExperimentConfig:
+    """Build a minimal experiment config for fast tests."""
+    path = CONFIGS_DIR / "experiments" / "paper_reproduction.yaml"
+    config = load_experiment(path)
+
+    # Override simulator settings for fast testing
+    sim_dict = config.simulator.model_dump()
+    sim_dict["device"] = device
+    sim_dict["num_envs"] = 8
+    sim_dict["episode_horizon"] = 10
+    config = config.model_copy(
+        update={"simulator": SimulatorConfig(**sim_dict)}
+    )
+
+    # Override evaluation settings for fast testing
+    eval_dict = config.evaluation.model_dump()
+    eval_dict["num_episodes"] = 16
+    eval_dict["seeds"] = [0, 1]
+    config = config.model_copy(
+        update={"evaluation": EvaluationConfig(**eval_dict)}
+    )
+
+    return config
+
+
+# ---------------------------------------------------------------------------
+# Unit tests: record extraction and aggregation
+# ---------------------------------------------------------------------------
+
+
+class TestFlatRecordExtraction:
+    """Test _kpi_dict_to_flat_record."""
+
+    def test_extracts_all_expected_keys(self):
+        kpis = {
+            "total_cost": torch.tensor([100.0]),
+            "holding_cost": torch.tensor([20.0]),
+            "lost_sales_cost": torch.tensor([30.0]),
+            "fixed_cost": torch.tensor([10.0]),
+            "variable_cost": torch.tensor([15.0]),
+            "shipping_cost": torch.tensor([25.0]),
+            "fill_rate": torch.tensor([0.85]),
+            "service_level": torch.tensor([0.90]),
+            "inventory_turns": torch.tensor([4.5]),
+            "working_capital_proxy": torch.tensor([500.0]),
+        }
+        rec = _kpi_dict_to_flat_record(kpis, episode_id=0, seed=42)
+        assert rec["episode_id"] == 0.0
+        assert rec["seed"] == 42.0
+        assert rec["total_cost"] == pytest.approx(100.0)
+        assert rec["fill_rate"] == pytest.approx(0.85)
+        assert len(rec) == 13  # 11 KPI fields + episode_id + seed
+
+
+class TestAggregation:
+    """Test _aggregate_summary."""
+
+    def test_computes_mean_std_quantiles(self):
+        records = [
+            {"total_cost": float(i), "fill_rate": 0.8 + 0.01 * i}
+            for i in range(100)
+        ]
+        eval_cfg = EvaluationConfig(
+            name="test",
+            num_episodes=100,
+            seed_mode="explicit_list",
+            seeds=[0],
+            metrics=["total_cost", "fill_rate"],
+            aggregation=AggregationConfig(
+                compute_mean=True,
+                compute_std=True,
+                compute_quantiles=[0.05, 0.5, 0.95],
+            ),
+        )
+        summary = _aggregate_summary(records, eval_cfg)
+
+        assert "total_cost" in summary
+        assert "fill_rate" in summary
+        assert "mean" in summary["total_cost"]
+        assert "std" in summary["total_cost"]
+        assert "q0.05" in summary["total_cost"]
+        assert "q0.5" in summary["total_cost"]
+        assert "q0.95" in summary["total_cost"]
+
+        # Mean of 0..99 = 49.5
+        assert summary["total_cost"]["mean"] == pytest.approx(49.5)
+
+    def test_var_cvar_computed(self):
+        records = [{"total_cost": float(i)} for i in range(100)]
+        eval_cfg = EvaluationConfig(
+            name="test",
+            num_episodes=100,
+            seed_mode="explicit_list",
+            seeds=[0],
+            metrics=["var_95", "cvar_95"],
+            aggregation=AggregationConfig(),
+        )
+        summary = _aggregate_summary(records, eval_cfg)
+        assert "var_95" in summary
+        assert "cvar_95" in summary
+        assert summary["var_95"]["value"] >= 90  # 95th percentile of 0..99
+        assert summary["cvar_95"]["value"] >= summary["var_95"]["value"]
+
+
+# ---------------------------------------------------------------------------
+# Integration tests
+# ---------------------------------------------------------------------------
+
+
+class TestMonteCarloIntegration:
+    """Full Monte Carlo evaluation on small scenario."""
+
+    @pytest.fixture(params=_available_devices(), ids=lambda d: d.replace(":", ""))
+    def device(self, request):
+        return request.param
+
+    def test_runs_and_returns_result(self, device):
+        """Monte Carlo evaluation completes and returns MonteCarloResult."""
+        config = _small_experiment_config(device)
+        result = run_monte_carlo_evaluation(config)
+
+        assert isinstance(result, MonteCarloResult)
+        assert len(result.episode_records) == 16
+        assert result.wall_clock_seconds > 0
+        assert result.summary  # not empty
+
+    def test_kpi_values_sensible(self, device):
+        """KPIs are in sensible ranges."""
+        config = _small_experiment_config(device)
+        result = run_monte_carlo_evaluation(config)
+
+        for rec in result.episode_records:
+            # Fill rate in [0, 1]
+            assert 0.0 <= rec["fill_rate"] <= 1.0, f"fill_rate={rec['fill_rate']}"
+            # Service level in [0, 1]
+            assert 0.0 <= rec["service_level"] <= 1.0
+            # Total cost is positive (costs should be non-negative)
+            assert rec["total_cost"] >= 0.0
+            # Inventory turns non-negative
+            assert rec["inventory_turns"] >= 0.0
+
+    def test_summary_has_requested_metrics(self, device):
+        """Summary contains entries for all requested metrics."""
+        config = _small_experiment_config(device)
+        result = run_monte_carlo_evaluation(config)
+
+        for metric in config.evaluation.metrics:
+            assert metric in result.summary, f"Missing metric: {metric}"
+
+    def test_node_sku_records_populated(self, device):
+        """Node-SKU records are non-empty."""
+        config = _small_experiment_config(device)
+        result = run_monte_carlo_evaluation(config)
+
+        assert len(result.node_sku_records) > 0
+        rec = result.node_sku_records[0]
+        assert "episode_id" in rec
+        assert "node" in rec
+        assert "sku_idx" in rec
+        assert "fill_rate" in rec
+
+
+# ---------------------------------------------------------------------------
+# Reproducibility
+# ---------------------------------------------------------------------------
+
+
+class TestReproducibility:
+    """Same seeds produce same results."""
+
+    @pytest.fixture(params=_available_devices(), ids=lambda d: d.replace(":", ""))
+    def device(self, request):
+        return request.param
+
+    def test_same_seeds_same_results(self, device):
+        config = _small_experiment_config(device)
+
+        result1 = run_monte_carlo_evaluation(config)
+        result2 = run_monte_carlo_evaluation(config)
+
+        for r1, r2 in zip(result1.episode_records, result2.episode_records, strict=True):
+            assert r1["total_cost"] == pytest.approx(r2["total_cost"], rel=1e-5)
+            assert r1["fill_rate"] == pytest.approx(r2["fill_rate"], rel=1e-5)
+
+
+# ---------------------------------------------------------------------------
+# Serialization
+# ---------------------------------------------------------------------------
+
+
+class TestSerialization:
+    """Test save_results produces expected artifacts."""
+
+    def test_save_results_creates_files(self, tmp_path):
+        config = _small_experiment_config("cpu")
+        result = run_monte_carlo_evaluation(config)
+
+        run_dir = save_results(result, output_dir=tmp_path)
+
+        assert run_dir is not None
+        assert run_dir.exists()
+        assert (run_dir / "summary.json").exists()
+        assert (run_dir / "episodes.parquet").exists()
+        assert (run_dir / "node_sku_kpis.parquet").exists()
+
+    def test_summary_json_structure(self, tmp_path):
+        config = _small_experiment_config("cpu")
+        result = run_monte_carlo_evaluation(config)
+
+        run_dir = save_results(result, output_dir=tmp_path)
+        with open(run_dir / "summary.json") as f:
+            data = json.load(f)
+
+        assert "experiment_name" in data
+        assert "num_episodes" in data
+        assert "metrics" in data
+        assert data["num_episodes"] == 16
+
+    def test_episodes_parquet_shape(self, tmp_path):
+        import pandas as pd
+
+        config = _small_experiment_config("cpu")
+        result = run_monte_carlo_evaluation(config)
+
+        run_dir = save_results(result, output_dir=tmp_path)
+        df = pd.read_parquet(run_dir / "episodes.parquet")
+
+        assert len(df) == 16
+        assert "total_cost" in df.columns
+        assert "fill_rate" in df.columns
+        assert "episode_id" in df.columns
+        assert "seed" in df.columns
+
+    def test_node_sku_parquet_has_data(self, tmp_path):
+        import pandas as pd
+
+        config = _small_experiment_config("cpu")
+        result = run_monte_carlo_evaluation(config)
+
+        run_dir = save_results(result, output_dir=tmp_path)
+        df = pd.read_parquet(run_dir / "node_sku_kpis.parquet")
+
+        assert len(df) > 0
+        assert "node" in df.columns
+        assert "sku_idx" in df.columns
+        assert "fill_rate" in df.columns
+
+    def test_save_results_skips_when_no_output_dir(self):
+        config = _small_experiment_config("cpu")
+        result = run_monte_carlo_evaluation(config)
+        run_dir = save_results(result, output_dir=None)
+        assert run_dir is None
+
+
+# ---------------------------------------------------------------------------
+# Reporting (smoke)
+# ---------------------------------------------------------------------------
+
+
+class TestReporting:
+    """Smoke test for Rich table printing."""
+
+    def test_print_summary_table_no_crash(self, capsys):
+        config = _small_experiment_config("cpu")
+        result = run_monte_carlo_evaluation(config)
+        # Should not raise
+        print_summary_table(result)
+
+
+# ---------------------------------------------------------------------------
+# Full experiment config integration
+# ---------------------------------------------------------------------------
+
+
+class TestFullExperimentConfig:
+    """Test with the actual paper_reproduction.yaml config."""
+
+    @pytest.mark.smoke
+    def test_load_experiment_config(self):
+        """paper_reproduction.yaml loads successfully."""
+        config = _load_experiment_config()
+        assert config.metadata.name == "baseline_structure_single_gpu"
+        assert config.evaluation.num_episodes == 10000
+        assert len(config.evaluation.seeds) == 5
