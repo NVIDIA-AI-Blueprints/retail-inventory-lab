@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Phase 2D: KPI Dashboard** — not started
+**Phase 3A: Vectorized Environment Interface** — not started
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]` (e.g., `### [DONE] Phase 1A: Config Schema (Pydantic Models)`). This file is the single source of truth for which phase is active.
 
@@ -362,7 +362,7 @@ Build the (s,S) baseline policy, episode rollout runner, Monte Carlo evaluation 
 
 ---
 
-### Phase 2D: KPI Dashboard
+### [DONE] Phase 2D: KPI Dashboard
 
 **Goal:** Interactive Dash/Plotly web dashboard for exploring and comparing policy evaluation results.
 

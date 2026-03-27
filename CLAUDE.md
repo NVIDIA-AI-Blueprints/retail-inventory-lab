@@ -13,7 +13,7 @@ At the beginning of each session, follow this checklist before writing any code:
 
 ## Quick Reference
 
-- **Current phase:** Phase 2D (KPI Dashboard) -- see `PLAN.md` Current Phase marker
+- **Current phase:** Phase 3A (Vectorized Environment Interface) -- see `PLAN.md` Current Phase marker
 - **Baseline scenario:** 1 supplier, 2 warehouses, 2 retailers, 7 edges, 10 SKUs
 - **Key dimensions:** N=5, E=7, K=10, |F|=37, N_ret=2, L_max=5
 - **Source root:** `src/inventory_lab/`
