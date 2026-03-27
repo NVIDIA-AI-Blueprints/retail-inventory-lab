@@ -47,6 +47,7 @@ def _load_yaml(path: Path) -> dict:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.regression
 class TestExistingYAMLs:
     """All YAML files in configs/ must parse without error."""
 

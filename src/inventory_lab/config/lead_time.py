@@ -89,7 +89,8 @@ class LeadTimeConfig(BaseModel):
     clamp_min: int | None = None
     clamp_max: int | None = None
     on_device_sampling: bool | None = None
-    seed_strategy: str | None = None
+    # Note: per_env_stream accepted but not yet implemented; treated as global.
+    seed_strategy: Literal["per_env_stream", "global"] | None = None
     edge_groups: dict[str, EdgeGroupParams]
     edge_overrides: dict[str, EdgeOverrideParams] = {}
     sku_broadcast: Literal["uniform"] | None = None

@@ -27,11 +27,16 @@ MDP element: objective function.
 
 from __future__ import annotations
 
+import logging
+import warnings
+
 import torch
 from torch import Tensor
 
 from inventory_lab.config.cost import CostConfig
 from inventory_lab.graph.types import CompiledGraph
+
+_log = logging.getLogger(__name__)
 
 # Column indices in the (B, 5) cost tensor.
 COL_HOLDING = 0
@@ -79,6 +84,15 @@ class CostModule:
         for n_idx in range(N):
             name = graph.node_idx_to_name[n_idx]
             if name in config.holding_cost:
+                if graph.supplier_mask[n_idx] and config.holding_cost[name] != 0:
+                    warnings.warn(
+                        f"Holding cost for supplier node '{name}' is "
+                        f"{config.holding_cost[name]} but supplier has "
+                        f"uncapacitated infinite stock — holding cost is "
+                        f"meaningless and will be ignored.",
+                        stacklevel=2,
+                    )
+                    continue
                 h[n_idx, :] = config.holding_cost[name]
         self._h = h  # (N, K)
 

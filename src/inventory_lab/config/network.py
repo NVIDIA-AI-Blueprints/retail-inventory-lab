@@ -2,6 +2,13 @@
 
 Defines the graph structure, node roles, edge connectivity, and structural
 constraints for the inventory network. Maps to the MDP state variable space.
+
+**Current status (Phase 1):** This module defines Pydantic models for a
+future YAML-based network definition workflow.  The current data path uses
+pre-compiled CSVs loaded directly by the graph compiler
+(``graph/compiler.py``).  ``NetworkConfig`` is not used in the experiment
+loading pipeline; it is reserved for a future phase where users may define
+networks in YAML and compile them to CSVs.
 """
 
 from __future__ import annotations

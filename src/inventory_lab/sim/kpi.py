@@ -25,6 +25,8 @@ MDP element: objective function (evaluation/reporting side).
 
 from __future__ import annotations
 
+import math
+
 import torch
 from torch import Tensor
 
@@ -175,8 +177,8 @@ def _var_cvar(costs: Tensor, quantile: float = 0.95) -> tuple[Tensor, Tensor]:
         return zero, zero
 
     sorted_costs, _ = torch.sort(costs)
-    idx = int(quantile * costs.numel())
-    idx = min(idx, costs.numel() - 1)
+    # Standard percentile: ceil(q * B) - 1, clamped to valid range.
+    idx = min(math.ceil(quantile * costs.numel()) - 1, costs.numel() - 1)
     var = sorted_costs[idx]
     cvar = sorted_costs[idx:].mean()
     return var, cvar

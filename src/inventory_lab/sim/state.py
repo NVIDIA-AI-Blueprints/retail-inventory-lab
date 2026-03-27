@@ -34,6 +34,7 @@ from dataclasses import dataclass
 import torch
 from torch import Tensor
 
+from inventory_lab.config.simulator import SimulatorConfig
 from inventory_lab.graph.types import CompiledGraph
 
 
@@ -100,6 +101,9 @@ class SimState:
     stockout_steps: Tensor                   # (B, N_ret, K)     int64
     cumulative_inventory: Tensor             # (B, N, K)         float32
 
+    # Initial inventory template (N, K); applied on reset when set.
+    _initial_inventory: Tensor | None = None
+
     # -----------------------------------------------------------------------
     # Factory
     # -----------------------------------------------------------------------
@@ -164,6 +168,50 @@ class SimState:
         )
 
     # -----------------------------------------------------------------------
+    # Initial inventory
+    # -----------------------------------------------------------------------
+
+    def apply_initial_inventory(
+        self,
+        sim_config: SimulatorConfig,
+        graph: CompiledGraph,
+    ) -> None:
+        """Build and store initial inventory from *sim_config*, then apply it.
+
+        After this call, ``reset(mask)`` will restore the initial inventory
+        values for flagged environments instead of zeroing them.
+
+        Parameters
+        ----------
+        sim_config:
+            Simulator config with ``initial_inventory`` section.
+        graph:
+            Compiled graph providing node name → index mapping.
+        """
+        N = graph.num_nodes
+        K = graph.num_skus
+        dev = self.inventory.device
+
+        init_inv = torch.zeros(N, K, dtype=torch.float32, device=dev)
+
+        if sim_config.initial_inventory is not None:
+            extra = sim_config.initial_inventory.model_extra or {}
+            for node_name, value in extra.items():
+                # Find node index from name
+                idx = None
+                for n_idx, n_name in graph.node_idx_to_name.items():
+                    if n_name == node_name:
+                        idx = n_idx
+                        break
+                if idx is not None:
+                    init_inv[idx, :] = float(value)
+
+        self._initial_inventory = init_inv
+        # Apply to current state (all environments)
+        B = self.inventory.shape[0]
+        self.inventory[:] = init_inv.unsqueeze(0).expand(B, -1, -1)
+
+    # -----------------------------------------------------------------------
     # Reset
     # -----------------------------------------------------------------------
 
@@ -183,7 +231,12 @@ class SimState:
                 f"{self.inventory.shape[0]}"
             )
 
-        self.inventory[mask] = 0.0
+        if self._initial_inventory is not None:
+            self.inventory[mask] = self._initial_inventory.unsqueeze(0).expand(
+                mask.sum().item(), -1, -1
+            )
+        else:
+            self.inventory[mask] = 0.0
         self.pipeline[mask] = 0.0
         self.time_step[mask] = 0
         self.done[mask] = False

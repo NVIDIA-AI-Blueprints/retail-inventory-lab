@@ -125,7 +125,14 @@ class DemandSampler:
         raw.mul_(self._sigma.unsqueeze(0)).add_(self._mu.unsqueeze(0))
 
         # Project to non-negative integers per equation (D).
-        return raw.clamp(min=0.0).round()
+        raw.clamp_(min=0.0)
+        proj = self._config.integer_projection
+        if proj == "round":
+            return raw.round()
+        elif proj == "floor":
+            return raw.floor()
+        else:  # ceil
+            return raw.ceil()
 
 
 __all__ = ["DemandSampler"]

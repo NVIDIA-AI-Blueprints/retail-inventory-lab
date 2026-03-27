@@ -96,7 +96,7 @@ for simulation-level parameters (lead times, demand, costs, policies).
 | Edge shipment bounds    | `compiled_edges.csv` + `compiled_edge_skus.csv` | `min_ship_qty`, `max_ship_qty` |
 | Node holding costs      | `costs/baseline_costs.yaml`   | Node-level, not in compiled graph |
 | Lost-sales penalties    | `costs/baseline_costs.yaml`   | Node-level, not in compiled graph |
-| Fixed ordering costs    | `costs/baseline_costs.yaml`   | Node-level, not in compiled graph |
+| Fixed ordering costs    | `costs/baseline_costs.yaml` + `compiled_edges.csv` | Two-source: `K_e = graph.edge_fixed_costs[e] + config.fixed_order_cost[dst(e)]`. Graph provides per-edge physical setup cost; config provides per-destination business ordering overhead. Edges whose destination is absent from config contribute only the graph component. |
 | Demand parameters       | `demand/normal_iid.yaml`      | Not in compiled graph |
 | Policy parameters       | `policies/ss_policy.yaml`     | Not in compiled graph |
 | Initial inventory       | `simulator/gpu_batched.yaml`  | Not in compiled graph |
