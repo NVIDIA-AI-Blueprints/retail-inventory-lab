@@ -573,6 +573,32 @@ class TestSeedValidation:
                 seeds=[1, 2, 3],  # too few
             )
 
+    def test_changing_non_first_seed_changes_output(
+        self, graph, policy, cost_module, demand_sampler, lead_time_module
+    ):
+        """Regression: all provided seeds must influence rollout outcomes."""
+        dev = str(_dev(graph))
+        base_kwargs = dict(
+            num_envs=4,
+            episode_horizon=10,
+            device=dev,
+            graph=graph,
+            policy=policy,
+            cost_module=cost_module,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            num_episodes=4,
+        )
+        r1 = run_rollout(**base_kwargs, seeds=[1, 2, 3, 4])
+        r2 = run_rollout(**base_kwargs, seeds=[1, 999, 998, 997])
+
+        # At least one episode should differ because the combined seed differs
+        costs1 = [kpi["total_cost"].item() for kpi in r1.episode_kpis]
+        costs2 = [kpi["total_cost"].item() for kpi in r2.episode_kpis]
+        assert costs1 != costs2, (
+            "Changing non-first seeds must change rollout outcomes"
+        )
+
 
 # ---------------------------------------------------------------------------
 # Large-scale smoke test

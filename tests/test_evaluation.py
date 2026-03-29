@@ -95,12 +95,16 @@ class TestFlatRecordExtraction:
             "inventory_turns": torch.tensor([4.5]),
             "working_capital_proxy": torch.tensor([500.0]),
         }
-        rec = _kpi_dict_to_flat_record(kpis, episode_id=0, seed=42)
+        rec = _kpi_dict_to_flat_record(
+            kpis, episode_id=0, master_seed=42, episode_seed=99
+        )
         assert rec["episode_id"] == 0.0
         assert rec["seed"] == 42.0
+        assert rec["master_seed"] == 42.0
+        assert rec["episode_seed"] == 99.0
         assert rec["total_cost"] == pytest.approx(100.0)
         assert rec["fill_rate"] == pytest.approx(0.85)
-        assert len(rec) == 13  # 11 KPI fields + episode_id + seed
+        assert len(rec) == 15  # 11 KPI fields + episode_id + seed + master_seed + episode_seed
 
 
 class TestAggregation:
@@ -216,6 +220,26 @@ class TestMonteCarloIntegration:
 # ---------------------------------------------------------------------------
 
 
+class TestEpisodeSeedProvenance:
+    """Episode records must store both master and per-episode seeds."""
+
+    def test_episode_seed_differs_from_master(self):
+        config = _small_experiment_config("cpu")
+        result = run_monte_carlo_evaluation(config)
+
+        # master_seed should be one of the configured seeds
+        master_seeds = set(config.evaluation.seeds)
+        episode_seeds_seen: set[float] = set()
+        for rec in result.episode_records:
+            assert rec["master_seed"] in {float(s) for s in master_seeds}
+            episode_seeds_seen.add(rec["episode_seed"])
+
+        # episode_seed values should have more diversity than master seeds
+        assert len(episode_seeds_seen) > len(master_seeds), (
+            "episode_seed should have more distinct values than master_seed"
+        )
+
+
 class TestReproducibility:
     """Same seeds produce same results."""
 
@@ -281,6 +305,8 @@ class TestSerialization:
         assert "fill_rate" in df.columns
         assert "episode_id" in df.columns
         assert "seed" in df.columns
+        assert "master_seed" in df.columns
+        assert "episode_seed" in df.columns
 
     def test_node_sku_parquet_has_data(self, tmp_path):
         import pandas as pd

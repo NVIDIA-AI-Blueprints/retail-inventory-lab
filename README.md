@@ -28,10 +28,10 @@ pip install -e ".[dev]"
 ## Running Tests
 
 ```bash
-pytest                          # all tests
-pytest -m smoke                 # smoke tests only
-pytest -m "not gpu"             # CPU-only tests
-pytest -m "not slow"            # fast tests only
+python -m pytest                          # all tests
+python -m pytest -m smoke                 # smoke tests only
+python -m pytest -m "not gpu"             # CPU-only tests
+python -m pytest -m "not slow"            # fast tests only
 ```
 
 ## Documentation

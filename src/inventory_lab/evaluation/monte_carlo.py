@@ -18,7 +18,6 @@ import logging
 import math
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 import torch
@@ -52,9 +51,10 @@ class MonteCarloResult:
         Per-metric aggregation: ``{metric_name: {"mean": ..., "std": ..., "q0.05": ...}}``.
     episode_records : list[dict[str, float]]
         Per-episode flat dicts (one per completed episode across all seeds).
-        Each dict has keys: ``episode_id``, ``seed``, ``total_cost``, per-component
-        costs, ``fill_rate``, ``service_level``, ``inventory_turns``,
-        ``working_capital_proxy``.
+        Each dict has keys: ``episode_id``, ``seed`` (master seed, kept for
+        backwards compatibility), ``master_seed``, ``episode_seed``,
+        ``total_cost``, per-component costs, ``fill_rate``, ``service_level``,
+        ``inventory_turns``, ``working_capital_proxy``.
     node_sku_records : list[dict[str, Any]]
         Per-episode, per-node, per-SKU breakdowns: ``fill_rate``,
         ``stockout_rate``, ``cumulative_lost_sales``, ``cumulative_demand``.
@@ -82,7 +82,6 @@ class MonteCarloResult:
 
 def run_monte_carlo_evaluation(
     experiment_config: ExperimentConfig,
-    output_dir: str | Path | None = None,
     store_trajectories: bool = False,
 ) -> MonteCarloResult:
     """Run Monte Carlo evaluation across multiple seeds.
@@ -91,9 +90,6 @@ def run_monte_carlo_evaluation(
     ----------
     experiment_config:
         Fully resolved experiment config.
-    output_dir:
-        Optional output directory for serialized results. If ``None``, uses
-        ``experiment_config.evaluation.output_dir`` or skips serialization.
     store_trajectories:
         Whether to store per-step trajectory snapshots in rollout results.
 
@@ -101,6 +97,12 @@ def run_monte_carlo_evaluation(
     -------
     MonteCarloResult
         Aggregated evaluation results.
+
+    Notes
+    -----
+    To serialize results to disk, call
+    :func:`~inventory_lab.evaluation.reporting.save_results` on the
+    returned :class:`MonteCarloResult`.
     """
     wall_start = time.perf_counter()
 
@@ -190,8 +192,12 @@ def run_monte_carlo_evaluation(
 
         # Extract per-episode flat records
         for _i, kpis in enumerate(result.episode_kpis):
+            ep_seed = result.episode_seeds[_i] if _i < len(result.episode_seeds) else -1
             rec = _kpi_dict_to_flat_record(
-                kpis, episode_id=global_episode_id, seed=seed
+                kpis,
+                episode_id=global_episode_id,
+                master_seed=seed,
+                episode_seed=ep_seed,
             )
             all_episode_records.append(rec)
 
@@ -264,9 +270,18 @@ def _build_initial_inventory_fn(
         supplier_mask = graph.supplier_mask  # (N,) bool
         init_inv[supplier_mask] = 1e9
 
-    def _set_initial_inventory(state: SimState) -> None:
-        B = state.inventory.shape[0]
-        state.inventory[:] = init_inv.unsqueeze(0).expand(B, -1, -1)
+    def _set_initial_inventory(
+        state: SimState, mask: torch.Tensor | None = None
+    ) -> None:
+        if mask is None:
+            # Initial call — set all envs.
+            B = state.inventory.shape[0]
+            state.inventory[:] = init_inv.unsqueeze(0).expand(B, -1, -1)
+        else:
+            # Masked reset — only overwrite envs flagged by mask.
+            state.inventory[mask] = init_inv.unsqueeze(0).expand(
+                int(mask.sum().item()), -1, -1
+            )
 
     return _set_initial_inventory
 
@@ -280,14 +295,19 @@ def _node_name_to_idx(name: str, graph: CompiledGraph) -> int | None:
 
 
 def _kpi_dict_to_flat_record(
-    kpis: dict[str, Tensor], episode_id: int, seed: int
+    kpis: dict[str, Tensor],
+    episode_id: int,
+    master_seed: int,
+    episode_seed: int,
 ) -> dict[str, float]:
     """Convert a per-episode KPI dict (Tensors) to a flat dict of floats."""
     # stockout_events: fraction of demand-periods with stockout = 1 - service_level
     stockout_events = 1.0 - _scalar(kpis["service_level"])
     return {
         "episode_id": float(episode_id),
-        "seed": float(seed),
+        "seed": float(master_seed),
+        "master_seed": float(master_seed),
+        "episode_seed": float(episode_seed),
         "total_cost": _scalar(kpis["total_cost"]),
         "holding_cost": _scalar(kpis["holding_cost"]),
         "lost_sales_cost": _scalar(kpis["lost_sales_cost"]),
