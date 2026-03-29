@@ -184,8 +184,8 @@ Before starting any implementation phase, verify:
 1. `conda activate inventory-lab`
 2. `pip install -e ".[dev]"`
 3. `python -c "import inventory_lab; print(inventory_lab.__version__)"`
-4. `pytest --collect-only` (should find `conftest.py`, zero test failures)
-5. `ruff check src/ tests/` (should pass)
+4. `python -m pytest --collect-only` (should find `conftest.py`, zero test failures)
+5. `python -m ruff check src/ tests/` (should pass)
 6. `git config core.hooksPath .githooks` (ensures commit-msg hook is active; required on every fresh clone)
 
 ## Test Execution
@@ -193,9 +193,9 @@ Before starting any implementation phase, verify:
 Tests are device-parametrized: core test files (`test_transition`, `test_invariants`, `test_costs`, `test_kpi`) run on both CPU and CUDA when CUDA is available. On CPU-only machines, CUDA parametrizations are automatically skipped.
 
 ```
-pytest                 # all tests (GPU tests auto-skip if no CUDA)
-pytest -m gpu          # GPU-only smoke tests
-pytest -m "not gpu"    # skip @pytest.mark.gpu tests explicitly
+python -m pytest                 # all tests (GPU tests auto-skip if no CUDA)
+python -m pytest -m gpu          # GPU-only smoke tests
+python -m pytest -m "not gpu"    # skip @pytest.mark.gpu tests explicitly
 ```
 
 The `device` fixture in `tests/conftest.py` returns `"cuda:0"` when available, else `"cpu"`. The `gpu_device` fixture skips the test if CUDA is unavailable. The `pytest_collection_modifyitems` hook auto-skips any test marked `@pytest.mark.gpu` on CPU-only machines.
