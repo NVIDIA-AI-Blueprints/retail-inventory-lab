@@ -341,11 +341,20 @@ def _extract_node_sku_records(
     if fill_rate_ns is None:
         return records
 
-    fr = fill_rate_ns.detach().cpu()
-    if fr.dim() == 3:
-        fr = fr.squeeze(0)  # (N_ret, K)
+    def _squeeze(t: Tensor | None) -> Tensor | None:
+        if t is None:
+            return None
+        t = t.detach().cpu()
+        if t.dim() == 3:
+            t = t.squeeze(0)
+        return t
 
-    _N_ret, K = fr.shape
+    fr = _squeeze(fill_rate_ns)
+    stockout_rate_ns = _squeeze(kpis.get("stockout_rate_by_node_sku"))
+    cum_lost_ns = _squeeze(kpis.get("cumulative_lost_sales_by_node_sku"))
+    cum_demand_ns = _squeeze(kpis.get("cumulative_demand_by_node_sku"))
+
+    _N_ret, K = fr.shape  # type: ignore[union-attr]
 
     # Map retailer indices to node names
     retailer_indices = []
@@ -356,13 +365,20 @@ def _extract_node_sku_records(
     for r_local, n_idx in enumerate(retailer_indices):
         node_name = graph.node_idx_to_name.get(n_idx, f"node_{n_idx}")
         for k in range(K):
-            records.append({
+            rec: dict[str, Any] = {
                 "episode_id": episode_id,
                 "node": node_name,
                 "node_idx": n_idx,
                 "sku_idx": k,
-                "fill_rate": float(fr[r_local, k].item()),
-            })
+                "fill_rate": float(fr[r_local, k].item()),  # type: ignore[union-attr]
+            }
+            if stockout_rate_ns is not None:
+                rec["stockout_rate"] = float(stockout_rate_ns[r_local, k].item())
+            if cum_lost_ns is not None:
+                rec["cumulative_lost_sales"] = float(cum_lost_ns[r_local, k].item())
+            if cum_demand_ns is not None:
+                rec["cumulative_demand"] = float(cum_demand_ns[r_local, k].item())
+            records.append(rec)
 
     return records
 

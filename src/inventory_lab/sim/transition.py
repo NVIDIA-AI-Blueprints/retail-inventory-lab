@@ -43,6 +43,8 @@ def step(
     episode_length: int,
     cost_module: CostModule | None = None,
     generator: torch.Generator | None = None,
+    demand_override: Tensor | None = None,
+    lead_time_override: Tensor | None = None,
 ) -> Tensor:
     """Execute one period of the inventory MDP transition in-place on *state*.
 
@@ -77,6 +79,15 @@ def step(
         with tests that do not require cost computation).
     generator:
         Optional :class:`torch.Generator` for reproducible stochastic samples.
+        Used only when *demand_override* and *lead_time_override* are both
+        ``None``.
+    demand_override:
+        Optional pre-sampled demand tensor, shape ``(B, N_ret, K)`` float32.
+        When provided, Step 3 uses this instead of calling ``demand_sampler``.
+    lead_time_override:
+        Optional pre-sampled lead-time tensor, shape ``(B, E, K)`` or
+        ``(E, K)`` int64.  When provided, Step 8 uses this instead of
+        calling ``lead_time_module``.
 
     Returns
     -------
@@ -115,7 +126,10 @@ def step(
     # Step 3. Sample demand.
     # demand: (B, N_ret, K) float32, non-negative integers.
     # ------------------------------------------------------------------
-    demand = demand_sampler.sample(B, generator=generator)  # (B, N_ret, K)
+    if demand_override is not None:
+        demand = demand_override
+    else:
+        demand = demand_sampler.sample(B, generator=generator)  # (B, N_ret, K)
 
     # ------------------------------------------------------------------
     # Step 4. Fulfillment and lost sales (T4a-T4c).
@@ -146,7 +160,9 @@ def step(
     # Step 6. Constraint enforcement.
     # Returns (B, E, K) float32 realized shipments.
     # ------------------------------------------------------------------
-    a_bar = proportional_rationing(actions, inv_post_fulfill, graph)  # (B, E, K)
+    a_bar = proportional_rationing(
+        actions, inv_post_fulfill, graph, time_step=state.time_step,
+    )  # (B, E, K)
 
     # ------------------------------------------------------------------
     # Step 7. Deduct shipments from source inventory.
@@ -174,7 +190,10 @@ def step(
     # Insert new shipments at the lead-time bucket.
     # Fixed mode: lead_times_ek (E, K) -- same for all environments.
     # Stochastic mode: lead_times_bek (B, E, K) -- environment-dependent.
-    lead_times = lead_time_module.sample(B, generator=generator)
+    if lead_time_override is not None:
+        lead_times = lead_time_override
+    else:
+        lead_times = lead_time_module.sample(B, generator=generator)
     # lead_times is (E, K) for fixed or (B, E, K) for stochastic.
     if lead_times.dim() == 2:
         # Fixed: broadcast across batch; bucket index = lead_time - 1.

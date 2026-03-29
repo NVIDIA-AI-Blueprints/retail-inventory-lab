@@ -29,6 +29,9 @@ CONFIGS_DIR = Path(__file__).parent.parent / "configs"
 EXPECTED_KEYS = {
     "fill_rate",
     "fill_rate_by_node_sku",
+    "stockout_rate_by_node_sku",
+    "cumulative_lost_sales_by_node_sku",
+    "cumulative_demand_by_node_sku",
     "service_level",
     "total_cost",
     "cost_by_component",

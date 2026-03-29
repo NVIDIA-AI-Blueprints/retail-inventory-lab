@@ -24,6 +24,7 @@ def proportional_rationing(
     actions_flat: Tensor,
     inventory: Tensor,
     graph: CompiledGraph,
+    time_step: Tensor | None = None,
 ) -> Tensor:
     """Apply proportional rationing then edge-bound and capacity-pool enforcement.
 
@@ -40,6 +41,12 @@ def proportional_rationing(
         Only source-node slots are consumed; supplier slots are ignored.
     graph:
         Compiled graph providing adjacency and constraint tensors.
+    time_step:
+        Optional current simulation step per environment, shape ``(B,)``
+        int64.  When provided and time-bucketed capacity data exists,
+        the capacity limit for each pool is looked up from the bucket
+        matching the current step.  When ``None``, the averaged daily
+        cap is used (backwards-compatible fallback).
 
     Returns
     -------
@@ -118,8 +125,27 @@ def proportional_rationing(
     num_pools = graph.capacity_pools.pool_daily_cap.shape[0]
     if num_pools > 0:
         edge_pool_idx = graph.capacity_pools.edge_pool_idx   # (E,) int64, -1=none
-        pool_daily_cap = graph.capacity_pools.pool_daily_cap  # (P,) float32
         pool_edge_coeff = graph.capacity_pools.pool_edge_coeff  # (E,) float32
+
+        # Resolve time-bucketed capacity or fall back to averaged cap.
+        caps = graph.capacity_pools
+        if (
+            time_step is not None
+            and caps.pool_bucket_daily_caps.numel() > 0
+            and caps.bucket_day_boundaries.numel() > 1
+        ):
+            # Map each env's time_step to a bucket index via the
+            # day boundaries.  Wrap around for multi-cycle episodes.
+            cycle_len = int(caps.bucket_day_boundaries[-1].item())
+            day_in_cycle = time_step % cycle_len  # (B,) int64
+            # searchsorted returns the insertion point; subtract 1 to get bucket idx.
+            bucket_idx = (
+                torch.searchsorted(caps.bucket_day_boundaries, day_in_cycle, right=True) - 1
+            ).clamp(min=0, max=caps.pool_bucket_daily_caps.shape[1] - 1)  # (B,)
+            # Gather per-pool cap for each env's bucket: (B, P)
+            pool_daily_cap = caps.pool_bucket_daily_caps[:, bucket_idx].T  # (B, P)
+        else:
+            pool_daily_cap = caps.pool_daily_cap.unsqueeze(0)  # (1, P) broadcasts to (B, P)
 
         # Weighted edge flow: (B, E)
         edge_flow = a_bar.sum(dim=2)  # (B, E)
@@ -134,7 +160,8 @@ def proportional_rationing(
         pool_consumption.scatter_add_(1, pool_idx_exp, weighted_flow)
 
         # Scale factor per pool: min(1, cap / consumption).
-        pool_scale = (pool_daily_cap.unsqueeze(0) / pool_consumption.clamp(min=1e-8))
+        # pool_daily_cap is (B, P) or (1, P) — broadcasts correctly.
+        pool_scale = (pool_daily_cap / pool_consumption.clamp(min=1e-8))
         pool_scale = pool_scale.clamp_(max=1.0)  # (B, P)
 
         # Map pool scale back to each edge.

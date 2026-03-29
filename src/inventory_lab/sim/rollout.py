@@ -128,11 +128,10 @@ def run_rollout(
         Total number of complete episodes to collect.
     seeds:
         Optional list of seeds for reproducibility.
-        Length must be >= *num_episodes*.  All seeds are combined into
-        a single deterministic seed for the shared generator.  True
-        per-env RNG is not yet implemented — demand and lead-time
-        sampling is batched, so all envs share stochastic draws.
-        If ``None``, a default seed of 0 is used.
+        Length must be >= *num_episodes*.  Each env slot has its own
+        generator seeded from the episode seed, ensuring that episode
+        outcomes depend only on their own seed (not on the full seed
+        list or batch size).  If ``None``, sequential integers are used.
     store_trajectories:
         When ``True``, pre-allocate and fill per-step trajectory tensors
         on-device, then transfer to CPU at the end.
@@ -158,27 +157,20 @@ def run_rollout(
     F = graph.num_actions
 
     # ---------------------------------------------------------------
-    # Seed management
+    # Seed management — per-env generators
     # ---------------------------------------------------------------
     if seeds is not None and len(seeds) < num_episodes:
         raise ValueError(
             f"seeds list length ({len(seeds)}) < num_episodes ({num_episodes})"
         )
 
-    # Single shared generator for the entire rollout.  The step function
-    # samples demand and lead-times for the whole batch at once, so
-    # per-env generators are not yet supported.  To ensure that every
-    # provided seed influences the shared RNG state, we combine all
-    # seeds into a single deterministic seed.
-    shared_gen = torch.Generator(device=dev)
-    if seeds is not None:
-        combined = 0
-        for i, s in enumerate(seeds):
-            # Knuth multiplicative hash to mix bits
-            combined ^= (s + 0x9E3779B9 + (i << 6) + (i >> 2))
-        shared_gen.manual_seed(combined % (2**63))
-    else:
-        shared_gen.manual_seed(0)
+    # Per-env generators: each env slot has its own RNG, seeded from
+    # the episode seed.  This ensures that episode outcomes depend
+    # only on their own seed, not on the full seed list or batch size.
+    env_gens: list[torch.Generator] = []
+    for _b in range(B):
+        g = torch.Generator(device=dev)
+        env_gens.append(g)
 
     # Track which episode seed each env slot is currently running.
     seed_cursor = 0  # index into the seeds list
@@ -187,10 +179,12 @@ def run_rollout(
         if seed_cursor < num_episodes:
             s = seeds[seed_cursor] if seeds is not None else seed_cursor
             env_seed.append(s)
+            env_gens[_b].manual_seed(s)
             seed_cursor += 1
         else:
             # More envs than episodes — these slots won't contribute.
             env_seed.append(-1)
+            env_gens[_b].manual_seed(0)
 
     # ---------------------------------------------------------------
     # State initialization
@@ -252,6 +246,20 @@ def run_rollout(
                 traj_inv[vi, vt] = state.inventory[valid]  # type: ignore[index]
                 traj_actions[vi, vt] = actions[valid]  # type: ignore[index]
 
+        # --- Per-env sampling for demand and lead-times ---
+        demand_parts: list[Tensor] = []
+        lt_parts: list[Tensor] = []
+        for b in range(B):
+            demand_parts.append(demand_sampler.sample(1, generator=env_gens[b]))
+            lt_sample = lead_time_module.sample(1, generator=env_gens[b])
+            if lt_sample.dim() == 2:
+                # Fixed mode: (E, K) — expand to (1, E, K) for stacking
+                lt_parts.append(lt_sample.unsqueeze(0))
+            else:
+                lt_parts.append(lt_sample)  # (1, E, K)
+        demand_batch = torch.cat(demand_parts, dim=0)     # (B, N_ret, K)
+        lt_batch = torch.cat(lt_parts, dim=0)             # (B, E, K)
+
         # --- Transition step ---
         _reward = step(
             state=state,
@@ -261,7 +269,8 @@ def run_rollout(
             lead_time_module=lead_time_module,
             episode_length=T,
             cost_module=cost_module,
-            generator=shared_gen,
+            demand_override=demand_batch,
+            lead_time_override=lt_batch,
         )
 
         # --- Record post-step trajectory data (demand, lost_sales, costs) ---
@@ -325,15 +334,17 @@ def run_rollout(
             # --- Masked reset for done envs ---
             reset_mask = done_mask.clone()
 
-            # Update seed tracking for reset envs
+            # Update seed tracking and reseed generators for reset envs
             reset_indices = torch.where(reset_mask)[0]
             for idx_t in reset_indices:
                 b = idx_t.item()
                 if seed_cursor < num_episodes and seeds is not None:
                     env_seed[b] = seeds[seed_cursor]
+                    env_gens[b].manual_seed(seeds[seed_cursor])
                     seed_cursor += 1
                 elif seed_cursor < num_episodes:
                     env_seed[b] = seed_cursor
+                    env_gens[b].manual_seed(seed_cursor)
                     seed_cursor += 1
 
             state.reset(reset_mask)
