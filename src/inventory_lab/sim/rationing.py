@@ -1,6 +1,7 @@
 """Proportional rationing module.
 
-Implements Step 6a of the 10-step transition (T6a from docs/math_appendix.md A.5).
+Implements Step 4 of the 10-step transition (equation T6a in
+docs/math_appendix.md A.5).
 
 For each source node n and SKU k, if total outbound requests exceed available
 on-hand inventory, each request is scaled proportionally so that the total
@@ -37,7 +38,8 @@ def proportional_rationing(
         corresponds to the eligible ``(edge, SKU)`` pair identified by
         ``graph.action_edge`` and ``graph.action_sku``.
     inventory:
-        Post-fulfillment on-hand inventory, shape ``(B, N, K)`` float32.
+        Pre-demand on-hand inventory after arrivals, shape ``(B, N, K)``
+        float32.
         Only source-node slots are consumed; supplier slots are ignored.
     graph:
         Compiled graph providing adjacency and constraint tensors.

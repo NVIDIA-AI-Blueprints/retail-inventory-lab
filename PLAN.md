@@ -211,22 +211,22 @@ Note: `lead_times` and `L_max` are **not** produced by the graph compiler. They 
 
 **Files to create:**
 - `src/inventory_lab/sim/transition.py` -- the core `step()` function
-- `src/inventory_lab/sim/rationing.py` -- proportional rationing (Step 6)
+- `src/inventory_lab/sim/rationing.py` -- proportional rationing (Step 4)
 - `tests/test_transition.py`
 - `tests/test_invariants.py`
 
 **The 10 steps** (all operating on `(B, ...)` tensors):
 
-1. **Receive arrivals.** Slice `pipeline[:, :, :, 0]`, scatter-add to `inventory` by `edge_dst`.
-2. **Realize available inventory.** Add arrivals to on-hand (supplier production = 0 for now).
-3. **Sample demand.** Call demand sampler.
-4. **Fulfillment / lost sales.** `sales = min(inventory, demand)`, `lost = demand - sales`, deduct.
-5. **Controller action.** Provided externally (policy or baseline).
-6. **Constraint enforcement.** Proportional rationing + edge bounds + capacity pools.
-7. **Deduct shipments** from source inventory.
-8. **Pipeline shift + new entries.** Roll pipeline, insert new shipments at lead-time bucket.
-9. **Compute decomposed costs** (delegate to Phase 1F).
-10. **Advance time**, set done flags.
+1. Receive arrivals from `pipeline[:, :, :, 0]` and scatter-add to `inventory` by `edge_dst`.
+2. Realize start-of-period on-hand inventory after arrivals.
+3. Get controller action from the current state (policy or baseline).
+4. Enforce feasibility constraints: proportional rationing, edge bounds, and capacity pools.
+5. Deduct feasible shipments/orders from source inventory.
+6. Shift pipeline and insert new shipments at the appropriate lead-time bucket.
+7. Sample current-period demand.
+8. Fulfill demand and record lost sales: `sales = min(inventory, demand)`, `lost = demand - sales`, then deduct `sales`.
+9. Compute decomposed costs from end-of-period inventory, shipments/orders, and lost sales.
+10. Advance time and set done flags.
 
 **Critical implementation details:**
 - Proportional rationing: for each source node and SKU, if total outbound requests exceed available stock, scale proportionally. Use scatter operations for GPU efficiency.

@@ -3,12 +3,12 @@
 Tests cover the 10-step transition contract from docs/math_appendix.md A.5:
   1. Arrivals are scatter-added to inventory via edge_dst.
   2. Available inventory = on-hand + arrivals.
-  3. Demand sampled and applied at retailer nodes.
-  4. Sales = min(inv, demand); lost = demand - sales.
-  5. Actions provided externally.
-  6. Proportional rationing enforces inventory feasibility.
-  7. Shipments deducted from source (not supplier) nodes.
-  8. Pipeline shift; new entries at lead-time bucket.
+  3. Actions are provided externally.
+  4. Proportional rationing enforces inventory feasibility.
+  5. Shipments deducted from source (not supplier) nodes.
+  6. Pipeline shift; new entries at lead-time bucket.
+  7. Demand sampled at retailer nodes.
+  8. Sales = min(inv, demand); lost = demand - sales.
   9. Costs are zeros (Phase 1F stub).
  10. time_step advances; done set at episode horizon.
 
@@ -32,6 +32,7 @@ import yaml
 from inventory_lab.config.demand import DemandConfig
 from inventory_lab.config.lead_time import LeadTimeConfig
 from inventory_lab.graph.compiler import compile_graph
+from inventory_lab.sim import transition as transition_module
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.state import SimState
@@ -179,7 +180,7 @@ class TestArrivals:
 
 
 # ---------------------------------------------------------------------------
-# Step 3 & 4: Demand and fulfillment
+# Step 7 & 8: Demand and fulfillment
 # ---------------------------------------------------------------------------
 
 
@@ -254,7 +255,7 @@ class TestDemandFulfillment:
 
 
 # ---------------------------------------------------------------------------
-# Step 7: Inventory deduction from source nodes
+# Step 5: Inventory deduction from source nodes
 # ---------------------------------------------------------------------------
 
 
@@ -304,8 +305,53 @@ class TestInventoryDeduction:
 
 
 # ---------------------------------------------------------------------------
-# Step 8: Pipeline shift and lead-time delivery
+# Step 6: Pipeline shift and lead-time delivery
 # ---------------------------------------------------------------------------
+
+
+class TestOrderingRegression:
+    def test_transition_call_order_is_action_before_demand(
+        self, graph, lead_time_module, real_demand_sampler, monkeypatch
+    ):
+        """Regression guard for corrected order: rationing/lead-time before demand."""
+        B = 2
+        st = _fresh_state(graph, lead_time_module, B=B, inventory_value=100.0)
+        actions = _zero_actions(B, graph)
+
+        order: list[str] = []
+
+        orig_rationing = transition_module.proportional_rationing
+        orig_lead_time_sample = lead_time_module.sample
+        orig_demand_sample = real_demand_sampler.sample
+
+        def _wrapped_rationing(*args, **kwargs):
+            order.append("rationing")
+            return orig_rationing(*args, **kwargs)
+
+        def _wrapped_lead_time_sample(*args, **kwargs):
+            order.append("lead_time")
+            return orig_lead_time_sample(*args, **kwargs)
+
+        def _wrapped_demand_sample(*args, **kwargs):
+            order.append("demand")
+            return orig_demand_sample(*args, **kwargs)
+
+        monkeypatch.setattr(transition_module, "proportional_rationing", _wrapped_rationing)
+        monkeypatch.setattr(lead_time_module, "sample", _wrapped_lead_time_sample)
+        monkeypatch.setattr(real_demand_sampler, "sample", _wrapped_demand_sample)
+
+        step(
+            st,
+            actions,
+            graph,
+            real_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+        )
+
+        assert order[:3] == ["rationing", "lead_time", "demand"], (
+            f"Unexpected order: {order}"
+        )
 
 
 class TestPipelineShift:

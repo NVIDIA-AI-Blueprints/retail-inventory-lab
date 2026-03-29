@@ -246,17 +246,19 @@ def run_rollout(
                 traj_inv[vi, vt] = state.inventory[valid]  # type: ignore[index]
                 traj_actions[vi, vt] = actions[valid]  # type: ignore[index]
 
-        # --- Per-env sampling for demand and lead-times ---
+        # --- Per-env sampling for lead-times and demand ---
+        # Keep sampling order aligned with the transition order when using
+        # a shared per-env RNG stream.
         demand_parts: list[Tensor] = []
         lt_parts: list[Tensor] = []
         for b in range(B):
-            demand_parts.append(demand_sampler.sample(1, generator=env_gens[b]))
             lt_sample = lead_time_module.sample(1, generator=env_gens[b])
             if lt_sample.dim() == 2:
                 # Fixed mode: (E, K) — expand to (1, E, K) for stacking
                 lt_parts.append(lt_sample.unsqueeze(0))
             else:
                 lt_parts.append(lt_sample)  # (1, E, K)
+            demand_parts.append(demand_sampler.sample(1, generator=env_gens[b]))
         demand_batch = torch.cat(demand_parts, dim=0)     # (B, N_ret, K)
         lt_batch = torch.cat(lt_parts, dim=0)             # (B, E, K)
 

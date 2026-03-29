@@ -6,12 +6,12 @@ single batched GPU function operating on (B, ...) tensors.
 The ten steps in order:
   1. Receive arrivals     -- pipeline[:,:,:,0] scatter-added to inventory by edge_dst
   2. Realize inventory    -- add arrivals; supplier nodes are treated as infinite stock
-  3. Sample demand        -- call DemandSampler
-  4. Fulfillment/lost sales -- min(inv, demand); deduct sales; record lost
-  5. Controller action    -- provided externally (parameter)
-  6. Constraint enforcement -- proportional rationing + edge bounds + capacity pools
-  7. Deduct shipments     -- subtract a_bar from source inventory (skip suppliers)
-  8. Pipeline shift       -- roll pipeline, insert new shipments at lead-time bucket
+  3. Controller action    -- provided externally (parameter)
+  4. Constraint enforcement -- proportional rationing + edge bounds + capacity pools
+  5. Deduct shipments     -- subtract a_bar from source inventory (skip suppliers)
+  6. Pipeline shift       -- roll pipeline, insert new shipments at lead-time bucket
+  7. Sample demand        -- call DemandSampler
+  8. Fulfillment/lost sales -- min(inv, demand); deduct sales; record lost
   9. Compute costs        -- CostModule if provided, else zeros
  10. Advance time         -- increment time_step, set done flags
 
@@ -60,15 +60,15 @@ def step(
     actions:
         Requested shipments, shape ``(B, |F|)`` float32.  Indexed by the
         ``graph.action_edge`` / ``graph.action_sku`` eligible-pair maps.
-        The controller provides this **after** observing the post-fulfillment
-        state (Step 5 in the contract).
+        The controller provides this for the current period before demand
+        realization (Step 3 in the contract).
     graph:
         Compiled graph (read-only).  Provides topology, eligibility, bounds,
         and capacity tensors.
     demand_sampler:
-        :class:`DemandSampler` instance for Step 3.
+        :class:`DemandSampler` instance for Step 7.
     lead_time_module:
-        :class:`LeadTimeModule` instance for Step 8.
+        :class:`LeadTimeModule` instance for Step 6.
     episode_length:
         Total number of periods T.  ``done`` is set when
         ``time_step >= episode_length``.
@@ -83,10 +83,10 @@ def step(
         ``None``.
     demand_override:
         Optional pre-sampled demand tensor, shape ``(B, N_ret, K)`` float32.
-        When provided, Step 3 uses this instead of calling ``demand_sampler``.
+        When provided, Step 7 uses this instead of calling ``demand_sampler``.
     lead_time_override:
         Optional pre-sampled lead-time tensor, shape ``(B, E, K)`` or
-        ``(E, K)`` int64.  When provided, Step 8 uses this instead of
+        ``(E, K)`` int64.  When provided, Step 6 uses this instead of
         calling ``lead_time_module``.
 
     Returns
@@ -118,55 +118,25 @@ def step(
     # Step 2. Realize available inventory.
     # I_tilde = I_{t-1} + arrivals.
     # (Supplier exogenous production Y = 0 stub; supplier is handled
-    #  by skipping inventory deduction in Step 7 per data_contract.md.)
+    #  by skipping inventory deduction in Step 5 per data_contract.md.)
     # ------------------------------------------------------------------
     inv_avail = state.inventory + arrivals  # (B, N, K)
 
     # ------------------------------------------------------------------
-    # Step 3. Sample demand.
-    # demand: (B, N_ret, K) float32, non-negative integers.
-    # ------------------------------------------------------------------
-    if demand_override is not None:
-        demand = demand_override
-    else:
-        demand = demand_sampler.sample(B, generator=generator)  # (B, N_ret, K)
-
-    # ------------------------------------------------------------------
-    # Step 4. Fulfillment and lost sales (T4a-T4c).
-    # At retailer nodes only; non-retailer nodes are unaffected.
-    # ------------------------------------------------------------------
-    inv_ret = inv_avail[:, retailer_idxs, :]  # (B, N_ret, K)
-    sales = torch.minimum(inv_ret, demand)     # (B, N_ret, K)
-    lost = demand - sales                       # (B, N_ret, K)
-
-    # Apply sales deduction to retailer slots.
-    inv_post_fulfill = inv_avail.clone()
-    inv_post_fulfill[:, retailer_idxs, :] -= sales
-
-    # Record per-step demand and lost sales in state.
-    state.demand = demand
-    state.lost_sales = lost
-
-    # Update KPI accumulators.
-    state.cumulative_demand += demand
-    state.cumulative_lost_sales += lost
-
-    # ------------------------------------------------------------------
-    # Step 5. Controller action.
+    # Step 3. Controller action.
     # Already provided as the `actions` parameter.
     # ------------------------------------------------------------------
-
     # ------------------------------------------------------------------
-    # Step 6. Constraint enforcement.
+    # Step 4. Constraint enforcement.
     # Returns (B, E, K) float32 realized shipments.
     # ------------------------------------------------------------------
     a_bar = proportional_rationing(
-        actions, inv_post_fulfill, graph, time_step=state.time_step,
+        actions, inv_avail, graph, time_step=state.time_step,
     )  # (B, E, K)
 
     # ------------------------------------------------------------------
-    # Step 7. Deduct shipments from source inventory.
-    # I_{n,k,t} = I_hat_{n,k,t} - sum_{e: src(e)=n} a_bar[e,k]
+    # Step 5. Deduct shipments from source inventory.
+    # I'_{n,k,t} = I_tilde_{n,k,t} - sum_{e: src(e)=n} a_bar[e,k]
     # Skip supplier-sourced edges (infinite stock).
     # ------------------------------------------------------------------
     edge_src_exp = graph.edge_src.view(1, E, 1).expand(B, E, K)  # (B, E, K)
@@ -176,10 +146,10 @@ def step(
     # Zero out deductions for supplier nodes (do not decrement supplier stock).
     deductions[:, graph.supplier_mask, :] = 0.0
 
-    state.inventory = inv_post_fulfill - deductions
+    state.inventory = inv_avail - deductions
 
     # ------------------------------------------------------------------
-    # Step 8. Pipeline shift + new entries (T8).
+    # Step 6. Pipeline shift + new entries (T8).
     # Age all in-transit orders by one period, then insert new shipments
     # at the realized lead-time bucket.
     # ------------------------------------------------------------------
@@ -207,6 +177,34 @@ def step(
     new_pipeline.scatter_add_(3, bucket_idx, a_bar.unsqueeze(-1))
 
     state.pipeline = new_pipeline
+
+    # ------------------------------------------------------------------
+    # Step 7. Sample demand.
+    # demand: (B, N_ret, K) float32, non-negative integers.
+    # ------------------------------------------------------------------
+    if demand_override is not None:
+        demand = demand_override
+    else:
+        demand = demand_sampler.sample(B, generator=generator)  # (B, N_ret, K)
+
+    # ------------------------------------------------------------------
+    # Step 8. Fulfillment and lost sales (T4a-T4c).
+    # Demand is satisfied from post-shipment on-hand inventory.
+    # ------------------------------------------------------------------
+    inv_ret = state.inventory[:, retailer_idxs, :]  # (B, N_ret, K)
+    sales = torch.minimum(inv_ret, demand)          # (B, N_ret, K)
+    lost = demand - sales                           # (B, N_ret, K)
+
+    # Apply sales deduction to retailer slots.
+    state.inventory[:, retailer_idxs, :] -= sales
+
+    # Record per-step demand and lost sales in state.
+    state.demand = demand
+    state.lost_sales = lost
+
+    # Update KPI accumulators.
+    state.cumulative_demand += demand
+    state.cumulative_lost_sales += lost
 
     # ------------------------------------------------------------------
     # Step 9. Compute decomposed costs.

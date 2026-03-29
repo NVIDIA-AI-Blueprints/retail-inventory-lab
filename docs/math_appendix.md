@@ -168,36 +168,11 @@ $$
 where $Y_{n,k,t} \geq 0$ is the exogenous production quantity at supplier $n$, subject to
 supply capacity (see A.7).
 
-**Step 3. Sample demand.** Draw $D_{n,k,t}$ per equation (D) for all
-$n \in \mathcal{N}^{\text{ret}},\; k \in \mathcal{K}$.
-
-**Step 4. Fulfillment and lost sales.** At each demand node, available inventory satisfies
-demand up to what is on hand:
-
-$$
-\text{sales}_{n,k,t} = \min\!\bigl(\tilde{I}_{n,k,t},\; D_{n,k,t}\bigr) \tag{T4a}
-$$
-
-$$
-\text{lost}_{n,k,t} = D_{n,k,t} - \text{sales}_{n,k,t} \tag{T4b}
-$$
-
-$$
-\hat{I}_{n,k,t} = \tilde{I}_{n,k,t} - \text{sales}_{n,k,t} \tag{T4c}
-$$
-
-For non-demand nodes: $\hat{I}_{n,k,t} = \tilde{I}_{n,k,t}$.
-
-This generalizes the paper's equation (4),
-$I^i_t = [I^i_{t-1} + q^i_{t-L_r} - d^i_t]^+$, from a single-echelon scalar balance to a
-per-node per-SKU fulfillment with explicit lost-sales accounting. The paper's $[\cdot]^+$
-operator is decomposed into (T4a)–(T4c) so that lost sales are tracked as a named quantity.
-
-**Step 5. Controller action.** The controller observes the post-fulfillment state
-$(\hat{\mathbf{I}}_t,\, \mathbf{P}_{t-1},\, \mathbf{D}_t,\, t)$ and chooses $\mathbf{a}_t$
+**Step 3. Controller action.** The controller observes the pre-demand state
+$(\tilde{\mathbf{I}}_t,\, \mathbf{P}_{t-1},\, t)$ and chooses $\mathbf{a}_t$
 per equation (A).
 
-**Step 6. Constraint enforcement and proportional rationing.** The requested actions are
+**Step 4. Constraint enforcement and proportional rationing.** The requested actions are
 projected to feasible shipments $\bar{\mathbf{a}}_t$ in two stages.
 
 *Stage 1: Proportional rationing.* For each source node $n$ and SKU $k$, compute total
@@ -208,13 +183,13 @@ O_{n,k,t} = \sum_{\substack{e \in \mathcal{E}^{\text{out}}(n) \\ k \in \mathcal{
 a_{e,k,t}
 $$
 
-If $O_{n,k,t} > \hat{I}_{n,k,t}$, each request is scaled proportionally:
+If $O_{n,k,t} > \tilde{I}_{n,k,t}$, each request is scaled proportionally:
 
 $$
 \bar{a}_{e,k,t}^{\text{(rat)}} =
 \begin{cases}
-a_{e,k,t} \cdot \dfrac{\hat{I}_{n,k,t}}{O_{n,k,t}}
-  & \text{if } O_{n,k,t} > \hat{I}_{n,k,t},\; n = \text{src}(e) \\[6pt]
+a_{e,k,t} \cdot \dfrac{\tilde{I}_{n,k,t}}{O_{n,k,t}}
+  & \text{if } O_{n,k,t} > \tilde{I}_{n,k,t},\; n = \text{src}(e) \\[6pt]
 a_{e,k,t} & \text{otherwise}
 \end{cases}
 \tag{T6a}
@@ -229,17 +204,17 @@ $$
 \bar{a}_{e,k,t} \in \{0\} \cup \bigl[\underline{q}_e,\; \bar{q}_e\bigr] \tag{T6b}
 $$
 
-**Step 7. Deduct shipments from source inventory.** The post-shipment on-hand at each node
-is:
+**Step 5. Deduct shipments from source inventory.** The post-shipment on-hand at each node
+before demand is:
 
 $$
-I_{n,k,t} = \hat{I}_{n,k,t} - \sum_{\substack{e \in \mathcal{E}^{\text{out}}(n) \\
+I'_{n,k,t} = \tilde{I}_{n,k,t} - \sum_{\substack{e \in \mathcal{E}^{\text{out}}(n) \\
 k \in \mathcal{A}_e}} \bar{a}_{e,k,t} \tag{T7}
 $$
 
-By construction of the rationing step, $I_{n,k,t} \geq 0$.
+By construction of the rationing step, $I'_{n,k,t} \geq 0$.
 
-**Step 8. Pipeline shift and new entries.** First, age all in-transit inventory by one
+**Step 6. Pipeline shift and new entries.** First, age all in-transit inventory by one
 period. Then insert new shipments at the realized lead-time bucket:
 
 $$
@@ -258,6 +233,31 @@ $$
 An order placed at period $t$ with realized lead time $L_{e,k,t}$ enters bucket
 $L_{e,k,t}$. It shifts down by one each subsequent period and arrives (enters Step 1) at
 period $t + L_{e,k,t}$.
+
+**Step 7. Sample demand.** Draw $D_{n,k,t}$ per equation (D) for all
+$n \in \mathcal{N}^{\text{ret}},\; k \in \mathcal{K}$.
+
+**Step 8. Fulfillment and lost sales.** At each demand node, post-shipment inventory
+satisfies demand up to what is on hand:
+
+$$
+\text{sales}_{n,k,t} = \min\!\bigl(I'_{n,k,t},\; D_{n,k,t}\bigr) \tag{T4a}
+$$
+
+$$
+\text{lost}_{n,k,t} = D_{n,k,t} - \text{sales}_{n,k,t} \tag{T4b}
+$$
+
+$$
+I_{n,k,t} = I'_{n,k,t} - \text{sales}_{n,k,t} \tag{T4c}
+$$
+
+For non-demand nodes: $I_{n,k,t} = I'_{n,k,t}$.
+
+This generalizes the paper's equation (4),
+$I^i_t = [I^i_{t-1} + q^i_{t-L_r} - d^i_t]^+$, from a single-echelon scalar balance to a
+per-node per-SKU fulfillment with explicit lost-sales accounting. The paper's $[\cdot]^+$
+operator is decomposed into (T4a)–(T4c) so that lost sales are tracked as a named quantity.
 
 **Step 9. Compute costs.** See A.6.
 
@@ -425,9 +425,9 @@ relevant module, not restructuring the state or transition:
   representation in (T8) is invariant to the distribution family.
 - **Rationing rule.** Replace proportional scaling in (T6a) with priority-based sequential
   allocation using the `priority_rank` attribute on edges, or any other allocation rule. The
-  interface is: given requests $\{a_{e,k,t}\}$ and available stock $\hat{I}_{n,k,t}$, produce
+  interface is: given requests $\{a_{e,k,t}\}$ and available stock $\tilde{I}_{n,k,t}$, produce
   feasible shipments $\{\bar{a}_{e,k,t}\}$ satisfying
-  $\sum_e \bar{a}_{e,k,t} \leq \hat{I}_{n,k,t}$.
+  $\sum_e \bar{a}_{e,k,t} \leq \tilde{I}_{n,k,t}$.
 - **Backorders.** Replace (T4b) with a backlog accumulator and modify (T4c) to allow negative
   inventory position. Requires adding backorder state $B_{n,k,t}$ to $S_t$.
 - **Supply model.** The exogenous production term $Y_{n,k,t}$ in (T2) can be replaced with

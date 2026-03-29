@@ -103,7 +103,7 @@ Key invariants enforced by the contract:
 - Actions are per-edge per-SKU shipments over the eligible subset `F`.
 - The 10-step transition order (A.5) is the canonical event sequence. Do not reorder without updating the contract.
 - Costs decompose into 5 named components (A.6) before scalar reward.
-- Proportional rationing (T6a) guarantees inventory nonnegativity.
+- Proportional rationing (T6a, applied in Step 4) guarantees inventory nonnegativity.
 
 ## Performance Rules
 
