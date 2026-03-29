@@ -33,12 +33,28 @@ def _compute_lmax(config: LeadTimeConfig) -> int:
 
     Per docs/data_contract.md: L_max = max mean across all edge-groups and
     edge-overrides in lead_times/*.yaml.
+
+    The configured ``integer_projection`` is applied to the maximum mean
+    so that L_max is consistent with the projected lead-time values.
+    For example, ``ceil`` with ``mean=2.1`` yields ``L_max=3``, not ``2``.
     """
+    import math
+
     all_means: list[float] = [g.mean for g in config.edge_groups.values()]
     all_means += [
         o.mean for o in config.edge_overrides.values() if o.mean is not None
     ]
-    return int(max(all_means))
+    max_mean = max(all_means)
+
+    proj = config.integer_projection
+    if proj == "floor":
+        base = math.floor(max_mean)
+    elif proj == "ceil":
+        base = math.ceil(max_mean)
+    else:  # "round"
+        base = round(max_mean)
+
+    return max(base, 1)
 
 
 class LeadTimeModule:
@@ -190,7 +206,16 @@ class LeadTimeModule:
         )
         raw.normal_(mean=0.0, std=1.0, generator=generator)
         raw.mul_(self._sigma_ek.unsqueeze(0)).add_(self._mu_ek.unsqueeze(0))
-        return raw.round().long().clamp(min=1, max=self._L_max)  # (B, E, K) int64
+
+        proj = self._config.integer_projection
+        if proj == "floor":
+            projected = raw.floor()
+        elif proj == "ceil":
+            projected = raw.ceil()
+        else:  # "round"
+            projected = raw.round()
+
+        return projected.long().clamp(min=1, max=self._L_max)  # (B, E, K) int64
 
 
 __all__ = ["LeadTimeModule", "_compute_lmax"]

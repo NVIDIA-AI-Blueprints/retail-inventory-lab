@@ -203,7 +203,7 @@ class TestMonteCarloIntegration:
             assert metric in result.summary, f"Missing metric: {metric}"
 
     def test_node_sku_records_populated(self, device):
-        """Node-SKU records are non-empty."""
+        """Node-SKU records are non-empty and contain all required fields."""
         config = _small_experiment_config(device)
         result = run_monte_carlo_evaluation(config)
 
@@ -213,6 +213,20 @@ class TestMonteCarloIntegration:
         assert "node" in rec
         assert "sku_idx" in rec
         assert "fill_rate" in rec
+        assert "stockout_rate" in rec
+        assert "cumulative_lost_sales" in rec
+        assert "cumulative_demand" in rec
+
+    def test_node_sku_records_values_sensible(self, device):
+        """Node-SKU KPI values are in sensible ranges."""
+        config = _small_experiment_config(device)
+        result = run_monte_carlo_evaluation(config)
+
+        for rec in result.node_sku_records:
+            assert 0.0 <= rec["fill_rate"] <= 1.0
+            assert 0.0 <= rec["stockout_rate"] <= 1.0
+            assert rec["cumulative_lost_sales"] >= 0.0
+            assert rec["cumulative_demand"] >= 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -321,6 +335,9 @@ class TestSerialization:
         assert "node" in df.columns
         assert "sku_idx" in df.columns
         assert "fill_rate" in df.columns
+        assert "stockout_rate" in df.columns
+        assert "cumulative_lost_sales" in df.columns
+        assert "cumulative_demand" in df.columns
 
     def test_save_results_skips_when_no_output_dir(self):
         config = _small_experiment_config("cpu")

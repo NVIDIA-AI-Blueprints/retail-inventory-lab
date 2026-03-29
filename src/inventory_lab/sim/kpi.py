@@ -139,6 +139,9 @@ def compute_episode_kpis(
     return {
         "fill_rate": fill_rate,                          # (B,)
         "fill_rate_by_node_sku": fill_rate_by_node_sku,  # (B, N_ret, K)
+        "stockout_rate_by_node_sku": stockout_rate,      # (B, N_ret, K)
+        "cumulative_lost_sales_by_node_sku": state.cumulative_lost_sales,  # (B, N_ret, K)
+        "cumulative_demand_by_node_sku": state.cumulative_demand,          # (B, N_ret, K)
         "service_level": service_level,                  # (B,)
         "total_cost": total_cost,                        # (B,)
         "cost_by_component": cost_by_component,          # (B, 5)

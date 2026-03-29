@@ -21,14 +21,25 @@ class CapacityPools:
     edge_pool_idx : Tensor, shape (E,), int64
         For each edge, the index of its capacity pool (-1 if unconstrained).
     pool_daily_cap : Tensor, shape (num_pools,), float32
-        Per-step (daily) capacity limit for each pool.
+        Averaged per-step (daily) capacity limit for each pool.
+        Preserved for backwards compatibility; prefer time-bucketed caps.
+    pool_bucket_daily_caps : Tensor, shape (num_pools, num_buckets), float32
+        Per-bucket daily capacity for each pool.  When ``num_buckets == 0``
+        (no constraints), shape is ``(0, 0)``.
+    bucket_day_boundaries : Tensor, shape (num_buckets + 1,), int64
+        Cumulative day offsets marking bucket start/end boundaries.
+        ``bucket_day_boundaries[i]`` is the first day of bucket *i*;
+        ``bucket_day_boundaries[-1]`` is the total cycle length.
+        Empty (shape ``(0,)``) when there are no constraints.
     pool_edge_coeff : Tensor, shape (E,), float32
         Coefficient applied to shipment quantity when consuming pool capacity.
         0.0 for edges that are not members of any pool.
     """
 
     edge_pool_idx: Tensor   # (E,)  int64, -1 = unconstrained
-    pool_daily_cap: Tensor  # (num_pools,) float32
+    pool_daily_cap: Tensor  # (num_pools,) float32  — averaged fallback
+    pool_bucket_daily_caps: Tensor  # (num_pools, num_buckets) float32
+    bucket_day_boundaries: Tensor   # (num_buckets + 1,) int64
     pool_edge_coeff: Tensor  # (E,) float32
 
 

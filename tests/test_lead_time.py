@@ -340,3 +340,114 @@ class TestReproducibility:
         out1 = fixed_module.sample(small_batch_size)
         out2 = fixed_module.sample(small_batch_size)
         assert torch.allclose(out1.float(), out2.float())
+
+
+# ---------------------------------------------------------------------------
+# Integer projection consistency tests
+# ---------------------------------------------------------------------------
+
+
+class TestIntegerProjection:
+    """Verify integer_projection is applied consistently in both modes."""
+
+    def test_lmax_ceil_non_integer_mean(self, baseline_graph, device):
+        """ceil projection with non-integer mean should ceil L_max."""
+        config = LeadTimeConfig(
+            name="test_ceil",
+            mode="fixed",
+            family="deterministic",
+            bucket_semantics="discrete_arrival_buckets",
+            integer_projection="ceil",
+            edge_groups={
+                "INBOUND": {"mean": 2.1},
+                "DELIVERY": {"mean": 1.5},
+                "TRANSFER": {"mean": 1.0},
+            },
+        )
+        module = LeadTimeModule(config, baseline_graph, device=device)
+        # ceil(2.1) = 3, not int(2.1) = 2
+        assert module.L_max == 3
+
+    def test_lmax_floor_non_integer_mean(self, baseline_graph, device):
+        """floor projection with non-integer mean should floor L_max."""
+        config = LeadTimeConfig(
+            name="test_floor",
+            mode="fixed",
+            family="deterministic",
+            bucket_semantics="discrete_arrival_buckets",
+            integer_projection="floor",
+            edge_groups={
+                "INBOUND": {"mean": 2.9},
+                "DELIVERY": {"mean": 1.5},
+                "TRANSFER": {"mean": 1.0},
+            },
+        )
+        module = LeadTimeModule(config, baseline_graph, device=device)
+        assert module.L_max == 2
+
+    def test_fixed_ceil_samples_match_projection(self, baseline_graph, device):
+        """Fixed mode with ceil should ceil the mean, not floor it."""
+        config = LeadTimeConfig(
+            name="test_fixed_ceil",
+            mode="fixed",
+            family="deterministic",
+            bucket_semantics="discrete_arrival_buckets",
+            integer_projection="ceil",
+            edge_groups={
+                "INBOUND": {"mean": 2.1},
+                "DELIVERY": {"mean": 1.5},
+                "TRANSFER": {"mean": 1.0},
+            },
+        )
+        module = LeadTimeModule(config, baseline_graph, device=device)
+        lt = module.lead_times_ek  # (E, K)
+        # INBOUND edges should have lead_time = ceil(2.1) = 3
+        e1_idx = baseline_graph.edge_id_to_idx["E-1"]
+        assert lt[e1_idx, 0].item() == 3
+
+    def test_stochastic_floor_projection(self, baseline_graph, device):
+        """Stochastic mode with floor should floor samples, not round."""
+        config = LeadTimeConfig(
+            name="test_stochastic_floor",
+            mode="stochastic",
+            family="normal",
+            bucket_semantics="discrete_arrival_buckets",
+            integer_projection="floor",
+            on_device_sampling=True,
+            seed_strategy="global",
+            edge_groups={
+                "INBOUND": {"mean": 2.6, "std": 0.01},
+                "DELIVERY": {"mean": 2.6, "std": 0.01},
+                "TRANSFER": {"mean": 2.6, "std": 0.01},
+            },
+        )
+        module = LeadTimeModule(config, baseline_graph, device=device)
+        gen = torch.Generator(device=device)
+        gen.manual_seed(42)
+        out = module.sample(64, generator=gen)  # (B, E, K)
+        # With mean=2.6 and very small std, floor should give 2 for most samples
+        # (all samples will be close to 2.6, floor → 2)
+        assert (out == 2).float().mean().item() > 0.9
+
+    def test_stochastic_ceil_projection(self, baseline_graph, device):
+        """Stochastic mode with ceil should ceil samples, not round."""
+        config = LeadTimeConfig(
+            name="test_stochastic_ceil",
+            mode="stochastic",
+            family="normal",
+            bucket_semantics="discrete_arrival_buckets",
+            integer_projection="ceil",
+            on_device_sampling=True,
+            seed_strategy="global",
+            edge_groups={
+                "INBOUND": {"mean": 2.1, "std": 0.01},
+                "DELIVERY": {"mean": 2.1, "std": 0.01},
+                "TRANSFER": {"mean": 2.1, "std": 0.01},
+            },
+        )
+        module = LeadTimeModule(config, baseline_graph, device=device)
+        gen = torch.Generator(device=device)
+        gen.manual_seed(42)
+        out = module.sample(64, generator=gen)  # (B, E, K)
+        # With mean=2.1 and very small std, ceil should give 3 for most samples
+        assert (out == 3).float().mean().item() > 0.9

@@ -218,6 +218,9 @@ class TestKPIShapes:
         expected_keys = {
             "fill_rate",
             "fill_rate_by_node_sku",
+            "stockout_rate_by_node_sku",
+            "cumulative_lost_sales_by_node_sku",
+            "cumulative_demand_by_node_sku",
             "service_level",
             "total_cost",
             "cost_by_component",
@@ -573,10 +576,10 @@ class TestSeedValidation:
                 seeds=[1, 2, 3],  # too few
             )
 
-    def test_changing_non_first_seed_changes_output(
+    def test_per_env_seed_isolation(
         self, graph, policy, cost_module, demand_sampler, lead_time_module
     ):
-        """Regression: all provided seeds must influence rollout outcomes."""
+        """Per-env seed isolation: first episode is identical regardless of other seeds."""
         dev = str(_dev(graph))
         base_kwargs = dict(
             num_envs=4,
@@ -589,14 +592,42 @@ class TestSeedValidation:
             lead_time_module=lead_time_module,
             num_episodes=4,
         )
-        r1 = run_rollout(**base_kwargs, seeds=[1, 2, 3, 4])
-        r2 = run_rollout(**base_kwargs, seeds=[1, 999, 998, 997])
+        r1 = run_rollout(**base_kwargs, seeds=[111, 2, 3, 4])
+        r2 = run_rollout(**base_kwargs, seeds=[111, 999, 998, 997])
 
-        # At least one episode should differ because the combined seed differs
-        costs1 = [kpi["total_cost"].item() for kpi in r1.episode_kpis]
-        costs2 = [kpi["total_cost"].item() for kpi in r2.episode_kpis]
+        # First episode (seed=111) should produce identical results
+        torch.testing.assert_close(
+            r1.episode_kpis[0]["total_cost"],
+            r2.episode_kpis[0]["total_cost"],
+        )
+        # But other episodes should differ (different seeds)
+        costs1 = [kpi["total_cost"].item() for kpi in r1.episode_kpis[1:]]
+        costs2 = [kpi["total_cost"].item() for kpi in r2.episode_kpis[1:]]
         assert costs1 != costs2, (
-            "Changing non-first seeds must change rollout outcomes"
+            "Changing non-first seeds must change those episodes"
+        )
+
+    def test_seed_list_length_does_not_affect_first_episode(
+        self, graph, policy, cost_module, demand_sampler, lead_time_module
+    ):
+        """Regression: adding more seeds to the list must not change existing episodes."""
+        dev = str(_dev(graph))
+        base_kwargs = dict(
+            num_envs=1,
+            episode_horizon=10,
+            device=dev,
+            graph=graph,
+            policy=policy,
+            cost_module=cost_module,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+        )
+        r1 = run_rollout(**base_kwargs, num_episodes=1, seeds=[111])
+        r2 = run_rollout(**base_kwargs, num_episodes=2, seeds=[111, 222])
+
+        torch.testing.assert_close(
+            r1.episode_kpis[0]["total_cost"],
+            r2.episode_kpis[0]["total_cost"],
         )
 
 

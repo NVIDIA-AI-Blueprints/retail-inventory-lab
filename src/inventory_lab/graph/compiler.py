@@ -373,48 +373,75 @@ def _build_capacity_pools(
 ) -> CapacityPools:
     """Build CapacityPools tensors from constraint and member CSV rows.
 
-    Strategy: one pool per distinct capacity_pool_id.  Daily cap = sum of
-    bucket totals divided by number of simulation days in that bucket,
-    averaged across all buckets for the pool (simplified precomputation).
+    Strategy: one pool per distinct capacity_pool_id.  Each pool stores
+    per-bucket daily capacities and bucket day boundaries so that the
+    rationing module can enforce time-varying capacity constraints.
 
-    **Phase 1 simplification:** The baseline structure defines 4 quarterly
-    buckets with different capacities (5000, 6000, 5500, 7000). This
-    function averages them into a single ``pool_daily_cap`` scalar per pool,
-    losing the time-varying information. Capacity constraint members with
-    ``member_type=NODE`` are ignored (only ``LANE`` members are processed).
-
-    A future phase may introduce time-varying capacity tensors (shape
-    ``(num_pools, T)`` or bucket-based lookup) if seasonal accuracy is
-    required.
+    Capacity constraint members with ``member_type=NODE`` are ignored
+    (only ``LANE`` members are processed).
     """
     if not constraints_rows:
         # No capacity constraints: all edges unconstrained
         edge_pool_idx = torch.full((E,), -1, dtype=torch.int64, device=device)
         pool_daily_cap = torch.zeros(0, dtype=torch.float32, device=device)
+        pool_bucket_daily_caps = torch.zeros(0, 0, dtype=torch.float32, device=device)
+        bucket_day_boundaries = torch.zeros(0, dtype=torch.int64, device=device)
         pool_edge_coeff = torch.zeros(E, dtype=torch.float32, device=device)
-        return CapacityPools(edge_pool_idx, pool_daily_cap, pool_edge_coeff)
+        return CapacityPools(
+            edge_pool_idx, pool_daily_cap, pool_bucket_daily_caps,
+            bucket_day_boundaries, pool_edge_coeff,
+        )
 
     # Gather pool_ids in sorted order for stable indexing
     pool_ids_sorted = sorted({int(r["capacity_pool_id"]) for r in constraints_rows})
     pool_id_to_idx: dict[int, int] = {pid: i for i, pid in enumerate(pool_ids_sorted)}
-    # Compute per-pool average daily capacity across its time buckets
-    pool_total_cap: dict[int, float] = {pid: 0.0 for pid in pool_ids_sorted}
-    pool_total_days: dict[int, float] = {pid: 0.0 for pid in pool_ids_sorted}
 
+    # Group constraint rows by pool, sorted by bucket start date.
+    # All pools must share the same bucket boundaries (same calendar).
+    pool_buckets: dict[int, list[dict[str, str]]] = {pid: [] for pid in pool_ids_sorted}
     for row in constraints_rows:
         pid = int(row["capacity_pool_id"])
-        cap_val = float(row["capacity_value"])
-        start = _parse_date(row["bucket_start_ts"])
-        end = _parse_date(row["bucket_end_ts"])
-        days = max((end - start).days, 1)
-        pool_total_cap[pid] += cap_val
-        pool_total_days[pid] += days
+        pool_buckets[pid].append(row)
+    for pid in pool_ids_sorted:
+        pool_buckets[pid].sort(key=lambda r: r["bucket_start_ts"])
 
-    pool_daily_cap_list = [
-        pool_total_cap[pid] / pool_total_days[pid]
-        for pid in pool_ids_sorted
-    ]
-    pool_daily_cap_t = torch.tensor(pool_daily_cap_list, dtype=torch.float32, device=device)
+    # Build bucket boundaries from the first pool (all pools share the same calendar).
+    ref_buckets = pool_buckets[pool_ids_sorted[0]]
+    # Compute day boundaries relative to the earliest bucket start.
+    ref_start = _parse_date(ref_buckets[0]["bucket_start_ts"])
+    day_boundaries: list[int] = []
+    for row in ref_buckets:
+        start = _parse_date(row["bucket_start_ts"])
+        day_boundaries.append((start - ref_start).days)
+    # Final boundary: end of last bucket
+    last_end = _parse_date(ref_buckets[-1]["bucket_end_ts"])
+    day_boundaries.append((last_end - ref_start).days)
+
+    bucket_day_boundaries_t = torch.tensor(day_boundaries, dtype=torch.int64, device=device)
+
+    # Build per-pool, per-bucket daily caps.
+    bucket_daily_caps: list[list[float]] = []
+    pool_avg_daily: list[float] = []
+    for pid in pool_ids_sorted:
+        buckets = pool_buckets[pid]
+        daily_caps_for_pool: list[float] = []
+        total_cap = 0.0
+        total_days = 0.0
+        for row in buckets:
+            cap_val = float(row["capacity_value"])
+            start = _parse_date(row["bucket_start_ts"])
+            end = _parse_date(row["bucket_end_ts"])
+            days = max((end - start).days, 1)
+            daily_caps_for_pool.append(cap_val / days)
+            total_cap += cap_val
+            total_days += days
+        bucket_daily_caps.append(daily_caps_for_pool)
+        pool_avg_daily.append(total_cap / total_days)
+
+    pool_daily_cap_t = torch.tensor(pool_avg_daily, dtype=torch.float32, device=device)
+    pool_bucket_daily_caps_t = torch.tensor(
+        bucket_daily_caps, dtype=torch.float32, device=device,
+    )  # (num_pools, num_buckets)
 
     # Assign each edge to a pool via member table (member_type=LANE)
     edge_pool_idx_list = [-1] * E
@@ -439,7 +466,10 @@ def _build_capacity_pools(
     edge_pool_idx_t = torch.tensor(edge_pool_idx_list, dtype=torch.int64, device=device)
     pool_edge_coeff_t = torch.tensor(edge_coeff_list, dtype=torch.float32, device=device)
 
-    return CapacityPools(edge_pool_idx_t, pool_daily_cap_t, pool_edge_coeff_t)
+    return CapacityPools(
+        edge_pool_idx_t, pool_daily_cap_t, pool_bucket_daily_caps_t,
+        bucket_day_boundaries_t, pool_edge_coeff_t,
+    )
 
 
 def _find_pool_id(
