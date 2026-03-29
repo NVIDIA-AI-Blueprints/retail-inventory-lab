@@ -25,6 +25,27 @@ pip install -e ".[dev]"
 - **Evaluation** — Monte Carlo KPI aggregation (`src/inventory_lab/evaluation/`)
 - **RL integration** — vectorized environment + PPO (`src/inventory_lab/envs/`, `src/inventory_lab/training/`)
 
+## Verify Simulator With Dashboard
+
+Use `verify_sim_with_dashboard.py` to run `(s,S)` rollouts, save dashboard artifacts,
+and optionally launch the dashboard against that run directory.
+
+```bash
+# Quick developer run (small rollout + dashboard launch)
+python verify_sim_with_dashboard.py \
+  --output-dir artifacts/eval_runs \
+  --quick \
+  --store-trajectories
+```
+
+```bash
+# Full config run, artifact generation only (no dashboard launch)
+python verify_sim_with_dashboard.py \
+  --experiment configs/experiments/paper_reproduction.yaml \
+  --output-dir artifacts/eval_runs \
+  --no-launch
+```
+
 ## Running Tests
 
 ```bash
