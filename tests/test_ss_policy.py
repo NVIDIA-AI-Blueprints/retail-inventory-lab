@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 import torch
 
-from inventory_lab.config.policy import SSNodeParams, SSPolicyConfig
+from inventory_lab.config.policy import SSNodeParams, SSPolicyConfig, SSSkuParams
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.policies.ss_policy import (
     SSPolicy,
@@ -446,6 +446,44 @@ class TestConfigValidation:
 
     def test_valid_config_accepted(self):
         SSNodeParams(s=50, S=100)  # should not raise
+
+
+class TestPerSkuThresholds:
+    """Test SKU-specific threshold behavior at the same node."""
+
+    def test_sku_specific_thresholds_change_actions(self, graph, state):
+        cfg = SSPolicyConfig(
+            name="per_sku",
+            family="sS",
+            inventory_position_definition="on_hand_plus_pipeline",
+            parameters={
+                "retailer_0": SSNodeParams(
+                    per_sku={
+                        1001: SSSkuParams(s=10, S=40),
+                        1002: SSSkuParams(s=80, S=120),
+                    }
+                )
+            },
+        )
+        policy = SSPolicy(cfg, graph)
+
+        r0_idx = next(i for i, n in graph.node_idx_to_name.items() if n == "retailer_0")
+        sku_1001 = graph.sku_id_to_idx[1001]
+        sku_1002 = graph.sku_id_to_idx[1002]
+
+        # Same inventory value for both SKUs: one should trigger and one should not.
+        state.inventory[:] = 1000.0
+        state.inventory[:, r0_idx, sku_1001] = 20.0  # >= s=10 -> no order
+        state.inventory[:, r0_idx, sku_1002] = 20.0  # < s=80 -> order
+
+        actions = policy(state)
+        primary = policy._primary_action_idx
+        a1 = primary[r0_idx, sku_1001].item()
+        a2 = primary[r0_idx, sku_1002].item()
+        assert a1 >= 0 and a2 >= 0
+
+        assert actions[0, a1].item() == pytest.approx(0.0)
+        assert actions[0, a2].item() > 0.0
 
 
 # ---------------------------------------------------------------------------

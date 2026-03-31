@@ -150,9 +150,11 @@ are provided.
 
 ### Demand
 
-`demand/normal_iid.yaml` defines per-node `(mean, std)`. When `sku_broadcast: uniform`
-(the default), every SKU at that retailer draws from the same distribution
-independently. Total demand at a retailer is approximately `K_active * mean`.
+`demand/normal_iid.yaml` supports either scalar node-level `(mean, std)` or
+per-SKU `(mean, std)` via `per_sku` entries. With scalar parameters and
+`sku_broadcast: uniform`, every SKU at that retailer draws from the same
+distribution independently. With `sku_broadcast: per_sku`, each SKU can use a
+different `(mean, std)`.
 
 ### Node-Level Costs
 
@@ -170,10 +172,10 @@ sections in the lead-time config.
 
 ### (s,S) Policy Parameters
 
-`policies/ss_policy.yaml` defines per-node `(s, S)` thresholds. These apply
-per SKU independently: inventory position is computed per SKU, and each SKU
-triggers its own reorder decision. The threshold values `s` and `S` are the same
-for all SKUs at a given node.
+`policies/ss_policy.yaml` supports either scalar node-level `(s, S)` or per-SKU
+`(s, S)` via `per_sku` entries. In all cases, inventory position and reorder
+decisions are computed per SKU. Scalar values are broadcast to all SKUs at the
+node; `per_sku` allows SKU-specific thresholds.
 
 ---
 

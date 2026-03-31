@@ -232,6 +232,11 @@ def run_monte_carlo_evaluation(
             "num_episodes": len(all_episode_records),
             "num_envs_per_rollout": sim_cfg.num_envs,
             "episode_horizon": sim_cfg.episode_horizon,
+            # Ordered node labels aligned with tensor node index.
+            "node_labels_by_idx": [
+                graph.node_idx_to_name.get(i, f"node_{i}")
+                for i in range(graph.num_nodes)
+            ],
         },
     )
 

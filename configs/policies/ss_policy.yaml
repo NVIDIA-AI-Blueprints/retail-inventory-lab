@@ -5,21 +5,63 @@ action_space: reorder_quantity
 nonnegative_orders: true
 clip_to_capacity: true
 edge_selection: primary_inbound
-sku_broadcast: uniform
+sku_broadcast: per_sku
 
 parameters:
+  # Computation method (per node, per SKU):
+  #   s ~= mu*L + z*sigma*sqrt(L)
+  #   S ~= s + Q*
+  #   Q* = sqrt(2*K*mu / h)
+  #   z = Phi^{-1}(p / (p + h))
+  # Values below are configured explicitly per SKU.
   warehouse_0:
-    s: 120
-    S: 400
+    per_sku:
+      1001: {s: 113, S: 223}
+      1002: {s: 101, S: 205}
+      1003: {s: 125, S: 240}
+      1004: {s: 89, S: 187}
+      1005: {s: 137, S: 257}
+      1006: {s: 107, S: 215}
+      1007: {s: 128, S: 245}
+      1008: {s: 95, S: 197}
+      1009: {s: 116, S: 227}
+      1010: {s: 104, S: 210}
   warehouse_1:
-    s: 130
-    S: 450
+    per_sku:
+      1001: {s: 147, S: 270}
+      1002: {s: 129, S: 244}
+      1003: {s: 161, S: 288}
+      1004: {s: 115, S: 224}
+      1005: {s: 175, S: 307}
+      1006: {s: 139, S: 259}
+      1007: {s: 166, S: 296}
+      1008: {s: 120, S: 232}
+      1009: {s: 152, S: 277}
+      1010: {s: 134, S: 251}
   retailer_0:
-    s: 50
-    S: 150
+    per_sku:
+      1001: {s: 75, S: 130}
+      1002: {s: 67, S: 119}
+      1003: {s: 83, S: 140}
+      1004: {s: 59, S: 108}
+      1005: {s: 91, S: 151}
+      1006: {s: 71, S: 125}
+      1007: {s: 85, S: 143}
+      1008: {s: 63, S: 114}
+      1009: {s: 77, S: 133}
+      1010: {s: 69, S: 122}
   retailer_1:
-    s: 30
-    S: 100
+    per_sku:
+      1001: {s: 33, S: 78}
+      1002: {s: 29, S: 71}
+      1003: {s: 36, S: 83}
+      1004: {s: 25, S: 65}
+      1005: {s: 40, S: 88}
+      1006: {s: 31, S: 74}
+      1007: {s: 37, S: 85}
+      1008: {s: 26, S: 67}
+      1009: {s: 34, S: 80}
+      1010: {s: 30, S: 73}
 
 notes:
   description: >
@@ -29,9 +71,8 @@ notes:
     retailer_0 (node 4): demand ~30/day, fastest resupply = 2d from warehouse_0.
     retailer_1 (node 5): demand ~25/day, fastest resupply = 1d from warehouse_1.
     These values are initial placeholders and should be tuned during evaluation studies.
-    When sku_broadcast is 'uniform', the same (s,S) thresholds apply to every SKU
-    at a node independently. IP is computed per SKU and each SKU triggers its own
-    reorder decision.
+    This policy is configured per node and per SKU, and uses SKU-specific
+    thresholds in this baseline.
     When edge_selection is 'primary_inbound', the full order quantity (S - IP) is
     placed on the inbound edge with the lowest priority_rank from compiled_edges.csv.
     Ties are broken by edge_id lexicographic order. For multi-source nodes, only the

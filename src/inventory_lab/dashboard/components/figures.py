@@ -172,7 +172,10 @@ def component_violin(episodes: pd.DataFrame) -> go.Figure:
     return fig
 
 
-def fill_rate_by_node_sku(node_sku_kpis: pd.DataFrame) -> go.Figure:
+def fill_rate_by_node_sku(
+    node_sku_kpis: pd.DataFrame,
+    node_label_map: dict[str, str] | None = None,
+) -> go.Figure:
     """Grouped bar chart: fill rate by node, colored by SKU."""
     if node_sku_kpis.empty:
         return _empty_figure("No node-SKU data available")
@@ -186,6 +189,9 @@ def fill_rate_by_node_sku(node_sku_kpis: pd.DataFrame) -> go.Figure:
     nodes = sorted(grouped["node"].unique())
     skus = sorted(grouped["sku_idx"].unique())
 
+    node_label_map = node_label_map or {}
+    display_nodes = [node_label_map.get(n, str(n)) for n in nodes]
+
     fig = go.Figure()
     for sku in skus:
         sku_data = grouped[grouped["sku_idx"] == sku]
@@ -194,7 +200,7 @@ def fill_rate_by_node_sku(node_sku_kpis: pd.DataFrame) -> go.Figure:
             x=[sku_data[sku_data["node"] == n]["fill_rate"].values[0]
                if n in sku_data["node"].values else 0
                for n in nodes],
-            y=nodes,
+            y=display_nodes,
             orientation="h",
         ))
 
@@ -207,7 +213,10 @@ def fill_rate_by_node_sku(node_sku_kpis: pd.DataFrame) -> go.Figure:
     return fig
 
 
-def stockout_heatmap(node_sku_kpis: pd.DataFrame) -> go.Figure:
+def stockout_heatmap(
+    node_sku_kpis: pd.DataFrame,
+    node_label_map: dict[str, str] | None = None,
+) -> go.Figure:
     """Heatmap of stockout rate by (node, SKU)."""
     if node_sku_kpis.empty:
         return _empty_figure("No node-SKU data available")
@@ -230,10 +239,13 @@ def stockout_heatmap(node_sku_kpis: pd.DataFrame) -> go.Figure:
             row.append(float(match["stockout_rate"].values[0]) if len(match) > 0 else 0)
         z.append(row)
 
+    node_label_map = node_label_map or {}
+    display_nodes = [node_label_map.get(n, str(n)) for n in nodes]
+
     fig = go.Figure(go.Heatmap(
         z=z,
         x=[f"SKU {s}" for s in skus],
-        y=nodes,
+        y=display_nodes,
         colorscale="RdYlGn_r",
         colorbar_title="Stockout Rate",
     ))

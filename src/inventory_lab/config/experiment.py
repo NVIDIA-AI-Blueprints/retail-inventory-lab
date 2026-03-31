@@ -197,12 +197,22 @@ def validate_experiment_consistency(
     }
 
     # Demand target_nodes must be retailer nodes
+    sku_ids = set(graph.sku_id_to_idx.keys())
     for name in config.demand.target_nodes:
         if name not in retailer_names:
             errors.append(
                 f"Demand target_node '{name}' not in graph retailer nodes: "
                 f"{sorted(retailer_names)}"
             )
+            continue
+        demand_params = config.demand.target_nodes[name]
+        if demand_params.per_sku is not None:
+            for sku_id in demand_params.per_sku:
+                if int(sku_id) not in sku_ids:
+                    errors.append(
+                        f"Demand target_node '{name}' has unknown sku_id "
+                        f"'{sku_id}' not in graph sku_ids: {sorted(sku_ids)}"
+                    )
 
     # Policy parameter nodes must be known nodes
     for name in config.policy.parameters:
@@ -211,6 +221,15 @@ def validate_experiment_consistency(
                 f"Policy parameter node '{name}' not in graph nodes: "
                 f"{sorted(node_names)}"
             )
+            continue
+        params = config.policy.parameters[name]
+        if params.per_sku is not None:
+            for sku_id in params.per_sku:
+                if int(sku_id) not in sku_ids:
+                    errors.append(
+                        f"Policy parameter node '{name}' has unknown sku_id "
+                        f"'{sku_id}' not in graph sku_ids: {sorted(sku_ids)}"
+                    )
 
     # Cost holding_cost / lost_sales_penalty / fixed_order_cost node names
     for name in config.cost.holding_cost:

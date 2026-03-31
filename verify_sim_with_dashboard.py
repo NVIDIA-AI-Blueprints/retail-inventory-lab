@@ -5,19 +5,29 @@ This script provides a single command to:
 2) run Monte Carlo rollouts with the baseline (s,S) policy,
 3) save dashboard-compatible artifacts,
 4) optionally launch the dashboard for the produced run directory.
+
+Process model
+-------------
+- Simulation/artifact generation runs in this process.
+- When launch is enabled, the dashboard starts in a separate subprocess
+  (`python -m inventory_lab.dashboard.app <run_dir> ...`).
+- The parent process then exits, allowing simulation resources (including
+  CUDA allocator state) to be released independently of the web UI process.
 """
 
 from __future__ import annotations
 
 import argparse
 import logging
+import shlex
+import subprocess
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from inventory_lab.config.evaluation import EvaluationConfig
 from inventory_lab.config.experiment import ExperimentConfig, load_experiment
 from inventory_lab.config.simulator import SimulatorConfig
-from inventory_lab.dashboard.app import create_app
 from inventory_lab.dashboard.data_loader import load_artifacts
 from inventory_lab.evaluation import run_monte_carlo_evaluation, save_results
 
@@ -141,6 +151,21 @@ def _apply_quick_overrides(
     )
 
 
+def _dashboard_subprocess_cmd(run_dir: Path, port: int, debug: bool) -> list[str]:
+    """Build dashboard subprocess command."""
+    cmd = [
+        sys.executable,
+        "-m",
+        "inventory_lab.dashboard.app",
+        str(run_dir),
+        "--port",
+        str(port),
+    ]
+    if debug:
+        cmd.append("--debug")
+    return cmd
+
+
 def run(argv: Sequence[str] | None = None) -> Path:
     """Execute verification workflow and return generated run directory."""
     parser = _build_parser()
@@ -185,15 +210,21 @@ def run(argv: Sequence[str] | None = None) -> Path:
     # Validate artifact schema before launching dashboard.
     load_artifacts(run_dir)
     dashboard_cmd = f'python -m inventory_lab.dashboard.app "{run_dir}" --port {args.port}'
+    if args.debug:
+        dashboard_cmd += " --debug"
     print(f"Artifacts saved to: {run_dir}")
     print(f"Dashboard command: {dashboard_cmd}")
 
     if args.no_launch:
         return run_dir
 
-    _LOG.info("Launching dashboard on port %d", args.port)
-    app = create_app(run_dir)
-    app.run(debug=args.debug, port=args.port)
+    _LOG.info("Launching dashboard in separate process on port %d", args.port)
+    cmd = _dashboard_subprocess_cmd(run_dir, args.port, args.debug)
+    dashboard_proc = subprocess.Popen(cmd, cwd=str(repo_root))
+    print(
+        "Dashboard launched in separate process "
+        f"(pid={dashboard_proc.pid}): {' '.join(shlex.quote(part) for part in cmd)}"
+    )
     return run_dir
 
 

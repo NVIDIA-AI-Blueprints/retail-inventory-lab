@@ -11,10 +11,10 @@ strict_determinism: false
 initial_inventory:
   sku_broadcast: uniform
   supplier_0: 0
-  warehouse_0: 50
-  warehouse_1: 40
-  retailer_0: 20
-  retailer_1: 15
+  warehouse_0: 223
+  warehouse_1: 270
+  retailer_0: 130
+  retailer_1: 78
 
 supplier_model:
   mode: uncapacitated

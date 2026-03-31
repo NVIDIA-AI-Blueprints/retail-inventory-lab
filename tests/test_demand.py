@@ -174,7 +174,12 @@ class TestStatistics:
         out = sampler.sample(B)
         # retailer_0 is index 0 in N_ret dimension
         mean_val = out[:, 0, :].mean().item()
-        configured_mean = demand_config.target_nodes["retailer_0"].mean
+        node_cfg = demand_config.target_nodes["retailer_0"]
+        configured_mean = (
+            node_cfg.mean
+            if node_cfg.mean is not None
+            else node_cfg.per_sku[1001].mean
+        )
         # Allow 5% tolerance
         assert abs(mean_val - configured_mean) < configured_mean * 0.05, (
             f"Expected mean ~{configured_mean}, got {mean_val:.2f}"
@@ -185,10 +190,48 @@ class TestStatistics:
         B = 8192
         out = sampler.sample(B)
         mean_val = out[:, 1, :].mean().item()
-        configured_mean = demand_config.target_nodes["retailer_1"].mean
+        node_cfg = demand_config.target_nodes["retailer_1"]
+        configured_mean = (
+            node_cfg.mean
+            if node_cfg.mean is not None
+            else node_cfg.per_sku[1001].mean
+        )
         assert abs(mean_val - configured_mean) < configured_mean * 0.05, (
             f"Expected mean ~{configured_mean}, got {mean_val:.2f}"
         )
+
+    def test_per_sku_means_can_differ(self, baseline_graph, device):
+        """Distinct per-SKU means produce distinct sampled averages."""
+        from inventory_lab.config.demand import DemandConfig
+
+        cfg = DemandConfig(
+            name="per_sku_diff",
+            family="normal",
+            on_device_sampling=True,
+            nonnegative_projection="clamp_zero",
+            integer_projection="round",
+            seed_strategy="per_env_stream",
+            target_nodes={
+                "retailer_0": {
+                    "per_sku": {
+                        1001: {"mean": 40.0, "std": 1.0},
+                        1002: {"mean": 5.0, "std": 1.0},
+                    }
+                },
+                "retailer_1": {
+                    "per_sku": {
+                        1001: {"mean": 25.0, "std": 1.0},
+                        1002: {"mean": 25.0, "std": 1.0},
+                    }
+                },
+            },
+        )
+        sam = DemandSampler(cfg, baseline_graph, device=device)
+        out = sam.sample(4096)
+        # Retailer_0 local index is 0; sku_id 1001 and 1002 map to first two sku indices.
+        m_hi = out[:, 0, baseline_graph.sku_id_to_idx[1001]].mean().item()
+        m_lo = out[:, 0, baseline_graph.sku_id_to_idx[1002]].mean().item()
+        assert m_hi > m_lo + 20.0
 
 
 # ---------------------------------------------------------------------------
@@ -213,4 +256,26 @@ class TestValidation:
             },
         )
         with pytest.raises(ValueError, match="not found in graph retailer nodes"):
+            DemandSampler(bad_config, baseline_graph, device=device)
+
+    def test_unknown_sku_raises(self, baseline_graph, device):
+        """DemandConfig with unknown sku_id should raise ValueError."""
+        from inventory_lab.config.demand import DemandConfig
+
+        bad_config = DemandConfig(
+            name="bad_sku",
+            family="normal",
+            on_device_sampling=True,
+            nonnegative_projection="clamp_zero",
+            integer_projection="round",
+            seed_strategy="per_env_stream",
+            target_nodes={
+                "retailer_0": {
+                    "per_sku": {
+                        999999: {"mean": 10.0, "std": 2.0},
+                    }
+                },
+            },
+        )
+        with pytest.raises(ValueError, match="unknown sku_id"):
             DemandSampler(bad_config, baseline_graph, device=device)

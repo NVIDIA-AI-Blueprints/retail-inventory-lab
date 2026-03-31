@@ -217,11 +217,15 @@ seed_strategy: per_env_stream
 
 target_nodes:
   retailer_0:
-    mean: 30.0
-    std: 8.0
+    per_sku:
+      1001: {mean: 30.0, std: 8.0}
+      1002: {mean: 30.0, std: 8.0}
   retailer_1:
-    mean: 25.0
-    std: 6.0
+    per_sku:
+      1001: {mean: 25.0, std: 6.0}
+      1002: {mean: 25.0, std: 6.0}
+
+sku_broadcast: per_sku
 ```
 
 ### Future-supported concepts
@@ -236,6 +240,8 @@ target_nodes:
 ### Validation rules
 
 - all target nodes must exist and be valid demand nodes
+- each target node must define either scalar `mean/std` or `per_sku` entries
+- all `sku_id` keys in `per_sku` must exist in the compiled graph
 - all parameters must be valid for the selected family
 - projection rules must be explicit when negative or fractional values are possible
 
@@ -425,6 +431,7 @@ A configurable `(s, S)` policy.
 - inventory-position definition
 - per-node `s` thresholds
 - per-node `S` order-up-to targets
+- optional per-SKU `s/S` thresholds at each node
 - action clipping semantics
 - optional node eligibility masks
 
@@ -437,22 +444,30 @@ inventory_position_definition: on_hand_plus_pipeline
 
 parameters:
   warehouse_0:
-    s: 120
-    S: 400
+    per_sku:
+      1001: {s: 113, S: 223}
+      1002: {s: 113, S: 223}
   warehouse_1:
-    s: 130
-    S: 450
+    per_sku:
+      1001: {s: 147, S: 270}
+      1002: {s: 147, S: 270}
   retailer_0:
-    s: 50
-    S: 150
+    per_sku:
+      1001: {s: 75, S: 130}
+      1002: {s: 75, S: 130}
   retailer_1:
-    s: 30
-    S: 100
+    per_sku:
+      1001: {s: 33, S: 78}
+      1002: {s: 33, S: 78}
+
+sku_broadcast: per_sku
 ```
 
 ### Validation rules
 
 - `s < S` for all entries
+- each node must define either scalar `s/S` or `per_sku` entries
+- all `sku_id` keys in `per_sku` must exist in the compiled graph
 - all referenced nodes must exist and be controllable
 - inventory-position definition must be supported by simulator state
 

@@ -30,6 +30,10 @@ pip install -e ".[dev]"
 Use `verify_sim_with_dashboard.py` to run `(s,S)` rollouts, save dashboard artifacts,
 and optionally launch the dashboard against that run directory.
 
+By default, dashboard launch is split into a separate OS process after artifacts are
+written and validated. This lets the simulation process exit and release its resources
+(including GPU memory) independently of the web UI process.
+
 ```bash
 # Quick developer run (small rollout + dashboard launch)
 python verify_sim_with_dashboard.py \
@@ -44,6 +48,13 @@ python verify_sim_with_dashboard.py \
   --experiment configs/experiments/paper_reproduction.yaml \
   --output-dir artifacts/eval_runs \
   --no-launch
+```
+
+```bash
+# Launch dashboard only from an existing run directory
+python -m inventory_lab.dashboard.app \
+  "artifacts/eval_runs/<experiment_name>/<timestamp>" \
+  --port 8050
 ```
 
 ## Running Tests

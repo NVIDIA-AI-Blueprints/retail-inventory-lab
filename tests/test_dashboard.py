@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -29,6 +30,13 @@ def synthetic_results(tmp_path: Path) -> Path:
         "num_episodes": 10,
         "num_seeds": 2,
         "wall_clock_seconds": 1.5,
+        "node_labels_by_idx": [
+            "supplier_0",
+            "warehouse_0",
+            "warehouse_1",
+            "retailer_0",
+            "retailer_1",
+        ],
         "metrics": {
             "total_cost": {
                 "mean": 5000.0, "std": 500.0,
@@ -112,6 +120,20 @@ def synthetic_results_with_trajectories(synthetic_results: Path) -> Path:
     return synthetic_results
 
 
+@pytest.fixture()
+def synthetic_results_legacy_node_labels(
+    synthetic_results_with_trajectories: Path,
+) -> Path:
+    """Drop node label metadata to emulate legacy result artifacts."""
+    summary_path = synthetic_results_with_trajectories / "summary.json"
+    with open(summary_path) as f:
+        summary = json.load(f)
+    summary.pop("node_labels_by_idx", None)
+    with open(summary_path, "w") as f:
+        json.dump(summary, f)
+    return synthetic_results_with_trajectories
+
+
 # ---------------------------------------------------------------------------
 # data_loader tests
 # ---------------------------------------------------------------------------
@@ -154,6 +176,8 @@ class TestDataLoader:
         assert len(data.episodes) == 10
         assert len(data.node_sku_kpis) == 60  # 10 eps * 2 nodes * 3 skus
         assert not data.has_trajectories
+        assert data.node_labels_by_idx[1] == "warehouse_0"
+        assert data.node_display_labels_by_idx[1] == "Warehouse 0"
 
     def test_load_artifacts_with_trajectories(
         self, synthetic_results_with_trajectories: Path
@@ -164,6 +188,15 @@ class TestDataLoader:
         assert data.has_trajectories
         assert "inventory" in data.trajectories
         assert data.trajectories["inventory"].shape == (10, 20, 5, 3)
+
+    def test_load_artifacts_legacy_node_label_fallback(
+        self, synthetic_results_legacy_node_labels: Path
+    ) -> None:
+        from inventory_lab.dashboard.data_loader import load_artifacts
+
+        data = load_artifacts(synthetic_results_legacy_node_labels)
+        assert data.node_display_labels_by_idx[1] == "Node 1"
+        assert data.node_display_labels_by_idx[3] == "Retailer 0"
 
     def test_cache_set_get(self, synthetic_results: Path) -> None:
         from inventory_lab.dashboard.data_loader import (
@@ -302,6 +335,83 @@ class TestMissingTrajectories:
             assert response.status_code == 200
 
 
+class TestTrajectoryNodeLabels:
+    """Verify trajectory node labels use facility names and legacy fallback."""
+
+    def test_trajectory_dropdown_and_title_use_facility_names(
+        self,
+        synthetic_results_with_trajectories: Path,
+    ) -> None:
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+        from inventory_lab.dashboard.pages.trajectories import layout, update_trajectories
+
+        data = load_artifacts(synthetic_results_with_trajectories)
+        set_cached_data(data)
+
+        page = layout()
+        node_dropdown = _find_component_by_id(page, "traj-node")
+        assert node_dropdown is not None
+        labels = [opt["label"] for opt in node_dropdown.options]
+        assert labels[1] == "Warehouse 0"
+        assert labels[4] == "Retailer 1"
+
+        inv_fig, demand_fig, _cost_fig, _action_fig = update_trajectories(0, 1, 0)
+        assert "Warehouse 0" in inv_fig.layout.title.text
+        assert "Warehouse 0" in demand_fig.layout.title.text
+
+    def test_trajectory_legacy_fallback_uses_node_index_labels(
+        self,
+        synthetic_results_legacy_node_labels: Path,
+    ) -> None:
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+        from inventory_lab.dashboard.pages.trajectories import update_trajectories
+
+        data = load_artifacts(synthetic_results_legacy_node_labels)
+        set_cached_data(data)
+        inv_fig, _demand_fig, _cost_fig, _action_fig = update_trajectories(0, 1, 0)
+        assert "Node 1" in inv_fig.layout.title.text
+
+
+class TestNodeSkuLabels:
+    """Verify node/SKU page uses dynamic display labels."""
+
+    def test_node_sku_dropdown_uses_display_labels(
+        self,
+        synthetic_results: Path,
+    ) -> None:
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+        from inventory_lab.dashboard.pages.node_sku import layout
+
+        data = load_artifacts(synthetic_results)
+        set_cached_data(data)
+
+        page = layout()
+        node_dropdown = _find_component_by_id(page, "ns-node-dropdown")
+        assert node_dropdown is not None
+        labels = [opt["label"] for opt in node_dropdown.options]
+        assert "Retailer 0" in labels
+        assert "Retailer 1" in labels
+        assert "retailer_0" not in labels
+
+    def test_node_sku_figures_use_display_labels(
+        self,
+        synthetic_results: Path,
+    ) -> None:
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+        from inventory_lab.dashboard.pages.node_sku import update_node_sku
+
+        data = load_artifacts(synthetic_results)
+        set_cached_data(data)
+
+        fill_fig, heat_fig, _table = update_node_sku(None)
+        y_fill = list(fill_fig.data[0].y)
+        y_heat = list(heat_fig.data[0].y)
+        assert "Retailer 0" in y_fill
+        assert "Retailer 1" in y_fill
+        assert "Retailer 0" in y_heat
+        assert "Retailer 1" in y_heat
+
+
 # ---------------------------------------------------------------------------
 # Figure builder tests
 # ---------------------------------------------------------------------------
@@ -350,3 +460,28 @@ class TestFigures:
 
         fig = fill_rate_by_node_sku(pd.DataFrame())
         assert len(fig.layout.annotations) > 0  # type: ignore[union-attr]
+
+    def test_format_node_display_name_not_hardcoded(self) -> None:
+        from inventory_lab.dashboard.data_loader import format_node_display_name
+
+        assert format_node_display_name("warehouse_3") == "Warehouse 3"
+        assert format_node_display_name("crossdock_12") == "Crossdock 12"
+
+
+def _find_component_by_id(component: Any, component_id: str) -> Any:
+    """Recursively search a Dash component tree by id."""
+    if component is None:
+        return None
+    if getattr(component, "id", None) == component_id:
+        return component
+
+    children = getattr(component, "children", None)
+    if children is None:
+        return None
+    if isinstance(children, (list, tuple)):
+        for child in children:
+            found = _find_component_by_id(child, component_id)
+            if found is not None:
+                return found
+        return None
+    return _find_component_by_id(children, component_id)

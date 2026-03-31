@@ -71,8 +71,24 @@ class DemandSampler:
                     f"graph retailer nodes: {list(name_to_ret_idx)}"
                 )
             ret_idx = name_to_ret_idx[node_name]
-            mu[ret_idx, :] = params.mean
-            sigma[ret_idx, :] = params.std
+            if params.per_sku is not None:
+                for sku_id, sku_params in params.per_sku.items():
+                    sku_idx = graph.sku_id_to_idx.get(int(sku_id))
+                    if sku_idx is None:
+                        raise ValueError(
+                            f"Demand config target node '{node_name}' has unknown "
+                            f"sku_id '{sku_id}'. Valid sku_ids: {sorted(graph.sku_id_to_idx)}"
+                        )
+                    mu[ret_idx, sku_idx] = sku_params.mean
+                    sigma[ret_idx, sku_idx] = sku_params.std
+            else:
+                if params.mean is None or params.std is None:
+                    raise ValueError(
+                        f"Demand config target node '{node_name}' must define "
+                        "scalar mean/std or per_sku parameters."
+                    )
+                mu[ret_idx, :] = params.mean
+                sigma[ret_idx, :] = params.std
 
         self._mu = mu       # (N_ret, K)
         self._sigma = sigma  # (N_ret, K)

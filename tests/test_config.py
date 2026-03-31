@@ -24,6 +24,7 @@ from inventory_lab.config import (
     SimulatorConfig,
     SSNodeParams,
     SSPolicyConfig,
+    SSSkuParams,
     TrainingConfig,
     load_experiment,
 )
@@ -58,8 +59,9 @@ class TestExistingYAMLs:
         assert cfg.family == "normal"
         assert cfg.on_device_sampling is True
         assert "retailer_0" in cfg.target_nodes
-        assert cfg.target_nodes["retailer_0"].mean == 30.0
-        assert cfg.target_nodes["retailer_1"].std == 6.0
+        assert cfg.target_nodes["retailer_0"].per_sku is not None
+        assert cfg.target_nodes["retailer_0"].per_sku[1001].mean == 30.0
+        assert cfg.target_nodes["retailer_1"].per_sku[1001].std == 6.0
 
     def test_lead_times_fixed(self) -> None:
         raw = _load_yaml(CONFIGS_DIR / "lead_times" / "fixed.yaml")
@@ -96,9 +98,13 @@ class TestExistingYAMLs:
         raw = _load_yaml(CONFIGS_DIR / "policies" / "ss_policy.yaml")
         cfg = SSPolicyConfig(**raw)
         assert cfg.family == "sS"
-        assert cfg.parameters["warehouse_0"].s == 120
-        assert cfg.parameters["warehouse_0"].S == 400
-        assert cfg.parameters["retailer_1"].s < cfg.parameters["retailer_1"].S
+        assert cfg.parameters["warehouse_0"].per_sku is not None
+        assert cfg.parameters["warehouse_0"].per_sku[1001].s == 113
+        assert cfg.parameters["warehouse_0"].per_sku[1001].S == 223
+        assert (
+            cfg.parameters["retailer_1"].per_sku[1001].s
+            < cfg.parameters["retailer_1"].per_sku[1001].S
+        )
 
     def test_simulator_gpu_batched(self) -> None:
         raw = _load_yaml(CONFIGS_DIR / "simulator" / "gpu_batched.yaml")
@@ -236,6 +242,24 @@ class TestSSNodeParams:
         # Negative s is allowed (IP can go below zero in some models)
         p = SSNodeParams(s=-10, S=100)
         assert p.s < p.S
+
+    def test_valid_per_sku_thresholds(self) -> None:
+        p = SSNodeParams(
+            per_sku={
+                1001: SSSkuParams(s=10, S=20),
+                1002: SSSkuParams(s=15, S=30),
+            }
+        )
+        assert p.per_sku is not None
+        assert p.per_sku[1001].s < p.per_sku[1001].S
+
+    def test_scalar_and_per_sku_together_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="either scalar s/S or per_sku"):
+            SSNodeParams(
+                s=10,
+                S=20,
+                per_sku={1001: SSSkuParams(s=10, S=20)},
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -400,6 +424,24 @@ class TestDemandConfig:
             },
         }
 
+    def _per_sku_data(self) -> dict:
+        return {
+            "name": "test_demand_per_sku",
+            "family": "normal",
+            "on_device_sampling": True,
+            "nonnegative_projection": "clamp_zero",
+            "integer_projection": "round",
+            "seed_strategy": "per_env_stream",
+            "target_nodes": {
+                "retailer_0": {
+                    "per_sku": {
+                        1001: {"mean": 30.0, "std": 8.0},
+                        1002: {"mean": 20.0, "std": 4.0},
+                    }
+                },
+            },
+        }
+
     def test_valid_demand(self) -> None:
         cfg = DemandConfig(**self._base_data())
         assert cfg.target_nodes["retailer_0"].mean == 30.0
@@ -420,6 +462,18 @@ class TestDemandConfig:
         data = self._base_data()
         data["target_nodes"]["retailer_0"]["std"] = -1.0
         with pytest.raises(ValidationError, match="std"):
+            DemandConfig(**data)
+
+    def test_valid_per_sku_demand(self) -> None:
+        cfg = DemandConfig(**self._per_sku_data())
+        assert cfg.target_nodes["retailer_0"].per_sku is not None
+        assert cfg.target_nodes["retailer_0"].per_sku[1002].mean == 20.0
+
+    def test_scalar_and_per_sku_demand_rejected(self) -> None:
+        data = self._per_sku_data()
+        data["target_nodes"]["retailer_0"]["mean"] = 30.0
+        data["target_nodes"]["retailer_0"]["std"] = 8.0
+        with pytest.raises(ValidationError, match="either scalar mean/std or per_sku"):
             DemandConfig(**data)
 
 
@@ -550,7 +604,14 @@ class TestLoadExperiment:
             base_dir=repo_root,
         )
         for node_id, params in exp.policy.parameters.items():
-            assert params.s < params.S, f"s >= S for node '{node_id}'"
+            if params.per_sku is not None:
+                for sku_id, sku_params in params.per_sku.items():
+                    assert sku_params.s < sku_params.S, (
+                        f"s >= S for node '{node_id}' sku '{sku_id}'"
+                    )
+            else:
+                assert params.s is not None and params.S is not None
+                assert params.s < params.S, f"s >= S for node '{node_id}'"
 
     def test_missing_experiment_file_raises(self, repo_root: Path) -> None:
         with pytest.raises(FileNotFoundError):

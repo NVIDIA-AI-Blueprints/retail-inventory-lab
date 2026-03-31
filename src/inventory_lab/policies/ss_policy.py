@@ -23,7 +23,8 @@ class SSPolicy:
     Parameters
     ----------
     config : SSPolicyConfig
-        Policy configuration with per-node (s, S) thresholds.
+        Policy configuration with per-node (s, S) thresholds, optionally
+        specified per SKU.
     graph : CompiledGraph
         Compiled graph providing topology and action mapping.
 
@@ -50,8 +51,24 @@ class SSPolicy:
             idx = _node_name_to_idx(node_name, graph)
             if idx is None:
                 continue
-            s_thresh[idx, :] = params.s
-            S_thresh[idx, :] = params.S
+            if params.per_sku is not None:
+                for sku_id, sku_params in params.per_sku.items():
+                    k_idx = graph.sku_id_to_idx.get(int(sku_id))
+                    if k_idx is None:
+                        raise ValueError(
+                            f"Policy node '{node_name}' has unknown sku_id '{sku_id}'. "
+                            f"Valid sku_ids: {sorted(graph.sku_id_to_idx)}"
+                        )
+                    s_thresh[idx, k_idx] = sku_params.s
+                    S_thresh[idx, k_idx] = sku_params.S
+            else:
+                # Legacy scalar behavior: broadcast one (s,S) pair across SKUs.
+                if params.s is None or params.S is None:
+                    raise ValueError(
+                        f"Policy node '{node_name}' must define scalar s/S or per_sku."
+                    )
+                s_thresh[idx, :] = params.s
+                S_thresh[idx, :] = params.S
 
         self._s = s_thresh          # (N, K)
         self._S = S_thresh          # (N, K)

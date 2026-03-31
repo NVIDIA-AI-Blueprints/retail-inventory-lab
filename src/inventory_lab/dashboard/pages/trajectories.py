@@ -6,7 +6,7 @@ import dash_bootstrap_components as dbc
 from dash import Input, Output, callback, dcc, html, register_page
 
 from inventory_lab.dashboard.components.figures import trajectory_line
-from inventory_lab.dashboard.data_loader import get_cached_data
+from inventory_lab.dashboard.data_loader import DashboardData, get_cached_data
 
 register_page(__name__, path="/trajectories", name="Trajectories")
 
@@ -36,7 +36,10 @@ def layout() -> html.Div:
 
     episode_opts = [{"label": f"Episode {i}", "value": i}
                     for i in range(min(num_episodes, 100))]
-    node_opts = [{"label": f"Node {i}", "value": i} for i in range(num_nodes)]
+    node_opts = [
+        {"label": _node_label_for_display(data, i), "value": i}
+        for i in range(num_nodes)
+    ]
     sku_opts = [{"label": f"SKU {i}", "value": i} for i in range(num_skus)]
 
     return html.Div([
@@ -83,14 +86,15 @@ def update_trajectories(episode: int, node: int, sku: int):  # type: ignore[no-u
     """Update trajectory charts based on selected episode/node/sku."""
     data = get_cached_data()
     traj = data.trajectories
+    node_label = _node_label_for_display(data, node)
 
     inv_fig = trajectory_line(
         traj.get("inventory"), episode, node, sku,
-        "inventory", f"On-Hand Inventory (Node {node}, SKU {sku})",
+        "inventory", f"On-Hand Inventory ({node_label}, SKU {sku})",
     )
     demand_fig = trajectory_line(
         traj.get("demand"), episode, node, sku,
-        "demand", f"Demand & Lost Sales (Node {node}, SKU {sku})",
+        "demand", f"Demand & Lost Sales ({node_label}, SKU {sku})",
     )
     cost_fig = trajectory_line(
         traj.get("costs"), episode, 0, 0,
@@ -102,3 +106,11 @@ def update_trajectories(episode: int, node: int, sku: int):  # type: ignore[no-u
     )
 
     return inv_fig, demand_fig, cost_fig, action_fig
+
+
+def _node_label_for_display(data: DashboardData, node_idx: int) -> str:
+    """Return UI label for node index with legacy fallback."""
+    labels = getattr(data, "node_display_labels_by_idx", [])
+    if 0 <= node_idx < len(labels):
+        return labels[node_idx]
+    return f"Node {node_idx}"

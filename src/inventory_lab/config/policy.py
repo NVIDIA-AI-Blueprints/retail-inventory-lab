@@ -12,20 +12,14 @@ from typing import Any, Literal
 from pydantic import BaseModel, model_validator
 
 
-class SSNodeParams(BaseModel):
-    """Per-node (s, S) policy thresholds.
-
-    s: reorder point — order when inventory position drops below this.
-    S: order-up-to level — order enough to raise IP to S.
-
-    Invariant: s < S (strictly).
-    """
+class SSSkuParams(BaseModel):
+    """Per-SKU (s, S) thresholds."""
 
     s: float
     S: float
 
     @model_validator(mode="after")
-    def s_must_be_less_than_S(self) -> SSNodeParams:
+    def s_must_be_less_than_S(self) -> SSSkuParams:
         if self.s >= self.S:
             raise ValueError(
                 f"s must be strictly less than S, got s={self.s}, S={self.S}. "
@@ -34,12 +28,47 @@ class SSNodeParams(BaseModel):
         return self
 
 
+class SSNodeParams(BaseModel):
+    """Per-node policy thresholds with optional per-SKU overrides.
+
+    Either:
+    - scalar ``s`` and ``S`` (legacy uniform behavior), or
+    - ``per_sku`` mapping keyed by SKU id.
+    """
+
+    s: float | None = None
+    S: float | None = None
+    per_sku: dict[int, SSSkuParams] | None = None
+
+    @model_validator(mode="after")
+    def validate_threshold_shape(self) -> SSNodeParams:
+        has_scalar = self.s is not None or self.S is not None
+        has_per_sku = self.per_sku is not None
+
+        if has_scalar and (self.s is None or self.S is None):
+            raise ValueError("Both scalar s and S must be provided together.")
+        if has_scalar and has_per_sku:
+            raise ValueError("Specify either scalar s/S or per_sku, not both.")
+        if not has_scalar and not has_per_sku:
+            raise ValueError("Provide scalar s/S or per_sku thresholds.")
+
+        if has_scalar and self.s is not None and self.S is not None and self.s >= self.S:
+            raise ValueError(
+                f"s must be strictly less than S, got s={self.s}, S={self.S}. "
+                f"Order-up-to level S must exceed reorder point s."
+            )
+        if self.per_sku is not None and len(self.per_sku) == 0:
+            raise ValueError("per_sku thresholds cannot be empty.")
+        return self
+
+
 class SSPolicyConfig(BaseModel):
     """Full (s, S) baseline policy configuration.
 
     Applies per-node, per-SKU reorder decisions based on inventory position.
-    When sku_broadcast='uniform', the same (s, S) thresholds apply to every
-    SKU at a node independently.
+    Scalar node-level thresholds are allowed and can be broadcast with
+    ``sku_broadcast='uniform'``. SKU-specific thresholds are provided via
+    ``per_sku`` entries with ``sku_broadcast='per_sku'``.
     """
 
     name: str
@@ -49,9 +78,9 @@ class SSPolicyConfig(BaseModel):
     nonnegative_orders: bool | None = None
     clip_to_capacity: bool | None = None
     edge_selection: str | None = None
-    sku_broadcast: Literal["uniform"] | None = None
+    sku_broadcast: Literal["uniform", "per_sku"] | None = None
     parameters: dict[str, SSNodeParams]
     notes: Any | None = None
 
 
-__all__ = ["SSNodeParams", "SSPolicyConfig"]
+__all__ = ["SSNodeParams", "SSPolicyConfig", "SSSkuParams"]

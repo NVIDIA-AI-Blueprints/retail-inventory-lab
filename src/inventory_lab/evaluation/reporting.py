@@ -61,6 +61,7 @@ def save_results(
         "num_seeds": result.metadata.get("num_seeds", 0),
         "wall_clock_seconds": result.wall_clock_seconds,
         "metrics": result.summary,
+        "node_labels_by_idx": result.metadata.get("node_labels_by_idx", []),
     }
     with open(summary_path, "w") as f:
         json.dump(summary_payload, f, indent=2, default=str)

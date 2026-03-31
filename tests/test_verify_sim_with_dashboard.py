@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -52,9 +53,8 @@ def test_run_orchestrates_and_launches_dashboard(monkeypatch, tmp_path: Path) ->
     call_log: list[tuple[Any, ...]] = []
     run_dir = tmp_path / "runs" / "exp" / "20260329_010101"
 
-    class _FakeApp:
-        def run(self, *, debug: bool, port: int) -> None:
-            call_log.append(("app.run", debug, port))
+    class _FakeProc:
+        pid = 424242
 
     def _fake_repo_root() -> Path:
         return tmp_path
@@ -75,16 +75,16 @@ def test_run_orchestrates_and_launches_dashboard(monkeypatch, tmp_path: Path) ->
         call_log.append(("load_artifacts", path))
         return object()
 
-    def _fake_create_app(path: Path) -> _FakeApp:
-        call_log.append(("create_app", path))
-        return _FakeApp()
+    def _fake_popen(cmd: list[str], cwd: str | None = None) -> _FakeProc:
+        call_log.append(("subprocess.Popen", cmd, cwd))
+        return _FakeProc()
 
     monkeypatch.setattr(verify_script, "_repo_root", _fake_repo_root)
     monkeypatch.setattr(verify_script, "load_experiment", _fake_load_experiment)
     monkeypatch.setattr(verify_script, "run_monte_carlo_evaluation", _fake_run_mc)
     monkeypatch.setattr(verify_script, "save_results", _fake_save_results)
     monkeypatch.setattr(verify_script, "load_artifacts", _fake_load_artifacts)
-    monkeypatch.setattr(verify_script, "create_app", _fake_create_app)
+    monkeypatch.setattr(verify_script.subprocess, "Popen", _fake_popen)
 
     out = verify_script.run(["--output-dir", "artifacts", "--port", "8123"])
     assert out == run_dir
@@ -94,15 +94,24 @@ def test_run_orchestrates_and_launches_dashboard(monkeypatch, tmp_path: Path) ->
         "run_monte_carlo_evaluation",
         "save_results",
         "load_artifacts",
-        "create_app",
-        "app.run",
+        "subprocess.Popen",
     ]
     assert call_log[1] == ("run_monte_carlo_evaluation", True)
-    assert call_log[5] == ("app.run", False, 8123)
+    popen_cmd = call_log[4][1]
+    popen_cwd = call_log[4][2]
+    assert popen_cmd == [
+        sys.executable,
+        "-m",
+        "inventory_lab.dashboard.app",
+        str(run_dir),
+        "--port",
+        "8123",
+    ]
+    assert popen_cwd == str(tmp_path)
 
 
 def test_no_launch_skips_dashboard_start(monkeypatch, tmp_path: Path) -> None:
-    create_app_called = False
+    popen_called = False
     run_dir = tmp_path / "run"
 
     def _fake_repo_root() -> Path:
@@ -120,9 +129,9 @@ def test_no_launch_skips_dashboard_start(monkeypatch, tmp_path: Path) -> None:
     def _fake_load_artifacts(path: Path) -> object:
         return object()
 
-    def _fake_create_app(path: Path) -> object:
-        nonlocal create_app_called
-        create_app_called = True
+    def _fake_popen(cmd: list[str], cwd: str | None = None) -> object:
+        nonlocal popen_called
+        popen_called = True
         return object()
 
     monkeypatch.setattr(verify_script, "_repo_root", _fake_repo_root)
@@ -130,11 +139,52 @@ def test_no_launch_skips_dashboard_start(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(verify_script, "run_monte_carlo_evaluation", _fake_run_mc)
     monkeypatch.setattr(verify_script, "save_results", _fake_save_results)
     monkeypatch.setattr(verify_script, "load_artifacts", _fake_load_artifacts)
-    monkeypatch.setattr(verify_script, "create_app", _fake_create_app)
+    monkeypatch.setattr(verify_script.subprocess, "Popen", _fake_popen)
 
     out = verify_script.run(["--output-dir", "artifacts", "--no-launch"])
     assert out == run_dir
-    assert not create_app_called
+    assert not popen_called
+
+
+def test_debug_flag_forwarded_to_dashboard_subprocess(
+    monkeypatch, tmp_path: Path
+) -> None:
+    captured_cmd: list[str] | None = None
+
+    class _FakeProc:
+        pid = 101
+
+    def _fake_repo_root() -> Path:
+        return tmp_path
+
+    def _fake_load_experiment(path: Path, base_dir: Path) -> _SimpleExperimentConfig:
+        return _dummy_config()
+
+    def _fake_run_mc(config: Any, store_trajectories: bool) -> object:
+        return object()
+
+    def _fake_save_results(result: Any, output_dir: Path) -> Path:
+        return tmp_path / "run"
+
+    def _fake_load_artifacts(path: Path) -> object:
+        return object()
+
+    def _fake_popen(cmd: list[str], cwd: str | None = None) -> _FakeProc:
+        nonlocal captured_cmd
+        captured_cmd = cmd
+        return _FakeProc()
+
+    monkeypatch.setattr(verify_script, "_repo_root", _fake_repo_root)
+    monkeypatch.setattr(verify_script, "load_experiment", _fake_load_experiment)
+    monkeypatch.setattr(verify_script, "run_monte_carlo_evaluation", _fake_run_mc)
+    monkeypatch.setattr(verify_script, "save_results", _fake_save_results)
+    monkeypatch.setattr(verify_script, "load_artifacts", _fake_load_artifacts)
+    monkeypatch.setattr(verify_script.subprocess, "Popen", _fake_popen)
+
+    verify_script.run(["--output-dir", "artifacts", "--debug"])
+
+    assert captured_cmd is not None
+    assert "--debug" in captured_cmd
 
 
 def test_quick_mode_applies_in_memory_overrides(monkeypatch, tmp_path: Path) -> None:

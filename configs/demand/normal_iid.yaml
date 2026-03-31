@@ -7,13 +7,31 @@ seed_strategy: per_env_stream
 
 target_nodes:
   retailer_0:
-    mean: 30.0
-    std: 8.0
+    per_sku:
+      1001: {mean: 30.0, std: 8.0}
+      1002: {mean: 27.0, std: 7.0}
+      1003: {mean: 33.0, std: 9.0}
+      1004: {mean: 24.0, std: 6.0}
+      1005: {mean: 36.0, std: 10.0}
+      1006: {mean: 29.0, std: 7.0}
+      1007: {mean: 34.0, std: 9.0}
+      1008: {mean: 26.0, std: 6.0}
+      1009: {mean: 31.0, std: 8.0}
+      1010: {mean: 28.0, std: 7.0}
   retailer_1:
-    mean: 25.0
-    std: 6.0
+    per_sku:
+      1001: {mean: 25.0, std: 6.0}
+      1002: {mean: 22.0, std: 5.0}
+      1003: {mean: 27.0, std: 7.0}
+      1004: {mean: 20.0, std: 4.0}
+      1005: {mean: 29.0, std: 8.0}
+      1006: {mean: 24.0, std: 5.0}
+      1007: {mean: 28.0, std: 7.0}
+      1008: {mean: 21.0, std: 4.0}
+      1009: {mean: 26.0, std: 6.0}
+      1010: {mean: 23.0, std: 5.0}
 
-sku_broadcast: uniform
+sku_broadcast: per_sku
 
 sampling:
   dtype: float32
@@ -24,8 +42,7 @@ notes:
   description: >
     Exogenous-demand process aligned with the baseline_structure network
     (2 retailers: retailer_0 = node 4, retailer_1 = node 5).
-    When sku_broadcast is 'uniform', every eligible SKU at a target node draws
-    independently from the same (mean, std) distribution. Total expected demand
-    at a node is approximately K_active * mean.
+    Demand parameters are configured per target node and per SKU.
+    This baseline uses SKU-specific means and standard deviations at each retailer.
     Future extensions may add per-SKU parameters, seasonality, correlation,
     promotions, and shock processes.

@@ -43,6 +43,29 @@ class DashboardData:
     node_sku_kpis: pd.DataFrame = field(default_factory=pd.DataFrame)
     trajectories: dict[str, Any] = field(default_factory=dict)
     has_trajectories: bool = False
+    node_labels_by_idx: list[str] = field(default_factory=list)
+    node_display_labels_by_idx: list[str] = field(default_factory=list)
+
+
+def format_node_display_name(name: str) -> str:
+    """Convert canonical node labels into UI-friendly display text.
+
+    Examples
+    --------
+    warehouse_0 -> Warehouse 0
+    retailer_1 -> Retailer 1
+    """
+    clean = str(name).strip()
+    if clean == "":
+        return clean
+
+    norm = clean.replace("-", "_")
+    parts = [p for p in norm.split("_") if p != ""]
+    if len(parts) >= 2 and parts[-1].isdigit():
+        prefix = " ".join(parts[:-1]).title()
+        return f"{prefix} {parts[-1]}"
+
+    return norm.replace("_", " ").title()
 
 
 def validate_artifact_dir(results_dir: str | Path) -> Path:
@@ -104,6 +127,11 @@ def load_artifacts(results_dir: str | Path) -> DashboardData:
             )
             has_trajectories = True
 
+    node_labels_by_idx, node_display_labels_by_idx = _resolve_node_labels(
+        summary=summary,
+        node_sku_kpis=node_sku_kpis,
+    )
+
     data = DashboardData(
         results_dir=path,
         summary=summary,
@@ -111,6 +139,8 @@ def load_artifacts(results_dir: str | Path) -> DashboardData:
         node_sku_kpis=node_sku_kpis,
         trajectories=trajectories,
         has_trajectories=has_trajectories,
+        node_labels_by_idx=node_labels_by_idx,
+        node_display_labels_by_idx=node_display_labels_by_idx,
     )
 
     _log.info(
@@ -121,6 +151,38 @@ def load_artifacts(results_dir: str | Path) -> DashboardData:
         has_trajectories,
     )
     return data
+
+
+def _resolve_node_labels(
+    summary: dict[str, Any],
+    node_sku_kpis: pd.DataFrame,
+) -> tuple[list[str], list[str]]:
+    """Resolve node labels with compatibility for legacy artifacts."""
+    labels_raw = summary.get("node_labels_by_idx", [])
+    if isinstance(labels_raw, list) and labels_raw:
+        canonical = [str(x) for x in labels_raw]
+        return canonical, [format_node_display_name(x) for x in canonical]
+
+    # Legacy fallback: infer known labels from retailer-only node_sku KPI table.
+    if (
+        not node_sku_kpis.empty
+        and "node_idx" in node_sku_kpis.columns
+        and "node" in node_sku_kpis.columns
+    ):
+        unique_pairs = (
+            node_sku_kpis[["node_idx", "node"]]
+            .drop_duplicates()
+            .sort_values(by="node_idx")
+        )
+        if not unique_pairs.empty:
+            idx_to_name: dict[int, str] = {}
+            for row in unique_pairs.itertuples(index=False):
+                idx_to_name[int(row.node_idx)] = str(row.node)
+            max_idx = max(idx_to_name.keys())
+            canonical = [idx_to_name.get(i, f"node_{i}") for i in range(max_idx + 1)]
+            return canonical, [format_node_display_name(x) for x in canonical]
+
+    return [], []
 
 
 # Module-level cache for dashboard data (set by app factory)
@@ -143,6 +205,7 @@ def get_cached_data() -> DashboardData:
 __all__ = [
     "ArtifactValidationError",
     "DashboardData",
+    "format_node_display_name",
     "get_cached_data",
     "load_artifacts",
     "set_cached_data",

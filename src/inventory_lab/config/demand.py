@@ -8,11 +8,11 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 
-class TargetNodeDemandParams(BaseModel):
-    """Per-node demand distribution parameters."""
+class DemandSkuParams(BaseModel):
+    """Per-SKU demand distribution parameters."""
 
     mean: float
     std: float
@@ -32,6 +32,43 @@ class TargetNodeDemandParams(BaseModel):
         return v
 
 
+class TargetNodeDemandParams(BaseModel):
+    """Per-node demand parameters with optional per-SKU overrides."""
+
+    mean: float | None = None
+    std: float | None = None
+    per_sku: dict[int, DemandSkuParams] | None = None
+
+    @field_validator("mean")
+    @classmethod
+    def mean_must_be_positive(cls, v: float | None) -> float | None:
+        if v is not None and v <= 0:
+            raise ValueError(f"mean must be positive, got {v}")
+        return v
+
+    @field_validator("std")
+    @classmethod
+    def std_must_be_nonnegative(cls, v: float | None) -> float | None:
+        if v is not None and v < 0:
+            raise ValueError(f"std must be non-negative, got {v}")
+        return v
+
+    @model_validator(mode="after")
+    def validate_shape(self) -> TargetNodeDemandParams:
+        has_scalar = self.mean is not None or self.std is not None
+        has_per_sku = self.per_sku is not None
+
+        if has_scalar and (self.mean is None or self.std is None):
+            raise ValueError("Both scalar mean and std must be provided together.")
+        if has_scalar and has_per_sku:
+            raise ValueError("Specify either scalar mean/std or per_sku, not both.")
+        if not has_scalar and not has_per_sku:
+            raise ValueError("Provide scalar mean/std or per_sku demand parameters.")
+        if self.per_sku is not None and len(self.per_sku) == 0:
+            raise ValueError("per_sku demand parameters cannot be empty.")
+        return self
+
+
 class DemandSamplingConfig(BaseModel):
     """Device-side sampling settings for demand generation."""
 
@@ -43,8 +80,8 @@ class DemandSamplingConfig(BaseModel):
 class DemandConfig(BaseModel):
     """Full demand model configuration.
 
-    Specifies the distribution family, per-node parameters, projection rules,
-    and device-side sampling settings.
+    Specifies distribution family, per-node or per-SKU parameters, projection
+    rules, and device-side sampling settings.
     """
 
     name: str
@@ -55,9 +92,14 @@ class DemandConfig(BaseModel):
     # Note: per_env_stream accepted but not yet implemented; treated as global.
     seed_strategy: Literal["per_env_stream", "global"]
     target_nodes: dict[str, TargetNodeDemandParams]
-    sku_broadcast: Literal["uniform"] | None = None
+    sku_broadcast: Literal["uniform", "per_sku"] | None = None
     sampling: DemandSamplingConfig | None = None
     notes: Any | None = None
 
 
-__all__ = ["DemandConfig", "DemandSamplingConfig", "TargetNodeDemandParams"]
+__all__ = [
+    "DemandConfig",
+    "DemandSamplingConfig",
+    "DemandSkuParams",
+    "TargetNodeDemandParams",
+]

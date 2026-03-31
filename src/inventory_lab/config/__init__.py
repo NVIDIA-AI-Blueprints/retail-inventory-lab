@@ -11,12 +11,12 @@ Usage::
 """
 
 from .cost import AccountingConfig, CostConfig, ShippingCostConfig, VariableOrderCostConfig
-from .demand import DemandConfig, DemandSamplingConfig, TargetNodeDemandParams
+from .demand import DemandConfig, DemandSamplingConfig, DemandSkuParams, TargetNodeDemandParams
 from .evaluation import AggregationConfig, EvaluationConfig, StressTestConfig
 from .experiment import ExecutionConfig, ExperimentConfig, MetadataConfig, load_experiment
 from .lead_time import EdgeGroupParams, EdgeOverrideParams, LeadTimeConfig, LeadTimeSamplingConfig
 from .network import EdgeConfig, NetworkConfig, NodeConfig
-from .policy import SSNodeParams, SSPolicyConfig
+from .policy import SSNodeParams, SSPolicyConfig, SSSkuParams
 from .simulator import (
     BatchingConfig,
     ExecutionFlags,
@@ -38,6 +38,7 @@ __all__ = [
     "BatchingConfig",
     "CostConfig",
     "DemandConfig",
+    "DemandSkuParams",
     "DemandSamplingConfig",
     "EdgeConfig",
     "EdgeGroupParams",
@@ -57,6 +58,7 @@ __all__ = [
     "RuntimeConfig",
     "SSNodeParams",
     "SSPolicyConfig",
+    "SSSkuParams",
     "ShippingCostConfig",
     "SimulatorConfig",
     "StressTestConfig",
