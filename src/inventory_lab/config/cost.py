@@ -9,11 +9,13 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 
 class VariableOrderCostConfig(BaseModel):
     """Variable per-unit ordering cost."""
+
+    model_config = ConfigDict(extra="forbid")
 
     default_per_unit: float
 
@@ -28,6 +30,8 @@ class VariableOrderCostConfig(BaseModel):
 class ShippingCostConfig(BaseModel):
     """Per-unit shipping cost."""
 
+    model_config = ConfigDict(extra="forbid")
+
     default_per_unit: float
 
     @field_validator("default_per_unit")
@@ -41,6 +45,8 @@ class ShippingCostConfig(BaseModel):
 class AccountingConfig(BaseModel):
     """On-device cost accounting settings."""
 
+    model_config = ConfigDict(extra="forbid")
+
     preserve_cost_decomposition: bool = True
     aggregate_on_device: bool = True
 
@@ -51,6 +57,8 @@ class CostConfig(BaseModel):
     All cost parameters are per-node (or per-edge for shipping/variable costs).
     sku_broadcast='uniform' applies the same scalar cost to every SKU at a node.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     name: str
     reward_mode: Literal["negative_total_cost"]

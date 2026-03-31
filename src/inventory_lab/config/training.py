@@ -10,11 +10,13 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator
 
 
 class PolicyArchConfig(BaseModel):
     """Neural policy architecture specification."""
+
+    model_config = ConfigDict(extra="forbid")
 
     family: Literal["mlp"]
     hidden_sizes: list[int]
@@ -35,6 +37,8 @@ class PolicyArchConfig(BaseModel):
 class OptimizerConfig(BaseModel):
     """Optimizer settings."""
 
+    model_config = ConfigDict(extra="forbid")
+
     name: Literal["adam", "sgd"]
     lr: float
     eps: float | None = None
@@ -49,6 +53,8 @@ class OptimizerConfig(BaseModel):
 
 class TrainingParams(BaseModel):
     """PPO rollout and update hyperparameters."""
+
+    model_config = ConfigDict(extra="forbid")
 
     total_steps: int
     rollout_length: int
@@ -87,6 +93,8 @@ class TrainingParams(BaseModel):
 class RuntimeConfig(BaseModel):
     """Training runtime and logging settings."""
 
+    model_config = ConfigDict(extra="forbid")
+
     device: str
     mixed_precision: bool = False
     checkpoint_every_updates: int | None = None
@@ -98,6 +106,8 @@ class TrainingConfig(BaseModel):
 
     Training config may not redefine environment transition or reward semantics.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     name: str
     algorithm: Literal["ppo"]

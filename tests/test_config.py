@@ -755,3 +755,126 @@ class TestExperimentConsistency:
             "retailer_0" in msg and "1004" in msg and "no inbound supply path" in msg
             for msg in errors
         )
+
+    def test_unknown_initial_inventory_node_is_rejected(
+        self, repo_root: Path
+    ) -> None:
+        """Regression: typos in initial_inventory node names must raise errors."""
+        exp = load_experiment(
+            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            base_dir=repo_root,
+        )
+        graph = compile_graph(exp.network, device="cpu")
+
+        sim_dict = exp.simulator.model_dump()
+        sim_dict["initial_inventory"]["warehous_0"] = 100  # typo
+        bad_exp = exp.model_copy(
+            update={"simulator": SimulatorConfig(**sim_dict)}
+        )
+
+        errors = validate_experiment_consistency(bad_exp, graph)
+        assert any(
+            "warehous_0" in msg and "not in graph nodes" in msg
+            for msg in errors
+        )
+
+
+class TestMissingNetworkKey:
+    """Regression: missing or empty 'network' key must fail fast."""
+
+    def test_missing_network_key_raises(self, tmp_path: Path) -> None:
+        exp_yaml = tmp_path / "no_network.yaml"
+        exp_yaml.write_text(yaml.dump({
+            "metadata": {"name": "test", "seed": 1},
+            "demand": "configs/demand/normal_iid.yaml",
+            "lead_time": "configs/lead_times/fixed_deterministic.yaml",
+            "cost": "configs/cost/baseline.yaml",
+            "policy": "configs/policy/ss_baseline.yaml",
+            "simulator": "configs/simulator/gpu_batched.yaml",
+            "training": "configs/training/ppo_small.yaml",
+            "evaluation": "configs/evaluation/mc_1024.yaml",
+        }))
+        with pytest.raises(ValueError, match="missing a required non-empty 'network'"):
+            load_experiment(exp_yaml, base_dir=REPO_ROOT)
+
+    def test_empty_network_key_raises(self, tmp_path: Path) -> None:
+        exp_yaml = tmp_path / "empty_network.yaml"
+        exp_yaml.write_text(yaml.dump({
+            "metadata": {"name": "test", "seed": 1},
+            "network": "",
+            "demand": "configs/demand/normal_iid.yaml",
+            "lead_time": "configs/lead_times/fixed_deterministic.yaml",
+            "cost": "configs/cost/baseline.yaml",
+            "policy": "configs/policy/ss_baseline.yaml",
+            "simulator": "configs/simulator/gpu_batched.yaml",
+            "training": "configs/training/ppo_small.yaml",
+            "evaluation": "configs/evaluation/mc_1024.yaml",
+        }))
+        with pytest.raises(ValueError, match="missing a required non-empty 'network'"):
+            load_experiment(exp_yaml, base_dir=REPO_ROOT)
+
+
+class TestExtraFieldsRejected:
+    """Regression: unknown fields in config models must raise ValidationError."""
+
+    def test_demand_config_rejects_extra(self) -> None:
+        with pytest.raises(ValidationError, match="extra_forbidden"):
+            DemandConfig(
+                name="test",
+                family="normal",
+                on_device_sampling=True,
+                nonnegative_projection="clamp_zero",
+                integer_projection="floor",
+                seed_strategy="global",
+                target_nodes={},
+                unknown_field="bad",
+            )
+
+    def test_cost_config_rejects_extra(self) -> None:
+        with pytest.raises(ValidationError, match="extra_forbidden"):
+            CostConfig(
+                name="test",
+                reward_mode="negative_total_cost",
+                holding_cost={},
+                lost_sales_penalty={},
+                fixed_order_cost={},
+                variable_order_cost={"default_per_unit": 0.1},
+                shipping_cost={"default_per_unit": 0.05},
+                bogus_key=42,
+            )
+
+    def test_simulator_config_rejects_extra(self) -> None:
+        with pytest.raises(ValidationError, match="extra_forbidden"):
+            SimulatorConfig(
+                name="test",
+                device="cpu",
+                dtype="float32",
+                num_envs=4,
+                episode_horizon=10,
+                reset_mode="masked_batched_reset",
+                on_device_metrics=True,
+                profile_step_timing=False,
+                strict_determinism=False,
+                oops=True,
+            )
+
+    def test_training_config_rejects_extra(self) -> None:
+        with pytest.raises(ValidationError, match="extra_forbidden"):
+            TrainingConfig(
+                name="test",
+                algorithm="ppo",
+                policy={"family": "mlp", "hidden_sizes": [64], "activation": "relu"},
+                optimizer={"name": "adam", "lr": 0.001},
+                training={
+                    "total_steps": 100,
+                    "rollout_length": 10,
+                    "minibatch_size": 4,
+                    "update_epochs": 2,
+                    "gamma": 0.99,
+                    "gae_lambda": 0.95,
+                    "clip_ratio": 0.2,
+                    "value_loss_coef": 0.5,
+                    "entropy_coef": 0.01,
+                },
+                extra_bad="nope",
+            )

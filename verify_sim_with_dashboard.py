@@ -155,7 +155,11 @@ def _apply_quick_overrides(
 
 
 def _kill_existing_on_port(port: int) -> None:
-    """Kill any process listening on the given port so the new dashboard can bind."""
+    """Kill inventory-lab dashboard processes listening on the given port.
+
+    Only terminates processes whose command line contains
+    ``inventory_lab.dashboard.app`` to avoid killing unrelated services.
+    """
     result = subprocess.run(
         ["lsof", "-ti", f":{port}"],
         capture_output=True, text=True,
@@ -166,6 +170,21 @@ def _kill_existing_on_port(port: int) -> None:
         try:
             pid = int(pid_str.strip())
         except ValueError:
+            continue
+        # Only kill processes that belong to the inventory-lab dashboard
+        try:
+            cmdline_path = Path(f"/proc/{pid}/cmdline")
+            if cmdline_path.exists():
+                cmdline = cmdline_path.read_bytes().decode("utf-8", errors="replace")
+                if "inventory_lab.dashboard.app" not in cmdline:
+                    _LOG.warning(
+                        "Port %d held by pid=%d which is not an inventory-lab "
+                        "dashboard process — skipping (use manual kill if needed)",
+                        port, pid,
+                    )
+                    continue
+        except OSError:
+            # Process may have exited between lsof and our check
             continue
         _LOG.info("Killing existing dashboard on port %d (pid=%d)", port, pid)
         os.kill(pid, signal.SIGTERM)

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator
 
 SUPPORTED_METRICS = frozenset(
     {
@@ -29,6 +29,8 @@ SUPPORTED_METRICS = frozenset(
 class AggregationConfig(BaseModel):
     """Statistical aggregation settings for episode KPIs."""
 
+    model_config = ConfigDict(extra="forbid")
+
     compute_mean: bool = True
     compute_std: bool = True
     compute_quantiles: list[float] = []
@@ -45,6 +47,8 @@ class AggregationConfig(BaseModel):
 class StressTestConfig(BaseModel):
     """Stress-test scenario settings (reserved for future use)."""
 
+    model_config = ConfigDict(extra="forbid")
+
     enabled: bool = False
     scenarios: list[str] = []
 
@@ -56,6 +60,8 @@ class EvaluationConfig(BaseModel):
     Seeds must be explicit when seed_mode='explicit_list' to ensure
     reproducibility across runs.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     name: str
     num_episodes: int

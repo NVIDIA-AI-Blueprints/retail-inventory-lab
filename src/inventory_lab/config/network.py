@@ -15,11 +15,13 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, ConfigDict, model_validator
 
 
 class NodeConfig(BaseModel):
     """A single node in the inventory network."""
+
+    model_config = ConfigDict(extra="forbid")
 
     id: str
     type: Literal["supplier", "warehouse", "retailer", "distribution_center"]
@@ -30,6 +32,8 @@ class NodeConfig(BaseModel):
 
 class EdgeConfig(BaseModel):
     """A directed edge (lane) connecting two nodes."""
+
+    model_config = ConfigDict(extra="forbid")
 
     id: str
     source: str
@@ -43,6 +47,8 @@ class NetworkConfig(BaseModel):
     Defines nodes, edges, allocation rule, and lost-sales semantics.
     Validators enforce structural integrity before simulation starts.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     name: str
     review_period: str = "daily"
