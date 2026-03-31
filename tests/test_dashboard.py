@@ -778,6 +778,150 @@ class TestAggregateTrajectoryView:
         assert len(individual_opts) == 20
 
 
+class TestEligibilityNodeSkuCharts:
+    """Verify heatmap and bar chart handle ineligible (node, SKU) pairs."""
+
+    def test_heatmap_none_for_ineligible_cells(self, tmp_path: Path) -> None:
+        """Ineligible cells in the heatmap z-matrix should be None."""
+        from inventory_lab.dashboard.components.figures import stockout_heatmap
+        from inventory_lab.dashboard.data_loader import load_artifacts
+
+        results_dir = _make_eligibility_results(tmp_path)
+        data = load_artifacts(results_dir)
+        fig = stockout_heatmap(
+            data.node_sku_kpis,
+            all_sku_ids=data.sku_ids_by_idx,
+            serviceable_sku_ids_by_node=data.serviceable_sku_ids_by_node,
+        )
+        z = fig.data[0].z
+        # retailer_0: serviceable [1001, 1002], ineligible 1003 (idx 2)
+        # retailer_1: serviceable [1001, 1003], ineligible 1002 (idx 1)
+        r0_row = z[0]  # retailer_0 sorts first
+        r1_row = z[1]
+        assert r0_row[2] is None, "retailer_0 / SKU 1003 should be None"
+        assert r1_row[1] is None, "retailer_1 / SKU 1002 should be None"
+        assert isinstance(r0_row[0], float), "eligible cell should be float"
+        assert isinstance(r1_row[0], float), "eligible cell should be float"
+
+    def test_heatmap_grey_shapes_for_ineligible(self, tmp_path: Path) -> None:
+        """Ineligible cells should have grey rectangle shapes."""
+        from inventory_lab.dashboard.components.figures import stockout_heatmap
+        from inventory_lab.dashboard.data_loader import load_artifacts
+
+        results_dir = _make_eligibility_results(tmp_path)
+        data = load_artifacts(results_dir)
+        fig = stockout_heatmap(
+            data.node_sku_kpis,
+            all_sku_ids=data.sku_ids_by_idx,
+            serviceable_sku_ids_by_node=data.serviceable_sku_ids_by_node,
+        )
+        shapes = fig.layout.shapes
+        assert len(shapes) == 2, f"Expected 2 grey shapes, got {len(shapes)}"
+        assert all(s.fillcolor == "rgba(128,128,128,0.5)" for s in shapes)
+
+    def test_heatmap_na_annotations_for_ineligible(self, tmp_path: Path) -> None:
+        """Ineligible cells should have N/A text annotations."""
+        from inventory_lab.dashboard.components.figures import stockout_heatmap
+        from inventory_lab.dashboard.data_loader import load_artifacts
+
+        results_dir = _make_eligibility_results(tmp_path)
+        data = load_artifacts(results_dir)
+        fig = stockout_heatmap(
+            data.node_sku_kpis,
+            all_sku_ids=data.sku_ids_by_idx,
+            serviceable_sku_ids_by_node=data.serviceable_sku_ids_by_node,
+        )
+        na_annotations = [a for a in fig.layout.annotations if a.text == "N/A"]
+        assert len(na_annotations) == 2
+
+    def test_bar_chart_none_for_ineligible_skus(self, tmp_path: Path) -> None:
+        """Ineligible SKUs should have None bar values (gaps)."""
+        from inventory_lab.dashboard.components.figures import fill_rate_by_node_sku
+        from inventory_lab.dashboard.data_loader import load_artifacts
+
+        results_dir = _make_eligibility_results(tmp_path)
+        data = load_artifacts(results_dir)
+        fig = fill_rate_by_node_sku(
+            data.node_sku_kpis,
+            all_sku_ids=data.sku_ids_by_idx,
+            serviceable_sku_ids_by_node=data.serviceable_sku_ids_by_node,
+        )
+        # 3 SKUs = 3 traces
+        assert len(fig.data) == 3
+        traces_by_name = {t.name: t for t in fig.data}
+        # SKU 1003 not at retailer_0 (sorted first), eligible at retailer_1
+        sku_1003 = traces_by_name["SKU 1003"]
+        assert sku_1003.x[0] is None, "SKU 1003 at retailer_0 should be None"
+        assert sku_1003.x[1] is not None, "SKU 1003 at retailer_1 should have value"
+        # SKU 1002 eligible at retailer_0, not at retailer_1
+        sku_1002 = traces_by_name["SKU 1002"]
+        assert sku_1002.x[0] is not None, "SKU 1002 at retailer_0 should have value"
+        assert sku_1002.x[1] is None, "SKU 1002 at retailer_1 should be None"
+
+    def test_bar_chart_all_skus_present_as_traces(self, tmp_path: Path) -> None:
+        """All SKUs from all_sku_ids should appear as traces even if only
+        eligible at some nodes."""
+        from inventory_lab.dashboard.components.figures import fill_rate_by_node_sku
+        from inventory_lab.dashboard.data_loader import load_artifacts
+
+        results_dir = _make_eligibility_results(tmp_path)
+        data = load_artifacts(results_dir)
+        fig = fill_rate_by_node_sku(
+            data.node_sku_kpis,
+            all_sku_ids=data.sku_ids_by_idx,
+            serviceable_sku_ids_by_node=data.serviceable_sku_ids_by_node,
+        )
+        trace_names = {t.name for t in fig.data}
+        assert trace_names == {"SKU 1001", "SKU 1002", "SKU 1003"}
+
+    def test_legacy_heatmap_no_none_cells(
+        self, synthetic_results: Path,
+    ) -> None:
+        """Without eligibility metadata, heatmap should use current behavior
+        (no None cells, no shapes)."""
+        from inventory_lab.dashboard.components.figures import stockout_heatmap
+        from inventory_lab.dashboard.data_loader import load_artifacts
+
+        data = load_artifacts(synthetic_results)
+        fig = stockout_heatmap(data.node_sku_kpis)
+        z = fig.data[0].z
+        for row in z:
+            for val in row:
+                assert val is not None, "Legacy heatmap should have no None cells"
+        assert len(fig.layout.shapes) == 0
+
+    def test_legacy_bar_chart_no_none_values(
+        self, synthetic_results: Path,
+    ) -> None:
+        """Without eligibility metadata, bar chart should use current behavior."""
+        from inventory_lab.dashboard.components.figures import fill_rate_by_node_sku
+        from inventory_lab.dashboard.data_loader import load_artifacts
+
+        data = load_artifacts(synthetic_results)
+        fig = fill_rate_by_node_sku(data.node_sku_kpis)
+        for trace in fig.data:
+            for val in trace.x:
+                assert val is not None, "Legacy bar chart should have no None values"
+
+    def test_node_sku_page_passes_eligibility(self, tmp_path: Path) -> None:
+        """The node_sku page callback should produce figures with eligibility handling."""
+        from inventory_lab.dashboard.app import create_app
+
+        results_dir = _make_eligibility_results(tmp_path)
+        create_app(results_dir)
+
+        from inventory_lab.dashboard.pages.node_sku import update_node_sku
+
+        fill_fig, heat_fig, _table = update_node_sku(None)
+        # Heatmap should have grey shapes for ineligible cells
+        assert len(heat_fig.layout.shapes) >= 1
+        # Bar chart should have None values for ineligible SKUs
+        has_none = any(
+            val is None for trace in fill_fig.data for val in trace.x
+        )
+        assert has_none, "Bar chart should have None values for ineligible SKUs"
+
+
 def _make_eligibility_results(
     tmp_path: Path, *, with_trajectories: bool = False
 ) -> Path:

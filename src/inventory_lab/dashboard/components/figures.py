@@ -175,8 +175,15 @@ def component_violin(episodes: pd.DataFrame) -> go.Figure:
 def fill_rate_by_node_sku(
     node_sku_kpis: pd.DataFrame,
     node_label_map: dict[str, str] | None = None,
+    all_sku_ids: list[int] | None = None,
+    serviceable_sku_ids_by_node: dict[str, list[int]] | None = None,
 ) -> go.Figure:
-    """Grouped bar chart: fill rate by node, colored by SKU."""
+    """Grouped bar chart: fill rate by node, colored by SKU.
+
+    When *all_sku_ids* and *serviceable_sku_ids_by_node* are provided,
+    ineligible (node, SKU) pairs render as gaps (``None`` bar values)
+    so every SKU occupies a consistent slot across nodes.
+    """
     if node_sku_kpis.empty:
         return _empty_figure("No node-SKU data available")
 
@@ -188,7 +195,7 @@ def fill_rate_by_node_sku(
         .reset_index()
     )
     nodes = sorted(grouped["node"].unique())
-    skus = sorted(grouped[sku_col].unique())
+    skus = sorted(all_sku_ids) if all_sku_ids else sorted(grouped[sku_col].unique())
 
     node_label_map = node_label_map or {}
     display_nodes = [node_label_map.get(n, str(n)) for n in nodes]
@@ -196,11 +203,18 @@ def fill_rate_by_node_sku(
     fig = go.Figure()
     for sku in skus:
         sku_data = grouped[grouped[sku_col] == sku]
+        values = []
+        for n in nodes:
+            svc = serviceable_sku_ids_by_node
+            if svc is not None and sku not in svc.get(str(n), []):
+                values.append(None)
+            elif n in sku_data["node"].values:
+                values.append(sku_data[sku_data["node"] == n]["fill_rate"].values[0])
+            else:
+                values.append(None)
         fig.add_trace(go.Bar(
             name=f"SKU {sku}",
-            x=[sku_data[sku_data["node"] == n]["fill_rate"].values[0]
-               if n in sku_data["node"].values else 0
-               for n in nodes],
+            x=values,
             y=display_nodes,
             orientation="h",
         ))
@@ -217,8 +231,15 @@ def fill_rate_by_node_sku(
 def stockout_heatmap(
     node_sku_kpis: pd.DataFrame,
     node_label_map: dict[str, str] | None = None,
+    all_sku_ids: list[int] | None = None,
+    serviceable_sku_ids_by_node: dict[str, list[int]] | None = None,
 ) -> go.Figure:
-    """Heatmap of stockout rate by (node, SKU)."""
+    """Heatmap of stockout rate by (node, SKU).
+
+    When eligibility metadata is provided, ineligible cells are rendered
+    as grey rectangles with an "N/A" annotation instead of a misleading
+    zero-stockout color.
+    """
     if node_sku_kpis.empty:
         return _empty_figure("No node-SKU data available")
 
@@ -232,26 +253,51 @@ def stockout_heatmap(
     grouped["stockout_rate"] = 1.0 - grouped["fill_rate"]
 
     nodes = sorted(grouped["node"].unique())
-    skus = sorted(grouped[sku_col].unique())
+    skus = sorted(all_sku_ids) if all_sku_ids else sorted(grouped[sku_col].unique())
 
     z = []
-    for node in nodes:
-        row = []
-        for sku in skus:
-            match = grouped[(grouped["node"] == node) & (grouped[sku_col] == sku)]
-            row.append(float(match["stockout_rate"].values[0]) if len(match) > 0 else 0)
+    ineligible_cells: list[tuple[int, int]] = []
+    for row_idx, node in enumerate(nodes):
+        row: list[float | None] = []
+        for col_idx, sku in enumerate(skus):
+            svc = serviceable_sku_ids_by_node
+            if svc is not None and sku not in svc.get(str(node), []):
+                row.append(None)
+                ineligible_cells.append((row_idx, col_idx))
+            else:
+                match = grouped[(grouped["node"] == node) & (grouped[sku_col] == sku)]
+                row.append(float(match["stockout_rate"].values[0]) if len(match) > 0 else 0)
         z.append(row)
 
     node_label_map = node_label_map or {}
     display_nodes = [node_label_map.get(n, str(n)) for n in nodes]
+    sku_labels = [f"SKU {s}" for s in skus]
 
     fig = go.Figure(go.Heatmap(
         z=z,
-        x=[f"SKU {s}" for s in skus],
+        x=sku_labels,
         y=display_nodes,
         colorscale="RdYlGn_r",
         colorbar_title="Stockout Rate",
+        hoverongaps=False,
     ))
+
+    for row_idx, col_idx in ineligible_cells:
+        fig.add_shape(
+            type="rect",
+            x0=col_idx - 0.5, x1=col_idx + 0.5,
+            y0=row_idx - 0.5, y1=row_idx + 0.5,
+            fillcolor="rgba(128,128,128,0.5)",
+            line_width=0,
+        )
+        fig.add_annotation(
+            x=sku_labels[col_idx],
+            y=display_nodes[row_idx],
+            text="N/A",
+            showarrow=False,
+            font=dict(size=10, color="white"),
+        )
+
     fig.update_layout(
         title="Stockout Rate Heatmap (Node x SKU)",
         template=_TEMPLATE,

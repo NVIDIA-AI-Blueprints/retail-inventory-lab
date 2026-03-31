@@ -68,8 +68,16 @@ def update_node_sku(selected_node: str | None):  # type: ignore[no-untyped-def]
     if selected_node:
         ns = ns[ns["node"] == selected_node]
 
-    fill_fig = fill_rate_by_node_sku(ns, node_label_map=label_map)
-    heat_fig = stockout_heatmap(ns, node_label_map=label_map)
+    fill_fig = fill_rate_by_node_sku(
+        ns, node_label_map=label_map,
+        all_sku_ids=data.sku_ids_by_idx or None,
+        serviceable_sku_ids_by_node=data.serviceable_sku_ids_by_node or None,
+    )
+    heat_fig = stockout_heatmap(
+        ns, node_label_map=label_map,
+        all_sku_ids=data.sku_ids_by_idx or None,
+        serviceable_sku_ids_by_node=data.serviceable_sku_ids_by_node or None,
+    )
 
     # Per-node service level comparison table
     if not ns.empty:
