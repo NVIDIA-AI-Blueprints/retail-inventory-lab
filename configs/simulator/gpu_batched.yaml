@@ -1,7 +1,9 @@
 name: gpu_batched_default
 device: cuda:1
+# device: cpu
 dtype: float32
 num_envs: 4096
+# num_envs: 32
 episode_horizon: 365
 reset_mode: masked_batched_reset
 on_device_metrics: true
