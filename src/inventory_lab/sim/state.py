@@ -26,6 +26,7 @@ Tensor shapes:
     cumulative_demand (B, N_ret, K)      float32  episode-level cumulative demand
     stockout_steps    (B, N_ret, K)      int64    count of steps with lost_sales > 0
     cumulative_inventory (B, N, K)       float32  sum of end-of-period on-hand (for turns)
+    inventory_after_arrivals (B, N, K)   float32  step-2 on-hand (I_{t-1} + arrivals)
 """
 
 from __future__ import annotations
@@ -84,6 +85,10 @@ class SimState:
         Sum of end-of-period on-hand inventory across all steps.
         Dividing by ``time_step`` gives the time-average inventory,
         used for inventory-turns and working-capital KPIs.
+    inventory_after_arrivals : Tensor, shape (B, N, K), float32
+        Start-of-period on-hand inventory after arrivals (step 2 value).
+        Equal to I_{t-1} + R_t before shipment deductions and demand.
+        Set by :func:`transition.step` during step 2.
     """
 
     # Core state (S)
@@ -105,6 +110,9 @@ class SimState:
     cumulative_demand: Tensor                # (B, N_ret, K)     float32
     stockout_steps: Tensor                   # (B, N_ret, K)     int64
     cumulative_inventory: Tensor             # (B, N, K)         float32
+
+    # Step-2 intermediate (set each step by transition.step)
+    inventory_after_arrivals: Tensor         # (B, N, K)         float32
 
     # Initial inventory template (N, K); applied on reset when set.
     _initial_inventory: Tensor | None = None
@@ -171,6 +179,7 @@ class SimState:
             cumulative_demand=_f(B, N_ret, K),
             stockout_steps=_i(B, N_ret, K),
             cumulative_inventory=_f(B, N, K),
+            inventory_after_arrivals=_f(B, N, K),
         )
 
     # -----------------------------------------------------------------------
@@ -262,3 +271,4 @@ class SimState:
         self.cumulative_demand[mask] = 0.0
         self.stockout_steps[mask] = 0
         self.cumulative_inventory[mask] = 0.0
+        self.inventory_after_arrivals[mask] = 0.0

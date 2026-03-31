@@ -93,6 +93,10 @@ class TestShapes:
         N_ret, K = baseline_scenario_dims["N_ret"], baseline_scenario_dims["K"]
         assert state.cumulative_demand.shape == (batch_size, N_ret, K)
 
+    def test_inventory_after_arrivals_shape(self, state, batch_size, baseline_scenario_dims):
+        N, K = baseline_scenario_dims["N"], baseline_scenario_dims["K"]
+        assert state.inventory_after_arrivals.shape == (batch_size, N, K)
+
 
 # ---------------------------------------------------------------------------
 # Dtype checks
@@ -118,6 +122,9 @@ class TestDtypes:
     def test_cumulative_cost_float32(self, state):
         assert state.cumulative_cost.dtype == torch.float32
 
+    def test_inventory_after_arrivals_float32(self, state):
+        assert state.inventory_after_arrivals.dtype == torch.float32
+
 
 # ---------------------------------------------------------------------------
 # Device placement
@@ -139,6 +146,7 @@ class TestDevicePlacement:
             st.cumulative_cost,
             st.cumulative_lost_sales,
             st.cumulative_demand,
+            st.inventory_after_arrivals,
         ]
         for t in tensors:
             assert t.device.type == target.type, (
@@ -170,6 +178,9 @@ class TestZeroInit:
     def test_cumulative_cost_all_zero(self, state):
         assert state.cumulative_cost.sum().item() == 0.0
 
+    def test_inventory_after_arrivals_all_zero(self, state):
+        assert state.inventory_after_arrivals.sum().item() == 0.0
+
 
 # ---------------------------------------------------------------------------
 # Masked reset
@@ -191,6 +202,7 @@ class TestMaskedReset:
         st.cumulative_cost[:] = 7.0
         st.cumulative_lost_sales[:] = 8.0
         st.cumulative_demand[:] = 9.0
+        st.inventory_after_arrivals[:] = 10.0
         return st
 
     def test_flagged_envs_zeroed(self, baseline_graph, device):
@@ -203,6 +215,7 @@ class TestMaskedReset:
         assert st.time_step[flagged].sum().item() == 0
         assert not st.done[flagged].any().item()
         assert st.cumulative_cost[flagged].sum().item() == 0.0
+        assert st.inventory_after_arrivals[flagged].sum().item() == 0.0
 
     def test_unflagged_envs_unchanged(self, baseline_graph, device):
         st = self._make_dirty_state(baseline_graph, device)

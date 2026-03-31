@@ -287,7 +287,7 @@ def run_rollout(
             if valid.any():
                 vi = batch_idx[valid]
                 vt = env_step[valid]
-                traj_inv[vi, vt] = state.inventory[valid]  # type: ignore[index]
+                traj_inv[vi, vt] = state.inventory_after_arrivals[valid]  # type: ignore[index]
                 traj_demand[vi, vt] = state.demand[valid]  # type: ignore[index]
                 traj_lost[vi, vt] = state.lost_sales[valid]  # type: ignore[index]
                 traj_costs[vi, vt] = state.costs[valid]  # type: ignore[index]
@@ -458,6 +458,7 @@ def _compute_batch_env_kpis(
         cumulative_demand=state.cumulative_demand[indices],
         stockout_steps=state.stockout_steps[indices],
         cumulative_inventory=state.cumulative_inventory[indices],
+        inventory_after_arrivals=state.inventory_after_arrivals[indices],
     )
     return compute_episode_kpis(sub, graph, cost_module)
 

@@ -178,6 +178,37 @@ class TestArrivals:
         # No arrivals, no demand (zero sampler), no shipments → inventory unchanged.
         torch.testing.assert_close(st.inventory, inv_before)
 
+    def test_inventory_after_arrivals_equals_prev_plus_arrivals(
+        self, graph, lead_time_module, zero_demand_sampler
+    ):
+        """inventory_after_arrivals == I_{t-1} + arrivals from pipeline slot 0."""
+        B = 2
+        st = _fresh_state(graph, lead_time_module, B=B, inventory_value=30.0)
+
+        e5_idx = graph.edge_id_to_idx["E-5"]
+        dst_idx = int(graph.edge_dst[e5_idx].item())
+        st.pipeline[:, e5_idx, 0, 0] = 7.0
+
+        inv_before = st.inventory.clone()
+
+        step(st, _zero_actions(B, graph), graph,
+             zero_demand_sampler, lead_time_module, episode_length=100)
+
+        expected = inv_before.clone()
+        expected[:, dst_idx, 0] += 7.0
+        torch.testing.assert_close(st.inventory_after_arrivals, expected)
+
+    def test_inventory_after_arrivals_shape_and_device(
+        self, graph, lead_time_module, zero_demand_sampler
+    ):
+        """inventory_after_arrivals has shape (B, N, K) on the correct device."""
+        B = 4
+        st = _fresh_state(graph, lead_time_module, B=B)
+        step(st, _zero_actions(B, graph), graph,
+             zero_demand_sampler, lead_time_module, episode_length=100)
+        assert st.inventory_after_arrivals.shape == (B, graph.num_nodes, graph.num_skus)
+        assert st.inventory_after_arrivals.device == st.inventory.device
+
 
 # ---------------------------------------------------------------------------
 # Step 7 & 8: Demand and fulfillment

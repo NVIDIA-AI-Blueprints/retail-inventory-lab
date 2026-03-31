@@ -454,11 +454,13 @@ class TestTrajectory:
     def test_trajectory_inventory_lost_sales_consistency(
         self, graph, policy, cost_module, demand_sampler, lead_time_module
     ):
-        """When lost_sales > 0 at a retailer, end-of-period inventory must be 0.
+        """Trajectory inventory (step-2, after arrivals) is temporally consistent
+        with demand and lost_sales from the same period.
 
-        This guards against the temporal misalignment where inventory is
-        recorded pre-step but demand/lost_sales are recorded post-step.
-        All trajectory quantities at time index t must be from the same period.
+        Invariant: lost_sales >= max(0, demand - inventory_after_arrivals) at
+        every retailer.  Equality holds when the retailer has no outbound
+        shipments; the >= direction holds generally because outbound shipments
+        can only reduce post-shipment inventory further.
         """
         T = 30
         num_ep = 4
@@ -478,22 +480,22 @@ class TestTrajectory:
         traj = result.trajectories
         assert traj is not None
 
-        inv = traj["inventory"]          # (num_ep, T, N, K)
+        inv = traj["inventory"]          # (num_ep, T, N, K) — step-2 values
+        demand = traj["demand"]          # (num_ep, T, N_ret, K)
         lost = traj["lost_sales"]        # (num_ep, T, N_ret, K)
 
         retailer_idxs = torch.where(graph.retailer_mask.cpu())[0]
 
         for r_dim, r_node in enumerate(retailer_idxs):
-            inv_ret = inv[:, :, r_node, :]     # (num_ep, T, K)
-            lost_ret = lost[:, :, r_dim, :]    # (num_ep, T, K)
+            inv_ret = inv[:, :, r_node, :]       # (num_ep, T, K)
+            demand_ret = demand[:, :, r_dim, :]  # (num_ep, T, K)
+            lost_ret = lost[:, :, r_dim, :]      # (num_ep, T, K)
 
-            has_lost = lost_ret > 0
-            if has_lost.any():
-                inv_where_lost = inv_ret[has_lost]
-                assert (inv_where_lost.abs() < 1e-5).all(), (
-                    f"Retailer {r_node}: inventory must be 0 when lost_sales > 0, "
-                    f"but found max={inv_where_lost.max().item():.4f}"
-                )
+            lower_bound = (demand_ret - inv_ret).clamp(min=0)
+            assert (lost_ret >= lower_bound - 1e-5).all(), (
+                f"Retailer {r_node}: lost_sales must be >= "
+                f"max(0, demand - inv_after_arrivals)"
+            )
 
 
 # ---------------------------------------------------------------------------

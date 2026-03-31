@@ -121,6 +121,7 @@ def step(
     #  by skipping inventory deduction in Step 5 per data_contract.md.)
     # ------------------------------------------------------------------
     inv_avail = state.inventory + arrivals  # (B, N, K)
+    state.inventory_after_arrivals = inv_avail
 
     # ------------------------------------------------------------------
     # Step 3. Controller action.
