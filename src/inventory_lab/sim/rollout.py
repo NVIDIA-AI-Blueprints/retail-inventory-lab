@@ -130,10 +130,12 @@ def run_rollout(
         Total number of complete episodes to collect.
     seeds:
         Optional list of seeds for reproducibility.
-        Length must be >= *num_episodes*.  Each env slot has its own
-        generator seeded from the episode seed, ensuring that episode
-        outcomes depend only on their own seed (not on the full seed
-        list or batch size).  If ``None``, sequential integers are used.
+        Length must be >= *num_episodes*.  A single rollout-level
+        generator is seeded from ``seeds[0]`` and shared across all
+        envs.  Reproducibility is guaranteed per-rollout: same seed
+        list + same ``num_envs`` = identical results.  Per-episode
+        isolation across different batch sizes is *not* guaranteed.
+        If ``None``, sequential integers are used.
     store_trajectories:
         When ``True``, pre-allocate and fill per-step trajectory tensors
         on-device, then transfer to CPU at the end.
@@ -159,34 +161,31 @@ def run_rollout(
     F = graph.num_actions
 
     # ---------------------------------------------------------------
-    # Seed management — per-env generators
+    # Seed management — single rollout-level generator
     # ---------------------------------------------------------------
     if seeds is not None and len(seeds) < num_episodes:
         raise ValueError(
             f"seeds list length ({len(seeds)}) < num_episodes ({num_episodes})"
         )
 
-    # Per-env generators: each env slot has its own RNG, seeded from
-    # the episode seed.  This ensures that episode outcomes depend
-    # only on their own seed, not on the full seed list or batch size.
-    env_gens: list[torch.Generator] = []
-    for _b in range(B):
-        g = torch.Generator(device=dev)
-        env_gens.append(g)
+    # Single generator shared across all envs.  Batched sample(B) calls
+    # draw B independent samples in one kernel launch instead of B
+    # sequential single-sample calls.
+    rollout_gen = torch.Generator(device=dev)
+    initial_seed = seeds[0] if seeds is not None else 0
+    rollout_gen.manual_seed(initial_seed)
 
-    # Track which episode seed each env slot is currently running.
-    seed_cursor = 0  # index into the seeds list
-    env_seed: list[int] = []  # current seed for each env slot
+    # Track which episode seed each env slot is currently running
+    # (metadata only — does not drive per-env generators).
+    seed_cursor = 0
+    env_seed: list[int] = []
     for _b in range(B):
         if seed_cursor < num_episodes:
             s = seeds[seed_cursor] if seeds is not None else seed_cursor
             env_seed.append(s)
-            env_gens[_b].manual_seed(s)
             seed_cursor += 1
         else:
-            # More envs than episodes — these slots won't contribute.
             env_seed.append(-1)
-            env_gens[_b].manual_seed(0)
 
     # ---------------------------------------------------------------
     # State initialization
@@ -252,21 +251,9 @@ def run_rollout(
                 vt = env_step[valid]
                 traj_actions[vi, vt] = actions[valid]  # type: ignore[index]
 
-        # --- Per-env sampling for lead-times and demand ---
-        # Keep sampling order aligned with the transition order when using
-        # a shared per-env RNG stream.
-        demand_parts: list[Tensor] = []
-        lt_parts: list[Tensor] = []
-        for b in range(B):
-            lt_sample = lead_time_module.sample(1, generator=env_gens[b])
-            if lt_sample.dim() == 2:
-                # Fixed mode: (E, K) — expand to (1, E, K) for stacking
-                lt_parts.append(lt_sample.unsqueeze(0))
-            else:
-                lt_parts.append(lt_sample)  # (1, E, K)
-            demand_parts.append(demand_sampler.sample(1, generator=env_gens[b]))
-        demand_batch = torch.cat(demand_parts, dim=0)     # (B, N_ret, K)
-        lt_batch = torch.cat(lt_parts, dim=0)             # (B, E, K)
+        # --- Batched sampling for lead-times and demand ---
+        lt_batch = lead_time_module.sample(B, generator=rollout_gen)   # (B, E, K) or (E, K)
+        demand_batch = demand_sampler.sample(B, generator=rollout_gen)  # (B, N_ret, K)
 
         # --- Transition step ---
         _reward = step(
@@ -366,17 +353,16 @@ def run_rollout(
             # --- Masked reset for done envs ---
             reset_mask = done_mask.clone()
 
-            # Update seed tracking and reseed generators for reset envs
+            # Update seed tracking for metadata (no per-env reseed needed;
+            # the shared rollout generator continues its RNG stream).
             reset_indices = torch.where(reset_mask)[0]
             for idx_t in reset_indices:
                 b = idx_t.item()
                 if seed_cursor < num_episodes and seeds is not None:
                     env_seed[b] = seeds[seed_cursor]
-                    env_gens[b].manual_seed(seeds[seed_cursor])
                     seed_cursor += 1
                 elif seed_cursor < num_episodes:
                     env_seed[b] = seed_cursor
-                    env_gens[b].manual_seed(seed_cursor)
                     seed_cursor += 1
 
             state.reset(reset_mask)
