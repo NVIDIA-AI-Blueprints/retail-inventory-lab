@@ -13,7 +13,7 @@ parameters:
   #   S ~= s + Q*
   #   Q* = sqrt(2*K*mu / h)
   #   z = Phi^{-1}(p / (p + h))
-  # Values below are configured explicitly per SKU.
+  # Only serviceable SKUs per node are included (see compiled_edge_skus.csv).
   warehouse_0:
     per_sku:
       1001: {s: 113, S: 223}
@@ -23,18 +23,13 @@ parameters:
       1005: {s: 137, S: 257}
       1006: {s: 107, S: 215}
       1007: {s: 128, S: 245}
-      1008: {s: 95, S: 197}
       1009: {s: 116, S: 227}
       1010: {s: 104, S: 210}
   warehouse_1:
     per_sku:
       1001: {s: 147, S: 270}
-      1002: {s: 129, S: 244}
       1003: {s: 161, S: 288}
       1004: {s: 115, S: 224}
-      1005: {s: 175, S: 307}
-      1006: {s: 139, S: 259}
-      1007: {s: 166, S: 296}
       1008: {s: 120, S: 232}
       1009: {s: 152, S: 277}
       1010: {s: 134, S: 251}
@@ -43,22 +38,13 @@ parameters:
       1001: {s: 75, S: 130}
       1002: {s: 67, S: 119}
       1003: {s: 83, S: 140}
-      1004: {s: 59, S: 108}
       1005: {s: 91, S: 151}
-      1006: {s: 71, S: 125}
       1007: {s: 85, S: 143}
-      1008: {s: 63, S: 114}
-      1009: {s: 77, S: 133}
-      1010: {s: 69, S: 122}
   retailer_1:
     per_sku:
       1001: {s: 33, S: 78}
-      1002: {s: 29, S: 71}
       1003: {s: 36, S: 83}
       1004: {s: 25, S: 65}
-      1005: {s: 40, S: 88}
-      1006: {s: 31, S: 74}
-      1007: {s: 37, S: 85}
       1008: {s: 26, S: 67}
       1009: {s: 34, S: 80}
       1010: {s: 30, S: 73}
@@ -72,7 +58,8 @@ notes:
     retailer_1 (node 5): demand ~25/day, fastest resupply = 1d from warehouse_1.
     These values are initial placeholders and should be tuned during evaluation studies.
     This policy is configured per node and per SKU, and uses SKU-specific
-    thresholds in this baseline.
+    thresholds in this baseline. Only serviceable SKUs (those with at least one
+    inbound edge in compiled_edge_skus.csv) are included.
     When edge_selection is 'primary_inbound', the full order quantity (S - IP) is
     placed on the inbound edge with the lowest priority_rank from compiled_edges.csv.
     Ties are broken by edge_id lexicographic order. For multi-source nodes, only the
@@ -81,3 +68,4 @@ notes:
   validation_rules:
     - s_must_be_less_than_S
     - node_must_exist_and_be_controllable
+    - sku_must_be_serviceable_at_node

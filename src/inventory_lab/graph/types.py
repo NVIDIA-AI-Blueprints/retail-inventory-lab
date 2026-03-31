@@ -161,6 +161,32 @@ class CompiledGraph:
 
     device: torch.device
 
+    def serviceable_sku_ids(self, node_idx: int) -> set[int]:
+        """Return the set of SKU IDs reachable at *node_idx* via inbound edges.
+
+        A SKU is serviceable at a node if at least one inbound edge carries it
+        (``edge_sku_mask[e, k]`` is True for some inbound edge *e*).  Supplier
+        nodes have no inbound edges and return an empty set.
+        """
+        sku_idx_to_id = {idx: sid for sid, idx in self.sku_id_to_idx.items()}
+        inbound = self.inbound_edges[node_idx]
+        valid_inbound = inbound[inbound >= 0]
+        if valid_inbound.numel() == 0:
+            return set()
+        serviceable_mask = self.edge_sku_mask[valid_inbound].any(dim=0)
+        return {
+            sku_idx_to_id[int(k)]
+            for k in serviceable_mask.nonzero(as_tuple=False).flatten().tolist()
+        }
+
+    def serviceable_skus_by_node(self) -> dict[str, set[int]]:
+        """Return ``{node_name: set_of_serviceable_sku_ids}`` for every node."""
+        result: dict[str, set[int]] = {}
+        for n_idx in range(self.num_nodes):
+            name = self.node_idx_to_name[n_idx]
+            result[name] = self.serviceable_sku_ids(n_idx)
+        return result
+
 
 # ---------------------------------------------------------------------------
 # Node type and lane type enumerations used when building tensors

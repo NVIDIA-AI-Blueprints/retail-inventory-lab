@@ -23,7 +23,10 @@ from typing import Any
 import torch
 from torch import Tensor
 
-from inventory_lab.config.experiment import ExperimentConfig
+from inventory_lab.config.experiment import (
+    ExperimentConfig,
+    validate_experiment_consistency,
+)
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.policies.ss_policy import SSPolicy
@@ -117,6 +120,13 @@ def run_monte_carlo_evaluation(
 
     # --- Build components ---
     graph = compile_graph(experiment_config.network, device=device)
+    consistency_errors = validate_experiment_consistency(experiment_config, graph)
+    if consistency_errors:
+        details = "\n".join(f"- {msg}" for msg in consistency_errors)
+        raise ValueError(
+            "Experiment config is inconsistent with compiled graph:\n"
+            f"{details}"
+        )
     cost_module = CostModule(experiment_config.cost, graph, device=device)
     demand_sampler = DemandSampler(experiment_config.demand, graph, device=device)
     lead_time_module = LeadTimeModule(
@@ -232,11 +242,19 @@ def run_monte_carlo_evaluation(
             "num_episodes": len(all_episode_records),
             "num_envs_per_rollout": sim_cfg.num_envs,
             "episode_horizon": sim_cfg.episode_horizon,
-            # Ordered node labels aligned with tensor node index.
             "node_labels_by_idx": [
                 graph.node_idx_to_name.get(i, f"node_{i}")
                 for i in range(graph.num_nodes)
             ],
+            "sku_ids_by_idx": [
+                sid for sid, _ in sorted(
+                    graph.sku_id_to_idx.items(), key=lambda x: x[1]
+                )
+            ],
+            "serviceable_sku_ids_by_node": {
+                name: sorted(skus)
+                for name, skus in graph.serviceable_skus_by_node().items()
+            },
         },
     )
 
@@ -260,13 +278,20 @@ def _build_initial_inventory_fn(
     K = graph.num_skus
     dev = torch.device(device)
 
-    # Build (N, K) initial inventory tensor from config
+    # Build (N, K) initial inventory tensor from config.
+    # Values may be scalars (broadcast to all SKUs) or dicts keyed by sku_id.
     init_inv = torch.zeros(N, K, dtype=torch.float32, device=dev)
 
-    # Get per-node values from the config (extra fields beyond sku_broadcast)
     for node_name, value in inv_cfg.model_extra.items():
         idx = _node_name_to_idx(node_name, graph)
-        if idx is not None:
+        if idx is None:
+            continue
+        if isinstance(value, dict):
+            for sku_id, qty in value.items():
+                k_idx = graph.sku_id_to_idx.get(int(sku_id))
+                if k_idx is not None:
+                    init_inv[idx, k_idx] = float(qty)
+        else:
             init_inv[idx, :] = float(value)
 
     # Supplier gets large sentinel value (infinite stock model)
@@ -367,14 +392,21 @@ def _extract_node_sku_records(
         if graph.retailer_mask[n_idx]:
             retailer_indices.append(n_idx)
 
+    sku_idx_to_id = {idx: sid for sid, idx in graph.sku_id_to_idx.items()}
+
     for r_local, n_idx in enumerate(retailer_indices):
         node_name = graph.node_idx_to_name.get(n_idx, f"node_{n_idx}")
+        serviceable = graph.serviceable_sku_ids(n_idx)
         for k in range(K):
+            sku_id = sku_idx_to_id.get(k)
+            if sku_id is not None and sku_id not in serviceable:
+                continue
             rec: dict[str, Any] = {
                 "episode_id": episode_id,
                 "node": node_name,
                 "node_idx": n_idx,
                 "sku_idx": k,
+                "sku_id": sku_id,
                 "fill_rate": float(fr[r_local, k].item()),  # type: ignore[union-attr]
             }
             if stockout_rate_ns is not None:

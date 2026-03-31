@@ -561,12 +561,6 @@ class TestCapacityPools:
         caps = baseline_graph.capacity_pools
         assert caps.pool_bucket_daily_caps.shape == (1, 4)
 
-    def test_bucket_daily_caps_distinct(self, baseline_graph):
-        """Each bucket should have a different daily cap (Q1-Q4 differ)."""
-        caps = baseline_graph.capacity_pools
-        daily_caps = caps.pool_bucket_daily_caps[0]  # (4,) for pool 0
-        assert daily_caps.unique().numel() == 4
-
     def test_bucket_day_boundaries(self, baseline_graph):
         """Bucket boundaries should cover ~365 days."""
         caps = baseline_graph.capacity_pools
@@ -580,8 +574,8 @@ class TestCapacityPools:
         import pytest
         caps = baseline_graph.capacity_pools
         daily_caps = caps.pool_bucket_daily_caps[0].tolist()
-        # Q1: 5000/90, Q2: 6000/91, Q3: 5500/92, Q4: 7000/92
-        assert daily_caps[0] == pytest.approx(5000.0 / 90, rel=1e-3)
-        assert daily_caps[1] == pytest.approx(6000.0 / 91, rel=1e-3)
-        assert daily_caps[2] == pytest.approx(5500.0 / 92, rel=1e-3)
-        assert daily_caps[3] == pytest.approx(7000.0 / 92, rel=1e-3)
+        # All buckets have capacity_value=1e9; durations: Q1=90d, Q2=91d, Q3=92d, Q4=92d
+        assert daily_caps[0] == pytest.approx(1e9 / 90, rel=1e-3)
+        assert daily_caps[1] == pytest.approx(1e9 / 91, rel=1e-3)
+        assert daily_caps[2] == pytest.approx(1e9 / 92, rel=1e-3)
+        assert daily_caps[3] == pytest.approx(1e9 / 92, rel=1e-3)

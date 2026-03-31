@@ -180,21 +180,22 @@ def fill_rate_by_node_sku(
     if node_sku_kpis.empty:
         return _empty_figure("No node-SKU data available")
 
-    # Average fill rate across episodes per (node, sku)
+    sku_col = "sku_id" if "sku_id" in node_sku_kpis.columns else "sku_idx"
+
     grouped = (
-        node_sku_kpis.groupby(["node", "sku_idx"])["fill_rate"]
+        node_sku_kpis.groupby(["node", sku_col])["fill_rate"]
         .mean()
         .reset_index()
     )
     nodes = sorted(grouped["node"].unique())
-    skus = sorted(grouped["sku_idx"].unique())
+    skus = sorted(grouped[sku_col].unique())
 
     node_label_map = node_label_map or {}
     display_nodes = [node_label_map.get(n, str(n)) for n in nodes]
 
     fig = go.Figure()
     for sku in skus:
-        sku_data = grouped[grouped["sku_idx"] == sku]
+        sku_data = grouped[grouped[sku_col] == sku]
         fig.add_trace(go.Bar(
             name=f"SKU {sku}",
             x=[sku_data[sku_data["node"] == n]["fill_rate"].values[0]
@@ -221,21 +222,23 @@ def stockout_heatmap(
     if node_sku_kpis.empty:
         return _empty_figure("No node-SKU data available")
 
+    sku_col = "sku_id" if "sku_id" in node_sku_kpis.columns else "sku_idx"
+
     grouped = (
-        node_sku_kpis.groupby(["node", "sku_idx"])["fill_rate"]
+        node_sku_kpis.groupby(["node", sku_col])["fill_rate"]
         .mean()
         .reset_index()
     )
     grouped["stockout_rate"] = 1.0 - grouped["fill_rate"]
 
     nodes = sorted(grouped["node"].unique())
-    skus = sorted(grouped["sku_idx"].unique())
+    skus = sorted(grouped[sku_col].unique())
 
     z = []
     for node in nodes:
         row = []
         for sku in skus:
-            match = grouped[(grouped["node"] == node) & (grouped["sku_idx"] == sku)]
+            match = grouped[(grouped["node"] == node) & (grouped[sku_col] == sku)]
             row.append(float(match["stockout_rate"].values[0]) if len(match) > 0 else 0)
         z.append(row)
 

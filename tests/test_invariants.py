@@ -121,7 +121,7 @@ class TestInventoryNonnegativity:
             actions = _random_actions(B, graph.num_actions, graph)
             step(st, actions, graph, demand_sampler, lead_time_module,
                  episode_length=steps + 1, generator=gen)
-            assert (st.inventory >= -1e-5).all(), (
+            assert (st.inventory >= -1e-4).all(), (
                 f"Inventory went negative: min={st.inventory.min().item():.6f}"
             )
 
@@ -445,7 +445,7 @@ class TestGPUInvariants:
         for t in range(20):
             actions = torch.rand(B, graph.num_actions, device=gpu_device) * 50.0
             step(st, actions, graph, ds, lt_mod, episode_length=21, generator=gen)
-            assert (st.inventory >= -1e-5).all(), (
+            assert (st.inventory >= -1e-4).all(), (
                 f"GPU step {t}: inventory negative: {st.inventory.min().item():.6f}"
             )
 

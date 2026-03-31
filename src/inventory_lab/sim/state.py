@@ -197,13 +197,19 @@ class SimState:
         if sim_config.initial_inventory is not None:
             extra = sim_config.initial_inventory.model_extra or {}
             for node_name, value in extra.items():
-                # Find node index from name
                 idx = None
                 for n_idx, n_name in graph.node_idx_to_name.items():
                     if n_name == node_name:
                         idx = n_idx
                         break
-                if idx is not None:
+                if idx is None:
+                    continue
+                if isinstance(value, dict):
+                    for sku_id, qty in value.items():
+                        k_idx = graph.sku_id_to_idx.get(int(sku_id))
+                        if k_idx is not None:
+                            init_inv[idx, k_idx] = float(qty)
+                else:
                     init_inv[idx, :] = float(value)
 
         self._initial_inventory = init_inv

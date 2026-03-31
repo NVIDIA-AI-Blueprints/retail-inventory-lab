@@ -196,6 +196,8 @@ def validate_experiment_consistency(
         if graph.retailer_mask[i]
     }
 
+    serviceable_skus_by_node = graph.serviceable_skus_by_node()
+
     # Demand target_nodes must be retailer nodes
     sku_ids = set(graph.sku_id_to_idx.keys())
     for name in config.demand.target_nodes:
@@ -207,14 +209,34 @@ def validate_experiment_consistency(
             continue
         demand_params = config.demand.target_nodes[name]
         if demand_params.per_sku is not None:
+            serviceable = serviceable_skus_by_node.get(name, set())
             for sku_id in demand_params.per_sku:
                 if int(sku_id) not in sku_ids:
                     errors.append(
                         f"Demand target_node '{name}' has unknown sku_id "
                         f"'{sku_id}' not in graph sku_ids: {sorted(sku_ids)}"
                     )
+            unsupported = sorted(
+                int(sku_id)
+                for sku_id in demand_params.per_sku
+                if int(sku_id) in sku_ids and int(sku_id) not in serviceable
+            )
+            if unsupported:
+                errors.append(
+                    f"Demand target_node '{name}' includes sku_ids with no inbound "
+                    f"supply path: {unsupported}. "
+                    f"Serviceable sku_ids for this node: {sorted(serviceable)}"
+                )
+        else:
+            serviceable = serviceable_skus_by_node.get(name, set())
+            if serviceable and serviceable != sku_ids:
+                errors.append(
+                    f"Demand target_node '{name}' uses scalar mean/std for all "
+                    f"SKUs, but only a subset is serviceable via inbound edges: "
+                    f"{sorted(serviceable)}. Use per_sku for this node."
+                )
 
-    # Policy parameter nodes must be known nodes
+    # Policy parameter nodes must be known nodes with serviceable SKUs
     for name in config.policy.parameters:
         if name not in node_names:
             errors.append(
@@ -222,13 +244,66 @@ def validate_experiment_consistency(
                 f"{sorted(node_names)}"
             )
             continue
+        serviceable = serviceable_skus_by_node.get(name, set())
         params = config.policy.parameters[name]
         if params.per_sku is not None:
             for sku_id in params.per_sku:
-                if int(sku_id) not in sku_ids:
+                sid = int(sku_id)
+                if sid not in sku_ids:
                     errors.append(
                         f"Policy parameter node '{name}' has unknown sku_id "
                         f"'{sku_id}' not in graph sku_ids: {sorted(sku_ids)}"
+                    )
+                elif sid not in serviceable:
+                    errors.append(
+                        f"Policy parameter node '{name}' includes sku_id "
+                        f"{sid} with no inbound supply path. "
+                        f"Serviceable sku_ids: {sorted(serviceable)}"
+                    )
+        else:
+            if serviceable and serviceable != sku_ids:
+                errors.append(
+                    f"Policy parameter node '{name}' uses scalar s/S for all "
+                    f"SKUs, but only a subset is serviceable via inbound edges: "
+                    f"{sorted(serviceable)}. Use per_sku for this node."
+                )
+
+    # Initial inventory: reject ineligible SKU entries
+    supplier_names = {
+        graph.node_idx_to_name[i]
+        for i in range(graph.num_nodes)
+        if graph.supplier_mask[i]
+    }
+    inv_cfg = config.simulator.initial_inventory
+    if inv_cfg is not None:
+        extra = inv_cfg.model_extra or {}
+        for node_name, value in extra.items():
+            if node_name not in node_names:
+                continue
+            if node_name in supplier_names:
+                continue
+            serviceable = serviceable_skus_by_node.get(node_name, set())
+            if isinstance(value, dict):
+                for sku_id in value:
+                    sid = int(sku_id)
+                    if sid not in sku_ids:
+                        errors.append(
+                            f"Initial inventory node '{node_name}' has unknown "
+                            f"sku_id {sid} not in graph sku_ids: {sorted(sku_ids)}"
+                        )
+                    elif sid not in serviceable:
+                        errors.append(
+                            f"Initial inventory node '{node_name}' includes "
+                            f"sku_id {sid} with no inbound supply path. "
+                            f"Serviceable sku_ids: {sorted(serviceable)}"
+                        )
+            else:
+                if serviceable and serviceable != sku_ids:
+                    errors.append(
+                        f"Initial inventory node '{node_name}' uses scalar value "
+                        f"broadcast to all SKUs, but only a subset is serviceable "
+                        f"via inbound edges: {sorted(serviceable)}. "
+                        f"Use per_sku initial inventory for this node."
                     )
 
     # Cost holding_cost / lost_sales_penalty / fixed_order_cost node names

@@ -168,36 +168,38 @@ class TestReproducibility:
 
 
 class TestStatistics:
-    def test_retailer0_mean(self, sampler, demand_config):
-        """Sample mean for retailer_0 should be close to configured mean=30."""
+    def test_retailer0_mean(self, sampler, demand_config, baseline_graph):
+        """Sample mean across all K SKU slots for retailer_0 should match
+        the average of configured per-SKU means (zero for unconfigured)."""
         B = 8192
+        K = baseline_graph.num_skus
         out = sampler.sample(B)
-        # retailer_0 is index 0 in N_ret dimension
         mean_val = out[:, 0, :].mean().item()
         node_cfg = demand_config.target_nodes["retailer_0"]
-        configured_mean = (
-            node_cfg.mean
-            if node_cfg.mean is not None
-            else node_cfg.per_sku[1001].mean
-        )
-        # Allow 5% tolerance
-        assert abs(mean_val - configured_mean) < configured_mean * 0.05, (
-            f"Expected mean ~{configured_mean}, got {mean_val:.2f}"
+        if node_cfg.per_sku is not None:
+            total_mean = sum(p.mean for p in node_cfg.per_sku.values())
+            expected = total_mean / K
+        else:
+            expected = node_cfg.mean
+        assert abs(mean_val - expected) < expected * 0.05, (
+            f"Expected mean ~{expected:.2f}, got {mean_val:.2f}"
         )
 
-    def test_retailer1_mean(self, sampler, demand_config):
-        """Sample mean for retailer_1 should be close to configured mean=25."""
+    def test_retailer1_mean(self, sampler, demand_config, baseline_graph):
+        """Sample mean across all K SKU slots for retailer_1 should match
+        the average of configured per-SKU means (zero for unconfigured)."""
         B = 8192
+        K = baseline_graph.num_skus
         out = sampler.sample(B)
         mean_val = out[:, 1, :].mean().item()
         node_cfg = demand_config.target_nodes["retailer_1"]
-        configured_mean = (
-            node_cfg.mean
-            if node_cfg.mean is not None
-            else node_cfg.per_sku[1001].mean
-        )
-        assert abs(mean_val - configured_mean) < configured_mean * 0.05, (
-            f"Expected mean ~{configured_mean}, got {mean_val:.2f}"
+        if node_cfg.per_sku is not None:
+            total_mean = sum(p.mean for p in node_cfg.per_sku.values())
+            expected = total_mean / K
+        else:
+            expected = node_cfg.mean
+        assert abs(mean_val - expected) < expected * 0.05, (
+            f"Expected mean ~{expected:.2f}, got {mean_val:.2f}"
         )
 
     def test_per_sku_means_can_differ(self, baseline_graph, device):

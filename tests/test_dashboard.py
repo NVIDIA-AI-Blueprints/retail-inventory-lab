@@ -468,6 +468,139 @@ class TestFigures:
         assert format_node_display_name("crossdock_12") == "Crossdock 12"
 
 
+class TestEligibilityFiltering:
+    """Verify that dashboard data loader and trajectory page respect eligibility."""
+
+    def test_data_loader_parses_eligibility_metadata(self, tmp_path: Path) -> None:
+        """DashboardData should contain sku_ids_by_idx and
+        serviceable_sku_ids_by_node when present in summary.json."""
+        from inventory_lab.dashboard.data_loader import load_artifacts
+
+        results_dir = _make_eligibility_results(tmp_path)
+        data = load_artifacts(results_dir)
+
+        assert data.sku_ids_by_idx == [1001, 1002, 1003]
+        assert data.serviceable_sku_ids_by_node["retailer_0"] == [1001, 1002]
+        assert data.serviceable_sku_ids_by_node["retailer_1"] == [1001, 1003]
+
+    def test_trajectory_sku_options_filtered_by_node(self, tmp_path: Path) -> None:
+        """_sku_options_for_node should return only serviceable SKUs."""
+        from inventory_lab.dashboard.app import create_app
+
+        results_dir = _make_eligibility_results(tmp_path, with_trajectories=True)
+        create_app(results_dir)
+
+        from inventory_lab.dashboard.data_loader import get_cached_data
+        from inventory_lab.dashboard.pages.trajectories import _sku_options_for_node
+
+        data = get_cached_data()
+
+        # retailer_0 (idx 3) serviceable: [1001, 1002]
+        opts = _sku_options_for_node(data, 3)
+        values = [o["value"] for o in opts]
+        labels = [o["label"] for o in opts]
+        assert 0 in values  # idx 0 = 1001
+        assert 1 in values  # idx 1 = 1002
+        assert 2 not in values  # idx 2 = 1003 not serviceable at retailer_0
+        assert all("SKU 100" in lbl for lbl in labels)
+
+    def test_legacy_artifacts_show_all_skus(
+        self, synthetic_results_with_trajectories: Path
+    ) -> None:
+        """Without eligibility metadata, all SKU indices should appear."""
+        from inventory_lab.dashboard.app import create_app
+
+        create_app(synthetic_results_with_trajectories)
+
+        from inventory_lab.dashboard.data_loader import get_cached_data
+        from inventory_lab.dashboard.pages.trajectories import _sku_options_for_node
+
+        data = get_cached_data()
+        opts = _sku_options_for_node(data, 3)
+        assert len(opts) >= 1
+
+
+def _make_eligibility_results(
+    tmp_path: Path, *, with_trajectories: bool = False
+) -> Path:
+    """Create synthetic results with eligibility metadata."""
+    results_dir = tmp_path / "results" / "elig_test" / "20260331_120000"
+    results_dir.mkdir(parents=True)
+
+    summary = {
+        "experiment_name": "elig_test",
+        "num_episodes": 4,
+        "num_seeds": 1,
+        "wall_clock_seconds": 0.5,
+        "node_labels_by_idx": [
+            "supplier_0", "warehouse_0", "warehouse_1",
+            "retailer_0", "retailer_1",
+        ],
+        "sku_ids_by_idx": [1001, 1002, 1003],
+        "serviceable_sku_ids_by_node": {
+            "supplier_0": [],
+            "warehouse_0": [1001, 1002, 1003],
+            "warehouse_1": [1001, 1003],
+            "retailer_0": [1001, 1002],
+            "retailer_1": [1001, 1003],
+        },
+        "metrics": {
+            "total_cost": {"mean": 5000.0, "std": 500.0,
+                           "q0.05": 4200.0, "q0.5": 5000.0, "q0.95": 5800.0},
+            "fill_rate": {"mean": 0.85, "std": 0.05,
+                          "q0.05": 0.78, "q0.5": 0.85, "q0.95": 0.92},
+        },
+    }
+    with open(results_dir / "summary.json", "w") as f:
+        json.dump(summary, f)
+
+    episodes = pd.DataFrame({
+        "episode_id": list(range(4)),
+        "seed": [42] * 4,
+        "total_cost": [5000 + i * 100 for i in range(4)],
+        "holding_cost": [1000] * 4,
+        "lost_sales_cost": [2000] * 4,
+        "fixed_cost": [500] * 4,
+        "variable_cost": [800] * 4,
+        "shipping_cost": [500] * 4,
+        "fill_rate": [0.85] * 4,
+        "service_level": [0.90] * 4,
+        "stockout_events": [0.10] * 4,
+        "inventory_turns": [12.0] * 4,
+        "working_capital_proxy": [2500.0] * 4,
+    })
+    episodes.to_parquet(results_dir / "episodes.parquet", index=False)
+
+    node_sku_records = []
+    # Only serviceable pairs
+    for ep in range(4):
+        for sku_id in [1001, 1002]:
+            node_sku_records.append({
+                "episode_id": ep, "node": "retailer_0", "node_idx": 3,
+                "sku_idx": [1001, 1002, 1003].index(sku_id),
+                "sku_id": sku_id, "fill_rate": 0.85,
+            })
+        for sku_id in [1001, 1003]:
+            node_sku_records.append({
+                "episode_id": ep, "node": "retailer_1", "node_idx": 4,
+                "sku_idx": [1001, 1002, 1003].index(sku_id),
+                "sku_id": sku_id, "fill_rate": 0.80,
+            })
+    node_sku_df = pd.DataFrame(node_sku_records)
+    node_sku_df.to_parquet(results_dir / "node_sku_kpis.parquet", index=False)
+
+    if with_trajectories:
+        traj_dir = results_dir / "trajectories"
+        traj_dir.mkdir()
+        B, T, N, K = 4, 10, 5, 3
+        torch.save(torch.randn(B, T, N, K), traj_dir / "inventory.pt")
+        torch.save(torch.randn(B, T, 2, K).abs(), traj_dir / "demand.pt")
+        torch.save(torch.randn(B, T, 5).abs(), traj_dir / "costs.pt")
+        torch.save(torch.randn(B, T, 7).abs(), traj_dir / "actions.pt")
+
+    return results_dir
+
+
 def _find_component_by_id(component: Any, component_id: str) -> Any:
     """Recursively search a Dash component tree by id."""
     if component is None:

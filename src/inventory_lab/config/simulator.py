@@ -24,7 +24,7 @@ class InitialInventoryConfig(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    sku_broadcast: Literal["uniform"] | None = None
+    sku_broadcast: Literal["uniform", "per_sku"] | None = None
 
 
 class SupplierModelConfig(BaseModel):

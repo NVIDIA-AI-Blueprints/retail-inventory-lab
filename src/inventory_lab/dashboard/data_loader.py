@@ -45,6 +45,8 @@ class DashboardData:
     has_trajectories: bool = False
     node_labels_by_idx: list[str] = field(default_factory=list)
     node_display_labels_by_idx: list[str] = field(default_factory=list)
+    sku_ids_by_idx: list[int] = field(default_factory=list)
+    serviceable_sku_ids_by_node: dict[str, list[int]] = field(default_factory=dict)
 
 
 def format_node_display_name(name: str) -> str:
@@ -132,6 +134,14 @@ def load_artifacts(results_dir: str | Path) -> DashboardData:
         node_sku_kpis=node_sku_kpis,
     )
 
+    sku_ids_raw = summary.get("sku_ids_by_idx", [])
+    sku_ids_by_idx = [int(x) for x in sku_ids_raw] if sku_ids_raw else []
+
+    serviceable_raw = summary.get("serviceable_sku_ids_by_node", {})
+    serviceable_sku_ids_by_node: dict[str, list[int]] = {
+        str(k): [int(x) for x in v] for k, v in serviceable_raw.items()
+    }
+
     data = DashboardData(
         results_dir=path,
         summary=summary,
@@ -141,6 +151,8 @@ def load_artifacts(results_dir: str | Path) -> DashboardData:
         has_trajectories=has_trajectories,
         node_labels_by_idx=node_labels_by_idx,
         node_display_labels_by_idx=node_display_labels_by_idx,
+        sku_ids_by_idx=sku_ids_by_idx,
+        serviceable_sku_ids_by_node=serviceable_sku_ids_by_node,
     )
 
     _log.info(

@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 import torch
 
+from inventory_lab.config.demand import DemandConfig
 from inventory_lab.config.evaluation import AggregationConfig, EvaluationConfig
 from inventory_lab.config.experiment import ExperimentConfig, load_experiment
 from inventory_lab.config.simulator import SimulatorConfig
@@ -178,6 +179,19 @@ class TestMonteCarloIntegration:
         assert len(result.episode_records) == 16
         assert result.wall_clock_seconds > 0
         assert result.summary  # not empty
+
+    def test_rejects_unserviceable_demand_sku(self):
+        """Evaluation fails fast when demand includes unreachable SKU-node pairs."""
+        config = _small_experiment_config("cpu")
+        demand_dict = config.demand.model_dump()
+        demand_dict["target_nodes"]["retailer_0"]["per_sku"][1004] = {
+            "mean": 24.0,
+            "std": 6.0,
+        }
+        bad_config = config.model_copy(update={"demand": DemandConfig(**demand_dict)})
+
+        with pytest.raises(ValueError, match="inconsistent with compiled graph"):
+            run_monte_carlo_evaluation(bad_config)
 
     def test_kpi_values_sensible(self, device):
         """KPIs are in sensible ranges."""
@@ -376,3 +390,60 @@ class TestFullExperimentConfig:
         assert config.metadata.name == "baseline_structure_single_gpu"
         assert config.evaluation.num_episodes == 10000
         assert len(config.evaluation.seeds) == 5
+
+
+# ---------------------------------------------------------------------------
+# Eligibility enforcement
+# ---------------------------------------------------------------------------
+
+
+class TestEligibilityEnforcement:
+    """Verify that node-SKU KPI records contain only serviceable SKUs
+    and that eligibility metadata is serialized in summary.json."""
+
+    def test_node_sku_records_only_serviceable(self):
+        """node_sku_records should not contain ineligible (node, SKU) pairs."""
+        from inventory_lab.graph.compiler import compile_graph
+
+        config = _small_experiment_config("cpu")
+        graph = compile_graph(config.network, device="cpu")
+        result = run_monte_carlo_evaluation(config)
+
+        serviceable = graph.serviceable_skus_by_node()
+        for rec in result.node_sku_records:
+            node_name = rec["node"]
+            sku_id = rec.get("sku_id")
+            if sku_id is not None:
+                assert sku_id in serviceable.get(node_name, set()), (
+                    f"Record for {node_name} contains ineligible sku_id {sku_id}"
+                )
+
+    def test_summary_includes_eligibility_metadata(self, tmp_path):
+        """summary.json should contain sku_ids_by_idx and
+        serviceable_sku_ids_by_node."""
+        config = _small_experiment_config("cpu")
+        result = run_monte_carlo_evaluation(config)
+        run_dir = save_results(result, output_dir=tmp_path)
+
+        with open(run_dir / "summary.json") as f:
+            data = json.load(f)
+
+        assert "sku_ids_by_idx" in data
+        assert len(data["sku_ids_by_idx"]) > 0
+        assert "serviceable_sku_ids_by_node" in data
+        assert isinstance(data["serviceable_sku_ids_by_node"], dict)
+
+        assert "retailer_0" in data["serviceable_sku_ids_by_node"]
+        r0_skus = data["serviceable_sku_ids_by_node"]["retailer_0"]
+        assert 1004 not in r0_skus
+
+    def test_node_sku_parquet_has_sku_id_column(self, tmp_path):
+        """node_sku_kpis.parquet should include a sku_id column."""
+        import pandas as pd
+
+        config = _small_experiment_config("cpu")
+        result = run_monte_carlo_evaluation(config)
+        run_dir = save_results(result, output_dir=tmp_path)
+
+        df = pd.read_parquet(run_dir / "node_sku_kpis.parquet")
+        assert "sku_id" in df.columns

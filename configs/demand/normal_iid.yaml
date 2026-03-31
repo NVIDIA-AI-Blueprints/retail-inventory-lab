@@ -11,22 +11,13 @@ target_nodes:
       1001: {mean: 30.0, std: 8.0}
       1002: {mean: 27.0, std: 7.0}
       1003: {mean: 33.0, std: 9.0}
-      1004: {mean: 24.0, std: 6.0}
       1005: {mean: 36.0, std: 10.0}
-      1006: {mean: 29.0, std: 7.0}
       1007: {mean: 34.0, std: 9.0}
-      1008: {mean: 26.0, std: 6.0}
-      1009: {mean: 31.0, std: 8.0}
-      1010: {mean: 28.0, std: 7.0}
   retailer_1:
     per_sku:
       1001: {mean: 25.0, std: 6.0}
-      1002: {mean: 22.0, std: 5.0}
       1003: {mean: 27.0, std: 7.0}
       1004: {mean: 20.0, std: 4.0}
-      1005: {mean: 29.0, std: 8.0}
-      1006: {mean: 24.0, std: 5.0}
-      1007: {mean: 28.0, std: 7.0}
       1008: {mean: 21.0, std: 4.0}
       1009: {mean: 26.0, std: 6.0}
       1010: {mean: 23.0, std: 5.0}

@@ -28,6 +28,8 @@ from inventory_lab.config import (
     TrainingConfig,
     load_experiment,
 )
+from inventory_lab.config.experiment import validate_experiment_consistency
+from inventory_lab.graph.compiler import compile_graph
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIGS_DIR = REPO_ROOT / "configs"
@@ -632,3 +634,96 @@ class TestLoadExperiment:
         assert exp.execution is not None
         assert exp.execution.mode == "baseline_only"
         assert exp.execution.enable_training is False
+
+
+class TestExperimentConsistency:
+    def test_paper_reproduction_consistent_with_graph(self, repo_root: Path) -> None:
+        exp = load_experiment(
+            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            base_dir=repo_root,
+        )
+        graph = compile_graph(exp.network, device="cpu")
+        errors = validate_experiment_consistency(exp, graph)
+        assert errors == []
+
+    def test_unserviceable_demand_sku_is_rejected(self, repo_root: Path) -> None:
+        exp = load_experiment(
+            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            base_dir=repo_root,
+        )
+        graph = compile_graph(exp.network, device="cpu")
+
+        demand_dict = exp.demand.model_dump()
+        # retailer_0 cannot be supplied with SKU 1004 in baseline_structure.
+        demand_dict["target_nodes"]["retailer_0"]["per_sku"][1004] = {
+            "mean": 24.0,
+            "std": 6.0,
+        }
+        bad_exp = exp.model_copy(update={"demand": DemandConfig(**demand_dict)})
+
+        errors = validate_experiment_consistency(bad_exp, graph)
+        assert any(
+            "retailer_0" in msg and "no inbound supply path" in msg
+            for msg in errors
+        )
+
+    def test_unserviceable_policy_sku_is_rejected(self, repo_root: Path) -> None:
+        exp = load_experiment(
+            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            base_dir=repo_root,
+        )
+        graph = compile_graph(exp.network, device="cpu")
+
+        policy_dict = exp.policy.model_dump()
+        # retailer_0 cannot be supplied with SKU 1004 in baseline_structure.
+        policy_dict["parameters"]["retailer_0"]["per_sku"][1004] = {"s": 50, "S": 100}
+        bad_exp = exp.model_copy(update={"policy": SSPolicyConfig(**policy_dict)})
+
+        errors = validate_experiment_consistency(bad_exp, graph)
+        assert any(
+            "retailer_0" in msg and "1004" in msg and "no inbound supply path" in msg
+            for msg in errors
+        )
+
+    def test_scalar_initial_inventory_rejected_for_subset_node(
+        self, repo_root: Path
+    ) -> None:
+        exp = load_experiment(
+            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            base_dir=repo_root,
+        )
+        graph = compile_graph(exp.network, device="cpu")
+
+        sim_dict = exp.simulator.model_dump()
+        sim_dict["initial_inventory"]["retailer_0"] = 130
+        bad_exp = exp.model_copy(
+            update={"simulator": SimulatorConfig(**sim_dict)}
+        )
+
+        errors = validate_experiment_consistency(bad_exp, graph)
+        assert any(
+            "retailer_0" in msg and "scalar value" in msg
+            for msg in errors
+        )
+
+    def test_ineligible_initial_inventory_sku_is_rejected(
+        self, repo_root: Path
+    ) -> None:
+        exp = load_experiment(
+            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            base_dir=repo_root,
+        )
+        graph = compile_graph(exp.network, device="cpu")
+
+        sim_dict = exp.simulator.model_dump()
+        # retailer_0 cannot have SKU 1004
+        sim_dict["initial_inventory"]["retailer_0"] = {1001: 130, 1004: 100}
+        bad_exp = exp.model_copy(
+            update={"simulator": SimulatorConfig(**sim_dict)}
+        )
+
+        errors = validate_experiment_consistency(bad_exp, graph)
+        assert any(
+            "retailer_0" in msg and "1004" in msg and "no inbound supply path" in msg
+            for msg in errors
+        )

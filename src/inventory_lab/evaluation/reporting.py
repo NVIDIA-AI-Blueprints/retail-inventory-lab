@@ -62,6 +62,10 @@ def save_results(
         "wall_clock_seconds": result.wall_clock_seconds,
         "metrics": result.summary,
         "node_labels_by_idx": result.metadata.get("node_labels_by_idx", []),
+        "sku_ids_by_idx": result.metadata.get("sku_ids_by_idx", []),
+        "serviceable_sku_ids_by_node": result.metadata.get(
+            "serviceable_sku_ids_by_node", {}
+        ),
     }
     with open(summary_path, "w") as f:
         json.dump(summary_payload, f, indent=2, default=str)
