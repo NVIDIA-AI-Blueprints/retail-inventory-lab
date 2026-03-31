@@ -592,6 +592,44 @@ class TestRationing:
 
 
 # ---------------------------------------------------------------------------
+# Realized shipments stored on state
+# ---------------------------------------------------------------------------
+
+
+class TestRealizedShipments:
+    """Verify that step() records post-rationing shipments on state."""
+
+    def test_zero_actions_zero_realized(self, graph, lead_time_module, zero_demand_sampler):
+        """Zero actions produce zero realized shipments."""
+        B = 4
+        st = _fresh_state(graph, lead_time_module, B=B, inventory_value=100.0)
+        step(st, _zero_actions(B, graph), graph,
+             zero_demand_sampler, lead_time_module, episode_length=100)
+        assert st.realized_shipments.shape == (B, graph.num_edges, graph.num_skus)
+        assert st.realized_shipments.sum().item() == 0.0
+
+    def test_realized_shipments_shape(self, graph, lead_time_module, zero_demand_sampler):
+        """realized_shipments has shape (B, E, K)."""
+        B = 2
+        st = _fresh_state(graph, lead_time_module, B=B, inventory_value=100.0)
+        actions = _zero_actions(B, graph)
+        a_idx = _find_action_idx(graph, "E-3", sku_idx=0)
+        actions[:, a_idx] = 5.0
+        step(st, actions, graph, zero_demand_sampler, lead_time_module, episode_length=100)
+        assert st.realized_shipments.shape == (B, graph.num_edges, graph.num_skus)
+
+    def test_realized_nonneg(self, graph, lead_time_module, zero_demand_sampler):
+        """Realized shipments are never negative."""
+        B = 4
+        st = _fresh_state(graph, lead_time_module, B=B, inventory_value=50.0)
+        actions = _zero_actions(B, graph)
+        a_idx = _find_action_idx(graph, "E-3", sku_idx=0)
+        actions[:, a_idx] = 10.0
+        step(st, actions, graph, zero_demand_sampler, lead_time_module, episode_length=100)
+        assert (st.realized_shipments >= -1e-6).all()
+
+
+# ---------------------------------------------------------------------------
 # Deterministic replay
 # ---------------------------------------------------------------------------
 

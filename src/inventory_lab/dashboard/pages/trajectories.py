@@ -123,14 +123,31 @@ def update_trajectories(episode: int, node: int, sku: int):  # type: ignore[no-u
             f"Demand & Lost Sales ({node_label}, {sku_label})",
         )
 
-    cost_fig = trajectory_line(
-        traj.get("costs"), episode, 0, 0,
-        "costs", "Cumulative Cost by Component",
-    )
-    action_fig = trajectory_line(
-        traj.get("actions"), episode, 0, 0,
-        "actions", "Total Replenishment Actions",
-    )
+    costs_nk = traj.get("costs_by_node_sku")
+    if costs_nk is not None:
+        cost_fig = trajectory_line(
+            costs_nk, episode, node, sku,
+            "costs_by_node_sku",
+            f"Cumulative Cost by Component ({node_label}, {sku_label})",
+        )
+    else:
+        cost_fig = trajectory_line(
+            traj.get("costs"), episode, 0, 0,
+            "costs", "Cumulative Cost by Component (Global)",
+        )
+
+    actions_nk = traj.get("actions_by_node_sku")
+    if actions_nk is not None:
+        action_fig = trajectory_line(
+            actions_nk, episode, node, sku,
+            "actions_by_node_sku",
+            f"Inbound Replenishment ({node_label}, {sku_label})",
+        )
+    else:
+        action_fig = trajectory_line(
+            traj.get("actions"), episode, 0, 0,
+            "actions", "Total Replenishment Actions (Global)",
+        )
 
     return inv_fig, demand_fig, cost_fig, action_fig
 

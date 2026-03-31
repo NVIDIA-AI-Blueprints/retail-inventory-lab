@@ -229,5 +229,84 @@ class CostModule:
 
         return torch.stack([c_hold, c_lost, c_fixed, c_var, c_ship], dim=1)  # (B, 5)
 
+    def compute_detailed(
+        self,
+        inventory: Tensor,
+        lost_sales: Tensor,
+        a_bar_ek: Tensor,
+        graph: CompiledGraph,
+    ) -> Tensor:
+        """Per-node x SKU cost breakdown for trajectory recording.
+
+        Not called in the hot simulation path; only used when
+        ``store_trajectories=True`` to produce a finer-grained cost
+        tensor alongside the aggregated ``(B, 5)`` output of :meth:`compute`.
+
+        Attribution rules (destination-node basis):
+
+        * **Holding** ``h[n,k] * I[b,n,k]`` — direct per (n, k).
+        * **Lost sales** ``p[r,k] * lost[b,r,k]`` — retailer only, zero elsewhere.
+        * **Variable** ``c_v[e,k] * a_bar[b,e,k]`` scattered to ``dst(e)``.
+        * **Shipping** ``c_s[e,k] * a_bar[b,e,k]`` scattered to ``dst(e)``.
+        * **Fixed** ``K_e * 1[any flow on e]`` scattered to ``dst(e)``,
+          divided equally across K SKUs to preserve additivity.
+
+        Parameters
+        ----------
+        inventory:
+            Post-step on-hand inventory, shape ``(B, N, K)`` float32.
+        lost_sales:
+            Lost-sales quantities, shape ``(B, N_ret, K)`` float32.
+        a_bar_ek:
+            Realized shipments, shape ``(B, E, K)`` float32.
+        graph:
+            Compiled graph (provides ``edge_dst``, ``retailer_mask``).
+
+        Returns
+        -------
+        Tensor
+            Shape ``(B, N, K, 5)`` float32.  Last-dim column order matches
+            :meth:`compute`: [holding, lost_sales, fixed, variable, shipping].
+        """
+        B, N, K = inventory.shape
+        E = a_bar_ek.shape[1]
+        dev = inventory.device
+
+        result = torch.zeros(B, N, K, 5, dtype=torch.float32, device=dev)
+
+        # Col 0 — holding: h[n,k] * I[b,n,k]
+        result[:, :, :, COL_HOLDING] = inventory * self._h.unsqueeze(0)
+
+        # Col 1 — lost-sales penalty: scatter retailer costs to full node dim
+        retailer_idxs = torch.where(graph.retailer_mask)[0]  # (N_ret,)
+        result[:, retailer_idxs, :, COL_LOST] = (
+            lost_sales * self._p.unsqueeze(0)
+        )
+
+        # Shared edge-dst expansion for scatter_add_
+        edge_dst_exp = graph.edge_dst.view(1, E, 1).expand(B, E, K)
+
+        # Col 3 — variable ordering: c_v[e,k] * a_bar scattered to dst
+        var_per_ek = a_bar_ek * self._c_v.unsqueeze(0)  # (B, E, K)
+        var_buf = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
+        var_buf.scatter_add_(1, edge_dst_exp, var_per_ek)
+        result[:, :, :, COL_VAR] = var_buf
+
+        # Col 4 — shipping: c_s[e,k] * a_bar scattered to dst
+        ship_per_ek = a_bar_ek * self._c_s.unsqueeze(0)  # (B, E, K)
+        ship_buf = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
+        ship_buf.scatter_add_(1, edge_dst_exp, ship_per_ek)
+        result[:, :, :, COL_SHIP] = ship_buf
+
+        # Col 2 — fixed ordering: K_e * 1[any flow] scattered to dst, /K
+        edge_activated = (a_bar_ek.sum(dim=2) > 0).float()  # (B, E)
+        fixed_per_edge = edge_activated * self._k_e.unsqueeze(0)  # (B, E)
+        edge_dst_exp_1 = graph.edge_dst.view(1, E, 1).expand(B, E, 1)
+        fixed_buf = torch.zeros(B, N, 1, dtype=torch.float32, device=dev)
+        fixed_buf.scatter_add_(1, edge_dst_exp_1, fixed_per_edge.unsqueeze(-1))
+        result[:, :, :, COL_FIXED] = fixed_buf.expand(B, N, K) / K
+
+        return result
+
 
 __all__ = ["COL_FIXED", "COL_HOLDING", "COL_LOST", "COL_SHIP", "COL_VAR", "CostModule"]

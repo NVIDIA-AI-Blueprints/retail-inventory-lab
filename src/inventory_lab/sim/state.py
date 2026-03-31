@@ -19,6 +19,7 @@ Tensor shapes:
     lost_sales        (B, N_ret, K)      float32  per-step lost sales
     demand            (B, N_ret, K)      float32  per-step realized demand
     costs             (B, 5)             float32  decomposed cost components
+    realized_shipments (B, E, K)         float32  post-rationing shipments (set by step)
     cumulative_cost   (B,)               float32  episode-level total cost
     cumulative_costs_by_component (B, 5) float32  episode-level per-component costs
     cumulative_lost_sales (B, N_ret, K)  float32  episode-level cumulative lost sales
@@ -63,6 +64,9 @@ class SimState:
         Decomposed cost components for the most recent step.
         Column order: [holding, lost_sales_penalty, fixed_ordering,
                        variable_ordering, shipping].
+    realized_shipments : Tensor, shape (B, E, K), float32
+        Post-rationing realized shipments from the most recent step.
+        Set by :func:`transition.step` after constraint enforcement.
     cumulative_cost : Tensor, shape (B,), float32
         Episode-accumulated total cost across all completed steps.
     cumulative_costs_by_component : Tensor, shape (B, 5), float32
@@ -92,6 +96,7 @@ class SimState:
     lost_sales: Tensor            # (B, N_ret, K)     float32
     demand: Tensor                # (B, N_ret, K)     float32
     costs: Tensor                 # (B, 5)            float32
+    realized_shipments: Tensor    # (B, E, K)         float32
 
     # KPI accumulators (reset with the environment)
     cumulative_cost: Tensor                  # (B,)              float32
@@ -159,6 +164,7 @@ class SimState:
             lost_sales=_f(B, N_ret, K),
             demand=_f(B, N_ret, K),
             costs=_f(B, 5),
+            realized_shipments=_f(B, E, K),
             cumulative_cost=_f(B),
             cumulative_costs_by_component=_f(B, 5),
             cumulative_lost_sales=_f(B, N_ret, K),
@@ -249,6 +255,7 @@ class SimState:
         self.lost_sales[mask] = 0.0
         self.demand[mask] = 0.0
         self.costs[mask] = 0.0
+        self.realized_shipments[mask] = 0.0
         self.cumulative_cost[mask] = 0.0
         self.cumulative_costs_by_component[mask] = 0.0
         self.cumulative_lost_sales[mask] = 0.0

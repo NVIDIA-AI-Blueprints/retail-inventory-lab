@@ -352,6 +352,8 @@ class TestTrajectory:
         assert traj["lost_sales"].shape == (num_ep, T, N_ret, K)
         assert traj["costs"].shape == (num_ep, T, 5)
         assert traj["actions"].shape == (num_ep, T, F)
+        assert traj["costs_by_node_sku"].shape == (num_ep, T, N, K, 5)
+        assert traj["actions_by_node_sku"].shape == (num_ep, T, N, K)
 
     def test_trajectory_on_cpu(
         self, graph, policy, cost_module, demand_sampler, lead_time_module
@@ -376,6 +378,55 @@ class TestTrajectory:
                 f"Trajectory '{key}' not on CPU: {tensor.device}"
             )
 
+    def test_trajectory_costs_nk_sums_match_global(
+        self, graph, policy, cost_module, demand_sampler, lead_time_module
+    ):
+        """Summing costs_by_node_sku over (N, K) must recover global costs."""
+        T = 5
+        num_ep = 4
+        result = run_rollout(
+            num_envs=4,
+            episode_horizon=T,
+            device=str(_dev(graph)),
+            graph=graph,
+            policy=policy,
+            cost_module=cost_module,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            num_episodes=num_ep,
+            seeds=list(range(num_ep)),
+            store_trajectories=True,
+        )
+        traj = result.trajectories
+        assert traj is not None
+        global_costs = traj["costs"]  # (B, T, 5)
+        nk_costs = traj["costs_by_node_sku"]  # (B, T, N, K, 5)
+        summed = nk_costs.sum(dim=(2, 3))  # (B, T, 5)
+        torch.testing.assert_close(summed, global_costs, atol=1e-4, rtol=1e-5)
+
+    def test_trajectory_actions_nk_nonneg(
+        self, graph, policy, cost_module, demand_sampler, lead_time_module
+    ):
+        """Inbound replenishment per (node, SKU) must be non-negative."""
+        T = 5
+        num_ep = 4
+        result = run_rollout(
+            num_envs=4,
+            episode_horizon=T,
+            device=str(_dev(graph)),
+            graph=graph,
+            policy=policy,
+            cost_module=cost_module,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            num_episodes=num_ep,
+            seeds=list(range(num_ep)),
+            store_trajectories=True,
+        )
+        traj = result.trajectories
+        assert traj is not None
+        assert (traj["actions_by_node_sku"] >= -1e-6).all()
+
     def test_trajectory_with_auto_reset(
         self, graph, policy, cost_module, demand_sampler, lead_time_module
     ):
@@ -399,6 +450,50 @@ class TestTrajectory:
         )
         assert result.trajectories is not None
         assert result.trajectories["inventory"].shape[0] == num_ep
+
+    def test_trajectory_inventory_lost_sales_consistency(
+        self, graph, policy, cost_module, demand_sampler, lead_time_module
+    ):
+        """When lost_sales > 0 at a retailer, end-of-period inventory must be 0.
+
+        This guards against the temporal misalignment where inventory is
+        recorded pre-step but demand/lost_sales are recorded post-step.
+        All trajectory quantities at time index t must be from the same period.
+        """
+        T = 30
+        num_ep = 4
+        result = run_rollout(
+            num_envs=4,
+            episode_horizon=T,
+            device=str(_dev(graph)),
+            graph=graph,
+            policy=policy,
+            cost_module=cost_module,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            num_episodes=num_ep,
+            seeds=list(range(num_ep)),
+            store_trajectories=True,
+        )
+        traj = result.trajectories
+        assert traj is not None
+
+        inv = traj["inventory"]          # (num_ep, T, N, K)
+        lost = traj["lost_sales"]        # (num_ep, T, N_ret, K)
+
+        retailer_idxs = torch.where(graph.retailer_mask.cpu())[0]
+
+        for r_dim, r_node in enumerate(retailer_idxs):
+            inv_ret = inv[:, :, r_node, :]     # (num_ep, T, K)
+            lost_ret = lost[:, :, r_dim, :]    # (num_ep, T, K)
+
+            has_lost = lost_ret > 0
+            if has_lost.any():
+                inv_where_lost = inv_ret[has_lost]
+                assert (inv_where_lost.abs() < 1e-5).all(), (
+                    f"Retailer {r_node}: inventory must be 0 when lost_sales > 0, "
+                    f"but found max={inv_where_lost.max().item():.4f}"
+                )
 
 
 # ---------------------------------------------------------------------------

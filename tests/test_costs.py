@@ -634,6 +634,76 @@ class TestCostsInTransition:
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# compute_detailed: per-node x SKU cost breakdown
+# ---------------------------------------------------------------------------
+
+
+class TestComputeDetailed:
+    """Tests for CostModule.compute_detailed() → (B, N, K, 5)."""
+
+    def test_output_shape(self, cost_module, graph):
+        B = 4
+        inventory = torch.rand(B, graph.num_nodes, graph.num_skus, device=_dev(graph))
+        lost = torch.rand(B, 2, graph.num_skus, device=_dev(graph))
+        a_bar = (
+            torch.rand(B, graph.num_edges, graph.num_skus, device=_dev(graph))
+            * graph.edge_sku_mask.float()
+        )
+        detailed = cost_module.compute_detailed(inventory, lost, a_bar, graph)
+        assert detailed.shape == (B, graph.num_nodes, graph.num_skus, 5)
+        assert detailed.dtype == torch.float32
+
+    def test_sums_match_compute(self, cost_module, graph):
+        """Summing detailed (B, N, K, 5) over (N, K) must recover compute (B, 5)."""
+        B = 8
+        inventory = torch.rand(B, graph.num_nodes, graph.num_skus, device=_dev(graph)).abs()
+        lost = torch.rand(B, 2, graph.num_skus, device=_dev(graph)).abs()
+        a_bar = (
+            torch.rand(B, graph.num_edges, graph.num_skus, device=_dev(graph)).abs()
+            * graph.edge_sku_mask.float()
+        )
+        aggregated = cost_module.compute(inventory, lost, a_bar)  # (B, 5)
+        detailed = cost_module.compute_detailed(inventory, lost, a_bar, graph)  # (B, N, K, 5)
+        summed = detailed.sum(dim=(1, 2))  # (B, 5)
+        torch.testing.assert_close(summed, aggregated, atol=1e-4, rtol=1e-5)
+
+    def test_holding_attribution(self, cost_module, graph):
+        """Holding cost at (n, k) equals h[n,k] * I[b,n,k]."""
+        B = 1
+        wh0_idx = graph.node_id_to_idx[2]
+        inventory = torch.zeros(B, graph.num_nodes, graph.num_skus, device=_dev(graph))
+        inventory[:, wh0_idx, 0] = 10.0
+        lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
+        a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
+        detailed = cost_module.compute_detailed(inventory, lost, a_bar, graph)
+
+        h_wh0_sku0 = cost_module.holding_costs[wh0_idx, 0].item()
+        expected = h_wh0_sku0 * 10.0
+        assert abs(detailed[0, wh0_idx, 0, COL_HOLDING].item() - expected) < 1e-4
+
+    def test_zero_inputs_zero_output(self, cost_module, graph):
+        """All-zero inputs produce all-zero detailed costs."""
+        B = 2
+        inventory = torch.zeros(B, graph.num_nodes, graph.num_skus, device=_dev(graph))
+        lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
+        a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
+        detailed = cost_module.compute_detailed(inventory, lost, a_bar, graph)
+        assert detailed.sum().item() == 0.0
+
+    def test_all_components_nonneg(self, cost_module, graph):
+        """All 5 components in the detailed breakdown must be >= 0."""
+        B = 16
+        inventory = torch.rand(B, graph.num_nodes, graph.num_skus, device=_dev(graph)).abs()
+        lost = torch.rand(B, 2, graph.num_skus, device=_dev(graph)).abs()
+        a_bar = (
+            torch.rand(B, graph.num_edges, graph.num_skus, device=_dev(graph)).abs()
+            * graph.edge_sku_mask.float()
+        )
+        detailed = cost_module.compute_detailed(inventory, lost, a_bar, graph)
+        assert (detailed >= -1e-6).all(), f"Negative detailed cost: {detailed.min().item()}"
+
+
 @pytest.mark.gpu
 @pytest.mark.smoke
 class TestGPUCosts:

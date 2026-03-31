@@ -134,6 +134,8 @@ def step(
         actions, inv_avail, graph, time_step=state.time_step,
     )  # (B, E, K)
 
+    state.realized_shipments = a_bar
+
     # ------------------------------------------------------------------
     # Step 5. Deduct shipments from source inventory.
     # I'_{n,k,t} = I_tilde_{n,k,t} - sum_{e: src(e)=n} a_bar[e,k]
@@ -175,6 +177,10 @@ def step(
     # Clamp bucket index to valid range [0, L_max-1] for safety.
     bucket_idx = bucket_idx.clamp(min=0, max=L_max - 1)
     new_pipeline.scatter_add_(3, bucket_idx, a_bar.unsqueeze(-1))
+
+    # Guard against float32 drift: pipeline is non-negative by construction,
+    # but GPU scatter_add_ accumulation can produce values like -1e-5.
+    new_pipeline.clamp_(min=0.0)
 
     state.pipeline = new_pipeline
 

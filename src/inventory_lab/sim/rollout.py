@@ -65,11 +65,13 @@ class RolloutResult:
         Wall-clock time for the entire rollout (seconds).
     trajectories : dict[str, Tensor] | None
         When trajectory storage is enabled, contains:
-        - ``inventory``:  (num_episodes, T, N, K)
-        - ``demand``:     (num_episodes, T, N_ret, K)
-        - ``lost_sales``: (num_episodes, T, N_ret, K)
-        - ``costs``:      (num_episodes, T, 5)
-        - ``actions``:    (num_episodes, T, |F|)
+        - ``inventory``:           (num_episodes, T, N, K)
+        - ``demand``:              (num_episodes, T, N_ret, K)
+        - ``lost_sales``:          (num_episodes, T, N_ret, K)
+        - ``costs``:               (num_episodes, T, 5)
+        - ``actions``:             (num_episodes, T, |F|)
+        - ``costs_by_node_sku``:   (num_episodes, T, N, K, 5)
+        - ``actions_by_node_sku``: (num_episodes, T, N, K)
         All on CPU. ``None`` when trajectory storage is disabled.
     metadata : dict[str, Any]
         Additional metadata (device, num_envs, etc.).
@@ -204,6 +206,8 @@ def run_rollout(
     traj_lost: Tensor | None = None
     traj_costs: Tensor | None = None
     traj_actions: Tensor | None = None
+    traj_costs_nk: Tensor | None = None
+    traj_actions_nk: Tensor | None = None
 
     if store_trajectories:
         traj_inv = torch.zeros(B, T, N, K, dtype=torch.float32, device=dev)
@@ -211,6 +215,8 @@ def run_rollout(
         traj_lost = torch.zeros(B, T, N_ret, K, dtype=torch.float32, device=dev)
         traj_costs = torch.zeros(B, T, 5, dtype=torch.float32, device=dev)
         traj_actions = torch.zeros(B, T, F, dtype=torch.float32, device=dev)
+        traj_costs_nk = torch.zeros(B, T, N, K, 5, dtype=torch.float32, device=dev)
+        traj_actions_nk = torch.zeros(B, T, N, K, dtype=torch.float32, device=dev)
 
     # ---------------------------------------------------------------
     # Collection buffers
@@ -222,6 +228,8 @@ def run_rollout(
     collected_traj_lost: list[Tensor] = []
     collected_traj_costs: list[Tensor] = []
     collected_traj_actions: list[Tensor] = []
+    collected_traj_costs_nk: list[Tensor] = []
+    collected_traj_actions_nk: list[Tensor] = []
 
     # Track per-env step index for trajectory recording
     env_step = torch.zeros(B, dtype=torch.long, device=dev)
@@ -236,14 +244,12 @@ def run_rollout(
         # --- Policy action ---
         actions = policy(state)  # (B, F)
 
-        # --- Record trajectory (pre-step: inventory and actions) ---
+        # --- Record trajectory (pre-step: actions only) ---
         if store_trajectories:
-            # Vectorised write: traj[b, env_step[b]] = data[b]  ∀ b
             valid = env_step < T
             if valid.any():
                 vi = batch_idx[valid]
                 vt = env_step[valid]
-                traj_inv[vi, vt] = state.inventory[valid]  # type: ignore[index]
                 traj_actions[vi, vt] = actions[valid]  # type: ignore[index]
 
         # --- Per-env sampling for lead-times and demand ---
@@ -275,15 +281,33 @@ def run_rollout(
             lead_time_override=lt_batch,
         )
 
-        # --- Record post-step trajectory data (demand, lost_sales, costs) ---
+        # --- Record post-step trajectory data (all same-period quantities) ---
         if store_trajectories:
             valid = env_step < T
             if valid.any():
                 vi = batch_idx[valid]
                 vt = env_step[valid]
+                traj_inv[vi, vt] = state.inventory[valid]  # type: ignore[index]
                 traj_demand[vi, vt] = state.demand[valid]  # type: ignore[index]
                 traj_lost[vi, vt] = state.lost_sales[valid]  # type: ignore[index]
                 traj_costs[vi, vt] = state.costs[valid]  # type: ignore[index]
+
+                # Per-node x SKU cost breakdown
+                traj_costs_nk[vi, vt] = cost_module.compute_detailed(  # type: ignore[index]
+                    state.inventory[valid],
+                    state.lost_sales[valid],
+                    state.realized_shipments[valid],
+                    graph,
+                )
+
+                # Inbound realized shipments per (node, SKU)
+                E = graph.num_edges
+                a_bar_valid = state.realized_shipments[valid]  # (V, E, K)
+                V = a_bar_valid.shape[0]
+                edge_dst_exp = graph.edge_dst.view(1, E, 1).expand(V, E, K)
+                inbound = torch.zeros(V, N, K, dtype=torch.float32, device=dev)
+                inbound.scatter_add_(1, edge_dst_exp, a_bar_valid)
+                traj_actions_nk[vi, vt] = inbound  # type: ignore[index]
 
         env_step += 1
 
@@ -332,6 +356,12 @@ def run_rollout(
                     collected_traj_actions.append(
                         traj_actions[done_indices].clone()  # type: ignore[index]
                     )
+                    collected_traj_costs_nk.append(
+                        traj_costs_nk[done_indices].clone()  # type: ignore[index]
+                    )
+                    collected_traj_actions_nk.append(
+                        traj_actions_nk[done_indices].clone()  # type: ignore[index]
+                    )
 
             # --- Masked reset for done envs ---
             reset_mask = done_mask.clone()
@@ -361,6 +391,8 @@ def run_rollout(
                 traj_lost[reset_mask] = 0.0  # type: ignore[index]
                 traj_costs[reset_mask] = 0.0  # type: ignore[index]
                 traj_actions[reset_mask] = 0.0  # type: ignore[index]
+                traj_costs_nk[reset_mask] = 0.0  # type: ignore[index]
+                traj_actions_nk[reset_mask] = 0.0  # type: ignore[index]
 
     wall_end = time.perf_counter()
 
@@ -377,6 +409,8 @@ def run_rollout(
             "lost_sales": torch.cat(collected_traj_lost, dim=0)[:num_episodes].cpu(),
             "costs": torch.cat(collected_traj_costs, dim=0)[:num_episodes].cpu(),
             "actions": torch.cat(collected_traj_actions, dim=0)[:num_episodes].cpu(),
+            "costs_by_node_sku": torch.cat(collected_traj_costs_nk, dim=0)[:num_episodes].cpu(),
+            "actions_by_node_sku": torch.cat(collected_traj_actions_nk, dim=0)[:num_episodes].cpu(),
         }
 
     return RolloutResult(
@@ -417,6 +451,7 @@ def _compute_batch_env_kpis(
         lost_sales=state.lost_sales[indices],
         demand=state.demand[indices],
         costs=state.costs[indices],
+        realized_shipments=state.realized_shipments[indices],
         cumulative_cost=state.cumulative_cost[indices],
         cumulative_costs_by_component=state.cumulative_costs_by_component[indices],
         cumulative_lost_sales=state.cumulative_lost_sales[indices],

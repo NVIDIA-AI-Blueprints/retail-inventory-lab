@@ -288,8 +288,26 @@ def trajectory_line(
 
     fig = go.Figure()
 
-    if key == "costs" and data.dim() == 3:
-        # (B, T, 5) — plot all 5 cost components
+    if key == "costs_by_node_sku" and data.dim() == 5:
+        # (B, T, N, K, 5) — per-node x SKU cost decomposition
+        n_idx = min(node_idx, data.shape[2] - 1)
+        k_idx = min(sku_idx, data.shape[3] - 1)
+        ep_data = data[episode_idx, :, n_idx, k_idx, :]  # (T, 5)
+        T = ep_data.shape[0]
+        steps = list(range(T))
+        component_names = ["Holding", "Lost Sales", "Fixed", "Variable", "Shipping"]
+        colors = [c for _, _, c in COST_COMPONENTS]
+        for i, (name, color) in enumerate(zip(component_names, colors, strict=True)):
+            if i < ep_data.shape[1]:
+                cumulative = ep_data[:, i].cumsum(0).numpy()
+                fig.add_trace(go.Scatter(
+                    x=steps, y=cumulative, mode="lines", name=name,
+                    line=dict(color=color),
+                ))
+        fig.update_layout(title=title, xaxis_title="Step", yaxis_title="Cumulative Cost",
+                          template=_TEMPLATE)
+    elif key == "costs" and data.dim() == 3:
+        # (B, T, 5) — plot all 5 cost components (global fallback)
         ep_data = data[episode_idx]  # (T, 5)
         T = ep_data.shape[0]
         steps = list(range(T))
@@ -304,6 +322,19 @@ def trajectory_line(
                 ))
         fig.update_layout(title=title, xaxis_title="Step", yaxis_title="Cumulative Cost",
                           template=_TEMPLATE)
+    elif key == "actions_by_node_sku" and data.dim() == 4:
+        # (B, T, N, K) — inbound realized shipments per node x SKU
+        n_idx = min(node_idx, data.shape[2] - 1)
+        k_idx = min(sku_idx, data.shape[3] - 1)
+        ep_data = data[episode_idx, :, n_idx, k_idx].numpy()
+        T = len(ep_data)
+        steps = list(range(T))
+        fig.add_trace(go.Scatter(
+            x=steps, y=ep_data, mode="lines", name="Inbound Replenishment",
+            line=dict(color="#636EFA"),
+        ))
+        fig.update_layout(title=title, xaxis_title="Step",
+                          yaxis_title="Inbound Replenishment", template=_TEMPLATE)
     elif key == "actions" and data.dim() == 3:
         # (B, T, |F|) — sum actions for the selected episode
         ep_data = data[episode_idx]  # (T, |F|)
