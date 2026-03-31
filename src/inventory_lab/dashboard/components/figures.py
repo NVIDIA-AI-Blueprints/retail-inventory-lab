@@ -96,12 +96,41 @@ def cost_histogram(
         marker_color="#636EFA",
         opacity=0.7,
     ))
+    labels_tight = False
+    if (
+        var_95 is not None
+        and cvar_95 is not None
+        and "total_cost" in episodes.columns
+        and not episodes.empty
+    ):
+        # If the tail markers are very close, increase y-shift separation.
+        span = float(episodes["total_cost"].max() - episodes["total_cost"].min())
+        if span > 0:
+            labels_tight = abs(cvar_95 - var_95) <= (0.04 * span)
+
+    var_yshift = 12 if not labels_tight else 24
+    cvar_yshift = -12 if not labels_tight else -24
+
     if var_95 is not None:
-        fig.add_vline(x=var_95, line_dash="dash", line_color="#EF553B",
-                       annotation_text=f"VaR-95: {var_95:,.1f}")
+        fig.add_vline(
+            x=var_95,
+            line_dash="dash",
+            line_color="#EF553B",
+            annotation_text=f"VaR-95: {var_95:,.1f}",
+            annotation_position="top right",
+            annotation_yshift=var_yshift,
+            annotation_bgcolor="rgba(0,0,0,0.65)",
+        )
     if cvar_95 is not None:
-        fig.add_vline(x=cvar_95, line_dash="dot", line_color="#FFA15A",
-                       annotation_text=f"CVaR-95: {cvar_95:,.1f}")
+        fig.add_vline(
+            x=cvar_95,
+            line_dash="dot",
+            line_color="#FFA15A",
+            annotation_text=f"CVaR-95: {cvar_95:,.1f}",
+            annotation_position="top left",
+            annotation_yshift=cvar_yshift,
+            annotation_bgcolor="rgba(0,0,0,0.65)",
+        )
     fig.update_layout(
         title="Total Cost Distribution",
         xaxis_title="Total Episode Cost",

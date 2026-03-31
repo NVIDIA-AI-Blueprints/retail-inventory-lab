@@ -454,6 +454,10 @@ class TestFigures:
         data = load_artifacts(synthetic_results)
         fig = cost_histogram(data.episodes, var_95=5800.0, cvar_95=6100.0)
         assert len(fig.data) >= 1
+        annotations = list(fig.layout.annotations or [])
+        assert len(annotations) == 2
+        assert {a.text for a in annotations} == {"VaR-95: 5,800.0", "CVaR-95: 6,100.0"}
+        assert {a.yshift for a in annotations} == {12, -12}
 
     def test_empty_figure(self) -> None:
         from inventory_lab.dashboard.components.figures import fill_rate_by_node_sku
