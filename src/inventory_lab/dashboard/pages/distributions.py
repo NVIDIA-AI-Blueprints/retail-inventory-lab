@@ -12,7 +12,7 @@ from inventory_lab.dashboard.components.figures import (
 )
 from inventory_lab.dashboard.data_loader import get_cached_data
 
-register_page(__name__, path="/distributions", name="Distributions")
+register_page(__name__, path="/distributions", name="Distributions")  # type: ignore[no-untyped-call]
 
 
 def layout() -> html.Div:
@@ -57,7 +57,7 @@ def layout() -> html.Div:
             ),
             dbc.Col([
                 html.H5("Total Cost Quantiles"),
-                dash_table.DataTable(
+                dash_table.DataTable(  # type: ignore[attr-defined]
                     data=quantile_data,
                     columns=[
                         {"name": "Quantile", "id": "Quantile"},

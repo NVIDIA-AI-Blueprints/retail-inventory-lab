@@ -383,11 +383,12 @@ def _extract_node_sku_records(
         return t
 
     fr = _squeeze(fill_rate_ns)
+    assert fr is not None  # guaranteed: fill_rate_ns was checked above
     stockout_rate_ns = _squeeze(kpis.get("stockout_rate_by_node_sku"))
     cum_lost_ns = _squeeze(kpis.get("cumulative_lost_sales_by_node_sku"))
     cum_demand_ns = _squeeze(kpis.get("cumulative_demand_by_node_sku"))
 
-    _N_ret, K = fr.shape  # type: ignore[union-attr]
+    _N_ret, K = fr.shape
 
     # Map retailer indices to node names
     retailer_indices = []
@@ -410,7 +411,7 @@ def _extract_node_sku_records(
                 "node_idx": n_idx,
                 "sku_idx": k,
                 "sku_id": sku_id,
-                "fill_rate": float(fr[r_local, k].item()),  # type: ignore[union-attr]
+                "fill_rate": float(fr[r_local, k].item()),
             }
             if stockout_rate_ns is not None:
                 rec["stockout_rate"] = float(stockout_rate_ns[r_local, k].item())

@@ -12,7 +12,7 @@ from inventory_lab.dashboard.components.figures import (
 )
 from inventory_lab.dashboard.data_loader import get_cached_data
 
-register_page(__name__, path="/", name="Overview")
+register_page(__name__, path="/", name="Overview")  # type: ignore[no-untyped-call]
 
 # KPI card definitions: (label, metric key)
 _KPI_CARDS = [

@@ -107,10 +107,45 @@ class SimulatorConfig(BaseModel):
         return v
 
 
+def resolve_device(device: str) -> str:
+    """Validate a device string against available hardware and return it.
+
+    Call this at simulator init time (not config parse time) so that
+    format-only validation in the Pydantic model stays portable across
+    machines, while runtime usage gets an early, clear failure.
+
+    Raises
+    ------
+    RuntimeError
+        If the requested CUDA ordinal exceeds available devices.
+    """
+    if not device.startswith("cuda"):
+        return device
+
+    import torch
+
+    if not torch.cuda.is_available():
+        raise RuntimeError(
+            f"Device '{device}' requested but CUDA is not available. "
+            f"Use 'cpu' or ensure CUDA drivers are installed."
+        )
+    if ":" in device:
+        ordinal = int(device.split(":")[1])
+        count = torch.cuda.device_count()
+        if ordinal >= count:
+            raise RuntimeError(
+                f"Device '{device}' requested but only {count} CUDA "
+                f"device(s) visible (indices 0..{count - 1}). "
+                f"Check CUDA_VISIBLE_DEVICES or use 'cuda:0'."
+            )
+    return device
+
+
 __all__ = [
     "BatchingConfig",
     "ExecutionFlags",
     "InitialInventoryConfig",
     "SimulatorConfig",
     "SupplierModelConfig",
+    "resolve_device",
 ]

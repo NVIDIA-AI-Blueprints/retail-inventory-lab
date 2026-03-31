@@ -25,6 +25,9 @@ dependencies = [
     "dash-bootstrap-components>=1.5",
 ]
 
+[project.scripts]
+inventory-lab = "inventory_lab.dashboard.app:main"
+
 [project.optional-dependencies]
 dev = [
     "pytest>=8",

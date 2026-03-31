@@ -203,7 +203,7 @@ def fill_rate_by_node_sku(
     fig = go.Figure()
     for sku in skus:
         sku_data = grouped[grouped[sku_col] == sku]
-        values = []
+        values: list[float | None] = []
         for n in nodes:
             svc = serviceable_sku_ids_by_node
             if svc is not None and sku not in svc.get(str(n), []):

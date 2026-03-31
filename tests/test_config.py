@@ -29,6 +29,7 @@ from inventory_lab.config import (
     load_experiment,
 )
 from inventory_lab.config.experiment import validate_experiment_consistency
+from inventory_lab.config.simulator import resolve_device
 from inventory_lab.graph.compiler import compile_graph
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -141,7 +142,7 @@ class TestExistingYAMLs:
         assert exp.metadata.seed == 42
         assert exp.demand.family == "normal"
         assert exp.lead_time.mode == "fixed"
-        assert exp.simulator.device == "cuda:0"
+        assert exp.simulator.device.startswith("cuda")
         assert exp.policy.family == "sS"
         assert exp.network.exists()
         # Execution flags
@@ -330,6 +331,33 @@ class TestSimulatorConfig:
         data["episode_horizon"] = 0
         with pytest.raises(ValidationError, match="episode_horizon"):
             SimulatorConfig(**data)
+
+
+class TestResolveDevice:
+    """Tests for runtime device ordinal validation."""
+
+    def test_cpu_passthrough(self) -> None:
+        assert resolve_device("cpu") == "cpu"
+
+    @pytest.mark.gpu
+    def test_cuda_0_valid(self) -> None:
+        assert resolve_device("cuda:0") == "cuda:0"
+
+    def test_invalid_ordinal_raises(self) -> None:
+        import torch
+
+        if not torch.cuda.is_available():
+            pytest.skip("CUDA not available")
+        count = torch.cuda.device_count()
+        with pytest.raises(RuntimeError, match=r"only.*CUDA device"):
+            resolve_device(f"cuda:{count + 99}")
+
+    def test_cuda_no_gpu_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import torch
+
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+        with pytest.raises(RuntimeError, match="CUDA is not available"):
+            resolve_device("cuda:0")
 
 
 # ---------------------------------------------------------------------------

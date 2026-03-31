@@ -60,5 +60,11 @@ htmlcov/
 # pytest
 .pytest_cache/
 
+# Hypothesis (property-based testing)
+.hypothesis/
+
+# Local evaluation / experiment artifacts
+artifacts/
+
 # Compiled graphs (generated artifacts)
 compiled_graphs/

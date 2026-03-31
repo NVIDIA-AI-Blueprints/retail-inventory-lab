@@ -16,7 +16,7 @@ from inventory_lab.dashboard.data_loader import (
     get_cached_data,
 )
 
-register_page(__name__, path="/node-sku", name="Node & SKU")
+register_page(__name__, path="/node-sku", name="Node & SKU")  # type: ignore[no-untyped-call]
 
 
 def layout() -> html.Div:
@@ -53,7 +53,7 @@ def layout() -> html.Div:
     ])
 
 
-@callback(  # type: ignore[untyped-decorator]
+@callback(
     Output("ns-fill-rate-chart", "figure"),
     Output("ns-heatmap-chart", "figure"),
     Output("ns-service-level-table", "children"),

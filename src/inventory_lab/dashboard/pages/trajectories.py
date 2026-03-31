@@ -11,7 +11,7 @@ from inventory_lab.dashboard.components.figures import (
 )
 from inventory_lab.dashboard.data_loader import DashboardData, get_cached_data
 
-register_page(__name__, path="/trajectories", name="Trajectories")
+register_page(__name__, path="/trajectories", name="Trajectories")  # type: ignore[no-untyped-call]
 
 _NO_TRAJECTORY_MSG = (
     "Trajectory data is not available for this evaluation run. "
@@ -35,7 +35,9 @@ def layout() -> html.Div:
     num_episodes = inv_data.shape[0] if inv_data is not None else 0
     num_nodes = inv_data.shape[2] if inv_data is not None and inv_data.dim() >= 3 else 0
 
-    episode_opts = [{"label": "All Episodes (Mean ± Std)", "value": "aggregate"}]
+    episode_opts: list[dict[str, str | int]] = [
+        {"label": "All Episodes (Mean ± Std)", "value": "aggregate"},
+    ]
     episode_opts += [{"label": f"Episode {i}", "value": i}
                      for i in range(min(num_episodes, 20))]
     node_opts = [
@@ -82,20 +84,20 @@ def layout() -> html.Div:
     ])
 
 
-@callback(  # type: ignore[untyped-decorator]
+@callback(
     Output("traj-sku", "options"),
     Output("traj-sku", "value"),
     Input("traj-node", "value"),
 )
-def update_sku_options(node: int):  # type: ignore[no-untyped-def]
+def update_sku_options(node: int) -> tuple[list[dict[str, str | int]], int]:
     """Filter SKU dropdown to only serviceable SKUs for the selected node."""
     data = get_cached_data()
     opts = _sku_options_for_node(data, node)
     value = opts[0]["value"] if opts else 0
-    return opts, value
+    return opts, int(value)
 
 
-@callback(  # type: ignore[untyped-decorator]
+@callback(
     Output("traj-inventory", "figure"),
     Output("traj-demand", "figure"),
     Output("traj-costs", "figure"),
@@ -104,13 +106,16 @@ def update_sku_options(node: int):  # type: ignore[no-untyped-def]
     Input("traj-node", "value"),
     Input("traj-sku", "value"),
 )
-def update_trajectories(episode: int | str, node: int, sku: int):  # type: ignore[no-untyped-def]
+def update_trajectories(
+    episode: int | str, node: int, sku: int,
+) -> tuple[object, object, object, object]:
     """Update trajectory charts based on selected episode/node/sku."""
     data = get_cached_data()
     traj = data.trajectories
     node_label = _node_label_for_display(data, node)
     sku_label = _sku_label(data, sku)
     aggregate = episode == "aggregate"
+    ep_idx = 0 if aggregate else int(episode)
 
     if aggregate:
         inv_fig = trajectory_line_aggregate(
@@ -119,7 +124,7 @@ def update_trajectories(episode: int | str, node: int, sku: int):  # type: ignor
         )
     else:
         inv_fig = trajectory_line(
-            traj.get("inventory"), episode, node, sku,
+            traj.get("inventory"), ep_idx, node, sku,
             "inventory", f"On-Hand Inventory ({node_label}, {sku_label})",
         )
 
@@ -134,7 +139,7 @@ def update_trajectories(episode: int | str, node: int, sku: int):  # type: ignor
         else:
             demand_fig = _demand_and_lost_sales_figure(
                 traj.get("demand"), traj.get("lost_sales"),
-                episode, retailer_dim, sku,
+                ep_idx, retailer_dim, sku,
                 f"Demand & Lost Sales ({node_label}, {sku_label})",
             )
     else:
@@ -158,13 +163,13 @@ def update_trajectories(episode: int | str, node: int, sku: int):  # type: ignor
     else:
         if costs_nk is not None:
             cost_fig = trajectory_line(
-                costs_nk, episode, node, sku,
+                costs_nk, ep_idx, node, sku,
                 "costs_by_node_sku",
                 f"Cumulative Cost by Component ({node_label}, {sku_label})",
             )
         else:
             cost_fig = trajectory_line(
-                traj.get("costs"), episode, 0, 0,
+                traj.get("costs"), ep_idx, 0, 0,
                 "costs", "Cumulative Cost by Component (Global)",
             )
 
@@ -184,20 +189,20 @@ def update_trajectories(episode: int | str, node: int, sku: int):  # type: ignor
     else:
         if actions_nk is not None:
             action_fig = trajectory_line(
-                actions_nk, episode, node, sku,
+                actions_nk, ep_idx, node, sku,
                 "actions_by_node_sku",
                 f"Inbound Replenishment ({node_label}, {sku_label})",
             )
         else:
             action_fig = trajectory_line(
-                traj.get("actions"), episode, 0, 0,
+                traj.get("actions"), ep_idx, 0, 0,
                 "actions", "Total Replenishment Actions (Global)",
             )
 
     return inv_fig, demand_fig, cost_fig, action_fig
 
 
-def _sku_options_for_node(data: DashboardData, node_idx: int) -> list[dict]:
+def _sku_options_for_node(data: DashboardData, node_idx: int) -> list[dict[str, str | int]]:
     """Return SKU dropdown options filtered to serviceable SKUs for this node."""
     node_name = ""
     if 0 <= node_idx < len(data.node_labels_by_idx):
@@ -205,7 +210,7 @@ def _sku_options_for_node(data: DashboardData, node_idx: int) -> list[dict]:
 
     serviceable = data.serviceable_sku_ids_by_node.get(node_name)
     if serviceable and data.sku_ids_by_idx:
-        opts = []
+        opts: list[dict[str, str | int]] = []
         for k_idx, sku_id in enumerate(data.sku_ids_by_idx):
             if sku_id in serviceable:
                 opts.append({"label": f"SKU {sku_id}", "value": k_idx})
@@ -225,7 +230,7 @@ def _sku_options_for_node(data: DashboardData, node_idx: int) -> list[dict]:
 
 def _node_label_for_display(data: DashboardData, node_idx: int) -> str:
     """Return UI label for node index with legacy fallback."""
-    labels = getattr(data, "node_display_labels_by_idx", [])
+    labels: list[str] = getattr(data, "node_display_labels_by_idx", [])
     if 0 <= node_idx < len(labels):
         return labels[node_idx]
     return f"Node {node_idx}"
