@@ -509,12 +509,7 @@ class TestBatchConsistency:
     def test_single_env_same_seed_same_kpis(
         self, graph, policy, cost_module, demand_sampler, lead_time_module
     ):
-        """Two sequential batch-size-1 runs with the same seed produce identical KPIs.
-
-        Note: within a batch, envs share a single generator so env[0] and env[1]
-        receive different demand draws even with the same seed.  True per-env
-        reproducibility requires batch-size-1 runs.
-        """
+        """Two sequential batch-size-1 runs with the same seed produce identical KPIs."""
         dev = str(_dev(graph))
         kwargs = dict(
             num_envs=1,
@@ -673,10 +668,43 @@ class TestSeedValidation:
                 seeds=[1, 2, 3],  # too few
             )
 
-    def test_per_env_seed_isolation(
+    def test_full_rollout_reproducibility(
         self, graph, policy, cost_module, demand_sampler, lead_time_module
     ):
-        """Per-env seed isolation: first episode is identical regardless of other seeds."""
+        """Same seed list + same num_envs = identical results across runs.
+
+        With batched sampling, per-episode isolation across different seed
+        lists is no longer guaranteed.  This test verifies the weaker (but
+        sufficient) per-rollout reproducibility contract.
+        """
+        dev = str(_dev(graph))
+        seeds = [111, 2, 3, 4]
+        kwargs = dict(
+            num_envs=4,
+            episode_horizon=10,
+            device=dev,
+            graph=graph,
+            policy=policy,
+            cost_module=cost_module,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            num_episodes=4,
+            seeds=seeds,
+        )
+        r1 = run_rollout(**kwargs)
+        r2 = run_rollout(**kwargs)
+
+        for i in range(r1.num_episodes):
+            for key in ("total_cost", "fill_rate", "service_level"):
+                torch.testing.assert_close(
+                    r1.episode_kpis[i][key],
+                    r2.episode_kpis[i][key],
+                )
+
+    def test_different_seeds_different_results(
+        self, graph, policy, cost_module, demand_sampler, lead_time_module
+    ):
+        """Different seed lists produce different episode outcomes."""
         dev = str(_dev(graph))
         base_kwargs = dict(
             num_envs=4,
@@ -690,42 +718,66 @@ class TestSeedValidation:
             num_episodes=4,
         )
         r1 = run_rollout(**base_kwargs, seeds=[111, 2, 3, 4])
-        r2 = run_rollout(**base_kwargs, seeds=[111, 999, 998, 997])
+        r2 = run_rollout(**base_kwargs, seeds=[999, 998, 997, 996])
 
-        # First episode (seed=111) should produce identical results
-        torch.testing.assert_close(
-            r1.episode_kpis[0]["total_cost"],
-            r2.episode_kpis[0]["total_cost"],
-        )
-        # But other episodes should differ (different seeds)
-        costs1 = [kpi["total_cost"].item() for kpi in r1.episode_kpis[1:]]
-        costs2 = [kpi["total_cost"].item() for kpi in r2.episode_kpis[1:]]
+        costs1 = [kpi["total_cost"].item() for kpi in r1.episode_kpis]
+        costs2 = [kpi["total_cost"].item() for kpi in r2.episode_kpis]
         assert costs1 != costs2, (
-            "Changing non-first seeds must change those episodes"
+            "Different seed lists must produce different results"
         )
 
-    def test_seed_list_length_does_not_affect_first_episode(
+
+# ---------------------------------------------------------------------------
+# Batched sampling verification
+# ---------------------------------------------------------------------------
+
+
+class TestBatchedSampling:
+    """Verify the hot loop uses batched sampling, not per-env iteration."""
+
+    def test_batched_sampling_no_python_loop(
         self, graph, policy, cost_module, demand_sampler, lead_time_module
     ):
-        """Regression: adding more seeds to the list must not change existing episodes."""
-        dev = str(_dev(graph))
-        base_kwargs = dict(
-            num_envs=1,
-            episode_horizon=10,
-            device=dev,
-            graph=graph,
-            policy=policy,
-            cost_module=cost_module,
-            demand_sampler=demand_sampler,
-            lead_time_module=lead_time_module,
-        )
-        r1 = run_rollout(**base_kwargs, num_episodes=1, seeds=[111])
-        r2 = run_rollout(**base_kwargs, num_episodes=2, seeds=[111, 222])
+        """The sampling section must not iterate over range(B).
 
-        torch.testing.assert_close(
-            r1.episode_kpis[0]["total_cost"],
-            r2.episode_kpis[0]["total_cost"],
+        Inspects rollout source code to verify that the per-env loop has
+        been replaced with batched calls.
+        """
+        import inspect
+
+        source = inspect.getsource(run_rollout)
+        # The old pattern iterated `for b in range(B):` with per-env
+        # generator calls.  The batched version calls sample(B) once.
+        assert "for b in range(B)" not in source, (
+            "rollout.py still contains a per-env sampling loop"
         )
+        assert "env_gens" not in source, (
+            "rollout.py still references per-env generators (env_gens)"
+        )
+
+    def test_batched_demand_shape(
+        self, graph, policy, cost_module, demand_sampler, lead_time_module
+    ):
+        """Batched demand sampling returns (B, N_ret, K) in one call."""
+        B = 16
+        gen = torch.Generator(device=_dev(graph))
+        gen.manual_seed(42)
+        sample = demand_sampler.sample(B, generator=gen)
+        N_ret = int(graph.retailer_mask.sum().item())
+        K = graph.num_skus
+        assert sample.shape == (B, N_ret, K)
+
+    def test_batched_lt_shape(
+        self, graph, policy, cost_module, demand_sampler, lead_time_module
+    ):
+        """Batched lead-time sampling returns (E, K) for fixed or (B, E, K) for stochastic."""
+        B = 16
+        gen = torch.Generator(device=_dev(graph))
+        gen.manual_seed(42)
+        sample = lead_time_module.sample(B, generator=gen)
+        E = graph.num_edges
+        K = graph.num_skus
+        assert sample.shape in ((E, K), (B, E, K))
 
 
 # ---------------------------------------------------------------------------
