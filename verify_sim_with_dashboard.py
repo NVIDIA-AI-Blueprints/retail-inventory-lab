@@ -19,9 +19,12 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import shlex
+import signal
 import subprocess
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -151,6 +154,24 @@ def _apply_quick_overrides(
     )
 
 
+def _kill_existing_on_port(port: int) -> None:
+    """Kill any process listening on the given port so the new dashboard can bind."""
+    result = subprocess.run(
+        ["lsof", "-ti", f":{port}"],
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        return
+    for pid_str in result.stdout.strip().split("\n"):
+        try:
+            pid = int(pid_str.strip())
+        except ValueError:
+            continue
+        _LOG.info("Killing existing dashboard on port %d (pid=%d)", port, pid)
+        os.kill(pid, signal.SIGTERM)
+    time.sleep(0.5)
+
+
 def _dashboard_subprocess_cmd(run_dir: Path, port: int, debug: bool) -> list[str]:
     """Build dashboard subprocess command."""
     cmd = [
@@ -218,6 +239,7 @@ def run(argv: Sequence[str] | None = None) -> Path:
     if args.no_launch:
         return run_dir
 
+    _kill_existing_on_port(args.port)
     _LOG.info("Launching dashboard in separate process on port %d", args.port)
     cmd = _dashboard_subprocess_cmd(run_dir, args.port, args.debug)
     dashboard_proc = subprocess.Popen(cmd, cwd=str(repo_root))
