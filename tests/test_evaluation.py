@@ -451,3 +451,47 @@ class TestEligibilityEnforcement:
 
         df = pd.read_parquet(run_dir / "node_sku_kpis.parquet")
         assert "sku_id" in df.columns
+
+
+# ---------------------------------------------------------------------------
+# Code review fixes
+# ---------------------------------------------------------------------------
+
+
+class TestCudaFailFast:
+    """CUDA-requested config must raise when CUDA is unavailable."""
+
+    def test_cuda_device_raises_without_cuda(self, monkeypatch):
+        """Evaluation raises RuntimeError (not silent fallback) when CUDA missing."""
+        import torch as _torch
+
+        monkeypatch.setattr(_torch.cuda, "is_available", lambda: False)
+
+        config = _small_experiment_config("cuda:0")
+        with pytest.raises(RuntimeError, match="CUDA is not available"):
+            run_monte_carlo_evaluation(config)
+
+
+class TestDefaultAggregationSummary:
+    """Summary stats are non-empty even without explicit aggregation config."""
+
+    def test_summary_stats_populated_with_default_aggregation(self):
+        records = [
+            {"total_cost": float(i), "fill_rate": 0.8 + 0.01 * i}
+            for i in range(20)
+        ]
+        eval_cfg = EvaluationConfig(
+            name="test",
+            num_episodes=20,
+            seed_mode="explicit_list",
+            seeds=[0],
+            metrics=["total_cost", "fill_rate"],
+            # No explicit aggregation — defaults apply
+        )
+        summary = _aggregate_summary(records, eval_cfg)
+
+        assert "total_cost" in summary
+        assert "mean" in summary["total_cost"]
+        assert "std" in summary["total_cost"]
+        assert "fill_rate" in summary
+        assert "mean" in summary["fill_rate"]

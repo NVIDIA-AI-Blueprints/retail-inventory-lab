@@ -509,3 +509,24 @@ class TestOutputProperties:
     def test_output_nonnegative(self, policy, state, graph):
         actions = policy(state)
         assert (actions >= 0).all()
+
+
+# ---------------------------------------------------------------------------
+# Code review fix: unknown node names raise ValueError
+# ---------------------------------------------------------------------------
+
+
+class TestUnknownNodeRaises:
+    """SSPolicy must raise on unknown node names in config parameters."""
+
+    def test_unknown_node_in_parameters_raises(self, graph):
+        bad_config = SSPolicyConfig(
+            name="bad",
+            family="sS",
+            inventory_position_definition="on_hand_plus_pipeline",
+            parameters={
+                "nonexistent_node": SSNodeParams(s=10, S=50),
+            },
+        )
+        with pytest.raises(ValueError, match="not found in compiled graph"):
+            SSPolicy(bad_config, graph)

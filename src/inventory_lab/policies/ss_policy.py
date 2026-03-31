@@ -50,7 +50,10 @@ class SSPolicy:
             # Find node tensor index from name
             idx = _node_name_to_idx(node_name, graph)
             if idx is None:
-                continue
+                raise ValueError(
+                    f"Policy node '{node_name}' not found in compiled graph. "
+                    f"Known nodes: {sorted(graph.node_idx_to_name.values())}"
+                )
             if params.per_sku is not None:
                 for sku_id, sku_params in params.per_sku.items():
                     k_idx = graph.sku_id_to_idx.get(int(sku_id))
@@ -200,7 +203,10 @@ def _build_primary_action_map(
     for node_name in config.parameters:
         n_idx = _node_name_to_idx(node_name, graph)
         if n_idx is None:
-            continue
+            raise ValueError(
+                f"Policy node '{node_name}' not found in compiled graph. "
+                f"Known nodes: {sorted(graph.node_idx_to_name.values())}"
+            )
 
         # Get inbound edges for this node (from padded tensor, -1 = pad)
         inbound = graph.inbound_edges[n_idx]  # (max_in_degree,)

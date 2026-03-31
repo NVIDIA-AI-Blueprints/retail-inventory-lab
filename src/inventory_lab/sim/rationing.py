@@ -138,7 +138,7 @@ def proportional_rationing(
         ):
             # Map each env's time_step to a bucket index via the
             # day boundaries.  Wrap around for multi-cycle episodes.
-            cycle_len = int(caps.bucket_day_boundaries[-1].item())
+            cycle_len = caps.cycle_length
             day_in_cycle = time_step % cycle_len  # (B,) int64
             # searchsorted returns the insertion point; subtract 1 to get bucket idx.
             bucket_idx = (

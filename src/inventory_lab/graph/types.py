@@ -41,6 +41,7 @@ class CapacityPools:
     pool_bucket_daily_caps: Tensor  # (num_pools, num_buckets) float32
     bucket_day_boundaries: Tensor   # (num_buckets + 1,) int64
     pool_edge_coeff: Tensor  # (E,) float32
+    cycle_length: int = 0   # Total cycle length in days (Python int, no .item() needed)
 
 
 @dataclass

@@ -878,3 +878,80 @@ class TestExtraFieldsRejected:
                 },
                 extra_bad="nope",
             )
+
+
+# ---------------------------------------------------------------------------
+# Code review fixes: seed_mode and strict_determinism constraints
+# ---------------------------------------------------------------------------
+
+
+class TestSeedModeConstraint:
+    """seed_mode='sequential' is no longer accepted."""
+
+    def test_sequential_seed_mode_rejected(self) -> None:
+        with pytest.raises(ValidationError):
+            EvaluationConfig(
+                name="test",
+                num_episodes=10,
+                seed_mode="sequential",
+                seeds=[0],
+                metrics=["total_cost"],
+            )
+
+    def test_explicit_list_accepted(self) -> None:
+        cfg = EvaluationConfig(
+            name="test",
+            num_episodes=10,
+            seed_mode="explicit_list",
+            seeds=[0],
+            metrics=["total_cost"],
+        )
+        assert cfg.seed_mode == "explicit_list"
+
+
+class TestStrictDeterminismConstraint:
+    """strict_determinism=true must be rejected until implemented."""
+
+    def test_strict_determinism_true_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="not yet implemented"):
+            SimulatorConfig(
+                name="test",
+                device="cpu",
+                dtype="float32",
+                num_envs=4,
+                episode_horizon=10,
+                reset_mode="masked_batched_reset",
+                on_device_metrics=True,
+                profile_step_timing=False,
+                strict_determinism=True,
+            )
+
+    def test_strict_determinism_false_accepted(self) -> None:
+        cfg = SimulatorConfig(
+            name="test",
+            device="cpu",
+            dtype="float32",
+            num_envs=4,
+            episode_horizon=10,
+            reset_mode="masked_batched_reset",
+            on_device_metrics=True,
+            profile_step_timing=False,
+            strict_determinism=False,
+        )
+        assert cfg.strict_determinism is False
+
+
+class TestDefaultAggregation:
+    """EvaluationConfig.aggregation defaults to AggregationConfig() (non-None)."""
+
+    def test_aggregation_default_is_not_none(self) -> None:
+        cfg = EvaluationConfig(
+            name="test",
+            num_episodes=10,
+            seed_mode="explicit_list",
+            seeds=[0],
+            metrics=["total_cost"],
+        )
+        assert cfg.aggregation is not None
+        assert cfg.aggregation.compute_mean is True
+        assert cfg.aggregation.compute_std is True

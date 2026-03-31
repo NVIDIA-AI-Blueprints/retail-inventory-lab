@@ -65,7 +65,7 @@ class EvaluationConfig(BaseModel):
 
     name: str
     num_episodes: int
-    seed_mode: Literal["explicit_list", "sequential"]
+    seed_mode: Literal["explicit_list"]
     seeds: list[int]
     gamma: float | None = None
     compare_against: list[str] = []
@@ -82,7 +82,7 @@ class EvaluationConfig(BaseModel):
             )
         return v
 
-    aggregation: AggregationConfig | None = None
+    aggregation: AggregationConfig = AggregationConfig()
     stress_tests: StressTestConfig | None = None
     output_dir: str | None = None
     notes: Any | None = None

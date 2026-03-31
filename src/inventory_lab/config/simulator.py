@@ -114,6 +114,16 @@ class SimulatorConfig(BaseModel):
             raise ValueError(f"episode_horizon must be positive, got {v}")
         return v
 
+    @field_validator("strict_determinism")
+    @classmethod
+    def strict_determinism_not_yet_supported(cls, v: bool) -> bool:
+        if v:
+            raise ValueError(
+                "strict_determinism=true is not yet implemented. "
+                "Set to false or omit the field."
+            )
+        return v
+
 
 def resolve_device(device: str) -> str:
     """Validate a device string against available hardware and return it.
