@@ -8,7 +8,7 @@ Acceptance criteria (from PLAN.md):
 Cost formula (A.6):
   c_hold  = sum_{n,k}  h[n,k]  * I[n,k]
   c_lost  = sum_{n,k}  p[n,k]  * lost[n,k]   (retailers only)
-  c_fixed = sum_e      K_e      * 1[sum_k a_bar[e,k] > 0]
+  c_fixed = sum_{e,k}  K_e      * 1[a_bar[e,k] > 0]
   c_var   = sum_{e,k}  c_v[e,k] * a_bar[e,k]
   c_ship  = sum_{e,k}  c_s[e,k] * a_bar[e,k]
 
@@ -288,27 +288,28 @@ class TestFixedOrderingCost:
         )
         assert abs(costs[0, COL_FIXED].item() - expected) < 1e-4
 
-    def test_fixed_cost_per_edge_not_per_sku(self, cost_module, graph):
-        """Fixed cost charged once per edge activation regardless of SKU count."""
+    def test_fixed_cost_scales_with_sku_count(self, cost_module, graph):
+        """Fixed cost K_e charged per active SKU on each edge."""
         B = 1
         e3_idx = graph.edge_id_to_idx["E-3"]
+        k_e3 = cost_module.fixed_costs_per_edge[e3_idx].item()
         inventory = torch.zeros(B, graph.num_nodes, graph.num_skus, device=_dev(graph))
         lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
 
-        # Activate E-3 with 1 SKU.
         a_bar_one = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
         a_bar_one[:, e3_idx, 0] = 10.0
         cost_one = cost_module.compute(inventory, lost, a_bar_one)[0, COL_FIXED].item()
+        assert abs(cost_one - k_e3) < 1e-4
 
-        # Activate E-3 with all eligible SKUs.
-        a_bar_all = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
         eligible_skus = graph.edge_sku_mask[e3_idx].nonzero(as_tuple=True)[0]
+        n_eligible = len(eligible_skus)
+        a_bar_all = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
         a_bar_all[:, e3_idx, eligible_skus] = 10.0
         cost_all = cost_module.compute(inventory, lost, a_bar_all)[0, COL_FIXED].item()
 
-        assert abs(cost_one - cost_all) < 1e-4, (
-            f"Fixed cost should not depend on number of active SKUs: "
-            f"1-sku={cost_one}, all-sku={cost_all}"
+        assert abs(cost_all - k_e3 * n_eligible) < 1e-4, (
+            f"Fixed cost should scale with active SKU count: "
+            f"expected {k_e3 * n_eligible}, got {cost_all}"
         )
 
 
@@ -702,6 +703,28 @@ class TestComputeDetailed:
         )
         detailed = cost_module.compute_detailed(inventory, lost, a_bar, graph)
         assert (detailed >= -1e-6).all(), f"Negative detailed cost: {detailed.min().item()}"
+
+    def test_fixed_cost_zero_for_inactive_sku_detailed(self, cost_module, graph):
+        """In compute_detailed, a SKU with no shipments must show zero fixed cost."""
+        B = 1
+        e3_idx = graph.edge_id_to_idx["E-3"]
+        dst_idx = int(graph.edge_dst[e3_idx].item())
+        inventory = torch.zeros(B, graph.num_nodes, graph.num_skus, device=_dev(graph))
+        lost = torch.zeros(B, 2, graph.num_skus, device=_dev(graph))
+        a_bar = torch.zeros(B, graph.num_edges, graph.num_skus, device=_dev(graph))
+        a_bar[:, e3_idx, 0] = 10.0
+
+        detailed = cost_module.compute_detailed(inventory, lost, a_bar, graph)
+
+        k_e3 = cost_module.fixed_costs_per_edge[e3_idx].item()
+        assert abs(detailed[0, dst_idx, 0, COL_FIXED].item() - k_e3) < 1e-4, (
+            f"Active SKU 0 should have fixed cost {k_e3}"
+        )
+        for k in range(1, graph.num_skus):
+            assert abs(detailed[0, dst_idx, k, COL_FIXED].item()) < 1e-6, (
+                f"Inactive SKU {k} at dst node should have zero fixed cost, "
+                f"got {detailed[0, dst_idx, k, COL_FIXED].item()}"
+            )
 
 
 @pytest.mark.gpu

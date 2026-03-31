@@ -7,7 +7,7 @@ One-period cost equation (C):
 where:
   c_hold  = sum_{n,k}  h[n,k]  * I[n,k,t]           (holding, all nodes)
   c_lost  = sum_{n,k}  p[n,k]  * lost[n,k,t]         (lost-sales penalty, retailers only)
-  c_fixed = sum_e      K_e      * 1[any flow on e]    (fixed ordering, per-edge activation)
+  c_fixed = sum_{e,k}  K_e      * 1[a_bar[e,k] > 0]   (fixed ordering, per-SKU activation)
   c_var   = sum_{e,k}  c_v[e,k] * a_bar[e,k,t]       (variable ordering, per unit)
   c_ship  = sum_{e,k}  c_s[e,k] * a_bar[e,k,t]       (shipping, per unit)
 
@@ -109,7 +109,8 @@ class CostModule:
         self._p = p  # (N_ret, K)
 
         # ------------------------------------------------------------------
-        # K_e: (E,) float32 -- total fixed cost per edge activation.
+        # K_e: (E,) float32 -- fixed cost per SKU activation on each edge.
+        # Charged once per SKU that has positive flow on edge e.
         # = graph.edge_fixed_costs[e]  (compiled, per-shipment setup)
         #   + config.fixed_order_cost at dst(e) (config, ordering overhead)
         # Edges whose dst is not in config.fixed_order_cost contribute only
@@ -163,7 +164,7 @@ class CostModule:
 
     @property
     def fixed_costs_per_edge(self) -> Tensor:
-        """(E,) float32 total fixed cost per edge activation."""
+        """(E,) float32 fixed cost per SKU activation on each edge."""
         return self._k_e
 
     @property
@@ -217,9 +218,9 @@ class CostModule:
         # Component 1: lost-sales penalty -- sum_{n,k} p[n,k] * lost[b,n,k]
         c_lost = (lost_sales * self._p.unsqueeze(0)).sum(dim=(1, 2))  # (B,)
 
-        # Component 2: fixed ordering -- sum_e K_e * 1[sum_k a_bar[b,e,k] > 0]
-        edge_activated = (a_bar_ek.sum(dim=2) > 0).float()  # (B, E)
-        c_fixed = (edge_activated * self._k_e.unsqueeze(0)).sum(dim=1)  # (B,)
+        # Component 2: fixed ordering -- sum_{e,k} K_e * 1[a_bar[b,e,k] > 0]
+        sku_activated = (a_bar_ek > 0).float()  # (B, E, K)
+        c_fixed = (sku_activated * self._k_e.view(1, -1, 1)).sum(dim=(1, 2))  # (B,)
 
         # Component 3: variable ordering -- sum_{e,k} c_v[e,k] * a_bar[b,e,k]
         c_var = (a_bar_ek * self._c_v.unsqueeze(0)).sum(dim=(1, 2))  # (B,)
@@ -248,8 +249,8 @@ class CostModule:
         * **Lost sales** ``p[r,k] * lost[b,r,k]`` — retailer only, zero elsewhere.
         * **Variable** ``c_v[e,k] * a_bar[b,e,k]`` scattered to ``dst(e)``.
         * **Shipping** ``c_s[e,k] * a_bar[b,e,k]`` scattered to ``dst(e)``.
-        * **Fixed** ``K_e * 1[any flow on e]`` scattered to ``dst(e)``,
-          divided equally across K SKUs to preserve additivity.
+        * **Fixed** ``K_e * 1[a_bar_{e,k} > 0]`` scattered to ``dst(e)``
+          per SKU — only SKUs with positive flow incur the charge.
 
         Parameters
         ----------
@@ -298,13 +299,12 @@ class CostModule:
         ship_buf.scatter_add_(1, edge_dst_exp, ship_per_ek)
         result[:, :, :, COL_SHIP] = ship_buf
 
-        # Col 2 — fixed ordering: K_e * 1[any flow] scattered to dst, /K
-        edge_activated = (a_bar_ek.sum(dim=2) > 0).float()  # (B, E)
-        fixed_per_edge = edge_activated * self._k_e.unsqueeze(0)  # (B, E)
-        edge_dst_exp_1 = graph.edge_dst.view(1, E, 1).expand(B, E, 1)
-        fixed_buf = torch.zeros(B, N, 1, dtype=torch.float32, device=dev)
-        fixed_buf.scatter_add_(1, edge_dst_exp_1, fixed_per_edge.unsqueeze(-1))
-        result[:, :, :, COL_FIXED] = fixed_buf.expand(B, N, K) / K
+        # Col 2 — fixed ordering: K_e * 1[a_bar[b,e,k] > 0] scattered to dst per SKU
+        sku_activated = (a_bar_ek > 0).float()  # (B, E, K)
+        fixed_per_ek = sku_activated * self._k_e.view(1, -1, 1)  # (B, E, K)
+        fixed_buf = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
+        fixed_buf.scatter_add_(1, edge_dst_exp, fixed_per_ek)
+        result[:, :, :, COL_FIXED] = fixed_buf
 
         return result
 

@@ -290,11 +290,11 @@ c^{\text{lost}}_t = \sum_{n \in \mathcal{N}^{\text{ret}}} \sum_{k \in \mathcal{K
 p_{n,k} \cdot \text{lost}_{n,k,t}
 $$
 
-**Fixed ordering cost** (charged per edge activation, not per SKU):
+**Fixed ordering cost** (charged per SKU activation on each edge):
 
 $$
-c^{\text{fixed}}_t = \sum_{e \in \mathcal{E}} K_e \cdot
-\mathbb{1}\!\!\left[\sum_{k \in \mathcal{A}_e} \bar{a}_{e,k,t} > 0\right]
+c^{\text{fixed}}_t = \sum_{(e,k) \in \mathcal{F}} K_e \cdot
+\mathbb{1}\!\left[\bar{a}_{e,k,t} > 0\right]
 $$
 
 **Variable ordering cost:**
