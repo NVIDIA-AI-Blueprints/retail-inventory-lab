@@ -112,11 +112,15 @@ def run_monte_carlo_evaluation(
     eval_cfg = experiment_config.evaluation
     sim_cfg = experiment_config.simulator
 
-    # Resolve device — fall back to CPU if CUDA unavailable
+    # Resolve device — validate ordinal and fall back to CPU if CUDA unavailable
     device = sim_cfg.device
     if device.startswith("cuda") and not torch.cuda.is_available():
         _log.warning("CUDA not available, falling back to cpu")
         device = "cpu"
+    elif device.startswith("cuda"):
+        from inventory_lab.config.simulator import resolve_device
+
+        device = resolve_device(device)
 
     # --- Build components ---
     graph = compile_graph(experiment_config.network, device=device)
@@ -288,7 +292,10 @@ def _build_initial_inventory_fn(
     for node_name, value in inv_cfg.model_extra.items():
         idx = _node_name_to_idx(node_name, graph)
         if idx is None:
-            continue
+            raise ValueError(
+                f"Initial inventory node '{node_name}' not found in compiled graph. "
+                f"Known nodes: {sorted(graph.node_idx_to_name.values())}"
+            )
         if isinstance(value, dict):
             for sku_id, qty in value.items():
                 k_idx = graph.sku_id_to_idx.get(int(sku_id))

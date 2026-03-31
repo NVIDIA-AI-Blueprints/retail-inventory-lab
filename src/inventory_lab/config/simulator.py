@@ -30,12 +30,16 @@ class InitialInventoryConfig(BaseModel):
 class SupplierModelConfig(BaseModel):
     """Supplier production model settings."""
 
+    model_config = ConfigDict(extra="forbid")
+
     mode: Literal["uncapacitated"]
     infinite_stock: bool
 
 
 class ExecutionFlags(BaseModel):
     """Hot-path execution flags for GPU placement and host-sync avoidance."""
+
+    model_config = ConfigDict(extra="forbid")
 
     compile_graph_to_indexed_tensors: bool = True
     keep_state_on_device: bool = True
@@ -47,6 +51,8 @@ class ExecutionFlags(BaseModel):
 class BatchingConfig(BaseModel):
     """Static-shape batching settings."""
 
+    model_config = ConfigDict(extra="forbid")
+
     pad_to_static_shapes: bool = True
     use_masks_for_invalid_nodes_and_edges: bool = True
 
@@ -57,6 +63,8 @@ class SimulatorConfig(BaseModel):
     Controls device placement, dtype, parallelism, episode length,
     and GPU performance settings.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     name: str
     device: str

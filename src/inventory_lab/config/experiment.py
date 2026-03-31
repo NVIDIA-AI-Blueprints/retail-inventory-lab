@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from inventory_lab.graph.types import CompiledGraph
 
 import yaml
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from .cost import CostConfig
 from .demand import DemandConfig
@@ -28,6 +28,8 @@ from .training import TrainingConfig
 class MetadataConfig(BaseModel):
     """Experiment identification and provenance metadata."""
 
+    model_config = ConfigDict(extra="forbid")
+
     name: str
     description: str | None = None
     tags: list[str] = []
@@ -37,6 +39,8 @@ class MetadataConfig(BaseModel):
 
 class ExecutionConfig(BaseModel):
     """Experiment execution mode flags."""
+
+    model_config = ConfigDict(extra="forbid")
 
     mode: Literal["baseline_only", "train", "evaluate"]
     enable_training: bool = False
@@ -50,6 +54,8 @@ class ExperimentConfig(BaseModel):
     The network field holds a Path to either a compiled graph directory
     (for Phase 1B+) or a network YAML file.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     metadata: MetadataConfig
     network: Path
@@ -137,7 +143,11 @@ def load_experiment(
     raw = _load_yaml(path)
 
     # Resolve network path (may be a directory or YAML file)
-    network_ref = raw.get("network", "")
+    if "network" not in raw or not raw["network"]:
+        raise ValueError(
+            f"Experiment config '{path}' is missing a required non-empty 'network' key."
+        )
+    network_ref = raw["network"]
     network_path = (base_dir / network_ref).resolve()
 
     # Resolve and parse each sub-config
@@ -279,6 +289,10 @@ def validate_experiment_consistency(
         extra = inv_cfg.model_extra or {}
         for node_name, value in extra.items():
             if node_name not in node_names:
+                errors.append(
+                    f"Initial inventory node '{node_name}' not in graph nodes: "
+                    f"{sorted(node_names)}"
+                )
                 continue
             if node_name in supplier_names:
                 continue

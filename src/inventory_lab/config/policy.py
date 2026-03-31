@@ -9,11 +9,13 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, ConfigDict, model_validator
 
 
 class SSSkuParams(BaseModel):
     """Per-SKU (s, S) thresholds."""
+
+    model_config = ConfigDict(extra="forbid")
 
     s: float
     S: float
@@ -35,6 +37,8 @@ class SSNodeParams(BaseModel):
     - scalar ``s`` and ``S`` (legacy uniform behavior), or
     - ``per_sku`` mapping keyed by SKU id.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     s: float | None = None
     S: float | None = None
@@ -70,6 +74,8 @@ class SSPolicyConfig(BaseModel):
     ``sku_broadcast='uniform'``. SKU-specific thresholds are provided via
     ``per_sku`` entries with ``sku_broadcast='per_sku'``.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     name: str
     family: Literal["sS"]

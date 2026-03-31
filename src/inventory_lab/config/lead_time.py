@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 
 class EdgeGroupParams(BaseModel):
@@ -21,6 +21,8 @@ class EdgeGroupParams(BaseModel):
 
     mean is required. std is required when mode=stochastic.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     mean: float
     std: float | None = None
@@ -47,6 +49,8 @@ class EdgeOverrideParams(BaseModel):
     the rest inherit from the edge's group.
     """
 
+    model_config = ConfigDict(extra="forbid")
+
     mean: float | None = None
     std: float | None = None
 
@@ -68,6 +72,8 @@ class EdgeOverrideParams(BaseModel):
 class LeadTimeSamplingConfig(BaseModel):
     """Device-side sampling settings for stochastic lead times."""
 
+    model_config = ConfigDict(extra="forbid")
+
     dtype: str = "float32"
     device_source: str = "simulator_device"
     deterministic_replay_supported: bool = True
@@ -80,6 +86,8 @@ class LeadTimeConfig(BaseModel):
     Edge groups are keyed by lane_type from compiled_edges.csv.
     Edge overrides apply per-edge values on top of group defaults.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     name: str
     mode: Literal["fixed", "stochastic"]

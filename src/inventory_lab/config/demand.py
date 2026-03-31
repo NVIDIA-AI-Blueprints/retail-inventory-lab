@@ -8,11 +8,13 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 
 class DemandSkuParams(BaseModel):
     """Per-SKU demand distribution parameters."""
+
+    model_config = ConfigDict(extra="forbid")
 
     mean: float
     std: float
@@ -34,6 +36,8 @@ class DemandSkuParams(BaseModel):
 
 class TargetNodeDemandParams(BaseModel):
     """Per-node demand parameters with optional per-SKU overrides."""
+
+    model_config = ConfigDict(extra="forbid")
 
     mean: float | None = None
     std: float | None = None
@@ -72,6 +76,8 @@ class TargetNodeDemandParams(BaseModel):
 class DemandSamplingConfig(BaseModel):
     """Device-side sampling settings for demand generation."""
 
+    model_config = ConfigDict(extra="forbid")
+
     dtype: str = "float32"
     device_source: str = "simulator_device"
     deterministic_replay_supported: bool = True
@@ -83,6 +89,8 @@ class DemandConfig(BaseModel):
     Specifies distribution family, per-node or per-SKU parameters, projection
     rules, and device-side sampling settings.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     name: str
     family: Literal["normal"]
