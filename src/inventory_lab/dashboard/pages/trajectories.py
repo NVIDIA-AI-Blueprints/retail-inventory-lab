@@ -5,7 +5,10 @@ from __future__ import annotations
 import dash_bootstrap_components as dbc
 from dash import Input, Output, callback, dcc, html, register_page
 
-from inventory_lab.dashboard.components.figures import trajectory_line
+from inventory_lab.dashboard.components.figures import (
+    trajectory_line,
+    trajectory_line_aggregate,
+)
 from inventory_lab.dashboard.data_loader import DashboardData, get_cached_data
 
 register_page(__name__, path="/trajectories", name="Trajectories")
@@ -32,8 +35,9 @@ def layout() -> html.Div:
     num_episodes = inv_data.shape[0] if inv_data is not None else 0
     num_nodes = inv_data.shape[2] if inv_data is not None and inv_data.dim() >= 3 else 0
 
-    episode_opts = [{"label": f"Episode {i}", "value": i}
-                    for i in range(min(num_episodes, 100))]
+    episode_opts = [{"label": "All Episodes (Mean ± Std)", "value": "aggregate"}]
+    episode_opts += [{"label": f"Episode {i}", "value": i}
+                     for i in range(min(num_episodes, 20))]
     node_opts = [
         {"label": _node_label_for_display(data, i), "value": i}
         for i in range(num_nodes)
@@ -48,7 +52,8 @@ def layout() -> html.Div:
             dbc.Col([
                 dbc.Label("Episode"),
                 dcc.Dropdown(id="traj-episode", options=episode_opts,
-                             value=0, clearable=False, style={"color": "#000"}),
+                             value="aggregate", clearable=False,
+                             style={"color": "#000"}),
             ], md=3),
             dbc.Col([
                 dbc.Label("Node"),
@@ -99,55 +104,95 @@ def update_sku_options(node: int):  # type: ignore[no-untyped-def]
     Input("traj-node", "value"),
     Input("traj-sku", "value"),
 )
-def update_trajectories(episode: int, node: int, sku: int):  # type: ignore[no-untyped-def]
+def update_trajectories(episode: int | str, node: int, sku: int):  # type: ignore[no-untyped-def]
     """Update trajectory charts based on selected episode/node/sku."""
     data = get_cached_data()
     traj = data.trajectories
     node_label = _node_label_for_display(data, node)
     sku_label = _sku_label(data, sku)
+    aggregate = episode == "aggregate"
 
-    inv_fig = trajectory_line(
-        traj.get("inventory"), episode, node, sku,
-        "inventory", f"On-Hand Inventory ({node_label}, {sku_label})",
-    )
+    if aggregate:
+        inv_fig = trajectory_line_aggregate(
+            traj.get("inventory"), node, sku,
+            "inventory", f"On-Hand Inventory ({node_label}, {sku_label})",
+        )
+    else:
+        inv_fig = trajectory_line(
+            traj.get("inventory"), episode, node, sku,
+            "inventory", f"On-Hand Inventory ({node_label}, {sku_label})",
+        )
 
     retailer_dim = _node_to_retailer_dim(data, node)
     if retailer_dim is not None:
-        demand_fig = _demand_and_lost_sales_figure(
-            traj.get("demand"), traj.get("lost_sales"),
-            episode, retailer_dim, sku,
-            f"Demand & Lost Sales ({node_label}, {sku_label})",
-        )
+        if aggregate:
+            demand_fig = _demand_and_lost_sales_aggregate(
+                traj.get("demand"), traj.get("lost_sales"),
+                retailer_dim, sku,
+                f"Demand & Lost Sales ({node_label}, {sku_label})",
+            )
+        else:
+            demand_fig = _demand_and_lost_sales_figure(
+                traj.get("demand"), traj.get("lost_sales"),
+                episode, retailer_dim, sku,
+                f"Demand & Lost Sales ({node_label}, {sku_label})",
+            )
     else:
         demand_fig = _no_demand_figure(
             f"Demand & Lost Sales ({node_label}, {sku_label})",
         )
 
     costs_nk = traj.get("costs_by_node_sku")
-    if costs_nk is not None:
-        cost_fig = trajectory_line(
-            costs_nk, episode, node, sku,
-            "costs_by_node_sku",
-            f"Cumulative Cost by Component ({node_label}, {sku_label})",
-        )
+    if aggregate:
+        if costs_nk is not None:
+            cost_fig = trajectory_line_aggregate(
+                costs_nk, node, sku,
+                "costs_by_node_sku",
+                f"Cumulative Cost by Component ({node_label}, {sku_label})",
+            )
+        else:
+            cost_fig = trajectory_line_aggregate(
+                traj.get("costs"), 0, 0,
+                "costs", "Cumulative Cost by Component (Global)",
+            )
     else:
-        cost_fig = trajectory_line(
-            traj.get("costs"), episode, 0, 0,
-            "costs", "Cumulative Cost by Component (Global)",
-        )
+        if costs_nk is not None:
+            cost_fig = trajectory_line(
+                costs_nk, episode, node, sku,
+                "costs_by_node_sku",
+                f"Cumulative Cost by Component ({node_label}, {sku_label})",
+            )
+        else:
+            cost_fig = trajectory_line(
+                traj.get("costs"), episode, 0, 0,
+                "costs", "Cumulative Cost by Component (Global)",
+            )
 
     actions_nk = traj.get("actions_by_node_sku")
-    if actions_nk is not None:
-        action_fig = trajectory_line(
-            actions_nk, episode, node, sku,
-            "actions_by_node_sku",
-            f"Inbound Replenishment ({node_label}, {sku_label})",
-        )
+    if aggregate:
+        if actions_nk is not None:
+            action_fig = trajectory_line_aggregate(
+                actions_nk, node, sku,
+                "actions_by_node_sku",
+                f"Inbound Replenishment ({node_label}, {sku_label})",
+            )
+        else:
+            action_fig = trajectory_line_aggregate(
+                traj.get("actions"), 0, 0,
+                "actions", "Total Replenishment Actions (Global)",
+            )
     else:
-        action_fig = trajectory_line(
-            traj.get("actions"), episode, 0, 0,
-            "actions", "Total Replenishment Actions (Global)",
-        )
+        if actions_nk is not None:
+            action_fig = trajectory_line(
+                actions_nk, episode, node, sku,
+                "actions_by_node_sku",
+                f"Inbound Replenishment ({node_label}, {sku_label})",
+            )
+        else:
+            action_fig = trajectory_line(
+                traj.get("actions"), episode, 0, 0,
+                "actions", "Total Replenishment Actions (Global)",
+            )
 
     return inv_fig, demand_fig, cost_fig, action_fig
 
@@ -218,6 +263,63 @@ def _node_to_retailer_dim(data: DashboardData, node_idx: int) -> int | None:
         return data.retailer_node_indices.index(node_idx)
     except ValueError:
         return None
+
+
+def _demand_and_lost_sales_aggregate(
+    demand_data: object,
+    lost_sales_data: object,
+    retailer_dim: int,
+    sku_idx: int,
+    title: str,
+) -> object:
+    """Mean ± STD aggregate demand chart with lost-sales overlay."""
+    import numpy as np
+    import plotly.graph_objects as go
+    import torch
+
+    fig = go.Figure()
+
+    for tensor, name, color in [
+        (demand_data, "Demand", "#636EFA"),
+        (lost_sales_data, "Lost Sales", "#EF553B"),
+    ]:
+        if tensor is None or not isinstance(tensor, torch.Tensor) or tensor.dim() != 4:
+            continue
+        r_idx = min(retailer_dim, tensor.shape[2] - 1)
+        k_idx = min(sku_idx, tensor.shape[3] - 1)
+        all_ep = tensor[:, :, r_idx, k_idx].float()  # (B, T)
+        mean = all_ep.mean(dim=0).numpy()
+        std = all_ep.std(dim=0).numpy()
+        T = len(mean)
+        steps = list(range(T))
+        upper = mean + std
+        lower = mean - std
+
+        r, g, b = int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)
+        fill_rgba = f"rgba({r},{g},{b},0.18)"
+        x_rev = list(reversed(steps))
+        lower_rev = list(np.flip(lower))
+
+        fig.add_trace(go.Scatter(
+            x=steps + x_rev,
+            y=list(upper) + lower_rev,
+            fill="toself",
+            fillcolor=fill_rgba,
+            line=dict(color="rgba(0,0,0,0)"),
+            showlegend=False,
+            hoverinfo="skip",
+            name=f"{name} \u00b11std",
+        ))
+        fig.add_trace(go.Scatter(
+            x=steps, y=list(mean), mode="lines", name=name,
+            line=dict(color=color),
+        ))
+
+    fig.update_layout(
+        title=title, xaxis_title="Step", yaxis_title="Demand",
+        template="plotly_dark",
+    )
+    return fig
 
 
 def _demand_and_lost_sales_figure(

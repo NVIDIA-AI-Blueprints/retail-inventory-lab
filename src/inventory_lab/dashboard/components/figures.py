@@ -368,6 +368,137 @@ def trajectory_line(
     return fig
 
 
+def trajectory_line_aggregate(
+    data: Any,
+    node_idx: int,
+    sku_idx: int,
+    key: str,
+    title: str,
+) -> go.Figure:
+    """Aggregate time-series chart: mean line with ±1 STD shaded band.
+
+    Same key/shape branching as ``trajectory_line`` but aggregates over the
+    episode (batch) dimension instead of selecting a single episode.
+    """
+    import torch
+
+    if data is None or not isinstance(data, torch.Tensor):
+        return _empty_figure(f"No {key} trajectory data available")
+
+    if data.dim() < 2:
+        return _empty_figure(f"Unexpected shape for {key}")
+
+    fig = go.Figure()
+
+    if key == "costs_by_node_sku" and data.dim() == 5:
+        n_idx = min(node_idx, data.shape[2] - 1)
+        k_idx = min(sku_idx, data.shape[3] - 1)
+        all_ep = data[:, :, n_idx, k_idx, :]  # (B, T, 5)
+        T = all_ep.shape[1]
+        steps = list(range(T))
+        component_names = ["Holding", "Lost Sales", "Fixed", "Variable", "Shipping"]
+        colors = [c for _, _, c in COST_COMPONENTS]
+        for i, (name, color) in enumerate(zip(component_names, colors, strict=True)):
+            if i < all_ep.shape[2]:
+                cumulative = all_ep[:, :, i].cumsum(1)  # (B, T)
+                _add_mean_std_traces(fig, cumulative, steps, name, color)
+        fig.update_layout(title=title, xaxis_title="Step",
+                          yaxis_title="Cumulative Cost", template=_TEMPLATE)
+
+    elif key == "costs" and data.dim() == 3:
+        all_ep = data  # (B, T, 5)
+        T = all_ep.shape[1]
+        steps = list(range(T))
+        component_names = ["Holding", "Lost Sales", "Fixed", "Variable", "Shipping"]
+        colors = [c for _, _, c in COST_COMPONENTS]
+        for i, (name, color) in enumerate(zip(component_names, colors, strict=True)):
+            if i < all_ep.shape[2]:
+                cumulative = all_ep[:, :, i].cumsum(1)  # (B, T)
+                _add_mean_std_traces(fig, cumulative, steps, name, color)
+        fig.update_layout(title=title, xaxis_title="Step",
+                          yaxis_title="Cumulative Cost", template=_TEMPLATE)
+
+    elif key == "actions_by_node_sku" and data.dim() == 4:
+        n_idx = min(node_idx, data.shape[2] - 1)
+        k_idx = min(sku_idx, data.shape[3] - 1)
+        all_ep = data[:, :, n_idx, k_idx]  # (B, T)
+        T = all_ep.shape[1]
+        steps = list(range(T))
+        _add_mean_std_traces(fig, all_ep, steps, "Inbound Replenishment", "#636EFA")
+        fig.update_layout(title=title, xaxis_title="Step",
+                          yaxis_title="Inbound Replenishment", template=_TEMPLATE)
+
+    elif key == "actions" and data.dim() == 3:
+        all_ep = data.sum(dim=2)  # (B, T)
+        T = all_ep.shape[1]
+        steps = list(range(T))
+        _add_mean_std_traces(fig, all_ep, steps, "Total Actions", "#636EFA")
+        fig.update_layout(title=title, xaxis_title="Step",
+                          yaxis_title="Total Actions", template=_TEMPLATE)
+
+    elif data.dim() == 4:
+        n_idx = min(node_idx, data.shape[2] - 1)
+        k_idx = min(sku_idx, data.shape[3] - 1)
+        all_ep = data[:, :, n_idx, k_idx]  # (B, T)
+        T = all_ep.shape[1]
+        steps = list(range(T))
+        _add_mean_std_traces(
+            fig, all_ep, steps,
+            key.replace("_", " ").title(), "#636EFA",
+        )
+        fig.update_layout(
+            title=title, xaxis_title="Step",
+            yaxis_title=key.replace("_", " ").title(), template=_TEMPLATE,
+        )
+
+    else:
+        return _empty_figure(f"Unsupported shape for {key}: {data.shape}")
+
+    return fig
+
+
+def _add_mean_std_traces(
+    fig: go.Figure,
+    episodes: Any,
+    steps: list[int],
+    name: str,
+    color: str,
+) -> None:
+    """Add mean line with ±1 STD shaded band for *episodes* shaped ``(B, T)``.
+
+    Uses a transparent upper-bound trace and a ``fill='tonexty'`` lower-bound
+    trace to create the band, with the mean line drawn on top.
+    """
+    import numpy as np
+
+    mean = episodes.float().mean(dim=0).numpy()
+    std = episodes.float().std(dim=0).numpy()
+    upper = mean + std
+    lower = mean - std
+
+    # Extract RGB components for the fill color
+    r, g, b = int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)
+    fill_rgba = f"rgba({r},{g},{b},0.18)"
+
+    x_rev = list(reversed(steps))
+    lower_rev = list(np.flip(lower))
+
+    fig.add_trace(go.Scatter(
+        x=steps + x_rev,
+        y=list(upper) + lower_rev,
+        fill="toself",
+        fillcolor=fill_rgba,
+        line=dict(color="rgba(0,0,0,0)"),
+        showlegend=False,
+        hoverinfo="skip",
+        name=f"{name} \u00b11std",
+    ))
+    fig.add_trace(go.Scatter(
+        x=steps, y=list(mean), mode="lines", name=name,
+        line=dict(color=color),
+    ))
+
+
 def _empty_figure(message: str) -> go.Figure:
     """Return an empty figure with an annotation message."""
     fig = go.Figure()
@@ -408,4 +539,5 @@ __all__ = [
     "kpi_card_value",
     "stockout_heatmap",
     "trajectory_line",
+    "trajectory_line_aggregate",
 ]

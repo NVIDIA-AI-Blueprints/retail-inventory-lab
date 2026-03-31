@@ -609,6 +609,175 @@ class TestDemandTrajectoryIndexing:
         assert data.retailer_node_indices == []
 
 
+class TestAggregateTrajectoryView:
+    """Verify aggregate (mean ± std) trajectory view works end-to-end."""
+
+    def test_episode_dropdown_defaults_to_aggregate(
+        self,
+        synthetic_results_with_trajectories: Path,
+    ) -> None:
+        """Dropdown should default to 'aggregate' and cap individual episodes at 20."""
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+        from inventory_lab.dashboard.pages.trajectories import layout
+
+        data = load_artifacts(synthetic_results_with_trajectories)
+        set_cached_data(data)
+
+        page = layout()
+        episode_dropdown = _find_component_by_id(page, "traj-episode")
+        assert episode_dropdown is not None
+        assert episode_dropdown.value == "aggregate"
+
+        opts = episode_dropdown.options
+        assert opts[0]["value"] == "aggregate"
+        assert opts[0]["label"] == "All Episodes (Mean ± Std)"
+        individual_opts = [o for o in opts if o["value"] != "aggregate"]
+        assert len(individual_opts) == min(data.trajectories["inventory"].shape[0], 20)
+
+    def test_aggregate_inventory_figure_has_mean_and_band(
+        self,
+        synthetic_results_with_trajectories: Path,
+    ) -> None:
+        """Aggregate view should produce traces for the STD band + mean line."""
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+        from inventory_lab.dashboard.pages.trajectories import update_trajectories
+
+        data = load_artifacts(synthetic_results_with_trajectories)
+        set_cached_data(data)
+
+        inv_fig, _demand, _cost, _action = update_trajectories("aggregate", 0, 0)
+        assert len(inv_fig.data) == 2  # band trace + mean trace
+        assert inv_fig.data[0].fill == "toself"
+        assert inv_fig.data[1].mode == "lines"
+
+    def test_aggregate_demand_figure_has_mean_and_band(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Aggregate demand chart should have band + mean for each series."""
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+
+        results_dir = _make_eligibility_results(tmp_path, with_trajectories=True)
+        data = load_artifacts(results_dir)
+        set_cached_data(data)
+
+        from inventory_lab.dashboard.pages.trajectories import update_trajectories
+
+        # retailer_0 is node 3
+        _inv, demand_fig, _cost, _action = update_trajectories("aggregate", 3, 0)
+        # 2 series (demand, lost_sales) x 2 traces each (band + mean) = 4
+        assert len(demand_fig.data) == 4
+
+    def test_aggregate_costs_figure(
+        self,
+        synthetic_results_with_trajectories: Path,
+    ) -> None:
+        """Aggregate cost chart should have band + mean per cost component."""
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+        from inventory_lab.dashboard.pages.trajectories import update_trajectories
+
+        data = load_artifacts(synthetic_results_with_trajectories)
+        set_cached_data(data)
+
+        _inv, _demand, cost_fig, _action = update_trajectories("aggregate", 0, 0)
+        # 5 cost components x 2 traces each = 10
+        assert len(cost_fig.data) == 10
+
+    def test_aggregate_actions_figure(
+        self,
+        synthetic_results_with_trajectories: Path,
+    ) -> None:
+        """Aggregate actions chart should have band + mean."""
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+        from inventory_lab.dashboard.pages.trajectories import update_trajectories
+
+        data = load_artifacts(synthetic_results_with_trajectories)
+        set_cached_data(data)
+
+        _inv, _demand, _cost, action_fig = update_trajectories("aggregate", 0, 0)
+        assert len(action_fig.data) == 2  # band + mean
+
+    def test_individual_episode_still_works(
+        self,
+        synthetic_results_with_trajectories: Path,
+    ) -> None:
+        """Selecting an individual episode should still produce single-trace figures."""
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+        from inventory_lab.dashboard.pages.trajectories import update_trajectories
+
+        data = load_artifacts(synthetic_results_with_trajectories)
+        set_cached_data(data)
+
+        inv_fig, _demand, _cost, _action = update_trajectories(0, 0, 0)
+        assert len(inv_fig.data) == 1
+        assert inv_fig.data[0].mode == "lines"
+
+    def test_trajectory_line_aggregate_none_data(self) -> None:
+        """trajectory_line_aggregate should handle None data gracefully."""
+        from inventory_lab.dashboard.components.figures import trajectory_line_aggregate
+
+        fig = trajectory_line_aggregate(None, 0, 0, "inventory", "Test")
+        assert len(fig.layout.annotations) > 0
+
+    def test_episode_cap_at_20(self, tmp_path: Path) -> None:
+        """With >20 episodes, dropdown should only show 20 individual options."""
+        results_dir = tmp_path / "results" / "cap_test" / "20260331_120000"
+        results_dir.mkdir(parents=True)
+
+        summary: dict = {
+            "experiment_name": "cap_test",
+            "num_episodes": 50,
+            "num_seeds": 1,
+            "wall_clock_seconds": 1.0,
+            "node_labels_by_idx": ["supplier_0", "warehouse_0", "retailer_0"],
+            "retailer_node_indices": [2],
+            "metrics": {
+                "total_cost": {"mean": 100.0, "std": 10.0,
+                               "q0.05": 80.0, "q0.5": 100.0, "q0.95": 120.0},
+            },
+        }
+        with open(results_dir / "summary.json", "w") as f:
+            json.dump(summary, f)
+
+        episodes = pd.DataFrame({
+            "episode_id": list(range(50)),
+            "seed": [42] * 50,
+            "total_cost": [100.0] * 50,
+            "holding_cost": [30.0] * 50,
+            "lost_sales_cost": [20.0] * 50,
+            "fixed_cost": [10.0] * 50,
+            "variable_cost": [25.0] * 50,
+            "shipping_cost": [15.0] * 50,
+            "fill_rate": [0.9] * 50,
+            "service_level": [0.95] * 50,
+            "stockout_events": [0.05] * 50,
+            "inventory_turns": [12.0] * 50,
+            "working_capital_proxy": [2500.0] * 50,
+        })
+        episodes.to_parquet(results_dir / "episodes.parquet", index=False)
+        pd.DataFrame().to_parquet(results_dir / "node_sku_kpis.parquet", index=False)
+
+        traj_dir = results_dir / "trajectories"
+        traj_dir.mkdir()
+        torch.save(torch.randn(50, 10, 3, 2), traj_dir / "inventory.pt")
+        torch.save(torch.randn(50, 10, 1, 2).abs(), traj_dir / "demand.pt")
+        torch.save(torch.randn(50, 10, 1, 2).abs(), traj_dir / "lost_sales.pt")
+        torch.save(torch.randn(50, 10, 5).abs(), traj_dir / "costs.pt")
+        torch.save(torch.randn(50, 10, 7).abs(), traj_dir / "actions.pt")
+
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+        from inventory_lab.dashboard.pages.trajectories import layout
+
+        data = load_artifacts(results_dir)
+        set_cached_data(data)
+
+        page = layout()
+        episode_dropdown = _find_component_by_id(page, "traj-episode")
+        assert episode_dropdown is not None
+        individual_opts = [o for o in episode_dropdown.options if o["value"] != "aggregate"]
+        assert len(individual_opts) == 20
+
+
 def _make_eligibility_results(
     tmp_path: Path, *, with_trajectories: bool = False
 ) -> Path:
