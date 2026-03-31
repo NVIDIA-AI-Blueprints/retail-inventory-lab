@@ -255,6 +255,9 @@ def run_monte_carlo_evaluation(
                 name: sorted(skus)
                 for name, skus in graph.serviceable_skus_by_node().items()
             },
+            "retailer_node_indices": graph.retailer_mask.nonzero(
+                as_tuple=False
+            ).flatten().tolist(),
         },
     )
 

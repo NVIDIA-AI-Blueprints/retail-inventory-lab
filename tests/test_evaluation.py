@@ -434,6 +434,10 @@ class TestEligibilityEnforcement:
         assert isinstance(data["serviceable_sku_ids_by_node"], dict)
 
         assert "retailer_0" in data["serviceable_sku_ids_by_node"]
+
+        assert "retailer_node_indices" in data
+        assert isinstance(data["retailer_node_indices"], list)
+        assert len(data["retailer_node_indices"]) == 2
         r0_skus = data["serviceable_sku_ids_by_node"]["retailer_0"]
         assert 1004 not in r0_skus
 

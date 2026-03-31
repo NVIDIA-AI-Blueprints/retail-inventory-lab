@@ -66,6 +66,9 @@ def save_results(
         "serviceable_sku_ids_by_node": result.metadata.get(
             "serviceable_sku_ids_by_node", {}
         ),
+        "retailer_node_indices": result.metadata.get(
+            "retailer_node_indices", []
+        ),
     }
     with open(summary_path, "w") as f:
         json.dump(summary_payload, f, indent=2, default=str)

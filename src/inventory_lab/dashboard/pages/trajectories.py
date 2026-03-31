@@ -110,10 +110,19 @@ def update_trajectories(episode: int, node: int, sku: int):  # type: ignore[no-u
         traj.get("inventory"), episode, node, sku,
         "inventory", f"On-Hand Inventory ({node_label}, {sku_label})",
     )
-    demand_fig = trajectory_line(
-        traj.get("demand"), episode, node, sku,
-        "demand", f"Demand & Lost Sales ({node_label}, {sku_label})",
-    )
+
+    retailer_dim = _node_to_retailer_dim(data, node)
+    if retailer_dim is not None:
+        demand_fig = _demand_and_lost_sales_figure(
+            traj.get("demand"), traj.get("lost_sales"),
+            episode, retailer_dim, sku,
+            f"Demand & Lost Sales ({node_label}, {sku_label})",
+        )
+    else:
+        demand_fig = _no_demand_figure(
+            f"Demand & Lost Sales ({node_label}, {sku_label})",
+        )
+
     cost_fig = trajectory_line(
         traj.get("costs"), episode, 0, 0,
         "costs", "Cumulative Cost by Component",
@@ -165,3 +174,67 @@ def _sku_label(data: DashboardData, sku_idx: int) -> str:
     if data.sku_ids_by_idx and 0 <= sku_idx < len(data.sku_ids_by_idx):
         return f"SKU {data.sku_ids_by_idx[sku_idx]}"
     return f"SKU {sku_idx}"
+
+
+def _no_demand_figure(title: str) -> object:
+    """Return an empty figure for non-retailer nodes."""
+    import plotly.graph_objects as go
+
+    fig = go.Figure()
+    fig.add_annotation(
+        text="No demand at this node (not a retailer)",
+        xref="paper", yref="paper", x=0.5, y=0.5,
+        showarrow=False, font=dict(size=16, color="gray"),
+    )
+    fig.update_layout(
+        title=title, template="plotly_dark",
+        xaxis=dict(visible=False), yaxis=dict(visible=False),
+    )
+    return fig
+
+
+def _node_to_retailer_dim(data: DashboardData, node_idx: int) -> int | None:
+    """Map a global node index to the retailer dimension index, or None."""
+    if not data.retailer_node_indices:
+        return None
+    try:
+        return data.retailer_node_indices.index(node_idx)
+    except ValueError:
+        return None
+
+
+def _demand_and_lost_sales_figure(
+    demand_data: object,
+    lost_sales_data: object,
+    episode_idx: int,
+    retailer_dim: int,
+    sku_idx: int,
+    title: str,
+) -> object:
+    """Build a demand chart with lost-sales overlay using the correct retailer dim."""
+    import plotly.graph_objects as go
+    import torch
+
+    fig = go.Figure()
+    template = "plotly_dark"
+
+    for tensor, name, color in [
+        (demand_data, "Demand", "#636EFA"),
+        (lost_sales_data, "Lost Sales", "#EF553B"),
+    ]:
+        if tensor is None or not isinstance(tensor, torch.Tensor) or tensor.dim() != 4:
+            continue
+        r_idx = min(retailer_dim, tensor.shape[2] - 1)
+        k_idx = min(sku_idx, tensor.shape[3] - 1)
+        series = tensor[episode_idx, :, r_idx, k_idx].numpy()
+        steps = list(range(len(series)))
+        fig.add_trace(go.Scatter(
+            x=steps, y=series, mode="lines", name=name,
+            line=dict(color=color),
+        ))
+
+    fig.update_layout(
+        title=title, xaxis_title="Step", yaxis_title="Demand",
+        template=template,
+    )
+    return fig

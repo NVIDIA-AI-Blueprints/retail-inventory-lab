@@ -47,6 +47,7 @@ class DashboardData:
     node_display_labels_by_idx: list[str] = field(default_factory=list)
     sku_ids_by_idx: list[int] = field(default_factory=list)
     serviceable_sku_ids_by_node: dict[str, list[int]] = field(default_factory=dict)
+    retailer_node_indices: list[int] = field(default_factory=list)
 
 
 def format_node_display_name(name: str) -> str:
@@ -142,6 +143,9 @@ def load_artifacts(results_dir: str | Path) -> DashboardData:
         str(k): [int(x) for x in v] for k, v in serviceable_raw.items()
     }
 
+    retailer_raw = summary.get("retailer_node_indices", [])
+    retailer_node_indices = [int(x) for x in retailer_raw] if retailer_raw else []
+
     data = DashboardData(
         results_dir=path,
         summary=summary,
@@ -153,6 +157,7 @@ def load_artifacts(results_dir: str | Path) -> DashboardData:
         node_display_labels_by_idx=node_display_labels_by_idx,
         sku_ids_by_idx=sku_ids_by_idx,
         serviceable_sku_ids_by_node=serviceable_sku_ids_by_node,
+        retailer_node_indices=retailer_node_indices,
     )
 
     _log.info(

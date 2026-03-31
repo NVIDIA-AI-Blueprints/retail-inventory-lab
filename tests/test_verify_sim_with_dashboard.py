@@ -79,12 +79,20 @@ def test_run_orchestrates_and_launches_dashboard(monkeypatch, tmp_path: Path) ->
         call_log.append(("subprocess.Popen", cmd, cwd))
         return _FakeProc()
 
+    def _fake_subprocess_run(*args: Any, **kwargs: Any) -> object:
+        @dataclass
+        class _FakeResult:
+            returncode: int = 1
+            stdout: str = ""
+        return _FakeResult()
+
     monkeypatch.setattr(verify_script, "_repo_root", _fake_repo_root)
     monkeypatch.setattr(verify_script, "load_experiment", _fake_load_experiment)
     monkeypatch.setattr(verify_script, "run_monte_carlo_evaluation", _fake_run_mc)
     monkeypatch.setattr(verify_script, "save_results", _fake_save_results)
     monkeypatch.setattr(verify_script, "load_artifacts", _fake_load_artifacts)
     monkeypatch.setattr(verify_script.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(verify_script.subprocess, "run", _fake_subprocess_run)
 
     out = verify_script.run(["--output-dir", "artifacts", "--port", "8123"])
     assert out == run_dir
@@ -174,12 +182,20 @@ def test_debug_flag_forwarded_to_dashboard_subprocess(
         captured_cmd = cmd
         return _FakeProc()
 
+    def _fake_subprocess_run(*args: Any, **kwargs: Any) -> object:
+        @dataclass
+        class _FakeResult:
+            returncode: int = 1
+            stdout: str = ""
+        return _FakeResult()
+
     monkeypatch.setattr(verify_script, "_repo_root", _fake_repo_root)
     monkeypatch.setattr(verify_script, "load_experiment", _fake_load_experiment)
     monkeypatch.setattr(verify_script, "run_monte_carlo_evaluation", _fake_run_mc)
     monkeypatch.setattr(verify_script, "save_results", _fake_save_results)
     monkeypatch.setattr(verify_script, "load_artifacts", _fake_load_artifacts)
     monkeypatch.setattr(verify_script.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(verify_script.subprocess, "run", _fake_subprocess_run)
 
     verify_script.run(["--output-dir", "artifacts", "--debug"])
 

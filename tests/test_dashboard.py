@@ -520,6 +520,95 @@ class TestEligibilityFiltering:
         assert len(opts) >= 1
 
 
+class TestDemandTrajectoryIndexing:
+    """Verify demand/lost_sales trajectories use retailer dimension, not node index."""
+
+    def test_node_to_retailer_dim_mapping(self, tmp_path: Path) -> None:
+        """_node_to_retailer_dim should return the retailer dimension index."""
+        from inventory_lab.dashboard.app import create_app
+        from inventory_lab.dashboard.data_loader import get_cached_data
+
+        results_dir = _make_eligibility_results(tmp_path, with_trajectories=True)
+        create_app(results_dir)
+        data = get_cached_data()
+
+        from inventory_lab.dashboard.pages.trajectories import _node_to_retailer_dim
+
+        # retailer_0 is node 3 → retailer dim 0
+        assert _node_to_retailer_dim(data, 3) == 0
+        # retailer_1 is node 4 → retailer dim 1
+        assert _node_to_retailer_dim(data, 4) == 1
+        # warehouse_0 is node 1 → not a retailer
+        assert _node_to_retailer_dim(data, 1) is None
+        # supplier_0 is node 0 → not a retailer
+        assert _node_to_retailer_dim(data, 0) is None
+
+    def test_demand_chart_uses_correct_retailer_dim(self, tmp_path: Path) -> None:
+        """Demand chart for retailer_0 should index retailer dim 0, not clamp to 1."""
+        from inventory_lab.dashboard.app import create_app
+        from inventory_lab.dashboard.data_loader import get_cached_data, set_cached_data
+
+        results_dir = _make_eligibility_results(tmp_path, with_trajectories=True)
+        create_app(results_dir)
+        data = get_cached_data()
+
+        # Overwrite demand tensor with known values per retailer dimension
+        import torch
+        B, T, N_ret, K = 4, 10, 2, 3
+        demand = torch.zeros(B, T, N_ret, K)
+        demand[:, :, 0, :] = 100.0  # retailer dim 0 → all 100
+        demand[:, :, 1, :] = 200.0  # retailer dim 1 → all 200
+        data.trajectories["demand"] = demand
+        set_cached_data(data)
+
+        from inventory_lab.dashboard.pages.trajectories import update_trajectories
+
+        # Select node=3 (retailer_0) which should map to retailer dim 0
+        _inv, demand_fig, _cost, _action = update_trajectories(0, 3, 0)
+        demand_y = list(demand_fig.data[0].y)
+        assert all(v == 100.0 for v in demand_y), (
+            f"Expected retailer dim 0 (100.0), got {demand_y}"
+        )
+
+        # Select node=4 (retailer_1) which should map to retailer dim 1
+        _inv, demand_fig2, _cost, _action = update_trajectories(0, 4, 0)
+        demand_y2 = list(demand_fig2.data[0].y)
+        assert all(v == 200.0 for v in demand_y2), (
+            f"Expected retailer dim 1 (200.0), got {demand_y2}"
+        )
+
+    def test_non_retailer_node_shows_no_demand(self, tmp_path: Path) -> None:
+        """Selecting a non-retailer node should show 'not a retailer' message."""
+        from inventory_lab.dashboard.app import create_app
+
+        results_dir = _make_eligibility_results(tmp_path, with_trajectories=True)
+        create_app(results_dir)
+
+        from inventory_lab.dashboard.pages.trajectories import update_trajectories
+
+        # Select node=1 (warehouse_0) — not a retailer
+        _inv, demand_fig, _cost, _action = update_trajectories(0, 1, 0)
+        annotations = demand_fig.layout.annotations
+        assert any("not a retailer" in a.text for a in annotations)
+
+    def test_retailer_node_indices_loaded(self, tmp_path: Path) -> None:
+        """DashboardData should parse retailer_node_indices from summary."""
+        from inventory_lab.dashboard.data_loader import load_artifacts
+
+        results_dir = _make_eligibility_results(tmp_path)
+        data = load_artifacts(results_dir)
+        assert data.retailer_node_indices == [3, 4]
+
+    def test_legacy_artifacts_without_retailer_indices(
+        self, synthetic_results_with_trajectories: Path
+    ) -> None:
+        """Without retailer_node_indices, all nodes get generic demand display."""
+        from inventory_lab.dashboard.data_loader import load_artifacts
+
+        data = load_artifacts(synthetic_results_with_trajectories)
+        assert data.retailer_node_indices == []
+
+
 def _make_eligibility_results(
     tmp_path: Path, *, with_trajectories: bool = False
 ) -> Path:
@@ -544,6 +633,7 @@ def _make_eligibility_results(
             "retailer_0": [1001, 1002],
             "retailer_1": [1001, 1003],
         },
+        "retailer_node_indices": [3, 4],
         "metrics": {
             "total_cost": {"mean": 5000.0, "std": 500.0,
                            "q0.05": 4200.0, "q0.5": 5000.0, "q0.95": 5800.0},
@@ -593,8 +683,10 @@ def _make_eligibility_results(
         traj_dir = results_dir / "trajectories"
         traj_dir.mkdir()
         B, T, N, K = 4, 10, 5, 3
+        N_ret = 2
         torch.save(torch.randn(B, T, N, K), traj_dir / "inventory.pt")
-        torch.save(torch.randn(B, T, 2, K).abs(), traj_dir / "demand.pt")
+        torch.save(torch.randn(B, T, N_ret, K).abs(), traj_dir / "demand.pt")
+        torch.save(torch.randn(B, T, N_ret, K).abs(), traj_dir / "lost_sales.pt")
         torch.save(torch.randn(B, T, 5).abs(), traj_dir / "costs.pt")
         torch.save(torch.randn(B, T, 7).abs(), traj_dir / "actions.pt")
 
