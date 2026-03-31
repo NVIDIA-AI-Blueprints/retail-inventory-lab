@@ -579,3 +579,41 @@ class TestCapacityPools:
         assert daily_caps[1] == pytest.approx(1e9 / 91, rel=1e-3)
         assert daily_caps[2] == pytest.approx(1e9 / 92, rel=1e-3)
         assert daily_caps[3] == pytest.approx(1e9 / 92, rel=1e-3)
+
+    def test_cycle_length_matches_last_boundary(self, baseline_graph):
+        """cycle_length (Python int) must equal bucket_day_boundaries[-1]."""
+        caps = baseline_graph.capacity_pools
+        assert caps.cycle_length == int(caps.bucket_day_boundaries[-1].item())
+        assert isinstance(caps.cycle_length, int)
+
+
+# ---------------------------------------------------------------------------
+# CSV parser robustness (code review fix #6)
+# ---------------------------------------------------------------------------
+
+
+class TestCsvParserRobustness:
+    """_read_csv must handle quoted fields and variable column ordering."""
+
+    def test_quoted_fields_parsed(self, tmp_path):
+        from inventory_lab.graph.compiler import _read_csv
+
+        csv_file = tmp_path / "test.csv"
+        csv_file.write_text(
+            'col_a,col_b,col_c\n'
+            '1,"hello, world",3\n'
+            '4,"quoted ""value""",6\n'
+        )
+        rows = _read_csv(csv_file)
+        assert len(rows) == 2
+        assert rows[0]["col_b"] == "hello, world"
+        assert rows[1]["col_b"] == 'quoted "value"'
+
+    def test_variable_column_order(self, tmp_path):
+        from inventory_lab.graph.compiler import _read_csv
+
+        csv_file = tmp_path / "test.csv"
+        csv_file.write_text("col_b,col_a\nval_b,val_a\n")
+        rows = _read_csv(csv_file)
+        assert rows[0]["col_a"] == "val_a"
+        assert rows[0]["col_b"] == "val_b"

@@ -45,7 +45,8 @@ def step(
     generator: torch.Generator | None = None,
     demand_override: Tensor | None = None,
     lead_time_override: Tensor | None = None,
-) -> Tensor:
+    compute_detailed_costs: bool = False,
+) -> Tensor | tuple[Tensor, Tensor]:
     """Execute one period of the inventory MDP transition in-place on *state*.
 
     Implements the 10-step contract from docs/math_appendix.md A.5.
@@ -91,9 +92,12 @@ def step(
 
     Returns
     -------
-    Tensor
+    Tensor | tuple[Tensor, Tensor]
         Scalar reward ``r_t = -total_cost_t``, shape ``(B,)`` float32.
         Returns zeros when *cost_module* is ``None``.
+        When *compute_detailed_costs* is True and *cost_module* is provided,
+        returns ``(reward, detailed_costs)`` where ``detailed_costs`` has
+        shape ``(B, N, K, 5)``.
     """
     B = state.inventory.shape[0]
     dev = state.inventory.device
@@ -218,8 +222,14 @@ def step(
     # CostModule computes all 5 components and updates accumulators.
     # Falls back to zeros when cost_module is None (backwards compatible).
     # ------------------------------------------------------------------
+    detailed_costs_out: Tensor | None = None
     if cost_module is not None:
-        state.costs = cost_module.compute(state.inventory, state.lost_sales, a_bar)
+        if compute_detailed_costs:
+            state.costs, detailed_costs_out = cost_module.compute_with_detailed(
+                state.inventory, state.lost_sales, a_bar, graph,
+            )
+        else:
+            state.costs = cost_module.compute(state.inventory, state.lost_sales, a_bar)
     else:
         state.costs = torch.zeros(B, 5, dtype=torch.float32, device=dev)
 
@@ -238,6 +248,8 @@ def step(
     state.time_step += 1
     state.done = state.time_step >= episode_length
 
+    if compute_detailed_costs and detailed_costs_out is not None:
+        return reward, detailed_costs_out
     return reward
 
 

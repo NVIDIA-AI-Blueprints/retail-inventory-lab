@@ -230,6 +230,26 @@ class CostModule:
 
         return torch.stack([c_hold, c_lost, c_fixed, c_var, c_ship], dim=1)  # (B, 5)
 
+    def compute_with_detailed(
+        self,
+        inventory: Tensor,
+        lost_sales: Tensor,
+        a_bar_ek: Tensor,
+        graph: CompiledGraph,
+    ) -> tuple[Tensor, Tensor]:
+        """Compute both aggregate ``(B, 5)`` and detailed ``(B, N, K, 5)`` costs in one pass.
+
+        Returns
+        -------
+        tuple[Tensor, Tensor]
+            ``(costs_agg, costs_detailed)`` where ``costs_agg`` has shape ``(B, 5)``
+            and ``costs_detailed`` has shape ``(B, N, K, 5)``.
+        """
+        detailed = self.compute_detailed(inventory, lost_sales, a_bar_ek, graph)
+        # Aggregate from detailed: sum over (N, K) for each component
+        agg = detailed.sum(dim=(1, 2))  # (B, 5)
+        return agg, detailed
+
     def compute_detailed(
         self,
         inventory: Tensor,

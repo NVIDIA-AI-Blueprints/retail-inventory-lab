@@ -256,7 +256,7 @@ def run_rollout(
         demand_batch = demand_sampler.sample(B, generator=rollout_gen)  # (B, N_ret, K)
 
         # --- Transition step ---
-        _reward = step(
+        step_result = step(
             state=state,
             actions=actions,
             graph=graph,
@@ -266,7 +266,15 @@ def run_rollout(
             cost_module=cost_module,
             demand_override=demand_batch,
             lead_time_override=lt_batch,
+            compute_detailed_costs=store_trajectories,
         )
+
+        # Unpack: when detailed costs are requested, step returns a tuple.
+        if store_trajectories and isinstance(step_result, tuple):
+            _reward, detailed_costs = step_result
+        else:
+            _reward = step_result
+            detailed_costs = None
 
         # --- Record post-step trajectory data (all same-period quantities) ---
         if store_trajectories:
@@ -279,13 +287,9 @@ def run_rollout(
                 traj_lost[vi, vt] = state.lost_sales[valid]  # type: ignore[index]
                 traj_costs[vi, vt] = state.costs[valid]  # type: ignore[index]
 
-                # Per-node x SKU cost breakdown
-                traj_costs_nk[vi, vt] = cost_module.compute_detailed(  # type: ignore[index]
-                    state.inventory[valid],
-                    state.lost_sales[valid],
-                    state.realized_shipments[valid],
-                    graph,
-                )
+                # Per-node x SKU cost breakdown (already computed by step)
+                if detailed_costs is not None:
+                    traj_costs_nk[vi, vt] = detailed_costs[valid]  # type: ignore[index]
 
                 # Inbound realized shipments per (node, SKU)
                 E = graph.num_edges

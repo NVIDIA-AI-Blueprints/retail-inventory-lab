@@ -270,3 +270,52 @@ class TestFactoryValidation:
     def test_zero_lmax_raises(self, baseline_graph_cpu):
         with pytest.raises(ValueError, match="L_max"):
             SimState.zeros(4, baseline_graph_cpu, 0, "cpu")
+
+
+# ---------------------------------------------------------------------------
+# Code review fix: unknown node/SKU in apply_initial_inventory
+# ---------------------------------------------------------------------------
+
+
+class TestApplyInitialInventoryValidation:
+    """apply_initial_inventory must raise on unknown node names and SKU IDs."""
+
+    def test_unknown_node_raises(self, baseline_graph_cpu):
+        from inventory_lab.config.simulator import InitialInventoryConfig, SimulatorConfig
+
+        st = SimState.zeros(4, baseline_graph_cpu, BASELINE_L_MAX, "cpu")
+        sim_cfg = SimulatorConfig(
+            name="test",
+            device="cpu",
+            dtype="float32",
+            num_envs=4,
+            episode_horizon=10,
+            reset_mode="masked_batched_reset",
+            on_device_metrics=True,
+            profile_step_timing=False,
+            strict_determinism=False,
+            initial_inventory=InitialInventoryConfig(typo_node=100),
+        )
+        with pytest.raises(ValueError, match="not found in compiled graph"):
+            st.apply_initial_inventory(sim_cfg, baseline_graph_cpu)
+
+    def test_unknown_sku_raises(self, baseline_graph_cpu):
+        from inventory_lab.config.simulator import InitialInventoryConfig, SimulatorConfig
+
+        st = SimState.zeros(4, baseline_graph_cpu, BASELINE_L_MAX, "cpu")
+        sim_cfg = SimulatorConfig(
+            name="test",
+            device="cpu",
+            dtype="float32",
+            num_envs=4,
+            episode_horizon=10,
+            reset_mode="masked_batched_reset",
+            on_device_metrics=True,
+            profile_step_timing=False,
+            strict_determinism=False,
+            initial_inventory=InitialInventoryConfig(
+                warehouse_0={99999: 100}
+            ),
+        )
+        with pytest.raises(ValueError, match="not found in compiled graph"):
+            st.apply_initial_inventory(sim_cfg, baseline_graph_cpu)

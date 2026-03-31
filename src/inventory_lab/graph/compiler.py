@@ -291,21 +291,21 @@ def compile_graph(
 
 
 def _read_csv(path: Path) -> list[dict[str, str]]:
-    """Read a CSV file and return a list of dicts (one per row)."""
+    """Read a CSV file and return a list of dicts (one per row).
+
+    Uses Python's ``csv.DictReader`` for robust handling of quoted fields,
+    commas within values, and variable column ordering.
+    """
+    import csv
+
     if not path.exists():
         raise FileNotFoundError(f"Required CSV not found: {path}")
     rows: list[dict[str, str]] = []
     with path.open(newline="", encoding="utf-8") as fh:
-        lines = [ln.rstrip("\n\r") for ln in fh if ln.strip()]
-    if not lines:
-        return rows
-    headers = [h.strip() for h in lines[0].split(",")]
-    for line in lines[1:]:
-        values = line.split(",")
-        # Pad with empty strings if the row is shorter than the header
-        while len(values) < len(headers):
-            values.append("")
-        rows.append({h: v.strip() for h, v in zip(headers, values, strict=False)})
+        reader = csv.DictReader(fh)
+        for row in reader:
+            # Strip whitespace from keys and values
+            rows.append({k.strip(): (v.strip() if v else "") for k, v in row.items()})
     return rows
 
 
@@ -466,9 +466,12 @@ def _build_capacity_pools(
     edge_pool_idx_t = torch.tensor(edge_pool_idx_list, dtype=torch.int64, device=device)
     pool_edge_coeff_t = torch.tensor(edge_coeff_list, dtype=torch.float32, device=device)
 
+    # Precompute cycle length as a Python int to avoid .item() in the hot path.
+    cycle_len = int(day_boundaries[-1]) if day_boundaries else 0
+
     return CapacityPools(
         edge_pool_idx_t, pool_daily_cap_t, pool_bucket_daily_caps_t,
-        bucket_day_boundaries_t, pool_edge_coeff_t,
+        bucket_day_boundaries_t, pool_edge_coeff_t, cycle_len,
     )
 
 

@@ -112,12 +112,9 @@ def run_monte_carlo_evaluation(
     eval_cfg = experiment_config.evaluation
     sim_cfg = experiment_config.simulator
 
-    # Resolve device — validate ordinal and fall back to CPU if CUDA unavailable
+    # Resolve device — raise if CUDA requested but unavailable
     device = sim_cfg.device
-    if device.startswith("cuda") and not torch.cuda.is_available():
-        _log.warning("CUDA not available, falling back to cpu")
-        device = "cpu"
-    elif device.startswith("cuda"):
+    if device.startswith("cuda"):
         from inventory_lab.config.simulator import resolve_device
 
         device = resolve_device(device)
@@ -496,11 +493,11 @@ def _aggregate_summary(
 
         v = values[metric]
 
-        if agg_cfg is not None and agg_cfg.compute_mean:
+        if agg_cfg.compute_mean:
             stats["mean"] = float(v.mean().item())
-        if agg_cfg is not None and agg_cfg.compute_std:
+        if agg_cfg.compute_std:
             stats["std"] = float(v.std().item()) if v.numel() > 1 else 0.0
-        if agg_cfg is not None and agg_cfg.compute_quantiles:
+        if agg_cfg.compute_quantiles:
             for q in agg_cfg.compute_quantiles:
                 q_val = float(torch.quantile(v, q).item())
                 stats[f"q{q}"] = q_val

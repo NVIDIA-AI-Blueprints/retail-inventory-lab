@@ -218,12 +218,21 @@ class SimState:
                         idx = n_idx
                         break
                 if idx is None:
-                    continue
+                    raise ValueError(
+                        f"Initial inventory node '{node_name}' not found in "
+                        f"compiled graph. Known nodes: "
+                        f"{sorted(graph.node_idx_to_name.values())}"
+                    )
                 if isinstance(value, dict):
                     for sku_id, qty in value.items():
                         k_idx = graph.sku_id_to_idx.get(int(sku_id))
-                        if k_idx is not None:
-                            init_inv[idx, k_idx] = float(qty)
+                        if k_idx is None:
+                            raise ValueError(
+                                f"Initial inventory SKU '{sku_id}' for node "
+                                f"'{node_name}' not found in compiled graph. "
+                                f"Valid SKU IDs: {sorted(graph.sku_id_to_idx)}"
+                            )
+                        init_inv[idx, k_idx] = float(qty)
                 else:
                     init_inv[idx, :] = float(value)
 
