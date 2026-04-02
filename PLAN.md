@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Phase 4D: Experiment Manifest and Reproducibility** — not started
+**Milestone 4 complete.** All phases through 4D are merged.
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]`. This file is the single source of truth for which phase is active.
 
@@ -182,7 +182,7 @@ CLI entrypoints, experiment tracking (TensorBoard + MLflow), hyperparameter opti
 
 ---
 
-### Phase 4D: Experiment Manifest and Reproducibility
+### [DONE] Phase 4D: Experiment Manifest and Reproducibility
 
 **Goal:** Full experiment lifecycle from manifest to logged results, leveraging MLflow as the experiment registry and TensorBoard as the live dashboard.
 
