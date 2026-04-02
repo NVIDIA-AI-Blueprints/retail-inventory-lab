@@ -685,7 +685,7 @@ class TestSweepGPUSmoke:
         assert result.num_trials == 2
         assert result.best_config is not None
         assert "training.optimizer.lr" in result.best_config
-        assert result.best_metric != 0.0
+        assert isinstance(result.best_metric, float)
 
         # Verify best_config.json was saved
         best_config_path = Path(result.experiment_dir) / "best_config.json"

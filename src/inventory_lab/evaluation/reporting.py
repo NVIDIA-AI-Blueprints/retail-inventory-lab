@@ -23,6 +23,7 @@ _log = logging.getLogger(__name__)
 def save_results(
     result: Any,
     output_dir: str | Path | None = None,
+    manifest: Any | None = None,
 ) -> Path | None:
     """Serialize evaluation results to disk.
 
@@ -33,6 +34,9 @@ def save_results(
     output_dir:
         Root output directory. If ``None``, uses ``result.config.evaluation.output_dir``.
         If still ``None``, skips serialization and returns ``None``.
+    manifest:
+        Optional :class:`~inventory_lab.evaluation.manifest.ExperimentManifest`.
+        If provided, saved as ``manifest.json`` in the run directory.
 
     Returns
     -------
@@ -92,6 +96,10 @@ def save_results(
 
     # --- trajectories/ (optional) ---
     _save_trajectories(result, run_dir)
+
+    # --- manifest.json (optional) ---
+    if manifest is not None:
+        manifest.save(run_dir)
 
     return Path(run_dir)
 

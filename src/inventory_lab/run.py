@@ -18,6 +18,7 @@ from inventory_lab.config.experiment import (
     validate_experiment_consistency,
 )
 from inventory_lab.config.simulator import resolve_device
+from inventory_lab.evaluation.manifest import build_manifest
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.tracking.tracker import CompositeTracker, create_tracker
@@ -132,6 +133,10 @@ def run_baseline(
         params=_config_params(config),
     )
 
+    manifest = build_manifest(
+        config, run_type="baseline", device=config.simulator.device, tracker=tracker,
+    )
+
     try:
         result = run_monte_carlo_evaluation(config, store_trajectories=store_trajectories)
 
@@ -140,10 +145,13 @@ def run_baseline(
         # Log evaluation summary to tracker
         tracker.log_summary(result.summary)
 
-        results_dir = save_results(result, output_dir=output_dir)
+        manifest.finalize(wall_clock_seconds=result.wall_clock_seconds)
+
+        results_dir = save_results(result, output_dir=output_dir, manifest=manifest)
         if results_dir is not None:
             _log.info("Results saved to %s", results_dir)
             tracker.log_artifact(results_dir / "summary.json")
+            tracker.log_artifact(results_dir / "manifest.json")
     finally:
         tracker.end_run()
 
@@ -179,6 +187,10 @@ def run_train(
     tracker.start_run(
         run_name=f"train_{config.metadata.name}",
         params=_config_params(config),
+    )
+
+    manifest = build_manifest(
+        config, run_type="train", device=device, tracker=tracker,
     )
 
     try:
@@ -271,6 +283,14 @@ def run_train(
             metrics.total_env_steps,
             metrics.throughput_steps_per_sec,
         )
+
+        manifest.finalize(wall_clock_seconds=metrics.wall_time_seconds)
+        manifest.extra["total_updates"] = metrics.total_updates
+        manifest.extra["total_env_steps"] = metrics.total_env_steps
+        manifest.extra["throughput_steps_per_sec"] = metrics.throughput_steps_per_sec
+        if checkpoint_dir:
+            manifest_path = manifest.save(Path(checkpoint_dir))
+            tracker.log_artifact(manifest_path)
     finally:
         tracker.end_run()
 
@@ -315,6 +335,14 @@ def run_evaluate(
     tracker.start_run(
         run_name=f"evaluate_{config.metadata.name}",
         params=_config_params(config),
+    )
+
+    manifest = build_manifest(
+        config,
+        run_type="evaluate",
+        device=device,
+        tracker=tracker,
+        extra={"checkpoint": str(checkpoint)},
     )
 
     try:
@@ -411,6 +439,14 @@ def run_evaluate(
                 "Evaluation: %d episodes, mean cost=%.2f, std=%.2f",
                 len(costs), mean_cost, std_cost,
             )
+            manifest.extra["mean_cost"] = mean_cost
+            manifest.extra["std_cost"] = std_cost
+            manifest.extra["num_episodes"] = len(costs)
+
+        manifest.finalize()
+        if output_dir is not None:
+            manifest_path = manifest.save(Path(output_dir))
+            tracker.log_artifact(manifest_path)
     finally:
         tracker.end_run()
 
