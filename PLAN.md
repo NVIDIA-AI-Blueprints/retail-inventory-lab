@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Phase 4A: CLI and Hydra Entrypoints** — not started
+**Phase 4B: Experiment Tracking (TensorBoard + MLflow)** — not started
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]`. This file is the single source of truth for which phase is active.
 
@@ -100,7 +100,7 @@ End-to-end PPO training with business KPI logging. See `docs/training_rules.md`.
 
 CLI entrypoints, experiment tracking (TensorBoard + MLflow), hyperparameter optimization (Ray Tune), and experiment manifest execution.
 
-### Phase 4A: CLI and Hydra Entrypoints
+### [DONE] Phase 4A: CLI and Hydra Entrypoints
 
 **Goal:** Command-line interface for running experiments.
 
