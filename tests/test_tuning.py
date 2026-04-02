@@ -365,14 +365,6 @@ class TestApplyOverrides:
 # build_search_space (requires ray[tune])
 # ---------------------------------------------------------------------------
 
-_ray_available = True
-try:
-    import ray  # noqa: F401
-except ImportError:
-    _ray_available = False
-
-
-@pytest.mark.skipif(not _ray_available, reason="ray[tune] not installed")
 class TestBuildSearchSpace:
     """Test YAML-to-Ray search space builder."""
 
@@ -529,13 +521,13 @@ try:
 except ImportError:
     pass
 
-_skip_no_ray_gpu = pytest.mark.skipif(
-    not (_ray_available and _has_cuda),
-    reason="requires ray[tune] and CUDA GPU",
+_skip_no_gpu = pytest.mark.skipif(
+    not _has_cuda,
+    reason="requires CUDA GPU",
 )
 
 
-@_skip_no_ray_gpu
+@_skip_no_gpu
 @pytest.mark.gpu
 @pytest.mark.slow
 class TestASHAEarlyStopping:
@@ -615,7 +607,7 @@ class TestASHAEarlyStopping:
 # ---------------------------------------------------------------------------
 
 
-@_skip_no_ray_gpu
+@_skip_no_gpu
 @pytest.mark.gpu
 @pytest.mark.smoke
 class TestSweepGPUSmoke:

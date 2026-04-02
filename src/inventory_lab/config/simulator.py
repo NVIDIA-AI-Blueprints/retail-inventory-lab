@@ -8,9 +8,10 @@ Maps to the transition function infrastructure (not the semantics).
 from __future__ import annotations
 
 import re
+import warnings
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 _DEVICE_RE = re.compile(r"^(cpu|cuda(:\d+)?)$")
 _VALID_DTYPES = frozenset({"float32", "float16", "bfloat16"})
@@ -36,27 +37,6 @@ class SupplierModelConfig(BaseModel):
     infinite_stock: bool
 
 
-class ExecutionFlags(BaseModel):
-    """Hot-path execution flags for GPU placement and host-sync avoidance."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    compile_graph_to_indexed_tensors: bool = True
-    keep_state_on_device: bool = True
-    keep_observations_on_device: bool = True
-    keep_rewards_on_device: bool = True
-    avoid_host_sync_in_hot_path: bool = True
-
-
-class BatchingConfig(BaseModel):
-    """Static-shape batching settings."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    pad_to_static_shapes: bool = True
-    use_masks_for_invalid_nodes_and_edges: bool = True
-
-
 class SimulatorConfig(BaseModel):
     """Full simulator execution configuration.
 
@@ -77,8 +57,6 @@ class SimulatorConfig(BaseModel):
     strict_determinism: bool
     initial_inventory: InitialInventoryConfig | None = None
     supplier_model: SupplierModelConfig | None = None
-    execution: ExecutionFlags | None = None
-    batching: BatchingConfig | None = None
     notes: Any | None = None
 
     @field_validator("device")
@@ -124,6 +102,23 @@ class SimulatorConfig(BaseModel):
             )
         return v
 
+    @model_validator(mode="after")
+    def warn_unimplemented_fields(self) -> SimulatorConfig:
+        """Warn about config fields that are declared but not yet wired to runtime."""
+        if self.on_device_metrics:
+            warnings.warn(
+                "on_device_metrics=true has no runtime effect yet; "
+                "metrics are always computed on-device.",
+                stacklevel=2,
+            )
+        if self.profile_step_timing:
+            warnings.warn(
+                "profile_step_timing=true has no runtime effect yet; "
+                "step timing profiling is not implemented.",
+                stacklevel=2,
+            )
+        return self
+
 
 def resolve_device(device: str) -> str:
     """Validate a device string against available hardware and return it.
@@ -160,8 +155,6 @@ def resolve_device(device: str) -> str:
 
 
 __all__ = [
-    "BatchingConfig",
-    "ExecutionFlags",
     "InitialInventoryConfig",
     "SimulatorConfig",
     "SupplierModelConfig",

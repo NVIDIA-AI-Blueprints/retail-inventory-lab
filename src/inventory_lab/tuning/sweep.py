@@ -14,9 +14,16 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+# Force pure-Python protobuf to avoid incompatibility between the conda
+# C extension (libprotobuf 3.x) and the pip protobuf package (6.x).
+# The C extension's FieldDescriptor is missing attributes like
+# ``is_repeated`` that Ray's result serialisation requires.
+os.environ.setdefault("PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION", "python")
 
 from inventory_lab.config.tuning import TuningConfig
 
@@ -85,6 +92,39 @@ def _build_scheduler(config: TuningConfig) -> Any:
         )
     else:
         raise ValueError(f"Unknown scheduler: {sched.name}")
+
+
+def _fit_with_pg_workaround(tuner: Any) -> Any:
+    """Run ``tuner.fit()`` with a workaround for a Ray 2.49.x bug.
+
+    Ray 2.49.x has a known issue where placement-group cleanup raises
+    ``KeyError`` after all trials complete successfully.  This patches
+    the faulty ``cancel_resource_request`` to tolerate missing keys.
+    """
+    try:
+        from ray.air.execution.resources.placement_group import (
+            PlacementGroupResourceManager,
+        )
+
+        _orig = PlacementGroupResourceManager.cancel_resource_request
+
+        def _safe_cancel(self: Any, resource_request: Any) -> None:
+            try:
+                _orig(self, resource_request)
+            except KeyError:
+                logger.debug(
+                    "Suppressed KeyError in PlacementGroup cleanup "
+                    "(known Ray 2.49.x bug)."
+                )
+
+        PlacementGroupResourceManager.cancel_resource_request = _safe_cancel  # type: ignore[assignment]
+        try:
+            return tuner.fit()
+        finally:
+            PlacementGroupResourceManager.cancel_resource_request = _orig  # type: ignore[assignment]
+    except ImportError:
+        # If the internal module path changes, fall back to unpatched fit
+        return tuner.fit()
 
 
 def run_sweep(
@@ -186,7 +226,7 @@ def run_sweep(
         ),
     )
 
-    results = tuner.fit()
+    results = _fit_with_pg_workaround(tuner)
 
     # Extract best trial
     best_result = results.get_best_result(

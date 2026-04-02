@@ -48,17 +48,6 @@ supplier_model:
   mode: uncapacitated
   infinite_stock: true
 
-execution:
-  compile_graph_to_indexed_tensors: true
-  keep_state_on_device: true
-  keep_observations_on_device: true
-  keep_rewards_on_device: true
-  avoid_host_sync_in_hot_path: true
-
-batching:
-  pad_to_static_shapes: true
-  use_masks_for_invalid_nodes_and_edges: true
-
 notes:
   description: >
     Default simulator execution settings for single-GPU development.

@@ -102,6 +102,17 @@ class RuntimeConfig(BaseModel):
 
     device: str
     mixed_precision: bool = False
+
+    @field_validator("mixed_precision")
+    @classmethod
+    def mixed_precision_not_yet_supported(cls, v: bool) -> bool:
+        if v:
+            raise ValueError(
+                "mixed_precision=true is not yet implemented. "
+                "AMP (autocast/GradScaler) is not wired into the training loop. "
+                "Set to false or omit the field."
+            )
+        return v
     checkpoint_every_updates: int | None = None
     log_every_updates: int | None = None
     eval_every_updates: int | None = None

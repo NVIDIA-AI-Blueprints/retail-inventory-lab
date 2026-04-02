@@ -36,6 +36,8 @@ dependencies:
       - pyarrow>=14
       - dash>=2.14
       - dash-bootstrap-components>=1.5
+      - mlflow>=2.10
+      - ray[tune]>=2.9,<2.50
       # Deferred to Phase 4B (agent orchestration). Install manually when needed:
       #   pip install nemo-toolkit nemo-agent-toolkit
       # - nemo-toolkit

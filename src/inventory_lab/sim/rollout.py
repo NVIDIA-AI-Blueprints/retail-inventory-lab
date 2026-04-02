@@ -181,15 +181,15 @@ def run_rollout(
 
     # Track which episode seed each env slot is currently running
     # (metadata only — does not drive per-env generators).
+    # Kept as a device tensor to avoid host-device sync during the loop.
     seed_cursor = 0
-    env_seed: list[int] = []
-    for _b in range(B):
-        if seed_cursor < num_episodes:
-            s = seeds[seed_cursor] if seeds is not None else seed_cursor
-            env_seed.append(s)
-            seed_cursor += 1
-        else:
-            env_seed.append(-1)
+    n_initial = min(B, num_episodes)
+    env_seed = torch.full((B,), -1, dtype=torch.long, device=dev)
+    if seeds is not None:
+        env_seed[:n_initial] = torch.tensor(seeds[:n_initial], dtype=torch.long, device=dev)
+    else:
+        env_seed[:n_initial] = torch.arange(n_initial, dtype=torch.long, device=dev)
+    seed_cursor = n_initial
 
     # ---------------------------------------------------------------
     # State initialization
@@ -224,8 +224,12 @@ def run_rollout(
     # ---------------------------------------------------------------
     # Collection buffers
     # ---------------------------------------------------------------
-    collected_kpis: list[dict[str, Tensor]] = []
-    collected_seeds: list[int] = []
+    # Batch-level KPI dicts and seed tensors are accumulated on-device
+    # during the loop.  Per-episode splitting happens after the loop
+    # to avoid per-env Python loops and host-device sync in the hot path.
+    episodes_collected = 0
+    collected_batch_kpis: list[dict[str, Tensor]] = []
+    collected_seed_batches: list[Tensor] = []
     collected_traj_inv: list[Tensor] = []
     collected_traj_demand: list[Tensor] = []
     collected_traj_lost: list[Tensor] = []
@@ -243,7 +247,7 @@ def run_rollout(
     # ---------------------------------------------------------------
     wall_start = time.perf_counter()
 
-    while len(collected_kpis) < num_episodes:
+    while episodes_collected < num_episodes:
         # --- Policy action ---
         actions = policy(state)  # (B, F)
 
@@ -315,29 +319,21 @@ def run_rollout(
             done_indices = torch.where(done_mask)[0]
 
             # Limit to the number of episodes we still need.
-            remaining = num_episodes - len(collected_kpis)
+            remaining = num_episodes - episodes_collected
             done_indices = done_indices[:remaining]
 
-            # Compute KPIs for all done envs at once.
+            # Compute KPIs for all done envs at once (on-device).
             # Clone values so that state.reset() doesn't zero them.
             n_done = done_indices.numel()
             if n_done > 0:
                 batch_kpis = _compute_batch_env_kpis(
                     state, done_indices, graph, cost_module
                 )
-                # Split batch KPIs into per-episode dicts.
-                # Exclude batch-level tail-risk metrics (var_95, cvar_95)
-                # which are only meaningful at the aggregation stage
-                # (Monte Carlo summary), not per-episode.
-                _BATCH_LEVEL_KEYS = {"var_95", "cvar_95"}
-                for local_i in range(n_done):
-                    kpis = {}
-                    for k, v in batch_kpis.items():
-                        if k in _BATCH_LEVEL_KEYS:
-                            continue
-                        kpis[k] = v[local_i : local_i + 1].clone()
-                    collected_kpis.append(kpis)
-                    collected_seeds.append(env_seed[int(done_indices[local_i].item())])
+                # Accumulate batch KPIs and seeds on-device.
+                # Per-episode splitting is deferred to after the loop.
+                collected_batch_kpis.append(batch_kpis)
+                collected_seed_batches.append(env_seed[done_indices].clone())
+                episodes_collected += n_done
 
                 # Collect trajectories: batch-slice all done envs at once.
                 if store_trajectories:
@@ -368,15 +364,24 @@ def run_rollout(
 
             # Update seed tracking for metadata (no per-env reseed needed;
             # the shared rollout generator continues its RNG stream).
+            # Vectorized: assign new seeds to reset env slots without
+            # a per-env Python loop.
             reset_indices = torch.where(reset_mask)[0]
-            for idx_t in reset_indices:
-                b = idx_t.item()
-                if seed_cursor < num_episodes and seeds is not None:
-                    env_seed[b] = seeds[seed_cursor]
-                    seed_cursor += 1
-                elif seed_cursor < num_episodes:
-                    env_seed[b] = seed_cursor
-                    seed_cursor += 1
+            n_reset = reset_indices.numel()
+            n_assign = min(n_reset, num_episodes - seed_cursor)
+            if n_assign > 0:
+                if seeds is not None:
+                    new_seeds = torch.tensor(
+                        seeds[seed_cursor : seed_cursor + n_assign],
+                        dtype=torch.long, device=dev,
+                    )
+                else:
+                    new_seeds = torch.arange(
+                        seed_cursor, seed_cursor + n_assign,
+                        dtype=torch.long, device=dev,
+                    )
+                env_seed[reset_indices[:n_assign]] = new_seeds
+                seed_cursor += n_assign
 
             state.reset(reset_mask)
             if initial_inventory_fn is not None:
@@ -394,6 +399,29 @@ def run_rollout(
                 traj_actions_nk[reset_mask] = 0.0  # type: ignore[index]
 
     wall_end = time.perf_counter()
+
+    # ---------------------------------------------------------------
+    # Split batch KPIs into per-episode dicts (post-loop, single pass)
+    # ---------------------------------------------------------------
+    _BATCH_LEVEL_KEYS = {"var_95", "cvar_95"}
+    collected_kpis: list[dict[str, Tensor]] = []
+    for batch_kpis in collected_batch_kpis:
+        n = next(iter(batch_kpis.values())).shape[0]
+        for i in range(n):
+            kpis = {
+                k: v[i : i + 1].clone()
+                for k, v in batch_kpis.items()
+                if k not in _BATCH_LEVEL_KEYS
+            }
+            collected_kpis.append(kpis)
+    collected_kpis = collected_kpis[:num_episodes]
+
+    # Transfer seeds to CPU (single host sync at rollout boundary)
+    collected_seeds: list[int] = []
+    if collected_seed_batches:
+        collected_seeds = (
+            torch.cat(collected_seed_batches)[:num_episodes].cpu().tolist()
+        )
 
     # ---------------------------------------------------------------
     # Assemble trajectories (transfer to CPU at the end)

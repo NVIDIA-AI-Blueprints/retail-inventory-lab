@@ -222,10 +222,12 @@ class PPOTrainer:
             env.num_envs, dtype=torch.int64, device=self.device
         )
 
-        # Completed-episode logs (drained each update)
-        self._completed_returns: list[float] = []
-        self._completed_raw_returns: list[float] = []
-        self._completed_lengths: list[int] = []
+        # Completed-episode logs (drained each update).
+        # Stored as on-device tensors to avoid host-device sync in the
+        # collection hot path; transferred to CPU when computing metrics.
+        self._completed_returns: list[Tensor] = []
+        self._completed_raw_returns: list[Tensor] = []
+        self._completed_lengths: list[Tensor] = []
         self._completed_kpis: list[dict[str, float]] = []
 
     # ------------------------------------------------------------------
@@ -327,16 +329,15 @@ class PPOTrainer:
                 # Log completed episodes and reset their accumulators
                 if terminated.any():
                     done_idx = terminated.nonzero(as_tuple=False).squeeze(-1)
-                    for i in done_idx:
-                        self._completed_returns.append(
-                            self._ep_return[i].item()
-                        )
-                        self._completed_raw_returns.append(
-                            self._ep_raw_return[i].item()
-                        )
-                        self._completed_lengths.append(
-                            int(self._ep_length[i].item())
-                        )
+                    self._completed_returns.append(
+                        self._ep_return[done_idx].clone()
+                    )
+                    self._completed_raw_returns.append(
+                        self._ep_raw_return[done_idx].clone()
+                    )
+                    self._completed_lengths.append(
+                        self._ep_length[done_idx].clone()
+                    )
                     # Reset accumulators for done envs
                     self._ep_return[done_idx] = 0.0
                     self._ep_raw_return[done_idx] = 0.0
@@ -582,10 +583,11 @@ class PPOTrainer:
         self.policy.eval()
         obs, _ = self.env.reset(seed=seed)
 
-        episode_rewards: list[float] = []
-        episode_costs: list[float] = []
-        episode_fill_rates: list[float] = []
-        episode_service_levels: list[float] = []
+        # On-device accumulators — host transfer deferred to end.
+        reward_batches: list[Tensor] = []
+        cost_batches: list[Tensor] = []
+        fill_rate_batches: list[Tensor] = []
+        service_level_batches: list[Tensor] = []
         completed = 0
         current_returns = torch.zeros(
             self.env.num_envs, device=self.device
@@ -603,45 +605,43 @@ class PPOTrainer:
 
                 if terminated.any():
                     done_idx = terminated.nonzero(as_tuple=False).squeeze(-1)
-                    for i in done_idx:
-                        episode_rewards.append(current_returns[i].item())
-                        current_returns[i] = 0.0
-                        completed += 1
-                        if completed >= num_episodes:
-                            break
+                    n_done = done_idx.numel()
+                    # Limit to remaining episodes needed
+                    remaining = num_episodes - completed
+                    take = min(n_done, remaining)
+                    done_idx = done_idx[:take]
+                    reward_batches.append(current_returns[done_idx].clone())
+                    current_returns[done_idx] = 0.0
+                    completed += take
 
                     # Collect simulator KPIs (tensors over done envs)
                     if "kpis" in info:
                         kpis = info["kpis"]
                         if "total_cost" in kpis:
-                            episode_costs.append(
-                                float(kpis["total_cost"].mean())
-                            )
+                            cost_batches.append(kpis["total_cost"][done_idx])
                         if "fill_rate" in kpis:
-                            episode_fill_rates.append(
-                                float(kpis["fill_rate"].mean())
-                            )
+                            fill_rate_batches.append(kpis["fill_rate"][done_idx])
                         if "service_level" in kpis:
-                            episode_service_levels.append(
-                                float(kpis["service_level"].mean())
+                            service_level_batches.append(
+                                kpis["service_level"][done_idx]
                             )
 
-        n = len(episode_rewards)
+        # Single host transfer at evaluation boundary
+        all_rewards = torch.cat(reward_batches) if reward_batches else torch.zeros(0)
+        n = all_rewards.numel()
         metrics: dict[str, float] = {
             "eval_episodes": float(n),
-            "eval_mean_reward": sum(episode_rewards) / n if n else 0.0,
+            "eval_mean_reward": float(all_rewards.mean()) if n else 0.0,
         }
-        if episode_costs:
-            metrics["eval_mean_cost"] = (
-                sum(episode_costs) / len(episode_costs)
+        if cost_batches:
+            metrics["eval_mean_cost"] = float(torch.cat(cost_batches).mean())
+        if fill_rate_batches:
+            metrics["eval_mean_fill_rate"] = float(
+                torch.cat(fill_rate_batches).mean()
             )
-        if episode_fill_rates:
-            metrics["eval_mean_fill_rate"] = (
-                sum(episode_fill_rates) / len(episode_fill_rates)
-            )
-        if episode_service_levels:
-            metrics["eval_mean_service_level"] = (
-                sum(episode_service_levels) / len(episode_service_levels)
+        if service_level_batches:
+            metrics["eval_mean_service_level"] = float(
+                torch.cat(service_level_batches).mean()
             )
         return metrics
 
@@ -708,18 +708,16 @@ class PPOTrainer:
             update_metrics["update"] = float(update)
 
             # Episode statistics from completed episodes
+            # (single host transfer at update boundary)
             if self._completed_returns:
-                n = len(self._completed_returns)
+                all_ret = torch.cat(self._completed_returns)
+                all_raw = torch.cat(self._completed_raw_returns)
+                all_len = torch.cat(self._completed_lengths)
+                n = all_ret.numel()
                 update_metrics["episodes_completed"] = float(n)
-                update_metrics["mean_episode_return"] = (
-                    sum(self._completed_returns) / n
-                )
-                update_metrics["mean_episode_raw_return"] = (
-                    sum(self._completed_raw_returns) / n
-                )
-                update_metrics["mean_episode_length"] = (
-                    sum(self._completed_lengths) / n
-                )
+                update_metrics["mean_episode_return"] = float(all_ret.mean())
+                update_metrics["mean_episode_raw_return"] = float(all_raw.mean())
+                update_metrics["mean_episode_length"] = float(all_len.float().mean())
                 self._completed_returns.clear()
                 self._completed_raw_returns.clear()
                 self._completed_lengths.clear()
