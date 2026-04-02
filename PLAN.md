@@ -177,7 +177,7 @@ CLI entrypoints, experiment tracking (TensorBoard + MLflow), hyperparameter opti
 - ASHA scheduler terminates underperforming trials early.
 - Each trial logs to TensorBoard and MLflow independently.
 - Best trial config and checkpoint are saved.
-- Smoke test: 2-trial sweep on CPU with tiny config completes.
+- Smoke test: 2-trial sweep on GPU with tiny config completes.
 - Unit tests pass.
 
 ---

@@ -1,0 +1,343 @@
+"""Experiment orchestration functions.
+
+Each ``run_*`` function takes a path to an experiment YAML, loads and validates
+the config, compiles the graph, and delegates to the appropriate subsystem.
+
+These are the backend for the CLI commands defined in ``cli.py``.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any
+
+from inventory_lab.config.experiment import (
+    ExperimentConfig,
+    load_experiment,
+    validate_experiment_consistency,
+)
+from inventory_lab.config.simulator import resolve_device
+from inventory_lab.graph.compiler import compile_graph
+from inventory_lab.graph.types import CompiledGraph
+
+_log = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _resolve_and_validate(
+    experiment_config: ExperimentConfig,
+) -> tuple[str, CompiledGraph]:
+    """Resolve device, compile graph, and run consistency checks.
+
+    Returns (device, graph).
+    """
+    device = experiment_config.simulator.device
+    if device.startswith("cuda"):
+        device = resolve_device(device)
+
+    graph = compile_graph(experiment_config.network, device=device)
+
+    errors = validate_experiment_consistency(experiment_config, graph)
+    if errors:
+        details = "\n".join(f"  - {msg}" for msg in errors)
+        raise ValueError(
+            f"Experiment config is inconsistent with compiled graph:\n{details}"
+        )
+
+    return device, graph
+
+
+# ---------------------------------------------------------------------------
+# validate
+# ---------------------------------------------------------------------------
+
+
+def run_validate(experiment_yaml: Path) -> ExperimentConfig:
+    """Load, validate, and cross-check an experiment config.
+
+    Performs all validation that can happen before GPU allocation:
+    Pydantic schema, path existence, and consistency with the compiled graph.
+
+    Returns the validated ExperimentConfig.
+    """
+    config = load_experiment(experiment_yaml)
+    _log.info("Config loaded: %s", config.metadata.name)
+
+    _device, _graph = _resolve_and_validate(config)
+    _log.info("Validation passed (device=%s, nodes=%d, edges=%d)",
+              _device, _graph.num_nodes, _graph.num_edges)
+
+    return config
+
+
+# ---------------------------------------------------------------------------
+# baseline
+# ---------------------------------------------------------------------------
+
+
+def run_baseline(
+    experiment_yaml: Path,
+    output_dir: str | Path | None = None,
+    store_trajectories: bool = False,
+) -> Any:
+    """Run (s,S) baseline Monte Carlo evaluation.
+
+    Returns a :class:`~inventory_lab.evaluation.monte_carlo.MonteCarloResult`.
+    """
+    from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
+    from inventory_lab.evaluation.reporting import print_summary_table, save_results
+
+    config = load_experiment(experiment_yaml)
+    _log.info("Running baseline evaluation: %s", config.metadata.name)
+
+    result = run_monte_carlo_evaluation(config, store_trajectories=store_trajectories)
+
+    print_summary_table(result)
+
+    results_dir = save_results(result, output_dir=output_dir)
+    if results_dir is not None:
+        _log.info("Results saved to %s", results_dir)
+
+    return result
+
+
+# ---------------------------------------------------------------------------
+# train
+# ---------------------------------------------------------------------------
+
+
+def run_train(
+    experiment_yaml: Path,
+    output_dir: str | Path | None = None,
+) -> Any:
+    """Run PPO training.
+
+    Returns :class:`~inventory_lab.training.ppo.TrainMetrics`.
+    """
+    from inventory_lab.envs.vec_env import InventoryVecEnv
+    from inventory_lab.policies.mlp_policy import MLPPolicy
+    from inventory_lab.sim.costs import CostModule
+    from inventory_lab.sim.demand import DemandSampler
+    from inventory_lab.sim.lead_time import LeadTimeModule
+    from inventory_lab.training.ppo import PPOConfig, PPOTrainer
+
+    config = load_experiment(experiment_yaml)
+    _log.info("Running PPO training: %s", config.metadata.name)
+
+    device, graph = _resolve_and_validate(config)
+
+    # Build simulator components
+    cost_module = CostModule(config.cost, graph, device=device)
+    demand_sampler = DemandSampler(config.demand, graph, device=device)
+    lead_time_module = LeadTimeModule(config.lead_time, graph, device=device)
+
+    # Build environment
+    sim_cfg = config.simulator
+    env = InventoryVecEnv(
+        num_envs=sim_cfg.num_envs,
+        episode_length=sim_cfg.episode_horizon,
+        graph=graph,
+        cost_module=cost_module,
+        demand_sampler=demand_sampler,
+        lead_time_module=lead_time_module,
+        device=device,
+        seed=config.metadata.seed,
+    )
+
+    # Build policy
+    obs_shape = env.observation_space.shape
+    act_shape = env.action_space.shape
+    assert obs_shape is not None and act_shape is not None
+    policy_cfg = config.training.policy
+    policy = MLPPolicy(
+        obs_dim=obs_shape[-1],
+        action_dim=act_shape[-1],
+        hidden_sizes=policy_cfg.hidden_sizes,
+        activation=policy_cfg.activation,
+    ).to(device)
+
+    # Build PPO config from experiment training config
+    t = config.training.training
+    o = config.training.optimizer
+    r = config.training.runtime
+    checkpoint_dir = str(output_dir) if output_dir is not None else None
+
+    ppo_cfg = PPOConfig(
+        total_steps=t.total_steps,
+        rollout_length=t.rollout_length,
+        minibatch_size=t.minibatch_size,
+        update_epochs=t.update_epochs,
+        gamma=t.gamma,
+        gae_lambda=t.gae_lambda,
+        clip_ratio=t.clip_ratio,
+        value_loss_coef=t.value_loss_coef,
+        entropy_coef=t.entropy_coef,
+        max_grad_norm=t.max_grad_norm or 0.5,
+        normalize_advantages=t.normalize_advantages if t.normalize_advantages is not None else True,
+        normalize_rewards=t.normalize_rewards if t.normalize_rewards is not None else True,
+        normalize_observations=(
+            t.normalize_observations if t.normalize_observations is not None else True
+        ),
+        lr=o.lr,
+        lr_schedule=o.lr_schedule or "linear",
+        eps=o.eps or 1e-8,
+        device=device,
+        checkpoint_dir=checkpoint_dir,
+        checkpoint_every_updates=r.checkpoint_every_updates or 50 if r else 50,
+        log_every_updates=r.log_every_updates or 10 if r else 10,
+        eval_every_updates=r.eval_every_updates or 0 if r else 0,
+        eval_episodes=r.eval_episodes or 10 if r else 10,
+        early_stop_patience=r.early_stop_patience or 0 if r else 0,
+        seed=config.metadata.seed,
+    )
+
+    trainer = PPOTrainer(env=env, policy=policy, config=ppo_cfg)
+    metrics = trainer.train()
+
+    _log.info(
+        "Training complete: %d updates, %d env steps, %.1f steps/s",
+        metrics.total_updates,
+        metrics.total_env_steps,
+        metrics.throughput_steps_per_sec,
+    )
+
+    return metrics
+
+
+# ---------------------------------------------------------------------------
+# evaluate
+# ---------------------------------------------------------------------------
+
+
+def run_evaluate(
+    experiment_yaml: Path,
+    checkpoint: Path,
+    output_dir: str | Path | None = None,
+    store_trajectories: bool = False,
+) -> Any:
+    """Evaluate a trained policy checkpoint via Monte Carlo rollouts.
+
+    Loads the checkpoint, builds the environment, and runs evaluation episodes
+    using the trained policy instead of the (s,S) baseline.
+
+    Returns a :class:`~inventory_lab.evaluation.monte_carlo.MonteCarloResult`.
+    """
+    import math
+    import statistics
+
+    import torch
+
+    from inventory_lab.envs.vec_env import InventoryVecEnv
+    from inventory_lab.policies.mlp_policy import MLPPolicy
+    from inventory_lab.sim.costs import CostModule
+    from inventory_lab.sim.demand import DemandSampler
+    from inventory_lab.sim.lead_time import LeadTimeModule
+
+    config = load_experiment(experiment_yaml)
+    _log.info("Evaluating checkpoint: %s", checkpoint)
+
+    device, graph = _resolve_and_validate(config)
+
+    # Build simulator components
+    cost_module = CostModule(config.cost, graph, device=device)
+    demand_sampler = DemandSampler(config.demand, graph, device=device)
+    lead_time_module = LeadTimeModule(config.lead_time, graph, device=device)
+
+    # Build environment (for shape info)
+    sim_cfg = config.simulator
+    env = InventoryVecEnv(
+        num_envs=sim_cfg.num_envs,
+        episode_length=sim_cfg.episode_horizon,
+        graph=graph,
+        cost_module=cost_module,
+        demand_sampler=demand_sampler,
+        lead_time_module=lead_time_module,
+        device=device,
+        seed=config.metadata.seed,
+    )
+
+    # Load policy from checkpoint
+    obs_shape = env.observation_space.shape
+    act_shape = env.action_space.shape
+    assert obs_shape is not None and act_shape is not None
+    policy_cfg = config.training.policy
+    policy = MLPPolicy(
+        obs_dim=obs_shape[-1],
+        action_dim=act_shape[-1],
+        hidden_sizes=policy_cfg.hidden_sizes,
+        activation=policy_cfg.activation,
+    ).to(device)
+
+    ckpt = torch.load(checkpoint, map_location=device, weights_only=False)
+    policy.load_state_dict(ckpt["policy_state_dict"])
+    policy.eval()
+    _log.info("Loaded checkpoint from step %s", ckpt.get("env_steps", "unknown"))
+
+    # Run evaluation rollouts using the trained policy
+    eval_cfg = config.evaluation
+    seeds = eval_cfg.seeds
+    num_episodes = eval_cfg.num_episodes
+    episodes_per_seed = math.ceil(num_episodes / len(seeds))
+
+    all_episode_records: list[dict[str, float]] = []
+    total_collected = 0
+    global_episode_id = 0
+
+    for _seed_idx, seed in enumerate(seeds):
+        if total_collected >= num_episodes:
+            break
+        remaining = num_episodes - total_collected
+        eps_this_seed = min(episodes_per_seed, remaining)
+
+        # Run episodes collecting rewards
+        episode_rewards: list[float] = []
+        for _ep in range(eps_this_seed):
+            obs, _ = env.reset(seed=seed + _ep)
+            total_reward = torch.zeros(env.num_envs, device=device)
+            for _t in range(sim_cfg.episode_horizon):
+                with torch.no_grad():
+                    action_mean, _value = policy(obs)
+                    action = action_mean.clamp(min=0.0)
+                obs, reward, terminated, truncated, _info = env.step(action)
+                total_reward += reward
+                if terminated.any() or truncated.any():
+                    break
+
+            for b in range(min(env.num_envs, eps_this_seed - len(episode_rewards))):
+                rec: dict[str, float] = {
+                    "episode_id": float(global_episode_id),
+                    "seed": float(seed),
+                    "total_cost": -total_reward[b].item(),
+                }
+                all_episode_records.append(rec)
+                global_episode_id += 1
+            total_collected += env.num_envs
+            episode_rewards.extend(total_reward.tolist())
+
+    # Trim
+    all_episode_records = all_episode_records[:num_episodes]
+
+    # Print summary
+    if all_episode_records:
+        costs = [r["total_cost"] for r in all_episode_records]
+        _log.info(
+            "Evaluation: %d episodes, mean cost=%.2f, std=%.2f",
+            len(costs),
+            statistics.mean(costs),
+            statistics.stdev(costs) if len(costs) > 1 else 0.0,
+        )
+
+    return all_episode_records
+
+
+__all__ = [
+    "run_baseline",
+    "run_evaluate",
+    "run_train",
+    "run_validate",
+]
