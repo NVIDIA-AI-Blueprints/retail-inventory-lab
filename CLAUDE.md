@@ -206,11 +206,13 @@ The `device` fixture in `tests/conftest.py` returns `"cuda:0"` when available, e
 
 ## Claude CLI Custom Commands
 
-Three slash commands are available in `.claude/commands/`:
+Five slash commands are available in `.claude/commands/`:
 
 - `/start-phase` — run the Session Start checklist, identify current phase, read docs, verify env, create branch
 - `/finish-phase` — run tests, prepare PR description, present results, wait for approval
 - `/verify-env` — run just the environment verification steps
+- `/code-review` — review code for MDP correctness, GPU compliance, and bloat; produces `code-review.md`
+- `/code-fix` — read `code-review.md` and implement all high/medium fixes, then run tests
 
 ## Detailed Reference Docs
 
