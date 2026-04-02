@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Phase 3B: Observation Construction and Action Decoding** — not started
+**Phase 3C: Centralized MLP Policy** — not started
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]`. This file is the single source of truth for which phase is active.
 
@@ -107,7 +107,7 @@ Vectorized environment wrapper, observation/action logic, centralized MLP policy
 
 ---
 
-### Phase 3B: Observation Construction and Action Decoding
+### [DONE] Phase 3B: Observation Construction and Action Decoding
 
 **Goal:** Define and implement the observation vector and action postprocessing.
 
