@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Phase 4B: Experiment Tracking (TensorBoard + MLflow)** — not started
+**Phase 4C: Hyperparameter Optimization (Ray Tune)** — not started
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]`. This file is the single source of truth for which phase is active.
 
@@ -124,7 +124,7 @@ CLI entrypoints, experiment tracking (TensorBoard + MLflow), hyperparameter opti
 
 ---
 
-### Phase 4B: Experiment Tracking (TensorBoard + MLflow)
+### [DONE] Phase 4B: Experiment Tracking (TensorBoard + MLflow)
 
 **Goal:** Unified `Tracker` protocol that dual-logs to TensorBoard (live dashboards) and MLflow (system of record). TensorBoard is already a dependency; MLflow is opt-in. Promotes the existing `reporting.log_to_tensorboard` to a full tracker backend.
 
