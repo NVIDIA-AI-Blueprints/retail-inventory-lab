@@ -78,96 +78,27 @@ Interactive Dash/Plotly dashboard with four pages: overview, distributions, node
 
 ---
 
-## Milestone 3: RL Integration
+## Milestone 3: RL Integration [DONE]
 
 Vectorized environment wrapper, observation/action logic, centralized MLP policy, and PPO training loop.
 
 ### [DONE] Phase 3A: Vectorized Environment Interface
-
-**Goal:** Gymnasium-compatible batched environment that wraps the simulator.
-
-**Files to create:**
-- `src/inventory_lab/envs/__init__.py`
-- `src/inventory_lab/envs/vec_env.py`
-- `tests/test_vec_env.py`
-
-**Interface:**
-- Subclass `gymnasium.Env` or provide a compatible API.
-- `reset() -> obs, info`
-- `step(action) -> obs, reward, terminated, truncated, info`
-- Observation and reward tensors stay on GPU.
-- Info dict includes cost decomposition and KPI snapshots.
-- The wrapper is thin: it does not own transition, reward, or stochastic semantics.
-
-**Acceptance:**
-- Observation and action spaces have correct shapes and dtypes.
-- `reset` and `step` return GPU tensors.
-- Matches simulator semantics exactly (no wrapper-introduced logic).
-- Smoke test passes.
-
----
+Gymnasium-compatible batched environment wrapping the simulator. See `docs/training_rules.md`.
 
 ### [DONE] Phase 3B: Observation Construction and Action Decoding
-
-**Goal:** Define and implement the observation vector and action postprocessing.
-
-**Files to create:**
-- `src/inventory_lab/envs/observations.py`
-- `src/inventory_lab/envs/actions.py`
-- `tests/test_observations.py`
-- `tests/test_actions.py`
-
-**Key references:** `docs/training_rules.md` (observation rules, action rules).
-
-**Acceptance:**
-- Observation shape matches documented feature count.
-- No future information leakage.
-- Action decoding preserves non-negativity.
-- Unit tests pass.
-
----
+Observation vector assembly and action postprocessing. See `docs/training_rules.md`.
 
 ### [DONE] Phase 3C: Centralized MLP Policy
-
-**Goal:** Simple MLP policy and value network for PPO.
-
-**Files to create:**
-- `src/inventory_lab/policies/mlp_policy.py`
-- `tests/test_mlp_policy.py`
-
-**Key references:** `docs/training_rules.md`, `configs/training/ppo_small.yaml`.
-
-**Acceptance:**
-- Forward pass produces correct output shapes.
-- Gradient flows through both heads.
-- Unit test passes.
-
----
+MLP policy and value network for PPO. See `configs/training/ppo_small.yaml`.
 
 ### [DONE] Phase 3D: PPO Training Loop
-
-**Goal:** End-to-end PPO training using the vectorized environment and MLP policy.
-
-**Files to create:**
-- `src/inventory_lab/training/__init__.py`
-- `src/inventory_lab/training/ppo.py`
-- `src/inventory_lab/training/rollout_buffer.py`
-- `tests/test_ppo.py`
-
-**Key references:** `docs/training_rules.md` (PPO integration rules, logging, reproducibility).
-
-**Acceptance:**
-- One full training cycle completes without error.
-- Loss decreases over updates.
-- Business KPIs are logged alongside learning metrics.
-- Throughput (envs-stepped-per-second) is measured and reported.
-- Integration test passes.
+End-to-end PPO training with business KPI logging. See `docs/training_rules.md`.
 
 ---
 
 ## Milestone 4: Experiment Orchestration
 
-CLI entrypoints and experiment manifest execution.
+CLI entrypoints, experiment tracking (TensorBoard + MLflow), hyperparameter optimization (Ray Tune), and experiment manifest execution.
 
 ### Phase 4A: CLI and Hydra Entrypoints
 
@@ -184,6 +115,7 @@ CLI entrypoints and experiment manifest execution.
 - `inventory-lab train <experiment.yaml>`
 - `inventory-lab evaluate <experiment.yaml> --checkpoint <path>`
 - `inventory-lab dashboard <results-dir> [--port PORT]`
+- `inventory-lab sweep <sweep.yaml>` (stub; implemented in Phase 4C)
 
 **Acceptance:**
 - `baseline` command reproduces Monte Carlo KPIs from Phase 2C.
@@ -192,13 +124,76 @@ CLI entrypoints and experiment manifest execution.
 
 ---
 
-### Phase 4B: Experiment Manifest and Reproducibility
+### Phase 4B: Experiment Tracking (TensorBoard + MLflow)
 
-**Goal:** Full experiment lifecycle from manifest to logged results.
+**Goal:** Unified `Tracker` protocol that dual-logs to TensorBoard (live dashboards) and MLflow (system of record). TensorBoard is already a dependency; MLflow is opt-in. Promotes the existing `reporting.log_to_tensorboard` to a full tracker backend.
+
+**Files to create:**
+- `src/inventory_lab/config/tracking.py` — `TrackingConfig` Pydantic model
+- `src/inventory_lab/tracking/__init__.py`
+- `src/inventory_lab/tracking/tracker.py` — `Tracker` protocol, `CompositeTracker`, factory
+- `src/inventory_lab/tracking/tensorboard_tracker.py`
+- `src/inventory_lab/tracking/mlflow_tracker.py`
+- `configs/tracking/mlflow.yaml`
+- `tests/test_tracking.py`
+
+**Key decisions:**
+- `Tracker` protocol: `start_run`, `log_params`, `log_metrics`, `log_artifact`, `log_summary`, `end_run`.
+- `CompositeTracker` fans out to all enabled backends.
+- Add optional `tracking: TrackingConfig | None` field on `ExperimentConfig`. When `None`, defaults to TensorBoard-only (backward compatible).
+- MLflow is opt-in; missing package logs a warning, not an error.
+
+**Acceptance:**
+- Tracker factory creates correct backends from config.
+- TensorBoard tracker logs scalars, hparams, and evaluation summaries.
+- MLflow run logs params, metrics, and artifacts to tracking URI.
+- Existing TensorBoard path continues to work.
+- Unit tests pass (mock-based for MLflow).
+
+---
+
+### Phase 4C: Hyperparameter Optimization (Ray Tune)
+
+**Goal:** Ray Tune integration for hyperparameter sweeps over the PPO training loop, with results flowing to TensorBoard and MLflow via the tracker from Phase 4B.
+
+**Files to create:**
+- `src/inventory_lab/config/tuning.py` — `TuningConfig` Pydantic model
+- `src/inventory_lab/tuning/__init__.py`
+- `src/inventory_lab/tuning/trainable.py` — Ray Tune trainable wrapping the PPO loop
+- `src/inventory_lab/tuning/search_space.py` — YAML-to-Ray search space builder
+- `src/inventory_lab/tuning/sweep.py` — sweep orchestrator (CLI entry point)
+- `configs/tuning/sweep_ppo.yaml` — example sweep config
+- `tests/test_tuning.py`
+
+**Key decisions:**
+- Each trial wraps the PPO training loop as a Ray Tune function trainable.
+- Search space defined in YAML, mapped to `tune.loguniform`, `tune.choice`, etc.
+- Supports ASHA and PBT schedulers.
+- Checkpointing integrates with Ray Tune's checkpoint protocol.
+- `ray[tune]` is an optional dependency; training loop works without it.
+
+**Acceptance:**
+- Sweep config validates and produces correct Ray Tune search space.
+- ASHA scheduler terminates underperforming trials early.
+- Each trial logs to TensorBoard and MLflow independently.
+- Best trial config and checkpoint are saved.
+- Smoke test: 2-trial sweep on CPU with tiny config completes.
+- Unit tests pass.
+
+---
+
+### Phase 4D: Experiment Manifest and Reproducibility
+
+**Goal:** Full experiment lifecycle from manifest to logged results, leveraging MLflow as the experiment registry and TensorBoard as the live dashboard.
 
 **Files to create:**
 - `src/inventory_lab/evaluation/manifest.py`
 
+**Key decisions:**
+- Manifest records MLflow run ID and TensorBoard log directory alongside config snapshot, code revision, seeds, device, timestamps.
+- Sweep manifests include Ray Tune experiment ID and trial-level metadata.
+
 **Acceptance:**
-- A completed experiment can be reconstructed from saved metadata.
+- A completed experiment can be reconstructed from saved metadata + MLflow registry.
 - `paper_reproduction.yaml` runs as `baseline_only` and produces stored KPI artifacts.
+- Sweep results are queryable via MLflow experiment search.
