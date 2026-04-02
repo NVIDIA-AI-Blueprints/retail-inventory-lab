@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Phase 3C: Centralized MLP Policy** — not started
+**Phase 3D: PPO Training Loop** — not started
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]`. This file is the single source of truth for which phase is active.
 
@@ -127,7 +127,7 @@ Vectorized environment wrapper, observation/action logic, centralized MLP policy
 
 ---
 
-### Phase 3C: Centralized MLP Policy
+### [DONE] Phase 3C: Centralized MLP Policy
 
 **Goal:** Simple MLP policy and value network for PPO.
 
