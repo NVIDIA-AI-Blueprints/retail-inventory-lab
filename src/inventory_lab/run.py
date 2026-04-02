@@ -20,6 +20,7 @@ from inventory_lab.config.experiment import (
 from inventory_lab.config.simulator import resolve_device
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.graph.types import CompiledGraph
+from inventory_lab.tracking.tracker import CompositeTracker, create_tracker
 
 _log = logging.getLogger(__name__)
 
@@ -50,6 +51,36 @@ def _resolve_and_validate(
         )
 
     return device, graph
+
+
+def _build_tracker(config: ExperimentConfig) -> CompositeTracker:
+    """Build a tracker from the experiment config."""
+    return create_tracker(config.tracking)
+
+
+def _config_params(config: ExperimentConfig) -> dict[str, Any]:
+    """Extract a flat dictionary of config parameters for tracking."""
+    params: dict[str, Any] = {
+        "experiment_name": config.metadata.name,
+        "seed": config.metadata.seed,
+        "device": config.simulator.device,
+        "num_envs": config.simulator.num_envs,
+        "episode_horizon": config.simulator.episode_horizon,
+        "demand_family": config.demand.family,
+        "lead_time_mode": config.lead_time.mode,
+        "policy_family": config.policy.family,
+    }
+    # Training params (if present)
+    t = config.training.training
+    params["algorithm"] = config.training.algorithm
+    params["total_steps"] = t.total_steps
+    params["rollout_length"] = t.rollout_length
+    params["minibatch_size"] = t.minibatch_size
+    params["gamma"] = t.gamma
+    params["gae_lambda"] = t.gae_lambda
+    params["clip_ratio"] = t.clip_ratio
+    params["lr"] = config.training.optimizer.lr
+    return params
 
 
 # ---------------------------------------------------------------------------
@@ -95,13 +126,26 @@ def run_baseline(
     config = load_experiment(experiment_yaml)
     _log.info("Running baseline evaluation: %s", config.metadata.name)
 
-    result = run_monte_carlo_evaluation(config, store_trajectories=store_trajectories)
+    tracker = _build_tracker(config)
+    tracker.start_run(
+        run_name=f"baseline_{config.metadata.name}",
+        params=_config_params(config),
+    )
 
-    print_summary_table(result)
+    try:
+        result = run_monte_carlo_evaluation(config, store_trajectories=store_trajectories)
 
-    results_dir = save_results(result, output_dir=output_dir)
-    if results_dir is not None:
-        _log.info("Results saved to %s", results_dir)
+        print_summary_table(result)
+
+        # Log evaluation summary to tracker
+        tracker.log_summary(result.summary)
+
+        results_dir = save_results(result, output_dir=output_dir)
+        if results_dir is not None:
+            _log.info("Results saved to %s", results_dir)
+            tracker.log_artifact(results_dir / "summary.json")
+    finally:
+        tracker.end_run()
 
     return result
 
@@ -131,80 +175,104 @@ def run_train(
 
     device, graph = _resolve_and_validate(config)
 
-    # Build simulator components
-    cost_module = CostModule(config.cost, graph, device=device)
-    demand_sampler = DemandSampler(config.demand, graph, device=device)
-    lead_time_module = LeadTimeModule(config.lead_time, graph, device=device)
-
-    # Build environment
-    sim_cfg = config.simulator
-    env = InventoryVecEnv(
-        num_envs=sim_cfg.num_envs,
-        episode_length=sim_cfg.episode_horizon,
-        graph=graph,
-        cost_module=cost_module,
-        demand_sampler=demand_sampler,
-        lead_time_module=lead_time_module,
-        device=device,
-        seed=config.metadata.seed,
+    tracker = _build_tracker(config)
+    tracker.start_run(
+        run_name=f"train_{config.metadata.name}",
+        params=_config_params(config),
     )
 
-    # Build policy
-    obs_shape = env.observation_space.shape
-    act_shape = env.action_space.shape
-    assert obs_shape is not None and act_shape is not None
-    policy_cfg = config.training.policy
-    policy = MLPPolicy(
-        obs_dim=obs_shape[-1],
-        action_dim=act_shape[-1],
-        hidden_sizes=policy_cfg.hidden_sizes,
-        activation=policy_cfg.activation,
-    ).to(device)
+    try:
+        # Build simulator components
+        cost_module = CostModule(config.cost, graph, device=device)
+        demand_sampler = DemandSampler(config.demand, graph, device=device)
+        lead_time_module = LeadTimeModule(config.lead_time, graph, device=device)
 
-    # Build PPO config from experiment training config
-    t = config.training.training
-    o = config.training.optimizer
-    r = config.training.runtime
-    checkpoint_dir = str(output_dir) if output_dir is not None else None
+        # Build environment
+        sim_cfg = config.simulator
+        env = InventoryVecEnv(
+            num_envs=sim_cfg.num_envs,
+            episode_length=sim_cfg.episode_horizon,
+            graph=graph,
+            cost_module=cost_module,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            device=device,
+            seed=config.metadata.seed,
+        )
 
-    ppo_cfg = PPOConfig(
-        total_steps=t.total_steps,
-        rollout_length=t.rollout_length,
-        minibatch_size=t.minibatch_size,
-        update_epochs=t.update_epochs,
-        gamma=t.gamma,
-        gae_lambda=t.gae_lambda,
-        clip_ratio=t.clip_ratio,
-        value_loss_coef=t.value_loss_coef,
-        entropy_coef=t.entropy_coef,
-        max_grad_norm=t.max_grad_norm or 0.5,
-        normalize_advantages=t.normalize_advantages if t.normalize_advantages is not None else True,
-        normalize_rewards=t.normalize_rewards if t.normalize_rewards is not None else True,
-        normalize_observations=(
-            t.normalize_observations if t.normalize_observations is not None else True
-        ),
-        lr=o.lr,
-        lr_schedule=o.lr_schedule or "linear",
-        eps=o.eps or 1e-8,
-        device=device,
-        checkpoint_dir=checkpoint_dir,
-        checkpoint_every_updates=r.checkpoint_every_updates or 50 if r else 50,
-        log_every_updates=r.log_every_updates or 10 if r else 10,
-        eval_every_updates=r.eval_every_updates or 0 if r else 0,
-        eval_episodes=r.eval_episodes or 10 if r else 10,
-        early_stop_patience=r.early_stop_patience or 0 if r else 0,
-        seed=config.metadata.seed,
-    )
+        # Build policy
+        obs_shape = env.observation_space.shape
+        act_shape = env.action_space.shape
+        assert obs_shape is not None and act_shape is not None
+        policy_cfg = config.training.policy
+        policy = MLPPolicy(
+            obs_dim=obs_shape[-1],
+            action_dim=act_shape[-1],
+            hidden_sizes=policy_cfg.hidden_sizes,
+            activation=policy_cfg.activation,
+        ).to(device)
 
-    trainer = PPOTrainer(env=env, policy=policy, config=ppo_cfg)
-    metrics = trainer.train()
+        # Build PPO config from experiment training config
+        t = config.training.training
+        o = config.training.optimizer
+        r = config.training.runtime
+        checkpoint_dir = str(output_dir) if output_dir is not None else None
 
-    _log.info(
-        "Training complete: %d updates, %d env steps, %.1f steps/s",
-        metrics.total_updates,
-        metrics.total_env_steps,
-        metrics.throughput_steps_per_sec,
-    )
+        ppo_cfg = PPOConfig(
+            total_steps=t.total_steps,
+            rollout_length=t.rollout_length,
+            minibatch_size=t.minibatch_size,
+            update_epochs=t.update_epochs,
+            gamma=t.gamma,
+            gae_lambda=t.gae_lambda,
+            clip_ratio=t.clip_ratio,
+            value_loss_coef=t.value_loss_coef,
+            entropy_coef=t.entropy_coef,
+            max_grad_norm=t.max_grad_norm or 0.5,
+            normalize_advantages=(
+                t.normalize_advantages if t.normalize_advantages is not None else True
+            ),
+            normalize_rewards=(
+                t.normalize_rewards if t.normalize_rewards is not None else True
+            ),
+            normalize_observations=(
+                t.normalize_observations if t.normalize_observations is not None else True
+            ),
+            lr=o.lr,
+            lr_schedule=o.lr_schedule or "linear",
+            eps=o.eps or 1e-8,
+            device=device,
+            checkpoint_dir=checkpoint_dir,
+            checkpoint_every_updates=r.checkpoint_every_updates or 50 if r else 50,
+            log_every_updates=r.log_every_updates or 10 if r else 10,
+            eval_every_updates=r.eval_every_updates or 0 if r else 0,
+            eval_episodes=r.eval_episodes or 10 if r else 10,
+            early_stop_patience=r.early_stop_patience or 0 if r else 0,
+            seed=config.metadata.seed,
+        )
+
+        trainer = PPOTrainer(env=env, policy=policy, config=ppo_cfg)
+        metrics = trainer.train()
+
+        # Log final training metrics
+        if metrics.update_metrics:
+            last = metrics.update_metrics[-1]
+            tracker.log_metrics(last, step=metrics.total_env_steps)
+        tracker.log_metrics({
+            "train/total_updates": float(metrics.total_updates),
+            "train/total_env_steps": float(metrics.total_env_steps),
+            "train/throughput_steps_per_sec": metrics.throughput_steps_per_sec,
+            "train/wall_time_seconds": metrics.wall_time_seconds,
+        })
+
+        _log.info(
+            "Training complete: %d updates, %d env steps, %.1f steps/s",
+            metrics.total_updates,
+            metrics.total_env_steps,
+            metrics.throughput_steps_per_sec,
+        )
+    finally:
+        tracker.end_run()
 
     return metrics
 
@@ -225,7 +293,7 @@ def run_evaluate(
     Loads the checkpoint, builds the environment, and runs evaluation episodes
     using the trained policy instead of the (s,S) baseline.
 
-    Returns a :class:`~inventory_lab.evaluation.monte_carlo.MonteCarloResult`.
+    Returns a list of per-episode record dicts.
     """
     import math
     import statistics
@@ -243,94 +311,108 @@ def run_evaluate(
 
     device, graph = _resolve_and_validate(config)
 
-    # Build simulator components
-    cost_module = CostModule(config.cost, graph, device=device)
-    demand_sampler = DemandSampler(config.demand, graph, device=device)
-    lead_time_module = LeadTimeModule(config.lead_time, graph, device=device)
-
-    # Build environment (for shape info)
-    sim_cfg = config.simulator
-    env = InventoryVecEnv(
-        num_envs=sim_cfg.num_envs,
-        episode_length=sim_cfg.episode_horizon,
-        graph=graph,
-        cost_module=cost_module,
-        demand_sampler=demand_sampler,
-        lead_time_module=lead_time_module,
-        device=device,
-        seed=config.metadata.seed,
+    tracker = _build_tracker(config)
+    tracker.start_run(
+        run_name=f"evaluate_{config.metadata.name}",
+        params=_config_params(config),
     )
 
-    # Load policy from checkpoint
-    obs_shape = env.observation_space.shape
-    act_shape = env.action_space.shape
-    assert obs_shape is not None and act_shape is not None
-    policy_cfg = config.training.policy
-    policy = MLPPolicy(
-        obs_dim=obs_shape[-1],
-        action_dim=act_shape[-1],
-        hidden_sizes=policy_cfg.hidden_sizes,
-        activation=policy_cfg.activation,
-    ).to(device)
+    try:
+        # Build simulator components
+        cost_module = CostModule(config.cost, graph, device=device)
+        demand_sampler = DemandSampler(config.demand, graph, device=device)
+        lead_time_module = LeadTimeModule(config.lead_time, graph, device=device)
 
-    ckpt = torch.load(checkpoint, map_location=device, weights_only=False)
-    policy.load_state_dict(ckpt["policy_state_dict"])
-    policy.eval()
-    _log.info("Loaded checkpoint from step %s", ckpt.get("env_steps", "unknown"))
-
-    # Run evaluation rollouts using the trained policy
-    eval_cfg = config.evaluation
-    seeds = eval_cfg.seeds
-    num_episodes = eval_cfg.num_episodes
-    episodes_per_seed = math.ceil(num_episodes / len(seeds))
-
-    all_episode_records: list[dict[str, float]] = []
-    total_collected = 0
-    global_episode_id = 0
-
-    for _seed_idx, seed in enumerate(seeds):
-        if total_collected >= num_episodes:
-            break
-        remaining = num_episodes - total_collected
-        eps_this_seed = min(episodes_per_seed, remaining)
-
-        # Run episodes collecting rewards
-        episode_rewards: list[float] = []
-        for _ep in range(eps_this_seed):
-            obs, _ = env.reset(seed=seed + _ep)
-            total_reward = torch.zeros(env.num_envs, device=device)
-            for _t in range(sim_cfg.episode_horizon):
-                with torch.no_grad():
-                    action_mean, _value = policy(obs)
-                    action = action_mean.clamp(min=0.0)
-                obs, reward, terminated, truncated, _info = env.step(action)
-                total_reward += reward
-                if terminated.any() or truncated.any():
-                    break
-
-            for b in range(min(env.num_envs, eps_this_seed - len(episode_rewards))):
-                rec: dict[str, float] = {
-                    "episode_id": float(global_episode_id),
-                    "seed": float(seed),
-                    "total_cost": -total_reward[b].item(),
-                }
-                all_episode_records.append(rec)
-                global_episode_id += 1
-            total_collected += env.num_envs
-            episode_rewards.extend(total_reward.tolist())
-
-    # Trim
-    all_episode_records = all_episode_records[:num_episodes]
-
-    # Print summary
-    if all_episode_records:
-        costs = [r["total_cost"] for r in all_episode_records]
-        _log.info(
-            "Evaluation: %d episodes, mean cost=%.2f, std=%.2f",
-            len(costs),
-            statistics.mean(costs),
-            statistics.stdev(costs) if len(costs) > 1 else 0.0,
+        # Build environment (for shape info)
+        sim_cfg = config.simulator
+        env = InventoryVecEnv(
+            num_envs=sim_cfg.num_envs,
+            episode_length=sim_cfg.episode_horizon,
+            graph=graph,
+            cost_module=cost_module,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            device=device,
+            seed=config.metadata.seed,
         )
+
+        # Load policy from checkpoint
+        obs_shape = env.observation_space.shape
+        act_shape = env.action_space.shape
+        assert obs_shape is not None and act_shape is not None
+        policy_cfg = config.training.policy
+        policy = MLPPolicy(
+            obs_dim=obs_shape[-1],
+            action_dim=act_shape[-1],
+            hidden_sizes=policy_cfg.hidden_sizes,
+            activation=policy_cfg.activation,
+        ).to(device)
+
+        ckpt = torch.load(checkpoint, map_location=device, weights_only=False)
+        policy.load_state_dict(ckpt["policy_state_dict"])
+        policy.eval()
+        _log.info("Loaded checkpoint from step %s", ckpt.get("env_steps", "unknown"))
+
+        # Run evaluation rollouts using the trained policy
+        eval_cfg = config.evaluation
+        seeds = eval_cfg.seeds
+        num_episodes = eval_cfg.num_episodes
+        episodes_per_seed = math.ceil(num_episodes / len(seeds))
+
+        all_episode_records: list[dict[str, float]] = []
+        total_collected = 0
+        global_episode_id = 0
+
+        for _seed_idx, seed in enumerate(seeds):
+            if total_collected >= num_episodes:
+                break
+            remaining = num_episodes - total_collected
+            eps_this_seed = min(episodes_per_seed, remaining)
+
+            # Run episodes collecting rewards
+            episode_rewards: list[float] = []
+            for _ep in range(eps_this_seed):
+                obs, _ = env.reset(seed=seed + _ep)
+                total_reward = torch.zeros(env.num_envs, device=device)
+                for _t in range(sim_cfg.episode_horizon):
+                    with torch.no_grad():
+                        action_mean, _value = policy(obs)
+                        action = action_mean.clamp(min=0.0)
+                    obs, reward, terminated, truncated, _info = env.step(action)
+                    total_reward += reward
+                    if terminated.any() or truncated.any():
+                        break
+
+                for b in range(min(env.num_envs, eps_this_seed - len(episode_rewards))):
+                    rec: dict[str, float] = {
+                        "episode_id": float(global_episode_id),
+                        "seed": float(seed),
+                        "total_cost": -total_reward[b].item(),
+                    }
+                    all_episode_records.append(rec)
+                    global_episode_id += 1
+                total_collected += env.num_envs
+                episode_rewards.extend(total_reward.tolist())
+
+        # Trim
+        all_episode_records = all_episode_records[:num_episodes]
+
+        # Log evaluation metrics to tracker
+        if all_episode_records:
+            costs = [r["total_cost"] for r in all_episode_records]
+            mean_cost = statistics.mean(costs)
+            std_cost = statistics.stdev(costs) if len(costs) > 1 else 0.0
+            tracker.log_metrics({
+                "eval/mean_cost": mean_cost,
+                "eval/std_cost": std_cost,
+                "eval/num_episodes": float(len(costs)),
+            })
+            _log.info(
+                "Evaluation: %d episodes, mean cost=%.2f, std=%.2f",
+                len(costs), mean_cost, std_cost,
+            )
+    finally:
+        tracker.end_run()
 
     return all_episode_records
 

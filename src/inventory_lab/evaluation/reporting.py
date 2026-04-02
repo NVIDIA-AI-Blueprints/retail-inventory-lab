@@ -200,6 +200,9 @@ def log_to_tensorboard(
 ) -> None:
     """Log aggregated KPIs to TensorBoard.
 
+    Delegates to :class:`~inventory_lab.tracking.tensorboard_tracker.TensorBoardTracker`
+    for consistency with the unified tracking system.
+
     Parameters
     ----------
     result:
@@ -209,21 +212,13 @@ def log_to_tensorboard(
     global_step:
         Step index for TensorBoard (useful for tracking across evaluations).
     """
-    from torch.utils.tensorboard import SummaryWriter
+    from inventory_lab.config.tracking import TensorBoardConfig
+    from inventory_lab.tracking.tensorboard_tracker import TensorBoardTracker
 
-    writer = SummaryWriter(log_dir=str(log_dir))
-
-    for metric, stats in result.summary.items():
-        if "value" in stats:
-            writer.add_scalar(f"eval/{metric}", stats["value"], global_step)
-        else:
-            if "mean" in stats:
-                writer.add_scalar(f"eval/{metric}/mean", stats["mean"], global_step)
-            if "std" in stats:
-                writer.add_scalar(f"eval/{metric}/std", stats["std"], global_step)
-
-    writer.flush()
-    writer.close()
+    tracker = TensorBoardTracker(TensorBoardConfig(log_dir=str(log_dir)))
+    tracker.start_run()
+    tracker.log_summary(result.summary)
+    tracker.end_run()
     _log.info("Logged KPIs to TensorBoard at %s", log_dir)
 
 

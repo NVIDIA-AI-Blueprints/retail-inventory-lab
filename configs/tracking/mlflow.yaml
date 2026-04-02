@@ -1,0 +1,11 @@
+tensorboard:
+  enabled: true
+  log_dir: runs
+
+mlflow:
+  enabled: true
+  tracking_uri: mlruns
+  experiment_name: inventory-lab
+  run_name: null
+  tags:
+    project: inventory-lab

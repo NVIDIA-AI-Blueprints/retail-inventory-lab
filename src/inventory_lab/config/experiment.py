@@ -22,6 +22,7 @@ from .evaluation import EvaluationConfig
 from .lead_time import LeadTimeConfig
 from .policy import SSPolicyConfig
 from .simulator import SimulatorConfig
+from .tracking import TrackingConfig
 from .training import TrainingConfig
 
 
@@ -66,6 +67,7 @@ class ExperimentConfig(BaseModel):
     simulator: SimulatorConfig
     training: TrainingConfig
     evaluation: EvaluationConfig
+    tracking: TrackingConfig | None = None
     execution: ExecutionConfig | None = None
     notes: Any | None = None
 
@@ -171,6 +173,11 @@ def load_experiment(
         "evaluation": evaluation,
     }
 
+    if "tracking" in raw:
+        tracking_raw = raw["tracking"]
+        if isinstance(tracking_raw, str):
+            tracking_raw = _resolve_sub_config(tracking_raw, base_dir)
+        resolved["tracking"] = TrackingConfig(**tracking_raw)
     if "execution" in raw:
         resolved["execution"] = raw["execution"]
     if "notes" in raw:

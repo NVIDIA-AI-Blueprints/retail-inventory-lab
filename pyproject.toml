@@ -85,6 +85,8 @@ module = [
     "dash.*",
     "dash_bootstrap_components.*",
     "plotly.*",
+    "mlflow",
+    "mlflow.*",
 ]
 ignore_missing_imports = true
 
