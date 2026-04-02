@@ -417,9 +417,28 @@ def run_evaluate(
     return all_episode_records
 
 
+# ---------------------------------------------------------------------------
+# sweep
+# ---------------------------------------------------------------------------
+
+
+def run_sweep(
+    sweep_yaml: Path,
+    output_dir: str | None = None,
+) -> Any:
+    """Run a Ray Tune hyperparameter sweep.
+
+    Returns :class:`~inventory_lab.tuning.sweep.SweepResult`.
+    """
+    from inventory_lab.tuning.sweep import run_sweep as _run_sweep
+
+    return _run_sweep(sweep_yaml, output_dir=output_dir)
+
+
 __all__ = [
     "run_baseline",
     "run_evaluate",
+    "run_sweep",
     "run_train",
     "run_validate",
 ]

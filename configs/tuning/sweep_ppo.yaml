@@ -1,0 +1,43 @@
+# Hyperparameter sweep over PPO training.
+#
+# Usage:
+#   inventory-lab sweep configs/tuning/sweep_ppo.yaml
+#
+# Searches over learning rate, entropy coefficient, clip ratio, and
+# hidden layer size using ASHA early stopping.
+
+experiment_yaml: ../experiments/paper_reproduction.yaml
+
+search_space:
+  training.optimizer.lr:
+    type: loguniform
+    low: 1.0e-5
+    high: 1.0e-2
+  training.training.entropy_coef:
+    type: choice
+    values: [0.0, 0.001, 0.01, 0.05]
+  training.training.clip_ratio:
+    type: uniform
+    low: 0.1
+    high: 0.4
+  training.training.gamma:
+    type: uniform
+    low: 0.95
+    high: 0.999
+
+scheduler:
+  name: asha
+  max_t: 100
+  grace_period: 10
+  reduction_factor: 3
+  brackets: 1
+
+metric: eval_mean_reward
+mode: max
+num_samples: 10
+max_concurrent_trials: 2
+resources_per_trial:
+  gpu: 1
+
+output_dir: ray_results
+name: sweep_ppo_baseline

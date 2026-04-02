@@ -32,6 +32,7 @@ from .training import (
     TrainingConfig,
     TrainingParams,
 )
+from .tuning import SchedulerConfig, SearchDimension, TuningConfig
 
 __all__ = [
     "AccountingConfig",
@@ -61,6 +62,8 @@ __all__ = [
     "SSNodeParams",
     "SSPolicyConfig",
     "SSSkuParams",
+    "SchedulerConfig",
+    "SearchDimension",
     "ShippingCostConfig",
     "SimulatorConfig",
     "StressTestConfig",
@@ -70,6 +73,7 @@ __all__ = [
     "TrackingConfig",
     "TrainingConfig",
     "TrainingParams",
+    "TuningConfig",
     "VariableOrderCostConfig",
     "load_experiment",
 ]

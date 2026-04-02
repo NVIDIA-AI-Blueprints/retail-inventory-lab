@@ -94,18 +94,17 @@ class TestValidateCommand:
 
 
 # ---------------------------------------------------------------------------
-# sweep command (stub)
+# sweep command
 # ---------------------------------------------------------------------------
 
 
 class TestSweepCommand:
-    """Sweep stub prints not-implemented message."""
+    """Sweep command delegates to Ray Tune."""
 
-    def test_sweep_stub(self) -> None:
-        # sweep requires an existing file argument
+    def test_sweep_requires_valid_sweep_yaml(self) -> None:
+        # Passing an experiment YAML (not a sweep YAML) should fail gracefully
         result = runner.invoke(app, ["sweep", str(EXPERIMENT_YAML)])
-        assert result.exit_code == 0
-        assert "not yet implemented" in result.stdout.lower()
+        assert result.exit_code == 1
 
 
 # ---------------------------------------------------------------------------

@@ -192,15 +192,32 @@ def sweep(
     sweep_yaml: Annotated[
         Path, typer.Argument(help="Path to sweep config YAML.", exists=True, readable=True)
     ],
+    output_dir: OutputDirOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Run a hyperparameter sweep (not yet implemented)."""
+    """Run a hyperparameter sweep via Ray Tune."""
     _setup_logging(verbose)
-    console.print(
-        "[yellow]Sweep is not yet implemented.[/yellow] "
-        "This command will be available in Phase 4C."
-    )
-    raise typer.Exit(code=0)
+    from inventory_lab.run import run_sweep
+
+    try:
+        result = run_sweep(
+            sweep_yaml,
+            output_dir=str(output_dir) if output_dir else None,
+        )
+        console.print(
+            f"[green]Sweep complete:[/green] {result.num_trials} trials, "
+            f"best {result.best_metric:.4f}"
+        )
+        if result.best_config:
+            console.print(f"Best config: {result.best_config}")
+        if result.best_checkpoint_path:
+            console.print(f"Best checkpoint: {result.best_checkpoint_path}")
+    except ImportError as exc:
+        console.print(f"[red]Missing dependency:[/red] {exc}")
+        raise typer.Exit(code=1) from None
+    except Exception as exc:
+        console.print(f"[red]Sweep failed:[/red] {exc}")
+        raise typer.Exit(code=1) from None
 
 
 # ---------------------------------------------------------------------------
