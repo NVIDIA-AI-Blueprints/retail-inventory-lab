@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Phase 3A: Vectorized Environment Interface** — not started
+**Phase 3B: Observation Construction and Action Decoding** — not started
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]`. This file is the single source of truth for which phase is active.
 
@@ -82,7 +82,7 @@ Interactive Dash/Plotly dashboard with four pages: overview, distributions, node
 
 Vectorized environment wrapper, observation/action logic, centralized MLP policy, and PPO training loop.
 
-### Phase 3A: Vectorized Environment Interface
+### [DONE] Phase 3A: Vectorized Environment Interface
 
 **Goal:** Gymnasium-compatible batched environment that wraps the simulator.
 
