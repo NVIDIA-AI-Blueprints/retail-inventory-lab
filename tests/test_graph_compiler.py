@@ -530,6 +530,63 @@ class TestErrorCases:
         with tempfile.TemporaryDirectory() as tmpdir, pytest.raises(FileNotFoundError):
             compile_graph(tmpdir, device="cpu")
 
+    def test_duplicate_lane_id_raises(self):
+        """Duplicate lane_id in compiled_edges.csv must raise ValueError."""
+        import shutil
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            for fname in [
+                "compiled_graphs.csv",
+                "compiled_nodes.csv",
+                "compiled_edge_skus.csv",
+                "compiled_capacity_constraints.csv",
+                "compiled_capacity_constraint_members.csv",
+            ]:
+                shutil.copy(BASELINE_CSV_DIR / fname, tmp / fname)
+
+            # Two edges with same lane_id
+            bad_edges = [
+                {
+                    "compiled_graph_id": "06aa1e76c9bec6aa",
+                    "edge_id": "E-1",
+                    "lane_id": "1",
+                    "from_node_id": "1",
+                    "to_node_id": "2",
+                    "lane_type": "INBOUND",
+                    "transport_mode": "TRUCK",
+                    "lead_time_days": "3.0",
+                    "cost_per_unit": "1.5",
+                    "cost_per_shipment": "100.0",
+                    "min_ship_qty": "10.0",
+                    "max_ship_qty": "1000.0",
+                    "priority_rank": "1",
+                    "active_from_ts": "2024-01-01",
+                    "active_to_ts": "",
+                },
+                {
+                    "compiled_graph_id": "06aa1e76c9bec6aa",
+                    "edge_id": "E-2",
+                    "lane_id": "1",  # duplicate
+                    "from_node_id": "1",
+                    "to_node_id": "3",
+                    "lane_type": "INBOUND",
+                    "transport_mode": "TRUCK",
+                    "lead_time_days": "2.0",
+                    "cost_per_unit": "1.0",
+                    "cost_per_shipment": "80.0",
+                    "min_ship_qty": "5.0",
+                    "max_ship_qty": "500.0",
+                    "priority_rank": "2",
+                    "active_from_ts": "2024-01-01",
+                    "active_to_ts": "",
+                },
+            ]
+            self._write_csv(tmp / "compiled_edges.csv", bad_edges)
+
+            with pytest.raises(ValueError, match="Duplicate lane_id=1"):
+                compile_graph(tmp, device="cpu")
+
 
 # ---------------------------------------------------------------------------
 # Capacity pools

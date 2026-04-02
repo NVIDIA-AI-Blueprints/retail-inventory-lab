@@ -13,11 +13,15 @@ MDP element: exogenous information (W) -- demand process.
 
 from __future__ import annotations
 
+import logging
+
 import torch
 from torch import Tensor
 
 from inventory_lab.config.demand import DemandConfig
 from inventory_lab.graph.types import CompiledGraph
+
+logger = logging.getLogger(__name__)
 
 
 class DemandSampler:
@@ -94,6 +98,16 @@ class DemandSampler:
         self._sigma = sigma  # (N_ret, K)
         self._N_ret = N_ret
         self._K = K
+
+        # Warn if integer projection deviates from the canonical contract
+        # (math_appendix.md equation D specifies nearest-integer rounding).
+        if config.integer_projection != "round":
+            logger.warning(
+                "Demand integer_projection='%s' deviates from the canonical "
+                "contract (math_appendix.md eq. D specifies 'round'). "
+                "Baseline/regression comparisons may not be valid.",
+                config.integer_projection,
+            )
 
     @property
     def mu(self) -> Tensor:

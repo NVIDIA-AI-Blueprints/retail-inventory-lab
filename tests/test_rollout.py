@@ -231,9 +231,9 @@ class TestKPIShapes:
             "shipping_cost",
             "working_capital_proxy",
             "inventory_turns",
-            "var_95",
-            "cvar_95",
         }
+        # var_95 and cvar_95 are batch-level metrics excluded from
+        # per-episode KPIs (computed only at aggregation stage).
         for kpi in result.episode_kpis:
             assert set(kpi.keys()) == expected_keys
 
@@ -264,9 +264,9 @@ class TestKPIShapes:
             assert kpi["fill_rate_by_node_sku"].shape == (1, N_ret, K)
             assert kpi["working_capital_proxy"].shape == (1,)
             assert kpi["inventory_turns"].shape == (1,)
-            # var_95 and cvar_95 are scalars
-            assert kpi["var_95"].dim() == 0
-            assert kpi["cvar_95"].dim() == 0
+            # var_95 and cvar_95 are NOT in per-episode KPIs
+            assert "var_95" not in kpi
+            assert "cvar_95" not in kpi
 
     def test_kpi_values_sensible(
         self, graph, policy, cost_module, demand_sampler, lead_time_module

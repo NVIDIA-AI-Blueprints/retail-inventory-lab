@@ -147,7 +147,14 @@ def compile_graph(
         edge_cost_per_ship.append(_parse_float_or(row.get("cost_per_shipment", ""), 0.0))
         edge_min_ship.append(_parse_float_or(row.get("min_ship_qty", ""), 0.0))
         edge_max_ship.append(_parse_float_or(row.get("max_ship_qty", ""), math.inf))
-        lane_id_to_edge_idx[int(row["lane_id"])] = idx
+        lid = int(row["lane_id"])
+        if lid in lane_id_to_edge_idx:
+            raise ValueError(
+                f"Duplicate lane_id={lid} in compiled_edges.csv "
+                f"(edges '{eid}' and "
+                f"'{edges_rows[lane_id_to_edge_idx[lid]]['edge_id'].strip()}')"
+            )
+        lane_id_to_edge_idx[lid] = idx
 
     E = len(edges_rows)
     if E == 0:
@@ -443,9 +450,11 @@ def _build_capacity_pools(
         bucket_daily_caps, dtype=torch.float32, device=device,
     )  # (num_pools, num_buckets)
 
-    # Assign each edge to a pool via member table (member_type=LANE)
+    # Assign each edge to a pool via member table (member_type=LANE).
+    # Track assignments to detect duplicates.
     edge_pool_idx_list = [-1] * E
     edge_coeff_list = [0.0] * E
+    _edge_pool_source: dict[int, tuple[int, str]] = {}  # edge_idx -> (pool_idx, constraint_id)
 
     for row in members_rows:
         if row["member_type"].strip().upper() != "LANE":
@@ -460,7 +469,21 @@ def _build_capacity_pools(
         pool_id = _find_pool_id(constraint_id, constraints_rows)
         if pool_id is None:
             continue
-        edge_pool_idx_list[e] = pool_id_to_idx[pool_id]
+        # Reject assignment to *different* pools for the same edge.
+        # Same-pool duplicates (multiple time-bucket constraints) are allowed.
+        pool_idx = pool_id_to_idx[pool_id]
+        if e in _edge_pool_source:
+            prev_pool_idx, prev_cid = _edge_pool_source[e]
+            if prev_pool_idx != pool_idx:
+                raise ValueError(
+                    f"Conflicting capacity-pool assignment for lane_id={lane_id} "
+                    f"(edge idx {e}): pool {prev_pool_idx} via '{prev_cid}' vs "
+                    f"pool {pool_idx} via '{constraint_id}'"
+                )
+            # Same pool, different bucket — skip redundant assignment
+            continue
+        _edge_pool_source[e] = (pool_idx, constraint_id)
+        edge_pool_idx_list[e] = pool_idx
         edge_coeff_list[e] = float(row["coefficient"])
 
     edge_pool_idx_t = torch.tensor(edge_pool_idx_list, dtype=torch.int64, device=device)
