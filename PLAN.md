@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Phase 4C: Hyperparameter Optimization (Ray Tune)** — not started
+**Phase 4D: Experiment Manifest and Reproducibility** — not started
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]`. This file is the single source of truth for which phase is active.
 
@@ -152,7 +152,7 @@ CLI entrypoints, experiment tracking (TensorBoard + MLflow), hyperparameter opti
 
 ---
 
-### Phase 4C: Hyperparameter Optimization (Ray Tune)
+### [DONE] Phase 4C: Hyperparameter Optimization (Ray Tune)
 
 **Goal:** Ray Tune integration for hyperparameter sweeps over the PPO training loop, with results flowing to TensorBoard and MLflow via the tracker from Phase 4B.
 
