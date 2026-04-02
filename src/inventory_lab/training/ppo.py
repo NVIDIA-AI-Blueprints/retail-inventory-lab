@@ -1,0 +1,834 @@
+"""PPO training loop for centralized MLP inventory control.
+
+Collects GPU-resident rollouts from :class:`InventoryVecEnv`, computes GAE
+advantages, and performs clipped PPO updates.  All tensors stay on device —
+no ``.cpu()`` or ``.numpy()`` during rollout collection or gradient updates.
+
+Configuration is driven by ``configs/training/ppo_small.yaml``.
+
+Usage
+-----
+::
+
+    trainer = PPOTrainer(env=env, policy=policy, config=config, device="cuda:0")
+    metrics = trainer.train()
+
+References: ``docs/training_rules.md`` for PPO integration rules, logging,
+and reproducibility requirements.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import torch
+import torch.nn as nn
+from torch import Tensor
+
+from inventory_lab.envs.vec_env import InventoryVecEnv
+from inventory_lab.policies.mlp_policy import MLPPolicy
+from inventory_lab.training.rollout_buffer import RolloutBuffer, RunningMeanStd
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Config dataclass (mirrors ppo_small.yaml structure)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class PPOConfig:
+    """PPO training configuration.
+
+    Mirrors the structure of ``configs/training/ppo_small.yaml``.
+    """
+
+    # Algorithm
+    total_steps: int = 1_000_000
+    rollout_length: int = 256
+    minibatch_size: int = 8192
+    update_epochs: int = 4
+    gamma: float = 0.99
+    gae_lambda: float = 0.95
+    clip_ratio: float = 0.2
+    value_loss_coef: float = 0.5
+    entropy_coef: float = 0.01
+    max_grad_norm: float = 0.5
+    log_std_min: float = -2.0
+    log_std_max: float = 2.0
+    normalize_advantages: bool = True
+    normalize_rewards: bool = True
+    normalize_observations: bool = True
+
+    # Optimizer
+    lr: float = 3e-4
+    lr_schedule: str = "linear"  # "linear" (decay to 0) or "constant"
+    eps: float = 1e-8
+
+    # Runtime
+    device: str = "cuda:0"
+    checkpoint_every_updates: int = 50
+    log_every_updates: int = 10
+    eval_every_updates: int = 0  # 0 = disabled
+    eval_episodes: int = 10
+    early_stop_patience: int = 0  # 0 = disabled; eval cycles without improvement
+    checkpoint_dir: str | None = None
+    seed: int = 42
+
+    @classmethod
+    def from_yaml(cls, raw: dict[str, Any]) -> PPOConfig:
+        """Construct from a parsed YAML dict (ppo_small.yaml layout)."""
+        t = raw.get("training", {})
+        o = raw.get("optimizer", {})
+        r = raw.get("runtime", {})
+        return cls(
+            total_steps=t.get("total_steps", cls.total_steps),
+            rollout_length=t.get("rollout_length", cls.rollout_length),
+            minibatch_size=t.get("minibatch_size", cls.minibatch_size),
+            update_epochs=t.get("update_epochs", cls.update_epochs),
+            gamma=t.get("gamma", cls.gamma),
+            gae_lambda=t.get("gae_lambda", cls.gae_lambda),
+            clip_ratio=t.get("clip_ratio", cls.clip_ratio),
+            value_loss_coef=t.get("value_loss_coef", cls.value_loss_coef),
+            entropy_coef=t.get("entropy_coef", cls.entropy_coef),
+            max_grad_norm=t.get("max_grad_norm", cls.max_grad_norm),
+            log_std_min=t.get("log_std_min", cls.log_std_min),
+            log_std_max=t.get("log_std_max", cls.log_std_max),
+            normalize_advantages=t.get(
+                "normalize_advantages", cls.normalize_advantages
+            ),
+            normalize_rewards=t.get(
+                "normalize_rewards", cls.normalize_rewards
+            ),
+            normalize_observations=t.get(
+                "normalize_observations", cls.normalize_observations
+            ),
+            lr=o.get("lr", cls.lr),
+            lr_schedule=o.get("lr_schedule", cls.lr_schedule),
+            eps=o.get("eps", cls.eps),
+            device=r.get("device", cls.device),
+            checkpoint_every_updates=r.get(
+                "checkpoint_every_updates", cls.checkpoint_every_updates
+            ),
+            log_every_updates=r.get("log_every_updates", cls.log_every_updates),
+            eval_every_updates=r.get(
+                "eval_every_updates", cls.eval_every_updates
+            ),
+            eval_episodes=r.get("eval_episodes", cls.eval_episodes),
+            early_stop_patience=r.get(
+                "early_stop_patience", cls.early_stop_patience
+            ),
+            seed=t.get("seed", cls.seed),
+        )
+
+
+# ---------------------------------------------------------------------------
+# Metrics container
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class TrainMetrics:
+    """Accumulated metrics from a training run."""
+
+    update_metrics: list[dict[str, float]] = field(default_factory=list)
+    total_env_steps: int = 0
+    total_updates: int = 0
+    wall_time_seconds: float = 0.0
+    throughput_steps_per_sec: float = 0.0
+    early_stopped: bool = False
+
+
+# ---------------------------------------------------------------------------
+# PPO Trainer
+# ---------------------------------------------------------------------------
+
+
+class PPOTrainer:
+    """End-to-end PPO trainer for the inventory simulator.
+
+    Parameters
+    ----------
+    env:
+        Vectorized inventory environment.
+    policy:
+        Centralized MLP policy (already on device).
+    config:
+        PPO configuration.
+    """
+
+    def __init__(
+        self,
+        env: InventoryVecEnv,
+        policy: MLPPolicy,
+        config: PPOConfig,
+    ) -> None:
+        self.env = env
+        self.policy = policy
+        self.config = config
+        self.device = torch.device(config.device)
+
+        # Optimizer and LR schedule
+        self.optimizer = torch.optim.Adam(
+            policy.parameters(), lr=config.lr, eps=config.eps
+        )
+        self._lr_schedule = config.lr_schedule
+        self._initial_lr = config.lr
+
+        # Rollout buffer
+        obs_shape = env.observation_space.shape
+        act_shape = env.action_space.shape
+        assert obs_shape is not None, "observation_space.shape must not be None"
+        assert act_shape is not None, "action_space.shape must not be None"
+        self.buffer = RolloutBuffer(
+            num_envs=env.num_envs,
+            rollout_length=config.rollout_length,
+            obs_dim=obs_shape[-1],
+            action_dim=act_shape[-1],
+            device=config.device,
+            gamma=config.gamma,
+            gae_lambda=config.gae_lambda,
+        )
+
+        # RNG for minibatch shuffling
+        self._generator = torch.Generator(device=self.device)
+        self._generator.manual_seed(config.seed)
+
+        # Observation normalization (per-feature running mean/std)
+        self.obs_normalizer: RunningMeanStd | None = None
+        if config.normalize_observations:
+            self.obs_normalizer = RunningMeanStd(
+                shape=(obs_shape[-1],), device=config.device
+            )
+
+        # Reward normalization (scalar running mean/std)
+        self.reward_normalizer: RunningMeanStd | None = None
+        if config.normalize_rewards:
+            self.reward_normalizer = RunningMeanStd(device=config.device)
+
+        # Per-environment episode accumulators (persist across rollouts)
+        self._ep_return = torch.zeros(
+            env.num_envs, device=self.device
+        )
+        self._ep_raw_return = torch.zeros(
+            env.num_envs, device=self.device
+        )
+        self._ep_length = torch.zeros(
+            env.num_envs, dtype=torch.int64, device=self.device
+        )
+
+        # Completed-episode logs (drained each update)
+        self._completed_returns: list[float] = []
+        self._completed_raw_returns: list[float] = []
+        self._completed_lengths: list[int] = []
+        self._completed_kpis: list[dict[str, float]] = []
+
+    # ------------------------------------------------------------------
+    # Learning rate schedule
+    # ------------------------------------------------------------------
+
+    def _update_lr(self, update: int, num_updates: int) -> float:
+        """Apply learning rate schedule and return current LR.
+
+        For ``"linear"``, decays from ``initial_lr`` to 0 over training.
+        For ``"constant"``, returns ``initial_lr`` unchanged.
+        """
+        if self._lr_schedule == "linear":
+            frac = 1.0 - (update - 1) / max(num_updates, 1)
+            lr = self._initial_lr * frac
+            for pg in self.optimizer.param_groups:
+                pg["lr"] = lr
+            return lr
+        return self._initial_lr
+
+    # ------------------------------------------------------------------
+    # Observation normalization
+    # ------------------------------------------------------------------
+
+    def _normalize_obs(
+        self, obs: Tensor, *, update_stats: bool = True
+    ) -> Tensor:
+        """Optionally update obs running stats and return normalized observations.
+
+        Parameters
+        ----------
+        obs:
+            Raw observation tensor, shape (B, obs_dim).
+        update_stats:
+            If True (default), update running mean/var with this batch.
+            Set to False during evaluation to normalize without changing
+            learned statistics.
+
+        If observation normalization is disabled, returns ``obs`` unchanged.
+        """
+        if self.obs_normalizer is None:
+            return obs
+        if update_stats:
+            self.obs_normalizer.update(obs)
+        return self.obs_normalizer.normalize(obs)
+
+    # ------------------------------------------------------------------
+    # Rollout collection
+    # ------------------------------------------------------------------
+
+    def collect_rollout(self, obs: Tensor) -> Tensor:
+        """Collect one rollout of ``rollout_length`` steps.
+
+        Parameters
+        ----------
+        obs:
+            Current observation, shape (B, obs_dim), on device.
+
+        Returns
+        -------
+        next_obs:
+            Observation after the last step, shape (B, obs_dim).
+        """
+        self.buffer.reset()
+        self.policy.eval()
+
+        with torch.no_grad():
+            for _ in range(self.config.rollout_length):
+                # Observation normalization
+                policy_obs = self._normalize_obs(obs)
+
+                dist, value = self.policy.get_action_distribution(policy_obs)
+                action = dist.sample()  # type: ignore[no-untyped-call]
+                log_prob = dist.log_prob(action).sum(dim=-1)  # type: ignore[no-untyped-call]
+
+                next_obs, reward, terminated, _truncated, info = self.env.step(action)
+
+                # Accumulate raw (pre-normalization) episode returns
+                self._ep_raw_return += reward
+                self._ep_length += 1
+
+                # Reward normalization: update running stats and normalize
+                normalized_reward = reward
+                if self.reward_normalizer is not None:
+                    self.reward_normalizer.update(reward)
+                    normalized_reward = self.reward_normalizer.normalize(reward)
+
+                self._ep_return += normalized_reward
+
+                self.buffer.insert(
+                    obs=policy_obs,
+                    action=action,
+                    log_prob=log_prob,
+                    reward=normalized_reward,
+                    value=value.squeeze(-1),  # (B,1) -> (B,)
+                    done=terminated,
+                )
+
+                # Log completed episodes and reset their accumulators
+                if terminated.any():
+                    done_idx = terminated.nonzero(as_tuple=False).squeeze(-1)
+                    for i in done_idx:
+                        self._completed_returns.append(
+                            self._ep_return[i].item()
+                        )
+                        self._completed_raw_returns.append(
+                            self._ep_raw_return[i].item()
+                        )
+                        self._completed_lengths.append(
+                            int(self._ep_length[i].item())
+                        )
+                    # Reset accumulators for done envs
+                    self._ep_return[done_idx] = 0.0
+                    self._ep_raw_return[done_idx] = 0.0
+                    self._ep_length[done_idx] = 0
+
+                    # Collect simulator KPIs per done env
+                    if "kpis" in info:
+                        kpis = info["kpis"]
+                        n_done = done_idx.numel()
+                        summary: dict[str, float] = {}
+                        for key in (
+                            "total_cost",
+                            "fill_rate",
+                            "service_level",
+                        ):
+                            if key in kpis:
+                                v = kpis[key]
+                                summary[key] = float(v.mean())
+                        if summary:
+                            # Store one summary per termination batch
+                            # Weight by number of done envs for later avg
+                            summary["_n_done"] = float(n_done)
+                            self._completed_kpis.append(summary)
+
+                obs = next_obs
+
+            # Bootstrap value for GAE (use normalized obs)
+            _, next_value = self.policy.forward(self._normalize_obs(obs))
+            next_done = torch.zeros(
+                self.env.num_envs, dtype=torch.bool, device=self.device
+            )
+            self.buffer.compute_gae(
+                next_value.squeeze(-1), next_done
+            )
+
+        return obs
+
+    # ------------------------------------------------------------------
+    # PPO update
+    # ------------------------------------------------------------------
+
+    def update(self) -> dict[str, float]:
+        """Perform one PPO update (multiple epochs over the rollout buffer).
+
+        Returns
+        -------
+        Dictionary of aggregated metrics for this update.
+        """
+        self.policy.train()
+
+        total_policy_loss = 0.0
+        total_value_loss = 0.0
+        total_entropy = 0.0
+        total_approx_kl = 0.0
+        total_clip_frac = 0.0
+        num_batches = 0
+
+        for _epoch in range(self.config.update_epochs):
+            batches = self.buffer.get_batches(
+                self.config.minibatch_size, generator=self._generator
+            )
+            for batch in batches:
+                obs = batch["obs"]
+                actions = batch["actions"]
+                old_log_probs = batch["old_log_probs"]
+                advantages = batch["advantages"]
+                returns = batch["returns"]
+                old_values = batch["old_values"]
+
+                # Normalize advantages
+                if self.config.normalize_advantages and advantages.numel() > 1:
+                    advantages = (advantages - advantages.mean()) / (
+                        advantages.std() + 1e-8
+                    )
+
+                # Forward pass
+                dist, values = self.policy.get_action_distribution(obs)
+                values = values.squeeze(-1)
+                new_log_probs = dist.log_prob(actions).sum(dim=-1)  # type: ignore[no-untyped-call]
+                entropy = dist.entropy().sum(dim=-1).mean()  # type: ignore[no-untyped-call]
+
+                # Policy loss (clipped surrogate)
+                log_ratio = new_log_probs - old_log_probs
+                ratio = log_ratio.exp()
+                surr1 = ratio * advantages
+                surr2 = (
+                    torch.clamp(
+                        ratio,
+                        1.0 - self.config.clip_ratio,
+                        1.0 + self.config.clip_ratio,
+                    )
+                    * advantages
+                )
+                policy_loss = -torch.min(surr1, surr2).mean()
+
+                # Value loss (clipped)
+                value_pred_clipped = old_values + torch.clamp(
+                    values - old_values,
+                    -self.config.clip_ratio,
+                    self.config.clip_ratio,
+                )
+                value_loss_unclipped = (values - returns).pow(2)
+                value_loss_clipped = (value_pred_clipped - returns).pow(2)
+                value_loss = (
+                    0.5 * torch.max(value_loss_unclipped, value_loss_clipped).mean()
+                )
+
+                # Total loss
+                loss = (
+                    policy_loss
+                    + self.config.value_loss_coef * value_loss
+                    - self.config.entropy_coef * entropy
+                )
+
+                self.optimizer.zero_grad()
+                loss.backward()
+                nn.utils.clip_grad_norm_(
+                    self.policy.parameters(), self.config.max_grad_norm
+                )
+                self.optimizer.step()
+
+                # Clamp log_std to prevent divergence
+                with torch.no_grad():
+                    self.policy.log_std.clamp_(
+                        self.config.log_std_min, self.config.log_std_max
+                    )
+
+                # Accumulate metrics (detached)
+                with torch.no_grad():
+                    approx_kl = ((ratio - 1) - log_ratio).mean()
+                    clip_frac = (
+                        (ratio - 1.0).abs().gt(self.config.clip_ratio).float().mean()
+                    )
+
+                total_policy_loss += policy_loss.item()
+                total_value_loss += value_loss.item()
+                total_entropy += entropy.item()
+                total_approx_kl += approx_kl.item()
+                total_clip_frac += clip_frac.item()
+                num_batches += 1
+
+        n = max(num_batches, 1)
+        # Explained variance
+        with torch.no_grad():
+            flat_values = self.buffer.values.reshape(-1)
+            flat_returns = self.buffer.returns.reshape(-1)
+            var_returns = flat_returns.var()
+            if var_returns > 0:
+                explained_var = (
+                    1.0 - (flat_returns - flat_values).var() / var_returns
+                )
+            else:
+                explained_var = torch.tensor(0.0)
+
+        return {
+            "policy_loss": total_policy_loss / n,
+            "value_loss": total_value_loss / n,
+            "entropy": total_entropy / n,
+            "approx_kl": total_approx_kl / n,
+            "clip_fraction": total_clip_frac / n,
+            "explained_variance": float(explained_var),
+            "log_std_mean": float(self.policy.log_std.detach().mean()),
+            "log_std_min": float(self.policy.log_std.detach().min()),
+            "log_std_max": float(self.policy.log_std.detach().max()),
+        }
+
+    # ------------------------------------------------------------------
+    # Checkpointing
+    # ------------------------------------------------------------------
+
+    def save_checkpoint(self, path: Path, update_step: int, env_steps: int) -> None:
+        """Save policy, optimizer, and metadata."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        ckpt: dict[str, Any] = {
+            "policy_state_dict": self.policy.state_dict(),
+            "optimizer_state_dict": self.optimizer.state_dict(),
+            "update_step": update_step,
+            "env_steps": env_steps,
+            "config": self.config,
+        }
+        if self.obs_normalizer is not None:
+            ckpt["obs_normalizer"] = {
+                "mean": self.obs_normalizer.mean,
+                "var": self.obs_normalizer.var,
+                "count": self.obs_normalizer.count,
+            }
+        if self.reward_normalizer is not None:
+            ckpt["reward_normalizer"] = {
+                "mean": self.reward_normalizer.mean,
+                "var": self.reward_normalizer.var,
+                "count": self.reward_normalizer.count,
+            }
+        torch.save(ckpt, path)
+        logger.info("Checkpoint saved: %s", path)
+
+    def load_checkpoint(self, path: Path) -> dict[str, Any]:
+        """Load policy and optimizer state from checkpoint."""
+        data: dict[str, Any] = torch.load(path, map_location=self.device, weights_only=False)
+        self.policy.load_state_dict(data["policy_state_dict"])
+        self.optimizer.load_state_dict(data["optimizer_state_dict"])
+        if self.obs_normalizer is not None and "obs_normalizer" in data:
+            on = data["obs_normalizer"]
+            self.obs_normalizer.mean = on["mean"].to(self.device)
+            self.obs_normalizer.var = on["var"].to(self.device)
+            self.obs_normalizer.count = on["count"].to(self.device)
+        if self.reward_normalizer is not None and "reward_normalizer" in data:
+            rn = data["reward_normalizer"]
+            self.reward_normalizer.mean = rn["mean"].to(self.device)
+            self.reward_normalizer.var = rn["var"].to(self.device)
+            self.reward_normalizer.count = rn["count"].to(self.device)
+        logger.info("Checkpoint loaded: %s (update=%d)", path, data["update_step"])
+        return data
+
+    # ------------------------------------------------------------------
+    # Evaluation
+    # ------------------------------------------------------------------
+
+    def evaluate(
+        self,
+        num_episodes: int = 10,
+        seed: int | None = None,
+    ) -> dict[str, float]:
+        """Run evaluation rollouts using learned normalizer stats.
+
+        Observations are normalized using the current running mean/var
+        but statistics are **not** updated, so evaluation does not
+        contaminate training statistics.
+
+        Actions are taken deterministically (action means, no sampling).
+
+        Parameters
+        ----------
+        num_episodes:
+            Number of full episodes to run.
+        seed:
+            Optional RNG seed for evaluation reproducibility.
+
+        Returns
+        -------
+        Dictionary of aggregated evaluation metrics including business
+        KPIs and mean episode reward.
+        """
+        self.policy.eval()
+        obs, _ = self.env.reset(seed=seed)
+
+        episode_rewards: list[float] = []
+        episode_costs: list[float] = []
+        episode_fill_rates: list[float] = []
+        episode_service_levels: list[float] = []
+        completed = 0
+        current_returns = torch.zeros(
+            self.env.num_envs, device=self.device
+        )
+
+        with torch.no_grad():
+            while completed < num_episodes:
+                # Normalize without updating stats
+                policy_obs = self._normalize_obs(obs, update_stats=False)
+                action_mean, _value = self.policy.forward(policy_obs)
+                obs, reward, terminated, _truncated, info = self.env.step(
+                    action_mean
+                )
+                current_returns += reward
+
+                if terminated.any():
+                    done_idx = terminated.nonzero(as_tuple=False).squeeze(-1)
+                    for i in done_idx:
+                        episode_rewards.append(current_returns[i].item())
+                        current_returns[i] = 0.0
+                        completed += 1
+                        if completed >= num_episodes:
+                            break
+
+                    # Collect simulator KPIs (tensors over done envs)
+                    if "kpis" in info:
+                        kpis = info["kpis"]
+                        if "total_cost" in kpis:
+                            episode_costs.append(
+                                float(kpis["total_cost"].mean())
+                            )
+                        if "fill_rate" in kpis:
+                            episode_fill_rates.append(
+                                float(kpis["fill_rate"].mean())
+                            )
+                        if "service_level" in kpis:
+                            episode_service_levels.append(
+                                float(kpis["service_level"].mean())
+                            )
+
+        n = len(episode_rewards)
+        metrics: dict[str, float] = {
+            "eval_episodes": float(n),
+            "eval_mean_reward": sum(episode_rewards) / n if n else 0.0,
+        }
+        if episode_costs:
+            metrics["eval_mean_cost"] = (
+                sum(episode_costs) / len(episode_costs)
+            )
+        if episode_fill_rates:
+            metrics["eval_mean_fill_rate"] = (
+                sum(episode_fill_rates) / len(episode_fill_rates)
+            )
+        if episode_service_levels:
+            metrics["eval_mean_service_level"] = (
+                sum(episode_service_levels) / len(episode_service_levels)
+            )
+        return metrics
+
+    # ------------------------------------------------------------------
+    # Main training loop
+    # ------------------------------------------------------------------
+
+    def train(self) -> TrainMetrics:
+        """Run the full PPO training loop.
+
+        Returns
+        -------
+        TrainMetrics with per-update metrics and throughput.
+        """
+        cfg = self.config
+        steps_per_rollout = cfg.rollout_length * self.env.num_envs
+        num_updates = cfg.total_steps // steps_per_rollout
+
+        if num_updates == 0:
+            raise ValueError(
+                f"total_steps ({cfg.total_steps}) < steps per rollout "
+                f"({steps_per_rollout}). Increase total_steps or decrease "
+                f"rollout_length / num_envs."
+            )
+
+        logger.info(
+            "PPO training: %d updates, %d steps/rollout, %d total steps",
+            num_updates,
+            steps_per_rollout,
+            num_updates * steps_per_rollout,
+        )
+
+        metrics = TrainMetrics()
+        obs, _ = self.env.reset(seed=cfg.seed)
+
+        # Early stopping state
+        best_eval_reward = float("-inf")
+        patience_counter = 0
+
+        wall_start = time.perf_counter()
+
+        for update in range(1, num_updates + 1):
+            # Learning rate schedule
+            current_lr = self._update_lr(update, num_updates)
+
+            rollout_start = time.perf_counter()
+
+            # Collect rollout
+            obs = self.collect_rollout(obs)
+
+            # PPO update
+            update_metrics = self.update()
+            update_metrics["learning_rate"] = current_lr
+
+            rollout_end = time.perf_counter()
+            rollout_time = rollout_end - rollout_start
+
+            # Throughput
+            env_steps = update * steps_per_rollout
+            throughput = steps_per_rollout / max(rollout_time, 1e-9)
+
+            update_metrics["env_steps"] = float(env_steps)
+            update_metrics["throughput_sps"] = throughput
+            update_metrics["update"] = float(update)
+
+            # Episode statistics from completed episodes
+            if self._completed_returns:
+                n = len(self._completed_returns)
+                update_metrics["episodes_completed"] = float(n)
+                update_metrics["mean_episode_return"] = (
+                    sum(self._completed_returns) / n
+                )
+                update_metrics["mean_episode_raw_return"] = (
+                    sum(self._completed_raw_returns) / n
+                )
+                update_metrics["mean_episode_length"] = (
+                    sum(self._completed_lengths) / n
+                )
+                self._completed_returns.clear()
+                self._completed_raw_returns.clear()
+                self._completed_lengths.clear()
+
+            # Business KPIs (weighted average across termination batches)
+            if self._completed_kpis:
+                total_done = sum(k["_n_done"] for k in self._completed_kpis)
+                for key in ("total_cost", "fill_rate", "service_level"):
+                    vals = [
+                        k[key] * k["_n_done"]
+                        for k in self._completed_kpis
+                        if key in k
+                    ]
+                    if vals:
+                        update_metrics[f"mean_{key}"] = sum(vals) / total_done
+                self._completed_kpis.clear()
+
+            metrics.update_metrics.append(update_metrics)
+
+            # Logging
+            if update % cfg.log_every_updates == 0:
+                ep_info = ""
+                if "episodes_completed" in update_metrics:
+                    ep_info = (
+                        f" ep={int(update_metrics['episodes_completed'])}"
+                        f" ret={update_metrics['mean_episode_raw_return']:.1f}"
+                    )
+                    if "mean_fill_rate" in update_metrics:
+                        ep_info += (
+                            f" fill={update_metrics['mean_fill_rate']:.3f}"
+                        )
+                logger.info(
+                    "update=%d env_steps=%d ploss=%.4f vloss=%.4f "
+                    "ent=%.4f kl=%.4f clip=%.3f ev=%.3f sps=%.0f%s",
+                    update,
+                    env_steps,
+                    update_metrics["policy_loss"],
+                    update_metrics["value_loss"],
+                    update_metrics["entropy"],
+                    update_metrics["approx_kl"],
+                    update_metrics["clip_fraction"],
+                    update_metrics["explained_variance"],
+                    throughput,
+                    ep_info,
+                )
+
+            # Checkpoint
+            if (
+                cfg.checkpoint_dir is not None
+                and update % cfg.checkpoint_every_updates == 0
+            ):
+                ckpt_path = Path(cfg.checkpoint_dir) / f"checkpoint_{update:06d}.pt"
+                self.save_checkpoint(ckpt_path, update, env_steps)
+
+            # Periodic evaluation
+            if (
+                cfg.eval_every_updates > 0
+                and update % cfg.eval_every_updates == 0
+            ):
+                eval_metrics = self.evaluate(
+                    num_episodes=cfg.eval_episodes, seed=cfg.seed + update
+                )
+                for k, v in eval_metrics.items():
+                    update_metrics[k] = v
+                logger.info(
+                    "eval: update=%d reward=%.1f cost=%.1f fill=%.3f",
+                    update,
+                    eval_metrics.get("eval_mean_reward", 0.0),
+                    eval_metrics.get("eval_mean_cost", 0.0),
+                    eval_metrics.get("eval_mean_fill_rate", 0.0),
+                )
+
+                # Early stopping check
+                if cfg.early_stop_patience > 0:
+                    eval_reward = eval_metrics.get("eval_mean_reward", 0.0)
+                    if eval_reward > best_eval_reward:
+                        best_eval_reward = eval_reward
+                        patience_counter = 0
+                    else:
+                        patience_counter += 1
+                    if patience_counter >= cfg.early_stop_patience:
+                        logger.info(
+                            "Early stopping at update %d: no eval "
+                            "improvement for %d cycles (best=%.2f)",
+                            update,
+                            cfg.early_stop_patience,
+                            best_eval_reward,
+                        )
+                        metrics.early_stopped = True
+                        break
+
+        wall_end = time.perf_counter()
+        actual_updates = len(metrics.update_metrics)
+        metrics.total_env_steps = actual_updates * steps_per_rollout
+        metrics.total_updates = actual_updates
+        metrics.wall_time_seconds = wall_end - wall_start
+        metrics.throughput_steps_per_sec = (
+            metrics.total_env_steps / max(metrics.wall_time_seconds, 1e-9)
+        )
+
+        logger.info(
+            "Training complete: %d updates, %d steps, %.1fs, %.0f sps",
+            metrics.total_updates,
+            metrics.total_env_steps,
+            metrics.wall_time_seconds,
+            metrics.throughput_steps_per_sec,
+        )
+
+        return metrics
+
+
+__all__ = ["PPOConfig", "PPOTrainer", "TrainMetrics"]

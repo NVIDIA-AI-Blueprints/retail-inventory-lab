@@ -10,6 +10,7 @@ policy:
 optimizer:
   name: adam
   lr: 3.0e-4
+  lr_schedule: linear               # linear decay to 0, or constant
   eps: 1.0e-8
 
 training:
@@ -21,15 +22,22 @@ training:
   gae_lambda: 0.95
   clip_ratio: 0.2
   value_loss_coef: 0.5
-  entropy_coef: 0.0
+  entropy_coef: 0.01            # sweep: [0.0, 0.001, 0.01, 0.05]
   max_grad_norm: 0.5
   normalize_advantages: true
+  normalize_rewards: true
+  normalize_observations: true
+  log_std_min: -2.0                  # std ≈ 0.14 floor
+  log_std_max: 2.0                   # std ≈ 7.39 ceiling
 
 runtime:
   device: cuda:0
   mixed_precision: false
   checkpoint_every_updates: 50
   log_every_updates: 10
+  eval_every_updates: 50             # 0 = disabled
+  eval_episodes: 10
+  early_stop_patience: 5             # 0 = disabled; eval cycles without improvement
 
 notes:
   description: >

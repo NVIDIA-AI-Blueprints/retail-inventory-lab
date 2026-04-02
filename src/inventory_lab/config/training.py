@@ -41,6 +41,7 @@ class OptimizerConfig(BaseModel):
 
     name: Literal["adam", "sgd"]
     lr: float
+    lr_schedule: Literal["linear", "constant"] | None = None
     eps: float | None = None
 
     @field_validator("lr")
@@ -67,6 +68,10 @@ class TrainingParams(BaseModel):
     entropy_coef: float
     max_grad_norm: float | None = None
     normalize_advantages: bool | None = None
+    normalize_rewards: bool | None = None
+    normalize_observations: bool | None = None
+    log_std_min: float | None = None
+    log_std_max: float | None = None
 
     @field_validator("total_steps", "rollout_length", "minibatch_size", "update_epochs")
     @classmethod
@@ -99,6 +104,9 @@ class RuntimeConfig(BaseModel):
     mixed_precision: bool = False
     checkpoint_every_updates: int | None = None
     log_every_updates: int | None = None
+    eval_every_updates: int | None = None
+    eval_episodes: int | None = None
+    early_stop_patience: int | None = None
 
 
 class TrainingConfig(BaseModel):
