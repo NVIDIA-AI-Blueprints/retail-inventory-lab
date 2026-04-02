@@ -56,7 +56,11 @@ class RolloutResult:
         Per-environment tensors are squeezed to scalars or 1-D where
         the batch dimension was 1 (single env slice).
     episode_seeds : list[int]
-        Seed used for each completed episode (parallel to ``episode_kpis``).
+        Metadata seed labels for each completed episode (parallel to
+        ``episode_kpis``).  These are *not* independent replay seeds:
+        reproducibility is at the rollout level (same initial seed +
+        same ``num_envs`` = identical results).  Individual episodes
+        cannot be replayed in isolation from these values.
     num_episodes : int
         Total number of completed episodes.
     horizon : int
@@ -319,14 +323,16 @@ def run_rollout(
                     state, done_indices, graph, cost_module
                 )
                 # Split batch KPIs into per-episode dicts.
+                # Exclude batch-level tail-risk metrics (var_95, cvar_95)
+                # which are only meaningful at the aggregation stage
+                # (Monte Carlo summary), not per-episode.
+                _BATCH_LEVEL_KEYS = {"var_95", "cvar_95"}
                 for local_i in range(n_done):
                     kpis = {}
                     for k, v in batch_kpis.items():
-                        if v.dim() == 0:
-                            # Scalar KPIs (var_95, cvar_95) — clone as-is.
-                            kpis[k] = v.clone()
-                        else:
-                            kpis[k] = v[local_i : local_i + 1].clone()
+                        if k in _BATCH_LEVEL_KEYS:
+                            continue
+                        kpis[k] = v[local_i : local_i + 1].clone()
                     collected_kpis.append(kpis)
                     collected_seeds.append(env_seed[int(done_indices[local_i].item())])
 
