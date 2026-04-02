@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Phase 3D: PPO Training Loop** — not started
+**Phase 4A: CLI and Hydra Entrypoints** — not started
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]`. This file is the single source of truth for which phase is active.
 
@@ -144,7 +144,7 @@ Vectorized environment wrapper, observation/action logic, centralized MLP policy
 
 ---
 
-### Phase 3D: PPO Training Loop
+### [DONE] Phase 3D: PPO Training Loop
 
 **Goal:** End-to-end PPO training using the vectorized environment and MLP policy.
 
