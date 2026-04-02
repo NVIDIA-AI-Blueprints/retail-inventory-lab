@@ -107,7 +107,7 @@ def step(
     K = graph.num_skus
     L_max = state.pipeline.shape[3]
 
-    retailer_idxs = torch.where(graph.retailer_mask)[0]  # (N_ret,)
+    retailer_idxs = graph.retailer_indices  # (N_ret,) — pre-computed at compile time
 
     # ------------------------------------------------------------------
     # Step 1. Receive arrivals.

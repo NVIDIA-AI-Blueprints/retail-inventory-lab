@@ -48,7 +48,7 @@ class SSPolicy:
 
         for node_name, params in config.parameters.items():
             # Find node tensor index from name
-            idx = _node_name_to_idx(node_name, graph)
+            idx = graph.node_name_to_idx.get(node_name)
             if idx is None:
                 raise ValueError(
                     f"Policy node '{node_name}' not found in compiled graph. "
@@ -163,14 +163,6 @@ def _compute_inventory_position(state: SimState, graph: CompiledGraph) -> Tensor
     return state.inventory + inbound_pipeline
 
 
-def _node_name_to_idx(name: str, graph: CompiledGraph) -> int | None:
-    """Resolve a node string name to its tensor index."""
-    for idx, n_name in graph.node_idx_to_name.items():
-        if n_name == name:
-            return idx
-    return None
-
-
 def _build_primary_action_map(
     config: SSPolicyConfig, graph: CompiledGraph
 ) -> Tensor:
@@ -201,7 +193,7 @@ def _build_primary_action_map(
 
     # For each node with policy parameters, find primary inbound edge per SKU
     for node_name in config.parameters:
-        n_idx = _node_name_to_idx(node_name, graph)
+        n_idx = graph.node_name_to_idx.get(node_name)
         if n_idx is None:
             raise ValueError(
                 f"Policy node '{node_name}' not found in compiled graph. "

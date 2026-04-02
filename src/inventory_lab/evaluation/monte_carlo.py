@@ -287,7 +287,7 @@ def _build_initial_inventory_fn(
     init_inv = torch.zeros(N, K, dtype=torch.float32, device=dev)
 
     for node_name, value in inv_cfg.model_extra.items():
-        idx = _node_name_to_idx(node_name, graph)
+        idx = graph.node_name_to_idx.get(node_name)
         if idx is None:
             raise ValueError(
                 f"Initial inventory node '{node_name}' not found in compiled graph. "
@@ -321,14 +321,6 @@ def _build_initial_inventory_fn(
             )
 
     return _set_initial_inventory
-
-
-def _node_name_to_idx(name: str, graph: CompiledGraph) -> int | None:
-    """Resolve a node string name to its tensor index."""
-    for idx, n_name in graph.node_idx_to_name.items():
-        if n_name == name:
-            return idx
-    return None
 
 
 def _kpi_dict_to_flat_record(

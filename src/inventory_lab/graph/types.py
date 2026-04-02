@@ -160,6 +160,10 @@ class CompiledGraph:
     # Capacity
     capacity_pools: CapacityPools
 
+    # Derived convenience fields (built at compile time)
+    retailer_indices: Tensor   # (N_ret,) int64 — torch.where(retailer_mask)[0]
+    node_name_to_idx: dict[str, int]  # reverse of node_idx_to_name
+
     device: torch.device
 
     def serviceable_sku_ids(self, node_idx: int) -> set[int]:

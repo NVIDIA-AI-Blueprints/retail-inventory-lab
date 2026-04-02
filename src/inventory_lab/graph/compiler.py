@@ -260,6 +260,10 @@ def compile_graph(
         E, cap_constraints_rows, cap_members_rows, lane_id_to_edge_idx, dev
     )
 
+    # Derived convenience fields
+    retailer_indices_t = torch.where(retailer_mask_t)[0]  # (N_ret,) int64
+    name_to_idx = {name: idx for idx, name in node_idx_to_name.items()}
+
     return CompiledGraph(
         compiled_graph_id=compiled_graph_id,
         graph_name=graph_name,
@@ -288,6 +292,8 @@ def compile_graph(
         edge_ship_bounds=edge_ship_bounds_t,
         edge_sku_min_ship=edge_sku_min_t,
         capacity_pools=capacity_pools,
+        retailer_indices=retailer_indices_t,
+        node_name_to_idx=name_to_idx,
         device=dev,
     )
 

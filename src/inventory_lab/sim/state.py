@@ -212,11 +212,7 @@ class SimState:
         if sim_config.initial_inventory is not None:
             extra = sim_config.initial_inventory.model_extra or {}
             for node_name, value in extra.items():
-                idx = None
-                for n_idx, n_name in graph.node_idx_to_name.items():
-                    if n_name == node_name:
-                        idx = n_idx
-                        break
+                idx = graph.node_name_to_idx.get(node_name)
                 if idx is None:
                     raise ValueError(
                         f"Initial inventory node '{node_name}' not found in "

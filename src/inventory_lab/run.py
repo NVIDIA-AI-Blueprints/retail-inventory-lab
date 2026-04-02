@@ -325,6 +325,7 @@ def run_evaluate(
     from inventory_lab.sim.costs import CostModule
     from inventory_lab.sim.demand import DemandSampler
     from inventory_lab.sim.lead_time import LeadTimeModule
+    from inventory_lab.training.rollout_buffer import RunningMeanStd
 
     config = load_experiment(experiment_yaml)
     _log.info("Evaluating checkpoint: %s", checkpoint)
@@ -381,48 +382,92 @@ def run_evaluate(
         policy.eval()
         _log.info("Loaded checkpoint from step %s", ckpt.get("env_steps", "unknown"))
 
-        # Run evaluation rollouts using the trained policy
+        # Restore observation normalizer from checkpoint (if present).
+        obs_normalizer: RunningMeanStd | None = None
+        if "obs_normalizer" in ckpt:
+            on = ckpt["obs_normalizer"]
+            obs_normalizer = RunningMeanStd(
+                shape=tuple(on["mean"].shape), device=device,
+            )
+            obs_normalizer.mean = on["mean"].to(device)
+            obs_normalizer.var = on["var"].to(device)
+            obs_normalizer.count = on["count"].to(device)
+
+        # Run evaluation rollouts using the trained policy.
+        # Uses the same batched pattern as PPOTrainer.evaluate(): all
+        # num_envs environments run in parallel with auto-reset, and
+        # completed episodes are collected as they terminate.
         eval_cfg = config.evaluation
         seeds = eval_cfg.seeds
         num_episodes = eval_cfg.num_episodes
         episodes_per_seed = math.ceil(num_episodes / len(seeds))
 
+        # On-device accumulators — single host transfer at the end.
+        cost_batches: list[torch.Tensor] = []
+        seed_batches: list[list[float]] = []
         all_episode_records: list[dict[str, float]] = []
-        total_collected = 0
-        global_episode_id = 0
+        completed = 0
 
         for _seed_idx, seed in enumerate(seeds):
-            if total_collected >= num_episodes:
+            if completed >= num_episodes:
                 break
-            remaining = num_episodes - total_collected
+            remaining = num_episodes - completed
             eps_this_seed = min(episodes_per_seed, remaining)
 
-            # Run episodes collecting rewards
-            episode_rewards: list[float] = []
-            for _ep in range(eps_this_seed):
-                obs, _ = env.reset(seed=seed + _ep)
-                total_reward = torch.zeros(env.num_envs, device=device)
-                for _t in range(sim_cfg.episode_horizon):
-                    with torch.no_grad():
-                        action_mean, _value = policy(obs)
-                        action = action_mean.clamp(min=0.0)
-                    obs, reward, terminated, truncated, _info = env.step(action)
-                    total_reward += reward
-                    if terminated.any() or truncated.any():
-                        break
+            obs, _ = env.reset(seed=seed)
+            current_returns = torch.zeros(env.num_envs, device=device)
+            seed_completed = 0
 
-                for b in range(min(env.num_envs, eps_this_seed - len(episode_rewards))):
-                    rec: dict[str, float] = {
-                        "episode_id": float(global_episode_id),
-                        "seed": float(seed),
-                        "total_cost": -total_reward[b].item(),
-                    }
-                    all_episode_records.append(rec)
-                    global_episode_id += 1
-                total_collected += env.num_envs
-                episode_rewards.extend(total_reward.tolist())
+            with torch.no_grad():
+                while seed_completed < eps_this_seed:
+                    policy_obs = obs
+                    if obs_normalizer is not None:
+                        policy_obs = obs_normalizer.normalize(obs)
+                    action_mean, _value = policy(policy_obs)
+                    obs, reward, terminated, _truncated, info = env.step(
+                        action_mean
+                    )
+                    current_returns += reward
 
-        # Trim
+                    if terminated.any():
+                        done_idx = terminated.nonzero(as_tuple=False).squeeze(-1)
+                        n_done = done_idx.numel()
+                        take = min(n_done, eps_this_seed - seed_completed)
+                        done_idx = done_idx[:take]
+
+                        # Collect costs on-device, defer host transfer
+                        if "kpis" in info and "total_cost" in info["kpis"]:
+                            cost_batches.append(
+                                info["kpis"]["total_cost"][done_idx].clone()
+                            )
+                        else:
+                            cost_batches.append(
+                                (-current_returns[done_idx]).clone()
+                            )
+
+                        seed_batches.append(
+                            [float(seed)] * take
+                        )
+                        current_returns[done_idx] = 0.0
+                        seed_completed += take
+
+            completed += seed_completed
+
+        # Single host transfer: build per-episode records
+        if cost_batches:
+            all_costs = torch.cat(cost_batches).cpu().tolist()
+            all_seeds: list[float] = []
+            for sb in seed_batches:
+                all_seeds.extend(sb)
+            for ep_idx, (cost_val, seed_val) in enumerate(
+                zip(all_costs, all_seeds, strict=True)
+            ):
+                all_episode_records.append({
+                    "episode_id": float(ep_idx),
+                    "seed": seed_val,
+                    "total_cost": cost_val,
+                })
+
         all_episode_records = all_episode_records[:num_episodes]
 
         # Log evaluation metrics to tracker
