@@ -4,10 +4,9 @@ This is a thin wrapper: all transition, reward, and stochastic semantics live
 in the sim/ layer.  The wrapper exposes reset()/step() and defines
 observation_space / action_space with correct shapes and dtypes.
 
-Observation: flat concatenation of simulator state tensors (placeholder —
-Phase 3B will define proper feature construction).
-
-Action: continuous non-negative shipment quantities, shape (B, |F|).
+Observation: flat feature vector built by envs.observations.build_obs().
+Action: continuous non-negative shipment quantities, shape (B, |F|),
+decoded by envs.actions.decode_actions().
 
 All tensors stay on the device specified at construction time.
 """
@@ -21,6 +20,8 @@ import numpy as np
 import torch
 from torch import Tensor
 
+from inventory_lab.envs.actions import NonNegativityMethod, decode_actions
+from inventory_lab.envs.observations import ObservationConfig, build_obs, compute_obs_dim
 from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
@@ -29,32 +30,16 @@ from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.state import SimState
 from inventory_lab.sim.transition import step as sim_step
 
-# ---------------------------------------------------------------------------
-# Observation helper
-# ---------------------------------------------------------------------------
 
+def obs_dim(graph: CompiledGraph, obs_config: ObservationConfig | None = None) -> int:
+    """Compute the flat observation dimension.
 
-def _build_obs(state: SimState) -> Tensor:
-    """Build a flat observation tensor from simulator state.
-
-    Placeholder for Phase 3A — concatenates:
-      - inventory:        (B, N*K)
-      - pipeline (summed over L_max): (B, E*K)
-      - normalised time:  (B, 1)
-
-    Returns shape (B, obs_dim) float32 on the same device as state.
+    Thin wrapper around :func:`observations.compute_obs_dim` for backwards
+    compatibility.
     """
-    B = state.inventory.shape[0]
-    inv_flat = state.inventory.reshape(B, -1)                # (B, N*K)
-    pipe_flat = state.pipeline.sum(dim=-1).reshape(B, -1)    # (B, E*K)
-    time_norm = state.time_step.float().unsqueeze(-1)        # (B, 1)
-    return torch.cat([inv_flat, pipe_flat, time_norm], dim=-1)
-
-
-def obs_dim(graph: CompiledGraph) -> int:
-    """Compute the flat observation dimension for the placeholder obs."""
-    N, E, K = graph.num_nodes, graph.num_edges, graph.num_skus
-    return N * K + E * K + 1
+    if obs_config is None:
+        obs_config = ObservationConfig()
+    return compute_obs_dim(graph, obs_config)
 
 
 # ---------------------------------------------------------------------------
@@ -62,7 +47,7 @@ def obs_dim(graph: CompiledGraph) -> int:
 # ---------------------------------------------------------------------------
 
 
-class InventoryVecEnv(gym.Env):
+class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
     """Batched Gymnasium environment wrapping the inventory simulator.
 
     Parameters
@@ -85,7 +70,7 @@ class InventoryVecEnv(gym.Env):
         Optional seed for the shared RNG generator.
     """
 
-    metadata: ClassVar[dict[str, Any]] = {"render_modes": []}
+    metadata: ClassVar[dict[str, Any]] = {"render_modes": []}  # type: ignore[misc]
 
     def __init__(
         self,
@@ -98,6 +83,9 @@ class InventoryVecEnv(gym.Env):
         lead_time_module: LeadTimeModule,
         device: str = "cpu",
         seed: int | None = None,
+        obs_config: ObservationConfig | None = None,
+        action_method: NonNegativityMethod = NonNegativityMethod.CLAMP,
+        action_scale: float = 1.0,
     ) -> None:
         super().__init__()
 
@@ -110,13 +98,20 @@ class InventoryVecEnv(gym.Env):
         self._device = torch.device(device)
         self._L_max = lead_time_module.L_max
 
+        # Observation / action config
+        self._obs_config = obs_config or ObservationConfig(
+            episode_length=episode_length
+        )
+        self._action_method = action_method
+        self._action_scale = action_scale
+
         # RNG
         self._generator = torch.Generator(device=self._device)
         if seed is not None:
             self._generator.manual_seed(seed)
 
         # Spaces
-        od = obs_dim(graph)
+        od = compute_obs_dim(graph, self._obs_config)
         F = graph.num_actions
         self.observation_space = gym.spaces.Box(
             low=-np.inf,
@@ -190,11 +185,11 @@ class InventoryVecEnv(gym.Env):
             self._state.reset(all_mask)
 
         self._needs_reset = False
-        obs = _build_obs(self._state)
+        obs = build_obs(self._state, self._graph, self._obs_config)
         info = self._build_info()
         return obs, info
 
-    def step(
+    def step(  # type: ignore[override]
         self, action: Tensor
     ) -> tuple[Tensor, Tensor, Tensor, Tensor, dict[str, Any]]:
         """Execute one step across all environments.
@@ -221,8 +216,13 @@ class InventoryVecEnv(gym.Env):
         assert not self._needs_reset, "Call reset() before step()"
         assert self._state is not None
 
-        # Clamp actions to non-negative (enforce action-space contract)
-        action = action.clamp(min=0.0)
+        # Decode actions: enforce non-negativity via configured method
+        action = decode_actions(
+            action,
+            self._graph,
+            method=self._action_method,
+            scale=self._action_scale,
+        )
 
         # --- Simulator transition (all semantics live here) ---
         reward = sim_step(
@@ -248,10 +248,10 @@ class InventoryVecEnv(gym.Env):
         # --- Masked auto-reset for done environments ---
         if terminated.any():
             # Save final observation for done envs (before reset zeros state)
-            info["final_obs"] = _build_obs(self._state)[terminated]
+            info["final_obs"] = build_obs(self._state, self._graph, self._obs_config)[terminated]
             self._state.reset(terminated)
 
-        obs = _build_obs(self._state)
+        obs = build_obs(self._state, self._graph, self._obs_config)
         return obs, reward, terminated, truncated, info
 
     # ------------------------------------------------------------------

@@ -274,9 +274,12 @@ def run_rollout(
         )
 
         # Unpack: when detailed costs are requested, step returns a tuple.
+        detailed_costs: Tensor | None
+        _reward: Tensor
         if store_trajectories and isinstance(step_result, tuple):
             _reward, detailed_costs = step_result
         else:
+            assert isinstance(step_result, Tensor)
             _reward = step_result
             detailed_costs = None
 
