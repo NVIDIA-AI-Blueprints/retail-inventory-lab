@@ -134,7 +134,7 @@ class TestTuningConfig:
     @pytest.fixture()
     def minimal_config(self) -> dict[str, Any]:
         return {
-            "experiment_yaml": "configs/experiments/paper_reproduction.yaml",
+            "experiment_yaml": "configs/experiments/baseline_experiment.yaml",
             "search_space": {
                 "training.optimizer.lr": {
                     "type": "loguniform",
@@ -146,7 +146,7 @@ class TestTuningConfig:
 
     def test_minimal(self, minimal_config: dict[str, Any]) -> None:
         cfg = TuningConfig(**minimal_config)
-        assert cfg.experiment_yaml == "configs/experiments/paper_reproduction.yaml"
+        assert cfg.experiment_yaml == "configs/experiments/baseline_experiment.yaml"
         assert len(cfg.search_space) == 1
         assert cfg.metric == "eval_mean_reward"
         assert cfg.mode == "max"
@@ -478,10 +478,10 @@ class TestApplyHPOverrides:
     def test_override_rebuilds_config(self) -> None:
         """Verify that overriding a training param produces a valid config."""
         config_path = (
-            Path(__file__).parent.parent / "configs" / "experiments" / "paper_reproduction.yaml"
+            Path(__file__).parent.parent / "configs" / "experiments" / "baseline_experiment.yaml"
         )
         if not config_path.exists():
-            pytest.skip("paper_reproduction.yaml not found")
+            pytest.skip("baseline_experiment.yaml not found")
 
         from inventory_lab.config.experiment import load_experiment
         from inventory_lab.tuning.trainable import _apply_hp_overrides
@@ -496,10 +496,10 @@ class TestApplyHPOverrides:
 
     def test_override_nested_training_param(self) -> None:
         config_path = (
-            Path(__file__).parent.parent / "configs" / "experiments" / "paper_reproduction.yaml"
+            Path(__file__).parent.parent / "configs" / "experiments" / "baseline_experiment.yaml"
         )
         if not config_path.exists():
-            pytest.skip("paper_reproduction.yaml not found")
+            pytest.skip("baseline_experiment.yaml not found")
 
         from inventory_lab.config.experiment import load_experiment
         from inventory_lab.tuning.trainable import _apply_hp_overrides
@@ -541,10 +541,10 @@ class TestASHAEarlyStopping:
         from inventory_lab.tuning.sweep import run_sweep
 
         experiment_path = (
-            Path(__file__).parent.parent / "configs" / "experiments" / "paper_reproduction.yaml"
+            Path(__file__).parent.parent / "configs" / "experiments" / "baseline_experiment.yaml"
         )
         if not experiment_path.exists():
-            pytest.skip("paper_reproduction.yaml not found")
+            pytest.skip("baseline_experiment.yaml not found")
 
         sweep_config = {
             "experiment_yaml": str(experiment_path),
@@ -622,10 +622,10 @@ class TestSweepGPUSmoke:
         from inventory_lab.tuning.sweep import run_sweep
 
         experiment_path = (
-            Path(__file__).parent.parent / "configs" / "experiments" / "paper_reproduction.yaml"
+            Path(__file__).parent.parent / "configs" / "experiments" / "baseline_experiment.yaml"
         )
         if not experiment_path.exists():
-            pytest.skip("paper_reproduction.yaml not found")
+            pytest.skip("baseline_experiment.yaml not found")
 
         sweep_config = {
             "experiment_yaml": str(experiment_path),
@@ -698,10 +698,10 @@ class TestSweepGPUSmoke:
         from inventory_lab.tuning.sweep import run_sweep
 
         experiment_path = (
-            Path(__file__).parent.parent / "configs" / "experiments" / "paper_reproduction.yaml"
+            Path(__file__).parent.parent / "configs" / "experiments" / "baseline_experiment.yaml"
         )
         if not experiment_path.exists():
-            pytest.skip("paper_reproduction.yaml not found")
+            pytest.skip("baseline_experiment.yaml not found")
 
         tb_dir = tmp_path / "tb_logs"
         sweep_config = {

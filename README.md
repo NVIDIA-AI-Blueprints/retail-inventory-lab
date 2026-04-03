@@ -59,16 +59,16 @@ All commands are available via the `inventory-lab` console script:
 
 ```bash
 # Validate an experiment config (catches errors before GPU allocation)
-inventory-lab validate configs/experiments/paper_reproduction.yaml
+inventory-lab validate configs/experiments/baseline_experiment.yaml
 
 # Run (s,S) baseline Monte Carlo evaluation
-inventory-lab baseline configs/experiments/paper_reproduction.yaml
+inventory-lab baseline configs/experiments/baseline_experiment.yaml
 
 # Train a centralized MLP policy with PPO
-inventory-lab train configs/experiments/paper_reproduction.yaml
+inventory-lab train configs/experiments/baseline_experiment.yaml
 
 # Evaluate a trained checkpoint
-inventory-lab evaluate configs/experiments/paper_reproduction.yaml --checkpoint runs/best.pt
+inventory-lab evaluate configs/experiments/baseline_experiment.yaml --checkpoint runs/best.pt
 
 # Launch the interactive KPI dashboard
 inventory-lab dashboard artifacts/eval_runs/<run-dir> --port 8050
@@ -91,7 +91,7 @@ python verify_sim_with_dashboard.py \
 
 # Full config run, artifact generation only (no dashboard launch)
 python verify_sim_with_dashboard.py \
-  --experiment configs/experiments/paper_reproduction.yaml \
+  --experiment configs/experiments/baseline_experiment.yaml \
   --output-dir artifacts/eval_runs \
   --no-launch
 ```

@@ -6,7 +6,7 @@
 # Searches over learning rate, entropy coefficient, clip ratio, and
 # hidden layer size using ASHA early stopping.
 
-experiment_yaml: ../experiments/paper_reproduction.yaml
+experiment_yaml: ../experiments/baseline_experiment.yaml
 
 search_space:
   training.optimizer.lr:

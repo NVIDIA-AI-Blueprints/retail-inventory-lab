@@ -57,7 +57,7 @@ configs/
   evaluation/
     monte_carlo.yaml
   experiments/
-    paper_reproduction.yaml
+    baseline_experiment.yaml
 ```
 
 The reproducible unit of execution should be an **experiment config** that composes validated sub-configs.
@@ -82,7 +82,7 @@ Each experiment config should compose the following sections:
 
 ```yaml
 metadata:
-  name: paper_reproduction_single_gpu
+  name: baseline_experiment_single_gpu
   description: Reproduce paper-style scenario with GPU batched simulator
   tags: [paper, baseline, single_gpu]
   owner: jeremy

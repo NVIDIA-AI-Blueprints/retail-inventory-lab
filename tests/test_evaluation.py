@@ -45,14 +45,14 @@ def _available_devices():
 
 
 def _load_experiment_config() -> ExperimentConfig:
-    """Load the paper_reproduction experiment config."""
-    path = CONFIGS_DIR / "experiments" / "paper_reproduction.yaml"
+    """Load the baseline experiment config."""
+    path = CONFIGS_DIR / "experiments" / "baseline_experiment.yaml"
     return load_experiment(path)
 
 
 def _small_experiment_config(device: str = "cpu") -> ExperimentConfig:
     """Build a minimal experiment config for fast tests."""
-    path = CONFIGS_DIR / "experiments" / "paper_reproduction.yaml"
+    path = CONFIGS_DIR / "experiments" / "baseline_experiment.yaml"
     config = load_experiment(path)
 
     # Override simulator settings for fast testing
@@ -381,11 +381,11 @@ class TestReporting:
 
 
 class TestFullExperimentConfig:
-    """Test with the actual paper_reproduction.yaml config."""
+    """Test with the actual baseline_experiment.yaml config."""
 
     @pytest.mark.smoke
     def test_load_experiment_config(self):
-        """paper_reproduction.yaml loads successfully."""
+        """baseline_experiment.yaml loads successfully."""
         config = _load_experiment_config()
         assert config.metadata.name == "baseline_structure_single_gpu"
         assert config.evaluation.num_episodes > 0

@@ -7,7 +7,7 @@ simulation starts.
 Usage::
 
     from inventory_lab.config import load_experiment
-    experiment = load_experiment("configs/experiments/paper_reproduction.yaml")
+    experiment = load_experiment("configs/experiments/baseline_experiment.yaml")
 """
 
 from .cost import AccountingConfig, CostConfig, ShippingCostConfig, VariableOrderCostConfig

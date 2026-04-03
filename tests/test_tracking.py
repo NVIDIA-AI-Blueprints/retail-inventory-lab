@@ -419,7 +419,7 @@ class TestExperimentConfigTracking:
         from inventory_lab.config.experiment import load_experiment
 
         config = load_experiment(
-            Path(__file__).parent.parent / "configs" / "experiments" / "paper_reproduction.yaml"
+            Path(__file__).parent.parent / "configs" / "experiments" / "baseline_experiment.yaml"
         )
         assert config.tracking is None
 
@@ -438,7 +438,7 @@ class TestExperimentConfigTracking:
 
 
 CONFIGS_DIR = Path(__file__).parent.parent / "configs"
-EXPERIMENT_YAML = CONFIGS_DIR / "experiments" / "paper_reproduction.yaml"
+EXPERIMENT_YAML = CONFIGS_DIR / "experiments" / "baseline_experiment.yaml"
 
 
 class TestRunBaselineTracking:

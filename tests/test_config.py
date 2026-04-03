@@ -133,9 +133,9 @@ class TestExistingYAMLs:
         assert "fill_rate" in cfg.metrics
         assert "cvar_95" in cfg.metrics
 
-    def test_experiment_paper_reproduction(self) -> None:
+    def test_experiment_baseline(self) -> None:
         exp = load_experiment(
-            CONFIGS_DIR / "experiments" / "paper_reproduction.yaml",
+            CONFIGS_DIR / "experiments" / "baseline_experiment.yaml",
             base_dir=REPO_ROOT,
         )
         assert exp.metadata.name == "baseline_structure_single_gpu"
@@ -606,9 +606,9 @@ class TestTrainingConfig:
 
 
 class TestLoadExperiment:
-    def test_loads_paper_reproduction(self, repo_root: Path) -> None:
+    def test_loads_baseline_experiment(self, repo_root: Path) -> None:
         exp = load_experiment(
-            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            repo_root / "configs" / "experiments" / "baseline_experiment.yaml",
             base_dir=repo_root,
         )
         assert exp.metadata.name == "baseline_structure_single_gpu"
@@ -622,7 +622,7 @@ class TestLoadExperiment:
 
     def test_network_path_exists(self, repo_root: Path) -> None:
         exp = load_experiment(
-            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            repo_root / "configs" / "experiments" / "baseline_experiment.yaml",
             base_dir=repo_root,
         )
         assert exp.network.exists()
@@ -630,7 +630,7 @@ class TestLoadExperiment:
 
     def test_all_ss_params_valid(self, repo_root: Path) -> None:
         exp = load_experiment(
-            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            repo_root / "configs" / "experiments" / "baseline_experiment.yaml",
             base_dir=repo_root,
         )
         for node_id, params in exp.policy.parameters.items():
@@ -649,14 +649,14 @@ class TestLoadExperiment:
 
     def test_experiment_metadata_seed(self, repo_root: Path) -> None:
         exp = load_experiment(
-            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            repo_root / "configs" / "experiments" / "baseline_experiment.yaml",
             base_dir=repo_root,
         )
         assert isinstance(exp.metadata.seed, int)
 
     def test_execution_mode(self, repo_root: Path) -> None:
         exp = load_experiment(
-            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            repo_root / "configs" / "experiments" / "baseline_experiment.yaml",
             base_dir=repo_root,
         )
         assert exp.execution is not None
@@ -665,9 +665,9 @@ class TestLoadExperiment:
 
 
 class TestExperimentConsistency:
-    def test_paper_reproduction_consistent_with_graph(self, repo_root: Path) -> None:
+    def test_baseline_experiment_consistent_with_graph(self, repo_root: Path) -> None:
         exp = load_experiment(
-            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            repo_root / "configs" / "experiments" / "baseline_experiment.yaml",
             base_dir=repo_root,
         )
         graph = compile_graph(exp.network, device="cpu")
@@ -676,7 +676,7 @@ class TestExperimentConsistency:
 
     def test_unserviceable_demand_sku_is_rejected(self, repo_root: Path) -> None:
         exp = load_experiment(
-            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            repo_root / "configs" / "experiments" / "baseline_experiment.yaml",
             base_dir=repo_root,
         )
         graph = compile_graph(exp.network, device="cpu")
@@ -697,7 +697,7 @@ class TestExperimentConsistency:
 
     def test_unserviceable_policy_sku_is_rejected(self, repo_root: Path) -> None:
         exp = load_experiment(
-            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            repo_root / "configs" / "experiments" / "baseline_experiment.yaml",
             base_dir=repo_root,
         )
         graph = compile_graph(exp.network, device="cpu")
@@ -717,7 +717,7 @@ class TestExperimentConsistency:
         self, repo_root: Path
     ) -> None:
         exp = load_experiment(
-            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            repo_root / "configs" / "experiments" / "baseline_experiment.yaml",
             base_dir=repo_root,
         )
         graph = compile_graph(exp.network, device="cpu")
@@ -738,7 +738,7 @@ class TestExperimentConsistency:
         self, repo_root: Path
     ) -> None:
         exp = load_experiment(
-            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            repo_root / "configs" / "experiments" / "baseline_experiment.yaml",
             base_dir=repo_root,
         )
         graph = compile_graph(exp.network, device="cpu")
@@ -761,7 +761,7 @@ class TestExperimentConsistency:
     ) -> None:
         """Regression: typos in initial_inventory node names must raise errors."""
         exp = load_experiment(
-            repo_root / "configs" / "experiments" / "paper_reproduction.yaml",
+            repo_root / "configs" / "experiments" / "baseline_experiment.yaml",
             base_dir=repo_root,
         )
         graph = compile_graph(exp.network, device="cpu")

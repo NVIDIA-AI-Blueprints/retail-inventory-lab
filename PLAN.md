@@ -195,5 +195,5 @@ CLI entrypoints, experiment tracking (TensorBoard + MLflow), hyperparameter opti
 
 **Acceptance:**
 - A completed experiment can be reconstructed from saved metadata + MLflow registry.
-- `paper_reproduction.yaml` runs as `baseline_only` and produces stored KPI artifacts.
+- `baseline_experiment.yaml` runs as `baseline_only` and produces stored KPI artifacts.
 - Sweep results are queryable via MLflow experiment search.

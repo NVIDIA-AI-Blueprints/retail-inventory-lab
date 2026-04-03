@@ -22,8 +22,8 @@ training: configs/training/ppo_small.yaml
 evaluation: configs/evaluation/monte_carlo.yaml
 
 execution:
-  mode: baseline_only
-  enable_training: false
+  mode: train
+  enable_training: true
   enable_evaluation: true
 
 notes:

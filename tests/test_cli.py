@@ -21,7 +21,7 @@ from inventory_lab.cli import app
 from inventory_lab.config.experiment import ExperimentConfig
 
 CONFIGS_DIR = Path(__file__).parent.parent / "configs"
-EXPERIMENT_YAML = CONFIGS_DIR / "experiments" / "paper_reproduction.yaml"
+EXPERIMENT_YAML = CONFIGS_DIR / "experiments" / "baseline_experiment.yaml"
 
 runner = CliRunner()
 

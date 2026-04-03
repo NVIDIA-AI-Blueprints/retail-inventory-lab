@@ -36,7 +36,7 @@ from inventory_lab.evaluation import run_monte_carlo_evaluation, save_results
 
 _LOG = logging.getLogger(__name__)
 
-_DEFAULT_EXPERIMENT = "configs/experiments/paper_reproduction.yaml"
+_DEFAULT_EXPERIMENT = "configs/experiments/baseline_experiment.yaml"
 _DEFAULT_PORT = 8050
 _DEFAULT_QUICK_EPISODES = 128
 _DEFAULT_QUICK_ENVS = 64
