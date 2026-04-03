@@ -15,10 +15,15 @@ MDP element: constraint enforcement (part of transition function).
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import torch
 from torch import Tensor
 
 from inventory_lab.graph.types import CompiledGraph
+
+if TYPE_CHECKING:
+    from inventory_lab.sim.buffers import StepBuffers
 
 
 def proportional_rationing(
@@ -26,6 +31,7 @@ def proportional_rationing(
     inventory: Tensor,
     graph: CompiledGraph,
     time_step: Tensor | None = None,
+    buffers: StepBuffers | None = None,
 ) -> Tensor:
     """Apply proportional rationing then edge-bound and capacity-pool enforcement.
 
@@ -68,7 +74,10 @@ def proportional_rationing(
     # Expand flat (B, F) actions to dense (B, E, K) space.
     # Non-eligible (e,k) slots remain zero.
     # ------------------------------------------------------------------
-    a_ek = torch.zeros(B, E, K, dtype=torch.float32, device=dev)
+    if buffers is not None:
+        a_ek = buffers.a_ek.zero_()
+    else:
+        a_ek = torch.zeros(B, E, K, dtype=torch.float32, device=dev)
     # action_edge: (F,), action_sku: (F,)
     a_ek[:, graph.action_edge, graph.action_sku] = actions_flat
 
@@ -85,7 +94,10 @@ def proportional_rationing(
     # Total outbound requests per source node per SKU.
     # total_out[b, n, k] = sum_{e: edge_src[e]==n} a_ek[b, e, k]
     edge_src_exp = graph.edge_src.view(1, E, 1).expand(B, E, K)  # (B, E, K)
-    total_out = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
+    if buffers is not None:
+        total_out = buffers.total_out.zero_()
+    else:
+        total_out = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
     total_out.scatter_add_(1, edge_src_exp, a_ek)
 
     # Scale factor: min(1, inventory / total_out) where total_out > 0, else 1.
@@ -158,7 +170,10 @@ def proportional_rationing(
         # pool_edge_coeff==0 for non-member edges, so no effect on pool 0).
         pool_idx_safe = edge_pool_idx.clamp(min=0)  # (E,) int64
         pool_idx_exp = pool_idx_safe.view(1, E).expand(B, E)  # (B, E)
-        pool_consumption = torch.zeros(B, num_pools, dtype=torch.float32, device=dev)
+        if buffers is not None and buffers.pool_consumption.shape[1] == num_pools:
+            pool_consumption = buffers.pool_consumption.zero_()
+        else:
+            pool_consumption = torch.zeros(B, num_pools, dtype=torch.float32, device=dev)
         pool_consumption.scatter_add_(1, pool_idx_exp, weighted_flow)
 
         # Scale factor per pool: min(1, cap / consumption).

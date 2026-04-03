@@ -107,10 +107,6 @@ class CompiledGraph:
     edge_ship_bounds : Tensor (E, 2) float32
         [:, 0] = min shipment qty, [:, 1] = max shipment qty.
         0.0 / inf used when unspecified.
-    edge_sku_min_ship : Tensor (E, K) float32
-        Resolved per-(edge,SKU) minimum shipment quantity.
-        Uses SKU-level override if present, else edge default.
-
     capacity_pools : CapacityPools
         Precomputed capacity constraint tensors.
 
@@ -155,7 +151,7 @@ class CompiledGraph:
     edge_costs: Tensor       # (E, K) float32  variable transport cost
     edge_fixed_costs: Tensor # (E,) float32
     edge_ship_bounds: Tensor # (E, 2) float32  [min, max]
-    edge_sku_min_ship: Tensor  # (E, K) float32
+
 
     # Capacity
     capacity_pools: CapacityPools
