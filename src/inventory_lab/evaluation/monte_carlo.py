@@ -273,52 +273,28 @@ def run_monte_carlo_evaluation(
 def _build_initial_inventory_fn(
     sim_cfg: Any, graph: CompiledGraph, device: str
 ) -> Any:
-    """Build a callable that sets initial inventory on a SimState."""
-    inv_cfg = sim_cfg.initial_inventory
-    if inv_cfg is None:
+    """Build a callable that sets initial inventory on a SimState.
+
+    Delegates to ``SimState.apply_initial_inventory`` which handles
+    per-node config values and supplier-model infinite-stock sentinels.
+    After the initial call (mask=None), ``state._initial_inventory`` is
+    set, so subsequent ``state.reset(mask)`` calls automatically restore
+    the correct initial inventory — no action needed for the masked case.
+    """
+    has_inv = sim_cfg.initial_inventory is not None
+    has_supplier = (
+        sim_cfg.supplier_model is not None and sim_cfg.supplier_model.infinite_stock
+    )
+    if not has_inv and not has_supplier:
         return None
-
-    N = graph.num_nodes
-    K = graph.num_skus
-    dev = torch.device(device)
-
-    # Build (N, K) initial inventory tensor from config.
-    # Values may be scalars (broadcast to all SKUs) or dicts keyed by sku_id.
-    init_inv = torch.zeros(N, K, dtype=torch.float32, device=dev)
-
-    for node_name, value in inv_cfg.model_extra.items():
-        idx = graph.node_name_to_idx.get(node_name)
-        if idx is None:
-            raise ValueError(
-                f"Initial inventory node '{node_name}' not found in compiled graph. "
-                f"Known nodes: {sorted(graph.node_idx_to_name.values())}"
-            )
-        if isinstance(value, dict):
-            for sku_id, qty in value.items():
-                k_idx = graph.sku_id_to_idx.get(int(sku_id))
-                if k_idx is not None:
-                    init_inv[idx, k_idx] = float(qty)
-        else:
-            init_inv[idx, :] = float(value)
-
-    # Supplier gets large sentinel value (infinite stock model)
-    supplier_cfg = sim_cfg.supplier_model
-    if supplier_cfg is not None and supplier_cfg.infinite_stock:
-        supplier_mask = graph.supplier_mask  # (N,) bool
-        init_inv[supplier_mask] = 1e9
 
     def _set_initial_inventory(
         state: SimState, mask: torch.Tensor | None = None
     ) -> None:
         if mask is None:
-            # Initial call — set all envs.
-            B = state.inventory.shape[0]
-            state.inventory[:] = init_inv.unsqueeze(0).expand(B, -1, -1)
-        else:
-            # Masked reset — only overwrite envs flagged by mask.
-            state.inventory[mask] = init_inv.unsqueeze(0).expand(
-                int(mask.sum().item()), -1, -1
-            )
+            # Initial call — build template and apply to all envs.
+            state.apply_initial_inventory(sim_cfg, graph)
+        # Masked reset is handled by state.reset() via _initial_inventory.
 
     return _set_initial_inventory
 

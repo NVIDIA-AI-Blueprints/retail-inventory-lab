@@ -100,8 +100,8 @@ class DemandConfig(BaseModel):
     # Note: per_env_stream accepted but not yet implemented; treated as global.
     seed_strategy: Literal["per_env_stream", "global"]
     target_nodes: dict[str, TargetNodeDemandParams]
-    sku_broadcast: Literal["uniform", "per_sku"] | None = None
-    sampling: DemandSamplingConfig | None = None
+    sku_broadcast: Literal["uniform", "per_sku"] | None = None  # FUTURE: not yet consumed
+    sampling: DemandSamplingConfig | None = None  # FUTURE: not yet consumed
     notes: Any | None = None
 
 

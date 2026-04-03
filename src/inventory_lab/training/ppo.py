@@ -228,7 +228,7 @@ class PPOTrainer:
         self._completed_returns: list[Tensor] = []
         self._completed_raw_returns: list[Tensor] = []
         self._completed_lengths: list[Tensor] = []
-        self._completed_kpis: list[dict[str, float]] = []
+        self._completed_kpis: list[dict[str, Tensor | int]] = []
 
     # ------------------------------------------------------------------
     # Learning rate schedule
@@ -343,23 +343,22 @@ class PPOTrainer:
                     self._ep_raw_return[done_idx] = 0.0
                     self._ep_length[done_idx] = 0
 
-                    # Collect simulator KPIs per done env
+                    # Collect simulator KPIs per done env (stay on GPU)
                     if "kpis" in info:
                         kpis = info["kpis"]
                         n_done = done_idx.numel()
-                        summary: dict[str, float] = {}
+                        summary: dict[str, Tensor | int] = {}
                         for key in (
                             "total_cost",
                             "fill_rate",
                             "service_level",
                         ):
                             if key in kpis:
-                                v = kpis[key]
-                                summary[key] = float(v.mean())
+                                summary[key] = kpis[key].mean()
                         if summary:
                             # Store one summary per termination batch
                             # Weight by number of done envs for later avg
-                            summary["_n_done"] = float(n_done)
+                            summary["_n_done"] = n_done
                             self._completed_kpis.append(summary)
 
                 obs = next_obs
@@ -730,11 +729,13 @@ class PPOTrainer:
                 self._completed_lengths.clear()
 
             # Business KPIs (weighted average across termination batches)
+            # float() conversion deferred here from the rollout loop to
+            # avoid host-device sync during collection.
             if self._completed_kpis:
-                total_done = sum(k["_n_done"] for k in self._completed_kpis)
+                total_done = sum(int(k["_n_done"]) for k in self._completed_kpis)
                 for key in ("total_cost", "fill_rate", "service_level"):
                     vals = [
-                        k[key] * k["_n_done"]
+                        float(k[key]) * int(k["_n_done"])
                         for k in self._completed_kpis
                         if key in k
                     ]

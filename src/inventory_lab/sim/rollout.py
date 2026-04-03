@@ -244,6 +244,9 @@ def run_rollout(
     env_step = torch.zeros(B, dtype=torch.long, device=dev)
     batch_idx = torch.arange(B, device=dev)  # constant index vector
 
+    # Pre-allocate seeds on GPU to avoid per-reset CPU→GPU transfers
+    all_seeds_t = torch.tensor(seeds, dtype=torch.long, device=dev) if seeds is not None else None
+
     # ---------------------------------------------------------------
     # Rollout loop
     # ---------------------------------------------------------------
@@ -373,11 +376,8 @@ def run_rollout(
             n_reset = reset_indices.numel()
             n_assign = min(n_reset, num_episodes - seed_cursor)
             if n_assign > 0:
-                if seeds is not None:
-                    new_seeds = torch.tensor(
-                        seeds[seed_cursor : seed_cursor + n_assign],
-                        dtype=torch.long, device=dev,
-                    )
+                if all_seeds_t is not None:
+                    new_seeds = all_seeds_t[seed_cursor : seed_cursor + n_assign]
                 else:
                     new_seeds = torch.arange(
                         seed_cursor, seed_cursor + n_assign,
@@ -473,23 +473,7 @@ def _compute_batch_env_kpis(
     indices:
         1-D int64 tensor of environment indices to extract.
     """
-    sub = SimState(
-        inventory=state.inventory[indices],
-        pipeline=state.pipeline[indices],
-        time_step=state.time_step[indices],
-        done=state.done[indices],
-        lost_sales=state.lost_sales[indices],
-        demand=state.demand[indices],
-        costs=state.costs[indices],
-        realized_shipments=state.realized_shipments[indices],
-        cumulative_cost=state.cumulative_cost[indices],
-        cumulative_costs_by_component=state.cumulative_costs_by_component[indices],
-        cumulative_lost_sales=state.cumulative_lost_sales[indices],
-        cumulative_demand=state.cumulative_demand[indices],
-        stockout_steps=state.stockout_steps[indices],
-        cumulative_inventory=state.cumulative_inventory[indices],
-        inventory_after_arrivals=state.inventory_after_arrivals[indices],
-    )
+    sub = state.subset(indices)
     return compute_episode_kpis(sub, graph, cost_module)
 
 

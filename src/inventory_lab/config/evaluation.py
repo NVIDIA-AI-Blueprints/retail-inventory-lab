@@ -67,8 +67,8 @@ class EvaluationConfig(BaseModel):
     num_episodes: int
     seed_mode: Literal["explicit_list"]
     seeds: list[int]
-    gamma: float | None = None
-    compare_against: list[str] = []
+    gamma: float | None = None  # FUTURE: not yet consumed by evaluation code
+    compare_against: list[str] = []  # FUTURE: not yet consumed
     metrics: list[str]
 
     @field_validator("metrics")
@@ -83,7 +83,7 @@ class EvaluationConfig(BaseModel):
         return v
 
     aggregation: AggregationConfig = AggregationConfig()
-    stress_tests: StressTestConfig | None = None
+    stress_tests: StressTestConfig | None = None  # FUTURE: not yet consumed
     output_dir: str | None = None
     notes: Any | None = None
 

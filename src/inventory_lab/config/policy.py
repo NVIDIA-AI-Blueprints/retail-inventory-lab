@@ -80,11 +80,11 @@ class SSPolicyConfig(BaseModel):
     name: str
     family: Literal["sS"]
     inventory_position_definition: Literal["on_hand_plus_pipeline"]
-    action_space: str | None = None
-    nonnegative_orders: bool | None = None
-    clip_to_capacity: bool | None = None
-    edge_selection: str | None = None
-    sku_broadcast: Literal["uniform", "per_sku"] | None = None
+    action_space: str | None = None  # FUTURE: not yet consumed by SSPolicy
+    nonnegative_orders: bool | None = None  # FUTURE: not yet consumed by SSPolicy
+    clip_to_capacity: bool | None = None  # FUTURE: not yet consumed by SSPolicy
+    edge_selection: str | None = None  # FUTURE: not yet consumed by SSPolicy
+    sku_broadcast: Literal["uniform", "per_sku"] | None = None  # FUTURE: not yet consumed
     parameters: dict[str, SSNodeParams]
     notes: Any | None = None
 

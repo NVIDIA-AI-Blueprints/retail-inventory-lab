@@ -62,15 +62,15 @@ class CostConfig(BaseModel):
 
     name: str
     reward_mode: Literal["negative_total_cost"]
-    track_risk_metrics: bool = False
-    risk_metrics: list[str] = []
-    sku_broadcast: Literal["uniform"] | None = None
+    track_risk_metrics: bool = False  # FUTURE: not yet consumed by CostModule
+    risk_metrics: list[str] = []  # FUTURE: not yet consumed by CostModule
+    sku_broadcast: Literal["uniform"] | None = None  # FUTURE: not yet consumed
     holding_cost: dict[str, float]
     lost_sales_penalty: dict[str, float]
     fixed_order_cost: dict[str, float]
     variable_order_cost: VariableOrderCostConfig
     shipping_cost: ShippingCostConfig
-    accounting: AccountingConfig | None = None
+    accounting: AccountingConfig | None = None  # FUTURE: not yet consumed
     notes: Any | None = None
 
     @model_validator(mode="after")

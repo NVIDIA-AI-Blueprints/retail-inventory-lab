@@ -13,7 +13,7 @@ networks in YAML and compile them to CSVs.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
@@ -110,6 +110,3 @@ class NetworkConfig(BaseModel):
 # Re-export for convenience
 __all__ = ["EdgeConfig", "NetworkConfig", "NodeConfig"]
 
-
-# Suppress unused import warning — Any is used in type hints in other modules
-_: Any = None

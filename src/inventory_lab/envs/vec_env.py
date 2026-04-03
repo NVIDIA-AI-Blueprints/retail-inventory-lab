@@ -281,23 +281,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         if terminated_mask is not None and terminated_mask.any():
             done_indices = torch.where(terminated_mask)[0]
             # Build a sub-state view for KPI computation
-            sub = SimState(
-                inventory=self._state.inventory[done_indices],
-                pipeline=self._state.pipeline[done_indices],
-                time_step=self._state.time_step[done_indices],
-                done=self._state.done[done_indices],
-                lost_sales=self._state.lost_sales[done_indices],
-                demand=self._state.demand[done_indices],
-                costs=self._state.costs[done_indices],
-                realized_shipments=self._state.realized_shipments[done_indices],
-                cumulative_cost=self._state.cumulative_cost[done_indices],
-                cumulative_costs_by_component=self._state.cumulative_costs_by_component[done_indices],
-                cumulative_lost_sales=self._state.cumulative_lost_sales[done_indices],
-                cumulative_demand=self._state.cumulative_demand[done_indices],
-                stockout_steps=self._state.stockout_steps[done_indices],
-                cumulative_inventory=self._state.cumulative_inventory[done_indices],
-                inventory_after_arrivals=self._state.inventory_after_arrivals[done_indices],
-            )
+            sub = self._state.subset(done_indices)
             kpis = compute_episode_kpis(sub, self._graph, self._cost_module)
             info["kpis"] = kpis
             info["done_indices"] = done_indices

@@ -118,6 +118,36 @@ class SimState:
     _initial_inventory: Tensor | None = None
 
     # -----------------------------------------------------------------------
+    # Subset extraction
+    # -----------------------------------------------------------------------
+
+    def subset(self, indices: Tensor) -> SimState:
+        """Return a new SimState containing only the environments at *indices*.
+
+        Parameters
+        ----------
+        indices:
+            1-D int64 tensor of environment indices to extract.
+        """
+        return SimState(
+            inventory=self.inventory[indices],
+            pipeline=self.pipeline[indices],
+            time_step=self.time_step[indices],
+            done=self.done[indices],
+            lost_sales=self.lost_sales[indices],
+            demand=self.demand[indices],
+            costs=self.costs[indices],
+            realized_shipments=self.realized_shipments[indices],
+            cumulative_cost=self.cumulative_cost[indices],
+            cumulative_costs_by_component=self.cumulative_costs_by_component[indices],
+            cumulative_lost_sales=self.cumulative_lost_sales[indices],
+            cumulative_demand=self.cumulative_demand[indices],
+            stockout_steps=self.stockout_steps[indices],
+            cumulative_inventory=self.cumulative_inventory[indices],
+            inventory_after_arrivals=self.inventory_after_arrivals[indices],
+        )
+
+    # -----------------------------------------------------------------------
     # Factory
     # -----------------------------------------------------------------------
 
@@ -196,10 +226,14 @@ class SimState:
         After this call, ``reset(mask)`` will restore the initial inventory
         values for flagged environments instead of zeroing them.
 
+        Handles both per-node initial inventory values from config and
+        supplier-model infinite-stock sentinels.
+
         Parameters
         ----------
         sim_config:
-            Simulator config with ``initial_inventory`` section.
+            Simulator config with ``initial_inventory`` and
+            ``supplier_model`` sections.
         graph:
             Compiled graph providing node name → index mapping.
         """
@@ -232,6 +266,11 @@ class SimState:
                 else:
                     init_inv[idx, :] = float(value)
 
+        # Supplier infinite-stock sentinel
+        supplier_cfg = sim_config.supplier_model
+        if supplier_cfg is not None and supplier_cfg.infinite_stock:
+            init_inv[graph.supplier_mask] = 1e9
+
         self._initial_inventory = init_inv
         # Apply to current state (all environments)
         B = self.inventory.shape[0]
@@ -258,9 +297,7 @@ class SimState:
             )
 
         if self._initial_inventory is not None:
-            self.inventory[mask] = self._initial_inventory.unsqueeze(0).expand(
-                int(mask.sum().item()), -1, -1
-            )
+            self.inventory[mask] = self._initial_inventory
         else:
             self.inventory[mask] = 0.0
         self.pipeline[mask] = 0.0

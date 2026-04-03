@@ -94,15 +94,15 @@ class LeadTimeConfig(BaseModel):
     family: Literal["deterministic", "normal"]
     bucket_semantics: Literal["discrete_arrival_buckets"]
     integer_projection: Literal["floor", "round", "ceil"]
-    clamp_min: int | None = None
-    clamp_max: int | None = None
+    clamp_min: int | None = None  # FUTURE: validated but not yet consumed by LeadTimeModule
+    clamp_max: int | None = None  # FUTURE: not yet consumed by LeadTimeModule
     on_device_sampling: bool | None = None
     # Note: per_env_stream accepted but not yet implemented; treated as global.
     seed_strategy: Literal["per_env_stream", "global"] | None = None
     edge_groups: dict[str, EdgeGroupParams]
     edge_overrides: dict[str, EdgeOverrideParams] = {}
-    sku_broadcast: Literal["uniform"] | None = None
-    sampling: LeadTimeSamplingConfig | None = None
+    sku_broadcast: Literal["uniform"] | None = None  # FUTURE: not yet consumed
+    sampling: LeadTimeSamplingConfig | None = None  # FUTURE: not yet consumed
     notes: Any | None = None
 
     @model_validator(mode="after")
