@@ -184,9 +184,6 @@ def compile_graph(
     edge_sku_mask_arr = [[False] * K for _ in range(E)]
     # cost_per_unit resolved: start with edge default, apply SKU override
     edge_costs_arr = [[edge_cost_per_unit[e] for _ in range(K)] for e in range(E)]
-    # min_ship_qty resolved per (edge, SKU)
-    edge_sku_min_arr = [[edge_min_ship[e] for _ in range(K)] for e in range(E)]
-
     for row in edge_skus_rows:
         eid = row["edge_id"].strip()
         if eid not in edge_id_to_idx:
@@ -201,13 +198,8 @@ def compile_graph(
         if cpu_override:
             edge_costs_arr[e][k] = float(cpu_override)
 
-        msq_override = row.get("min_ship_qty", "").strip()
-        if msq_override:
-            edge_sku_min_arr[e][k] = float(msq_override)
-
     edge_sku_mask_t = torch.tensor(edge_sku_mask_arr, dtype=torch.bool, device=dev)  # (E,K)
     edge_costs_t = torch.tensor(edge_costs_arr, dtype=torch.float32, device=dev)     # (E,K)
-    edge_sku_min_t = torch.tensor(edge_sku_min_arr, dtype=torch.float32, device=dev) # (E,K)
 
     # action_edge, action_sku: indices of eligible (edge,SKU) pairs, sorted by (edge, sku)
     F_pairs = [
@@ -290,7 +282,6 @@ def compile_graph(
         edge_costs=edge_costs_t,
         edge_fixed_costs=edge_fixed_costs_t,
         edge_ship_bounds=edge_ship_bounds_t,
-        edge_sku_min_ship=edge_sku_min_t,
         capacity_pools=capacity_pools,
         retailer_indices=retailer_indices_t,
         node_name_to_idx=name_to_idx,

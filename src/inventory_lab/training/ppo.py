@@ -388,11 +388,11 @@ class PPOTrainer:
         """
         self.policy.train()
 
-        total_policy_loss = 0.0
-        total_value_loss = 0.0
-        total_entropy = 0.0
-        total_approx_kl = 0.0
-        total_clip_frac = 0.0
+        total_policy_loss_t = torch.zeros(1, device=self.device)
+        total_value_loss_t = torch.zeros(1, device=self.device)
+        total_entropy_t = torch.zeros(1, device=self.device)
+        total_approx_kl_t = torch.zeros(1, device=self.device)
+        total_clip_frac_t = torch.zeros(1, device=self.device)
         num_batches = 0
 
         for _epoch in range(self.config.update_epochs):
@@ -472,11 +472,11 @@ class PPOTrainer:
                         (ratio - 1.0).abs().gt(self.config.clip_ratio).float().mean()
                     )
 
-                total_policy_loss += policy_loss.item()
-                total_value_loss += value_loss.item()
-                total_entropy += entropy.item()
-                total_approx_kl += approx_kl.item()
-                total_clip_frac += clip_frac.item()
+                total_policy_loss_t += policy_loss.detach()
+                total_value_loss_t += value_loss.detach()
+                total_entropy_t += entropy.detach()
+                total_approx_kl_t += approx_kl.detach()
+                total_clip_frac_t += clip_frac.detach()
                 num_batches += 1
 
         n = max(num_batches, 1)
@@ -492,12 +492,19 @@ class PPOTrainer:
             else:
                 explained_var = torch.tensor(0.0)
 
+        # Single CPU transfer for all accumulated metrics
+        total_policy_loss = total_policy_loss_t.item() / n
+        total_value_loss = total_value_loss_t.item() / n
+        total_entropy = total_entropy_t.item() / n
+        total_approx_kl = total_approx_kl_t.item() / n
+        total_clip_frac = total_clip_frac_t.item() / n
+
         return {
-            "policy_loss": total_policy_loss / n,
-            "value_loss": total_value_loss / n,
-            "entropy": total_entropy / n,
-            "approx_kl": total_approx_kl / n,
-            "clip_fraction": total_clip_frac / n,
+            "policy_loss": total_policy_loss,
+            "value_loss": total_value_loss,
+            "entropy": total_entropy,
+            "approx_kl": total_approx_kl,
+            "clip_fraction": total_clip_frac,
             "explained_variance": float(explained_var),
             "log_std_mean": float(self.policy.log_std.detach().mean()),
             "log_std_min": float(self.policy.log_std.detach().min()),
