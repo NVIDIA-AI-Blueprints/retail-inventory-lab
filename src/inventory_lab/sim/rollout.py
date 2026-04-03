@@ -17,6 +17,7 @@ import torch
 from torch import Tensor
 
 from inventory_lab.graph.types import CompiledGraph
+from inventory_lab.sim.buffers import StepBuffers
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.kpi import compute_episode_kpis
@@ -196,6 +197,7 @@ def run_rollout(
     # ---------------------------------------------------------------
     L_max = lead_time_module.L_max
     state = SimState.zeros(B, graph, L_max, dev)
+    step_buffers = StepBuffers.create(B, graph, L_max, dev)
     if initial_inventory_fn is not None:
         initial_inventory_fn(state, None)
 
@@ -275,6 +277,7 @@ def run_rollout(
             demand_override=demand_batch,
             lead_time_override=lt_batch,
             compute_detailed_costs=store_trajectories,
+            buffers=step_buffers,
         )
 
         # Unpack: when detailed costs are requested, step returns a tuple.

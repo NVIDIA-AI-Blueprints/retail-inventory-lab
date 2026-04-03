@@ -23,6 +23,8 @@ MDP element: transition function.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import torch
 from torch import Tensor
 
@@ -32,6 +34,9 @@ from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.rationing import proportional_rationing
 from inventory_lab.sim.state import SimState
+
+if TYPE_CHECKING:
+    from inventory_lab.sim.buffers import StepBuffers
 
 
 def step(
@@ -46,6 +51,7 @@ def step(
     demand_override: Tensor | None = None,
     lead_time_override: Tensor | None = None,
     compute_detailed_costs: bool = False,
+    buffers: StepBuffers | None = None,
 ) -> Tensor | tuple[Tensor, Tensor]:
     """Execute one period of the inventory MDP transition in-place on *state*.
 
@@ -89,6 +95,12 @@ def step(
         Optional pre-sampled lead-time tensor, shape ``(B, E, K)`` or
         ``(E, K)`` int64.  When provided, Step 6 uses this instead of
         calling ``lead_time_module``.
+    buffers:
+        Optional :class:`~inventory_lab.sim.buffers.StepBuffers` holding
+        pre-allocated scratch tensors.  When provided, per-step
+        ``torch.zeros`` calls are replaced by in-place ``.zero_()`` on
+        these buffers, reducing GPU allocator pressure.  When ``None``,
+        fresh tensors are allocated each step (backwards compatible).
 
     Returns
     -------
@@ -115,7 +127,10 @@ def step(
     # ------------------------------------------------------------------
     arrivals_ek = state.pipeline[:, :, :, 0]  # (B, E, K)
     edge_dst_exp = graph.edge_dst.view(1, E, 1).expand(B, E, K)  # (B, E, K)
-    arrivals = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
+    if buffers is not None:
+        arrivals = buffers.arrivals.zero_()
+    else:
+        arrivals = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
     arrivals.scatter_add_(1, edge_dst_exp, arrivals_ek)
 
     # ------------------------------------------------------------------
@@ -137,6 +152,7 @@ def step(
     # ------------------------------------------------------------------
     a_bar = proportional_rationing(
         actions, inv_avail, graph, time_step=state.time_step,
+        buffers=buffers,
     )  # (B, E, K)
 
     state.realized_shipments = a_bar
@@ -147,7 +163,10 @@ def step(
     # Skip supplier-sourced edges (infinite stock).
     # ------------------------------------------------------------------
     edge_src_exp = graph.edge_src.view(1, E, 1).expand(B, E, K)  # (B, E, K)
-    deductions = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
+    if buffers is not None:
+        deductions = buffers.deductions.zero_()
+    else:
+        deductions = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
     deductions.scatter_add_(1, edge_src_exp, a_bar)
 
     # Zero out deductions for supplier nodes (do not decrement supplier stock).
@@ -161,7 +180,10 @@ def step(
     # at the realized lead-time bucket.
     # ------------------------------------------------------------------
     # Shift: new slot i = old slot i+1; slot L_max-1 becomes 0.
-    new_pipeline = torch.zeros(B, E, K, L_max, dtype=torch.float32, device=dev)
+    if buffers is not None:
+        new_pipeline = buffers.new_pipeline.zero_()
+    else:
+        new_pipeline = torch.zeros(B, E, K, L_max, dtype=torch.float32, device=dev)
     new_pipeline[:, :, :, :-1] = state.pipeline[:, :, :, 1:]
 
     # Insert new shipments at the lead-time bucket.
@@ -187,7 +209,10 @@ def step(
     # but GPU scatter_add_ accumulation can produce values like -1e-5.
     new_pipeline.clamp_(min=0.0)
 
-    state.pipeline = new_pipeline
+    if buffers is not None:
+        state.pipeline.copy_(new_pipeline)
+    else:
+        state.pipeline = new_pipeline
 
     # ------------------------------------------------------------------
     # Step 7. Sample demand.

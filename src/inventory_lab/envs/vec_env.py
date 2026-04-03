@@ -23,6 +23,7 @@ from torch import Tensor
 from inventory_lab.envs.actions import NonNegativityMethod, decode_actions
 from inventory_lab.envs.observations import ObservationConfig, build_obs, compute_obs_dim
 from inventory_lab.graph.types import CompiledGraph
+from inventory_lab.sim.buffers import StepBuffers
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.kpi import compute_episode_kpis
@@ -126,8 +127,9 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
             dtype=np.float32,
         )
 
-        # Lazily initialised state (created on first reset)
+        # Lazily initialised state and scratch buffers (created on first reset)
         self._state: SimState | None = None
+        self._buffers: StepBuffers | None = None
         self._needs_reset = True
 
     # ------------------------------------------------------------------
@@ -175,6 +177,9 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
 
         if self._state is None:
             self._state = SimState.zeros(
+                self._num_envs, self._graph, self._L_max, self._device
+            )
+            self._buffers = StepBuffers.create(
                 self._num_envs, self._graph, self._L_max, self._device
             )
         else:
@@ -234,6 +239,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
             episode_length=self._episode_length,
             cost_module=self._cost_module,
             generator=self._generator,
+            buffers=self._buffers,
         )
         # step() returns Tensor when compute_detailed_costs=False (default)
         assert isinstance(reward, Tensor)

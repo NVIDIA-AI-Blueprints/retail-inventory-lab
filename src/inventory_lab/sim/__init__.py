@@ -1,5 +1,6 @@
 """Batched simulator state package."""
 
+from inventory_lab.sim.buffers import StepBuffers
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.kpi import compute_episode_kpis
@@ -15,6 +16,7 @@ __all__ = [
     "LeadTimeModule",
     "RolloutResult",
     "SimState",
+    "StepBuffers",
     "compute_episode_kpis",
     "proportional_rationing",
     "run_rollout",
