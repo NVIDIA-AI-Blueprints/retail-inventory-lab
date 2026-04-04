@@ -95,6 +95,23 @@ class TrainingParams(BaseModel):
         return v
 
 
+class ActionConfig(BaseModel):
+    """Action decoding settings for the RL policy."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    method: Literal["clamp", "softplus", "relu"] = "softplus"
+    scale: float = 30.0
+    round_to_int: bool = True
+
+    @field_validator("scale")
+    @classmethod
+    def scale_must_be_positive(cls, v: float) -> float:
+        if v <= 0:
+            raise ValueError(f"scale must be positive, got {v}")
+        return v
+
+
 class RuntimeConfig(BaseModel):
     """Training runtime and logging settings."""
 
@@ -122,11 +139,13 @@ class TrainingConfig(BaseModel):
     policy: PolicyArchConfig
     optimizer: OptimizerConfig
     training: TrainingParams
+    action: ActionConfig = ActionConfig()
     runtime: RuntimeConfig | None = None
     notes: Any | None = None
 
 
 __all__ = [
+    "ActionConfig",
     "OptimizerConfig",
     "PolicyArchConfig",
     "RuntimeConfig",

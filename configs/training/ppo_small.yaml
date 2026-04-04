@@ -30,10 +30,15 @@ training:
   log_std_min: -2.0                  # std ≈ 0.14 floor
   log_std_max: 1.5                   # std ≈ 4.48 ceiling (prevents overly noisy actions)
 
+action:
+  method: softplus     # clamp | softplus | relu
+  scale: 30.0          # multiplicative scaling post-non-negativity
+  round_to_int: true   # integer projection for replenishment quantities
+
 runtime:
   device: cuda:0
   mixed_precision: true
-  checkpoint_every_updates: 10
+  checkpoint_every_updates: 50
   log_every_updates: 2
   eval_every_updates: 100
   eval_episodes: 20

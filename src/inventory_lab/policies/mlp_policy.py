@@ -199,7 +199,7 @@ class MLPRolloutPolicy:
         obs_config: ObservationConfig,
         obs_normalizer: RunningMeanStd | None = None,
         action_method: NonNegativityMethod | None = None,
-        action_scale: float = 1.0,
+        action_scale: float = 30.0,
         action_round_to_int: bool = True,
     ) -> None:
         from inventory_lab.envs.actions import NonNegativityMethod as _NNM

@@ -278,6 +278,64 @@ class TestValidation:
 
 
 # ---------------------------------------------------------------------------
+# Tests: softplus + scale=30 (action-plan fix for zero fill rate)
+# ---------------------------------------------------------------------------
+
+
+class TestSoftplusScale30:
+    """Verify softplus + scale=30 produces demand-scale action magnitudes."""
+
+    def test_zero_input_produces_demand_scale(self, graph):
+        """Raw output 0 -> softplus(0)*30 = ~20.8, rounds to 21."""
+        dev = _dev(graph)
+        F = graph.num_actions
+        raw = torch.zeros(1, F, device=dev)
+        result = decode_actions(
+            raw, graph, method=NonNegativityMethod.SOFTPLUS, scale=30.0, round_to_int=True,
+        )
+        assert (result == 21.0).all()
+
+    def test_positive_input_range(self, graph):
+        """Raw outputs in [0, 3] produce actions in [21, 91] range."""
+        dev = _dev(graph)
+        F = graph.num_actions
+        raw_vals = [0.0, 1.0, 2.0, 3.0]
+        expected_rounded = [21.0, 39.0, 64.0, 91.0]
+        for rv, exp in zip(raw_vals, expected_rounded, strict=True):
+            raw = torch.full((1, F), rv, device=dev)
+            result = decode_actions(
+                raw, graph, method=NonNegativityMethod.SOFTPLUS,
+                scale=30.0, round_to_int=True,
+            )
+            torch.testing.assert_close(
+                result[0, 0], torch.tensor(exp, device=dev),
+            )
+
+    def test_negative_input_small_output(self, graph):
+        """Raw output -4 -> softplus(-4)*30 ≈ 0.5, rounds to 1."""
+        dev = _dev(graph)
+        F = graph.num_actions
+        raw = torch.full((1, F), -4.0, device=dev)
+        result = decode_actions(
+            raw, graph, method=NonNegativityMethod.SOFTPLUS, scale=30.0, round_to_int=True,
+        )
+        assert (result <= 1.0).all()
+        assert (result >= 0.0).all()
+
+    def test_gradient_flows_everywhere(self, graph):
+        """Softplus + scale=30 preserves gradients for all raw outputs."""
+        dev = _dev(graph)
+        F = graph.num_actions
+        raw = torch.randn(4, F, device=dev, requires_grad=True)
+        result = decode_actions(
+            raw, graph, method=NonNegativityMethod.SOFTPLUS, scale=30.0, round_to_int=False,
+        )
+        result.sum().backward()
+        assert raw.grad is not None
+        assert (raw.grad > 0.0).all(), "All grads must be positive"
+
+
+# ---------------------------------------------------------------------------
 # GPU smoke
 # ---------------------------------------------------------------------------
 
