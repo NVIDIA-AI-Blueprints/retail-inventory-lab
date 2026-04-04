@@ -396,17 +396,20 @@ class TestPPOConfig:
     """Config construction and YAML parsing."""
 
     def test_from_yaml(self):
-        """Load config from the real ppo_small.yaml."""
+        """Load config from the real ppo_small.yaml and verify round-trip."""
         path = CONFIGS_DIR / "training" / "ppo_small.yaml"
         with open(path) as f:
             raw = yaml.safe_load(f)
         cfg = PPOConfig.from_yaml(raw)
-        assert cfg.total_steps == 500_000_000
-        assert cfg.rollout_length == 128
-        assert cfg.gamma == 0.997
-        assert cfg.lr == 3e-4
-        assert cfg.clip_ratio == 0.2
-        assert cfg.mixed_precision is True
+        t = raw["training"]
+        o = raw["optimizer"]
+        r = raw.get("runtime", {})
+        assert cfg.total_steps == t["total_steps"]
+        assert cfg.rollout_length == t["rollout_length"]
+        assert cfg.gamma == t["gamma"]
+        assert cfg.lr == o["lr"]
+        assert cfg.clip_ratio == t["clip_ratio"]
+        assert cfg.mixed_precision is r.get("mixed_precision", False)
 
     def test_defaults(self):
         """Default config has sensible values."""

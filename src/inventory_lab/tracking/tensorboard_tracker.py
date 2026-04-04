@@ -28,16 +28,22 @@ class TensorBoardTracker:
         self._params: dict[str, Any] = {}
 
     def start_run(
-        self, run_name: str | None = None, params: dict[str, Any] | None = None
+        self,
+        run_name: str | None = None,
+        params: dict[str, Any] | None = None,
+        log_dir: str | None = None,
     ) -> None:
-        log_dir = self._log_dir
-        if run_name:
-            log_dir = str(Path(self._log_dir) / run_name)
-            self._run_name = run_name
-        self._writer = SummaryWriter(log_dir=log_dir)
+        if log_dir is not None:
+            resolved_dir = log_dir
+        elif run_name:
+            resolved_dir = str(Path(self._log_dir) / run_name)
+        else:
+            resolved_dir = self._log_dir
+        self._run_name = run_name
+        self._writer = SummaryWriter(log_dir=resolved_dir)
         if params:
             self._params.update(params)
-        _log.debug("TensorBoard run started: %s", log_dir)
+        _log.debug("TensorBoard run started: %s", resolved_dir)
 
     def log_params(self, params: dict[str, Any]) -> None:
         self._params.update(params)

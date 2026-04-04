@@ -30,7 +30,10 @@ class MLflowTracker:
         self._run: mlflow.ActiveRun | None = None
 
     def start_run(
-        self, run_name: str | None = None, params: dict[str, Any] | None = None
+        self,
+        run_name: str | None = None,
+        params: dict[str, Any] | None = None,
+        log_dir: str | None = None,
     ) -> None:
         name = run_name or self._config.run_name
         tags = dict(self._config.tags) if self._config.tags else None

@@ -23,7 +23,12 @@ class Tracker(Protocol):
     All backends (TensorBoard, MLflow, etc.) implement this interface.
     """
 
-    def start_run(self, run_name: str | None = None, params: dict[str, Any] | None = None) -> None:
+    def start_run(
+        self,
+        run_name: str | None = None,
+        params: dict[str, Any] | None = None,
+        log_dir: str | None = None,
+    ) -> None:
         """Start a tracking run, optionally logging initial parameters."""
         ...
 
@@ -58,10 +63,15 @@ class CompositeTracker:
     def __init__(self, trackers: list[Tracker]) -> None:
         self._trackers = list(trackers)
 
-    def start_run(self, run_name: str | None = None, params: dict[str, Any] | None = None) -> None:
+    def start_run(
+        self,
+        run_name: str | None = None,
+        params: dict[str, Any] | None = None,
+        log_dir: str | None = None,
+    ) -> None:
         for t in self._trackers:
             try:
-                t.start_run(run_name=run_name, params=params)
+                t.start_run(run_name=run_name, params=params, log_dir=log_dir)
             except Exception:
                 _log.warning("Tracker %s failed on start_run", type(t).__name__, exc_info=True)
 

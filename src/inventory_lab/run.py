@@ -154,10 +154,18 @@ def run_train(
 
     device, graph = _resolve_and_validate(config)
 
+    # Create output directory upfront so checkpoints, TensorBoard events,
+    # and the manifest all land in the same place.
+    checkpoint_dir: str | None = None
+    if output_dir is not None:
+        checkpoint_dir = str(output_dir)
+        Path(checkpoint_dir).mkdir(parents=True, exist_ok=True)
+
     tracker = _build_tracker(config)
     tracker.start_run(
         run_name=f"train_{config.metadata.name}",
         params=_config_params(config),
+        log_dir=checkpoint_dir,
     )
 
     manifest = build_manifest(
@@ -199,7 +207,6 @@ def run_train(
         t = config.training.training
         o = config.training.optimizer
         r = config.training.runtime
-        checkpoint_dir = str(output_dir) if output_dir is not None else None
 
         ppo_cfg = PPOConfig(
             total_steps=t.total_steps,
@@ -342,10 +349,16 @@ def run_evaluate(
         run_type = "baseline"
 
     # --- Tracking & manifest ---
+    eval_log_dir: str | None = None
+    if output_dir is not None:
+        eval_log_dir = str(output_dir)
+        Path(eval_log_dir).mkdir(parents=True, exist_ok=True)
+
     tracker = _build_tracker(config)
     tracker.start_run(
         run_name=f"{run_type}_{config.metadata.name}",
         params=_config_params(config),
+        log_dir=eval_log_dir,
     )
 
     extra = {"checkpoint": str(checkpoint)} if checkpoint is not None else {}
