@@ -169,6 +169,68 @@ class TestScale:
 
 
 # ---------------------------------------------------------------------------
+# Tests: integer rounding
+# ---------------------------------------------------------------------------
+
+
+class TestRoundToInt:
+    """round_to_int projects actions to nearest integer (float32)."""
+
+    @pytest.mark.parametrize("method", list(NonNegativityMethod))
+    def test_round_produces_integers(self, graph, method):
+        dev = _dev(graph)
+        F = graph.num_actions
+        raw = torch.randn(B, F, device=dev) * 5.0
+        result = decode_actions(raw, graph, method=method, round_to_int=True)
+        torch.testing.assert_close(result, result.round())
+
+    @pytest.mark.parametrize("method", list(NonNegativityMethod))
+    def test_round_preserves_nonnegativity(self, graph, method):
+        dev = _dev(graph)
+        F = graph.num_actions
+        raw = torch.randn(B, F, device=dev) * 10.0 - 5.0
+        result = decode_actions(raw, graph, method=method, round_to_int=True)
+        assert (result >= 0.0).all()
+
+    def test_round_with_scale(self, graph):
+        dev = _dev(graph)
+        F = graph.num_actions
+        raw = torch.ones(B, F, device=dev) * 1.7
+        result = decode_actions(
+            raw, graph, method=NonNegativityMethod.CLAMP, scale=2.0, round_to_int=True,
+        )
+        torch.testing.assert_close(result, torch.full((B, F), 3.0, device=dev))
+
+    def test_round_false_preserves_fractional(self, graph):
+        """Default round_to_int=False keeps fractional values."""
+        dev = _dev(graph)
+        F = graph.num_actions
+        raw = torch.ones(1, F, device=dev) * 2.7
+        result = decode_actions(raw, graph, method=NonNegativityMethod.CLAMP, round_to_int=False)
+        torch.testing.assert_close(result[0, 0], torch.tensor(2.7, device=dev))
+
+    def test_round_dtype_stays_float32(self, graph):
+        dev = _dev(graph)
+        F = graph.num_actions
+        raw = torch.randn(B, F, device=dev)
+        result = decode_actions(raw, graph, round_to_int=True)
+        assert result.dtype == torch.float32
+
+    def test_round_exact_values(self, graph):
+        """Check specific rounding: 0.4->0, 0.5->0, 1.5->2 (banker's rounding)."""
+        dev = _dev(graph)
+        F = graph.num_actions
+        raw = torch.zeros(1, F, device=dev)
+        raw[0, 0] = 0.4
+        raw[0, 1] = 2.6
+        raw[0, 2] = 3.0
+        result = decode_actions(raw, graph, method=NonNegativityMethod.CLAMP, round_to_int=True)
+        assert result[0, 0] == 0.0
+        assert result[0, 1] == 3.0
+        assert result[0, 2] == 3.0
+
+
+# ---------------------------------------------------------------------------
 # Tests: shape and dtype
 # ---------------------------------------------------------------------------
 

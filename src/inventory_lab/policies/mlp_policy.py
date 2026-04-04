@@ -19,10 +19,18 @@ All tensors stay on device — no .cpu() or .numpy() in the forward path.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import torch
 import torch.nn as nn
 from torch import Tensor
+
+if TYPE_CHECKING:
+    from inventory_lab.envs.actions import NonNegativityMethod
+    from inventory_lab.envs.observations import ObservationConfig
+    from inventory_lab.graph.types import CompiledGraph
+    from inventory_lab.sim.state import SimState
+    from inventory_lab.training.rollout_buffer import RunningMeanStd
 
 _ACTIVATIONS: dict[str, type[nn.Module]] = {
     "relu": nn.ReLU,
@@ -73,8 +81,8 @@ class MLPPolicy(nn.Module):
     -------
     Calling ``forward(obs)`` returns ``(action_mean, value)``:
     - ``action_mean``: shape ``(B, action_dim)``, raw means for a diagonal
-      Gaussian.  Non-negativity enforcement happens downstream in
-      ``envs.actions.decode_actions``.
+      Gaussian.  Non-negativity enforcement and integer rounding happen
+      downstream in ``envs.actions.decode_actions``.
     - ``value``: shape ``(B, 1)``, state-value estimate.
 
     The log-std is a learnable parameter (not state-dependent) of shape
@@ -176,4 +184,50 @@ class MLPPolicy(nn.Module):
         return dist, value
 
 
-__all__ = ["MLPPolicy"]
+class MLPRolloutPolicy:
+    """Adapter: wraps MLPPolicy behind the Policy(SimState -> Tensor) protocol.
+
+    Applies observation construction, optional normalization, forward pass,
+    and action decoding (non-negativity, scaling, and integer rounding) --
+    the same pipeline that InventoryVecEnv.step uses during training.
+    """
+
+    def __init__(
+        self,
+        policy: MLPPolicy,
+        graph: CompiledGraph,
+        obs_config: ObservationConfig,
+        obs_normalizer: RunningMeanStd | None = None,
+        action_method: NonNegativityMethod | None = None,
+        action_scale: float = 1.0,
+        action_round_to_int: bool = True,
+    ) -> None:
+        from inventory_lab.envs.actions import NonNegativityMethod as _NNM
+
+        self._policy = policy
+        self._graph = graph
+        self._obs_config = obs_config
+        self._obs_normalizer = obs_normalizer
+        self._action_method = action_method if action_method is not None else _NNM.SOFTPLUS
+        self._action_scale = action_scale
+        self._action_round_to_int = action_round_to_int
+
+    @torch.no_grad()
+    def __call__(self, state: SimState) -> Tensor:
+        from inventory_lab.envs.actions import decode_actions
+        from inventory_lab.envs.observations import build_obs
+
+        obs = build_obs(state, self._graph, self._obs_config)
+        if self._obs_normalizer is not None:
+            obs = self._obs_normalizer.normalize(obs)
+        action_mean, _value = self._policy(obs)
+        return decode_actions(
+            action_mean,
+            self._graph,
+            method=self._action_method,
+            scale=self._action_scale,
+            round_to_int=self._action_round_to_int,
+        )
+
+
+__all__ = ["MLPPolicy", "MLPRolloutPolicy"]

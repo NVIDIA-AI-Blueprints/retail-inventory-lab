@@ -1,7 +1,12 @@
 """Evaluation: Monte Carlo runner, KPI reporting, and experiment manifests."""
 
 from inventory_lab.evaluation.manifest import ExperimentManifest, build_manifest
-from inventory_lab.evaluation.monte_carlo import MonteCarloResult, run_monte_carlo_evaluation
+from inventory_lab.evaluation.monte_carlo import (
+    MonteCarloResult,
+    aggregate_evaluation_summary,
+    episode_records_from_kpi_batch_row,
+    run_monte_carlo_evaluation,
+)
 from inventory_lab.evaluation.reporting import (
     log_to_tensorboard,
     print_summary_table,
@@ -11,7 +16,9 @@ from inventory_lab.evaluation.reporting import (
 __all__ = [
     "ExperimentManifest",
     "MonteCarloResult",
+    "aggregate_evaluation_summary",
     "build_manifest",
+    "episode_records_from_kpi_batch_row",
     "log_to_tensorboard",
     "print_summary_table",
     "run_monte_carlo_evaluation",

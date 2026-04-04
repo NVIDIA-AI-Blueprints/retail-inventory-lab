@@ -79,20 +79,55 @@ def save_results(
     _log.info("Saved summary to %s", summary_path)
 
     # --- episodes.parquet ---
+    # Always write so the KPI dashboard (strict file check) can load the run.
     if result.episode_records:
         episodes_df = pd.DataFrame(result.episode_records)
-        episodes_path = run_dir / "episodes.parquet"
-        episodes_df.to_parquet(episodes_path, index=False)
-        _log.info("Saved %d episode records to %s", len(episodes_df), episodes_path)
+    else:
+        episodes_df = pd.DataFrame(
+            columns=[
+                "episode_id",
+                "seed",
+                "master_seed",
+                "episode_seed",
+                "total_cost",
+                "holding_cost",
+                "lost_sales_cost",
+                "fixed_cost",
+                "variable_cost",
+                "shipping_cost",
+                "fill_rate",
+                "service_level",
+                "stockout_events",
+                "inventory_turns",
+                "working_capital_proxy",
+            ]
+        )
+    episodes_path = run_dir / "episodes.parquet"
+    episodes_df.to_parquet(episodes_path, index=False)
+    _log.info("Saved %d episode records to %s", len(episodes_df), episodes_path)
 
     # --- node_sku_kpis.parquet ---
     if result.node_sku_records:
         node_sku_df = pd.DataFrame(result.node_sku_records)
-        node_sku_path = run_dir / "node_sku_kpis.parquet"
-        node_sku_df.to_parquet(node_sku_path, index=False)
-        _log.info(
-            "Saved %d node-SKU records to %s", len(node_sku_df), node_sku_path
+    else:
+        node_sku_df = pd.DataFrame(
+            columns=[
+                "episode_id",
+                "node",
+                "node_idx",
+                "sku_idx",
+                "sku_id",
+                "fill_rate",
+                "stockout_rate",
+                "cumulative_lost_sales",
+                "cumulative_demand",
+            ]
         )
+    node_sku_path = run_dir / "node_sku_kpis.parquet"
+    node_sku_df.to_parquet(node_sku_path, index=False)
+    _log.info(
+        "Saved %d node-SKU records to %s", len(node_sku_df), node_sku_path
+    )
 
     # --- trajectories/ (optional) ---
     _save_trajectories(result, run_dir)

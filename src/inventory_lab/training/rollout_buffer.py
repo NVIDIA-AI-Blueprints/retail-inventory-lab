@@ -209,29 +209,25 @@ class RolloutBuffer:
         self.dones[self._step] = done
         self._step += 1
 
-    def compute_gae(self, next_value: Tensor, next_done: Tensor) -> None:
+    def compute_gae(self, next_value: Tensor, next_done: Tensor | None = None) -> None:
         """Compute GAE advantages and returns in-place.
 
         Parameters
         ----------
         next_value: (B,) — value estimate at step T (bootstrap).
-        next_done: (B,) bool — done flag at step T.
+        next_done: Unused, kept for API compatibility.
         """
         gae = torch.zeros(self.num_envs, device=self.device)
         for t in reversed(range(self.rollout_length)):
-            if t == self.rollout_length - 1:
-                next_val = next_value
-                next_nonterminal = (~next_done).float()
-            else:
-                next_val = self.values[t + 1]
-                next_nonterminal = (~self.dones[t + 1]).float()
+            nonterminal = (~self.dones[t]).float()
+            next_val = next_value if t == self.rollout_length - 1 else self.values[t + 1]
 
             delta = (
                 self.rewards[t]
-                + self.gamma * next_val * next_nonterminal
+                + self.gamma * next_val * nonterminal
                 - self.values[t]
             )
-            gae = delta + self.gamma * self.gae_lambda * next_nonterminal * gae
+            gae = delta + self.gamma * self.gae_lambda * nonterminal * gae
             self.advantages[t] = gae
 
         self.returns[:] = self.advantages + self.values

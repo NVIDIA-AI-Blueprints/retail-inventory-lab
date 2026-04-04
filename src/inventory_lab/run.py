@@ -310,21 +310,42 @@ def run_evaluate(
 ) -> Any:
     """Evaluate a trained policy checkpoint via Monte Carlo rollouts.
 
-    Loads the checkpoint, builds the environment, and runs evaluation episodes
-    using the trained policy instead of the (s,S) baseline.
+    Loads the checkpoint, wraps the MLP in an :class:`MLPRolloutPolicy`
+    adapter satisfying the ``Policy(SimState -> Tensor)`` protocol, and
+    delegates to :func:`run_rollout` -- the same path used by baseline
+    evaluation.  This gives trajectory capture, ``costs_by_node_sku``,
+    and all KPIs for free.
 
-    Returns a list of per-episode record dicts.
+    When ``output_dir`` is set, writes the same artifact layout as baseline
+    evaluation (``summary.json``, ``episodes.parquet``,
+    ``node_sku_kpis.parquet``, and optional ``trajectories/``) under
+    ``<output_dir>/<experiment_name>/<timestamp>/`` for the KPI dashboard.
+
+    Returns
+    -------
+    MonteCarloResult
+        Same structure as :func:`run_baseline`, with populated
+        ``rollout_results`` (including trajectory data when requested).
     """
     import math
-    import statistics
+    import time
 
     import torch
 
-    from inventory_lab.envs.vec_env import InventoryVecEnv
-    from inventory_lab.policies.mlp_policy import MLPPolicy
+    from inventory_lab.envs.observations import ObservationConfig, compute_obs_dim
+    from inventory_lab.evaluation.monte_carlo import (
+        MonteCarloResult,
+        _aggregate_summary,
+        _build_initial_inventory_fn,
+        _extract_node_sku_records,
+        _kpi_dict_to_flat_record,
+    )
+    from inventory_lab.evaluation.reporting import print_summary_table, save_results
+    from inventory_lab.policies.mlp_policy import MLPPolicy, MLPRolloutPolicy
     from inventory_lab.sim.costs import CostModule
     from inventory_lab.sim.demand import DemandSampler
     from inventory_lab.sim.lead_time import LeadTimeModule
+    from inventory_lab.sim.rollout import run_rollout
     from inventory_lab.training.rollout_buffer import RunningMeanStd
 
     config = load_experiment(experiment_yaml)
@@ -346,33 +367,24 @@ def run_evaluate(
         extra={"checkpoint": str(checkpoint)},
     )
 
+    wall_start = time.perf_counter()
+
     try:
         # Build simulator components
+        sim_cfg = config.simulator
         cost_module = CostModule(config.cost, graph, device=device)
         demand_sampler = DemandSampler(config.demand, graph, device=device)
         lead_time_module = LeadTimeModule(config.lead_time, graph, device=device)
 
-        # Build environment (for shape info)
-        sim_cfg = config.simulator
-        env = InventoryVecEnv(
-            num_envs=sim_cfg.num_envs,
-            episode_length=sim_cfg.episode_horizon,
-            graph=graph,
-            cost_module=cost_module,
-            demand_sampler=demand_sampler,
-            lead_time_module=lead_time_module,
-            device=device,
-            seed=config.metadata.seed,
-        )
+        # Build observation config (same as InventoryVecEnv constructor)
+        obs_config = ObservationConfig(episode_length=sim_cfg.episode_horizon)
+        obs_dim = compute_obs_dim(graph, obs_config)
 
         # Load policy from checkpoint
-        obs_shape = env.observation_space.shape
-        act_shape = env.action_space.shape
-        assert obs_shape is not None and act_shape is not None
         policy_cfg = config.training.policy
         policy = MLPPolicy(
-            obs_dim=obs_shape[-1],
-            action_dim=act_shape[-1],
+            obs_dim=obs_dim,
+            action_dim=graph.num_actions,
             hidden_sizes=policy_cfg.hidden_sizes,
             activation=policy_cfg.activation,
         ).to(device)
@@ -393,109 +405,163 @@ def run_evaluate(
             obs_normalizer.var = on["var"].to(device)
             obs_normalizer.count = on["count"].to(device)
 
-        # Run evaluation rollouts using the trained policy.
-        # Uses the same batched pattern as PPOTrainer.evaluate(): all
-        # num_envs environments run in parallel with auto-reset, and
-        # completed episodes are collected as they terminate.
+        # Wrap in adapter satisfying Policy(SimState -> Tensor) protocol
+        adapter = MLPRolloutPolicy(
+            policy=policy,
+            graph=graph,
+            obs_config=obs_config,
+            obs_normalizer=obs_normalizer,
+        )
+
+        # Initial inventory function (same as monte_carlo path)
+        initial_inv_fn = _build_initial_inventory_fn(sim_cfg, graph, device)
+
+        # Run rollouts per seed (same structure as run_monte_carlo_evaluation)
         eval_cfg = config.evaluation
         seeds = eval_cfg.seeds
         num_episodes = eval_cfg.num_episodes
         episodes_per_seed = math.ceil(num_episodes / len(seeds))
 
-        # On-device accumulators — single host transfer at the end.
-        cost_batches: list[torch.Tensor] = []
-        seed_batches: list[list[float]] = []
+        all_rollout_results = []
         all_episode_records: list[dict[str, float]] = []
-        completed = 0
+        all_node_sku_records: list[dict[str, Any]] = []
+        total_collected = 0
+        global_episode_id = 0
 
-        for _seed_idx, seed in enumerate(seeds):
-            if completed >= num_episodes:
+        for seed_idx, seed in enumerate(seeds):
+            if total_collected >= num_episodes:
                 break
-            remaining = num_episodes - completed
+
+            remaining = num_episodes - total_collected
             eps_this_seed = min(episodes_per_seed, remaining)
+            num_envs = min(sim_cfg.num_envs, eps_this_seed)
 
-            obs, _ = env.reset(seed=seed)
-            current_returns = torch.zeros(env.num_envs, device=device)
-            seed_completed = 0
+            rng = torch.Generator()
+            rng.manual_seed(seed)
+            ep_seeds = [
+                int(torch.randint(0, 2**31, (1,), generator=rng).item())
+                for _ in range(eps_this_seed)
+            ]
 
-            with torch.no_grad():
-                while seed_completed < eps_this_seed:
-                    policy_obs = obs
-                    if obs_normalizer is not None:
-                        policy_obs = obs_normalizer.normalize(obs)
-                    action_mean, _value = policy(policy_obs)
-                    obs, reward, terminated, _truncated, info = env.step(
-                        action_mean
-                    )
-                    current_returns += reward
+            _log.info(
+                "  Seed %d/%d (master=%d): collecting %d episodes with %d envs",
+                seed_idx + 1, len(seeds), seed, eps_this_seed, num_envs,
+            )
 
-                    if terminated.any():
-                        done_idx = terminated.nonzero(as_tuple=False).squeeze(-1)
-                        n_done = done_idx.numel()
-                        take = min(n_done, eps_this_seed - seed_completed)
-                        done_idx = done_idx[:take]
+            result = run_rollout(
+                num_envs=num_envs,
+                episode_horizon=sim_cfg.episode_horizon,
+                device=device,
+                graph=graph,
+                policy=adapter,
+                cost_module=cost_module,
+                demand_sampler=demand_sampler,
+                lead_time_module=lead_time_module,
+                num_episodes=eps_this_seed,
+                seeds=ep_seeds,
+                store_trajectories=store_trajectories,
+                initial_inventory_fn=initial_inv_fn,
+            )
+            all_rollout_results.append(result)
 
-                        # Collect costs on-device, defer host transfer
-                        if "kpis" in info and "total_cost" in info["kpis"]:
-                            cost_batches.append(
-                                info["kpis"]["total_cost"][done_idx].clone()
-                            )
-                        else:
-                            cost_batches.append(
-                                (-current_returns[done_idx]).clone()
-                            )
+            for _i, kpis in enumerate(result.episode_kpis):
+                ep_seed = (
+                    result.episode_seeds[_i]
+                    if _i < len(result.episode_seeds)
+                    else -1
+                )
+                rec = _kpi_dict_to_flat_record(
+                    kpis,
+                    episode_id=global_episode_id,
+                    master_seed=seed,
+                    episode_seed=ep_seed,
+                )
+                all_episode_records.append(rec)
 
-                        seed_batches.append(
-                            [float(seed)] * take
-                        )
-                        current_returns[done_idx] = 0.0
-                        seed_completed += take
+                node_sku_recs = _extract_node_sku_records(
+                    kpis, episode_id=global_episode_id, graph=graph,
+                )
+                all_node_sku_records.extend(node_sku_recs)
+                global_episode_id += 1
 
-            completed += seed_completed
-
-        # Single host transfer: build per-episode records
-        if cost_batches:
-            all_costs = torch.cat(cost_batches).cpu().tolist()
-            all_seeds: list[float] = []
-            for sb in seed_batches:
-                all_seeds.extend(sb)
-            for ep_idx, (cost_val, seed_val) in enumerate(
-                zip(all_costs, all_seeds, strict=True)
-            ):
-                all_episode_records.append({
-                    "episode_id": float(ep_idx),
-                    "seed": seed_val,
-                    "total_cost": cost_val,
-                })
+            total_collected += result.num_episodes
 
         all_episode_records = all_episode_records[:num_episodes]
 
-        # Log evaluation metrics to tracker
+        wall_end = time.perf_counter()
+        wall_seconds = wall_end - wall_start
+
+        summary = _aggregate_summary(all_episode_records, config.evaluation)
+
+        mc_result = MonteCarloResult(
+            summary=summary,
+            episode_records=all_episode_records,
+            node_sku_records=all_node_sku_records[:],
+            rollout_results=all_rollout_results,
+            wall_clock_seconds=wall_seconds,
+            config=config,
+            metadata={
+                "device": device,
+                "num_seeds": len(seeds),
+                "num_episodes": len(all_episode_records),
+                "num_envs_per_rollout": sim_cfg.num_envs,
+                "episode_horizon": sim_cfg.episode_horizon,
+                "policy": "mlp_checkpoint",
+                "checkpoint": str(checkpoint),
+                "node_labels_by_idx": [
+                    graph.node_idx_to_name.get(i, f"node_{i}")
+                    for i in range(graph.num_nodes)
+                ],
+                "sku_ids_by_idx": [
+                    sid
+                    for sid, _ in sorted(
+                        graph.sku_id_to_idx.items(), key=lambda x: x[1]
+                    )
+                ],
+                "serviceable_sku_ids_by_node": {
+                    name: sorted(skus)
+                    for name, skus in graph.serviceable_skus_by_node().items()
+                },
+                "retailer_node_indices": graph.retailer_mask.nonzero(
+                    as_tuple=False
+                ).flatten().tolist(),
+            },
+        )
+
+        print_summary_table(mc_result)
+        tracker.log_summary(mc_result.summary)
+
         if all_episode_records:
             costs = [r["total_cost"] for r in all_episode_records]
-            mean_cost = statistics.mean(costs)
-            std_cost = statistics.stdev(costs) if len(costs) > 1 else 0.0
+            mean_c = sum(costs) / len(costs)
+            var_c = sum((c - mean_c) ** 2 for c in costs)
+            std_c = (var_c / (len(costs) - 1)) ** 0.5 if len(costs) > 1 else 0.0
             tracker.log_metrics({
-                "eval/mean_cost": mean_cost,
-                "eval/std_cost": std_cost,
+                "eval/mean_cost": mean_c,
+                "eval/std_cost": std_c,
                 "eval/num_episodes": float(len(costs)),
             })
             _log.info(
                 "Evaluation: %d episodes, mean cost=%.2f, std=%.2f",
-                len(costs), mean_cost, std_cost,
+                len(costs), mean_c, std_c,
             )
-            manifest.extra["mean_cost"] = mean_cost
-            manifest.extra["std_cost"] = std_cost
+            manifest.extra["mean_cost"] = mean_c
+            manifest.extra["std_cost"] = std_c
             manifest.extra["num_episodes"] = len(costs)
 
-        manifest.finalize()
+        manifest.finalize(wall_clock_seconds=wall_seconds)
         if output_dir is not None:
-            manifest_path = manifest.save(Path(output_dir))
-            tracker.log_artifact(manifest_path)
+            results_dir = save_results(
+                mc_result, output_dir=output_dir, manifest=manifest,
+            )
+            if results_dir is not None:
+                _log.info("Evaluation artifacts saved to %s", results_dir)
+                tracker.log_artifact(results_dir / "summary.json")
+                tracker.log_artifact(results_dir / "manifest.json")
     finally:
         tracker.end_run()
 
-    return all_episode_records
+    return mc_result
 
 
 # ---------------------------------------------------------------------------

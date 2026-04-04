@@ -334,6 +334,57 @@ def _scalar(t: Tensor) -> float:
     return float(t.detach().cpu().mean().item())
 
 
+_BATCH_LEVEL_KPI_KEYS = frozenset({"var_95", "cvar_95"})
+
+
+def _slice_kpis_batch_row(kpis: dict[str, Tensor], row: int) -> dict[str, Tensor]:
+    """Select one episode row from batched KPI tensors (vec-env terminal batch)."""
+    out: dict[str, Tensor] = {}
+    for k, v in kpis.items():
+        if k in _BATCH_LEVEL_KPI_KEYS:
+            continue
+        if not isinstance(v, Tensor):
+            continue
+        if v.dim() == 0:
+            continue
+        if v.shape[0] <= row:
+            raise ValueError(
+                f"KPI '{k}' batch dim {v.shape[0]} too small for row index {row}"
+            )
+        out[k] = v[row : row + 1]
+    return out
+
+
+def episode_records_from_kpi_batch_row(
+    kpis_batch: dict[str, Tensor],
+    row: int,
+    episode_id: int,
+    master_seed: int,
+    episode_seed: int,
+    graph: CompiledGraph,
+) -> tuple[dict[str, float], list[dict[str, Any]]]:
+    """Convert one row of batched terminal KPIs into flat + node-SKU dashboard records.
+
+    Used by neural-policy evaluation (:func:`~inventory_lab.run.run_evaluate`) where
+    :class:`~inventory_lab.envs.vec_env.InventoryVecEnv` returns batched
+    ``info["kpis"]`` for all finished environments in a step.
+    """
+    single = _slice_kpis_batch_row(kpis_batch, row)
+    flat = _kpi_dict_to_flat_record(
+        single, episode_id, master_seed, episode_seed
+    )
+    node_sku = _extract_node_sku_records(single, episode_id, graph)
+    return flat, node_sku
+
+
+def aggregate_evaluation_summary(
+    episode_records: list[dict[str, float]],
+    eval_cfg: Any,
+) -> dict[str, dict[str, float]]:
+    """Aggregate per-episode records using evaluation config (same as Monte Carlo)."""
+    return _aggregate_summary(episode_records, eval_cfg)
+
+
 def _extract_node_sku_records(
     kpis: dict[str, Tensor],
     episode_id: int,
@@ -475,4 +526,9 @@ def _aggregate_summary(
     return summary
 
 
-__all__ = ["MonteCarloResult", "run_monte_carlo_evaluation"]
+__all__ = [
+    "MonteCarloResult",
+    "aggregate_evaluation_summary",
+    "episode_records_from_kpi_batch_row",
+    "run_monte_carlo_evaluation",
+]

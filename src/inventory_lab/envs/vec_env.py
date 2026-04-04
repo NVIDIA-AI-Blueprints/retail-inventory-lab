@@ -87,6 +87,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         obs_config: ObservationConfig | None = None,
         action_method: NonNegativityMethod = NonNegativityMethod.CLAMP,
         action_scale: float = 1.0,
+        action_round_to_int: bool = True,
     ) -> None:
         super().__init__()
 
@@ -105,6 +106,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         )
         self._action_method = action_method
         self._action_scale = action_scale
+        self._action_round_to_int = action_round_to_int
 
         # RNG
         self._generator = torch.Generator(device=self._device)
@@ -130,6 +132,8 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         # Lazily initialised state and scratch buffers (created on first reset)
         self._state: SimState | None = None
         self._buffers: StepBuffers | None = None
+        self._pipe_buffer: Tensor | None = None
+        self._truncated: Tensor | None = None
         self._needs_reset = True
 
     # ------------------------------------------------------------------
@@ -182,6 +186,13 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
             self._buffers = StepBuffers.create(
                 self._num_envs, self._graph, self._L_max, self._device
             )
+            self._pipe_buffer = torch.zeros(
+                self._num_envs, self._graph.num_nodes, self._graph.num_skus,
+                dtype=torch.float32, device=self._device,
+            )
+            self._truncated = torch.zeros(
+                self._num_envs, dtype=torch.bool, device=self._device,
+            )
         else:
             # Reset all environments
             all_mask = torch.ones(
@@ -190,7 +201,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
             self._state.reset(all_mask)
 
         self._needs_reset = False
-        obs = build_obs(self._state, self._graph, self._obs_config)
+        obs = build_obs(self._state, self._graph, self._obs_config, pipe_buffer=self._pipe_buffer)
         info = self._build_info()
         return obs, info
 
@@ -227,6 +238,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
             self._graph,
             method=self._action_method,
             scale=self._action_scale,
+            round_to_int=self._action_round_to_int,
         )
 
         # --- Simulator transition (all semantics live here) ---
@@ -246,7 +258,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
 
         # Terminal flags (set by transition step 10)
         terminated = self._state.done.clone()  # (B,) bool
-        truncated = torch.zeros_like(terminated)  # always False
+        truncated = self._truncated  # pre-allocated, always False
 
         # Build info before auto-reset (so done envs still have their data)
         info = self._build_info(terminated_mask=terminated)
@@ -254,10 +266,14 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         # --- Masked auto-reset for done environments ---
         if terminated.any():
             # Save final observation for done envs (before reset zeros state)
-            info["final_obs"] = build_obs(self._state, self._graph, self._obs_config)[terminated]
+            final_obs = build_obs(
+                self._state, self._graph, self._obs_config,
+                pipe_buffer=self._pipe_buffer,
+            )
+            info["final_obs"] = final_obs[terminated]
             self._state.reset(terminated)
 
-        obs = build_obs(self._state, self._graph, self._obs_config)
+        obs = build_obs(self._state, self._graph, self._obs_config, pipe_buffer=self._pipe_buffer)
         return obs, reward, terminated, truncated, info
 
     # ------------------------------------------------------------------

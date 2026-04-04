@@ -87,3 +87,5 @@ Print a summary to the user:
 - Any risks or follow-up items
 
 **Do not commit changes.** The user decides when to commit.
+
+Delete the code-review.md file before the commit.

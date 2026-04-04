@@ -67,11 +67,13 @@ inventory-lab baseline configs/experiments/baseline_experiment.yaml
 # Train a centralized MLP policy with PPO
 inventory-lab train configs/experiments/baseline_experiment.yaml
 
-# Evaluate a trained checkpoint
-inventory-lab evaluate configs/experiments/baseline_experiment.yaml --checkpoint runs/best.pt
+# Evaluate a trained checkpoint (writes dashboard artifacts when -o is set)
+inventory-lab evaluate configs/experiments/baseline_experiment.yaml \
+  --checkpoint runs/my_run/checkpoint_000050.pt \
+  --output-dir artifacts/eval_runs
 
-# Launch the interactive KPI dashboard
-inventory-lab dashboard artifacts/eval_runs/<run-dir> --port 8050
+# Launch the interactive KPI dashboard (use the timestamped run folder)
+inventory-lab dashboard artifacts/eval_runs/<experiment_metadata_name>/<timestamp> --port 8050
 
 # Run a hyperparameter sweep (Ray Tune)
 inventory-lab sweep configs/tuning/sweep_ppo.yaml

@@ -87,6 +87,8 @@ def build_obs(
     state: SimState,
     graph: CompiledGraph,
     config: ObservationConfig,
+    *,
+    pipe_buffer: Tensor | None = None,
 ) -> Tensor:
     """Build a flat observation tensor from simulator state.
 
@@ -98,6 +100,10 @@ def build_obs(
         Compiled graph (read-only).
     config:
         Observation configuration controlling normalisation and features.
+    pipe_buffer:
+        Optional pre-allocated (B, N, K) tensor for pipeline scatter.
+        When provided, zeroed in-place and reused to avoid per-step
+        GPU allocation.
 
     Returns
     -------
@@ -120,9 +126,13 @@ def build_obs(
     dst = graph.edge_dst  # (E,) int64
     # Expand dst to (1, E, K) for scatter
     dst_expanded = dst.unsqueeze(0).unsqueeze(-1).expand(B, -1, K)  # (B, E, K)
-    pipe_per_node = torch.zeros(
-        B, N, K, dtype=torch.float32, device=state.inventory.device
-    )
+    if pipe_buffer is not None:
+        pipe_per_node = pipe_buffer
+        pipe_per_node.zero_()
+    else:
+        pipe_per_node = torch.zeros(
+            B, N, K, dtype=torch.float32, device=state.inventory.device
+        )
     pipe_per_node.scatter_add_(1, dst_expanded, pipe_per_edge)  # (B, N, K)
     pipe_flat = pipe_per_node.reshape(B, -1)  # (B, N*K)
     if config.pipeline_scale != 1.0:

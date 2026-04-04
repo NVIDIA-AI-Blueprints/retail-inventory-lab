@@ -144,7 +144,12 @@ def evaluate(
     trajectories: TrajectoriesOpt = False,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Evaluate a trained policy checkpoint."""
+    """Evaluate a trained policy checkpoint.
+
+    With ``--output-dir``, saves ``summary.json``, ``episodes.parquet``, and
+    ``node_sku_kpis.parquet`` under ``<output_dir>/<experiment_name>/<timestamp>/``
+    for ``inventory-lab dashboard``.
+    """
     _setup_logging(verbose)
     from inventory_lab.run import run_evaluate
 

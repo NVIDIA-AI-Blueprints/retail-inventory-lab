@@ -365,12 +365,7 @@ class PPOTrainer:
 
             # Bootstrap value for GAE (use normalized obs)
             _, next_value = self.policy.forward(self._normalize_obs(obs))
-            next_done = torch.zeros(
-                self.env.num_envs, dtype=torch.bool, device=self.device
-            )
-            self.buffer.compute_gae(
-                next_value.squeeze(-1), next_done
-            )
+            self.buffer.compute_gae(next_value.squeeze(-1))
 
         return obs
 
@@ -620,16 +615,16 @@ class PPOTrainer:
                     current_returns[done_idx] = 0.0
                     completed += take
 
-                    # Collect simulator KPIs (tensors over done envs)
+                    # Collect simulator KPIs (already subset to done envs)
                     if "kpis" in info:
                         kpis = info["kpis"]
                         if "total_cost" in kpis:
-                            cost_batches.append(kpis["total_cost"][done_idx])
+                            cost_batches.append(kpis["total_cost"][:take])
                         if "fill_rate" in kpis:
-                            fill_rate_batches.append(kpis["fill_rate"][done_idx])
+                            fill_rate_batches.append(kpis["fill_rate"][:take])
                         if "service_level" in kpis:
                             service_level_batches.append(
-                                kpis["service_level"][done_idx]
+                                kpis["service_level"][:take]
                             )
 
         # Single host transfer at evaluation boundary

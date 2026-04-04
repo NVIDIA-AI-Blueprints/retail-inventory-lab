@@ -244,6 +244,11 @@ def run_rollout(
     env_step = torch.zeros(B, dtype=torch.long, device=dev)
     batch_idx = torch.arange(B, device=dev)  # constant index vector
 
+    # Pre-allocated buffer for inbound action aggregation (trajectory recording)
+    inbound_buffer: Tensor | None = None
+    if store_trajectories:
+        inbound_buffer = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
+
     # Pre-allocate seeds on GPU to avoid per-reset CPU→GPU transfers
     all_seeds_t = torch.tensor(seeds, dtype=torch.long, device=dev) if seeds is not None else None
 
@@ -313,7 +318,8 @@ def run_rollout(
                 a_bar_valid = state.realized_shipments[valid]  # (V, E, K)
                 V = a_bar_valid.shape[0]
                 edge_dst_exp = graph.edge_dst.view(1, E, 1).expand(V, E, K)
-                inbound = torch.zeros(V, N, K, dtype=torch.float32, device=dev)
+                inbound = inbound_buffer[:V]  # type: ignore[index]
+                inbound.zero_()
                 inbound.scatter_add_(1, edge_dst_exp, a_bar_valid)
                 traj_actions_nk[vi, vt] = inbound  # type: ignore[index]
 

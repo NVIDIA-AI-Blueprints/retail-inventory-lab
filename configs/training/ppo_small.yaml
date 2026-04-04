@@ -14,7 +14,7 @@ optimizer:
   eps: 1.0e-8
 
 training:
-  total_steps: 41943040
+  total_steps: 838860800 # 10× prior 83886080; ~800M env steps
   rollout_length: 256
   minibatch_size: 131072
   update_epochs: 4

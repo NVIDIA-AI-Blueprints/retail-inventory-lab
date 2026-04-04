@@ -3,9 +3,15 @@
 Maps raw neural network outputs to valid simulator actions.
 
 The NN outputs a continuous vector of shape (B, |F|) where |F| is the number
-of eligible (edge, SKU) pairs. This module applies non-negativity enforcement
-and optional scaling. Rationing and clipping to inventory availability happen
-inside the transition kernel — this module does NOT enforce those constraints.
+of eligible (edge, SKU) pairs. This module applies non-negativity enforcement,
+optional scaling, and optional integer rounding. Rationing and clipping to
+inventory availability happen inside the transition kernel — this module does
+NOT enforce those constraints.
+
+Integer rounding (``round_to_int=True``) projects actions to the nearest
+integer via ``torch.round``, matching the integer projection applied to demand
+(equation D in ``docs/math_appendix.md``) and lead times. The output remains
+float32 so downstream tensor ops are unaffected.
 
 Design rules (from docs/training_rules.md):
 - Action space maps directly to replenishment/shipment control variables
@@ -42,6 +48,7 @@ def decode_actions(
     *,
     method: NonNegativityMethod = NonNegativityMethod.SOFTPLUS,
     scale: float = 1.0,
+    round_to_int: bool = False,
 ) -> Tensor:
     """Decode raw NN outputs into non-negative simulator actions.
 
@@ -57,6 +64,11 @@ def decode_actions(
     scale:
         Multiplicative scaling applied after non-negativity enforcement.
         Useful for controlling action magnitude range. Default 1.0.
+    round_to_int:
+        If True, round actions to the nearest integer after non-negativity
+        enforcement and scaling.  Replenishment quantities are inherently
+        integral; this mirrors the integer projection applied to demand
+        (equation D) and lead times (equation L).  The result stays float32.
 
     Returns
     -------
@@ -85,6 +97,9 @@ def decode_actions(
 
     if scale != 1.0:
         actions = actions * scale
+
+    if round_to_int:
+        actions = actions.round()
 
     return actions
 
