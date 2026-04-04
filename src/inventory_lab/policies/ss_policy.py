@@ -86,6 +86,10 @@ class SSPolicy:
         # action_edge gives the edge index for each action slot
         self._max_ship = graph.edge_ship_bounds[graph.action_edge, 1]  # (|F|,)
 
+        # Lazy-allocated buffer for _compute_inventory_position (avoids
+        # per-step GPU allocation during baseline rollouts).
+        self._ip_buffer: Tensor | None = None
+
     def __call__(self, state: SimState) -> Tensor:
         """Compute replenishment actions from current state.
 
@@ -104,7 +108,18 @@ class SSPolicy:
         F = graph.num_actions
 
         # -- Inventory position: IP[b, n, k] = I[b,n,k] + sum of inbound pipeline
-        ip = _compute_inventory_position(state, graph)  # (B, N, K)
+        # Lazy-allocate the IP scatter buffer on first call.
+        B = state.inventory.shape[0]
+        if (
+            self._ip_buffer is None
+            or self._ip_buffer.shape[0] != B
+            or self._ip_buffer.device != state.inventory.device
+        ):
+            self._ip_buffer = torch.zeros(
+                B, graph.num_nodes, graph.num_skus,
+                dtype=torch.float32, device=state.inventory.device,
+            )
+        ip = _compute_inventory_position(state, graph, self._ip_buffer)  # (B, N, K)
 
         # -- Reorder decision: where IP < s, order (S - IP); else 0
         order_qty = torch.where(
@@ -135,7 +150,11 @@ class SSPolicy:
         return actions
 
 
-def _compute_inventory_position(state: SimState, graph: CompiledGraph) -> Tensor:
+def _compute_inventory_position(
+    state: SimState,
+    graph: CompiledGraph,
+    buffer: Tensor | None = None,
+) -> Tensor:
     """Compute inventory position per node per SKU.
 
     IP[b, n, k] = I[b, n, k] + sum_{e in E_in(n)} sum_{tau} P[b, e, k, tau]
@@ -155,9 +174,12 @@ def _compute_inventory_position(state: SimState, graph: CompiledGraph) -> Tensor
     dst_expanded = edge_dst.view(1, -1, 1).expand(B, -1, K)
 
     # Scatter-add pipeline totals to destination nodes
-    inbound_pipeline = torch.zeros(
-        B, N, K, dtype=torch.float32, device=state.inventory.device
-    )
+    if buffer is not None:
+        inbound_pipeline = buffer.zero_()
+    else:
+        inbound_pipeline = torch.zeros(
+            B, N, K, dtype=torch.float32, device=state.inventory.device
+        )
     inbound_pipeline.scatter_add_(1, dst_expanded, pipeline_total)
 
     return state.inventory + inbound_pipeline

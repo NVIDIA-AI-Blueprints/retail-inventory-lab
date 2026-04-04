@@ -14,7 +14,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 _DEVICE_RE = re.compile(r"^(cpu|cuda(:\d+)?)$")
-_VALID_DTYPES = frozenset({"float32", "float16", "bfloat16"})
+_VALID_DTYPES = frozenset({"float32"})
 
 
 class InitialInventoryConfig(BaseModel):
@@ -74,7 +74,9 @@ class SimulatorConfig(BaseModel):
     def valid_dtype_string(cls, v: str) -> str:
         if v not in _VALID_DTYPES:
             raise ValueError(
-                f"Invalid dtype '{v}'. Must be one of {sorted(_VALID_DTYPES)}."
+                f"Invalid dtype '{v}'. Only 'float32' is currently supported. "
+                f"Reduced-precision simulation (float16, bfloat16) is planned "
+                f"for a future phase."
             )
         return v
 
@@ -107,14 +109,14 @@ class SimulatorConfig(BaseModel):
         """Warn about config fields that are declared but not yet wired to runtime."""
         if self.on_device_metrics:
             warnings.warn(
-                "on_device_metrics=true has no runtime effect yet; "
-                "metrics are always computed on-device.",
+                "on_device_metrics is reserved for future use and has no "
+                "runtime effect. Metrics are always computed on-device.",
                 stacklevel=2,
             )
         if self.profile_step_timing:
             warnings.warn(
-                "profile_step_timing=true has no runtime effect yet; "
-                "step timing profiling is not implemented.",
+                "profile_step_timing is reserved for future use and has no "
+                "runtime effect. Step timing profiling is not yet implemented.",
                 stacklevel=2,
             )
         return self

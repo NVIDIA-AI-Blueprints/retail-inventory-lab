@@ -3,9 +3,9 @@
 Commands
 --------
 - ``inventory-lab validate <experiment.yaml>``
-- ``inventory-lab baseline <experiment.yaml>``
+- ``inventory-lab baseline <experiment.yaml>`` (alias for evaluate without checkpoint)
 - ``inventory-lab train <experiment.yaml>``
-- ``inventory-lab evaluate <experiment.yaml> --checkpoint <path>``
+- ``inventory-lab evaluate <experiment.yaml> [--checkpoint <path>]``
 - ``inventory-lab dashboard <results-dir> [--port PORT]``
 - ``inventory-lab sweep <sweep.yaml>`` (stub)
 """
@@ -138,13 +138,17 @@ def train(
 def evaluate(
     experiment_yaml: ExperimentArg,
     checkpoint: Annotated[
-        Path, typer.Option("--checkpoint", "-c", help="Path to policy checkpoint.", exists=True)
-    ],
+        Path | None,
+        typer.Option("--checkpoint", "-c", help="Path to policy checkpoint.", exists=True),
+    ] = None,
     output_dir: OutputDirOpt = None,
     trajectories: TrajectoriesOpt = False,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Evaluate a trained policy checkpoint.
+    """Evaluate a policy via Monte Carlo rollouts.
+
+    Without ``--checkpoint``, runs the (s,S) baseline policy from config.
+    With ``--checkpoint <path>``, loads a trained MLP policy.
 
     With ``--output-dir``, saves ``summary.json``, ``episodes.parquet``, and
     ``node_sku_kpis.parquet`` under ``<output_dir>/<experiment_name>/<timestamp>/``

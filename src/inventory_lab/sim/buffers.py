@@ -38,6 +38,8 @@ class StepBuffers:
         Dense action expansion in rationing (step 4, stage 1).
     total_out : Tensor, shape (B, N, K), float32
         Per-source outbound request totals in rationing (step 4, stage 1).
+    ratio : Tensor, shape (B, N, K), float32
+        Per-source-node rationing scale factors (step 4, stage 1).
     pool_consumption : Tensor, shape (B, num_pools), float32
         Capacity-pool consumption scratch (step 4, stage 2b).
         Shape is ``(B, 0)`` when no pools exist.
@@ -48,6 +50,7 @@ class StepBuffers:
     new_pipeline: Tensor
     a_ek: Tensor
     total_out: Tensor
+    ratio: Tensor
     pool_consumption: Tensor
 
     @classmethod
@@ -84,6 +87,7 @@ class StepBuffers:
             new_pipeline=torch.zeros(B, E, K, L_max, dtype=torch.float32, device=dev),
             a_ek=torch.zeros(B, E, K, dtype=torch.float32, device=dev),
             total_out=torch.zeros(B, N, K, dtype=torch.float32, device=dev),
+            ratio=torch.ones(B, N, K, dtype=torch.float32, device=dev),
             pool_consumption=torch.zeros(B, num_pools, dtype=torch.float32, device=dev),
         )
 

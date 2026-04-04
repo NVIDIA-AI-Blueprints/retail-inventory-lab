@@ -29,7 +29,6 @@ from inventory_lab.config.experiment import (
 )
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.graph.types import CompiledGraph
-from inventory_lab.policies.ss_policy import SSPolicy
 from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
@@ -85,6 +84,7 @@ class MonteCarloResult:
 
 def run_monte_carlo_evaluation(
     experiment_config: ExperimentConfig,
+    policy: Any | None = None,
     store_trajectories: bool = False,
 ) -> MonteCarloResult:
     """Run Monte Carlo evaluation across multiple seeds.
@@ -93,6 +93,10 @@ def run_monte_carlo_evaluation(
     ----------
     experiment_config:
         Fully resolved experiment config.
+    policy:
+        A callable satisfying ``Policy(SimState) -> Tensor``.  When
+        ``None``, an :class:`~inventory_lab.policies.ss_policy.SSPolicy`
+        is constructed from ``experiment_config.policy``.
     store_trajectories:
         Whether to store per-step trajectory snapshots in rollout results.
 
@@ -133,7 +137,10 @@ def run_monte_carlo_evaluation(
     lead_time_module = LeadTimeModule(
         experiment_config.lead_time, graph, device=device
     )
-    policy = SSPolicy(experiment_config.policy, graph)
+    if policy is None:
+        from inventory_lab.policies.ss_policy import SSPolicy
+
+        policy = SSPolicy(experiment_config.policy, graph)
 
     # Initial inventory function
     initial_inv_fn = _build_initial_inventory_fn(sim_cfg, graph, device)
@@ -377,14 +384,6 @@ def episode_records_from_kpi_batch_row(
     return flat, node_sku
 
 
-def aggregate_evaluation_summary(
-    episode_records: list[dict[str, float]],
-    eval_cfg: Any,
-) -> dict[str, dict[str, float]]:
-    """Aggregate per-episode records using evaluation config (same as Monte Carlo)."""
-    return _aggregate_summary(episode_records, eval_cfg)
-
-
 def _extract_node_sku_records(
     kpis: dict[str, Tensor],
     episode_id: int,
@@ -528,7 +527,6 @@ def _aggregate_summary(
 
 __all__ = [
     "MonteCarloResult",
-    "aggregate_evaluation_summary",
     "episode_records_from_kpi_batch_row",
     "run_monte_carlo_evaluation",
 ]

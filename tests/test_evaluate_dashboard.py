@@ -12,7 +12,6 @@ from inventory_lab.dashboard.data_loader import load_artifacts
 from inventory_lab.evaluation.monte_carlo import episode_records_from_kpi_batch_row
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.policies.mlp_policy import MLPPolicy, MLPRolloutPolicy
-from inventory_lab.run import run_evaluate
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXPERIMENT_YAML = REPO_ROOT / "tests/fixtures/experiment_eval_trained_policy.yaml"
@@ -126,6 +125,8 @@ def test_run_evaluate_writes_artifacts_loadable_by_dashboard(
     tmp_path: Path,
     fresh_policy_checkpoint: Path,
 ) -> None:
+    from inventory_lab.run import run_evaluate
+
     out_root = tmp_path / "eval_out"
     result = run_evaluate(
         EXPERIMENT_YAML,
@@ -152,6 +153,8 @@ def test_run_evaluate_with_trajectories(
     fresh_policy_checkpoint: Path,
 ) -> None:
     """Trajectory capture works through the adapter path."""
+    from inventory_lab.run import run_evaluate
+
     out_root = tmp_path / "eval_traj"
     result = run_evaluate(
         EXPERIMENT_YAML,

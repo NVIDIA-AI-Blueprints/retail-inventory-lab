@@ -102,7 +102,10 @@ def proportional_rationing(
 
     # Scale factor: min(1, inventory / total_out) where total_out > 0, else 1.
     # Supplier nodes get ratio = 1.0 (skip inventory deduction per data_contract.md).
-    ratio = torch.ones(B, N, K, dtype=torch.float32, device=dev)
+    if buffers is not None:
+        ratio = buffers.ratio.fill_(1.0)
+    else:
+        ratio = torch.ones(B, N, K, dtype=torch.float32, device=dev)
     needs_scaling = total_out > 0.0
     ratio = torch.where(
         needs_scaling,
