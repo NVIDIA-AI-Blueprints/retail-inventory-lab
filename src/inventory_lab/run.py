@@ -235,19 +235,8 @@ def run_train(
             seed=config.metadata.seed,
         )
 
-        trainer = PPOTrainer(env=env, policy=policy, config=ppo_cfg)
+        trainer = PPOTrainer(env=env, policy=policy, config=ppo_cfg, tracker=tracker)
         metrics = trainer.train()
-
-        # Log final training metrics
-        if metrics.update_metrics:
-            last = metrics.update_metrics[-1]
-            tracker.log_metrics(last, step=metrics.total_env_steps)
-        tracker.log_metrics({
-            "train/total_updates": float(metrics.total_updates),
-            "train/total_env_steps": float(metrics.total_env_steps),
-            "train/throughput_steps_per_sec": metrics.throughput_steps_per_sec,
-            "train/wall_time_seconds": metrics.wall_time_seconds,
-        })
 
         _log.info(
             "Training complete: %d updates, %d env steps, %.1f steps/s",

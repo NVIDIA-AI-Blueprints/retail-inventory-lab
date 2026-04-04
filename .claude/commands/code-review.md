@@ -38,7 +38,25 @@ Violations here are HIGH if in the hot simulation path, MEDIUM otherwise.
 
 ---
 
-## Step 4: Review — Priority 3 — Unnecessary abstraction and bloat
+## Step 4: Review — Priority 3 — GPU performance maximization (single-GPU)
+
+This priority goes beyond correctness (Priority 2) and asks whether the code fully exploits single-GPU parallelism and throughput. Multi-GPU / distributed execution is out of scope for now and will be implemented later; do not flag the absence of multi-GPU support. Violations here are MEDIUM unless they cause order-of-magnitude slowdowns, which are HIGH.
+
+- Check for opportunities to fuse sequential element-wise operations into single kernels (e.g., chained `torch.clamp` / `torch.where` / arithmetic that could be combined with `torch.compile` or custom fused ops).
+- Look for redundant tensor allocations inside the step loop that could be pre-allocated once and rewritten in-place (e.g., `torch.zeros_like()` called every step for temporaries).
+- Check whether batch dimensions are large enough to saturate GPU SMs on a single device. Flag any hardcoded small batch sizes or missing guidance on scaling batch size to hardware.
+- Look for sequential Python-level loops over time steps in rollout functions that could be replaced with batched multi-step kernels or at minimum decorated with `torch.compile`.
+- Check whether `torch.no_grad()` is used during inference/evaluation rollouts to avoid unnecessary autograd overhead.
+- Look for repeated indexing operations (e.g., `tensor[mask]` followed by scatter back) that could be replaced with in-place masked operations (`tensor.masked_fill_`, `torch.where`).
+- Check for unnecessary synchronization points: `torch.cuda.synchronize()`, `.item()`, `print(tensor)`, or implicit syncs from shape-dependent control flow on GPU tensors.
+- Look for memory layout inefficiencies: non-contiguous tensors being passed to operations that benefit from contiguity, or missing `.contiguous()` before performance-critical kernels.
+- Check whether mixed precision (`torch.float16` / `torch.bfloat16`) is used or could be used for forward passes and rollout generation where full float32 precision is unnecessary.
+- Look for CPU-bound bottlenecks between GPU steps: Python logging, metric formatting, or dictionary construction that could be deferred to end-of-rollout.
+- Do **not** flag absence of multi-GPU, `DistributedDataParallel`, or multi-node support. These are planned for a future phase.
+
+---
+
+## Step 5: Review — Priority 4 — Unnecessary abstraction and bloat
 
 Violations here are typically MEDIUM.
 
@@ -51,7 +69,7 @@ Violations here are typically MEDIUM.
 
 ---
 
-## Step 5: Write findings
+## Step 6: Write findings
 
 Create a file `code-review.md` at the repository root with the following structure:
 
@@ -90,7 +108,7 @@ Rules for the findings file:
 
 ---
 
-## Step 6: Present results
+## Step 7: Present results
 
 Print a summary to the user:
 - Number of HIGH and MEDIUM findings

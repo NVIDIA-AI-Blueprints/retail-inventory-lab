@@ -23,7 +23,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 import torch.nn as nn
@@ -32,6 +32,9 @@ from torch import Tensor
 from inventory_lab.envs.vec_env import InventoryVecEnv
 from inventory_lab.policies.mlp_policy import MLPPolicy
 from inventory_lab.training.rollout_buffer import RolloutBuffer, RunningMeanStd
+
+if TYPE_CHECKING:
+    from inventory_lab.tracking.tracker import CompositeTracker
 
 logger = logging.getLogger(__name__)
 
@@ -169,10 +172,12 @@ class PPOTrainer:
         env: InventoryVecEnv,
         policy: MLPPolicy,
         config: PPOConfig,
+        tracker: CompositeTracker | None = None,
     ) -> None:
         self.env = env
         self.config = config
         self.device = torch.device(config.device)
+        self._tracker = tracker
 
         # Keep reference to the original (uncompiled) module for checkpointing
         # and direct parameter access (log_std clamping).
@@ -790,6 +795,25 @@ class PPOTrainer:
                     ep_info,
                 )
 
+                # TensorBoard live logging
+                if self._tracker is not None:
+                    tb_metrics: dict[str, float] = {
+                        "loss/policy": update_metrics["policy_loss"],
+                        "loss/value": update_metrics["value_loss"],
+                        "diagnostics/approx_kl": update_metrics["approx_kl"],
+                        "diagnostics/explained_variance": update_metrics["explained_variance"],
+                        "perf/throughput_sps": throughput,
+                    }
+                    if "mean_episode_raw_return" in update_metrics:
+                        tb_metrics["reward/mean_raw_return"] = (
+                            update_metrics["mean_episode_raw_return"]
+                        )
+                    if "mean_total_cost" in update_metrics:
+                        tb_metrics["reward/mean_cost"] = update_metrics["mean_total_cost"]
+                    if "mean_fill_rate" in update_metrics:
+                        tb_metrics["kpi/fill_rate"] = update_metrics["mean_fill_rate"]
+                    self._tracker.log_metrics(tb_metrics, step=env_steps)
+
             # Checkpoint
             if (
                 cfg.checkpoint_dir is not None
@@ -815,6 +839,15 @@ class PPOTrainer:
                     eval_metrics.get("eval_mean_cost", 0.0),
                     eval_metrics.get("eval_mean_fill_rate", 0.0),
                 )
+
+                # Log eval metrics to tracker
+                if self._tracker is not None:
+                    eval_tb: dict[str, float] = {}
+                    for k, v in eval_metrics.items():
+                        if isinstance(v, float):
+                            eval_tb[f"eval/{k}"] = v
+                    if eval_tb:
+                        self._tracker.log_metrics(eval_tb, step=env_steps)
 
                 # Early stopping check
                 if cfg.early_stop_patience > 0:
