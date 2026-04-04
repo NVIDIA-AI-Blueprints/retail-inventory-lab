@@ -264,14 +264,15 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         info = self._build_info(terminated_mask=terminated)
 
         # --- Masked auto-reset for done environments ---
-        if terminated.any():
-            # Save final observation for done envs (before reset zeros state)
-            final_obs = build_obs(
-                self._state, self._graph, self._obs_config,
-                pipe_buffer=self._pipe_buffer,
-            )
-            info["final_obs"] = final_obs[terminated]
-            self._state.reset(terminated)
+        # Unconditional: when no envs are done, indexing with an all-False
+        # mask is a zero-cost no-op on GPU, avoiding the host-device sync
+        # that terminated.any() would require every step.
+        final_obs = build_obs(
+            self._state, self._graph, self._obs_config,
+            pipe_buffer=self._pipe_buffer,
+        )
+        info["final_obs"] = final_obs[terminated]
+        self._state.reset(terminated)
 
         obs = build_obs(self._state, self._graph, self._obs_config, pipe_buffer=self._pipe_buffer)
         return obs, reward, terminated, truncated, info
@@ -294,13 +295,16 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
             "cost_components": self._state.costs.clone(),  # (B, 5)
         }
 
-        if terminated_mask is not None and terminated_mask.any():
+        if terminated_mask is not None:
             done_indices = torch.where(terminated_mask)[0]
-            # Build a sub-state view for KPI computation
-            sub = self._state.subset(done_indices)
-            kpis = compute_episode_kpis(sub, self._graph, self._cost_module)
-            info["kpis"] = kpis
-            info["done_indices"] = done_indices
+            # When no envs are done, done_indices is empty and the subset /
+            # KPI ops are zero-cost no-ops — avoids the host-device sync
+            # that .any() would force every step.
+            if done_indices.numel() > 0:
+                sub = self._state.subset(done_indices)
+                kpis = compute_episode_kpis(sub, self._graph, self._cost_module)
+                info["kpis"] = kpis
+                info["done_indices"] = done_indices
 
         return info
 

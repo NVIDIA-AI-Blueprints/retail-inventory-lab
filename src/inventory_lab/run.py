@@ -260,6 +260,7 @@ def run_train(
             eval_every_updates=r.eval_every_updates or 0 if r else 0,
             eval_episodes=r.eval_episodes or 10 if r else 10,
             early_stop_patience=r.early_stop_patience or 0 if r else 0,
+            mixed_precision=r.mixed_precision if r else False,
             seed=config.metadata.seed,
         )
 

@@ -401,11 +401,12 @@ class TestPPOConfig:
         with open(path) as f:
             raw = yaml.safe_load(f)
         cfg = PPOConfig.from_yaml(raw)
-        assert cfg.total_steps == 838_860_800
-        assert cfg.rollout_length == 256
-        assert cfg.gamma == 0.99
+        assert cfg.total_steps == 500_000_000
+        assert cfg.rollout_length == 128
+        assert cfg.gamma == 0.997
         assert cfg.lr == 3e-4
         assert cfg.clip_ratio == 0.2
+        assert cfg.mixed_precision is True
 
     def test_defaults(self):
         """Default config has sensible values."""

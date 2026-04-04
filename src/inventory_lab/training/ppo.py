@@ -72,6 +72,7 @@ class PPOConfig:
 
     # Runtime
     device: str = "cuda:0"
+    mixed_precision: bool = False
     checkpoint_every_updates: int = 50
     log_every_updates: int = 10
     eval_every_updates: int = 0  # 0 = disabled
@@ -112,6 +113,7 @@ class PPOConfig:
             lr_schedule=o.get("lr_schedule", cls.lr_schedule),
             eps=o.get("eps", cls.eps),
             device=r.get("device", cls.device),
+            mixed_precision=r.get("mixed_precision", cls.mixed_precision),
             checkpoint_every_updates=r.get(
                 "checkpoint_every_updates", cls.checkpoint_every_updates
             ),
@@ -169,13 +171,24 @@ class PPOTrainer:
         config: PPOConfig,
     ) -> None:
         self.env = env
-        self.policy = policy
         self.config = config
         self.device = torch.device(config.device)
 
-        # Optimizer and LR schedule
+        # Keep reference to the original (uncompiled) module for checkpointing
+        # and direct parameter access (log_std clamping).
+        self._raw_policy = policy
+
+        # Compile the policy for fused kernels and reduced launch overhead.
+        # mode="reduce-overhead" uses CUDA graphs internally, minimizing
+        # the Python dispatch latency that dominates small-kernel workloads.
+        if self.device.type == "cuda":
+            self.policy = torch.compile(policy, mode="reduce-overhead")  # type: ignore[assignment]
+        else:
+            self.policy = policy
+
+        # Optimizer and LR schedule (use raw policy for parameter access)
         self.optimizer = torch.optim.Adam(
-            policy.parameters(), lr=config.lr, eps=config.eps
+            self._raw_policy.parameters(), lr=config.lr, eps=config.eps
         )
         self._lr_schedule = config.lr_schedule
         self._initial_lr = config.lr
@@ -326,40 +339,39 @@ class PPOTrainer:
                     done=terminated,
                 )
 
-                # Log completed episodes and reset their accumulators
-                if terminated.any():
-                    done_idx = terminated.nonzero(as_tuple=False).squeeze(-1)
-                    self._completed_returns.append(
-                        self._ep_return[done_idx].clone()
-                    )
-                    self._completed_raw_returns.append(
-                        self._ep_raw_return[done_idx].clone()
-                    )
-                    self._completed_lengths.append(
-                        self._ep_length[done_idx].clone()
-                    )
-                    # Reset accumulators for done envs
-                    self._ep_return[done_idx] = 0.0
-                    self._ep_raw_return[done_idx] = 0.0
-                    self._ep_length[done_idx] = 0
+                # Log completed episodes and reset their accumulators.
+                # Unconditional: indexing with the bool mask is a zero-cost
+                # no-op on GPU when no envs are done, avoiding the host-device
+                # sync that terminated.any() would force every step.
+                self._completed_returns.append(
+                    self._ep_return[terminated].clone()
+                )
+                self._completed_raw_returns.append(
+                    self._ep_raw_return[terminated].clone()
+                )
+                self._completed_lengths.append(
+                    self._ep_length[terminated].clone()
+                )
+                # Reset accumulators for done envs
+                self._ep_return[terminated] = 0.0
+                self._ep_raw_return[terminated] = 0.0
+                self._ep_length[terminated] = 0
 
-                    # Collect simulator KPIs per done env (stay on GPU)
-                    if "kpis" in info:
-                        kpis = info["kpis"]
-                        n_done = done_idx.numel()
-                        summary: dict[str, Tensor | int] = {}
-                        for key in (
-                            "total_cost",
-                            "fill_rate",
-                            "service_level",
-                        ):
-                            if key in kpis:
-                                summary[key] = kpis[key].mean()
-                        if summary:
-                            # Store one summary per termination batch
-                            # Weight by number of done envs for later avg
-                            summary["_n_done"] = n_done
-                            self._completed_kpis.append(summary)
+                # Collect simulator KPIs per done env (stay on GPU)
+                if "kpis" in info:
+                    kpis = info["kpis"]
+                    n_done = terminated.sum()
+                    summary: dict[str, Tensor | int] = {}
+                    for key in (
+                        "total_cost",
+                        "fill_rate",
+                        "service_level",
+                    ):
+                        if key in kpis:
+                            summary[key] = kpis[key].mean()
+                    if summary:
+                        summary["_n_done"] = n_done
+                        self._completed_kpis.append(summary)
 
                 obs = next_obs
 
@@ -381,6 +393,7 @@ class PPOTrainer:
         Dictionary of aggregated metrics for this update.
         """
         self.policy.train()
+        use_amp = self.config.mixed_precision and self.device.type == "cuda"
 
         total_policy_loss_t = torch.zeros(1, device=self.device)
         total_value_loss_t = torch.zeros(1, device=self.device)
@@ -407,55 +420,63 @@ class PPOTrainer:
                         advantages.std() + 1e-8
                     )
 
-                # Forward pass
-                dist, values = self.policy.get_action_distribution(obs)
-                values = values.squeeze(-1)
-                new_log_probs = dist.log_prob(actions).sum(dim=-1)  # type: ignore[no-untyped-call]
-                entropy = dist.entropy().sum(dim=-1).mean()  # type: ignore[no-untyped-call]
+                # Forward + loss under optional BF16 autocast.
+                # BF16 has the same dynamic range as FP32 so GradScaler
+                # is not needed.  Optimizer master weights stay FP32
+                # automatically (standard AMP pattern).
+                with torch.autocast(
+                    "cuda", dtype=torch.bfloat16, enabled=use_amp
+                ):
+                    # Forward pass
+                    dist, values = self.policy.get_action_distribution(obs)
+                    values = values.squeeze(-1)
+                    new_log_probs = dist.log_prob(actions).sum(dim=-1)  # type: ignore[no-untyped-call]
+                    entropy = dist.entropy().sum(dim=-1).mean()  # type: ignore[no-untyped-call]
 
-                # Policy loss (clipped surrogate)
-                log_ratio = new_log_probs - old_log_probs
-                ratio = log_ratio.exp()
-                surr1 = ratio * advantages
-                surr2 = (
-                    torch.clamp(
-                        ratio,
-                        1.0 - self.config.clip_ratio,
-                        1.0 + self.config.clip_ratio,
+                    # Policy loss (clipped surrogate)
+                    log_ratio = new_log_probs - old_log_probs
+                    ratio = log_ratio.exp()
+                    surr1 = ratio * advantages
+                    surr2 = (
+                        torch.clamp(
+                            ratio,
+                            1.0 - self.config.clip_ratio,
+                            1.0 + self.config.clip_ratio,
+                        )
+                        * advantages
                     )
-                    * advantages
-                )
-                policy_loss = -torch.min(surr1, surr2).mean()
+                    policy_loss = -torch.min(surr1, surr2).mean()
 
-                # Value loss (clipped)
-                value_pred_clipped = old_values + torch.clamp(
-                    values - old_values,
-                    -self.config.clip_ratio,
-                    self.config.clip_ratio,
-                )
-                value_loss_unclipped = (values - returns).pow(2)
-                value_loss_clipped = (value_pred_clipped - returns).pow(2)
-                value_loss = (
-                    0.5 * torch.max(value_loss_unclipped, value_loss_clipped).mean()
-                )
+                    # Value loss (clipped)
+                    value_pred_clipped = old_values + torch.clamp(
+                        values - old_values,
+                        -self.config.clip_ratio,
+                        self.config.clip_ratio,
+                    )
+                    value_loss_unclipped = (values - returns).pow(2)
+                    value_loss_clipped = (value_pred_clipped - returns).pow(2)
+                    value_loss = (
+                        0.5 * torch.max(value_loss_unclipped, value_loss_clipped).mean()
+                    )
 
-                # Total loss
-                loss = (
-                    policy_loss
-                    + self.config.value_loss_coef * value_loss
-                    - self.config.entropy_coef * entropy
-                )
+                    # Total loss
+                    loss = (
+                        policy_loss
+                        + self.config.value_loss_coef * value_loss
+                        - self.config.entropy_coef * entropy
+                    )
 
                 self.optimizer.zero_grad()
                 loss.backward()
                 nn.utils.clip_grad_norm_(
-                    self.policy.parameters(), self.config.max_grad_norm
+                    self._raw_policy.parameters(), self.config.max_grad_norm
                 )
                 self.optimizer.step()
 
-                # Clamp log_std to prevent divergence
+                # Clamp log_std to prevent divergence (use raw policy for
+                # direct parameter access through compiled wrapper)
                 with torch.no_grad():
-                    self.policy.log_std.clamp_(
+                    self._raw_policy.log_std.clamp_(
                         self.config.log_std_min, self.config.log_std_max
                     )
 
@@ -500,9 +521,9 @@ class PPOTrainer:
             "approx_kl": total_approx_kl,
             "clip_fraction": total_clip_frac,
             "explained_variance": float(explained_var),
-            "log_std_mean": float(self.policy.log_std.detach().mean()),
-            "log_std_min": float(self.policy.log_std.detach().min()),
-            "log_std_max": float(self.policy.log_std.detach().max()),
+            "log_std_mean": float(self._raw_policy.log_std.detach().mean()),
+            "log_std_min": float(self._raw_policy.log_std.detach().min()),
+            "log_std_max": float(self._raw_policy.log_std.detach().max()),
         }
 
     # ------------------------------------------------------------------
@@ -513,7 +534,7 @@ class PPOTrainer:
         """Save policy, optimizer, and metadata."""
         path.parent.mkdir(parents=True, exist_ok=True)
         ckpt: dict[str, Any] = {
-            "policy_state_dict": self.policy.state_dict(),
+            "policy_state_dict": self._raw_policy.state_dict(),
             "optimizer_state_dict": self.optimizer.state_dict(),
             "update_step": update_step,
             "env_steps": env_steps,
@@ -537,7 +558,7 @@ class PPOTrainer:
     def load_checkpoint(self, path: Path) -> dict[str, Any]:
         """Load policy and optimizer state from checkpoint."""
         data: dict[str, Any] = torch.load(path, map_location=self.device, weights_only=False)
-        self.policy.load_state_dict(data["policy_state_dict"])
+        self._raw_policy.load_state_dict(data["policy_state_dict"])
         self.optimizer.load_state_dict(data["optimizer_state_dict"])
         if self.obs_normalizer is not None and "obs_normalizer" in data:
             on = data["obs_normalizer"]
@@ -604,9 +625,9 @@ class PPOTrainer:
                 )
                 current_returns += reward
 
-                if terminated.any():
-                    done_idx = terminated.nonzero(as_tuple=False).squeeze(-1)
-                    n_done = done_idx.numel()
+                done_idx = terminated.nonzero(as_tuple=False).squeeze(-1)
+                n_done = done_idx.numel()
+                if n_done > 0:
                     # Limit to remaining episodes needed
                     remaining = num_episodes - completed
                     take = min(n_done, remaining)
@@ -715,10 +736,11 @@ class PPOTrainer:
                 all_raw = torch.cat(self._completed_raw_returns)
                 all_len = torch.cat(self._completed_lengths)
                 n = all_ret.numel()
-                update_metrics["episodes_completed"] = float(n)
-                update_metrics["mean_episode_return"] = float(all_ret.mean())
-                update_metrics["mean_episode_raw_return"] = float(all_raw.mean())
-                update_metrics["mean_episode_length"] = float(all_len.float().mean())
+                if n > 0:
+                    update_metrics["episodes_completed"] = float(n)
+                    update_metrics["mean_episode_return"] = float(all_ret.mean())
+                    update_metrics["mean_episode_raw_return"] = float(all_raw.mean())
+                    update_metrics["mean_episode_length"] = float(all_len.float().mean())
                 self._completed_returns.clear()
                 self._completed_raw_returns.clear()
                 self._completed_lengths.clear()
@@ -728,14 +750,15 @@ class PPOTrainer:
             # avoid host-device sync during collection.
             if self._completed_kpis:
                 total_done = sum(int(k["_n_done"]) for k in self._completed_kpis)
-                for key in ("total_cost", "fill_rate", "service_level"):
-                    vals = [
-                        float(k[key]) * int(k["_n_done"])
-                        for k in self._completed_kpis
-                        if key in k
-                    ]
-                    if vals:
-                        update_metrics[f"mean_{key}"] = sum(vals) / total_done
+                if total_done > 0:
+                    for key in ("total_cost", "fill_rate", "service_level"):
+                        vals = [
+                            float(k[key]) * int(k["_n_done"])
+                            for k in self._completed_kpis
+                            if key in k
+                        ]
+                        if vals:
+                            update_metrics[f"mean_{key}"] = sum(vals) / total_done
                 self._completed_kpis.clear()
 
             metrics.update_metrics.append(update_metrics)
