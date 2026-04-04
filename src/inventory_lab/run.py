@@ -142,6 +142,7 @@ def run_train(
 
     Returns :class:`~inventory_lab.training.ppo.TrainMetrics`.
     """
+    from inventory_lab.envs.actions import NonNegativityMethod
     from inventory_lab.envs.vec_env import InventoryVecEnv
     from inventory_lab.policies.mlp_policy import MLPPolicy
     from inventory_lab.sim.costs import CostModule
@@ -180,6 +181,7 @@ def run_train(
 
         # Build environment
         sim_cfg = config.simulator
+        action_cfg = config.training.action
         env = InventoryVecEnv(
             num_envs=sim_cfg.num_envs,
             episode_length=sim_cfg.episode_horizon,
@@ -189,6 +191,9 @@ def run_train(
             lead_time_module=lead_time_module,
             device=device,
             seed=config.metadata.seed,
+            action_method=NonNegativityMethod(action_cfg.method),
+            action_scale=action_cfg.scale,
+            action_round_to_int=action_cfg.round_to_int,
         )
 
         # Build policy
@@ -301,6 +306,7 @@ def run_evaluate(
     if checkpoint is not None:
         import torch
 
+        from inventory_lab.envs.actions import NonNegativityMethod
         from inventory_lab.envs.observations import ObservationConfig, compute_obs_dim
         from inventory_lab.policies.mlp_policy import MLPPolicy, MLPRolloutPolicy
         from inventory_lab.training.rollout_buffer import RunningMeanStd
@@ -334,11 +340,15 @@ def run_evaluate(
             obs_normalizer.var = on["var"].to(device)
             obs_normalizer.count = on["count"].to(device)
 
+        action_cfg = config.training.action
         policy = MLPRolloutPolicy(
             policy=mlp,
             graph=graph,
             obs_config=obs_config,
             obs_normalizer=obs_normalizer,
+            action_method=NonNegativityMethod(action_cfg.method),
+            action_scale=action_cfg.scale,
+            action_round_to_int=action_cfg.round_to_int,
         )
         run_type = "evaluate"
     else:

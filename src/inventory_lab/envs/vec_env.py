@@ -85,8 +85,8 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         device: str = "cpu",
         seed: int | None = None,
         obs_config: ObservationConfig | None = None,
-        action_method: NonNegativityMethod = NonNegativityMethod.CLAMP,
-        action_scale: float = 1.0,
+        action_method: NonNegativityMethod = NonNegativityMethod.SOFTPLUS,
+        action_scale: float = 30.0,
         action_round_to_int: bool = True,
     ) -> None:
         super().__init__()

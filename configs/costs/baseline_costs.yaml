@@ -15,8 +15,8 @@ holding_cost:
   retailer_1: 1.00
 
 lost_sales_penalty:
-  retailer_0: 10.0
-  retailer_1: 10.0
+  retailer_0: 100.0
+  retailer_1: 100.0
 
 fixed_order_cost:
   warehouse_0: 100.0
