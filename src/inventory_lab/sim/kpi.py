@@ -122,7 +122,9 @@ def compute_episode_kpis(
         working_capital_proxy = (avg_inventory * h).sum(dim=(1, 2))  # (B,)
 
         # Inventory turns: total_demand_units / avg_total_on_hand_units.
-        avg_total_inv = avg_inventory.sum(dim=(1, 2)).clamp(min=1e-8)  # (B,)
+        # Exclude supplier nodes whose infinite stock would dominate the denominator.
+        non_supplier = ~graph.supplier_mask  # (N,)
+        avg_total_inv = avg_inventory[:, non_supplier, :].sum(dim=(1, 2)).clamp(min=1e-8)
         total_demand_units = state.cumulative_demand.sum(dim=(1, 2))
         inventory_turns = total_demand_units / avg_total_inv  # (B,)
     else:

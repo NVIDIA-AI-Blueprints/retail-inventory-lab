@@ -10,39 +10,7 @@ on_device_metrics: true
 profile_step_timing: true
 strict_determinism: false
 
-initial_inventory:
-  sku_broadcast: per_sku
-  supplier_0: 0
-  warehouse_0:
-    1001: 223
-    1002: 223
-    1003: 223
-    1004: 223
-    1005: 223
-    1006: 223
-    1007: 223
-    1009: 223
-    1010: 223
-  warehouse_1:
-    1001: 270
-    1003: 270
-    1004: 270
-    1008: 270
-    1009: 270
-    1010: 270
-  retailer_0:
-    1001: 130
-    1002: 130
-    1003: 130
-    1005: 130
-    1007: 130
-  retailer_1:
-    1001: 78
-    1003: 78
-    1004: 78
-    1008: 78
-    1009: 78
-    1010: 78
+initial_inventory_source: policy_S
 
 supplier_model:
   mode: uncapacitated
@@ -53,9 +21,9 @@ notes:
     Default simulator execution settings for single-GPU development.
     Validate correctness and throughput on one GPU first before introducing
     multi-GPU rollout or training complexity.
-    initial_inventory values are per-SKU when sku_broadcast is 'per_sku'.
-    Only serviceable SKUs per node are initialized; ineligible SKUs start at zero.
-    Supplier inventory is set to 0 because the supplier uses the uncapacitated
-    infinite-stock model (inventory is never decremented).
+    initial_inventory_source=policy_S derives per-node per-SKU starting
+    inventory from the S (order-up-to) level in the baseline (s,S) policy.
+    Supplier inventory uses the uncapacitated infinite-stock model
+    (inventory is never decremented).
     Pipeline inventory is initialized to zero at episode start.
     See docs/data_contract.md for the supplier model and initial inventory spec.

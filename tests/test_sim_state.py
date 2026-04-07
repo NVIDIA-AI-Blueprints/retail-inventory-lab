@@ -17,6 +17,7 @@ import torch
 
 from inventory_lab.graph import compile_graph
 from inventory_lab.sim import SimState
+from inventory_lab.sim.state import build_initial_inventory_tensor
 
 BASELINE_CSV_DIR = Path(__file__).parent.parent / "configs" / "networks" / "baseline_structure"
 BASELINE_L_MAX = 5  # determined by lead-time config; max lead time = 5 (E-2)
@@ -319,3 +320,187 @@ class TestApplyInitialInventoryValidation:
         )
         with pytest.raises(ValueError, match="not found in compiled graph"):
             st.apply_initial_inventory(sim_cfg, baseline_graph_cpu)
+
+
+# ---------------------------------------------------------------------------
+# build_initial_inventory_tensor
+# ---------------------------------------------------------------------------
+
+
+def _make_sim_cfg(*, source="explicit", **kwargs):
+    """Helper to construct a SimulatorConfig for tests."""
+    from inventory_lab.config.simulator import SimulatorConfig
+
+    defaults = dict(
+        name="test",
+        device="cpu",
+        dtype="float32",
+        num_envs=4,
+        episode_horizon=10,
+        reset_mode="masked_batched_reset",
+        on_device_metrics=True,
+        profile_step_timing=False,
+        strict_determinism=False,
+        initial_inventory_source=source,
+    )
+    defaults.update(kwargs)
+    return SimulatorConfig(**defaults)
+
+
+def _make_policy_cfg():
+    """Build a small SSPolicyConfig matching the baseline structure."""
+    from inventory_lab.config.policy import SSNodeParams, SSPolicyConfig, SSSkuParams
+
+    return SSPolicyConfig(
+        name="test_ss",
+        family="sS",
+        inventory_position_definition="on_hand_plus_pipeline",
+        parameters={
+            "warehouse_0": SSNodeParams(per_sku={
+                1001: SSSkuParams(s=113, S=223),
+                1002: SSSkuParams(s=101, S=205),
+            }),
+            "retailer_0": SSNodeParams(per_sku={
+                1001: SSSkuParams(s=75, S=130),
+                1003: SSSkuParams(s=83, S=140),
+            }),
+        },
+    )
+
+
+class TestBuildInitialInventoryTensor:
+    """Tests for build_initial_inventory_tensor with both source modes.
+
+    All index lookups go through the graph's own mapping dicts so the tests
+    survive changes to the baseline network CSV files or SKU catalogue.
+    """
+
+    def _idx(self, graph, node_name: str) -> int:
+        return graph.node_name_to_idx[node_name]
+
+    def _sku(self, graph, sku_id: int) -> int:
+        return graph.sku_id_to_idx[sku_id]
+
+    def test_policy_S_per_sku_values(self, baseline_graph_cpu):
+        g = baseline_graph_cpu
+        sim_cfg = _make_sim_cfg(source="policy_S")
+        policy_cfg = _make_policy_cfg()
+        t = build_initial_inventory_tensor(
+            sim_cfg, g, "cpu", policy_config=policy_cfg,
+        )
+        assert t.shape == (g.num_nodes, g.num_skus)
+
+        # Every (node, SKU) in the policy gets its S value
+        for node_name, params in policy_cfg.parameters.items():
+            n = self._idx(g, node_name)
+            assert params.per_sku is not None
+            for sku_id, sku_params in params.per_sku.items():
+                k = self._sku(g, int(sku_id))
+                assert t[n, k].item() == sku_params.S
+
+    def test_policy_S_non_listed_skus_are_zero(self, baseline_graph_cpu):
+        g = baseline_graph_cpu
+        sim_cfg = _make_sim_cfg(source="policy_S")
+        policy_cfg = _make_policy_cfg()
+        t = build_initial_inventory_tensor(
+            sim_cfg, g, "cpu", policy_config=policy_cfg,
+        )
+
+        # SKUs NOT in the policy for a given node must be zero
+        listed_pairs: set[tuple[int, int]] = set()
+        for node_name, params in policy_cfg.parameters.items():
+            n = self._idx(g, node_name)
+            if params.per_sku:
+                for sku_id in params.per_sku:
+                    listed_pairs.add((n, self._sku(g, int(sku_id))))
+
+        for n in range(g.num_nodes):
+            for k in range(g.num_skus):
+                if (n, k) not in listed_pairs:
+                    assert t[n, k].item() == 0.0, (
+                        f"Expected 0 for unlisted ({n}, {k}), got {t[n, k].item()}"
+                    )
+
+    def test_policy_S_supplier_gets_infinite_stock(self, baseline_graph_cpu):
+        from inventory_lab.config.simulator import SupplierModelConfig
+
+        g = baseline_graph_cpu
+        sim_cfg = _make_sim_cfg(
+            source="policy_S",
+            supplier_model=SupplierModelConfig(
+                mode="uncapacitated", infinite_stock=True
+            ),
+        )
+        policy_cfg = _make_policy_cfg()
+        t = build_initial_inventory_tensor(
+            sim_cfg, g, "cpu", policy_config=policy_cfg,
+        )
+        assert (t[g.supplier_mask] == 1e9).all()
+
+    def test_policy_S_requires_policy_config(self, baseline_graph_cpu):
+        sim_cfg = _make_sim_cfg(source="policy_S")
+        with pytest.raises(ValueError, match="policy_config"):
+            build_initial_inventory_tensor(sim_cfg, baseline_graph_cpu, "cpu")
+
+    def test_explicit_source_preserves_behavior(self, baseline_graph_cpu):
+        from inventory_lab.config.simulator import InitialInventoryConfig
+
+        g = baseline_graph_cpu
+        sim_cfg = _make_sim_cfg(
+            source="explicit",
+            initial_inventory=InitialInventoryConfig(
+                warehouse_0={1001: 100, 1002: 200}
+            ),
+        )
+        t = build_initial_inventory_tensor(sim_cfg, g, "cpu")
+        n = self._idx(g, "warehouse_0")
+        assert t[n, self._sku(g, 1001)].item() == 100.0
+        assert t[n, self._sku(g, 1002)].item() == 200.0
+        # An unlisted SKU at the same node stays zero
+        assert t[n, self._sku(g, 1003)].item() == 0.0
+
+    def test_explicit_source_broadcast_scalar(self, baseline_graph_cpu):
+        from inventory_lab.config.simulator import InitialInventoryConfig
+
+        g = baseline_graph_cpu
+        sim_cfg = _make_sim_cfg(
+            source="explicit",
+            initial_inventory=InitialInventoryConfig(warehouse_0=50),
+        )
+        t = build_initial_inventory_tensor(sim_cfg, g, "cpu")
+        n = self._idx(g, "warehouse_0")
+        assert (t[n] == 50.0).all()
+
+    def test_policy_S_scalar_node_broadcasts(self, baseline_graph_cpu):
+        """Legacy scalar (s, S) on a node broadcasts S to all SKUs."""
+        from inventory_lab.config.policy import SSNodeParams, SSPolicyConfig
+
+        g = baseline_graph_cpu
+        policy_cfg = SSPolicyConfig(
+            name="scalar_test",
+            family="sS",
+            inventory_position_definition="on_hand_plus_pipeline",
+            parameters={
+                "warehouse_0": SSNodeParams(s=100, S=250),
+            },
+        )
+        sim_cfg = _make_sim_cfg(source="policy_S")
+        t = build_initial_inventory_tensor(
+            sim_cfg, g, "cpu", policy_config=policy_cfg,
+        )
+        n = self._idx(g, "warehouse_0")
+        assert (t[n] == 250.0).all()
+
+    def test_nodes_without_policy_are_zero(self, baseline_graph_cpu):
+        g = baseline_graph_cpu
+        sim_cfg = _make_sim_cfg(source="policy_S")
+        policy_cfg = _make_policy_cfg()
+        t = build_initial_inventory_tensor(
+            sim_cfg, g, "cpu", policy_config=policy_cfg,
+        )
+        policy_nodes = set(policy_cfg.parameters.keys())
+        for name, idx in g.node_name_to_idx.items():
+            if name not in policy_nodes and not g.supplier_mask[idx]:
+                assert t[idx].sum().item() == 0.0, (
+                    f"Expected all zeros for node '{name}' (not in policy)"
+                )

@@ -1,5 +1,5 @@
 name: monte_carlo_eval
-num_episodes: 1000
+num_episodes: 10000
 seed_mode: explicit_list
 seeds: [0, 1, 2, 3, 4]
 
@@ -10,6 +10,7 @@ compare_against:
 
 metrics:
   - total_cost
+  - holding_cost
   - fill_rate
   - lost_sales
   - stockout_events

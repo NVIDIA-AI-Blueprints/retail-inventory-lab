@@ -56,6 +56,7 @@ class SimulatorConfig(BaseModel):
     profile_step_timing: bool
     strict_determinism: bool
     initial_inventory: InitialInventoryConfig | None = None
+    initial_inventory_source: Literal["explicit", "policy_S"] = "explicit"
     supplier_model: SupplierModelConfig | None = None
     notes: Any | None = None
 

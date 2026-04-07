@@ -106,8 +106,15 @@ class _FakeTracker:
     def __init__(self) -> None:
         self.calls: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
 
-    def start_run(self, run_name: str | None = None, params: dict[str, Any] | None = None, log_dir: str | None = None) -> None:
-        self.calls.append(("start_run", (run_name,), {"params": params, "log_dir": log_dir}))
+    def start_run(
+        self,
+        run_name: str | None = None,
+        params: dict[str, Any] | None = None,
+        log_dir: str | None = None,
+    ) -> None:
+        self.calls.append(
+            ("start_run", (run_name,), {"params": params, "log_dir": log_dir})
+        )
 
     def log_params(self, params: dict[str, Any]) -> None:
         self.calls.append(("log_params", (params,), {}))

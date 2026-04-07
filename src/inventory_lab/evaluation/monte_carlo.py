@@ -33,7 +33,7 @@ from inventory_lab.sim.costs import CostModule
 from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
-from inventory_lab.sim.state import SimState
+from inventory_lab.sim.state import build_initial_inventory_fn
 
 _log = logging.getLogger(__name__)
 
@@ -143,7 +143,9 @@ def run_monte_carlo_evaluation(
         policy = SSPolicy(experiment_config.policy, graph)
 
     # Initial inventory function
-    initial_inv_fn = _build_initial_inventory_fn(sim_cfg, graph, device)
+    initial_inv_fn = build_initial_inventory_fn(
+        sim_cfg, graph, device, policy_config=experiment_config.policy,
+    )
 
     # --- Seed management ---
     seeds = eval_cfg.seeds
@@ -275,35 +277,6 @@ def run_monte_carlo_evaluation(
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
-
-
-def _build_initial_inventory_fn(
-    sim_cfg: Any, graph: CompiledGraph, device: str
-) -> Any:
-    """Build a callable that sets initial inventory on a SimState.
-
-    Delegates to ``SimState.apply_initial_inventory`` which handles
-    per-node config values and supplier-model infinite-stock sentinels.
-    After the initial call (mask=None), ``state._initial_inventory`` is
-    set, so subsequent ``state.reset(mask)`` calls automatically restore
-    the correct initial inventory — no action needed for the masked case.
-    """
-    has_inv = sim_cfg.initial_inventory is not None
-    has_supplier = (
-        sim_cfg.supplier_model is not None and sim_cfg.supplier_model.infinite_stock
-    )
-    if not has_inv and not has_supplier:
-        return None
-
-    def _set_initial_inventory(
-        state: SimState, mask: torch.Tensor | None = None
-    ) -> None:
-        if mask is None:
-            # Initial call — build template and apply to all envs.
-            state.apply_initial_inventory(sim_cfg, graph)
-        # Masked reset is handled by state.reset() via _initial_inventory.
-
-    return _set_initial_inventory
 
 
 def _kpi_dict_to_flat_record(
@@ -459,6 +432,7 @@ def _aggregate_summary(
     # Collect metric values as tensors
     metric_keys = {
         "total_cost": "total_cost",
+        "holding_cost": "holding_cost",
         "fill_rate": "fill_rate",
         "lost_sales": "lost_sales_cost",
         "stockout_events": "stockout_events",
@@ -470,8 +444,6 @@ def _aggregate_summary(
     }
 
     summary: dict[str, dict[str, float]] = {}
-    requested = set(eval_cfg.metrics)
-
     # Build tensors from episode records
     values: dict[str, Tensor] = {}
     for key, rec_key in metric_keys.items():
@@ -483,7 +455,8 @@ def _aggregate_summary(
     # total_cost tensor for VaR/CVaR
     total_costs = values.get("total_cost")
 
-    for metric in requested:
+    # Iterate in YAML list order (not set order) for consistent display
+    for metric in eval_cfg.metrics:
         stats: dict[str, float] = {}
 
         if metric == "var_95" and total_costs is not None:

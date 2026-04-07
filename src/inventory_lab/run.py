@@ -21,6 +21,7 @@ from inventory_lab.config.simulator import resolve_device
 from inventory_lab.evaluation.manifest import build_manifest
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.graph.types import CompiledGraph
+from inventory_lab.sim.state import build_initial_inventory_fn
 from inventory_lab.tracking.tracker import CompositeTracker, create_tracker
 
 _log = logging.getLogger(__name__)
@@ -182,6 +183,9 @@ def run_train(
         # Build environment
         sim_cfg = config.simulator
         action_cfg = config.training.action
+        initial_inv_fn = build_initial_inventory_fn(
+            sim_cfg, graph, device, policy_config=config.policy,
+        )
         env = InventoryVecEnv(
             num_envs=sim_cfg.num_envs,
             episode_length=sim_cfg.episode_horizon,
@@ -194,6 +198,7 @@ def run_train(
             action_method=NonNegativityMethod(action_cfg.method),
             action_scale=action_cfg.scale,
             action_round_to_int=action_cfg.round_to_int,
+            initial_inventory_fn=initial_inv_fn,
         )
 
         # Build policy
@@ -224,6 +229,8 @@ def run_train(
             value_loss_coef=t.value_loss_coef,
             entropy_coef=t.entropy_coef,
             max_grad_norm=t.max_grad_norm or 0.5,
+            log_std_min=t.log_std_min if t.log_std_min is not None else -2.0,
+            log_std_max=t.log_std_max if t.log_std_max is not None else 2.0,
             normalize_advantages=(
                 t.normalize_advantages if t.normalize_advantages is not None else True
             ),

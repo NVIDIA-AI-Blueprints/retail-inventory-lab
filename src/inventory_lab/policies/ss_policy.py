@@ -125,7 +125,7 @@ class SSPolicy:
         order_qty = torch.where(
             ip < self._s.unsqueeze(0),  # (1, N, K) broadcast to (B, N, K)
             self._S.unsqueeze(0) - ip,
-            torch.zeros_like(ip),
+            0.0,
         )  # (B, N, K)
 
         # -- Map node/SKU orders to the (B, |F|) action tensor via primary edges

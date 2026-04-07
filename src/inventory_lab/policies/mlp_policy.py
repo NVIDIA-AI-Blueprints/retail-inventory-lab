@@ -219,10 +219,11 @@ class MLPRolloutPolicy:
 
         obs = build_obs(state, self._graph, self._obs_config)
         if self._obs_normalizer is not None:
-            obs = self._obs_normalizer.normalize(obs)
-        action_mean, _value = self._policy(obs)
+            obs = self._obs_normalizer.normalize(obs).clamp(-10.0, 10.0)
+        dist, _value = self._policy.get_action_distribution(obs)
+        action = dist.sample()  # type: ignore[no-untyped-call]
         return decode_actions(
-            action_mean,
+            action,
             self._graph,
             method=self._action_method,
             scale=self._action_scale,

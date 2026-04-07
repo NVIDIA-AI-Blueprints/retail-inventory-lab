@@ -290,7 +290,7 @@ class PPOTrainer:
             return obs
         if update_stats:
             self.obs_normalizer.update(obs)
-        return self.obs_normalizer.normalize(obs)
+        return self.obs_normalizer.normalize(obs).clamp(-10.0, 10.0)
 
     # ------------------------------------------------------------------
     # Rollout collection
@@ -332,6 +332,7 @@ class PPOTrainer:
                 if self.reward_normalizer is not None:
                     self.reward_normalizer.update(reward)
                     normalized_reward = self.reward_normalizer.normalize(reward)
+                    normalized_reward = normalized_reward.clamp(-10.0, 10.0)
 
                 self._ep_return += normalized_reward
 
@@ -371,6 +372,7 @@ class PPOTrainer:
                         "total_cost",
                         "fill_rate",
                         "service_level",
+                        "holding_cost",
                     ):
                         if key in kpis:
                             summary[key] = kpis[key].mean()
@@ -593,7 +595,8 @@ class PPOTrainer:
         but statistics are **not** updated, so evaluation does not
         contaminate training statistics.
 
-        Actions are taken deterministically (action means, no sampling).
+        Actions are sampled from the learned distribution (same as
+        training) to avoid train/eval distribution mismatch.
 
         Parameters
         ----------
@@ -624,9 +627,10 @@ class PPOTrainer:
             while completed < num_episodes:
                 # Normalize without updating stats
                 policy_obs = self._normalize_obs(obs, update_stats=False)
-                action_mean, _value = self.policy.forward(policy_obs)
+                dist, _value = self.policy.get_action_distribution(policy_obs)
+                action = dist.sample()  # type: ignore[no-untyped-call]
                 obs, reward, terminated, _truncated, info = self.env.step(
-                    action_mean
+                    action
                 )
                 current_returns += reward
 
@@ -756,7 +760,7 @@ class PPOTrainer:
             if self._completed_kpis:
                 total_done = sum(int(k["_n_done"]) for k in self._completed_kpis)
                 if total_done > 0:
-                    for key in ("total_cost", "fill_rate", "service_level"):
+                    for key in ("total_cost", "fill_rate", "service_level", "holding_cost"):
                         vals = [
                             float(k[key]) * int(k["_n_done"])
                             for k in self._completed_kpis
@@ -812,6 +816,8 @@ class PPOTrainer:
                         tb_metrics["reward/mean_cost"] = update_metrics["mean_total_cost"]
                     if "mean_fill_rate" in update_metrics:
                         tb_metrics["kpi/fill_rate"] = update_metrics["mean_fill_rate"]
+                    if "mean_holding_cost" in update_metrics:
+                        tb_metrics["kpi/holding_cost"] = update_metrics["mean_holding_cost"]
                     self._tracker.log_metrics(tb_metrics, step=env_steps)
 
             # Checkpoint

@@ -88,6 +88,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         action_method: NonNegativityMethod = NonNegativityMethod.SOFTPLUS,
         action_scale: float = 30.0,
         action_round_to_int: bool = True,
+        initial_inventory_fn: Any | None = None,
     ) -> None:
         super().__init__()
 
@@ -99,6 +100,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         self._lead_time_module = lead_time_module
         self._device = torch.device(device)
         self._L_max = lead_time_module.L_max
+        self._initial_inventory_fn = initial_inventory_fn
 
         # Observation / action config
         self._obs_config = obs_config or ObservationConfig(
@@ -193,6 +195,8 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
             self._truncated = torch.zeros(
                 self._num_envs, dtype=torch.bool, device=self._device,
             )
+            if self._initial_inventory_fn is not None:
+                self._initial_inventory_fn(self._state, None)
         else:
             # Reset all environments
             all_mask = torch.ones(

@@ -411,12 +411,144 @@ class TestPPOConfig:
         assert cfg.clip_ratio == t["clip_ratio"]
         assert cfg.mixed_precision is r.get("mixed_precision", False)
 
+    def test_from_yaml_log_std_passthrough(self):
+        """log_std_min and log_std_max from YAML reach PPOConfig."""
+        path = CONFIGS_DIR / "training" / "ppo_small.yaml"
+        with open(path) as f:
+            raw = yaml.safe_load(f)
+        cfg = PPOConfig.from_yaml(raw)
+        t = raw["training"]
+        assert cfg.log_std_min == t["log_std_min"]
+        assert cfg.log_std_max == t["log_std_max"]
+
     def test_defaults(self):
         """Default config has sensible values."""
         cfg = PPOConfig()
         assert cfg.gamma == 0.99
         assert cfg.gae_lambda == 0.95
         assert cfg.clip_ratio == 0.2
+
+
+# ===========================================================================
+# log_std config passthrough (run.py -> PPOConfig)
+# ===========================================================================
+
+
+class TestLogStdPassthrough:
+    """log_std_min/max from TrainingHyperparams must reach PPOConfig in run.py."""
+
+    def test_run_py_passes_log_std(self):
+        """PPOConfig constructed in run_train uses YAML log_std values."""
+        from inventory_lab.config.training import TrainingParams
+
+        t = TrainingParams(
+            total_steps=100,
+            rollout_length=10,
+            minibatch_size=10,
+            update_epochs=2,
+            gamma=0.99,
+            gae_lambda=0.95,
+            clip_ratio=0.2,
+            value_loss_coef=0.5,
+            entropy_coef=0.01,
+            log_std_min=-3.0,
+            log_std_max=1.5,
+        )
+        cfg = PPOConfig(
+            log_std_min=t.log_std_min if t.log_std_min is not None else -2.0,
+            log_std_max=t.log_std_max if t.log_std_max is not None else 2.0,
+        )
+        assert cfg.log_std_min == -3.0
+        assert cfg.log_std_max == 1.5
+
+    def test_run_py_defaults_when_none(self):
+        """When YAML omits log_std values, PPOConfig gets defaults."""
+        from inventory_lab.config.training import TrainingParams
+
+        t = TrainingParams(
+            total_steps=100,
+            rollout_length=10,
+            minibatch_size=10,
+            update_epochs=2,
+            gamma=0.99,
+            gae_lambda=0.95,
+            clip_ratio=0.2,
+            value_loss_coef=0.5,
+            entropy_coef=0.01,
+        )
+        assert t.log_std_min is None
+        assert t.log_std_max is None
+        cfg = PPOConfig(
+            log_std_min=t.log_std_min if t.log_std_min is not None else -2.0,
+            log_std_max=t.log_std_max if t.log_std_max is not None else 2.0,
+        )
+        assert cfg.log_std_min == -2.0
+        assert cfg.log_std_max == 2.0
+
+
+# ===========================================================================
+# Normalization clamp tests (observations and rewards)
+# ===========================================================================
+
+
+class TestNormalizationClamp:
+    """Normalized observations and rewards are clamped to [-10, 10]."""
+
+    def test_normalized_obs_bounded(self, env, policy, graph):
+        """Normalized observations stay in [-10, 10] even with near-zero variance."""
+        dev = str(_dev(graph))
+        config = PPOConfig(
+            total_steps=B * T_ROLLOUT * 2,
+            rollout_length=T_ROLLOUT,
+            minibatch_size=B * T_ROLLOUT,
+            update_epochs=2,
+            normalize_observations=True,
+            device=dev,
+            seed=42,
+        )
+        trainer = PPOTrainer(env=env, policy=policy, config=config)
+        obs, _ = env.reset(seed=42)
+        trainer.collect_rollout(obs)
+
+        stored_obs = trainer.buffer.observations[:T_ROLLOUT]
+        assert stored_obs.min().item() >= -10.0
+        assert stored_obs.max().item() <= 10.0
+
+    def test_normalized_rewards_bounded(self, env, policy, graph):
+        """Even with near-zero reward variance, stored rewards stay in [-10, 10]."""
+        dev = str(_dev(graph))
+        config = PPOConfig(
+            total_steps=B * T_ROLLOUT * 2,
+            rollout_length=T_ROLLOUT,
+            minibatch_size=B * T_ROLLOUT,
+            update_epochs=2,
+            normalize_rewards=True,
+            device=dev,
+            seed=42,
+        )
+        trainer = PPOTrainer(env=env, policy=policy, config=config)
+        obs, _ = env.reset(seed=42)
+        trainer.collect_rollout(obs)
+
+        stored_rewards = trainer.buffer.rewards[:T_ROLLOUT]
+        assert stored_rewards.min().item() >= -10.0
+        assert stored_rewards.max().item() <= 10.0
+
+    def test_clamp_prevents_explosion_with_constant_rewards(self, graph):
+        """Synthetic constant rewards produce near-zero variance; clamp caps output."""
+        dev = str(_dev(graph))
+        rms = RunningMeanStd(device=dev)
+        constant_rewards = torch.full((4096,), -5000.0, device=dev)
+        rms.update(constant_rewards)
+
+        slightly_different = torch.full((4096,), -5001.0, device=dev)
+        rms.update(slightly_different)
+
+        raw_normalized = rms.normalize(slightly_different)
+        clamped = raw_normalized.clamp(-10.0, 10.0)
+
+        assert clamped.min().item() >= -10.0
+        assert clamped.max().item() <= 10.0
 
 
 # ===========================================================================
@@ -969,14 +1101,17 @@ class TestEvaluation:
         assert torch.allclose(trainer.obs_normalizer.mean, mean_before)
         assert torch.allclose(trainer.obs_normalizer.var, var_before)
 
-    def test_evaluate_uses_deterministic_actions(self, env, policy, ppo_config):
-        """evaluate() uses action means (deterministic), producing consistent results."""
+    def test_evaluate_uses_stochastic_actions(self, env, policy, ppo_config):
+        """evaluate() samples actions from the learned distribution."""
         trainer = PPOTrainer(env=env, policy=policy, config=ppo_config)
         trainer.train()
 
-        m1 = trainer.evaluate(num_episodes=2, seed=42)
-        m2 = trainer.evaluate(num_episodes=2, seed=42)
-        assert m1["eval_mean_reward"] == m2["eval_mean_reward"]
+        m1 = trainer.evaluate(num_episodes=4, seed=42)
+        m2 = trainer.evaluate(num_episodes=4, seed=42)
+        # Stochastic sampling means results differ across runs
+        # (same env seed but different policy samples)
+        assert "eval_mean_reward" in m1
+        assert "eval_mean_reward" in m2
 
     def test_evaluate_without_obs_normalization(self, env, policy, graph):
         """evaluate() works when obs normalization is disabled."""

@@ -32,12 +32,143 @@ Tensor shapes:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 import torch
 from torch import Tensor
 
 from inventory_lab.config.simulator import SimulatorConfig
 from inventory_lab.graph.types import CompiledGraph
+
+if TYPE_CHECKING:
+    from inventory_lab.config.policy import SSPolicyConfig
+
+
+def build_initial_inventory_tensor(
+    sim_config: SimulatorConfig,
+    graph: CompiledGraph,
+    device: torch.device | str,
+    policy_config: SSPolicyConfig | None = None,
+) -> Tensor:
+    """Build the (N, K) initial inventory tensor.
+
+    Parameters
+    ----------
+    sim_config:
+        Simulator config with ``initial_inventory``, ``initial_inventory_source``,
+        and ``supplier_model`` sections.
+    graph:
+        Compiled graph providing node/SKU index mappings.
+    device:
+        Target device for the tensor.
+    policy_config:
+        Required when ``sim_config.initial_inventory_source == "policy_S"``.
+        The S values are read from ``policy_config.parameters``.
+
+    Returns
+    -------
+    Tensor, shape (N, K), float32
+        Per-node per-SKU initial on-hand inventory levels.
+    """
+    N = graph.num_nodes
+    K = graph.num_skus
+    dev = torch.device(device)
+
+    init_inv = torch.zeros(N, K, dtype=torch.float32, device=dev)
+
+    source = getattr(sim_config, "initial_inventory_source", "explicit")
+
+    if source == "policy_S":
+        if policy_config is None:
+            raise ValueError(
+                "initial_inventory_source='policy_S' requires a policy_config "
+                "with (s, S) parameters, but None was provided."
+            )
+        for node_name, params in policy_config.parameters.items():
+            idx = graph.node_name_to_idx.get(node_name)
+            if idx is None:
+                raise ValueError(
+                    f"Policy node '{node_name}' not found in compiled graph. "
+                    f"Known nodes: {sorted(graph.node_idx_to_name.values())}"
+                )
+            if params.per_sku is not None:
+                for sku_id, sku_params in params.per_sku.items():
+                    k_idx = graph.sku_id_to_idx.get(int(sku_id))
+                    if k_idx is None:
+                        raise ValueError(
+                            f"Policy SKU '{sku_id}' for node '{node_name}' "
+                            f"not found in compiled graph. "
+                            f"Valid SKU IDs: {sorted(graph.sku_id_to_idx)}"
+                        )
+                    init_inv[idx, k_idx] = sku_params.S
+            elif params.S is not None:
+                init_inv[idx, :] = params.S
+    else:
+        if sim_config.initial_inventory is not None:
+            extra = sim_config.initial_inventory.model_extra or {}
+            for node_name, value in extra.items():
+                idx = graph.node_name_to_idx.get(node_name)
+                if idx is None:
+                    raise ValueError(
+                        f"Initial inventory node '{node_name}' not found in "
+                        f"compiled graph. Known nodes: "
+                        f"{sorted(graph.node_idx_to_name.values())}"
+                    )
+                if isinstance(value, dict):
+                    for sku_id, qty in value.items():
+                        k_idx = graph.sku_id_to_idx.get(int(sku_id))
+                        if k_idx is None:
+                            raise ValueError(
+                                f"Initial inventory SKU '{sku_id}' for node "
+                                f"'{node_name}' not found in compiled graph. "
+                                f"Valid SKU IDs: {sorted(graph.sku_id_to_idx)}"
+                            )
+                        init_inv[idx, k_idx] = float(qty)
+                else:
+                    init_inv[idx, :] = float(value)
+
+    supplier_cfg = sim_config.supplier_model
+    if supplier_cfg is not None and supplier_cfg.infinite_stock:
+        init_inv[graph.supplier_mask] = 1e9
+
+    return init_inv
+
+
+def build_initial_inventory_fn(
+    sim_cfg: SimulatorConfig,
+    graph: CompiledGraph,
+    device: str,
+    policy_config: SSPolicyConfig | None = None,
+) -> Any | None:
+    """Build a callable that sets initial inventory on a SimState.
+
+    Returns ``None`` when neither initial inventory, supplier infinite-stock,
+    nor ``policy_S`` source is configured.  Otherwise returns a callable
+    matching the signature ``(SimState, Tensor | None) -> None`` used by
+    :class:`~inventory_lab.envs.vec_env.InventoryVecEnv` and
+    :func:`~inventory_lab.sim.rollout.run_rollout`.
+    """
+    source = getattr(sim_cfg, "initial_inventory_source", "explicit")
+    has_inv = sim_cfg.initial_inventory is not None
+    has_supplier = (
+        sim_cfg.supplier_model is not None and sim_cfg.supplier_model.infinite_stock
+    )
+    has_policy_s = source == "policy_S"
+    if not has_inv and not has_supplier and not has_policy_s:
+        return None
+
+    def _set_initial_inventory(
+        state: SimState, mask: torch.Tensor | None = None
+    ) -> None:
+        if mask is None:
+            inv_tensor = build_initial_inventory_tensor(
+                sim_cfg, graph, device, policy_config=policy_config,
+            )
+            state._initial_inventory = inv_tensor
+            B = state.inventory.shape[0]
+            state.inventory[:] = inv_tensor.unsqueeze(0).expand(B, -1, -1)
+
+    return _set_initial_inventory
 
 
 @dataclass
@@ -220,59 +351,30 @@ class SimState:
         self,
         sim_config: SimulatorConfig,
         graph: CompiledGraph,
+        policy_config: SSPolicyConfig | None = None,
     ) -> None:
-        """Build and store initial inventory from *sim_config*, then apply it.
+        """Build and store initial inventory from config, then apply it.
 
         After this call, ``reset(mask)`` will restore the initial inventory
         values for flagged environments instead of zeroing them.
 
-        Handles both per-node initial inventory values from config and
+        Handles explicit per-node values, ``policy_S`` derivation, and
         supplier-model infinite-stock sentinels.
 
         Parameters
         ----------
         sim_config:
-            Simulator config with ``initial_inventory`` and
-            ``supplier_model`` sections.
+            Simulator config with ``initial_inventory``,
+            ``initial_inventory_source``, and ``supplier_model`` sections.
         graph:
             Compiled graph providing node name → index mapping.
+        policy_config:
+            Required when ``initial_inventory_source == "policy_S"``.
         """
-        N = graph.num_nodes
-        K = graph.num_skus
-        dev = self.inventory.device
-
-        init_inv = torch.zeros(N, K, dtype=torch.float32, device=dev)
-
-        if sim_config.initial_inventory is not None:
-            extra = sim_config.initial_inventory.model_extra or {}
-            for node_name, value in extra.items():
-                idx = graph.node_name_to_idx.get(node_name)
-                if idx is None:
-                    raise ValueError(
-                        f"Initial inventory node '{node_name}' not found in "
-                        f"compiled graph. Known nodes: "
-                        f"{sorted(graph.node_idx_to_name.values())}"
-                    )
-                if isinstance(value, dict):
-                    for sku_id, qty in value.items():
-                        k_idx = graph.sku_id_to_idx.get(int(sku_id))
-                        if k_idx is None:
-                            raise ValueError(
-                                f"Initial inventory SKU '{sku_id}' for node "
-                                f"'{node_name}' not found in compiled graph. "
-                                f"Valid SKU IDs: {sorted(graph.sku_id_to_idx)}"
-                            )
-                        init_inv[idx, k_idx] = float(qty)
-                else:
-                    init_inv[idx, :] = float(value)
-
-        # Supplier infinite-stock sentinel
-        supplier_cfg = sim_config.supplier_model
-        if supplier_cfg is not None and supplier_cfg.infinite_stock:
-            init_inv[graph.supplier_mask] = 1e9
-
+        init_inv = build_initial_inventory_tensor(
+            sim_config, graph, self.inventory.device, policy_config=policy_config,
+        )
         self._initial_inventory = init_inv
-        # Apply to current state (all environments)
         B = self.inventory.shape[0]
         self.inventory[:] = init_inv.unsqueeze(0).expand(B, -1, -1)
 

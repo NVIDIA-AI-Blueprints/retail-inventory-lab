@@ -14,10 +14,10 @@ optimizer:
   eps: 1.0e-5
 
 training:
-  total_steps: 5000000000             # 500M env steps → ~953 updates at 524K steps/rollout
+  total_steps: 8000000000             # 500M env steps → ~953 updates at 524K steps/rollout
   rollout_length: 128
   minibatch_size: 131072
-  update_epochs: 6
+  update_epochs: 4
   gamma: 0.997                       # near-undiscounted: 0.997^90 ≈ 0.76 at episode end
   gae_lambda: 0.95
   clip_ratio: 0.2
@@ -38,10 +38,10 @@ action:
 runtime:
   device: cuda:0
   mixed_precision: true
-  checkpoint_every_updates: 50
+  checkpoint_every_updates: 25
   log_every_updates: 2
-  eval_every_updates: 100
-  eval_episodes: 20
+  eval_every_updates: 50
+  eval_episodes: 1000
   early_stop_patience: 0             # disabled; let full training budget run
 
 notes:

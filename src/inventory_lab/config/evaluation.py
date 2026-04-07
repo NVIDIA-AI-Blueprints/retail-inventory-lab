@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 SUPPORTED_METRICS = frozenset(
     {
         "total_cost",
+        "holding_cost",
         "fill_rate",
         "lost_sales",
         "stockout_events",
