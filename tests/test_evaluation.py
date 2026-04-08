@@ -249,7 +249,12 @@ class TestMonteCarloIntegration:
 
 
 class TestEpisodeSeedProvenance:
-    """Episode records must store both master and per-episode seeds."""
+    """Episode records store both master and per-episode seed labels.
+
+    ``episode_seed`` is a metadata label, not an independent replay seed.
+    The rollout generator is seeded from ``seeds[0]`` only; changing later
+    seeds does not alter trajectories.
+    """
 
     def test_episode_seed_differs_from_master(self):
         config = _small_experiment_config("cpu")
@@ -265,6 +270,142 @@ class TestEpisodeSeedProvenance:
         # episode_seed values should have more diversity than master seeds
         assert len(episode_seeds_seen) > len(master_seeds), (
             "episode_seed should have more distinct values than master_seed"
+        )
+
+    def test_shared_gen_only_first_seed_drives_randomness(self):
+        """Without per_env_seeding, changing seeds after index 0 has no effect."""
+        from inventory_lab.graph.compiler import compile_graph
+        from inventory_lab.sim.costs import CostModule
+        from inventory_lab.sim.demand import DemandSampler
+        from inventory_lab.sim.lead_time import LeadTimeModule
+        from inventory_lab.sim.rollout import run_rollout
+        from inventory_lab.sim.state import build_initial_inventory_fn
+
+        config = _small_experiment_config("cpu")
+        graph = compile_graph(config.network, device="cpu")
+        cost_module = CostModule(config.cost, graph, device="cpu")
+        demand_sampler = DemandSampler(config.demand, graph, device="cpu")
+        lead_time_module = LeadTimeModule(config.lead_time, graph, device="cpu")
+        initial_inv_fn = build_initial_inventory_fn(
+            config.simulator, graph, "cpu", policy_config=config.policy,
+        )
+
+        from inventory_lab.policies.ss_policy import SSPolicy
+        policy = SSPolicy(config.policy, graph)
+
+        seeds_a = [42, 100, 200, 300]
+        seeds_b = [42, 999, 888, 777]  # same first seed, different rest
+
+        result_a = run_rollout(
+            num_envs=4, episode_horizon=10, device="cpu",
+            graph=graph, policy=policy, cost_module=cost_module,
+            demand_sampler=demand_sampler, lead_time_module=lead_time_module,
+            num_episodes=4, seeds=seeds_a,
+            initial_inventory_fn=initial_inv_fn,
+            per_env_seeding=False,
+        )
+        result_b = run_rollout(
+            num_envs=4, episode_horizon=10, device="cpu",
+            graph=graph, policy=policy, cost_module=cost_module,
+            demand_sampler=demand_sampler, lead_time_module=lead_time_module,
+            num_episodes=4, seeds=seeds_b,
+            initial_inventory_fn=initial_inv_fn,
+            per_env_seeding=False,
+        )
+
+        for kpi_a, kpi_b in zip(result_a.episode_kpis, result_b.episode_kpis, strict=True):
+            assert kpi_a["total_cost"].item() == pytest.approx(
+                kpi_b["total_cost"].item(), rel=1e-5,
+            ), "Shared-gen mode: changing seeds after index 0 should not alter trajectories"
+
+    def test_per_env_seeding_gives_per_episode_reproducibility(self):
+        """With per_env_seeding, each episode's seed independently drives its draws.
+
+        Same seed in a different batch slot must produce the same episode KPIs.
+        """
+        from inventory_lab.graph.compiler import compile_graph
+        from inventory_lab.sim.costs import CostModule
+        from inventory_lab.sim.demand import DemandSampler
+        from inventory_lab.sim.lead_time import LeadTimeModule
+        from inventory_lab.sim.rollout import run_rollout
+        from inventory_lab.sim.state import build_initial_inventory_fn
+
+        config = _small_experiment_config("cpu")
+        graph = compile_graph(config.network, device="cpu")
+        cost_module = CostModule(config.cost, graph, device="cpu")
+        demand_sampler = DemandSampler(config.demand, graph, device="cpu")
+        lead_time_module = LeadTimeModule(config.lead_time, graph, device="cpu")
+        initial_inv_fn = build_initial_inventory_fn(
+            config.simulator, graph, "cpu", policy_config=config.policy,
+        )
+
+        from inventory_lab.policies.ss_policy import SSPolicy
+        policy = SSPolicy(config.policy, graph)
+
+        target_seed = 42
+
+        # Run 1: target seed in env slot 0 (batch size 1)
+        result_solo = run_rollout(
+            num_envs=1, episode_horizon=10, device="cpu",
+            graph=graph, policy=policy, cost_module=cost_module,
+            demand_sampler=demand_sampler, lead_time_module=lead_time_module,
+            num_episodes=1, seeds=[target_seed],
+            initial_inventory_fn=initial_inv_fn,
+            per_env_seeding=True,
+        )
+
+        # Run 2: target seed in env slot 0 alongside other seeds (batch size 4)
+        result_batch = run_rollout(
+            num_envs=4, episode_horizon=10, device="cpu",
+            graph=graph, policy=policy, cost_module=cost_module,
+            demand_sampler=demand_sampler, lead_time_module=lead_time_module,
+            num_episodes=4, seeds=[target_seed, 100, 200, 300],
+            initial_inventory_fn=initial_inv_fn,
+            per_env_seeding=True,
+        )
+
+        # Episode 0 in both runs should produce identical KPIs
+        cost_solo = result_solo.episode_kpis[0]["total_cost"].item()
+        cost_batch = result_batch.episode_kpis[0]["total_cost"].item()
+        assert cost_solo == pytest.approx(cost_batch, rel=1e-5), (
+            f"Per-env seeding: same seed should produce same episode "
+            f"regardless of batch size ({cost_solo} vs {cost_batch})"
+        )
+
+    def test_per_env_seeding_different_seeds_differ(self):
+        """With per_env_seeding, different seeds produce different episodes."""
+        from inventory_lab.graph.compiler import compile_graph
+        from inventory_lab.sim.costs import CostModule
+        from inventory_lab.sim.demand import DemandSampler
+        from inventory_lab.sim.lead_time import LeadTimeModule
+        from inventory_lab.sim.rollout import run_rollout
+        from inventory_lab.sim.state import build_initial_inventory_fn
+
+        config = _small_experiment_config("cpu")
+        graph = compile_graph(config.network, device="cpu")
+        cost_module = CostModule(config.cost, graph, device="cpu")
+        demand_sampler = DemandSampler(config.demand, graph, device="cpu")
+        lead_time_module = LeadTimeModule(config.lead_time, graph, device="cpu")
+        initial_inv_fn = build_initial_inventory_fn(
+            config.simulator, graph, "cpu", policy_config=config.policy,
+        )
+
+        from inventory_lab.policies.ss_policy import SSPolicy
+        policy = SSPolicy(config.policy, graph)
+
+        result = run_rollout(
+            num_envs=4, episode_horizon=10, device="cpu",
+            graph=graph, policy=policy, cost_module=cost_module,
+            demand_sampler=demand_sampler, lead_time_module=lead_time_module,
+            num_episodes=4, seeds=[42, 100, 200, 300],
+            initial_inventory_fn=initial_inv_fn,
+            per_env_seeding=True,
+        )
+
+        costs = [kpi["total_cost"].item() for kpi in result.episode_kpis]
+        # With 4 different seeds, at least 2 episodes should differ
+        assert len(set(round(c, 2) for c in costs)) >= 2, (
+            "Different per-env seeds should produce at least some variation"
         )
 
 

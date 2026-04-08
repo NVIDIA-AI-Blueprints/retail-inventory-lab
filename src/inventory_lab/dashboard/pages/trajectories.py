@@ -117,16 +117,21 @@ def update_trajectories(
     aggregate = episode == "aggregate"
     ep_idx = 0 if aggregate else int(episode)
 
+    inv_aa = traj.get("inventory_after_arrivals")
     if aggregate:
         inv_fig = trajectory_line_aggregate(
             traj.get("inventory"), node, sku,
-            "inventory", f"On-Hand Inventory ({node_label}, {sku_label})",
+            "inventory", f"Inventory ({node_label}, {sku_label})",
         )
+        if inv_aa is not None:
+            _overlay_inventory_after_arrivals_aggregate(inv_fig, inv_aa, node, sku)
     else:
         inv_fig = trajectory_line(
             traj.get("inventory"), ep_idx, node, sku,
-            "inventory", f"On-Hand Inventory ({node_label}, {sku_label})",
+            "inventory", f"Inventory ({node_label}, {sku_label})",
         )
+        if inv_aa is not None:
+            _overlay_inventory_after_arrivals(inv_fig, inv_aa, ep_idx, node, sku)
 
     retailer_dim = _node_to_retailer_dim(data, node)
     if retailer_dim is not None:
@@ -362,3 +367,61 @@ def _demand_and_lost_sales_figure(
         template=template,
     )
     return fig
+
+
+def _overlay_inventory_after_arrivals(
+    fig: object,
+    inv_aa: object,
+    episode_idx: int,
+    node_idx: int,
+    sku_idx: int,
+) -> None:
+    """Add a dashed line for inventory-after-arrivals on an existing inventory figure."""
+    import plotly.graph_objects as go
+    import torch
+
+    if not isinstance(inv_aa, torch.Tensor) or inv_aa.dim() != 4:
+        return
+    n_idx = min(node_idx, inv_aa.shape[2] - 1)
+    k_idx = min(sku_idx, inv_aa.shape[3] - 1)
+    series = inv_aa[episode_idx, :, n_idx, k_idx].numpy()
+    steps = list(range(len(series)))
+    fig.add_trace(go.Scatter(
+        x=steps, y=series, mode="lines",
+        name="After Arrivals (Pre-Demand)",
+        line=dict(color="#FFA15A", dash="dash"),
+    ))
+    # Rename the existing trace for clarity
+    if fig.data:  # type: ignore[attr-defined]
+        fig.data[0].name = "End-of-Period"  # type: ignore[attr-defined]
+
+
+def _overlay_inventory_after_arrivals_aggregate(
+    fig: object,
+    inv_aa: object,
+    node_idx: int,
+    sku_idx: int,
+) -> None:
+    """Add a dashed mean line for inventory-after-arrivals on an aggregate inventory figure."""
+    import torch
+
+    if not isinstance(inv_aa, torch.Tensor) or inv_aa.dim() != 4:
+        return
+    n_idx = min(node_idx, inv_aa.shape[2] - 1)
+    k_idx = min(sku_idx, inv_aa.shape[3] - 1)
+    all_ep = inv_aa[:, :, n_idx, k_idx].float()  # (B, T)
+    mean = all_ep.mean(dim=0).numpy()
+    steps = list(range(len(mean)))
+
+    import plotly.graph_objects as go
+
+    fig.add_trace(go.Scatter(
+        x=steps, y=list(mean), mode="lines",
+        name="After Arrivals (Mean)",
+        line=dict(color="#FFA15A", dash="dash"),
+    ))
+    # Rename the existing mean trace for clarity
+    for trace in fig.data:  # type: ignore[attr-defined]
+        if getattr(trace, "name", "") == "Inventory":
+            trace.name = "End-of-Period (Mean)"  # type: ignore[attr-defined]
+            break

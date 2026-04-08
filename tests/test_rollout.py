@@ -454,13 +454,15 @@ class TestTrajectory:
     def test_trajectory_inventory_lost_sales_consistency(
         self, graph, policy, cost_module, demand_sampler, lead_time_module
     ):
-        """Trajectory inventory (step-2, after arrivals) is temporally consistent
-        with demand and lost_sales from the same period.
+        """Trajectory inventory (end-of-period on-hand) is consistent with
+        demand and lost_sales from the same period.
 
-        Invariant: lost_sales >= max(0, demand - inventory_after_arrivals) at
-        every retailer.  Equality holds when the retailer has no outbound
-        shipments; the >= direction holds generally because outbound shipments
-        can only reduce post-shipment inventory further.
+        Invariants checked at every retailer, every step:
+        1. Nonnegativity: inventory >= 0, lost_sales >= 0.
+        2. Lost sales bounded by demand: lost_sales <= demand.
+        3. Complementary slackness: inventory * lost_sales ≈ 0 — at each
+           (retailer, SKU, step), either there is remaining on-hand stock
+           or there are lost sales, but not both simultaneously.
         """
         T = 30
         num_ep = 4
@@ -480,7 +482,7 @@ class TestTrajectory:
         traj = result.trajectories
         assert traj is not None
 
-        inv = traj["inventory"]          # (num_ep, T, N, K) — step-2 values
+        inv = traj["inventory"]          # (num_ep, T, N, K) — end-of-period
         demand = traj["demand"]          # (num_ep, T, N_ret, K)
         lost = traj["lost_sales"]        # (num_ep, T, N_ret, K)
 
@@ -491,10 +493,24 @@ class TestTrajectory:
             demand_ret = demand[:, :, r_dim, :]  # (num_ep, T, K)
             lost_ret = lost[:, :, r_dim, :]      # (num_ep, T, K)
 
-            lower_bound = (demand_ret - inv_ret).clamp(min=0)
-            assert (lost_ret >= lower_bound - 1e-5).all(), (
-                f"Retailer {r_node}: lost_sales must be >= "
-                f"max(0, demand - inv_after_arrivals)"
+            # 1. Nonnegativity
+            assert (inv_ret >= -1e-5).all(), (
+                f"Retailer {r_node}: end-of-period inventory must be >= 0"
+            )
+            assert (lost_ret >= -1e-5).all(), (
+                f"Retailer {r_node}: lost_sales must be >= 0"
+            )
+
+            # 2. Lost sales bounded by demand
+            assert (lost_ret <= demand_ret + 1e-5).all(), (
+                f"Retailer {r_node}: lost_sales must be <= demand"
+            )
+
+            # 3. Complementary slackness: inv * lost ≈ 0
+            product = inv_ret * lost_ret
+            assert (product <= 1e-3).all(), (
+                f"Retailer {r_node}: complementary slackness violated — "
+                f"inventory and lost_sales are both positive simultaneously"
             )
 
 
@@ -739,24 +755,26 @@ class TestSeedValidation:
 class TestBatchedSampling:
     """Verify the hot loop uses batched sampling, not per-env iteration."""
 
-    def test_batched_sampling_no_python_loop(
+    def test_batched_sampling_default_path(
         self, graph, policy, cost_module, demand_sampler, lead_time_module
     ):
-        """The sampling section must not iterate over range(B).
+        """The default (shared-generator) sampling path must use batched calls.
 
-        Inspects rollout source code to verify that the per-env loop has
-        been replaced with batched calls.
+        Inspects rollout source code to verify the ``else`` branch (when
+        ``per_env_seeding`` is False) still calls ``sample(B)`` once,
+        not per-env iteration.  The per-env loop inside the
+        ``if env_gens is not None`` branch is intentional and opt-in.
         """
         import inspect
 
         source = inspect.getsource(run_rollout)
-        # The old pattern iterated `for b in range(B):` with per-env
-        # generator calls.  The batched version calls sample(B) once.
-        assert "for b in range(B)" not in source, (
-            "rollout.py still contains a per-env sampling loop"
+        # The default path must contain batched sample(B) calls.
+        assert "sample(B, generator=rollout_gen)" in source, (
+            "Default path should use batched sample(B, generator=rollout_gen)"
         )
-        assert "env_gens" not in source, (
-            "rollout.py still references per-env generators (env_gens)"
+        # The per-env path should be guarded behind env_gens check.
+        assert "if env_gens is not None:" in source, (
+            "Per-env sampling should be behind an env_gens guard"
         )
 
     def test_batched_demand_shape(

@@ -439,6 +439,7 @@ def run_evaluate(
     try:
         result = run_monte_carlo_evaluation(
             config, policy=policy, store_trajectories=store_trajectories,
+            graph=graph, device=device,
         )
 
         print_summary_table(result)

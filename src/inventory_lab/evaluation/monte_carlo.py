@@ -57,6 +57,12 @@ class MonteCarloResult:
         backwards compatibility), ``master_seed``, ``episode_seed``,
         ``total_cost``, per-component costs, ``fill_rate``, ``service_level``,
         ``inventory_turns``, ``working_capital_proxy``.
+
+        ``episode_seed`` is a per-episode replay seed.  Monte Carlo
+        evaluation uses ``per_env_seeding=True``, so each environment's
+        demand and lead-time draws are driven by its own generator
+        seeded from ``episode_seed``.  Replaying with the same
+        ``episode_seed`` reproduces that episode's stochastic draws.
     node_sku_records : list[dict[str, Any]]
         Per-episode, per-node, per-SKU breakdowns: ``fill_rate``,
         ``stockout_rate``, ``cumulative_lost_sales``, ``cumulative_demand``.
@@ -86,6 +92,8 @@ def run_monte_carlo_evaluation(
     experiment_config: ExperimentConfig,
     policy: Any | None = None,
     store_trajectories: bool = False,
+    graph: CompiledGraph | None = None,
+    device: str | None = None,
 ) -> MonteCarloResult:
     """Run Monte Carlo evaluation across multiple seeds.
 
@@ -99,6 +107,14 @@ def run_monte_carlo_evaluation(
         is constructed from ``experiment_config.policy``.
     store_trajectories:
         Whether to store per-step trajectory snapshots in rollout results.
+    graph:
+        Pre-compiled graph with capacity constraints already applied.
+        When provided, skips internal graph compilation (avoids dropping
+        runtime-applied capacity settings).  When ``None``, compiles a
+        fresh graph and applies capacity config from the experiment.
+    device:
+        Device string.  Required when *graph* is provided; otherwise
+        resolved from ``experiment_config.simulator.device``.
 
     Returns
     -------
@@ -116,22 +132,38 @@ def run_monte_carlo_evaluation(
     eval_cfg = experiment_config.evaluation
     sim_cfg = experiment_config.simulator
 
-    # Resolve device — raise if CUDA requested but unavailable
-    device = sim_cfg.device
-    if device.startswith("cuda"):
-        from inventory_lab.config.simulator import resolve_device
+    if graph is not None:
+        # Use the pre-compiled graph (capacity constraints already applied).
+        if device is None:
+            device = str(graph.device)
+    else:
+        # Resolve device — raise if CUDA requested but unavailable
+        device = sim_cfg.device
+        if device.startswith("cuda"):
+            from inventory_lab.config.simulator import resolve_device
 
-        device = resolve_device(device)
+            device = resolve_device(device)
 
-    # --- Build components ---
-    graph = compile_graph(experiment_config.network, device=device)
-    consistency_errors = validate_experiment_consistency(experiment_config, graph)
-    if consistency_errors:
-        details = "\n".join(f"- {msg}" for msg in consistency_errors)
-        raise ValueError(
-            "Experiment config is inconsistent with compiled graph:\n"
-            f"{details}"
-        )
+        # Compile graph and apply capacity constraints (X1/X2) so that
+        # direct API callers get the same semantics as run_evaluate().
+        graph = compile_graph(experiment_config.network, device=device)
+
+        sup = experiment_config.simulator.supplier_model
+        if sup is not None and sup.mode == "capacitated" and sup.capacity_per_period is not None:
+            graph.supplier_out_cap = torch.where(
+                graph.supplier_mask,
+                torch.tensor(sup.capacity_per_period, dtype=torch.float32, device=graph.device),
+                graph.supplier_out_cap,
+            )
+            graph.has_finite_supplier_cap = True
+
+        consistency_errors = validate_experiment_consistency(experiment_config, graph)
+        if consistency_errors:
+            details = "\n".join(f"- {msg}" for msg in consistency_errors)
+            raise ValueError(
+                "Experiment config is inconsistent with compiled graph:\n"
+                f"{details}"
+            )
     cost_module = CostModule(experiment_config.cost, graph, device=device)
     demand_sampler = DemandSampler(experiment_config.demand, graph, device=device)
     lead_time_module = LeadTimeModule(
@@ -207,6 +239,7 @@ def run_monte_carlo_evaluation(
             seeds=ep_seeds,
             store_trajectories=store_trajectories,
             initial_inventory_fn=initial_inv_fn,
+            per_env_seeding=True,
         )
         all_rollout_results.append(result)
 
