@@ -7,6 +7,12 @@ Read code-review.md and implement all HIGH and MEDIUM fixes. Follow each step ex
 1. Read `CLAUDE.md` to load governing rules, especially the "Change Management Rules for Claude" and "What Must Always Be True" sections.
 2. Read `PLAN.md` to understand the current phase and project state.
 3. Read `docs/math_appendix.md` for the formal simulator contract.
+4. Read `docs/simulator_tests.md` for the required validation layers.
+5. If any finding touches graph/compiler/config/scenario-scaling work, also read:
+   - `docs/config_schema.md`
+   - `docs/data_contract.md`
+   - `configs/networks/COMPILED_GRAPH_SPEC.md`
+6. Use `PLAN.md`, the scoped configs, and the affected tests as the source of truth for scenario dimensions. Do not assume baseline dimensions apply to scaled-network findings.
 
 ---
 
@@ -35,6 +41,10 @@ For each finding, before editing any code:
 3. If the fix is removing dead code or unnecessary abstraction:
    - Confirm no other module depends on the code being removed.
 
+4. If the fix touches tests, command docs, or review automation for scaled scenarios:
+   - Confirm the change improves automated coverage or validation for the intended topology without changing simulator semantics.
+   - Confirm marker or command guidance matches real tests in `tests/` and `pyproject.toml`.
+
 ---
 
 ## Step 4: Implement fixes
@@ -49,7 +59,22 @@ Implement all HIGH findings first, then all MEDIUM findings. For each fix:
 
 ## Step 5: Run tests
 
-Run the full test and lint suite:
+Run validation in layers, from most targeted to broadest:
+
+1. Run the smallest targeted tests that exercise each fixed finding.
+2. Always run:
+```
+python -m ruff check src/ tests/
+```
+3. If a fix touches core simulator or graph/compiler code, also run the relevant validation expected by `CLAUDE.md` and `docs/simulator_tests.md`:
+   - affected unit tests
+   - at least one property or invariant test if transition, mask, or conservation semantics changed
+   - `python -m pytest tests/test_ts1_structure.py` when scaled topology, graph compilation, or scenario wiring is touched
+4. If a fix touches rollout, hot-path GPU code, envs, training integration, actions, observations, costs, or baseline policies, also run:
+   - at least one seeded deterministic smoke test if available
+   - at least one batched GPU rollout or smoke check if CUDA is available; otherwise report the gap explicitly
+   - at least one baseline sanity or KPI-oriented test when cost or policy behavior changed
+5. After targeted checks, run the broad regression gate:
 ```
 python -m pytest -v
 python -m ruff check src/ tests/
@@ -58,7 +83,8 @@ python -m ruff check src/ tests/
 If any test fails:
 1. Diagnose whether the failure is caused by the fix or was pre-existing.
 2. If caused by the fix, correct the fix and re-run.
-3. If pre-existing, note it but do not block on it.
+3. If the failure appears pre-existing, document the exact failing command/test and whether it blocks confidence in the fix.
+4. Fix pre-existing failures only when they are clearly in scope and low risk; otherwise mark the related finding as deferred or partially validated. Do not report a full green validation if the broad regression gate still fails.
 
 ---
 
@@ -76,6 +102,8 @@ For any finding that could not be safely fixed, append:
 - **Status:** DEFERRED — <reason why the fix was not applied>
 ```
 
+Do not delete `code-review.md` automatically. It is the audit trail for what was fixed, deferred, and how the validation turned out.
+
 ---
 
 ## Step 7: Present results
@@ -87,5 +115,3 @@ Print a summary to the user:
 - Any risks or follow-up items
 
 **Do not commit changes.** The user decides when to commit.
-
-Delete the code-review.md file before the commit.

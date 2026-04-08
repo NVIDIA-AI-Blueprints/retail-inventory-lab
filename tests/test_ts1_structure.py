@@ -33,6 +33,8 @@ from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
 
+pytestmark = pytest.mark.smoke
+
 TS1_NETWORK_DIR = Path(__file__).parent.parent / "configs" / "networks" / "test_structure_1"
 CONFIGS_DIR = Path(__file__).parent.parent / "configs"
 

@@ -18,15 +18,21 @@ Run the environment verification checklist from CLAUDE.md. Report pass/fail for 
 
 4. Verify test collection:
    ```
-   pytest --collect-only
+   python -m pytest --collect-only
    ```
    Should find `conftest.py` with zero test failures.
 
 5. Verify linting:
    ```
-   ruff check src/ tests/
+   python -m ruff check src/ tests/
    ```
    Should pass with no errors.
+
+6. Verify the repo hooks path:
+   ```
+   git config core.hooksPath .githooks
+   ```
+   Confirm the command succeeds so the commit hooks match repo expectations.
 
 Print a summary table of results:
 - Step 1 (conda env): PASS/FAIL
@@ -34,5 +40,6 @@ Print a summary table of results:
 - Step 3 (import): PASS/FAIL
 - Step 4 (pytest collect): PASS/FAIL
 - Step 5 (ruff check): PASS/FAIL
+- Step 6 (git hooks path): PASS/FAIL
 
 If any step fails, diagnose the issue and suggest a fix.

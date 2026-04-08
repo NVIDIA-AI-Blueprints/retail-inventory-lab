@@ -14,11 +14,14 @@ Start a new implementation phase. Follow each step exactly before writing any co
 
 4. Run environment verification:
    ```
+   conda info --envs
+   pip install -e ".[dev]"
    python -c "import inventory_lab; print(inventory_lab.__version__)"
-   pytest --collect-only
-   ruff check src/ tests/
+   python -m pytest --collect-only
+   python -m ruff check src/ tests/
+   git config core.hooksPath .githooks
    ```
-   Fix any failures before proceeding.
+   Confirm the `inventory-lab` environment is active and fix any failures before proceeding.
 
 5. Run `git status` to confirm you are on the correct branch or on `main`.
    - If starting a new phase, create a fresh branch from `main` using the format: `phase-<N>-<short-name>` (e.g., `phase-1a-config-schema`).

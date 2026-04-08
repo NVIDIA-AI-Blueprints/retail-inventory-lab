@@ -106,10 +106,13 @@ python -m pytest -m gpu           # GPU-only smoke tests
 python -m pytest -m "not gpu"     # skip GPU tests explicitly
 python -m pytest -m smoke         # smoke tests only
 python -m pytest -m "not slow"    # fast tests only
+python -m pytest tests/test_ts1_structure.py          # scaled-network structure + rollout coverage
+python -m pytest tests/test_ts1_structure.py -k rollout  # scaled-network rollout-focused checks
 ```
 
 Tests are device-parametrized: core tests run on both CPU and CUDA when
 available. The `device` fixture returns `"cuda:0"` when available, else `"cpu"`.
+The scaled `test_structure_1` scenario lives in `tests/test_ts1_structure.py`; use the explicit path above when you want the full larger-topology validation, even if you also use marker-based subsets.
 
 ## Configuration
 

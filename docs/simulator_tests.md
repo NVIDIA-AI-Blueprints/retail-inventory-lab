@@ -1,4 +1,4 @@
-# docs/simulator-tests.md
+# docs/simulator_tests.md
 
 ## Purpose
 
@@ -135,6 +135,8 @@ Smoke tests validate short end-to-end execution.
 
 Smoke tests should be fast enough to run frequently.
 They should catch shape mismatches, device errors, invalid config wiring, and gross semantic breakage.
+
+When topology, graph compilation, or scenario wiring changes, smoke validation should cover both the baseline graph and the largest maintained scenario that is expected to stay healthy. In the current repo, that means the baseline structure plus `test_structure_1` when scaled-network behavior is in scope.
 
 ---
 
@@ -281,6 +283,13 @@ When changing core simulator logic, Claude should run or specify running:
 3. one seeded smoke rollout on GPU
 4. one baseline sanity check if action or cost logic changed
 5. one throughput-sensitive check if the hot path changed
+
+When changing graph compilation, topology wiring, or scaled-scenario coverage, Claude should also run or specify running:
+
+1. `python -m pytest tests/test_graph_compiler.py`
+2. `python -m pytest tests/test_ts1_structure.py`
+3. `python -m pytest -m smoke` only after confirming the intended scaled-network tests are marked for smoke selection, otherwise use explicit test paths
+4. at least one scaled-network rollout-oriented check when larger `N`, `E`, `K`, or `|F|` could affect memory use or shape logic differently from the baseline graph
 
 Claude must report:
 
