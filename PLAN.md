@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Milestone 4 complete.** All phases through 4D are merged.
+**Milestone 5 complete.** All phases through 5 are merged.
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]`. This file is the single source of truth for which phase is active.
 
@@ -46,7 +46,7 @@ Update this marker as each phase is merged into `main`. When a phase is complete
 
 ---
 
-## Milestone 5: Scaled Network — test_structure_1
+## Milestone 5: Scaled Network — test_structure_1 [DONE]
 
 ### Goal
 
