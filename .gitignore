@@ -22,7 +22,9 @@ env/
 # IDE
 .vscode/
 .idea/
-.cursor/
+.cursor/*
+!.cursor/skills/
+!.cursor/skills/**
 *.swp
 *.swo
 *~
@@ -68,3 +70,5 @@ artifacts/
 
 # Compiled graphs (generated artifacts)
 compiled_graphs/
+
+code-review.md

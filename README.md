@@ -157,6 +157,8 @@ All behavior is driven by composable YAML configs:
 | Document | Purpose |
 |----------|---------|
 | `CLAUDE.md` | Governing rules, simulator contract, MDP standard |
+| `.claude/commands/` | Claude CLI slash-command workflows for env verification, review, and fix-up tasks |
+| `.cursor/skills/` | Shared Cursor workflow skills; Claude CLI is also instructed via `CLAUDE.md` to read matching skill files when relevant |
 | `PLAN.md` | Phased development plan with acceptance criteria |
 | `docs/math_appendix.md` | Formal MDP notation, tensor shapes, transition equations |
 | `docs/config_schema.md` | Config design rules and schema guidance |

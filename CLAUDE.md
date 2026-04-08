@@ -214,6 +214,22 @@ Five slash commands are available in `.claude/commands/`:
 - `/code-review` — review code for MDP correctness, GPU compliance, and bloat; produces `code-review.md`
 - `/code-fix` — read `code-review.md` and implement all high/medium fixes, then run tests
 
+## Shared Workflow Skills
+
+Reusable project workflows may also live under `.cursor/skills/`.
+
+When a task matches one of these workflows, read the corresponding
+`.cursor/skills/<skill-name>/SKILL.md` and follow it before proceeding.
+
+Use these skill files as supplemental project guidance alongside `CLAUDE.md`
+and `.claude/commands/`. They do not replace the governing rules in this file.
+
+Current shared skills:
+
+- `.cursor/skills/scaled-network-validation-runbook/SKILL.md`
+- `.cursor/skills/topology-config-wiring-audit/SKILL.md`
+- `.cursor/skills/gpu-hot-path-review/SKILL.md`
+
 ## Detailed Reference Docs
 
 When working on a related area, read the relevant doc before proceeding:
