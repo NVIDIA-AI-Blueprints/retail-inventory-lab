@@ -72,3 +72,4 @@ artifacts/
 compiled_graphs/
 
 code-review.md
+*.log
