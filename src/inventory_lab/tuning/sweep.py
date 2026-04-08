@@ -117,11 +117,11 @@ def _fit_with_pg_workaround(tuner: Any) -> Any:
                     "(known Ray 2.49.x bug)."
                 )
 
-        PlacementGroupResourceManager.cancel_resource_request = _safe_cancel  # type: ignore[assignment]
+        PlacementGroupResourceManager.cancel_resource_request = _safe_cancel  # type: ignore[method-assign]
         try:
             return tuner.fit()
         finally:
-            PlacementGroupResourceManager.cancel_resource_request = _orig  # type: ignore[assignment]
+            PlacementGroupResourceManager.cancel_resource_request = _orig  # type: ignore[method-assign]
     except ImportError:
         # If the internal module path changes, fall back to unpatched fit
         return tuner.fit()

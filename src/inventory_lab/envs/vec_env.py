@@ -262,6 +262,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
 
         # Terminal flags (set by transition step 10)
         terminated = self._state.done.clone()  # (B,) bool
+        assert self._truncated is not None
         truncated = self._truncated  # pre-allocated, always False
 
         # Build info before auto-reset (so done envs still have their data)

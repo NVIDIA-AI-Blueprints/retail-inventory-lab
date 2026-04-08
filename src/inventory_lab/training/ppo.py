@@ -186,6 +186,7 @@ class PPOTrainer:
         # Compile the policy for fused kernels and reduced launch overhead.
         # mode="reduce-overhead" uses CUDA graphs internally, minimizing
         # the Python dispatch latency that dominates small-kernel workloads.
+        self.policy: MLPPolicy
         if self.device.type == "cuda":
             self.policy = torch.compile(policy, mode="reduce-overhead")  # type: ignore[assignment]
         else:

@@ -180,7 +180,8 @@ def _get_git_info() -> tuple[str, bool]:
 def _config_to_snapshot(config: Any) -> dict[str, Any]:
     """Serialize an ExperimentConfig to a JSON-safe dict."""
     if hasattr(config, "model_dump"):
-        return config.model_dump(mode="json")
+        result: dict[str, Any] = config.model_dump(mode="json")
+        return result
     # Fallback for non-Pydantic objects
     return {"repr": repr(config)}
 

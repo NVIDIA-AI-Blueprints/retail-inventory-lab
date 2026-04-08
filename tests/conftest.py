@@ -13,6 +13,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIGS_DIR = REPO_ROOT / "configs"
 BASELINE_NETWORK_DIR = CONFIGS_DIR / "networks" / "baseline_structure"
+TS1_NETWORK_DIR = CONFIGS_DIR / "networks" / "test_structure_1"
 
 
 @pytest.fixture
@@ -90,5 +91,23 @@ def baseline_scenario_dims() -> dict[str, int]:
         "K": 10,
         "F": 37,
         "N_ret": 2,
+        "L_max": 5,
+    }
+
+
+@pytest.fixture
+def ts1_network_dir() -> Path:
+    return TS1_NETWORK_DIR
+
+
+@pytest.fixture
+def ts1_scenario_dims() -> dict[str, int]:
+    """Expected dimensions for the test_structure_1 scenario."""
+    return {
+        "N": 18,
+        "E": 25,
+        "K": 40,
+        "F": 375,
+        "N_ret": 12,
         "L_max": 5,
     }

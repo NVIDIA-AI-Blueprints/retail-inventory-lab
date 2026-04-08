@@ -72,7 +72,7 @@ class CompiledGraph:
         Maps tensor index → human-readable name from data_contract convention.
 
     node_types : Tensor (N,) int64
-        Node role enum: 0=SUPPLIER, 1=WAREHOUSE, 2=RETAILER.
+        Node role enum: 0=SUPPLIER, 1=WAREHOUSE, 2=RETAILER, 3=DC.
     retailer_mask : Tensor (N,) bool
         True for RETAILER nodes (demand-bearing).
     supplier_mask : Tensor (N,) bool
@@ -196,11 +196,13 @@ class CompiledGraph:
 NODE_TYPE_SUPPLIER = 0
 NODE_TYPE_WAREHOUSE = 1
 NODE_TYPE_RETAILER = 2
+NODE_TYPE_DC = 3
 
 NODE_TYPE_MAP: dict[str, int] = {
     "SUPPLIER": NODE_TYPE_SUPPLIER,
     "WAREHOUSE": NODE_TYPE_WAREHOUSE,
     "RETAILER": NODE_TYPE_RETAILER,
+    "DC": NODE_TYPE_DC,
 }
 
 LANE_TYPE_INBOUND = 0

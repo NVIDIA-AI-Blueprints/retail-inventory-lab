@@ -1,0 +1,24 @@
+## TODOs
+
+### Performance: Investigate `torch.compile` for transition kernel
+- `torch.compile` is applied to the MLP policy in PPO training but not to the transition `step()` function, which is called thousands of times per rollout.
+- The step function consists of sequential element-wise operations (scatter_add, arithmetic, clamp, where) that are strong candidates for kernel fusion.
+- May require adaptation for in-place operations and generator-based RNG.
+- Profile before/after with `torch.profiler` to measure actual gain on H100.
+- Start with the rollout loop in `run_rollout()` since it has a simpler call graph than the PPO training loop.
+
+### Policy tuning: Refine (s,S) parameters for test_structure_1
+- The `ss_policy_ts1.yaml` parameters for warehouses and DCs use a simplified aggregate demand estimate (mu=25, sigma=6) rather than computing actual downstream demand aggregation per SKU.
+- For a more realistic baseline, warehouse and DC reorder points should sum the demand of all downstream retailers they serve for each SKU, accounting for lead-time accumulation through the tiers.
+- Retailer-level parameters are computed correctly from per-SKU demand in `normal_iid_ts1.yaml`.
+- After tuning, re-run evaluation to compare fill rates and cost decomposition against the current baseline.
+
+### Regularization: Reduce PPO overfitting
+- **Reduce update epochs**: `update_epochs` is currently 6. Reducing to 3-4 limits how many gradient steps are taken on the same rollout data — the most common fix for PPO overfitting.
+- **Increase entropy coefficient**: `entropy_coef` is currently 0.01. Raising to 0.02-0.05 prevents the policy from collapsing to a narrow action distribution too early. Consider an entropy schedule (high early, decay later).
+- **Tighten clip ratio**: `clip_ratio` is currently 0.2. Reducing to 0.1-0.15 constrains per-update policy change. Most impactful when combined with high `update_epochs`.
+- **Target KL early stopping**: Monitor approximate KL each inner epoch and stop the update loop early if KL exceeds a threshold (e.g., 0.01-0.02). Prevents large policy changes even when clipping is insufficient.
+- **Separate policy and value networks**: Currently `shared_backbone: true`. Value-function loss gradients can distort policy feature representations. Separate backbones for policy and value heads avoid this interference.
+- **Reduce network capacity**: `[256, 256]` with 121 obs dims / 37 action dims gives ~100K parameters. Smaller networks (`[128, 128]` or `[64, 64]`) generalize better.
+- **Weight decay**: Add small `weight_decay` (e.g., 1e-4) to Adam as L2 regularization on weights.
+
