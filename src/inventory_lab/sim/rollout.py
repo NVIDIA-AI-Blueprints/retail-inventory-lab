@@ -262,12 +262,13 @@ def run_rollout(
         actions = policy(state)  # (B, F)
 
         # --- Record trajectory (pre-step: actions only) ---
+        # Unconditional masked indexing: avoids .any() host-device sync.
+        # When valid is all-False, vi/vt are empty and assignments are no-ops.
         if store_trajectories:
             valid = env_step < T
-            if valid.any():
-                vi = batch_idx[valid]
-                vt = env_step[valid]
-                traj_actions[vi, vt] = actions[valid]  # type: ignore[index]
+            vi = batch_idx[valid]
+            vt = env_step[valid]
+            traj_actions[vi, vt] = actions[valid]  # type: ignore[index]
 
         # --- Batched sampling for lead-times and demand ---
         lt_batch = lead_time_module.sample(B, generator=rollout_gen)   # (B, E, K) or (E, K)
@@ -299,25 +300,26 @@ def run_rollout(
             detailed_costs = None
 
         # --- Record post-step trajectory data (all same-period quantities) ---
+        # Unconditional masked indexing: avoids .any() host-device sync.
         if store_trajectories:
             valid = env_step < T
-            if valid.any():
-                vi = batch_idx[valid]
-                vt = env_step[valid]
-                traj_inv[vi, vt] = state.inventory_after_arrivals[valid]  # type: ignore[index]
-                traj_demand[vi, vt] = state.demand[valid]  # type: ignore[index]
-                traj_lost[vi, vt] = state.lost_sales[valid]  # type: ignore[index]
-                traj_costs[vi, vt] = state.costs[valid]  # type: ignore[index]
+            vi = batch_idx[valid]
+            vt = env_step[valid]
+            traj_inv[vi, vt] = state.inventory_after_arrivals[valid]  # type: ignore[index]
+            traj_demand[vi, vt] = state.demand[valid]  # type: ignore[index]
+            traj_lost[vi, vt] = state.lost_sales[valid]  # type: ignore[index]
+            traj_costs[vi, vt] = state.costs[valid]  # type: ignore[index]
 
-                # Per-node x SKU cost breakdown (already computed by step)
-                if detailed_costs is not None:
-                    traj_costs_nk[vi, vt] = detailed_costs[valid]  # type: ignore[index]
+            # Per-node x SKU cost breakdown (already computed by step)
+            if detailed_costs is not None:
+                traj_costs_nk[vi, vt] = detailed_costs[valid]  # type: ignore[index]
 
-                # Inbound realized shipments per (node, SKU)
-                E = graph.num_edges
-                a_bar_valid = state.realized_shipments[valid]  # (V, E, K)
-                V = a_bar_valid.shape[0]
-                edge_dst_exp = graph.edge_dst.view(1, E, 1).expand(V, E, K)
+            # Inbound realized shipments per (node, SKU)
+            E_edges = graph.num_edges
+            a_bar_valid = state.realized_shipments[valid]  # (V, E, K)
+            V = a_bar_valid.shape[0]
+            if V > 0:
+                edge_dst_exp = graph.edge_dst.view(1, E_edges, 1).expand(V, E_edges, K)
                 inbound = inbound_buffer[:V]  # type: ignore[index]
                 inbound.zero_()
                 inbound.scatter_add_(1, edge_dst_exp, a_bar_valid)
@@ -326,17 +328,20 @@ def run_rollout(
         env_step += 1
 
         # --- Check for done environments and collect KPIs ---
+        # Single torch.where replaces .any() + torch.where() to cut one
+        # host-device sync per step.  .numel() reads cached shape (no sync).
         done_mask = state.done  # (B,) bool
-        if done_mask.any():
-            done_indices = torch.where(done_mask)[0]
+        done_indices_all = torch.where(done_mask)[0]
+        n_done_all = done_indices_all.numel()
 
+        if n_done_all > 0:
             # Limit to the number of episodes we still need.
             remaining = num_episodes - episodes_collected
-            done_indices = done_indices[:remaining]
-
-            # Compute KPIs for all done envs at once (on-device).
-            # Clone values so that state.reset() doesn't zero them.
+            done_indices = done_indices_all[:remaining]
             n_done = done_indices.numel()
+
+            # Compute KPIs for done envs we still need (on-device).
+            # Clone values so that state.reset() doesn't zero them.
             if n_done > 0:
                 batch_kpis = _compute_batch_env_kpis(
                     state, done_indices, graph, cost_module
@@ -371,16 +376,9 @@ def run_rollout(
                         traj_actions_nk[done_indices].clone()  # type: ignore[index]
                     )
 
-            # --- Masked reset for done envs ---
-            reset_mask = done_mask.clone()
-
-            # Update seed tracking for metadata (no per-env reseed needed;
-            # the shared rollout generator continues its RNG stream).
-            # Vectorized: assign new seeds to reset env slots without
-            # a per-env Python loop.
-            reset_indices = torch.where(reset_mask)[0]
-            n_reset = reset_indices.numel()
-            n_assign = min(n_reset, num_episodes - seed_cursor)
+            # --- Masked reset for ALL done envs ---
+            # Reuse done_indices_all to avoid a second torch.where sync.
+            n_assign = min(n_done_all, num_episodes - seed_cursor)
             if n_assign > 0:
                 if all_seeds_t is not None:
                     new_seeds = all_seeds_t[seed_cursor : seed_cursor + n_assign]
@@ -389,23 +387,23 @@ def run_rollout(
                         seed_cursor, seed_cursor + n_assign,
                         dtype=torch.long, device=dev,
                     )
-                env_seed[reset_indices[:n_assign]] = new_seeds
+                env_seed[done_indices_all[:n_assign]] = new_seeds
                 seed_cursor += n_assign
 
-            state.reset(reset_mask)
+            state.reset(done_mask)
             if initial_inventory_fn is not None:
-                initial_inventory_fn(state, reset_mask)
+                initial_inventory_fn(state, done_mask)
 
             # Reset trajectory buffers and step counters for reset envs
-            env_step[reset_mask] = 0
+            env_step[done_mask] = 0
             if store_trajectories:
-                traj_inv[reset_mask] = 0.0  # type: ignore[index]
-                traj_demand[reset_mask] = 0.0  # type: ignore[index]
-                traj_lost[reset_mask] = 0.0  # type: ignore[index]
-                traj_costs[reset_mask] = 0.0  # type: ignore[index]
-                traj_actions[reset_mask] = 0.0  # type: ignore[index]
-                traj_costs_nk[reset_mask] = 0.0  # type: ignore[index]
-                traj_actions_nk[reset_mask] = 0.0  # type: ignore[index]
+                traj_inv[done_mask] = 0.0  # type: ignore[index]
+                traj_demand[done_mask] = 0.0  # type: ignore[index]
+                traj_lost[done_mask] = 0.0  # type: ignore[index]
+                traj_costs[done_mask] = 0.0  # type: ignore[index]
+                traj_actions[done_mask] = 0.0  # type: ignore[index]
+                traj_costs_nk[done_mask] = 0.0  # type: ignore[index]
+                traj_actions_nk[done_mask] = 0.0  # type: ignore[index]
 
     wall_end = time.perf_counter()
 

@@ -86,6 +86,15 @@ class SSPolicy:
         # action_edge gives the edge index for each action slot
         self._max_ship = graph.edge_ship_bounds[graph.action_edge, 1]  # (|F|,)
 
+        # Precompute valid (node, SKU) indices from the primary action map.
+        # This is a static graph mask — avoids .any() sync in __call__.
+        valid = self._primary_action_idx >= 0  # (N, K) mask
+        node_idx, sku_idx = torch.where(valid)  # each (num_valid,)
+        self._valid_node_idx = node_idx          # (num_valid,) int64
+        self._valid_sku_idx = sku_idx            # (num_valid,) int64
+        self._valid_act_idx = self._primary_action_idx[node_idx, sku_idx]  # (num_valid,)
+        self._has_valid_actions = node_idx.numel() > 0
+
         # Lazy-allocated buffer for _compute_inventory_position (avoids
         # per-step GPU allocation during baseline rollouts).
         self._ip_buffer: Tensor | None = None
@@ -130,19 +139,11 @@ class SSPolicy:
 
         # -- Map node/SKU orders to the (B, |F|) action tensor via primary edges
         actions = torch.zeros(B, F, dtype=torch.float32, device=ip.device)
-        primary = self._primary_action_idx  # (N, K) int64, -1 = no action
 
-        valid = primary >= 0  # (N, K) mask
-        if valid.any():
-            # Gather valid (node, SKU) indices
-            node_idx, sku_idx = torch.where(valid)  # each (num_valid,)
-            act_idx = primary[node_idx, sku_idx]     # (num_valid,) action indices
-
-            # Gather order quantities for valid (node, SKU) across all batches
-            qty = order_qty[:, node_idx, sku_idx]    # (B, num_valid)
-
-            # Scatter into action tensor
-            actions.scatter_(1, act_idx.unsqueeze(0).expand(B, -1), qty)
+        if self._has_valid_actions:
+            # Use precomputed valid indices (static graph mask; no per-step sync).
+            qty = order_qty[:, self._valid_node_idx, self._valid_sku_idx]  # (B, num_valid)
+            actions.scatter_(1, self._valid_act_idx.unsqueeze(0).expand(B, -1), qty)
 
         # -- Clip to edge max shipment bounds
         actions = torch.clamp(actions, max=self._max_ship.unsqueeze(0))

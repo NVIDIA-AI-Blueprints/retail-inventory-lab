@@ -7,6 +7,13 @@
 - Profile before/after with `torch.profiler` to measure actual gain on H100.
 - Start with the rollout loop in `run_rollout()` since it has a simpler call graph than the PPO training loop.
 
+### Performance: Eliminate remaining host-device sync in rollout done-mask path
+- `run_rollout()` in `src/inventory_lab/sim/rollout.py` still has one `torch.where(done_mask)` per step that forces a host-device sync (data-dependent output size).
+- The trajectory recording path is now sync-free (unconditional masked indexing), but the episode-completion path needs to materialize done indices for KPI computation and seed bookkeeping.
+- The fully sync-free pattern (used in `vec_env.py`) is unconditional masked operations: always compute KPIs for all envs, mask-select results, and maintain a GPU-side episode counter. This avoids `torch.where` entirely.
+- Implementing this requires refactoring the KPI accumulation and seed tracking to stay on-device, deferring per-episode splitting to after the loop. The downstream consumers in `monte_carlo.py` and `reporting.py` would also need to accept batched KPI tensors.
+- Profile first: the sync cost is O(1) per step regardless of batch size; at large B and short T the relative overhead may already be negligible.
+
 ### Policy tuning: Refine (s,S) parameters for test_structure_1
 - The `ss_policy_ts1.yaml` parameters for warehouses and DCs use a simplified aggregate demand estimate (mu=25, sigma=6) rather than computing actual downstream demand aggregation per SKU.
 - For a more realistic baseline, warehouse and DC reorder points should sum the demand of all downstream retailers they serve for each SKU, accounting for lead-time accumulation through the tiers.

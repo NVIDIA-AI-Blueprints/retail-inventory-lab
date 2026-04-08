@@ -5,9 +5,11 @@ docs/math_appendix.md A.5).
 
 For each source node n and SKU k, if total outbound requests exceed available
 on-hand inventory, each request is scaled proportionally so that the total
-equals exactly the available stock.  Supplier nodes are skipped (infinite stock).
+equals exactly the available stock.  Supplier nodes are exempt from inventory
+rationing but subject to outbound capacity limits (X2).
 
-After rationing, edge shipment bounds (T6b) and capacity pool limits (X4) are
+After rationing, edge shipment bounds (T6b), capacity pool limits (X4),
+supplier outbound capacity (X2), and destination storage capacity (X1) are
 enforced to produce the final realized shipment tensor a_bar.
 
 MDP element: constraint enforcement (part of transition function).
@@ -112,12 +114,34 @@ def proportional_rationing(
         (inventory / total_out.clamp(min=1e-8)).clamp_(max=1.0),
         ratio,
     )
-    # Restore supplier-node ratios to 1.0 (infinite stock; never ration).
+    # Restore supplier-node ratios to 1.0 (infinite stock; never ration by inventory).
     ratio[:, graph.supplier_mask, :] = 1.0
 
     # Broadcast ratio back to each edge via its source node.
     src_ratio = ratio[:, graph.edge_src, :]  # (B, E, K)
     a_bar = a_ek * src_ratio  # (B, E, K)
+
+    # ------------------------------------------------------------------
+    # Stage 1b: Supplier outbound capacity (X2).
+    # sum_{e in out(n), k} a_bar[b,e,k] <= supplier_out_cap[n]
+    # For each supplier, scale all outbound shipments proportionally
+    # if total outbound exceeds the per-period capacity.
+    # ------------------------------------------------------------------
+    sup_cap = graph.supplier_out_cap  # (N,) float32
+    if graph.has_finite_supplier_cap:
+        # Compute total outbound per source node (across edges and SKUs).
+        # total_out is (B, N, K) — sum across SKUs for the across-SKU constraint.
+        out_by_node = total_out.sum(dim=2)  # (B, N)
+        sup_scale = (sup_cap.unsqueeze(0) / out_by_node.clamp(min=1e-8)).clamp(max=1.0)
+        # Only apply to supplier nodes.
+        sup_scale = torch.where(
+            graph.supplier_mask.unsqueeze(0),
+            sup_scale,
+            torch.ones_like(sup_scale),
+        )  # (B, N)
+        # Broadcast to edges via source node.
+        edge_sup_scale = sup_scale[:, graph.edge_src]  # (B, E)
+        a_bar = a_bar * edge_sup_scale.unsqueeze(2)  # (B, E, K)
 
     # ------------------------------------------------------------------
     # Stage 2a: Per-edge shipment bounds (T6b).
@@ -199,6 +223,47 @@ def proportional_rationing(
     # ------------------------------------------------------------------
     below_min = (a_bar > 0.0) & (a_bar < min_q.view(1, E, 1))
     a_bar = a_bar.masked_fill(below_min, 0.0)
+
+    # ------------------------------------------------------------------
+    # Stage 4: Storage capacity (X1).
+    # sum_k I_{n,k} + sum_{e: dst(e)=n} sum_k a_bar[b,e,k] should not
+    # push the destination node above its storage capacity.  Scale
+    # down inbound shipments proportionally if it would.
+    # NOTE: This is a proactive constraint on dispatched shipments.
+    # Items already in the pipeline are not affected.
+    # ------------------------------------------------------------------
+    stor_cap = graph.node_storage_cap  # (N,) float32
+    if graph.has_finite_storage_cap:
+        # Current inventory summed across SKUs: (B, N)
+        inv_sum = inventory.sum(dim=2)  # (B, N)
+
+        # Total inbound flow per destination node across SKUs: (B, N)
+        edge_dst_exp_x1 = graph.edge_dst.view(1, E, 1).expand(B, E, K)
+        if buffers is not None:
+            inbound_nk = buffers.total_out.zero_()  # reuse buffer (same shape B,N,K)
+        else:
+            inbound_nk = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
+        inbound_nk.scatter_add_(1, edge_dst_exp_x1, a_bar)
+        inbound_sum = inbound_nk.sum(dim=2)  # (B, N)
+
+        # Remaining storage capacity.
+        remaining = (stor_cap.unsqueeze(0) - inv_sum).clamp(min=0.0)  # (B, N)
+
+        # Scale factor: min(1, remaining / inbound_sum).
+        needs_scale = inbound_sum > 0.0
+        dst_scale = torch.where(
+            needs_scale,
+            (remaining / inbound_sum.clamp(min=1e-8)).clamp(max=1.0),
+            torch.ones_like(inbound_sum),
+        )  # (B, N)
+
+        # Broadcast to edges via destination node.
+        edge_dst_scale = dst_scale[:, graph.edge_dst]  # (B, E)
+        a_bar = a_bar * edge_dst_scale.unsqueeze(2)  # (B, E, K)
+
+        # Re-apply T6b: scaling can push below min_q.
+        below_min = (a_bar > 0.0) & (a_bar < min_q.view(1, E, 1))
+        a_bar = a_bar.masked_fill(below_min, 0.0)
 
     return a_bar
 

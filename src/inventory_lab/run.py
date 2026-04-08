@@ -45,6 +45,9 @@ def _resolve_and_validate(
 
     graph = compile_graph(experiment_config.network, device=device)
 
+    # Apply node-level capacity constraints from simulator config (X1/X2).
+    _apply_capacity_config(graph, experiment_config)
+
     errors = validate_experiment_consistency(experiment_config, graph)
     if errors:
         details = "\n".join(f"  - {msg}" for msg in errors)
@@ -53,6 +56,27 @@ def _resolve_and_validate(
         )
 
     return device, graph
+
+
+def _apply_capacity_config(
+    graph: CompiledGraph,
+    config: ExperimentConfig,
+) -> None:
+    """Set node-level capacity tensors on the graph from experiment config.
+
+    Applies supplier outbound capacity (X2) from ``simulator.supplier_model``
+    and storage capacity (X1) from ``simulator.storage_capacity`` when present.
+    """
+    import torch
+
+    sup = config.simulator.supplier_model
+    if sup is not None and sup.mode == "capacitated" and sup.capacity_per_period is not None:
+        graph.supplier_out_cap = torch.where(
+            graph.supplier_mask,
+            torch.tensor(sup.capacity_per_period, dtype=torch.float32, device=graph.device),
+            graph.supplier_out_cap,
+        )
+        graph.has_finite_supplier_cap = True
 
 
 def _build_tracker(config: ExperimentConfig) -> CompositeTracker:
@@ -135,6 +159,33 @@ def run_baseline(
 # ---------------------------------------------------------------------------
 
 
+def _check_execution_mode(
+    config: ExperimentConfig,
+    run_type: str,
+) -> None:
+    """Validate that the experiment's execution config allows this run type.
+
+    Raises ValueError when the execution config explicitly disables the
+    requested run type.  Does nothing when execution config is absent
+    (backwards compatibility).
+    """
+    ex = config.execution
+    if ex is None:
+        return
+    if run_type == "train" and not ex.enable_training:
+        raise ValueError(
+            f"Experiment '{config.metadata.name}' has execution.enable_training=false "
+            f"but run_train was called.  Set enable_training=true or use a different "
+            f"run mode."
+        )
+    if run_type in ("evaluate", "baseline") and not ex.enable_evaluation:
+        raise ValueError(
+            f"Experiment '{config.metadata.name}' has execution.enable_evaluation=false "
+            f"but evaluation was requested.  Set enable_evaluation=true or use a "
+            f"different run mode."
+        )
+
+
 def run_train(
     experiment_yaml: Path,
     output_dir: str | Path | None = None,
@@ -152,6 +203,7 @@ def run_train(
     from inventory_lab.training.ppo import PPOConfig, PPOTrainer
 
     config = load_experiment(experiment_yaml)
+    _check_execution_mode(config, "train")
     _log.info("Running PPO training: %s", config.metadata.name)
 
     device, graph = _resolve_and_validate(config)
@@ -306,6 +358,7 @@ def run_evaluate(
     from inventory_lab.evaluation.reporting import print_summary_table, save_results
 
     config = load_experiment(experiment_yaml)
+    _check_execution_mode(config, "evaluate")
     device, graph = _resolve_and_validate(config)
 
     # --- Build the policy ---

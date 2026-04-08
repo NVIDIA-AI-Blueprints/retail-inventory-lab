@@ -33,8 +33,22 @@ class SupplierModelConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    mode: Literal["uncapacitated"]
+    mode: Literal["uncapacitated", "capacitated"]
     infinite_stock: bool
+    capacity_per_period: float | None = None
+
+    @model_validator(mode="after")
+    def validate_capacity(self) -> SupplierModelConfig:
+        if self.mode == "capacitated":
+            if self.capacity_per_period is None:
+                raise ValueError(
+                    "capacity_per_period is required when mode='capacitated'"
+                )
+            if self.capacity_per_period <= 0:
+                raise ValueError(
+                    f"capacity_per_period must be positive, got {self.capacity_per_period}"
+                )
+        return self
 
 
 class SimulatorConfig(BaseModel):

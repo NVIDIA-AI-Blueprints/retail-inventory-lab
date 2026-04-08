@@ -2,8 +2,7 @@ metadata:
   name: baseline_structure_single_gpu
   description: >
     Baseline-structure network (1 supplier, 2 warehouses, 2 retailers, 7 edges)
-    as the first GPU-batched simulator benchmark. Use the (s,S) baseline before
-    enabling neural-policy training.
+    as the first GPU-batched simulator benchmark.
   tags:
     - baseline_structure
     - baseline
@@ -28,7 +27,6 @@ execution:
 
 notes:
   description: >
-    Top-level reproducible experiment manifest for the first simulator validation milestone
-    using the baseline_structure compiled graph (1 supplier, 2 warehouses, 2 retailers).
-    Neural-policy training should remain disabled until the simulator and baseline behavior
-    are validated.
+    Top-level reproducible experiment manifest for the baseline_structure compiled graph
+    (1 supplier, 2 warehouses, 2 retailers). Supports both (s,S) baseline evaluation
+    and neural-policy training.

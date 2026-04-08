@@ -796,6 +796,23 @@ class TestExperimentConsistency:
             for msg in errors
         )
 
+    def test_ts1_experiment_consistent_with_graph(self, repo_root: Path) -> None:
+        """Regression: test_structure_1 experiment must load and pass consistency."""
+        exp = load_experiment(
+            repo_root / "configs" / "experiments" / "ts1_experiment.yaml",
+            base_dir=repo_root,
+        )
+        assert exp.metadata.name == "test_structure_1_single_gpu"
+        assert exp.network.exists()
+        assert exp.network.is_dir()
+
+        graph = compile_graph(exp.network, device="cpu")
+        assert graph.num_nodes == 18
+        assert graph.num_edges == 25
+
+        errors = validate_experiment_consistency(exp, graph)
+        assert errors == [], f"Consistency errors: {errors}"
+
 
 class TestMissingNetworkKey:
     """Regression: missing or empty 'network' key must fail fast."""

@@ -370,6 +370,23 @@ def validate_experiment_consistency(
                 f"{sorted(valid_lane_types)}"
             )
 
+    # Verify every lane type present in the graph has a corresponding edge_group
+    # in the lead-time config.  A missing group causes a KeyError at runtime
+    # in LeadTimeModule construction.
+    _lane_int_to_str: dict[int, str] = {v: k for k, v in LANE_TYPE_MAP.items()}
+    graph_lane_types = {
+        _lane_int_to_str[int(lt)]
+        for lt in graph.lane_types.unique().tolist()
+    }
+    configured_groups = {g.strip().upper() for g in config.lead_time.edge_groups}
+    missing_groups = graph_lane_types - configured_groups
+    for group in sorted(missing_groups):
+        errors.append(
+            f"Graph has edges with lane_type '{group}' but lead-time config "
+            f"has no edge_group for it.  Add an '{group}' entry to "
+            f"lead_time.edge_groups to avoid a runtime KeyError."
+        )
+
     return errors
 
 
