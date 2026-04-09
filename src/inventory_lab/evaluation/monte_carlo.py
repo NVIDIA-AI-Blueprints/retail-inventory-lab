@@ -294,6 +294,7 @@ def run_monte_carlo_evaluation(
                 as_tuple=False
             ).flatten().tolist(),
             "edge_labels_by_idx": _build_edge_labels(graph),
+            **_build_graph_view_metadata(graph, experiment_config),
         },
     )
 
@@ -303,6 +304,104 @@ def run_monte_carlo_evaluation(
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+
+_NODE_TYPE_NAMES = {0: "supplier", 1: "warehouse", 2: "retailer", 3: "dc"}
+_LANE_TYPE_NAMES = {0: "INBOUND", 1: "DELIVERY", 2: "TRANSFER"}
+
+
+def _build_graph_view_metadata(
+    graph: CompiledGraph,
+    experiment_config: ExperimentConfig,
+) -> dict[str, Any]:
+    """Build graph-view metadata for dashboard network visualization."""
+    # --- Node records ---
+    node_records: list[dict[str, Any]] = []
+    for i in range(graph.num_nodes):
+        canonical = graph.node_idx_to_name.get(i, f"node_{i}")
+        node_type_int = int(graph.node_types[i].item())
+        node_records.append({
+            "idx": i,
+            "id": canonical,
+            "label": canonical,
+            "type": _NODE_TYPE_NAMES.get(node_type_int, "unknown"),
+        })
+
+    # --- Edge records (with lead-time mean/std) ---
+    lt_cfg = experiment_config.lead_time
+    # Build reverse mapping: edge_id -> edge_idx
+    edge_idx_to_id: dict[int, str] = {v: k for k, v in graph.edge_id_to_idx.items()}
+
+    edge_records: list[dict[str, Any]] = []
+    for e in range(graph.num_edges):
+        src_idx = int(graph.edge_src[e].item())
+        dst_idx = int(graph.edge_dst[e].item())
+        src_name = graph.node_idx_to_name.get(src_idx, f"node_{src_idx}")
+        dst_name = graph.node_idx_to_name.get(dst_idx, f"node_{dst_idx}")
+        lane_int = int(graph.lane_types[e].item())
+        lane_name = _LANE_TYPE_NAMES.get(lane_int, "UNKNOWN")
+
+        # Resolve lead-time mean/std: check edge_overrides first, then group
+        edge_id = edge_idx_to_id.get(e, "")
+        lt_mean: float | None = None
+        lt_std: float | None = None
+        if lane_name in lt_cfg.edge_groups:
+            group = lt_cfg.edge_groups[lane_name]
+            lt_mean = group.mean
+            lt_std = group.std
+        if edge_id in lt_cfg.edge_overrides:
+            override = lt_cfg.edge_overrides[edge_id]
+            if override.mean is not None:
+                lt_mean = override.mean
+            if override.std is not None:
+                lt_std = override.std
+
+        rec: dict[str, Any] = {
+            "idx": e,
+            "source": src_name,
+            "target": dst_name,
+            "label": f"{src_name} \u2192 {dst_name}",
+            "lane_type": lane_name,
+        }
+        if lt_mean is not None:
+            rec["lead_time_mean"] = lt_mean
+        if lt_std is not None:
+            rec["lead_time_std"] = lt_std
+        edge_records.append(rec)
+
+    # --- Retailer demand records ---
+    demand_cfg = experiment_config.demand
+    retailer_demand: list[dict[str, Any]] = []
+    for i in range(graph.num_nodes):
+        if not graph.retailer_mask[i]:
+            continue
+        node_name = graph.node_idx_to_name.get(i, f"node_{i}")
+        target = demand_cfg.target_nodes.get(node_name)
+        if target is None:
+            continue
+        if target.per_sku is not None:
+            for sku_id, params in sorted(target.per_sku.items()):
+                retailer_demand.append({
+                    "node": node_name,
+                    "node_idx": i,
+                    "sku_id": sku_id,
+                    "mean": params.mean,
+                    "std": params.std,
+                })
+        elif target.mean is not None and target.std is not None:
+            retailer_demand.append({
+                "node": node_name,
+                "node_idx": i,
+                "sku_id": None,
+                "mean": target.mean,
+                "std": target.std,
+            })
+
+    return {
+        "graph_nodes": node_records,
+        "graph_edges": edge_records,
+        "retailer_demand": retailer_demand,
+    }
 
 
 def _build_edge_labels(graph: CompiledGraph) -> list[str]:

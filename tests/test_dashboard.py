@@ -111,6 +111,119 @@ def synthetic_results(tmp_path: Path) -> Path:
 
 
 @pytest.fixture()
+def synthetic_results_with_graph(tmp_path: Path) -> Path:
+    """Create a synthetic results directory with graph-view metadata."""
+    results_dir = tmp_path / "results" / "graph_experiment" / "20260409_120000"
+    results_dir.mkdir(parents=True)
+
+    summary = {
+        "experiment_name": "graph_experiment",
+        "num_episodes": 4,
+        "num_seeds": 1,
+        "wall_clock_seconds": 0.8,
+        "node_labels_by_idx": [
+            "supplier_0", "warehouse_0", "warehouse_1",
+            "retailer_0", "retailer_1",
+        ],
+        "edge_labels_by_idx": [
+            "supplier_0 \u2192 warehouse_0",
+            "supplier_0 \u2192 warehouse_1",
+            "warehouse_0 \u2192 retailer_0",
+            "warehouse_0 \u2192 retailer_1",
+            "warehouse_1 \u2192 retailer_0",
+            "warehouse_1 \u2192 retailer_1",
+            "warehouse_0 \u2192 warehouse_1",
+        ],
+        "retailer_node_indices": [3, 4],
+        "metrics": {
+            "total_cost": {
+                "mean": 5000.0, "std": 500.0,
+                "q0.05": 4200.0, "q0.5": 5000.0, "q0.95": 5800.0,
+            },
+            "fill_rate": {
+                "mean": 0.85, "std": 0.05,
+                "q0.05": 0.78, "q0.5": 0.85, "q0.95": 0.92,
+            },
+        },
+        "graph_nodes": [
+            {"idx": 0, "id": "supplier_0", "label": "supplier_0", "type": "supplier"},
+            {"idx": 1, "id": "warehouse_0", "label": "warehouse_0", "type": "warehouse"},
+            {"idx": 2, "id": "warehouse_1", "label": "warehouse_1", "type": "warehouse"},
+            {"idx": 3, "id": "retailer_0", "label": "retailer_0", "type": "retailer"},
+            {"idx": 4, "id": "retailer_1", "label": "retailer_1", "type": "retailer"},
+        ],
+        "graph_edges": [
+            {"idx": 0, "source": "supplier_0", "target": "warehouse_0",
+             "label": "supplier_0 \u2192 warehouse_0", "lane_type": "INBOUND",
+             "lead_time_mean": 3.0, "lead_time_std": 0.5},
+            {"idx": 1, "source": "supplier_0", "target": "warehouse_1",
+             "label": "supplier_0 \u2192 warehouse_1", "lane_type": "INBOUND",
+             "lead_time_mean": 3.0, "lead_time_std": 0.5},
+            {"idx": 2, "source": "warehouse_0", "target": "retailer_0",
+             "label": "warehouse_0 \u2192 retailer_0", "lane_type": "DELIVERY",
+             "lead_time_mean": 1.0},
+            {"idx": 3, "source": "warehouse_0", "target": "retailer_1",
+             "label": "warehouse_0 \u2192 retailer_1", "lane_type": "DELIVERY",
+             "lead_time_mean": 1.0},
+            {"idx": 4, "source": "warehouse_1", "target": "retailer_0",
+             "label": "warehouse_1 \u2192 retailer_0", "lane_type": "DELIVERY",
+             "lead_time_mean": 1.0},
+            {"idx": 5, "source": "warehouse_1", "target": "retailer_1",
+             "label": "warehouse_1 \u2192 retailer_1", "lane_type": "DELIVERY",
+             "lead_time_mean": 1.0},
+            {"idx": 6, "source": "warehouse_0", "target": "warehouse_1",
+             "label": "warehouse_0 \u2192 warehouse_1", "lane_type": "TRANSFER",
+             "lead_time_mean": 2.0, "lead_time_std": 0.3},
+        ],
+        "retailer_demand": [
+            {"node": "retailer_0", "node_idx": 3, "sku_id": 1001,
+             "mean": 50.0, "std": 10.0},
+            {"node": "retailer_0", "node_idx": 3, "sku_id": 1002,
+             "mean": 30.0, "std": 5.0},
+            {"node": "retailer_1", "node_idx": 4, "sku_id": 1001,
+             "mean": 40.0, "std": 8.0},
+            {"node": "retailer_1", "node_idx": 4, "sku_id": 1003,
+             "mean": 20.0, "std": 4.0},
+        ],
+    }
+    with open(results_dir / "summary.json", "w") as f:
+        json.dump(summary, f)
+
+    episodes = pd.DataFrame({
+        "episode_id": list(range(4)),
+        "seed": [42] * 4,
+        "total_cost": [5000 + i * 100 for i in range(4)],
+        "holding_cost": [1000] * 4,
+        "lost_sales_cost": [2000] * 4,
+        "fixed_cost": [500] * 4,
+        "variable_cost": [800] * 4,
+        "shipping_cost": [500] * 4,
+        "fill_rate": [0.85] * 4,
+        "service_level": [0.90] * 4,
+        "stockout_events": [0.10] * 4,
+        "inventory_turns": [12.0] * 4,
+        "working_capital_proxy": [2500.0] * 4,
+    })
+    episodes.to_parquet(results_dir / "episodes.parquet", index=False)
+
+    node_sku_records = []
+    for ep in range(4):
+        for node, skus in [("retailer_0", [1001, 1002]), ("retailer_1", [1001, 1003])]:
+            for sku_id in skus:
+                node_sku_records.append({
+                    "episode_id": ep, "node": node,
+                    "node_idx": 3 if node == "retailer_0" else 4,
+                    "sku_idx": [1001, 1002, 1003].index(sku_id),
+                    "sku_id": sku_id, "fill_rate": 0.85,
+                })
+    pd.DataFrame(node_sku_records).to_parquet(
+        results_dir / "node_sku_kpis.parquet", index=False
+    )
+
+    return results_dir
+
+
+@pytest.fixture()
 def synthetic_results_with_trajectories(synthetic_results: Path) -> Path:
     """Extend synthetic results with trajectory .pt files."""
     traj_dir = synthetic_results / "trajectories"
@@ -1188,6 +1301,178 @@ class TestRealizationsPage:
         # Lead-time section should NOT exist (no dropdown)
         lt_dropdown = _find_component_by_id(page, "real-lt-edge")
         assert lt_dropdown is None
+
+
+# ---------------------------------------------------------------------------
+# Graph view tests
+# ---------------------------------------------------------------------------
+
+
+class TestGraphView:
+    """Tests for network graph visualization on the overview page."""
+
+    def test_data_loader_parses_graph_metadata(
+        self, synthetic_results_with_graph: Path
+    ) -> None:
+        """DashboardData should contain graph_nodes, graph_edges, retailer_demand."""
+        from inventory_lab.dashboard.data_loader import load_artifacts
+
+        data = load_artifacts(synthetic_results_with_graph)
+        assert len(data.graph_nodes) == 5
+        assert len(data.graph_edges) == 7
+        assert len(data.retailer_demand) == 4
+        assert data.graph_nodes[0]["type"] == "supplier"
+        assert data.graph_edges[0]["lead_time_mean"] == 3.0
+
+    def test_overview_renders_graph_component(
+        self, synthetic_results_with_graph: Path
+    ) -> None:
+        """Overview layout should include the Cytoscape graph component."""
+        from inventory_lab.dashboard.app import create_app
+
+        create_app(synthetic_results_with_graph)
+
+        from inventory_lab.dashboard.pages.overview import layout
+
+        page = layout()
+        graph = _find_component_by_id(page, "overview-network-graph")
+        assert graph is not None, "Expected Cytoscape graph component in overview layout"
+
+    def test_overview_shows_placeholder_without_graph_metadata(
+        self, synthetic_results: Path
+    ) -> None:
+        """Older artifacts without graph metadata should show a placeholder alert."""
+        from inventory_lab.dashboard.app import create_app
+
+        create_app(synthetic_results)
+
+        from inventory_lab.dashboard.pages.overview import layout
+
+        page = layout()
+        alert = _find_component_by_id(page, "overview-graph-unavailable")
+        assert alert is not None, "Expected fallback alert when graph metadata is missing"
+
+    def test_cytoscape_elements_have_edge_hover_data(
+        self, synthetic_results_with_graph: Path
+    ) -> None:
+        """Edge elements should carry lead_time_mean/std in their data."""
+        from inventory_lab.dashboard.components.network_graph import (
+            build_cytoscape_elements,
+        )
+        from inventory_lab.dashboard.data_loader import load_artifacts
+
+        data = load_artifacts(synthetic_results_with_graph)
+        elements = build_cytoscape_elements(data)
+
+        edge_elements = [e for e in elements if "source" in e.get("data", {})]
+        assert len(edge_elements) == 7
+
+        # First edge (INBOUND) should have lead_time_mean=3.0 and lead_time_std=0.5
+        inbound = edge_elements[0]
+        assert inbound["data"]["lead_time_mean"] == 3.0
+        assert inbound["data"]["lead_time_std"] == 0.5
+
+        # Third edge (DELIVERY) should have mean but no std
+        delivery = edge_elements[2]
+        assert delivery["data"]["lead_time_mean"] == 1.0
+        assert "lead_time_std" not in delivery["data"]
+
+    def test_retailer_selection_populates_demand_detail(
+        self, synthetic_results_with_graph: Path
+    ) -> None:
+        """Selecting a retailer node should populate the demand detail panel."""
+        from inventory_lab.dashboard.app import create_app
+
+        create_app(synthetic_results_with_graph)
+
+        from inventory_lab.dashboard.pages.overview import update_retailer_detail
+
+        # Simulate selecting retailer_0
+        result = update_retailer_detail([{
+            "id": "retailer_0", "node_type": "retailer",
+        }])
+
+        # Should contain per-SKU demand table with values
+        result_text = _component_text(result)
+        assert "Retailer 0" in result_text
+        assert "50.0" in result_text  # mean for SKU 1001
+        assert "10.0" in result_text  # std for SKU 1001
+
+    def test_non_retailer_selection_shows_guidance(
+        self, synthetic_results_with_graph: Path
+    ) -> None:
+        """Selecting a non-retailer node should show guidance text."""
+        from inventory_lab.dashboard.app import create_app
+
+        create_app(synthetic_results_with_graph)
+
+        from inventory_lab.dashboard.pages.overview import update_retailer_detail
+
+        result = update_retailer_detail([{
+            "id": "warehouse_0", "node_type": "warehouse",
+        }])
+        result_text = _component_text(result)
+        assert "Warehouse 0" in result_text
+        assert "retailer" in result_text.lower()
+
+    def test_empty_selection_shows_default(
+        self, synthetic_results_with_graph: Path
+    ) -> None:
+        """No selection should show the default message."""
+        from inventory_lab.dashboard.app import create_app
+
+        create_app(synthetic_results_with_graph)
+
+        from inventory_lab.dashboard.pages.overview import update_retailer_detail
+
+        result = update_retailer_detail(None)
+        assert isinstance(result, str)
+        assert "Select" in result
+
+    def test_cytoscape_node_elements_have_display_labels(
+        self, synthetic_results_with_graph: Path
+    ) -> None:
+        """Node elements should have formatted display labels."""
+        from inventory_lab.dashboard.components.network_graph import (
+            build_cytoscape_elements,
+        )
+        from inventory_lab.dashboard.data_loader import load_artifacts
+
+        data = load_artifacts(synthetic_results_with_graph)
+        elements = build_cytoscape_elements(data)
+        node_elements = [e for e in elements if "source" not in e.get("data", {})]
+        labels = [n["data"]["display_label"] for n in node_elements]
+        assert "Supplier 0" in labels
+        assert "Warehouse 0" in labels
+        assert "Retailer 0" in labels
+
+    def test_empty_graph_metadata_returns_empty_elements(self) -> None:
+        """build_cytoscape_elements should return [] with no graph metadata."""
+        from inventory_lab.dashboard.components.network_graph import (
+            build_cytoscape_elements,
+        )
+        from inventory_lab.dashboard.data_loader import DashboardData
+
+        data = DashboardData(results_dir=Path("/tmp"))
+        assert build_cytoscape_elements(data) == []
+
+
+def _component_text(component: Any) -> str:
+    """Recursively extract all text from a Dash component tree."""
+    if isinstance(component, str):
+        return component
+    parts = []
+    children = getattr(component, "children", None)
+    if children is None:
+        return ""
+    if isinstance(children, str):
+        return children
+    if isinstance(children, (list, tuple)):
+        for child in children:
+            parts.append(_component_text(child))
+    else:
+        parts.append(_component_text(children))
+    return " ".join(parts)
 
 
 def _make_eligibility_results(
