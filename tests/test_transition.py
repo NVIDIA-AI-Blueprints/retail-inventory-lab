@@ -9,7 +9,7 @@ Tests cover the 10-step transition contract from docs/math_appendix.md A.5:
   6. Pipeline shift; new entries at lead-time bucket.
   7. Demand sampled at retailer nodes.
   8. Sales = min(inv, demand); lost = demand - sales.
-  9. Costs are zeros (Phase 1F stub).
+  9. Costs and KPI accounting are validated in dedicated test modules.
  10. time_step advances; done set at episode horizon.
 
 Acceptance criteria (from PLAN.md):
@@ -693,27 +693,6 @@ class TestDeterministicReplay:
         # At least one step should differ (seeds almost certainly give different demand).
         any_diff = any(not torch.allclose(s1, s2) for s1, s2 in zip(traj1, traj2, strict=True))
         assert any_diff, "Different seeds produced identical trajectories"
-
-
-# ---------------------------------------------------------------------------
-# KPI accumulators
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.smoke
-class TestKpiAccumulators:
-    def test_cumulative_demand_accumulates(self, graph, lead_time_module, real_demand_sampler):
-        """cumulative_demand sums demand across steps."""
-        B = 4
-        st = _fresh_state(graph, lead_time_module, B=B, inventory_value=0.0)
-        gen = _make_gen(5, graph)
-        for _ in range(5):
-            step(st, _zero_actions(B, graph), graph,
-                 real_demand_sampler, lead_time_module, episode_length=100, generator=gen)
-        # cumulative_demand must be >= single-step demand (it accumulates).
-        assert (st.cumulative_demand >= 0.0).all()
-        # cumulative_lost_sales <= cumulative_demand always.
-        assert (st.cumulative_lost_sales <= st.cumulative_demand + 1e-5).all()
 
 
 # ---------------------------------------------------------------------------

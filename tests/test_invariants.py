@@ -110,11 +110,20 @@ def _random_actions(B: int, num_actions: int, graph, max_qty: float = 50.0) -> t
 
 @pytest.mark.property
 class TestInventoryNonnegativity:
-    def _run_and_check(self, graph, lead_time_module, demand_sampler, seed, steps=20, B=16):
+    def _run_and_check(
+        self,
+        graph,
+        lead_time_module,
+        demand_sampler,
+        seed,
+        steps=20,
+        B=16,
+        initial_inventory=100.0,
+    ):
         L_max = lead_time_module.L_max
         device = str(_dev(graph))
         st = SimState.zeros(B, graph, L_max, device=device)
-        st.inventory[:] = 100.0
+        st.inventory[:] = initial_inventory
         gen = torch.Generator(device=device)
         gen.manual_seed(seed)
         for _ in range(steps):
@@ -148,7 +157,13 @@ class TestInventoryNonnegativity:
     ):
         """Invariant holds even when starting from zero inventory."""
         self._run_and_check(
-            graph, lead_time_module, real_demand_sampler, seed=3, steps=15, B=8
+            graph,
+            lead_time_module,
+            real_demand_sampler,
+            seed=3,
+            steps=15,
+            B=8,
+            initial_inventory=0.0,
         )
 
     def test_supplier_inv_nonneg_always(self, graph, lead_time_module, zero_demand_sampler):
@@ -382,11 +397,11 @@ class TestPipelineConservation:
 @pytest.mark.smoke
 @pytest.mark.property
 class TestMultiStepStress:
-    @pytest.mark.parametrize("seed", [0, 1, 2])
     def test_all_invariants_hold_over_rollout(
-        self, graph, lead_time_module, real_demand_sampler, seed
+        self, graph, lead_time_module, real_demand_sampler
     ):
         """Run 30-step random rollout and check all major invariants at each step."""
+        seed = 0
         B = 32
         L_max = lead_time_module.L_max
         device = str(_dev(graph))

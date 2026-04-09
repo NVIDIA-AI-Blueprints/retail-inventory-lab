@@ -298,12 +298,6 @@ class TestCallbacks:
         has_ns_callback = any("ns-fill-rate-chart" in cid for cid in callback_ids)
         assert has_ns_callback, f"Node-SKU callback not found in: {callback_ids}"
 
-    def test_trajectory_callback_registered(self) -> None:
-        """The trajectory page callback should be registered when trajectories exist."""
-        callback_ids = list(self.app.callback_map.keys())
-        # Trajectory callback may not register if no trajectories in fixture data
-        assert isinstance(callback_ids, list)
-
 
 # ---------------------------------------------------------------------------
 # Missing trajectories graceful handling

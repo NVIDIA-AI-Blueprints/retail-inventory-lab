@@ -277,18 +277,6 @@ class TestSKUEligibility:
 class TestConfigLoading:
     """Verify all ts1 configs load without error."""
 
-    def test_demand_config_loads(self, demand_sampler):
-        assert demand_sampler is not None
-
-    def test_cost_config_loads(self, cost_module):
-        assert cost_module is not None
-
-    def test_lead_time_config_loads(self, lead_time_module):
-        assert lead_time_module is not None
-
-    def test_policy_config_loads(self, policy):
-        assert policy is not None
-
     def test_cost_holding_shape(self, cost_module, graph):
         assert cost_module.holding_costs.shape == (graph.num_nodes, graph.num_skus)
 

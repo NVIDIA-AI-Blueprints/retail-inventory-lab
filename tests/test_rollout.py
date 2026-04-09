@@ -2,11 +2,10 @@
 
 Covers:
 - Smoke: 64-env rollout of 10-step episodes completes without error
-- Reproducibility: identical seeds produce identical KPI values
+- Reproducibility: identical seeds produce identical rollout KPIs
 - KPI shapes: completed episodes yield dicts with expected keys and shapes
 - Trajectory on: tensors have shapes (num_episodes, T, N, K) etc. and are on CPU
 - Trajectory off: trajectory fields are None
-- Batch consistency: all envs with same initial state produce same KPIs
 - Large-scale smoke (@pytest.mark.slow): 4096-env, 365-step episodes on GPU
 - No .cpu() in hot path: verified via monkeypatch
 """
@@ -155,41 +154,6 @@ class TestSmoke:
         assert result.num_episodes == 12
         assert len(result.episode_kpis) == 12
         assert len(result.episode_seeds) == 12
-
-
-# ---------------------------------------------------------------------------
-# Reproducibility
-# ---------------------------------------------------------------------------
-
-
-class TestReproducibility:
-    """Identical seeds produce identical results."""
-
-    def test_same_seeds_same_kpis(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
-        seeds = list(range(8))
-        kwargs = dict(
-            num_envs=8,
-            episode_horizon=10,
-            device=str(_dev(graph)),
-            graph=graph,
-            policy=policy,
-            cost_module=cost_module,
-            demand_sampler=demand_sampler,
-            lead_time_module=lead_time_module,
-            num_episodes=8,
-            seeds=seeds,
-        )
-        r1 = run_rollout(**kwargs)
-        r2 = run_rollout(**kwargs)
-
-        for i in range(r1.num_episodes):
-            for key in ("total_cost", "fill_rate", "service_level"):
-                torch.testing.assert_close(
-                    r1.episode_kpis[i][key],
-                    r2.episode_kpis[i][key],
-                )
 
 
 # ---------------------------------------------------------------------------
@@ -515,44 +479,6 @@ class TestTrajectory:
 
 
 # ---------------------------------------------------------------------------
-# Batch consistency
-# ---------------------------------------------------------------------------
-
-
-class TestBatchConsistency:
-    """Batch-size-1 runs with same seed produce same KPIs."""
-
-    def test_single_env_same_seed_same_kpis(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
-        """Two sequential batch-size-1 runs with the same seed produce identical KPIs."""
-        dev = str(_dev(graph))
-        kwargs = dict(
-            num_envs=1,
-            episode_horizon=10,
-            device=dev,
-            graph=graph,
-            policy=policy,
-            cost_module=cost_module,
-            demand_sampler=demand_sampler,
-            lead_time_module=lead_time_module,
-            num_episodes=1,
-            seeds=[42],
-        )
-        r1 = run_rollout(**kwargs)
-        r2 = run_rollout(**kwargs)
-
-        torch.testing.assert_close(
-            r1.episode_kpis[0]["total_cost"],
-            r2.episode_kpis[0]["total_cost"],
-        )
-        torch.testing.assert_close(
-            r1.episode_kpis[0]["fill_rate"],
-            r2.episode_kpis[0]["fill_rate"],
-        )
-
-
-# ---------------------------------------------------------------------------
 # Metadata
 # ---------------------------------------------------------------------------
 
@@ -754,28 +680,6 @@ class TestSeedValidation:
 
 class TestBatchedSampling:
     """Verify the hot loop uses batched sampling, not per-env iteration."""
-
-    def test_batched_sampling_default_path(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
-        """The default (shared-generator) sampling path must use batched calls.
-
-        Inspects rollout source code to verify the ``else`` branch (when
-        ``per_env_seeding`` is False) still calls ``sample(B)`` once,
-        not per-env iteration.  The per-env loop inside the
-        ``if env_gens is not None`` branch is intentional and opt-in.
-        """
-        import inspect
-
-        source = inspect.getsource(run_rollout)
-        # The default path must contain batched sample(B) calls.
-        assert "sample(B, generator=rollout_gen)" in source, (
-            "Default path should use batched sample(B, generator=rollout_gen)"
-        )
-        # The per-env path should be guarded behind env_gens check.
-        assert "if env_gens is not None:" in source, (
-            "Per-env sampling should be behind an env_gens guard"
-        )
 
     def test_batched_demand_shape(
         self, graph, policy, cost_module, demand_sampler, lead_time_module

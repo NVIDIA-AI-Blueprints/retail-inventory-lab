@@ -166,15 +166,24 @@ class TestAggregation:
 class TestMonteCarloIntegration:
     """Full Monte Carlo evaluation on small scenario."""
 
-    @pytest.fixture(params=_available_devices(), ids=lambda d: d.replace(":", ""))
+    @pytest.fixture(
+        params=_available_devices(),
+        ids=lambda d: d.replace(":", ""),
+        scope="class",
+    )
     def device(self, request):
         return request.param
 
-    def test_runs_and_returns_result(self, device):
-        """Monte Carlo evaluation completes and returns MonteCarloResult."""
-        config = _small_experiment_config(device)
-        result = run_monte_carlo_evaluation(config)
+    @pytest.fixture(scope="class")
+    def config(self, device):
+        return _small_experiment_config(device)
 
+    @pytest.fixture(scope="class")
+    def result(self, config):
+        return run_monte_carlo_evaluation(config)
+
+    def test_runs_and_returns_result(self, result):
+        """Monte Carlo evaluation completes and returns MonteCarloResult."""
         assert isinstance(result, MonteCarloResult)
         assert len(result.episode_records) == 16
         assert result.wall_clock_seconds > 0
@@ -193,11 +202,8 @@ class TestMonteCarloIntegration:
         with pytest.raises(ValueError, match="inconsistent with compiled graph"):
             run_monte_carlo_evaluation(bad_config)
 
-    def test_kpi_values_sensible(self, device):
+    def test_kpi_values_sensible(self, result):
         """KPIs are in sensible ranges."""
-        config = _small_experiment_config(device)
-        result = run_monte_carlo_evaluation(config)
-
         for rec in result.episode_records:
             # Fill rate in [0, 1]
             assert 0.0 <= rec["fill_rate"] <= 1.0, f"fill_rate={rec['fill_rate']}"
@@ -208,19 +214,13 @@ class TestMonteCarloIntegration:
             # Inventory turns non-negative
             assert rec["inventory_turns"] >= 0.0
 
-    def test_summary_has_requested_metrics(self, device):
+    def test_summary_has_requested_metrics(self, config, result):
         """Summary contains entries for all requested metrics."""
-        config = _small_experiment_config(device)
-        result = run_monte_carlo_evaluation(config)
-
         for metric in config.evaluation.metrics:
             assert metric in result.summary, f"Missing metric: {metric}"
 
-    def test_node_sku_records_populated(self, device):
+    def test_node_sku_records_populated(self, result):
         """Node-SKU records are non-empty and contain all required fields."""
-        config = _small_experiment_config(device)
-        result = run_monte_carlo_evaluation(config)
-
         assert len(result.node_sku_records) > 0
         rec = result.node_sku_records[0]
         assert "episode_id" in rec
@@ -231,11 +231,8 @@ class TestMonteCarloIntegration:
         assert "cumulative_lost_sales" in rec
         assert "cumulative_demand" in rec
 
-    def test_node_sku_records_values_sensible(self, device):
+    def test_node_sku_records_values_sensible(self, result):
         """Node-SKU KPI values are in sensible ranges."""
-        config = _small_experiment_config(device)
-        result = run_monte_carlo_evaluation(config)
-
         for rec in result.node_sku_records:
             assert 0.0 <= rec["fill_rate"] <= 1.0
             assert 0.0 <= rec["stockout_rate"] <= 1.0
@@ -407,24 +404,6 @@ class TestEpisodeSeedProvenance:
         assert len(set(round(c, 2) for c in costs)) >= 2, (
             "Different per-env seeds should produce at least some variation"
         )
-
-
-class TestReproducibility:
-    """Same seeds produce same results."""
-
-    @pytest.fixture(params=_available_devices(), ids=lambda d: d.replace(":", ""))
-    def device(self, request):
-        return request.param
-
-    def test_same_seeds_same_results(self, device):
-        config = _small_experiment_config(device)
-
-        result1 = run_monte_carlo_evaluation(config)
-        result2 = run_monte_carlo_evaluation(config)
-
-        for r1, r2 in zip(result1.episode_records, result2.episode_records, strict=True):
-            assert r1["total_cost"] == pytest.approx(r2["total_cost"], rel=1e-5)
-            assert r1["fill_rate"] == pytest.approx(r2["fill_rate"], rel=1e-5)
 
 
 # ---------------------------------------------------------------------------

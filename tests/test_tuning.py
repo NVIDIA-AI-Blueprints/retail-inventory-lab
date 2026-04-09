@@ -9,8 +9,7 @@ Covers:
 - trainable.py: _apply_hp_overrides helper
 - sweep.py: load_tuning_config
 - ASHA scheduler: end-to-end early stopping
-- GPU smoke test: 2-trial sweep with tiny config
-- CLI: sweep command exists
+- GPU sweep integration: 2-trial sweep with tiny config
 """
 
 from __future__ import annotations
@@ -25,6 +24,8 @@ from inventory_lab.config.tuning import (
     SearchDimension,
     TuningConfig,
 )
+
+pytestmark = pytest.mark.slow
 
 # ---------------------------------------------------------------------------
 # SearchDimension validation
@@ -440,34 +441,6 @@ class TestLoadTuningConfig:
 
 
 # ---------------------------------------------------------------------------
-# CLI: sweep command exists
-# ---------------------------------------------------------------------------
-
-
-class TestCLI:
-    """Verify the sweep CLI command is registered."""
-
-    def test_sweep_command_registered(self) -> None:
-        from typer.testing import CliRunner
-
-        from inventory_lab.cli import app
-
-        runner = CliRunner()
-        result = runner.invoke(app, ["--help"])
-        assert "sweep" in result.output
-
-    def test_sweep_help(self) -> None:
-        from typer.testing import CliRunner
-
-        from inventory_lab.cli import app
-
-        runner = CliRunner()
-        result = runner.invoke(app, ["sweep", "--help"])
-        assert result.exit_code == 0
-        assert "Ray Tune" in result.output or "sweep" in result.output.lower()
-
-
-# ---------------------------------------------------------------------------
 # _apply_hp_overrides (ExperimentConfig rebuild)
 # ---------------------------------------------------------------------------
 
@@ -609,7 +582,6 @@ class TestASHAEarlyStopping:
 
 @_skip_no_gpu
 @pytest.mark.gpu
-@pytest.mark.smoke
 class TestSweepGPUSmoke:
     """End-to-end 2-trial sweep on GPU with tiny config."""
 

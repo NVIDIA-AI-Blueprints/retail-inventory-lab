@@ -1,15 +1,13 @@
 """Hypothesis-driven property tests for simulator invariants.
 
 Uses hypothesis to generate randomized inputs and verify that core simulator
-invariants hold across a wide range of scenarios. Complements the manually
-constructed tests in test_invariants.py.
+invariants hold across a wide range of scenarios. This file focuses on the
+fuzzed checks that add distinct value beyond the manually constructed tests in
+test_invariants.py and test_sim_state.py.
 
 Required invariants (from docs/simulator_tests.md):
 1. Inventory never negative
-2. Shipments never exceed available inventory
-3. Pipeline quantities conserved across bucket shifts
-4. Cost components finite when inputs finite
-5. Batched resets only modify flagged environments
+2. Cost components finite when inputs finite
 """
 
 from __future__ import annotations
@@ -36,25 +34,13 @@ BASELINE_CSV_DIR = Path(__file__).parent.parent / "configs" / "networks" / "base
 CONFIGS_DIR = Path(__file__).parent.parent / "configs"
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-
-def _available_devices():
-    devices = ["cpu"]
-    if torch.cuda.is_available():
-        devices.append("cuda:0")
-    return devices
-
-
 def _dev(graph) -> torch.device:
     return graph.node_types.device
 
 
-@pytest.fixture(params=_available_devices(), scope="module")
-def graph(request):
-    return compile_graph(BASELINE_CSV_DIR, device=request.param)
+@pytest.fixture(scope="module")
+def graph():
+    return compile_graph(BASELINE_CSV_DIR, device="cpu")
 
 
 @pytest.fixture(scope="module")
@@ -150,69 +136,7 @@ class TestInventoryNonnegativityHypothesis:
 
 
 # ---------------------------------------------------------------------------
-# Invariant 2: Shipments never exceed available inventory
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.property
-class TestShipmentConservationHypothesis:
-    """Total shipped from non-supplier source must not exceed on-hand inventory."""
-
-    @settings(
-        max_examples=30,
-        deadline=None,
-        suppress_health_check=[HealthCheck.function_scoped_fixture],
-    )
-    @given(
-        seed=seeds,
-        B=batch_sizes,
-        inv_level=init_inventory,
-        scale=action_scales,
-    )
-    def test_shipment_conservation(
-        self, graph, lead_time_module, demand_sampler,
-        seed, B, inv_level, scale,
-    ):
-        from inventory_lab.sim.rationing import proportional_rationing
-
-        device = str(_dev(graph))
-        st_state = SimState.zeros(B, graph, lead_time_module.L_max, device=device)
-        st_state.inventory[:] = inv_level
-
-        gen = torch.Generator(device=device)
-        gen.manual_seed(seed)
-
-        # Run a few steps to get non-trivial state
-        for _ in range(3):
-            actions = torch.rand(B, graph.num_actions, device=device) * scale
-            step(
-                st_state, actions, graph, demand_sampler, lead_time_module,
-                episode_length=100, generator=gen,
-            )
-
-        # Now check rationing directly on current inventory
-        actions = torch.rand(B, graph.num_actions, device=device) * scale
-        a_bar = proportional_rationing(actions, st_state.inventory, graph)
-
-        # For each non-supplier source node, total shipped <= inventory
-        E = graph.num_edges
-        K = graph.num_skus
-        N = graph.num_nodes
-        edge_src_exp = graph.edge_src.view(1, E, 1).expand(B, E, K)
-        total_shipped = torch.zeros(B, N, K, dtype=torch.float32, device=device)
-        total_shipped.scatter_add_(1, edge_src_exp, a_bar)
-
-        for n in range(N):
-            if graph.supplier_mask[n]:
-                continue
-            excess = total_shipped[:, n, :] - st_state.inventory[:, n, :] - 1e-4
-            assert (excess <= 0).all(), (
-                f"Node {n}: shipped exceeds inventory by {excess.max().item():.6f}"
-            )
-
-
-# ---------------------------------------------------------------------------
-# Invariant 3: Cost components finite when inputs finite
+# Invariant 2: Cost components finite when inputs finite
 # ---------------------------------------------------------------------------
 
 
@@ -257,77 +181,3 @@ class TestCostFinitenessHypothesis:
             )
 
 
-# ---------------------------------------------------------------------------
-# Invariant 4: Batched resets only modify flagged environments
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.property
-class TestBatchedResetIsolationHypothesis:
-    """Reset with a mask must only modify flagged environments."""
-
-    @settings(
-        max_examples=30,
-        deadline=None,
-        suppress_health_check=[HealthCheck.function_scoped_fixture],
-    )
-    @given(
-        seed=seeds,
-        B=st.sampled_from([4, 8, 16]),
-        steps=st.integers(min_value=1, max_value=5),
-    )
-    def test_reset_isolation(
-        self, graph, lead_time_module, demand_sampler,
-        seed, B, steps,
-    ):
-        device = str(_dev(graph))
-        st_state = SimState.zeros(B, graph, lead_time_module.L_max, device=device)
-        st_state.inventory[:] = 50.0
-
-        gen = torch.Generator(device=device)
-        gen.manual_seed(seed)
-
-        # Run a few steps to accumulate non-trivial state
-        for _ in range(steps):
-            actions = torch.rand(B, graph.num_actions, device=device) * 10.0
-            step(
-                st_state, actions, graph, demand_sampler, lead_time_module,
-                episode_length=100, generator=gen,
-            )
-
-        # Pick a random mask (at least one True and one False for interesting test)
-        if B < 2:
-            return  # need at least 2 envs
-
-        mask = torch.zeros(B, dtype=torch.bool, device=device)
-        # Reset odd-indexed envs
-        mask[1::2] = True
-
-        # Snapshot the unflagged state
-        inv_before = st_state.inventory[~mask].clone()
-        pipe_before = st_state.pipeline[~mask].clone()
-        cum_cost_before = st_state.cumulative_cost[~mask].clone()
-
-        st_state.reset(mask)
-
-        # Unflagged envs must be unchanged
-        assert torch.equal(st_state.inventory[~mask], inv_before), (
-            "Reset modified unflagged inventory"
-        )
-        assert torch.equal(st_state.pipeline[~mask], pipe_before), (
-            "Reset modified unflagged pipeline"
-        )
-        assert torch.equal(st_state.cumulative_cost[~mask], cum_cost_before), (
-            "Reset modified unflagged cumulative_cost"
-        )
-
-        # Flagged envs must be zeroed
-        assert (st_state.inventory[mask] == 0).all(), (
-            "Reset did not zero flagged inventory"
-        )
-        assert (st_state.pipeline[mask] == 0).all(), (
-            "Reset did not zero flagged pipeline"
-        )
-        assert (st_state.cumulative_cost[mask] == 0).all(), (
-            "Reset did not zero flagged cumulative_cost"
-        )

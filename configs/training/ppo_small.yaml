@@ -14,7 +14,7 @@ optimizer:
   eps: 1.0e-5
 
 training:
-  total_steps: 8000000000             # 500M env steps → ~953 updates at 524K steps/rollout
+  total_steps: 5000000000             # 500M env steps → ~953 updates at 524K steps/rollout
   rollout_length: 128
   minibatch_size: 131072
   update_epochs: 4
