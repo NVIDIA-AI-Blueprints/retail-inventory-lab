@@ -58,15 +58,9 @@ class RolloutResult:
         the batch dimension was 1 (single env slice).
     episode_seeds : list[int]
         Per-episode seed labels (parallel to ``episode_kpis``).
-
-        When ``per_env_seeding=False`` (default): metadata-only labels.
-        A single shared generator is seeded from ``seeds[0]``.
-        Reproducibility is at the rollout level only.
-
-        When ``per_env_seeding=True``: each environment's demand and
-        lead-time draws are driven by its own ``torch.Generator``
-        seeded from this value.  Replaying with the same episode seed
-        reproduces that episode's stochastic draws.
+        These are metadata labels only. A single shared generator is
+        seeded from ``seeds[0]`` and drives all stochastic draws, so
+        reproducibility is at the rollout level only.
     num_episodes : int
         Total number of completed episodes.
     horizon : int
@@ -116,7 +110,6 @@ def run_rollout(
     seeds: list[int] | None = None,
     store_trajectories: bool = False,
     initial_inventory_fn: Any | None = None,
-    per_env_seeding: bool = False,
 ) -> RolloutResult:
     """Run a batched rollout collecting *num_episodes* complete episodes.
 
@@ -142,13 +135,11 @@ def run_rollout(
         Total number of complete episodes to collect.
     seeds:
         Optional list of seeds for reproducibility.
-        When *per_env_seeding* is ``False`` (default), a single
-        rollout-level generator is seeded from ``seeds[0]`` and shared
-        across all envs.  Reproducibility is per-rollout: same
-        ``seeds[0]`` + same ``num_envs`` = identical results.
-        When *per_env_seeding* is ``True``, each environment gets its
-        own ``torch.Generator`` seeded from its corresponding entry in
-        ``seeds``, giving per-episode reproducibility.
+        A single rollout-level generator is seeded from ``seeds[0]``
+        and shared across all envs. Reproducibility is per-rollout:
+        same ``seeds[0]`` + same ``num_envs`` = identical results.
+        Additional entries in ``seeds`` are carried through as
+        per-episode metadata labels in the result.
         If ``None``, sequential integers are used.
     store_trajectories:
         When ``True``, pre-allocate and fill per-step trajectory tensors
@@ -159,15 +150,6 @@ def run_rollout(
         is a boolean mask of shape ``(B,)`` indicating which envs were
         reset (``None`` on the initial call, meaning all envs).
         If ``None``, inventory starts at zero.
-    per_env_seeding:
-        When ``True``, each environment slot gets its own
-        ``torch.Generator`` seeded from the episode seed assigned to
-        that slot.  This enables per-episode reproducibility: replaying
-        with the same episode seed reproduces that episode's demand and
-        lead-time draws.  Involves a Python loop of B small kernel
-        launches per step - suitable for evaluation (B typically 8-64),
-        not recommended for large-batch training.
-
     Returns
     -------
     RolloutResult
@@ -190,14 +172,12 @@ def run_rollout(
             f"seeds list length ({len(seeds)}) < num_episodes ({num_episodes})"
         )
 
-    # Shared rollout-level generator (always created; used when
-    # per_env_seeding is False).
+    # Shared rollout-level generator used for all stochastic draws.
     rollout_gen = torch.Generator(device=dev)
     initial_seed = seeds[0] if seeds is not None else 0
     rollout_gen.manual_seed(initial_seed)
 
-    # Track which episode seed each env slot is currently running.
-    # When per_env_seeding is True, this also drives per-env generators.
+    # Track which episode seed label each env slot is currently running.
     seed_cursor = 0
     n_initial = min(B, num_episodes)
     env_seed = torch.full((B,), -1, dtype=torch.long, device=dev)
@@ -206,18 +186,6 @@ def run_rollout(
     else:
         env_seed[:n_initial] = torch.arange(n_initial, dtype=torch.long, device=dev)
     seed_cursor = n_initial
-
-    # Per-env generators: each env gets its own torch.Generator seeded
-    # from its episode seed.  Enables per-episode reproducibility at the
-    # cost of B sequential sample calls per step.
-    env_gens: list[torch.Generator] | None = None
-    if per_env_seeding:
-        env_gens = []
-        for b in range(B):
-            g = torch.Generator(device=dev)
-            s = seeds[b] if seeds is not None and b < len(seeds) else b
-            g.manual_seed(s)
-            env_gens.append(g)
 
     # ---------------------------------------------------------------
     # State initialization
@@ -301,25 +269,8 @@ def run_rollout(
             traj_actions[vi, vt] = actions[valid]  # type: ignore[index]
 
         # --- Batched sampling for lead-times and demand ---
-        if env_gens is not None:
-            # Per-env generators: loop over envs for per-episode reproducibility.
-            demand_parts = [
-                demand_sampler.sample(1, generator=env_gens[b]) for b in range(B)
-            ]
-            demand_batch = torch.cat(demand_parts, dim=0)  # (B, N_ret, K)
-            lt_single = lead_time_module.sample(1, generator=env_gens[0])
-            if lt_single.dim() == 2:
-                # Fixed mode: (E, K), deterministic — no per-env variation.
-                lt_batch = lt_single
-            else:
-                lt_parts = [lt_single] + [
-                    lead_time_module.sample(1, generator=env_gens[b])
-                    for b in range(1, B)
-                ]
-                lt_batch = torch.cat(lt_parts, dim=0)  # (B, E, K)
-        else:
-            lt_batch = lead_time_module.sample(B, generator=rollout_gen)   # (B, E, K) or (E, K)
-            demand_batch = demand_sampler.sample(B, generator=rollout_gen)  # (B, N_ret, K)
+        lt_batch = lead_time_module.sample(B, generator=rollout_gen)   # (B, E, K) or (E, K)
+        demand_batch = demand_sampler.sample(B, generator=rollout_gen)  # (B, N_ret, K)
 
         # --- Transition step ---
         step_result = step(
@@ -439,13 +390,6 @@ def run_rollout(
                         dtype=torch.long, device=dev,
                     )
                 env_seed[done_indices_all[:n_assign]] = new_seeds
-
-                # Re-seed per-env generators for reset env slots.
-                if env_gens is not None:
-                    new_seeds_cpu = new_seeds.cpu().tolist()
-                    done_slots = done_indices_all[:n_assign].cpu().tolist()
-                    for slot, s in zip(done_slots, new_seeds_cpu, strict=True):
-                        env_gens[slot].manual_seed(s)
 
                 seed_cursor += n_assign
 

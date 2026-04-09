@@ -73,11 +73,10 @@ def test_episode_records_from_kpi_batch_row_smoke(device: str) -> None:
         "cvar_95": torch.tensor(1.0, device=dev),
     }
     flat, node_sku = episode_records_from_kpi_batch_row(
-        kpis, 0, 0, 7, 99, graph
+        kpis, 0, 0, 7, graph
     )
     assert flat["total_cost"] == 0.0
     assert flat["master_seed"] == 7.0
-    assert flat["episode_seed"] == 99.0
     assert len(node_sku) > 0
 
 

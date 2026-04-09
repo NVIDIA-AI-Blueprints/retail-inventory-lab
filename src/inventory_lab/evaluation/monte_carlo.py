@@ -54,15 +54,9 @@ class MonteCarloResult:
     episode_records : list[dict[str, float]]
         Per-episode flat dicts (one per completed episode across all seeds).
         Each dict has keys: ``episode_id``, ``seed`` (master seed, kept for
-        backwards compatibility), ``master_seed``, ``episode_seed``,
-        ``total_cost``, per-component costs, ``fill_rate``, ``service_level``,
+        backwards compatibility), ``master_seed``, ``total_cost``,
+        per-component costs, ``fill_rate``, ``service_level``,
         ``inventory_turns``, ``working_capital_proxy``.
-
-        ``episode_seed`` is a per-episode replay seed.  Monte Carlo
-        evaluation uses ``per_env_seeding=True``, so each environment's
-        demand and lead-time draws are driven by its own generator
-        seeded from ``episode_seed``.  Replaying with the same
-        ``episode_seed`` reproduces that episode's stochastic draws.
     node_sku_records : list[dict[str, Any]]
         Per-episode, per-node, per-SKU breakdowns: ``fill_rate``,
         ``stockout_rate``, ``cumulative_lost_sales``, ``cumulative_demand``.
@@ -209,7 +203,8 @@ def run_monte_carlo_evaluation(
         eps_this_seed = min(episodes_per_seed, remaining)
         num_envs = min(sim_cfg.num_envs, eps_this_seed)
 
-        # Generate per-episode seeds derived from this master seed
+        # Generate rollout seed labels for internal provenance. Only the first
+        # value drives randomness in shared-generator mode.
         rng = torch.Generator()
         rng.manual_seed(seed)
         ep_seeds = [
@@ -239,18 +234,15 @@ def run_monte_carlo_evaluation(
             seeds=ep_seeds,
             store_trajectories=store_trajectories,
             initial_inventory_fn=initial_inv_fn,
-            per_env_seeding=True,
         )
         all_rollout_results.append(result)
 
         # Extract per-episode flat records
         for _i, kpis in enumerate(result.episode_kpis):
-            ep_seed = result.episode_seeds[_i] if _i < len(result.episode_seeds) else -1
             rec = _kpi_dict_to_flat_record(
                 kpis,
                 episode_id=global_episode_id,
                 master_seed=seed,
-                episode_seed=ep_seed,
             )
             all_episode_records.append(rec)
 
@@ -316,7 +308,6 @@ def _kpi_dict_to_flat_record(
     kpis: dict[str, Tensor],
     episode_id: int,
     master_seed: int,
-    episode_seed: int,
 ) -> dict[str, float]:
     """Convert a per-episode KPI dict (Tensors) to a flat dict of floats."""
     # stockout_events: fraction of demand-periods with stockout = 1 - service_level
@@ -325,7 +316,6 @@ def _kpi_dict_to_flat_record(
         "episode_id": float(episode_id),
         "seed": float(master_seed),
         "master_seed": float(master_seed),
-        "episode_seed": float(episode_seed),
         "total_cost": _scalar(kpis["total_cost"]),
         "holding_cost": _scalar(kpis["holding_cost"]),
         "lost_sales_cost": _scalar(kpis["lost_sales_cost"]),
@@ -373,7 +363,6 @@ def episode_records_from_kpi_batch_row(
     row: int,
     episode_id: int,
     master_seed: int,
-    episode_seed: int,
     graph: CompiledGraph,
 ) -> tuple[dict[str, float], list[dict[str, Any]]]:
     """Convert one row of batched terminal KPIs into flat + node-SKU dashboard records.
@@ -383,9 +372,7 @@ def episode_records_from_kpi_batch_row(
     ``info["kpis"]`` for all finished environments in a step.
     """
     single = _slice_kpis_batch_row(kpis_batch, row)
-    flat = _kpi_dict_to_flat_record(
-        single, episode_id, master_seed, episode_seed
-    )
+    flat = _kpi_dict_to_flat_record(single, episode_id, master_seed)
     node_sku = _extract_node_sku_records(single, episode_id, graph)
     return flat, node_sku
 
