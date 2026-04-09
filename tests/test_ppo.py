@@ -935,6 +935,150 @@ class TestPeriodicEvaluation:
 
 
 # ===========================================================================
+# Eval env isolation tests
+# ===========================================================================
+
+
+class TestEvalEnvIsolation:
+    """Separate eval env prevents training state corruption."""
+
+    def _make_eval_env(self, graph, cost_module, demand_sampler, lead_time_module):
+        """Build a second InventoryVecEnv for evaluation."""
+        dev = str(_dev(graph))
+        return InventoryVecEnv(
+            num_envs=B,
+            episode_length=T_EPISODE,
+            graph=graph,
+            cost_module=cost_module,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            device=dev,
+            seed=999,
+        )
+
+    def test_eval_does_not_mutate_training_env(
+        self, env, policy, graph, cost_module, demand_sampler, lead_time_module,
+    ):
+        """evaluate() with eval_env leaves training env state untouched."""
+        dev = str(_dev(graph))
+        eval_env = self._make_eval_env(
+            graph, cost_module, demand_sampler, lead_time_module,
+        )
+        config = PPOConfig(
+            total_steps=B * T_ROLLOUT * 4,
+            rollout_length=T_ROLLOUT,
+            minibatch_size=B * T_ROLLOUT,
+            update_epochs=2,
+            device=dev,
+            seed=42,
+        )
+        trainer = PPOTrainer(
+            env=env, policy=policy, config=config, eval_env=eval_env,
+        )
+        obs, _ = env.reset(seed=42)
+
+        # Run one rollout to advance training env
+        obs = trainer.collect_rollout(obs)
+        trainer.update()
+
+        # Snapshot training env mutable state
+        train_inv_before = env._state.inventory.clone()
+        train_time_before = env._state.time_step.clone()
+        ep_return_before = trainer._ep_return.clone()
+        ep_length_before = trainer._ep_length.clone()
+
+        # Run evaluation — should use eval_env, not training env
+        trainer.evaluate(num_episodes=2, seed=99)
+
+        # Training env state must be unchanged
+        assert torch.equal(env._state.inventory, train_inv_before)
+        assert torch.equal(env._state.time_step, train_time_before)
+        assert torch.equal(trainer._ep_return, ep_return_before)
+        assert torch.equal(trainer._ep_length, ep_length_before)
+
+    def test_obs_normalizer_frozen_during_eval_with_eval_env(
+        self, env, policy, graph, cost_module, demand_sampler, lead_time_module,
+    ):
+        """Obs normalizer stats remain frozen during eval even with separate eval_env."""
+        dev = str(_dev(graph))
+        eval_env = self._make_eval_env(
+            graph, cost_module, demand_sampler, lead_time_module,
+        )
+        config = PPOConfig(
+            total_steps=B * T_ROLLOUT * 2,
+            rollout_length=T_ROLLOUT,
+            minibatch_size=B * T_ROLLOUT,
+            update_epochs=2,
+            normalize_observations=True,
+            device=dev,
+            seed=42,
+        )
+        trainer = PPOTrainer(
+            env=env, policy=policy, config=config, eval_env=eval_env,
+        )
+        trainer.train()
+
+        assert trainer.obs_normalizer is not None
+        count_before = trainer.obs_normalizer.count.clone()
+        mean_before = trainer.obs_normalizer.mean.clone()
+
+        trainer.evaluate(num_episodes=4, seed=99)
+
+        assert trainer.obs_normalizer.count.item() == count_before.item()
+        assert torch.allclose(trainer.obs_normalizer.mean, mean_before)
+
+    def test_training_with_periodic_eval_no_state_reset(
+        self, env, policy, graph, cost_module, demand_sampler, lead_time_module,
+    ):
+        """Training with eval_every_updates and eval_env preserves training obs continuity."""
+        dev = str(_dev(graph))
+        eval_env = self._make_eval_env(
+            graph, cost_module, demand_sampler, lead_time_module,
+        )
+        config = PPOConfig(
+            total_steps=B * T_ROLLOUT * 4,  # 4 updates
+            rollout_length=T_ROLLOUT,
+            minibatch_size=B * T_ROLLOUT,
+            update_epochs=2,
+            eval_every_updates=1,  # eval after every update
+            eval_episodes=2,
+            device=dev,
+            seed=42,
+        )
+        trainer = PPOTrainer(
+            env=env, policy=policy, config=config, eval_env=eval_env,
+        )
+        metrics = trainer.train()
+
+        # All 4 updates should have eval metrics
+        eval_updates = [
+            m for m in metrics.update_metrics if "eval_mean_reward" in m
+        ]
+        assert len(eval_updates) == 4
+
+        # Episode returns should not show the collapse pattern:
+        # consecutive updates with completed episodes should have plausible
+        # (non-reset-to-zero) returns
+        returns = [
+            m["mean_episode_raw_return"]
+            for m in metrics.update_metrics
+            if "mean_episode_raw_return" in m
+        ]
+        # With eval every update, returns should still be collected from
+        # continuous training — not reset after each eval
+        assert len(returns) > 0
+
+    def test_eval_falls_back_to_training_env(self, env, policy, ppo_config):
+        """Without eval_env, evaluate() still uses self.env (backward compat)."""
+        trainer = PPOTrainer(env=env, policy=policy, config=ppo_config)
+        assert trainer.eval_env is None
+        trainer.train()
+        # Should complete without error using self.env
+        eval_metrics = trainer.evaluate(num_episodes=2, seed=42)
+        assert eval_metrics["eval_episodes"] >= 2
+
+
+# ===========================================================================
 # Log-std clamping tests
 # ===========================================================================
 

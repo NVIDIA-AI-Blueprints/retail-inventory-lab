@@ -295,6 +295,32 @@ def run_train(
             initial_inventory_fn=initial_inv_fn,
         )
 
+        # Build a separate evaluation environment so that periodic eval
+        # does not reset or advance the training env's state.
+        eval_env: InventoryVecEnv | None = None
+        _rt = config.training.runtime
+        if _rt and _rt.eval_every_updates and _rt.eval_every_updates > 0:
+            eval_cost = CostModule(config.cost, graph, device=device)
+            eval_demand = DemandSampler(config.demand, graph, device=device)
+            eval_lead_time = LeadTimeModule(config.lead_time, graph, device=device)
+            eval_initial_inv_fn = build_initial_inventory_fn(
+                sim_cfg, graph, device, policy_config=config.policy,
+            )
+            eval_env = InventoryVecEnv(
+                num_envs=sim_cfg.num_envs,
+                episode_length=sim_cfg.episode_horizon,
+                graph=graph,
+                cost_module=eval_cost,
+                demand_sampler=eval_demand,
+                lead_time_module=eval_lead_time,
+                device=device,
+                seed=config.metadata.seed + 1_000_000,
+                action_method=NonNegativityMethod(action_cfg.method),
+                action_scale=action_cfg.scale,
+                action_round_to_int=action_cfg.round_to_int,
+                initial_inventory_fn=eval_initial_inv_fn,
+            )
+
         # Build policy
         obs_shape = env.observation_space.shape
         act_shape = env.action_space.shape
@@ -348,7 +374,10 @@ def run_train(
             seed=config.metadata.seed,
         )
 
-        trainer = PPOTrainer(env=env, policy=policy, config=ppo_cfg, tracker=tracker)
+        trainer = PPOTrainer(
+            env=env, policy=policy, config=ppo_cfg, tracker=tracker,
+            eval_env=eval_env,
+        )
 
         # Resume from checkpoint if requested
         resume_update = 0

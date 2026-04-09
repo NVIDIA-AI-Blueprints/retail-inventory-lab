@@ -173,8 +173,10 @@ class PPOTrainer:
         policy: MLPPolicy,
         config: PPOConfig,
         tracker: CompositeTracker | None = None,
+        eval_env: InventoryVecEnv | None = None,
     ) -> None:
         self.env = env
+        self.eval_env = eval_env
         self.config = config
         self.device = torch.device(config.device)
         self._tracker = tracker
@@ -640,8 +642,9 @@ class PPOTrainer:
         Dictionary of aggregated evaluation metrics including business
         KPIs and mean episode reward.
         """
+        eval_env = self.eval_env if self.eval_env is not None else self.env
         self.policy.eval()
-        obs, _ = self.env.reset(seed=seed)
+        obs, _ = eval_env.reset(seed=seed)
 
         # On-device accumulators — host transfer deferred to end.
         reward_batches: list[Tensor] = []
@@ -650,7 +653,7 @@ class PPOTrainer:
         service_level_batches: list[Tensor] = []
         completed = 0
         current_returns = torch.zeros(
-            self.env.num_envs, device=self.device
+            eval_env.num_envs, device=self.device
         )
 
         with torch.no_grad():
@@ -659,7 +662,7 @@ class PPOTrainer:
                 policy_obs = self._normalize_obs(obs, update_stats=False)
                 dist, _value = self.policy.get_action_distribution(policy_obs)
                 action = dist.sample()  # type: ignore[no-untyped-call]
-                obs, reward, terminated, _truncated, info = self.env.step(
+                obs, reward, terminated, _truncated, info = eval_env.step(
                     action
                 )
                 current_returns += reward
