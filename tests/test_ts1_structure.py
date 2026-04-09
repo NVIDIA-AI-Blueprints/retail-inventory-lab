@@ -377,3 +377,44 @@ class TestRolloutSmoke:
             fr = ep_kpis["fill_rate"]
             assert (fr >= 0.0).all()
             assert (fr <= 1.0).all()
+
+
+# ---------------------------------------------------------------------------
+# GPU-marked TS1 smoke test (selectable via pytest -m gpu)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.gpu
+class TestTS1GpuSmoke:
+    """GPU-only TS1 rollout smoke test, selectable via ``pytest -m gpu``."""
+
+    def test_gpu_rollout(self, gpu_device):
+        """Short GPU rollout on the scaled network."""
+        graph = compile_graph(TS1_NETWORK_DIR, device=gpu_device)
+        path = CONFIGS_DIR / "policies" / "ss_policy_ts1.yaml"
+        with open(path) as f:
+            raw = yaml.safe_load(f)
+        ss_cfg = SSPolicyConfig.model_validate(raw)
+        policy = SSPolicy(ss_cfg, graph)
+
+        lt_raw = yaml.safe_load((CONFIGS_DIR / "lead_times" / "fixed_ts1.yaml").open())
+        lt_mod = LeadTimeModule(LeadTimeConfig.model_validate(lt_raw), graph, device=gpu_device)
+        dm_raw = yaml.safe_load((CONFIGS_DIR / "demand" / "normal_iid_ts1.yaml").open())
+        dm_mod = DemandSampler(DemandConfig.model_validate(dm_raw), graph, device=gpu_device)
+        c_raw = yaml.safe_load((CONFIGS_DIR / "costs" / "ts1_costs.yaml").open())
+        c_mod = CostModule(CostConfig.model_validate(c_raw), graph, device=gpu_device)
+
+        result = run_rollout(
+            num_envs=16,
+            episode_horizon=10,
+            device=gpu_device,
+            graph=graph,
+            policy=policy,
+            cost_module=c_mod,
+            demand_sampler=dm_mod,
+            lead_time_module=lt_mod,
+            num_episodes=16,
+            seeds=list(range(16)),
+        )
+        assert isinstance(result, RolloutResult)
+        assert result.num_episodes == 16

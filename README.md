@@ -102,7 +102,7 @@ python verify_sim_with_dashboard.py \
 
 ```bash
 python -m pytest                  # all tests (GPU tests auto-skip if no CUDA)
-python -m pytest -m gpu           # GPU-only smoke tests
+python -m pytest -m gpu           # GPU-marked tests (smoke + non-smoke)
 python -m pytest -m "not gpu"     # skip GPU tests explicitly
 python -m pytest -m smoke         # smoke tests only
 python -m pytest -m "not slow"    # fast tests only

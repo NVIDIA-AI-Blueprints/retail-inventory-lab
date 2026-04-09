@@ -83,7 +83,7 @@ or generate demand.
 |--------|------|----------|-------------|
 | `compiled_graph_id` | string | no | Foreign key to `compiled_graphs`. |
 | `node_id` | integer | no | Unique location identifier. |
-| `node_type` | string | no | One of `SUPPLIER`, `WAREHOUSE`, `RETAILER` (extensible). Determines the node's role in the simulation. |
+| `node_type` | string | no | One of `SUPPLIER`, `WAREHOUSE`, `DC`, `RETAILER` (extensible). Determines the node's role in the simulation. |
 | `region_id` | integer | no | Geographic region the node belongs to. |
 | `active_from_ts` | timestamp | no | Earliest time the node is active (inclusive). |
 | `active_to_ts` | timestamp | yes | Latest time the node is active (exclusive). Empty means no expiry. |
@@ -96,6 +96,7 @@ or generate demand.
 |-----------|----------------|
 | `SUPPLIER` | Generates or sources inventory.  Typically the origin of inbound lanes. |
 | `WAREHOUSE` | Stores inventory and fulfills downstream orders.  May have both inbound and outbound edges. |
+| `DC` | Distribution center.  Stores inventory and forwards it to downstream nodes (retailers or other DCs).  Does not generate demand.  Excluded from `retailer_mask` and `supplier_mask`.  Used in multi-tier topologies (e.g., `test_structure_1`) between warehouses and retailers. |
 | `RETAILER` | Generates demand.  The destination of delivery edges.  Demand assortment determines which SKUs are sold here. |
 
 ---

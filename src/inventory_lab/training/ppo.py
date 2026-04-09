@@ -364,10 +364,12 @@ class PPOTrainer:
                 self._ep_raw_return[terminated] = 0.0
                 self._ep_length[terminated] = 0
 
-                # Collect simulator KPIs per done env (stay on GPU)
+                # Collect simulator KPIs per done env (stay on GPU).
+                # Use done_indices.numel() instead of terminated.sum() to
+                # avoid a host-device sync on the bool reduction.
                 if "kpis" in info:
                     kpis = info["kpis"]
-                    n_done = terminated.sum()
+                    n_done = info["done_indices"].numel()
                     summary: dict[str, Tensor | int] = {}
                     for key in (
                         "total_cost",

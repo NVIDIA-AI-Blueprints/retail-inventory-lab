@@ -11,7 +11,6 @@ Configuration is driven by ``configs/training/ppo_small.yaml``::
       family: mlp
       hidden_sizes: [256, 256]
       activation: relu
-      shared_backbone: true
 
 All tensors stay on device — no .cpu() or .numpy() in the forward path.
 """

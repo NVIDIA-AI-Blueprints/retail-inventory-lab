@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from inventory_lab.graph.types import CompiledGraph
 
 import yaml
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from .cost import CostConfig
 from .demand import DemandConfig
@@ -46,6 +46,22 @@ class ExecutionConfig(BaseModel):
     mode: Literal["baseline_only", "train", "evaluate"]
     enable_training: bool = False
     enable_evaluation: bool = True
+
+    @model_validator(mode="after")
+    def _mode_matches_flags(self) -> ExecutionConfig:
+        if self.mode == "baseline_only" and self.enable_training:
+            raise ValueError(
+                "mode='baseline_only' conflicts with enable_training=True"
+            )
+        if self.mode == "train" and not self.enable_training:
+            raise ValueError(
+                "mode='train' requires enable_training=True"
+            )
+        if self.mode == "evaluate" and self.enable_training:
+            raise ValueError(
+                "mode='evaluate' conflicts with enable_training=True"
+            )
+        return self
 
 
 class ExperimentConfig(BaseModel):

@@ -20,8 +20,7 @@ class PolicyArchConfig(BaseModel):
 
     family: Literal["mlp"]
     hidden_sizes: list[int]
-    activation: Literal["relu", "tanh"]
-    shared_backbone: bool = True
+    activation: Literal["relu", "tanh", "elu", "leaky_relu"]
 
     @field_validator("hidden_sizes")
     @classmethod

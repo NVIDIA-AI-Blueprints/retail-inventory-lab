@@ -5,7 +5,6 @@ policy:
   family: mlp
   hidden_sizes: [256, 256]
   activation: relu
-  shared_backbone: true
 
 optimizer:
   name: adam
