@@ -8,12 +8,12 @@ policy:
 
 optimizer:
   name: adam
-  lr: 3.0e-4
-  lr_schedule: linear               # linear decay to 0, or constant
+  lr: 2.0e-4
+  lr_schedule: constant             # keep nonzero updates for the late-stage cost/inventory phase
   eps: 1.0e-5
 
 training:
-  total_steps: 5000000000             # 500M env steps → ~953 updates at 524K steps/rollout
+  total_steps: 8000000000             # 8.0B env steps -> ~317 updates at 25.2M steps/rollout
   rollout_length: 128
   minibatch_size: 131072
   update_epochs: 4
@@ -21,7 +21,7 @@ training:
   gae_lambda: 0.95
   clip_ratio: 0.2
   value_loss_coef: 0.5
-  entropy_coef: 0.01
+  entropy_coef: 0.005                # lower exploration after fill-rate learning saturates
   max_grad_norm: 0.5
   normalize_advantages: true
   normalize_rewards: true
@@ -39,14 +39,16 @@ runtime:
   mixed_precision: true
   checkpoint_every_updates: 25
   log_every_updates: 2
-  eval_every_updates: 50
+  eval_every_updates: 25             # tighter visibility into the second learning stage
   eval_episodes: 1000
   early_stop_patience: 0             # disabled; let full training budget run
 
 notes:
   description: >
-    PPO config tuned for learning good replenishment actions on the baseline scenario.
-    Key choices: 90-day episodes with gamma=0.997 for meaningful late-episode credit,
-    4096 envs x 128 rollout = 524K steps/rollout yielding ~953 updates and ~61K gradient
-    steps over 500M total env steps. Network [256,256] is well-sized for the 121-dim
-    observation / 37-dim action space.
+    PPO config tuned for the observed two-stage learning pattern on the baseline
+    scenario: first improve fill rate quickly, then keep reducing inventory and cost
+    after service metrics flatten. A moderately smaller constant learning rate keeps
+    late-stage refinement active, while lower entropy regularization avoids staying
+    overly exploratory once the policy has learned service protection. With 196608
+    envs x 128 rollout = 25.2M steps/rollout, 8.0B total env steps yields ~317
+    PPO updates for this two-phase training budget.

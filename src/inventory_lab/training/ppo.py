@@ -541,7 +541,7 @@ class PPOTrainer:
     # ------------------------------------------------------------------
 
     def save_checkpoint(self, path: Path, update_step: int, env_steps: int) -> None:
-        """Save policy, optimizer, and metadata."""
+        """Save policy, optimizer, RNG states, and metadata."""
         path.parent.mkdir(parents=True, exist_ok=True)
         ckpt: dict[str, Any] = {
             "policy_state_dict": self._raw_policy.state_dict(),
@@ -562,11 +562,22 @@ class PPOTrainer:
                 "var": self.reward_normalizer.var,
                 "count": self.reward_normalizer.count,
             }
+        # RNG states for reproducible resume
+        ckpt["rng"] = {
+            "minibatch_generator": self._generator.get_state(),
+            "torch_cpu": torch.random.get_rng_state(),
+        }
+        if self.device.type == "cuda":
+            ckpt["rng"]["torch_cuda"] = torch.cuda.get_rng_state(self.device)
         torch.save(ckpt, path)
         logger.info("Checkpoint saved: %s", path)
 
     def load_checkpoint(self, path: Path) -> dict[str, Any]:
-        """Load policy and optimizer state from checkpoint."""
+        """Load policy, optimizer, and RNG state from checkpoint.
+
+        Older checkpoints without ``rng`` metadata still load successfully;
+        a warning is emitted that resume may not be bitwise-identical.
+        """
         data: dict[str, Any] = torch.load(path, map_location=self.device, weights_only=False)
         self._raw_policy.load_state_dict(data["policy_state_dict"])
         self.optimizer.load_state_dict(data["optimizer_state_dict"])
@@ -580,6 +591,22 @@ class PPOTrainer:
             self.reward_normalizer.mean = rn["mean"].to(self.device)
             self.reward_normalizer.var = rn["var"].to(self.device)
             self.reward_normalizer.count = rn["count"].to(self.device)
+        # Restore RNG states when available.
+        # set_state / set_rng_state expect CPU ByteTensors regardless of
+        # the device the checkpoint was loaded on, so move explicitly.
+        if "rng" in data:
+            rng = data["rng"]
+            self._generator.set_state(rng["minibatch_generator"].cpu())
+            torch.random.set_rng_state(rng["torch_cpu"].cpu())
+            if self.device.type == "cuda" and "torch_cuda" in rng:
+                torch.cuda.set_rng_state(rng["torch_cuda"].cpu(), self.device)
+        else:
+            logger.warning(
+                "Checkpoint %s lacks RNG metadata; resume will start from the "
+                "last checkpoint boundary but may not be bitwise-identical to "
+                "an uninterrupted run.",
+                path,
+            )
         logger.info("Checkpoint loaded: %s (update=%d)", path, data["update_step"])
         return data
 
@@ -683,8 +710,20 @@ class PPOTrainer:
     # Main training loop
     # ------------------------------------------------------------------
 
-    def train(self) -> TrainMetrics:
+    def train(
+        self,
+        resume_update: int = 0,
+        resume_env_steps: int = 0,
+    ) -> TrainMetrics:
         """Run the full PPO training loop.
+
+        Parameters
+        ----------
+        resume_update:
+            Last completed update step from a checkpoint.  Training starts
+            at ``resume_update + 1``.  Default ``0`` means start from scratch.
+        resume_env_steps:
+            Environment steps already completed at checkpoint time.
 
         Returns
         -------
@@ -701,12 +740,30 @@ class PPOTrainer:
                 f"rollout_length / num_envs."
             )
 
-        logger.info(
-            "PPO training: %d updates, %d steps/rollout, %d total steps",
-            num_updates,
-            steps_per_rollout,
-            num_updates * steps_per_rollout,
-        )
+        if resume_update >= num_updates:
+            raise ValueError(
+                f"Resumed update ({resume_update}) >= total updates "
+                f"({num_updates}). Increase training.total_steps to continue "
+                f"training beyond the checkpoint."
+            )
+
+        start_update = resume_update + 1
+
+        if resume_update > 0:
+            logger.info(
+                "Resuming PPO training from update %d (env_steps=%d). "
+                "Remaining: %d updates.",
+                resume_update,
+                resume_env_steps,
+                num_updates - resume_update,
+            )
+        else:
+            logger.info(
+                "PPO training: %d updates, %d steps/rollout, %d total steps",
+                num_updates,
+                steps_per_rollout,
+                num_updates * steps_per_rollout,
+            )
 
         metrics = TrainMetrics()
         obs, _ = self.env.reset(seed=cfg.seed)
@@ -717,8 +774,9 @@ class PPOTrainer:
 
         wall_start = time.perf_counter()
 
-        for update in range(1, num_updates + 1):
-            # Learning rate schedule
+        for update in range(start_update, num_updates + 1):
+            # Learning rate schedule (uses global update/num_updates so
+            # the schedule continues from where it left off on resume)
             current_lr = self._update_lr(update, num_updates)
 
             rollout_start = time.perf_counter()
@@ -878,9 +936,9 @@ class PPOTrainer:
                         break
 
         wall_end = time.perf_counter()
-        actual_updates = len(metrics.update_metrics)
-        metrics.total_env_steps = actual_updates * steps_per_rollout
-        metrics.total_updates = actual_updates
+        actual_new_updates = len(metrics.update_metrics)
+        metrics.total_env_steps = resume_env_steps + actual_new_updates * steps_per_rollout
+        metrics.total_updates = resume_update + actual_new_updates
         metrics.wall_time_seconds = wall_end - wall_start
         metrics.throughput_steps_per_sec = (
             metrics.total_env_steps / max(metrics.wall_time_seconds, 1e-9)

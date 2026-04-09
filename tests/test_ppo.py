@@ -1193,6 +1193,173 @@ class TestCheckpoint:
 
 
 # ===========================================================================
+# Resume training tests
+# ===========================================================================
+
+
+class TestResumeTraining:
+    """Resume PPO training from a checkpoint."""
+
+    def test_save_load_roundtrip_includes_rng(self, env, policy, ppo_config, tmp_path):
+        """Checkpoint includes RNG state and restores it."""
+        trainer = PPOTrainer(env=env, policy=policy, config=ppo_config)
+        obs, _ = env.reset(seed=42)
+        trainer.collect_rollout(obs)
+        trainer.update()
+
+        ckpt_path = tmp_path / "rng_ckpt.pt"
+        trainer.save_checkpoint(ckpt_path, update_step=1, env_steps=B * T_ROLLOUT)
+
+        ckpt = torch.load(ckpt_path, weights_only=False)
+        assert "rng" in ckpt
+        assert "minibatch_generator" in ckpt["rng"]
+        assert "torch_cpu" in ckpt["rng"]
+
+    def test_old_checkpoint_loads_without_rng(self, env, policy, ppo_config, tmp_path):
+        """A checkpoint without RNG metadata loads successfully."""
+        trainer = PPOTrainer(env=env, policy=policy, config=ppo_config)
+        obs, _ = env.reset(seed=42)
+        trainer.collect_rollout(obs)
+        trainer.update()
+
+        # Save and strip RNG data to simulate an old checkpoint
+        ckpt_path = tmp_path / "old_ckpt.pt"
+        trainer.save_checkpoint(ckpt_path, update_step=1, env_steps=B * T_ROLLOUT)
+        ckpt = torch.load(ckpt_path, weights_only=False)
+        del ckpt["rng"]
+        torch.save(ckpt, ckpt_path)
+
+        # Should not raise — just warn via logging
+        data = trainer.load_checkpoint(ckpt_path)
+        assert data["update_step"] == 1
+        assert "rng" not in data
+
+    def test_resumed_training_starts_at_next_update(self, env, policy, graph):
+        """After resume, training starts at resume_update + 1."""
+        dev = str(_dev(graph))
+        steps_per_rollout = B * T_ROLLOUT
+        config = PPOConfig(
+            total_steps=steps_per_rollout * 6,  # 6 total updates
+            rollout_length=T_ROLLOUT,
+            minibatch_size=steps_per_rollout,
+            update_epochs=2,
+            device=dev,
+            log_every_updates=1,
+            seed=42,
+        )
+        trainer = PPOTrainer(env=env, policy=policy, config=config)
+        # Resume from update 3 — should run updates 4, 5, 6
+        metrics = trainer.train(resume_update=3, resume_env_steps=3 * steps_per_rollout)
+
+        # Should have performed exactly 3 new updates
+        assert len(metrics.update_metrics) == 3
+        # total_updates includes resumed count
+        assert metrics.total_updates == 6
+        # First update metric should show update=4
+        assert metrics.update_metrics[0]["update"] == 4.0
+
+    def test_env_steps_continue_monotonically(self, env, policy, graph):
+        """env_steps in metrics continue from the resumed count."""
+        dev = str(_dev(graph))
+        steps_per_rollout = B * T_ROLLOUT
+        config = PPOConfig(
+            total_steps=steps_per_rollout * 4,
+            rollout_length=T_ROLLOUT,
+            minibatch_size=steps_per_rollout,
+            update_epochs=2,
+            device=dev,
+            seed=42,
+        )
+        resume_env_steps = 2 * steps_per_rollout
+        trainer = PPOTrainer(env=env, policy=policy, config=config)
+        metrics = trainer.train(resume_update=2, resume_env_steps=resume_env_steps)
+
+        env_steps_list = [m["env_steps"] for m in metrics.update_metrics]
+        # Should be [3*spr, 4*spr]
+        assert env_steps_list == [
+            3 * steps_per_rollout,
+            4 * steps_per_rollout,
+        ]
+        # total_env_steps includes resumed
+        assert metrics.total_env_steps == 4 * steps_per_rollout
+
+    def test_checkpoint_numbering_continues(self, env, policy, graph, tmp_path):
+        """Checkpoints saved after resume use global update numbers."""
+        dev = str(_dev(graph))
+        steps_per_rollout = B * T_ROLLOUT
+        config = PPOConfig(
+            total_steps=steps_per_rollout * 4,
+            rollout_length=T_ROLLOUT,
+            minibatch_size=steps_per_rollout,
+            update_epochs=2,
+            device=dev,
+            checkpoint_dir=str(tmp_path),
+            checkpoint_every_updates=1,
+            seed=42,
+        )
+        trainer = PPOTrainer(env=env, policy=policy, config=config)
+        trainer.train(resume_update=2, resume_env_steps=2 * steps_per_rollout)
+
+        # Should have created checkpoints for updates 3 and 4
+        assert (tmp_path / "checkpoint_000003.pt").exists()
+        assert (tmp_path / "checkpoint_000004.pt").exists()
+        # Should NOT have created checkpoints 1 or 2
+        assert not (tmp_path / "checkpoint_000001.pt").exists()
+        assert not (tmp_path / "checkpoint_000002.pt").exists()
+
+    def test_linear_lr_uses_global_progress(self, env, policy, graph):
+        """Linear LR schedule uses global update/num_updates, not restarted."""
+        dev = str(_dev(graph))
+        steps_per_rollout = B * T_ROLLOUT
+        config = PPOConfig(
+            total_steps=steps_per_rollout * 4,
+            rollout_length=T_ROLLOUT,
+            minibatch_size=steps_per_rollout,
+            update_epochs=2,
+            lr=1e-3,
+            lr_schedule="linear",
+            device=dev,
+            seed=42,
+        )
+
+        # Fresh run for comparison
+        fresh_trainer = PPOTrainer(env=env, policy=policy, config=config)
+        fresh_metrics = fresh_trainer.train()
+
+        # Rebuild policy for resumed run
+        obs_shape = env.observation_space.shape
+        act_shape = env.action_space.shape
+        assert obs_shape is not None and act_shape is not None
+        policy2 = MLPPolicy(obs_shape[-1], act_shape[-1], hidden_sizes=(64, 64)).to(dev)
+        resume_trainer = PPOTrainer(env=env, policy=policy2, config=config)
+        resume_metrics = resume_trainer.train(
+            resume_update=2, resume_env_steps=2 * steps_per_rollout
+        )
+
+        # LR at update 3 and 4 should match the fresh run's updates 3 and 4
+        fresh_lrs = [m["learning_rate"] for m in fresh_metrics.update_metrics]
+        resume_lrs = [m["learning_rate"] for m in resume_metrics.update_metrics]
+        assert resume_lrs[0] == pytest.approx(fresh_lrs[2], rel=1e-7)
+        assert resume_lrs[1] == pytest.approx(fresh_lrs[3], rel=1e-7)
+
+    def test_resume_error_if_already_complete(self, env, policy, graph):
+        """Error if resumed update >= total updates."""
+        dev = str(_dev(graph))
+        steps_per_rollout = B * T_ROLLOUT
+        config = PPOConfig(
+            total_steps=steps_per_rollout * 3,
+            rollout_length=T_ROLLOUT,
+            minibatch_size=steps_per_rollout,
+            update_epochs=2,
+            device=dev,
+            seed=42,
+        )
+        trainer = PPOTrainer(env=env, policy=policy, config=config)
+        with pytest.raises(ValueError, match="Resumed update"):
+            trainer.train(resume_update=3, resume_env_steps=3 * steps_per_rollout)
+
+
+# ===========================================================================
 # GPU smoke test
 # ===========================================================================
 

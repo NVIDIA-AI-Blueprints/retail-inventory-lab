@@ -185,3 +185,66 @@ class TestBaselineCLISmoke:
             assert mock_run.called
             call_args = mock_run.call_args
             assert Path(call_args[0][0]) == EXPERIMENT_YAML
+
+
+# ---------------------------------------------------------------------------
+# train --resume-from CLI tests
+# ---------------------------------------------------------------------------
+
+
+class TestTrainResumeCLI:
+    """Train --resume-from option is accepted and resolved."""
+
+    def test_train_help_shows_resume_from(self) -> None:
+        result = runner.invoke(app, ["train", "--help"])
+        assert result.exit_code == 0
+        assert "resume-from" in result.stdout.lower()
+
+    def test_resume_from_passed_to_run_train(self, tmp_path: Path) -> None:
+        """--resume-from value is forwarded to run_train."""
+        # Create a fake checkpoint file so typer doesn't reject it
+        fake_ckpt = tmp_path / "checkpoint_000010.pt"
+        fake_ckpt.touch()
+
+        with patch("inventory_lab.run.run_train") as mock_run:
+            mock_run.return_value = None
+            runner.invoke(
+                app,
+                ["train", str(EXPERIMENT_YAML), "--resume-from", str(fake_ckpt)],
+            )
+            assert mock_run.called
+            call_kwargs = mock_run.call_args
+            assert call_kwargs.kwargs.get("resume_from") == fake_ckpt
+
+    def test_resolve_checkpoint_from_directory(self, tmp_path: Path) -> None:
+        """_resolve_checkpoint_path picks the latest checkpoint from a dir."""
+        from inventory_lab.run import _resolve_checkpoint_path
+
+        (tmp_path / "checkpoint_000010.pt").touch()
+        (tmp_path / "checkpoint_000020.pt").touch()
+        (tmp_path / "checkpoint_000005.pt").touch()
+
+        result = _resolve_checkpoint_path(tmp_path)
+        assert result == tmp_path / "checkpoint_000020.pt"
+
+    def test_resolve_checkpoint_from_file(self, tmp_path: Path) -> None:
+        """_resolve_checkpoint_path returns the file directly."""
+        from inventory_lab.run import _resolve_checkpoint_path
+
+        ckpt = tmp_path / "checkpoint_000010.pt"
+        ckpt.touch()
+        assert _resolve_checkpoint_path(ckpt) == ckpt
+
+    def test_resolve_checkpoint_empty_dir_raises(self, tmp_path: Path) -> None:
+        """_resolve_checkpoint_path raises when directory has no checkpoints."""
+        from inventory_lab.run import _resolve_checkpoint_path
+
+        with pytest.raises(FileNotFoundError, match="No checkpoint"):
+            _resolve_checkpoint_path(tmp_path)
+
+    def test_resolve_nonexistent_path_raises(self) -> None:
+        """_resolve_checkpoint_path raises for nonexistent paths."""
+        from inventory_lab.run import _resolve_checkpoint_path
+
+        with pytest.raises(FileNotFoundError, match="does not exist"):
+            _resolve_checkpoint_path(Path("/nonexistent/path"))

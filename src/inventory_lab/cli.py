@@ -112,10 +112,20 @@ def baseline(
 # ---------------------------------------------------------------------------
 
 
+ResumeFromOpt = Annotated[
+    Path | None,
+    typer.Option(
+        "--resume-from",
+        help="Resume from a checkpoint file or run directory (latest checkpoint_*.pt).",
+    ),
+]
+
+
 @app.command()
 def train(
     experiment_yaml: ExperimentArg,
     output_dir: OutputDirOpt = None,
+    resume_from: ResumeFromOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
     """Run PPO training."""
@@ -123,7 +133,7 @@ def train(
     from inventory_lab.run import run_train
 
     try:
-        run_train(experiment_yaml, output_dir=output_dir)
+        run_train(experiment_yaml, output_dir=output_dir, resume_from=resume_from)
     except Exception as exc:
         console.print(f"[red]Training failed:[/red] {exc}")
         raise typer.Exit(code=1) from None

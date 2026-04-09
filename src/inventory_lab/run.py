@@ -186,11 +186,43 @@ def _check_execution_mode(
         )
 
 
+def _resolve_checkpoint_path(resume_from: Path) -> Path:
+    """Resolve a checkpoint path from either a file or a run directory.
+
+    If *resume_from* is a directory, returns the latest ``checkpoint_*.pt``
+    file inside it.  If it is a file, returns it directly.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the path does not exist or the directory contains no checkpoints.
+    """
+    if resume_from.is_file():
+        return resume_from
+    if resume_from.is_dir():
+        checkpoints = sorted(resume_from.glob("checkpoint_*.pt"))
+        if not checkpoints:
+            raise FileNotFoundError(
+                f"No checkpoint_*.pt files found in {resume_from}"
+            )
+        return checkpoints[-1]
+    raise FileNotFoundError(f"Resume path does not exist: {resume_from}")
+
+
 def run_train(
     experiment_yaml: Path,
     output_dir: str | Path | None = None,
+    resume_from: Path | None = None,
 ) -> Any:
     """Run PPO training.
+
+    Parameters
+    ----------
+    resume_from:
+        Path to a checkpoint file or run directory.  When a directory is
+        given, the latest ``checkpoint_*.pt`` is used.  Training continues
+        from the checkpoint boundary; ``training.total_steps`` is treated
+        as the absolute budget.
 
     Returns :class:`~inventory_lab.training.ppo.TrainMetrics`.
     """
@@ -207,6 +239,16 @@ def run_train(
     _log.info("Running PPO training: %s", config.metadata.name)
 
     device, graph = _resolve_and_validate(config)
+
+    # Resolve checkpoint for resume (before output_dir logic so we can
+    # default output_dir to the resumed run directory).
+    resolved_ckpt: Path | None = None
+    if resume_from is not None:
+        resolved_ckpt = _resolve_checkpoint_path(resume_from)
+        _log.info("Resuming from checkpoint: %s", resolved_ckpt)
+        # Default output_dir to the resumed run directory when not specified
+        if output_dir is None:
+            output_dir = resolved_ckpt.parent
 
     # Create output directory upfront so checkpoints, TensorBoard events,
     # and the manifest all land in the same place.
@@ -307,7 +349,25 @@ def run_train(
         )
 
         trainer = PPOTrainer(env=env, policy=policy, config=ppo_cfg, tracker=tracker)
-        metrics = trainer.train()
+
+        # Resume from checkpoint if requested
+        resume_update = 0
+        resume_env_steps = 0
+        if resolved_ckpt is not None:
+            ckpt_data = trainer.load_checkpoint(resolved_ckpt)
+            resume_update = ckpt_data["update_step"]
+            resume_env_steps = ckpt_data["env_steps"]
+            if resume_env_steps >= ppo_cfg.total_steps:
+                raise ValueError(
+                    f"Checkpoint env_steps ({resume_env_steps}) >= "
+                    f"training.total_steps ({ppo_cfg.total_steps}). "
+                    f"Increase total_steps to continue training."
+                )
+
+        metrics = trainer.train(
+            resume_update=resume_update,
+            resume_env_steps=resume_env_steps,
+        )
 
         _log.info(
             "Training complete: %d updates, %d env steps, %.1f steps/s",
