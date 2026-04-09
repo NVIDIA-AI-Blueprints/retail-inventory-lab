@@ -1011,6 +1011,62 @@ class TestRealizationsPage:
         fig = update_demand_histogram(-1, 0)
         assert "SKU" in fig.layout.title.text
 
+    def test_demand_histogram_excludes_ineligible_zero_demand_globally(
+        self, tmp_path: Path
+    ) -> None:
+        """Global demand histogram should skip ineligible retailer-SKU zero entries."""
+        from inventory_lab.dashboard.app import create_app
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+
+        results_dir = _make_eligibility_results(tmp_path, with_trajectories=True)
+        traj_dir = results_dir / "trajectories"
+        demand = torch.tensor(
+            [[
+                [[5.0, 11.0, 0.0], [17.0, 0.0, 23.0]],
+                [[7.0, 13.0, 0.0], [19.0, 0.0, 29.0]],
+            ]]
+        )
+        torch.save(demand, traj_dir / "demand.pt")
+
+        create_app(results_dir)
+        from inventory_lab.dashboard.pages.realizations import update_demand_histogram
+
+        data = load_artifacts(results_dir)
+        set_cached_data(data)
+
+        fig = update_demand_histogram(-1, -1)
+        assert len(fig.data) == 1
+        assert sorted(float(x) for x in fig.data[0].x) == [
+            5.0, 7.0, 11.0, 13.0, 17.0, 19.0, 23.0, 29.0,
+        ]
+
+    def test_demand_histogram_excludes_ineligible_zero_demand_for_sku(
+        self, tmp_path: Path
+    ) -> None:
+        """SKU-filtered demand histogram should only include eligible retailers."""
+        from inventory_lab.dashboard.app import create_app
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+
+        results_dir = _make_eligibility_results(tmp_path, with_trajectories=True)
+        traj_dir = results_dir / "trajectories"
+        demand = torch.tensor(
+            [[
+                [[5.0, 11.0, 0.0], [17.0, 0.0, 23.0]],
+                [[7.0, 13.0, 0.0], [19.0, 0.0, 29.0]],
+            ]]
+        )
+        torch.save(demand, traj_dir / "demand.pt")
+
+        create_app(results_dir)
+        from inventory_lab.dashboard.pages.realizations import update_demand_histogram
+
+        data = load_artifacts(results_dir)
+        set_cached_data(data)
+
+        fig = update_demand_histogram(-1, 1)
+        assert len(fig.data) == 1
+        assert sorted(float(x) for x in fig.data[0].x) == [11.0, 13.0]
+
     def test_lead_time_histogram_global(
         self, synthetic_results_with_trajectories: Path
     ) -> None:

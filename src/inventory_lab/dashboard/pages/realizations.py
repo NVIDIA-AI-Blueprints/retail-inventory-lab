@@ -159,17 +159,15 @@ def update_demand_histogram(
         return _empty_figure("No demand data")
 
     # demand shape: (B, T, N_ret, K)
-    values = demand
     title_parts = ["Realized Demand Distribution"]
+    values = _select_eligible_demand_values(data, demand, retailer, sku)
     if retailer >= 0:
-        values = values[:, :, retailer, :]
         title_parts.append(_retailer_label(data, retailer))
     if sku >= 0:
-        values = values[:, :, :, sku] if values.dim() == 4 else values[:, :, sku]
         title_parts.append(_sku_label(data, sku))
 
     return distribution_histogram(
-        values.numpy().ravel(),
+        values,
         " — ".join(title_parts),
         "Demand",
     )
@@ -237,6 +235,79 @@ def _retailer_label(data: DashboardData, retailer_dim: int) -> str:
         node_idx = data.retailer_node_indices[retailer_dim]
         return _node_display_label(data, node_idx)
     return f"Retailer {retailer_dim}"
+
+
+def _select_eligible_demand_values(
+    data: DashboardData,
+    demand: object,
+    retailer: int,
+    sku: int,
+) -> object:
+    """Return flattened demand values filtered to eligible retailer-SKU pairs."""
+    import torch
+
+    if not isinstance(demand, torch.Tensor) or demand.dim() != 4:
+        return demand
+
+    values = demand
+    if retailer >= 0:
+        values = values[:, :, retailer:retailer + 1, :]
+    if sku >= 0:
+        values = values[:, :, :, sku:sku + 1]
+
+    eligibility = _retailer_sku_eligibility_mask(data, demand)
+    if eligibility is None:
+        return values.numpy().ravel()
+
+    selected_mask = eligibility
+    if retailer >= 0:
+        selected_mask = selected_mask[retailer:retailer + 1, :]
+    if sku >= 0:
+        selected_mask = selected_mask[:, sku:sku + 1]
+
+    expanded_mask = selected_mask.view(1, 1, *selected_mask.shape).expand_as(values)
+    return values[expanded_mask].numpy()
+
+
+def _retailer_sku_eligibility_mask(
+    data: DashboardData,
+    demand: object,
+) -> object:
+    """Return a ``(N_ret, K)`` eligibility mask when metadata is available."""
+    import torch
+
+    if not isinstance(demand, torch.Tensor) or demand.dim() != 4:
+        return None
+
+    if (
+        not data.retailer_node_indices
+        or not data.node_labels_by_idx
+        or not data.sku_ids_by_idx
+        or not data.serviceable_sku_ids_by_node
+    ):
+        return None
+
+    num_retailers = demand.shape[2]
+    num_skus = demand.shape[3]
+    if (
+        len(data.retailer_node_indices) < num_retailers
+        or len(data.sku_ids_by_idx) < num_skus
+    ):
+        return None
+
+    mask = torch.zeros((num_retailers, num_skus), dtype=torch.bool)
+    for retailer_dim in range(num_retailers):
+        node_idx = data.retailer_node_indices[retailer_dim]
+        if not (0 <= node_idx < len(data.node_labels_by_idx)):
+            return None
+        node_name = data.node_labels_by_idx[node_idx]
+        serviceable = data.serviceable_sku_ids_by_node.get(node_name)
+        if serviceable is None:
+            return None
+        serviceable_set = set(serviceable)
+        for sku_idx in range(num_skus):
+            mask[retailer_dim, sku_idx] = data.sku_ids_by_idx[sku_idx] in serviceable_set
+    return mask
 
 
 def _sku_options(
