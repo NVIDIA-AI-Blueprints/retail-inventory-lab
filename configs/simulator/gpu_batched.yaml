@@ -1,5 +1,5 @@
 name: gpu_batched_default
-device: cuda:0
+device: cuda:2
 # device: cpu
 dtype: float32
 num_envs: 196608

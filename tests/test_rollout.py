@@ -319,6 +319,9 @@ class TestTrajectory:
         assert traj["costs_by_node_sku"].shape == (num_ep, T, N, K, 5)
         assert traj["actions_by_node_sku"].shape == (num_ep, T, N, K)
 
+        E = graph.num_edges
+        assert traj["lead_times"].shape == (num_ep, T, E, K)
+
     def test_trajectory_on_cpu(
         self, graph, policy, cost_module, demand_sampler, lead_time_module
     ):
@@ -476,6 +479,38 @@ class TestTrajectory:
                 f"Retailer {r_node}: complementary slackness violated — "
                 f"inventory and lost_sales are both positive simultaneously"
             )
+
+    def test_trajectory_lead_times_valid(
+        self, graph, policy, cost_module, demand_sampler, lead_time_module
+    ):
+        """Lead-time trajectories are on CPU, within [1, L_max], and positive."""
+        T = 10
+        num_ep = 4
+        result = run_rollout(
+            num_envs=4,
+            episode_horizon=T,
+            device=str(_dev(graph)),
+            graph=graph,
+            policy=policy,
+            cost_module=cost_module,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            num_episodes=num_ep,
+            seeds=list(range(num_ep)),
+            store_trajectories=True,
+        )
+        traj = result.trajectories
+        assert traj is not None
+        lt = traj["lead_times"]  # (num_ep, T, E, K)
+
+        E = graph.num_edges
+        K = graph.num_skus
+        assert lt.shape == (num_ep, T, E, K)
+        assert lt.device == torch.device("cpu")
+        # Lead times should be >= 1 and <= L_max
+        L_max = lead_time_module.L_max
+        assert (lt >= 1.0).all(), "Lead times must be >= 1"
+        assert (lt <= float(L_max)).all(), f"Lead times must be <= L_max={L_max}"
 
 
 # ---------------------------------------------------------------------------

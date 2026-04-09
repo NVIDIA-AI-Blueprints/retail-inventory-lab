@@ -56,6 +56,7 @@ def create_app(results_dir: str | Path) -> dash.Dash:
                 dbc.NavItem(dbc.NavLink("Distributions", href="/distributions")),
                 dbc.NavItem(dbc.NavLink("Node & SKU", href="/node-sku")),
                 dbc.NavItem(dbc.NavLink("Trajectories", href="/trajectories")),
+                dbc.NavItem(dbc.NavLink("Realizations", href="/realizations")),
             ],
         ),
         dbc.Container(

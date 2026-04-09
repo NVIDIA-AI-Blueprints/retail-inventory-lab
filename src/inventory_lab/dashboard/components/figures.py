@@ -574,6 +574,51 @@ def _add_mean_std_traces(
     ))
 
 
+def distribution_histogram(
+    values: Any,
+    title: str,
+    xaxis_title: str,
+    nbins: int = 50,
+    color: str = "#636EFA",
+) -> go.Figure:
+    """Generic histogram for realized exogenous data (demand, lead times).
+
+    Parameters
+    ----------
+    values : array-like
+        1-D array or flattened tensor of values to plot.
+    title :
+        Chart title.
+    xaxis_title :
+        X-axis label.
+    nbins :
+        Number of bins.
+    color :
+        Bar color.
+    """
+    import numpy as np
+
+    arr = np.asarray(values).ravel()
+    if arr.size == 0:
+        return _empty_figure(f"No data for {title}")
+
+    fig = go.Figure()
+    fig.add_trace(go.Histogram(
+        x=arr,
+        nbinsx=nbins,
+        name=xaxis_title,
+        marker_color=color,
+        opacity=0.7,
+    ))
+    fig.update_layout(
+        title=title,
+        xaxis_title=xaxis_title,
+        yaxis_title="Count",
+        template=_TEMPLATE,
+    )
+    return fig
+
+
 def _empty_figure(message: str) -> go.Figure:
     """Return an empty figure with an annotation message."""
     fig = go.Figure()
@@ -610,6 +655,7 @@ __all__ = [
     "cost_ecdf",
     "cost_histogram",
     "cost_waterfall",
+    "distribution_histogram",
     "fill_rate_by_node_sku",
     "kpi_card_value",
     "stockout_heatmap",

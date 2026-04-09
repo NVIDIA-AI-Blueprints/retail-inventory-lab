@@ -73,6 +73,9 @@ def save_results(
         "retailer_node_indices": result.metadata.get(
             "retailer_node_indices", []
         ),
+        "edge_labels_by_idx": result.metadata.get(
+            "edge_labels_by_idx", []
+        ),
     }
     with open(summary_path, "w") as f:
         json.dump(summary_payload, f, indent=2, default=str)

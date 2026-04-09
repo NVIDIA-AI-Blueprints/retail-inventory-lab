@@ -293,6 +293,7 @@ def run_monte_carlo_evaluation(
             "retailer_node_indices": graph.retailer_mask.nonzero(
                 as_tuple=False
             ).flatten().tolist(),
+            "edge_labels_by_idx": _build_edge_labels(graph),
         },
     )
 
@@ -302,6 +303,18 @@ def run_monte_carlo_evaluation(
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+
+def _build_edge_labels(graph: CompiledGraph) -> list[str]:
+    """Build human-readable edge labels from source/dest node names."""
+    labels = []
+    for e in range(graph.num_edges):
+        src_idx = int(graph.edge_src[e].item())
+        dst_idx = int(graph.edge_dst[e].item())
+        src = graph.node_idx_to_name.get(src_idx, f"node_{src_idx}")
+        dst = graph.node_idx_to_name.get(dst_idx, f"node_{dst_idx}")
+        labels.append(f"{src} \u2192 {dst}")
+    return labels
 
 
 def _kpi_dict_to_flat_record(

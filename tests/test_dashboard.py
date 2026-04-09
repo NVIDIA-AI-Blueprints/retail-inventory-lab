@@ -37,6 +37,15 @@ def synthetic_results(tmp_path: Path) -> Path:
             "retailer_0",
             "retailer_1",
         ],
+        "edge_labels_by_idx": [
+            "supplier_0 \u2192 warehouse_0",
+            "supplier_0 \u2192 warehouse_1",
+            "warehouse_0 \u2192 retailer_0",
+            "warehouse_0 \u2192 retailer_1",
+            "warehouse_1 \u2192 retailer_0",
+            "warehouse_1 \u2192 retailer_1",
+            "warehouse_0 \u2192 warehouse_1",
+        ],
         "metrics": {
             "total_cost": {
                 "mean": 5000.0, "std": 500.0,
@@ -116,6 +125,7 @@ def synthetic_results_with_trajectories(synthetic_results: Path) -> Path:
     torch.save(torch.randn(B, T, N_ret, K).abs(), traj_dir / "lost_sales.pt")
     torch.save(torch.randn(B, T, 5).abs(), traj_dir / "costs.pt")
     torch.save(torch.randn(B, T, F).abs(), traj_dir / "actions.pt")
+    torch.save(torch.ones(B, T, F, K) * 2.0, traj_dir / "lead_times.pt")
 
     return synthetic_results
 
@@ -270,6 +280,12 @@ class TestPageRoutes:
         """GET /trajectories returns 200."""
         with self.app.server.test_client() as client:
             response = client.get("/trajectories")
+            assert response.status_code == 200
+
+    def test_realizations_page(self) -> None:
+        """GET /realizations returns 200."""
+        with self.app.server.test_client() as client:
+            response = client.get("/realizations")
             assert response.status_code == 200
 
 
@@ -920,6 +936,204 @@ class TestEligibilityNodeSkuCharts:
         assert has_none, "Bar chart should have None values for ineligible SKUs"
 
 
+class TestRealizationsPage:
+    """Tests for the realized demand & lead-time distributions page."""
+
+    def test_no_trajectories_shows_info_alert(
+        self, synthetic_results: Path
+    ) -> None:
+        """Realizations page renders info alert when trajectories are absent."""
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+        from inventory_lab.dashboard.pages.realizations import layout
+
+        data = load_artifacts(synthetic_results)
+        set_cached_data(data)
+
+        page = layout()
+        # Should not have filter dropdowns (no trajectories)
+        demand_dropdown = _find_component_by_id(page, "real-demand-retailer")
+        assert demand_dropdown is None, "No demand dropdown expected without trajectories"
+
+    def test_realizations_layout_with_trajectories(
+        self, synthetic_results_with_trajectories: Path
+    ) -> None:
+        """Realizations page renders demand and lead-time sections with trajectories."""
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+        from inventory_lab.dashboard.pages.realizations import layout
+
+        data = load_artifacts(synthetic_results_with_trajectories)
+        set_cached_data(data)
+
+        page = layout()
+        # Should have demand and lead-time dropdowns
+        demand_dropdown = _find_component_by_id(page, "real-demand-retailer")
+        lt_dropdown = _find_component_by_id(page, "real-lt-edge")
+        assert demand_dropdown is not None, "Demand retailer dropdown missing"
+        assert lt_dropdown is not None, "Lead-time edge dropdown missing"
+
+    def test_demand_histogram_global(
+        self, synthetic_results_with_trajectories: Path
+    ) -> None:
+        """Demand histogram with no filters returns a valid figure."""
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+        from inventory_lab.dashboard.pages.realizations import update_demand_histogram
+
+        data = load_artifacts(synthetic_results_with_trajectories)
+        set_cached_data(data)
+
+        fig = update_demand_histogram(-1, -1)
+        assert len(fig.data) >= 1
+        assert "Demand" in fig.layout.title.text
+
+    def test_demand_histogram_filtered_by_retailer(
+        self, synthetic_results_with_trajectories: Path
+    ) -> None:
+        """Demand histogram filtered by retailer includes retailer name in title."""
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+        from inventory_lab.dashboard.pages.realizations import update_demand_histogram
+
+        data = load_artifacts(synthetic_results_with_trajectories)
+        set_cached_data(data)
+
+        fig = update_demand_histogram(0, -1)
+        assert "Retailer 0" in fig.layout.title.text
+
+    def test_demand_histogram_filtered_by_sku(
+        self, synthetic_results_with_trajectories: Path
+    ) -> None:
+        """Demand histogram filtered by SKU includes SKU in title."""
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+        from inventory_lab.dashboard.pages.realizations import update_demand_histogram
+
+        data = load_artifacts(synthetic_results_with_trajectories)
+        set_cached_data(data)
+
+        fig = update_demand_histogram(-1, 0)
+        assert "SKU" in fig.layout.title.text
+
+    def test_lead_time_histogram_global(
+        self, synthetic_results_with_trajectories: Path
+    ) -> None:
+        """Lead-time histogram with no filters returns a valid figure."""
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+        from inventory_lab.dashboard.pages.realizations import update_lead_time_histogram
+
+        data = load_artifacts(synthetic_results_with_trajectories)
+        set_cached_data(data)
+
+        fig = update_lead_time_histogram(-1, -1)
+        assert len(fig.data) >= 1
+        assert "Lead-Time" in fig.layout.title.text
+
+    def test_lead_time_histogram_filtered_by_edge(
+        self, synthetic_results_with_trajectories: Path
+    ) -> None:
+        """Lead-time histogram filtered by edge includes edge label in title."""
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+        from inventory_lab.dashboard.pages.realizations import update_lead_time_histogram
+
+        data = load_artifacts(synthetic_results_with_trajectories)
+        set_cached_data(data)
+
+        fig = update_lead_time_histogram(0, -1)
+        title = fig.layout.title.text
+        assert "\u2192" in title, f"Expected edge arrow in title, got: {title}"
+
+    def test_lead_time_histogram_filtered_by_edge_and_sku(
+        self, synthetic_results_with_trajectories: Path
+    ) -> None:
+        """Lead-time histogram filtered by edge and SKU."""
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+        from inventory_lab.dashboard.pages.realizations import update_lead_time_histogram
+
+        data = load_artifacts(synthetic_results_with_trajectories)
+        set_cached_data(data)
+
+        fig = update_lead_time_histogram(0, 0)
+        assert "SKU" in fig.layout.title.text
+
+    def test_edge_labels_loaded(
+        self, synthetic_results_with_trajectories: Path
+    ) -> None:
+        """DashboardData should parse edge_labels_by_idx from summary."""
+        from inventory_lab.dashboard.data_loader import load_artifacts
+
+        data = load_artifacts(synthetic_results_with_trajectories)
+        assert len(data.edge_labels_by_idx) == 7
+        assert "\u2192" in data.edge_labels_by_idx[0]
+
+    def test_distribution_histogram_empty(self) -> None:
+        """distribution_histogram handles empty array gracefully."""
+        import numpy as np
+
+        from inventory_lab.dashboard.components.figures import distribution_histogram
+
+        fig = distribution_histogram(np.array([]), "Empty", "X")
+        assert len(fig.layout.annotations) > 0
+
+    def test_realizations_no_lead_times_shows_warning(
+        self, tmp_path: Path
+    ) -> None:
+        """When trajectories exist but lead_times.pt is missing, show warning."""
+        results_dir = tmp_path / "results" / "no_lt" / "20260409_120000"
+        results_dir.mkdir(parents=True)
+        summary = {
+            "experiment_name": "no_lt",
+            "num_episodes": 4,
+            "num_seeds": 1,
+            "wall_clock_seconds": 0.5,
+            "node_labels_by_idx": ["supplier_0", "retailer_0"],
+            "retailer_node_indices": [1],
+            "metrics": {
+                "total_cost": {"mean": 100.0, "std": 10.0,
+                               "q0.05": 80.0, "q0.5": 100.0, "q0.95": 120.0},
+            },
+        }
+        import json
+        with open(results_dir / "summary.json", "w") as f:
+            json.dump(summary, f)
+        episodes = pd.DataFrame({
+            "episode_id": list(range(4)),
+            "seed": [42] * 4,
+            "total_cost": [100.0] * 4,
+            "holding_cost": [30.0] * 4,
+            "lost_sales_cost": [20.0] * 4,
+            "fixed_cost": [10.0] * 4,
+            "variable_cost": [25.0] * 4,
+            "shipping_cost": [15.0] * 4,
+            "fill_rate": [0.9] * 4,
+            "service_level": [0.95] * 4,
+            "stockout_events": [0.05] * 4,
+            "inventory_turns": [12.0] * 4,
+            "working_capital_proxy": [2500.0] * 4,
+        })
+        episodes.to_parquet(results_dir / "episodes.parquet", index=False)
+        pd.DataFrame().to_parquet(results_dir / "node_sku_kpis.parquet", index=False)
+        traj_dir = results_dir / "trajectories"
+        traj_dir.mkdir()
+        B, T, N_ret, K = 4, 10, 1, 2
+        torch.save(torch.randn(B, T, 2, K), traj_dir / "inventory.pt")
+        torch.save(torch.randn(B, T, N_ret, K).abs(), traj_dir / "demand.pt")
+        torch.save(torch.randn(B, T, N_ret, K).abs(), traj_dir / "lost_sales.pt")
+        torch.save(torch.randn(B, T, 5).abs(), traj_dir / "costs.pt")
+        torch.save(torch.randn(B, T, 3).abs(), traj_dir / "actions.pt")
+        # No lead_times.pt
+
+        from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
+        from inventory_lab.dashboard.pages.realizations import layout
+
+        data = load_artifacts(results_dir)
+        set_cached_data(data)
+
+        page = layout()
+        # Demand section should exist
+        demand_dropdown = _find_component_by_id(page, "real-demand-retailer")
+        assert demand_dropdown is not None
+        # Lead-time section should NOT exist (no dropdown)
+        lt_dropdown = _find_component_by_id(page, "real-lt-edge")
+        assert lt_dropdown is None
+
+
 def _make_eligibility_results(
     tmp_path: Path, *, with_trajectories: bool = False
 ) -> Path:
@@ -995,11 +1209,13 @@ def _make_eligibility_results(
         traj_dir.mkdir()
         B, T, N, K = 4, 10, 5, 3
         N_ret = 2
+        E = 7
         torch.save(torch.randn(B, T, N, K), traj_dir / "inventory.pt")
         torch.save(torch.randn(B, T, N_ret, K).abs(), traj_dir / "demand.pt")
         torch.save(torch.randn(B, T, N_ret, K).abs(), traj_dir / "lost_sales.pt")
         torch.save(torch.randn(B, T, 5).abs(), traj_dir / "costs.pt")
-        torch.save(torch.randn(B, T, 7).abs(), traj_dir / "actions.pt")
+        torch.save(torch.randn(B, T, E).abs(), traj_dir / "actions.pt")
+        torch.save(torch.ones(B, T, E, K) * 2.0, traj_dir / "lead_times.pt")
 
     return results_dir
 
