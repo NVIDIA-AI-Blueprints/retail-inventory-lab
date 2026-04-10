@@ -12,6 +12,7 @@ from inventory_lab.dashboard.components.figures import (
     cost_waterfall,
     kpi_card_value,
 )
+from inventory_lab.dashboard.components.network_graph import build_graph_component
 from inventory_lab.dashboard.data_loader import (
     format_node_display_name,
     get_cached_data,
@@ -47,10 +48,6 @@ def _build_graph_section(data: Any) -> list[Any]:
                 className="mb-4",
             )
         ]
-
-    from inventory_lab.dashboard.components.network_graph import (
-        build_graph_component,
-    )
 
     graph_component = build_graph_component(data)
 
