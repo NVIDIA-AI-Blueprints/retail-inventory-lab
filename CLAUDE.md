@@ -1,246 +1,175 @@
 # CLAUDE.md
 
-## Session Start
+Governing rules for this repo. Keep dense; defer detail to `docs/` and skills.
 
-At the beginning of each session, follow this checklist before writing any code:
+## Session Start (do before any code)
 
-1. Read `PLAN.md`. Find the **Current Phase** marker near the top. That is the only phase you may work on.
-2. Read the current phase's section in `PLAN.md` to understand its goal, files to create, key decisions, and acceptance criteria.
-3. Read the reference docs listed for the current phase (e.g., `docs/math_appendix.md` for simulator work, `docs/config_schema.md` for config work, `docs/data_contract.md` for graph/data work).
-4. Run the environment verification commands listed in the **Environment Verification** section below. Fix any failures before proceeding.
-5. Run `git status` to confirm you are on the correct branch or on `main` (if starting a new phase, create a fresh branch from `main`).
-6. Do not begin implementation until steps 1–5 are complete.
+1. Read `PLAN.md`. Find the **Current Phase** marker. Work only on that phase.
+2. Read the current phase's section: goal, files, decisions, acceptance criteria.
+3. Read the reference docs listed for the current phase (see "Detailed Reference Docs" below).
+4. Run **Environment Verification** (below). Fix failures before proceeding.
+5. `git status`: confirm correct branch, or branch from latest `main` for a new phase.
 
 ## Quick Reference
 
-- **Current phase:** Milestone 5 complete -- see `PLAN.md` Current Phase marker
-- **Baseline scenario:** 1 supplier, 2 warehouses, 2 retailers, 7 edges, 10 SKUs
-- **Key dimensions:** N=5, E=7, K=10, |F|=37, N_ret=2, L_max=5
-- **Source root:** `src/inventory_lab/`
-- **Test root:** `tests/`
-- **Config root:** `configs/`
-- **Key docs:** `docs/math_appendix.md`, `docs/config_schema.md`, `docs/data_contract.md`
+- **Current phase:** see `PLAN.md` Current Phase marker.
+- **Active scenarios:**
+  - `baseline_structure` — N=5, E=7, K=10, |F|=37, N_ret=2, L_max=5
+  - `test_structure_1`  — N=18, E=25, K=40, N_ret=12, L_max=5
+- **Source of truth for dimensions:** `PLAN.md` and the relevant `configs/networks/<scenario>/`. Do not assume baseline dimensions apply to scaled work.
+- **Roots:** `src/inventory_lab/` (source), `tests/` (tests), `configs/` (configs), `docs/` (docs), `configs/networks/` (compiled networks).
 
 ## Purpose
 
-This repository builds a **GPU-native, tensorized simulator for multi-echelon inventory control** and uses that simulator as the source of truth for baseline policy evaluation, RL training, and later experiment orchestration.
-
-The project borrows the **workflow pattern** of Isaac Lab: keep state, stepping, observation construction, cost computation, and policy interaction tightly coupled to the GPU. The inventory simulator itself is custom and PyTorch-on-CUDA; Isaac Sim is not a runtime dependency for the core simulator.
+GPU-native, tensorized simulator for multi-echelon inventory control, used as the source of truth for baseline policy evaluation, RL training, and experiment orchestration. Workflow follows Isaac Lab's pattern (state, stepping, observations, costs, policy on GPU). The simulator itself is custom PyTorch-on-CUDA; Isaac Sim is not a runtime dependency.
 
 ## What Must Always Be True
 
-1. **The simulator is the source of truth.**
-   Wrappers, trainers, dashboards, and agents consume simulator outputs. They do not define simulator semantics.
-
-2. **This repo follows a sequential decision MDP formulation.**
-   Every change must be understandable in terms of:
-   - state variables
-   - decision variables
-   - exogenous information
-   - transition function
-   - objective function
-
-3. **Build inside-out.**
-   The correct implementation order is:
-   - config schema
-   - graph-to-tensor compilation
-   - batched simulator state
-   - transition kernel
-   - demand and lead-time modules
-   - cost and KPI accounting
-   - baseline policies
-   - vectorized environment interface
-   - RL training integration
-   - agent orchestration
-
-4. **GPU-first means GPU-native.**
-   The hot simulation path must stay on CUDA tensors. Avoid CPU-side per-environment loops, repeated host-device transfers, and wrapper-driven logic in rollout generation.
-
-5. **Configuration defines the model.**
-   Network topology, demand, lead times, cost structure, allocation rules, baseline policy parameters, and simulator execution settings must come from validated config, not hardcoded logic.
-
-6. **Baselines come before RL.**
-   A configurable `(s, S)` policy is mandatory and is part of simulator validation. Do not trust NN training results before the simulator behaves sensibly under baseline policies.
-
-7. **Agents are downstream tools.**
-   Nemotron, NIM, and NeMo Agent Toolkit may orchestrate experiments and summarize results, but they must not silently redefine simulator semantics, reward logic, or transition rules.
+1. **Simulator is source of truth.** Wrappers, trainers, dashboards, and agents consume simulator outputs; they do not define semantics.
+2. **MDP framing is mandatory.** Every change must map to: state variables, decision variables, exogenous information, transition function, objective function.
+3. **Build inside-out.** Order: config schema → graph compilation → batched state → transition kernel → demand/lead-time → cost/KPI → baseline policies → vectorized env → RL training → tracking → evaluation → tuning → dashboard → agent orchestration.
+4. **GPU-first means GPU-native.** Hot path stays on CUDA tensors. No CPU-side per-env loops, no per-step host-device transfers, no wrapper-driven rollout logic.
+5. **Configuration defines the model.** Topology, demand, lead times, costs, allocation rules, baseline policy params, and execution settings come from validated config — never hardcoded.
+6. **Baselines before RL.** A configurable `(s, S)` policy is mandatory and part of simulator validation. Do not trust NN training before baselines behave sensibly.
+7. **Agents are downstream.** Nemotron / NIM / NeMo Agent Toolkit may orchestrate experiments; they must not redefine simulator semantics.
 
 ## Canonical Architecture
 
-The canonical architecture is:
+- **core simulator** — batched PyTorch CUDA dynamics (`src/inventory_lab/sim/`)
+- **config layer** — validated model spec (`src/inventory_lab/config/`)
+- **graph layer** — compiled topology (`src/inventory_lab/graph/`)
+- **vectorized env layer** — Isaac Lab-style batched API (`src/inventory_lab/envs/`)
+- **policy layer** — centralized MLP first (`src/inventory_lab/policies/`)
+- **baseline layer** — configurable `(s, S)` policy
+- **RL adapter / training** — thin wrappers, PPO (`src/inventory_lab/training/`)
+- **tracking layer** — MLflow / TensorBoard adapters (`src/inventory_lab/tracking/`)
+- **evaluation layer** — Monte Carlo, KPI, reporting, manifest (`src/inventory_lab/evaluation/`)
+- **tuning layer** — sweeps, search space (`src/inventory_lab/tuning/`)
+- **dashboard layer** — read-only post-hoc visualization (`src/inventory_lab/dashboard/`)
+- **CLI / orchestration** — `src/inventory_lab/cli.py`, `src/inventory_lab/run.py`
+- **agent layer** — experiment orchestration only, after NN control works
 
-- **core simulator**: batched PyTorch CUDA dynamics
-- **config layer**: validated model specification
-- **vectorized environment layer**: Isaac Lab-style batched interaction
-- **RL adapter layer**: thin wrappers only
-- **policy layer**: centralized MLP first
-- **baseline layer**: configurable `(s, S)` policy
-- **evaluation layer**: Monte Carlo, KPI aggregation, tail-risk metrics
-- **agent layer**: experiment orchestration only, after NN control works
-
-The wrapper must remain thin.
-It may expose reset/step APIs and transform outputs, but it must not own transition, reward, or stochastic-process semantics.
+Wrappers stay thin. They may expose reset/step and transform outputs but must not own transition, reward, or stochastic-process semantics.
 
 ## Sequential Decision Modeling Standard
 
-Every simulator/scenario must explicitly define:
-
-- **State variables**: on-hand inventory, inventory position where needed, pipeline inventory, unmet demand, time index, masks, and any other variables required for Markov state.
-- **Decision variables**: replenishment, allocation, shipment, or other control actions.
-- **Exogenous information**: demand, lead-time variation, disruptions, and other stochastic inputs.
-- **Transition function**: the simulator mapping from current state, action, and exogenous information to next state.
-- **Objective function**: expected business performance measured through cost, service, and risk-sensitive metrics.
-
-Before changing core simulator logic, Claude must state which of these five elements changes. If that classification is unclear, stop and resolve the modeling ambiguity first.
+Before changing core simulator logic, state which of these change: state variables, decision variables, exogenous information, transition function, objective function. If unclear, stop and resolve the modeling ambiguity first.
 
 ## Simulator Contract
 
-The full simulator contract — state tensors, action semantics, 10-step transition order, cost decomposition, and constraint equations — is defined in `docs/math_appendix.md`. Read that file before implementing or modifying any simulator logic.
+The full contract — state tensors, action semantics, 10-step transition order, cost decomposition, constraint equations — lives in `docs/math_appendix.md`. Read it before implementing or modifying simulator logic.
 
-Key invariants enforced by the contract:
-
+Invariants:
 - State is `(inventory, pipeline, time)` on GPU; shapes follow A.9.
 - Actions are per-edge per-SKU shipments over the eligible subset `F`.
-- The 10-step transition order (A.5) is the canonical event sequence. Do not reorder without updating the contract.
+- 10-step transition order (A.5) is canonical. Do not reorder without updating the contract.
 - Costs decompose into 5 named components (A.6) before scalar reward.
-- Proportional rationing (T6a, applied in Step 4) guarantees inventory nonnegativity.
+- Proportional rationing (T6a, Step 4) guarantees inventory nonnegativity.
 
 ## Performance Rules
 
-- Keep simulation state, observations, and cost computation on GPU.
-- Avoid Python loops over environments in the hot path.
-- Avoid `.cpu()` / `.numpy()` during rollout generation.
-- Do not introduce distributed complexity before validating the single-GPU simulator.
-- The target hardware is an on-prem node with **8 NVIDIA H100 GPUs**, but correctness and profiling start on one GPU.
+- Keep state, observations, and cost computation on GPU.
+- No Python loops over environments in the hot path.
+- No `.cpu()` / `.numpy()` / `.item()` during rollout generation.
+- `torch.compile` is acceptable on stable hot kernels (e.g. MLP policy forward) but must be measured before adoption on simulator code; do not introduce it speculatively.
+- Single-GPU first; do not introduce distributed complexity before validating single-GPU performance.
+- Target hardware is 8x H100; correctness and profiling start on one GPU.
 
 ## Validation Rules
 
-No simulator feature is complete without tests.
-Required layers:
+No simulator feature is complete without tests. Required layers: unit, property (invariants), smoke (batched GPU rollouts and baseline execution), regression (seeded reference scenarios and throughput-sensitive changes).
 
-- **unit tests** for isolated components
-- **property tests** for invariants
-- **smoke tests** for batched GPU rollouts and baseline execution
-- **regression tests** for seeded reference scenarios and throughput-sensitive changes
-
-Validation must include baseline comparisons and invariants. A learning curve is not proof that the simulator is correct.
+- Validation must include baseline comparisons and invariants. A learning curve is not proof of simulator correctness.
+- **Scaled-network gate:** when graph compilation, topology CSVs, or scenario wiring change, run `python -m pytest tests/test_ts1_structure.py` in addition to baseline tests.
 
 ## Current Project Scope
 
-The first implementation should support:
-
+The simulator must support:
 - arbitrary directed inventory network defined by config
 - configurable demand, lead-time, and cost modules
 - proportional rationing as the first allocation rule
-- lost sales first, with architecture extensible to backorders
-- fixed lead times and normal i.i.d. demand as the first benchmark configuration
+- lost sales first; backorders extensible
+- fixed lead times and normal i.i.d. demand as the first benchmark
 - centralized MLP control as the first NN policy
 - configurable `(s, S)` baseline policy
-- KPI collection including total cost, cost decomposition, fill rate, lost sales, stockouts, service level, inventory turns, working capital proxy, VaR, and CVaR
+- KPIs: total cost, cost decomposition, fill rate, lost sales, stockouts, service level, inventory turns, working-capital proxy, VaR, CVaR
 
-The baseline-structure 1 supplier / 2 warehouse / 2 retailer scenario (7 edges, including lateral transfers) must exist as config, not as hardcoded logic.
+The 1 supplier / 2 warehouse / 2 retailer baseline (7 edges, lateral transfers) must exist as config, not hardcoded logic.
 
 ## Environment and Tooling Rules
 
-- Use **conda** as the primary environment manager.
-- Prefer NVIDIA libraries where appropriate, including NeMo, NeMo Agent Toolkit, and NIM clients.
-- Use Gymnasium for wrappers only.
-- Keep heavy dependencies justified and explicit.
+- **conda** is the primary environment manager.
+- Prefer NVIDIA libraries (NeMo, NeMo Agent Toolkit, NIM clients) where appropriate.
+- Gymnasium is for wrappers only.
+- Heavy dependencies must be justified and explicit.
 
-## Change Management Rules for Claude
+## Change Management Rules
 
 Before editing core simulator code:
-
 1. Read the relevant config schema and simulator modules.
 2. Restate the affected simulator contract.
 3. State which MDP element(s) change.
 4. Identify affected tensor shapes and device placement.
-5. Propose the smallest safe implementation plan.
+5. Propose the smallest safe plan.
 
 After editing core simulator code:
-
-1. Run or specify relevant unit tests.
+1. Run the relevant unit tests.
 2. Run at least one seeded deterministic smoke rollout.
 3. Run at least one batched GPU rollout.
 4. Run a baseline sanity check if relevant.
 5. Report changed files, commands run, risks, and unresolved assumptions.
 
-Stop and surface the issue if:
-
-- transition semantics are ambiguous
-- config semantics are underspecified
-- action meaning is unclear
-- the wrapper would become the source of truth
-- the change introduces CPU-heavy logic in the hot path without measurement
+Stop and surface the issue if: transition semantics are ambiguous; config semantics are underspecified; action meaning is unclear; the wrapper would become source of truth; the change adds CPU-heavy hot-path logic without measurement.
 
 ## Phase Boundary Rule
 
-After completing a phase (all tests passing, branch created, PR description drafted): stop, present the results, and wait for explicit human approval before starting the next phase. Do not auto-start the next phase.
+After completing a phase (tests passing, branch created, PR description drafted): stop, present results, wait for explicit human approval before starting the next phase. Do not auto-start.
 
 ## Environment Verification
 
-Before starting any implementation phase, verify:
-
-1. `conda activate inventory-lab`
-2. `pip install -e ".[dev]"`
-3. `python -c "import inventory_lab; print(inventory_lab.__version__)"`
-4. `python -m pytest --collect-only` (should find `conftest.py`, zero test failures)
-5. `python -m ruff check src/ tests/` (should pass)
-6. `git config core.hooksPath .githooks` (ensures commit-msg hook is active; required on every fresh clone)
+```
+conda activate inventory-lab
+pip install -e ".[dev]"
+python -c "import inventory_lab; print(inventory_lab.__version__)"
+python -m pytest --collect-only          # zero collection failures
+python -m ruff check src/ tests/          # passes
+git config core.hooksPath .githooks       # required on every fresh clone
+```
 
 ## Test Execution
 
-Tests are device-parametrized: core test files (`test_transition`, `test_invariants`, `test_costs`, `test_kpi`) run on both CPU and CUDA when CUDA is available. On CPU-only machines, CUDA parametrizations are automatically skipped.
+Core test files (`test_transition`, `test_invariants`, `test_costs`, `test_kpi`) are device-parametrized: they run on CPU and on CUDA when available. CUDA parametrizations auto-skip on CPU-only machines. The `device` fixture in `tests/conftest.py` returns `"cuda:0"` when available else `"cpu"`. Tests marked `@pytest.mark.gpu` auto-skip without CUDA.
 
 ```
-python -m pytest                 # all tests (GPU tests auto-skip if no CUDA)
-python -m pytest -m gpu          # GPU-only smoke tests
-python -m pytest -m "not gpu"    # skip @pytest.mark.gpu tests explicitly
+python -m pytest                              # all tests (GPU auto-skip if no CUDA)
+python -m pytest -m gpu                       # GPU-only smoke tests
+python -m pytest -m "not gpu"                 # skip GPU tests explicitly
+python -m pytest tests/test_ts1_structure.py  # scaled-network gate
 ```
 
-The `device` fixture in `tests/conftest.py` returns `"cuda:0"` when available, else `"cpu"`. The `gpu_device` fixture skips the test if CUDA is unavailable. The `pytest_collection_modifyitems` hook auto-skips any test marked `@pytest.mark.gpu` on CPU-only machines.
+## Claude CLI and Cursor
 
-## Claude CLI Permissions
+This repo supports two surfaces: **Claude CLI** (`.claude/`) and **Cursor** (`.cursor/skills/`, `.cursor/rules/`). Permissions and slash commands under `.claude/` apply only to Claude CLI; skills under `.cursor/skills/` apply to both.
 
-`.claude/settings.json` defines the allowed shell commands for Claude CLI sessions. Do not invoke commands outside this set without updating the permissions file.
-
-## Claude CLI Custom Commands
-
-Five slash commands are available in `.claude/commands/`:
-
-- `/start-phase` — run the Session Start checklist, identify current phase, read docs, verify env, create branch
-- `/finish-phase` — run tests, prepare PR description, present results, wait for approval
-- `/verify-env` — run just the environment verification steps
-- `/code-review` — review code for MDP correctness, GPU compliance, and bloat; produces `code-review.md`
-- `/code-fix` — read `code-review.md` and implement all high/medium fixes, then run tests
-
-## Shared Workflow Skills
-
-Reusable project workflows may also live under `.cursor/skills/`.
-
-When a task matches one of these workflows, read the corresponding
-`.cursor/skills/<skill-name>/SKILL.md` and follow it before proceeding.
-
-Use these skill files as supplemental project guidance alongside `CLAUDE.md`
-and `.claude/commands/`. They do not replace the governing rules in this file.
-
-Current shared skills:
-
-- `.cursor/skills/scaled-network-validation-runbook/SKILL.md`
-- `.cursor/skills/topology-config-wiring-audit/SKILL.md`
-- `.cursor/skills/gpu-hot-path-review/SKILL.md`
+- `.claude/settings.json` — Claude CLI shell-command allowlist. Do not invoke commands outside it without updating the file.
+- Slash commands in `.claude/commands/`: `/start-phase`, `/finish-phase`, `/verify-env`, `/code-review`, `/code-fix`.
+- Shared skills in `.cursor/skills/` (read the `SKILL.md` before proceeding when applicable):
+  - `gpu-hot-path-review/SKILL.md`
+  - `topology-config-wiring-audit/SKILL.md`
+  - `scaled-network-validation-runbook/SKILL.md`
 
 ## Detailed Reference Docs
 
-When working on a related area, read the relevant doc before proceeding:
+Read the relevant doc before working on the related area:
 
 - `docs/math_appendix.md` — formal MDP notation, tensor shapes, transition equations
-- `docs/config_schema.md` — config design rules, layout, schema guidance
+- `docs/config_schema.md` — config design rules and schema guidance
 - `docs/data_contract.md` — node/SKU mappings, supplier model, broadcasting rules
-- `docs/simulator_tests.md` — testing layers, milestone acceptance criteria
-- `docs/training_rules.md` — RL integration rules, PPO scope, observation/action rules
+- `docs/simulator_tests.md` — testing layers and milestone acceptance criteria
+- `docs/training_rules.md` — RL integration, PPO scope, observation/action rules
 - `docs/agents.md` — agent orchestration scope and boundaries
+- `configs/networks/COMPILED_GRAPH_SPEC.md` — compiled-graph CSV schema
+- `future-work.md` — open performance / regularization items
 - `.claude/settings.json` — Claude CLI permission allowlist
 
-Keep this root file dense, stable, and limited to governing rules.
-
+Keep this file dense, stable, and limited to governing rules.
