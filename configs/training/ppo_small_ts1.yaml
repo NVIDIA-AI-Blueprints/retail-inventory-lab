@@ -13,10 +13,10 @@ optimizer:
   eps: 1.0e-5
 
 training:
-  total_steps: 8000000000             # 8.0B env steps -> ~1271 updates at 6.29M steps/rollout (num_envs=65536, T=96)
+  total_steps: 8000000000             # 8.0B env steps -> ~1851 updates at 4.32M steps/rollout (num_envs=45056, T=96)
   rollout_length: 96
-  minibatch_size: 65536
-  update_epochs: 2                   # halved from 4: with num_envs doubled to 65536, grad-steps/rollout stays ~192
+  minibatch_size: 32768                # bumped from 22528 to use ~10 GiB resting headroom; larger GEMMs => better tensor-core util on the update phase peaks (see docs/gpu-utilization-review.md)
+  update_epochs: 1                   # 132 minibatches/epoch * 1 epoch = 132 grad-steps/rollout (down from 192; monitor KL/clip - if they tighten meaningfully, raise lr or revisit)
   gamma: 0.997                       # near-undiscounted: 0.997^90 ≈ 0.76 at episode end
   gae_lambda: 0.95
   clip_ratio: 0.2
@@ -49,21 +49,42 @@ notes:
     obs_dim (~1921) and action_dim (~1000) make the baseline rollout shape
     (num_envs=196608 x rollout_length=128) infeasible on a single H100:
     the rollout buffer alone would exceed 350 GB. This config pairs with
-    configs/simulator/gpu_batched_ts1.yaml (num_envs=65536) and uses
-    rollout_length=96 to better utilize a 92 GB GPU. minibatch_size=65536
-    keeps the PPO update phase compute-bound rather than launch-bound on
-    the 1921 -> 256 -> 256 -> 1000 MLP under mixed precision.
-    With 65536 envs x 96 rollout = ~6.29M steps/rollout, 8.0B total env
-    steps yields ~1271 PPO updates.
+    configs/simulator/gpu_batched_ts1.yaml (num_envs=45056) and uses
+    rollout_length=96 to fit a 92 GB GPU with allocator headroom.
+    With 45056 envs x 96 rollout = ~4.32M steps/rollout, 8.0B total env
+    steps yields ~1851 PPO updates.
+
+    Memory tuning history (single H100, 92 GB):
+      - num_envs=65536, minibatch=65536, epochs=2: OOM at ~93.06 GiB,
+        first PPO update (short by 482 MiB).
+      - num_envs=57344, minibatch=57344, epochs=2: OOM at ~93.03 GiB,
+        first PPO update. Peak barely moved -> the update phase, not
+        the rollout buffer, is what pins peak memory at this scale.
+      - num_envs=45056, minibatch=22528, epochs=1: ran successfully at
+        ~83 GB resting / ~93 GB peak. nvtop showed a sawtooth in GPU
+        utilization (25% troughs during rollout, ~100% peaks during
+        update) and power at 289/400 W -- update-phase GEMMs were not
+        large enough to fully saturate H100 tensor cores.
+      - num_envs=45056, minibatch=32768, epochs=1 (this config):
+        minibatch raised to consume the ~10 GiB resting headroom and
+        increase update-phase GEMM size; grad-steps/rollout drops from
+        192 to 132 (~31% fewer SGD steps per rollout). Rollout-phase
+        utilization is unchanged by this knob -- see
+        docs/gpu-utilization-review.md for the rollout-phase
+        investigation plan.
 
     Stability tuning (vs. the earlier 32768/4-epoch/0.005-entropy variant):
     earlier runs showed entropy growing monotonically (534 -> 1084 over
     750 updates), clip_frac drifting from ~0.15 to a sustained 0.4-0.55
     band, and KL spikes to 0.13-0.21. Root cause was the entropy bonus
     dominating the policy gradient at action_dim≈1000 (effective bonus
-    ~5+ per sample) combined with ~192 SGD steps/rollout (4 epochs x 48
-    minibatches) drifting too far from pi_old each update. Fix:
-    entropy_coef 0.005 -> 0.0005, update_epochs 4 -> 2, lr_schedule
-    constant -> linear. Doubling num_envs to 65536 keeps grad-steps per
-    rollout near 192 while doubling samples per update for better
-    gradient quality and GPU utilization (~32 GB -> ~64 GB resident).
+    ~5+ per sample) combined with ~192 SGD steps/rollout drifting too
+    far from pi_old each update. Fix: entropy_coef 0.005 -> 0.0005,
+    grad-steps/rollout was pinned at 192 via 192 minibatches x 1 epoch;
+    after the minibatch bump to 32768 it now sits at 132/rollout. Watch
+    KL and clip_frac at scale: if they tighten significantly (lower KL
+    and clip), the policy is updating too little per rollout and we
+    should raise lr or accept the throughput trade and drop minibatch
+    back. lr_schedule constant -> linear. Bumping num_envs
+    from 32768 -> 45056 ~1.4x's samples per update for better gradient
+    quality while staying within the 92 GB H100 budget.
