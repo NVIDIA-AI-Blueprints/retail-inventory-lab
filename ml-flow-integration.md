@@ -42,8 +42,8 @@ removes, weakens, or gates TensorBoard.**
 | Phase 1 — Turn it on | **Complete** | Both shipped experiments wire `tracking: configs/tracking/mlflow.yaml`; README has "Experiment tracking" section; `mlruns/` gitignored; integration test asserts both backends present. |
 | Phase 2 — Artifact propagation | **Complete** | PPO `save_checkpoint` calls `tracker.log_artifact`; `save_results` propagates `summary.json` + `manifest.json`; `_snapshot_resolved_config` logs a `resolved_config.json` once per run (train + evaluate). |
 | Phase 3 — Tracking server topology | **Complete** | `MLFLOW_TRACKING_URI` and `MLFLOW_ARTIFACT_URI` env vars override `MLflowConfig` at tracker construction; README documents dev/persistent/team-shared tiers, team-server browsing, and the soft-fallback contract. |
-| Phase 4 — Model Registry | **Next** | Requires Phase 2. |
-| Phase 5 — Sweeps and nested runs | Pending | Requires Phases 3 + 4. |
+| Phase 4 — Model Registry | **Complete** | `MLflowTracker.log_model` invoked from `PPOTrainer.save_checkpoint`; `inventory-lab register-policy <run_id>` promotes a run's `policy/` artifact into the registry; `inventory-lab evaluate --model-uri models:/<name>/<stage>` loads from the registry. |
+| Phase 5 — Sweeps and nested runs | **Next** | Requires Phases 3 + 4. |
 
 ### Phase 1 — what shipped
 
@@ -192,6 +192,86 @@ local disk usage under file store) into the PR description.
 **Standing TensorBoard non-regression.** No code path touched here can
 affect TensorBoard scalar writes; per-backend isolation in
 `CompositeTracker` is unchanged.
+
+### Phase 4 — what shipped
+
+- `Tracker` protocol gained `log_model(model, artifact_path="policy",
+  extra_state=None)` (`src/inventory_lab/tracking/tracker.py`).
+  `CompositeTracker.log_model` fans out to every backend that defines
+  the method (skipped via `getattr` for backends that don't, so old
+  third-party trackers are not broken). Per-backend failures stay
+  isolated by the same try/except contract as L75-76.
+- `MLflowTracker.log_model`
+  (`src/inventory_lab/tracking/mlflow_tracker.py`) calls
+  `mlflow.pytorch.log_model(pytorch_model=..., artifact_path="policy")`.
+  When `extra_state` is supplied (obs/reward normalizer state, log_std,
+  shape metadata), it is serialized via `torch.save` to a temp file and
+  passed as `extra_files=[...]` so registry consumers can recover the
+  full inference pipeline, not just the bare `state_dict`.
+- `TensorBoardTracker.log_model` is a deliberate no-op that records the
+  invocation as a text tag for traceability — there is no model concept
+  in TensorBoard and the registry is exclusively MLflow.
+- `PPOTrainer.save_checkpoint` (`src/inventory_lab/training/ppo.py`)
+  now calls `self._tracker.log_model(self._raw_policy,
+  artifact_path="policy", extra_state=...)` *after* the existing
+  `log_artifact(<ckpt_path>)`. The raw checkpoint is preserved (Phase 4
+  exit criterion: "Loading by local path still works"). Subsequent
+  saves overwrite the run-relative `policy/` path so the registered
+  model always reflects the latest weights; per-step history is
+  retained on disk via the `checkpoint_*.pt` files.
+- New `run_register_policy(run_id, name=None, stage="Staging",
+  artifact_path="policy")` in `src/inventory_lab/run.py` calls
+  `mlflow.register_model("runs:/<run_id>/policy", name)` and
+  `MlflowClient.transition_model_version_stage(...)`. When `name` is
+  omitted it is derived from the run's `experiment_name`,
+  `algorithm`, and `policy_family` params (e.g.
+  `ts1_train-ppo-mlp`); the helper raises if none are present.
+- New CLI: `inventory-lab register-policy <run_id> [--name NAME]
+  [--stage Staging|Production|Archived|None]
+  [--artifact-path policy]`.
+- `run_evaluate` (`src/inventory_lab/run.py`) gained an optional
+  `model_uri` argument; CLI surfaces it as `inventory-lab evaluate
+  --model-uri <models:/<name>/Production | runs:/<run_id>/policy>`.
+  `--checkpoint` and `--model-uri` are mutually exclusive (an explicit
+  `ValueError` is raised). Loader (`_load_policy_from_registry`) calls
+  `mlflow.pytorch.load_model(model_uri, map_location=device)`,
+  downloads the artifact dir via `mlflow.artifacts.download_artifacts`
+  to recover `policy_state.pt`, rebuilds the `RunningMeanStd`
+  observation normalizer, and assembles a `MLPRolloutPolicy` adapter
+  that is bit-equivalent to the local-checkpoint code path. When the
+  extras are missing (e.g. an externally registered model), eval still
+  runs but logs a warning and falls back to no normalization.
+- Manifest extras now record `model_uri` when registry-loaded so the
+  `summary.json` provenance points at the registry version, not a
+  local path.
+
+**Tests added** (`tests/test_tracking.py::TestPhase4ModelRegistry`):
+
+- `test_ppo_checkpoint_calls_log_model` — `save_checkpoint` invokes
+  `log_model` exactly once with `artifact_path="policy"` and shape
+  metadata, in addition to the existing `log_artifact`.
+- `test_ppo_checkpoint_log_model_includes_obs_normalizer` — when
+  `obs_normalizer` is active, its `mean`/`var`/`count` ride along in
+  `extra_state`.
+- `test_mlflow_log_model_invokes_pytorch_log_model` — `MLflowTracker`
+  forwards to `mlflow.pytorch.log_model` (no `extra_files` when no
+  extras supplied).
+- `test_mlflow_log_model_attaches_extra_state` — `extra_state` is
+  serialized to `policy_state.pt` and forwarded via `extra_files`;
+  the file is deserializable by `torch.load`.
+- `test_run_register_policy_promotes_to_stage` — happy path: registers
+  and transitions to `Staging` with the params-derived default name.
+- `test_run_register_policy_explicit_name_overrides_default` —
+  `--name` and non-default `--stage` honored.
+- `test_default_registry_name_*` — three tests covering the
+  `<exp>-<algo>-<policy>` template and its degraded fallbacks.
+- `test_run_evaluate_rejects_both_checkpoint_and_model_uri` — guards
+  the mutual-exclusion contract with a clear `ValueError`.
+
+**Standing TensorBoard non-regression.** No code path touched here
+writes to TensorBoard scalars, hparams, or events. The TensorBoard
+backend's `log_model` is a text-only no-op; per-backend failure
+isolation in `CompositeTracker` is unchanged.
 
 ---
 

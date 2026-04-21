@@ -125,6 +125,20 @@ class _FakeTracker:
     def log_artifact(self, local_path: str | Path) -> None:
         self.calls.append(("log_artifact", (local_path,), {}))
 
+    def log_model(
+        self,
+        model: Any,
+        artifact_path: str = "policy",
+        extra_state: dict[str, Any] | None = None,
+    ) -> None:
+        self.calls.append(
+            (
+                "log_model",
+                (model,),
+                {"artifact_path": artifact_path, "extra_state": extra_state},
+            )
+        )
+
     def log_summary(self, summary: dict[str, dict[str, float]]) -> None:
         self.calls.append(("log_summary", (summary,), {}))
 
@@ -689,10 +703,17 @@ class TestPhase2ArtifactPropagation:
 
         monkeypatch.setattr(ppo_module.torch, "save", fake_save)
 
+        import torch as _torch
+
         spy_tracker = _FakeTracker()
         trainer = SimpleNamespace(
             _tracker=spy_tracker,
-            _raw_policy=SimpleNamespace(state_dict=lambda: {}),
+            _raw_policy=SimpleNamespace(
+                state_dict=lambda: {},
+                obs_dim=4,
+                action_dim=2,
+                log_std=_torch.zeros(2),
+            ),
             optimizer=SimpleNamespace(state_dict=lambda: {}),
             obs_normalizer=None,
             reward_normalizer=None,
@@ -728,7 +749,11 @@ class TestPhase2ArtifactPropagation:
 
         trainer = SimpleNamespace(
             _tracker=None,
-            _raw_policy=SimpleNamespace(state_dict=lambda: {}),
+            _raw_policy=SimpleNamespace(
+                state_dict=lambda: {},
+                obs_dim=4,
+                action_dim=2,
+            ),
             optimizer=SimpleNamespace(state_dict=lambda: {}),
             obs_normalizer=None,
             reward_normalizer=None,
@@ -873,3 +898,279 @@ class TestReportingLogToTensorboard:
 
         event_files = list(tb_dir.rglob("events.out.tfevents.*"))
         assert len(event_files) > 0
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: Model Registry
+# ---------------------------------------------------------------------------
+
+
+class TestPhase4ModelRegistry:
+    """Phase 4: ``mlflow.pytorch.log_model`` is invoked from PPO checkpoint
+    saves; ``run_register_policy`` promotes a run's logged model into the
+    registry; ``run_evaluate(model_uri=...)`` loads policies from registry
+    URIs without losing the local-checkpoint code path."""
+
+    def test_ppo_checkpoint_calls_log_model(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """``save_checkpoint`` propagates the policy via ``log_model`` after
+        the local write succeeds, in addition to the raw checkpoint
+        ``log_artifact``."""
+        from types import SimpleNamespace
+
+        import torch
+
+        from inventory_lab.training import ppo as ppo_module
+        from inventory_lab.training.ppo import PPOTrainer
+
+        saved: list[Path] = []
+
+        def fake_save(_obj: Any, path: Path) -> None:
+            Path(path).write_bytes(b"stub")
+            saved.append(Path(path))
+
+        monkeypatch.setattr(ppo_module.torch, "save", fake_save)
+
+        spy = _FakeTracker()
+        raw_policy = SimpleNamespace(
+            state_dict=lambda: {},
+            obs_dim=4,
+            action_dim=2,
+            log_std=torch.zeros(2),
+        )
+        trainer = SimpleNamespace(
+            _tracker=spy,
+            _raw_policy=raw_policy,
+            optimizer=SimpleNamespace(state_dict=lambda: {}),
+            obs_normalizer=None,
+            reward_normalizer=None,
+            _generator=SimpleNamespace(get_state=lambda: b"rng"),
+            device=SimpleNamespace(type="cpu"),
+            config=SimpleNamespace(),
+        )
+
+        ckpt_path = tmp_path / "checkpoint_000001.pt"
+        PPOTrainer.save_checkpoint(trainer, ckpt_path, update_step=1, env_steps=10)
+
+        assert ckpt_path in saved
+        artifact_calls = [c for c in spy.calls if c[0] == "log_artifact"]
+        model_calls = [c for c in spy.calls if c[0] == "log_model"]
+        assert len(artifact_calls) == 1, "raw checkpoint must still be logged"
+        assert len(model_calls) == 1, "log_model must be called once per save"
+        assert model_calls[0][1][0] is raw_policy
+        assert model_calls[0][2]["artifact_path"] == "policy"
+        extra = model_calls[0][2]["extra_state"]
+        assert extra["obs_dim"] == 4
+        assert extra["action_dim"] == 2
+
+    def test_ppo_checkpoint_log_model_includes_obs_normalizer(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """When ``obs_normalizer`` is active, its state is attached to
+        ``log_model`` via ``extra_state`` so registry consumers can match
+        training-time normalization."""
+        from types import SimpleNamespace
+
+        import torch
+
+        from inventory_lab.training import ppo as ppo_module
+        from inventory_lab.training.ppo import PPOTrainer
+
+        monkeypatch.setattr(
+            ppo_module.torch, "save",
+            lambda _o, p: Path(p).write_bytes(b"stub"),
+        )
+
+        spy = _FakeTracker()
+        raw_policy = SimpleNamespace(
+            state_dict=lambda: {},
+            obs_dim=4,
+            action_dim=2,
+            log_std=torch.zeros(2),
+        )
+        obs_norm = SimpleNamespace(
+            mean=torch.zeros(4), var=torch.ones(4), count=torch.tensor(10.0),
+        )
+        trainer = SimpleNamespace(
+            _tracker=spy,
+            _raw_policy=raw_policy,
+            optimizer=SimpleNamespace(state_dict=lambda: {}),
+            obs_normalizer=obs_norm,
+            reward_normalizer=None,
+            _generator=SimpleNamespace(get_state=lambda: b"rng"),
+            device=SimpleNamespace(type="cpu"),
+            config=SimpleNamespace(),
+        )
+
+        PPOTrainer.save_checkpoint(
+            trainer, tmp_path / "ckpt.pt", update_step=1, env_steps=10,
+        )
+
+        model_calls = [c for c in spy.calls if c[0] == "log_model"]
+        extra = model_calls[0][2]["extra_state"]
+        assert "obs_normalizer" in extra
+        assert torch.equal(extra["obs_normalizer"]["mean"], torch.zeros(4))
+        assert torch.equal(extra["obs_normalizer"]["var"], torch.ones(4))
+
+    def test_mlflow_log_model_invokes_pytorch_log_model(self) -> None:
+        """``MLflowTracker.log_model`` forwards to ``mlflow.pytorch.log_model``
+        without ``extra_files`` when no extra state is supplied."""
+        mod = _get_mlflow_tracker_module()
+        mock = MagicMock()
+        orig = mod.mlflow
+        mod.mlflow = mock
+        try:
+            tracker = mod.MLflowTracker(MLflowConfig(enabled=True))
+            sentinel = MagicMock(name="model")
+            tracker.log_model(sentinel)
+            mock.pytorch.log_model.assert_called_once_with(
+                pytorch_model=sentinel, artifact_path="policy",
+            )
+        finally:
+            mod.mlflow = orig
+
+    def test_mlflow_log_model_attaches_extra_state(
+        self, tmp_path: Path,
+    ) -> None:
+        """Extra state is serialized to ``policy_state.pt`` and forwarded via
+        ``extra_files`` so registry loaders can recover obs normalizer state."""
+        import torch
+
+        mod = _get_mlflow_tracker_module()
+        mock = MagicMock()
+        orig = mod.mlflow
+        mod.mlflow = mock
+
+        captured_extras: list[Path] = []
+
+        def fake_log_model(
+            *, pytorch_model: Any, artifact_path: str, extra_files: list[str],
+        ) -> None:
+            assert pytorch_model is sentinel
+            assert artifact_path == "policy"
+            assert len(extra_files) == 1
+            extra = Path(extra_files[0])
+            persisted = tmp_path / "captured_state.pt"
+            persisted.write_bytes(extra.read_bytes())
+            captured_extras.append(persisted)
+
+        mock.pytorch.log_model.side_effect = fake_log_model
+        sentinel = MagicMock(name="model")
+        try:
+            tracker = mod.MLflowTracker(MLflowConfig(enabled=True))
+            tracker.log_model(
+                sentinel,
+                extra_state={"obs_normalizer": {"mean": torch.zeros(3)}},
+            )
+        finally:
+            mod.mlflow = orig
+
+        assert captured_extras, "log_model must forward extras via extra_files"
+        loaded = torch.load(
+            captured_extras[0], map_location="cpu", weights_only=False,
+        )
+        assert "obs_normalizer" in loaded
+
+    def test_run_register_policy_promotes_to_stage(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """``run_register_policy`` calls ``mlflow.register_model`` and
+        transitions the resulting version into the requested stage."""
+        import sys
+
+        from inventory_lab import run as run_mod
+
+        mock_mlflow = MagicMock()
+        mock_mlflow.register_model.return_value = MagicMock(version="3")
+        mock_client = MagicMock()
+        mock_client.get_run.return_value = MagicMock(
+            data=MagicMock(params={
+                "experiment_name": "ts1_train",
+                "algorithm": "ppo",
+                "policy_family": "mlp",
+            })
+        )
+        mock_tracking = MagicMock(MlflowClient=MagicMock(return_value=mock_client))
+        monkeypatch.setitem(sys.modules, "mlflow", mock_mlflow)
+        monkeypatch.setitem(sys.modules, "mlflow.tracking", mock_tracking)
+
+        info = run_mod.run_register_policy("run-abc")
+
+        assert info["name"] == "ts1_train-ppo-mlp"
+        assert info["version"] == "3"
+        assert info["stage"] == "Staging"
+        mock_mlflow.register_model.assert_called_once_with(
+            model_uri="runs:/run-abc/policy", name="ts1_train-ppo-mlp",
+        )
+        mock_client.transition_model_version_stage.assert_called_once_with(
+            name="ts1_train-ppo-mlp",
+            version="3",
+            stage="Staging",
+            archive_existing_versions=False,
+        )
+
+    def test_run_register_policy_explicit_name_overrides_default(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """``--name`` overrides the params-derived default."""
+        import sys
+
+        from inventory_lab import run as run_mod
+
+        mock_mlflow = MagicMock()
+        mock_mlflow.register_model.return_value = MagicMock(version="1")
+        mock_client = MagicMock()
+        mock_client.get_run.return_value = MagicMock(
+            data=MagicMock(params={"experiment_name": "x", "algorithm": "y"}),
+        )
+        mock_tracking = MagicMock(MlflowClient=MagicMock(return_value=mock_client))
+        monkeypatch.setitem(sys.modules, "mlflow", mock_mlflow)
+        monkeypatch.setitem(sys.modules, "mlflow.tracking", mock_tracking)
+
+        info = run_mod.run_register_policy(
+            "run-1", name="custom-name", stage="Production",
+        )
+
+        assert info["name"] == "custom-name"
+        mock_mlflow.register_model.assert_called_once_with(
+            model_uri="runs:/run-1/policy", name="custom-name",
+        )
+        mock_client.transition_model_version_stage.assert_called_once()
+        assert (
+            mock_client.transition_model_version_stage.call_args.kwargs["stage"]
+            == "Production"
+        )
+
+    def test_default_registry_name_combines_run_params(self) -> None:
+        from inventory_lab.run import _default_registry_name
+
+        assert _default_registry_name(
+            {"experiment_name": "exp", "algorithm": "ppo", "policy_family": "mlp"}
+        ) == "exp-ppo-mlp"
+
+    def test_default_registry_name_falls_back_to_subset(self) -> None:
+        from inventory_lab.run import _default_registry_name
+
+        assert _default_registry_name(
+            {"experiment_name": "exp", "algorithm": "ppo"}
+        ) == "exp-ppo"
+
+    def test_default_registry_name_requires_at_least_one_param(self) -> None:
+        from inventory_lab.run import _default_registry_name
+
+        with pytest.raises(ValueError, match="Cannot derive registry name"):
+            _default_registry_name({"unrelated": "x"})
+
+    def test_run_evaluate_rejects_both_checkpoint_and_model_uri(
+        self, tmp_path: Path,
+    ) -> None:
+        """``run_evaluate`` refuses ambiguous policy sources."""
+        from inventory_lab.run import run_evaluate
+
+        with pytest.raises(ValueError, match="not both"):
+            run_evaluate(
+                EXPERIMENT_YAML,
+                checkpoint=tmp_path / "ckpt.pt",
+                model_uri="models:/x/Production",
+            )

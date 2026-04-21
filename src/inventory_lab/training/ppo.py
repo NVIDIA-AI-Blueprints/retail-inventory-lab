@@ -579,6 +579,34 @@ class PPOTrainer:
         # affect local-disk persistence above.
         if self._tracker is not None:
             self._tracker.log_artifact(path)
+            # Phase 4: also log the policy as a Registry-compatible model
+            # under a stable artifact path so ``inventory-lab register-policy``
+            # and ``mlflow.pytorch.load_model("runs:/<id>/policy")`` can
+            # consume it. Subsequent checkpoints overwrite ``policy/`` so
+            # the run's registered model always reflects the latest weights;
+            # the raw ``checkpoint_*.pt`` files preserve per-step history.
+            extra_state: dict[str, Any] = {
+                "obs_dim": self._raw_policy.obs_dim,
+                "action_dim": self._raw_policy.action_dim,
+                "log_std": self._raw_policy.log_std.detach().cpu(),
+            }
+            if self.obs_normalizer is not None:
+                extra_state["obs_normalizer"] = {
+                    "mean": self.obs_normalizer.mean.detach().cpu(),
+                    "var": self.obs_normalizer.var.detach().cpu(),
+                    "count": self.obs_normalizer.count.detach().cpu(),
+                }
+            if self.reward_normalizer is not None:
+                extra_state["reward_normalizer"] = {
+                    "mean": self.reward_normalizer.mean.detach().cpu(),
+                    "var": self.reward_normalizer.var.detach().cpu(),
+                    "count": self.reward_normalizer.count.detach().cpu(),
+                }
+            self._tracker.log_model(
+                self._raw_policy,
+                artifact_path="policy",
+                extra_state=extra_state,
+            )
 
     def load_checkpoint(self, path: Path) -> dict[str, Any]:
         """Load policy, optimizer, and RNG state from checkpoint.

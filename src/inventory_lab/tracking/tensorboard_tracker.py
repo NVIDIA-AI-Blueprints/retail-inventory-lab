@@ -61,6 +61,23 @@ class TensorBoardTracker:
         writer.add_text("artifacts", str(local_path))
         writer.flush()
 
+    def log_model(
+        self,
+        model: Any,
+        artifact_path: str = "policy",
+        extra_state: dict[str, Any] | None = None,
+    ) -> None:
+        # TensorBoard has no native model-logging concept; the registry
+        # lives only in MLflow. Record the request as text for traceability
+        # without attempting to serialize the model.
+        writer = self._ensure_writer()
+        writer.add_text(
+            "model",
+            f"log_model(artifact_path={artifact_path!r}, "
+            f"class={type(model).__name__})",
+        )
+        writer.flush()
+
     def log_summary(self, summary: dict[str, dict[str, float]]) -> None:
         writer = self._ensure_writer()
         for metric, stats in summary.items():

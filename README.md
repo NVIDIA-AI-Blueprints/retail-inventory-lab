@@ -244,6 +244,48 @@ TensorBoard remains a per-machine tool: each developer scrubs their own
 local `runs/` directory with `tensorboard --logdir runs`. Team-shared
 historical browsing happens in MLflow.
 
+### Model Registry (Phase 4)
+
+Every PPO checkpoint logs a registry-compatible copy of the policy under
+the run-relative artifact path `policy/` via `mlflow.pytorch.log_model`.
+The raw `checkpoint_*.pt` files are still written and `log_artifact`'d;
+the `policy/` package adds a PyFunc-flavored model that the MLflow Model
+Registry and `mlflow.pytorch.load_model` can consume directly.
+Observation/reward normalizer state, action `log_std`, and shape
+metadata travel alongside the model in `policy_state.pt` (attached via
+`extra_files`) so registry consumers reproduce the training-time
+inference pipeline, not just the bare `state_dict`.
+
+Promote a finished run's policy to the registry:
+
+```bash
+# Auto-derives name from run params: <experiment_name>-<algorithm>-<policy_family>
+inventory-lab register-policy <run_id>
+
+# Or override:
+inventory-lab register-policy <run_id> --name ts1-ppo-mlp --stage Production
+```
+
+Evaluate from the registry instead of a local checkpoint:
+
+```bash
+# By stage:
+inventory-lab evaluate configs/experiments/ts1_experiment.yaml \
+  --model-uri models:/ts1-ppo-mlp/Production
+
+# By explicit version:
+inventory-lab evaluate configs/experiments/ts1_experiment.yaml \
+  --model-uri models:/ts1-ppo-mlp/3
+
+# Direct from a run (no registration required):
+inventory-lab evaluate configs/experiments/ts1_experiment.yaml \
+  --model-uri runs:/<run_id>/policy
+```
+
+`--model-uri` and `--checkpoint` are mutually exclusive; the local-path
+path (`--checkpoint runs/<name>/checkpoint_NNNNNN.pt`) keeps working
+unchanged. `manifest.json` records whichever source was used.
+
 ### Fallback when the tracking server is unreachable
 
 `CompositeTracker` isolates per-backend failures

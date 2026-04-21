@@ -10,12 +10,17 @@ from __future__ import annotations
 
 import logging
 import os
+import tempfile
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import mlflow
+import mlflow.pytorch
 
 from inventory_lab.config.tracking import MLflowConfig
+
+if TYPE_CHECKING:
+    import torch.nn as nn
 
 _log = logging.getLogger(__name__)
 
@@ -93,6 +98,41 @@ class MLflowTracker:
 
     def log_artifact(self, local_path: str | Path) -> None:
         mlflow.log_artifact(str(local_path))
+
+    def log_model(
+        self,
+        model: nn.Module,
+        artifact_path: str = "policy",
+        extra_state: dict[str, Any] | None = None,
+    ) -> None:
+        """Log ``model`` so it is loadable as ``runs:/<id>/<artifact_path>``.
+
+        The raw checkpoint is still propagated separately by
+        :meth:`log_artifact`; ``log_model`` adds an MLflow PyFunc-flavored
+        package suitable for the Model Registry and ``mlflow.pytorch.load_model``.
+
+        ``extra_state`` is serialized to ``policy_state.pt`` and attached
+        via ``extra_files`` so observation/reward normalizer state and
+        other non-``state_dict`` metadata travel with the registered
+        model. Loaders should resolve the model dir via
+        ``mlflow.artifacts.download_artifacts`` and read the sibling file.
+        """
+        if extra_state is None:
+            mlflow.pytorch.log_model(
+                pytorch_model=model, artifact_path=artifact_path,
+            )
+            return
+
+        import torch
+
+        with tempfile.TemporaryDirectory(prefix="il_log_model_") as tmpdir:
+            extra_path = Path(tmpdir) / "policy_state.pt"
+            torch.save(extra_state, extra_path)
+            mlflow.pytorch.log_model(
+                pytorch_model=model,
+                artifact_path=artifact_path,
+                extra_files=[str(extra_path)],
+            )
 
     def log_summary(self, summary: dict[str, dict[str, float]]) -> None:
         flat_metrics: dict[str, float] = {}

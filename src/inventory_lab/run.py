@@ -466,21 +466,91 @@ def run_train(
 # ---------------------------------------------------------------------------
 
 
+def _load_policy_from_registry(
+    model_uri: str,
+    config: ExperimentConfig,
+    graph: CompiledGraph,
+    device: str,
+) -> Any:
+    """Load an MLP rollout policy from an MLflow Model Registry URI.
+
+    Resolves ``model_uri`` (``runs:/...``, ``models:/<name>/<version>``,
+    ``models:/<name>/<stage>``) via ``mlflow.pytorch.load_model``, then
+    rebuilds the :class:`MLPRolloutPolicy` adapter using the run's
+    ``policy_state.pt`` extras (obs_normalizer, log_std). Mirrors the
+    local-checkpoint branch so business semantics stay identical.
+
+    Used by Phase 4: ``inventory-lab evaluate --model-uri models:/<name>/Production``.
+    """
+    import mlflow
+    import mlflow.artifacts
+    import mlflow.pytorch
+    import torch
+
+    from inventory_lab.envs.actions import NonNegativityMethod
+    from inventory_lab.envs.observations import ObservationConfig
+    from inventory_lab.policies.mlp_policy import MLPRolloutPolicy
+    from inventory_lab.training.rollout_buffer import RunningMeanStd
+
+    _log.info("Loading policy from MLflow Model Registry: %s", model_uri)
+    model = mlflow.pytorch.load_model(model_uri, map_location=device)
+    model.eval()
+
+    sim_cfg = config.simulator
+    obs_config = ObservationConfig(episode_length=sim_cfg.episode_horizon)
+
+    obs_normalizer: RunningMeanStd | None = None
+    try:
+        local_dir = Path(mlflow.artifacts.download_artifacts(model_uri))
+        extras_path = local_dir / "policy_state.pt"
+        if extras_path.exists():
+            extras = torch.load(extras_path, map_location=device, weights_only=False)
+            on = extras.get("obs_normalizer")
+            if on is not None:
+                obs_normalizer = RunningMeanStd(
+                    shape=tuple(on["mean"].shape), device=device,
+                )
+                obs_normalizer.mean = on["mean"].to(device)
+                obs_normalizer.var = on["var"].to(device)
+                obs_normalizer.count = on["count"].to(device)
+        else:
+            _log.warning(
+                "No policy_state.pt next to %s; evaluating without an "
+                "observation normalizer (predictions may diverge from "
+                "training-time behavior).",
+                model_uri,
+            )
+    except Exception:
+        _log.warning(
+            "Could not download policy_state.pt from %s; falling back to "
+            "no observation normalizer.", model_uri, exc_info=True,
+        )
+
+    action_cfg = config.training.action
+    return MLPRolloutPolicy(
+        policy=model,
+        graph=graph,
+        obs_config=obs_config,
+        obs_normalizer=obs_normalizer,
+        action_method=NonNegativityMethod(action_cfg.method),
+        action_scale=action_cfg.scale,
+        action_round_to_int=action_cfg.round_to_int,
+    )
+
+
 def run_evaluate(
     experiment_yaml: Path,
     checkpoint: Path | None = None,
     output_dir: str | Path | None = None,
     store_trajectories: bool = False,
+    model_uri: str | None = None,
 ) -> Any:
     """Evaluate a policy via Monte Carlo rollouts.
 
-    When *checkpoint* is ``None``, builds an ``(s, S)`` baseline policy
-    from the experiment config.  When a checkpoint path is provided,
-    loads the trained MLP policy from that checkpoint.
-
-    In both cases, delegates to
-    :func:`~inventory_lab.evaluation.monte_carlo.run_monte_carlo_evaluation`
-    for rollout collection and KPI aggregation.
+    Policy source precedence: ``model_uri`` > ``checkpoint`` > ``(s, S)``
+    baseline. ``model_uri`` accepts any URI ``mlflow.pytorch.load_model``
+    understands (Phase 4): ``runs:/<run_id>/policy``,
+    ``models:/<name>/<version>``, ``models:/<name>/<stage>``.
 
     Returns
     -------
@@ -493,9 +563,20 @@ def run_evaluate(
     _check_execution_mode(config, "evaluate")
     device, graph = _resolve_and_validate(config)
 
+    if model_uri is not None and checkpoint is not None:
+        raise ValueError(
+            "Pass either --model-uri or --checkpoint, not both: their "
+            "obs_normalizer / policy weights would otherwise compete."
+        )
+
     # --- Build the policy ---
     policy: Any
-    if checkpoint is not None:
+    if model_uri is not None:
+        policy = _load_policy_from_registry(
+            model_uri, config, graph, device,
+        )
+        run_type = "evaluate"
+    elif checkpoint is not None:
         import torch
 
         from inventory_lab.envs.actions import NonNegativityMethod
@@ -564,7 +645,11 @@ def run_evaluate(
     )
     _snapshot_resolved_config(config, tracker, eval_log_dir)
 
-    extra = {"checkpoint": str(checkpoint)} if checkpoint is not None else {}
+    extra: dict[str, Any] = {}
+    if model_uri is not None:
+        extra["model_uri"] = model_uri
+    elif checkpoint is not None:
+        extra["checkpoint"] = str(checkpoint)
     manifest = build_manifest(
         config, run_type=run_type, device=device, tracker=tracker, extra=extra,
     )
@@ -592,6 +677,84 @@ def run_evaluate(
 
 
 # ---------------------------------------------------------------------------
+# register-policy (Phase 4: MLflow Model Registry promotion)
+# ---------------------------------------------------------------------------
+
+
+#: Default model name template used when ``--name`` is not supplied to
+#: ``inventory-lab register-policy``. Resolved against the run's logged
+#: params: ``<experiment_name>-<algorithm>-<policy_family>`` (e.g.
+#: ``ts1_structure_train-ppo-mlp``). Documented in the README so users
+#: can override deliberately.
+DEFAULT_REGISTRY_NAME_PARAMS = ("experiment_name", "algorithm", "policy_family")
+
+
+def _default_registry_name(run_params: dict[str, str]) -> str:
+    """Build the default Model Registry name for a run.
+
+    Falls back through the configured params so the helper still produces
+    a valid name on older runs that may not have all three. Raises if no
+    usable param is present (the caller must then pass ``--name``).
+    """
+    parts = [
+        run_params[k] for k in DEFAULT_REGISTRY_NAME_PARAMS if run_params.get(k)
+    ]
+    if not parts:
+        raise ValueError(
+            "Cannot derive registry name automatically: run is missing "
+            f"params {DEFAULT_REGISTRY_NAME_PARAMS!r}. Pass --name explicitly."
+        )
+    return "-".join(parts)
+
+
+def run_register_policy(
+    run_id: str,
+    name: str | None = None,
+    stage: str = "Staging",
+    artifact_path: str = "policy",
+) -> dict[str, Any]:
+    """Register a run's logged policy into the MLflow Model Registry.
+
+    Resolves ``runs:/<run_id>/<artifact_path>`` (logged by Phase 4
+    ``PPOTrainer.save_checkpoint``), creates a new version under
+    ``name`` (auto-derived from run params when omitted), and transitions
+    it to ``stage``.
+
+    Returns a dict with the resolved registry name, version, and stage so
+    the CLI layer can surface it. Raises if MLflow is not installed or the
+    artifact does not exist on the run.
+    """
+    import mlflow
+    from mlflow.tracking import MlflowClient
+
+    client = MlflowClient()
+    run = client.get_run(run_id)
+    resolved_name = name or _default_registry_name(run.data.params)
+
+    model_uri = f"runs:/{run_id}/{artifact_path}"
+    _log.info(
+        "Registering %s as Model Registry entry %r (stage=%s)",
+        model_uri, resolved_name, stage,
+    )
+    version = mlflow.register_model(model_uri=model_uri, name=resolved_name)
+
+    if stage:
+        client.transition_model_version_stage(
+            name=resolved_name,
+            version=version.version,
+            stage=stage,
+            archive_existing_versions=False,
+        )
+
+    return {
+        "name": resolved_name,
+        "version": str(version.version),
+        "stage": stage,
+        "source": model_uri,
+    }
+
+
+# ---------------------------------------------------------------------------
 # sweep
 # ---------------------------------------------------------------------------
 
@@ -612,6 +775,7 @@ def run_sweep(
 __all__ = [
     "run_baseline",
     "run_evaluate",
+    "run_register_policy",
     "run_sweep",
     "run_train",
     "run_validate",

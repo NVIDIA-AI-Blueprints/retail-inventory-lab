@@ -151,14 +151,25 @@ def evaluate(
         Path | None,
         typer.Option("--checkpoint", "-c", help="Path to policy checkpoint.", exists=True),
     ] = None,
+    model_uri: Annotated[
+        str | None,
+        typer.Option(
+            "--model-uri",
+            help=(
+                "MLflow model URI to load instead of a local checkpoint "
+                "(e.g. models:/<name>/Production, models:/<name>/3, "
+                "runs:/<run_id>/policy). Mutually exclusive with --checkpoint."
+            ),
+        ),
+    ] = None,
     output_dir: OutputDirOpt = None,
     trajectories: TrajectoriesOpt = False,
     verbose: VerboseOpt = False,
 ) -> None:
     """Evaluate a policy via Monte Carlo rollouts.
 
-    Without ``--checkpoint``, runs the (s,S) baseline policy from config.
-    With ``--checkpoint <path>``, loads a trained MLP policy.
+    Policy source precedence: ``--model-uri`` > ``--checkpoint`` > ``(s, S)``
+    baseline from config.
 
     With ``--output-dir``, saves ``summary.json``, ``episodes.parquet``, and
     ``node_sku_kpis.parquet`` under ``<output_dir>/<experiment_name>/<timestamp>/``
@@ -173,9 +184,60 @@ def evaluate(
             checkpoint=checkpoint,
             output_dir=output_dir,
             store_trajectories=trajectories,
+            model_uri=model_uri,
         )
     except Exception as exc:
         console.print(f"[red]Evaluation failed:[/red] {exc}")
+        raise typer.Exit(code=1) from None
+
+
+# ---------------------------------------------------------------------------
+# register-policy (Phase 4: MLflow Model Registry promotion)
+# ---------------------------------------------------------------------------
+
+
+@app.command("register-policy")
+def register_policy(
+    run_id: Annotated[
+        str, typer.Argument(help="MLflow run id whose ``policy/`` artifact to register.")
+    ],
+    name: Annotated[
+        str | None,
+        typer.Option(
+            "--name", help="Registered model name (default: derived from run params).",
+        ),
+    ] = None,
+    stage: Annotated[
+        str,
+        typer.Option(
+            "--stage",
+            help="Stage to transition the new version into (Staging/Production/Archived/None).",
+        ),
+    ] = "Staging",
+    artifact_path: Annotated[
+        str,
+        typer.Option(
+            "--artifact-path",
+            help="Run-relative artifact path that contains the logged model.",
+        ),
+    ] = "policy",
+    verbose: VerboseOpt = False,
+) -> None:
+    """Promote a run's logged policy into the MLflow Model Registry."""
+    _setup_logging(verbose)
+    from inventory_lab.run import run_register_policy
+
+    try:
+        info = run_register_policy(
+            run_id=run_id, name=name, stage=stage, artifact_path=artifact_path,
+        )
+        console.print(
+            f"[green]Registered:[/green] {info['name']} "
+            f"version {info['version']} -> stage [bold]{info['stage']}[/bold]"
+        )
+        console.print(f"  source: {info['source']}")
+    except Exception as exc:
+        console.print(f"[red]register-policy failed:[/red] {exc}")
         raise typer.Exit(code=1) from None
 
 

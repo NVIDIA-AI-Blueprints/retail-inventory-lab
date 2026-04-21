@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from inventory_lab.config.tracking import TrackingConfig
+
+if TYPE_CHECKING:
+    import torch.nn as nn
 
 _log = logging.getLogger(__name__)
 
@@ -42,6 +45,22 @@ class Tracker(Protocol):
 
     def log_artifact(self, local_path: str | Path) -> None:
         """Log a file artifact (e.g. checkpoint, summary JSON)."""
+        ...
+
+    def log_model(
+        self,
+        model: nn.Module,
+        artifact_path: str = "policy",
+        extra_state: dict[str, Any] | None = None,
+    ) -> None:
+        """Log a PyTorch model so it is loadable as ``runs:/<id>/<artifact_path>``.
+
+        Backends that have no native model-logging concept (e.g. TensorBoard)
+        should treat this as a no-op. Optional ``extra_state`` is serialized
+        via ``torch.save`` and attached alongside the model so callers can
+        recover auxiliary objects (observation/reward normalizer state,
+        action-decoder settings) that are not part of ``state_dict``.
+        """
         ...
 
     def log_summary(self, summary: dict[str, dict[str, float]]) -> None:
@@ -95,6 +114,23 @@ class CompositeTracker:
                 t.log_artifact(local_path)
             except Exception:
                 _log.warning("Tracker %s failed on log_artifact", type(t).__name__, exc_info=True)
+
+    def log_model(
+        self,
+        model: nn.Module,
+        artifact_path: str = "policy",
+        extra_state: dict[str, Any] | None = None,
+    ) -> None:
+        for t in self._trackers:
+            log_model = getattr(t, "log_model", None)
+            if log_model is None:
+                continue
+            try:
+                log_model(model, artifact_path=artifact_path, extra_state=extra_state)
+            except Exception:
+                _log.warning(
+                    "Tracker %s failed on log_model", type(t).__name__, exc_info=True,
+                )
 
     def log_summary(self, summary: dict[str, dict[str, float]]) -> None:
         for t in self._trackers:
