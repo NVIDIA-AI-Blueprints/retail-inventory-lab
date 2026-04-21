@@ -1,0 +1,38 @@
+name: gpu_batched_ts1
+device: cuda:0
+# device: cpu
+dtype: float32
+num_envs: 65536
+# num_envs: 32
+episode_horizon: 90
+reset_mode: masked_batched_reset
+on_device_metrics: true
+profile_step_timing: true
+strict_determinism: false
+
+initial_inventory_source: policy_S
+
+supplier_model:
+  mode: uncapacitated
+  infinite_stock: true
+
+notes:
+  description: >
+    Simulator execution settings for the ts1 (test_structure_1) scenario on a
+    single GPU. ts1 has N=18, E=25, K=40, |F|≈1000, obs_dim≈1921, which is
+    roughly 20-30x the per-env tensor footprint of the baseline scenario.
+    num_envs=65536 (doubled from the previous 32768 after the 32768 run was
+    observed to use only ~32 GB of the 92 GB H100). At 65536 envs the rollout
+    buffer (T*B*obs_dim and T*B*|F|) and SimState pipeline tensor
+    (B*E*K*L_max) together sit around ~64 GB resident, leaving ~28 GB
+    headroom for PPO update activations and allocator transients. If you
+    see OOM during the PPO update phase, drop num_envs back to 49152 or
+    lower minibatch_size in the training config. Validate correctness and
+    throughput on one GPU first before introducing multi-GPU rollout or
+    training complexity.
+    initial_inventory_source=policy_S derives per-node per-SKU starting
+    inventory from the S (order-up-to) level in the baseline (s,S) policy.
+    Supplier inventory uses the uncapacitated infinite-stock model
+    (inventory is never decremented).
+    Pipeline inventory is initialized to zero at episode start.
+    See docs/data_contract.md for the supplier model and initial inventory spec.

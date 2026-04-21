@@ -1,0 +1,69 @@
+name: ppo_mlp_small_ts1
+algorithm: ppo
+
+policy:
+  family: mlp
+  hidden_sizes: [256, 256]
+  activation: relu
+
+optimizer:
+  name: adam
+  lr: 2.0e-4
+  lr_schedule: linear               # decay to 0 over training; stabilizes late-stage clip_frac/KL
+  eps: 1.0e-5
+
+training:
+  total_steps: 8000000000             # 8.0B env steps -> ~1271 updates at 6.29M steps/rollout (num_envs=65536, T=96)
+  rollout_length: 96
+  minibatch_size: 65536
+  update_epochs: 2                   # halved from 4: with num_envs doubled to 65536, grad-steps/rollout stays ~192
+  gamma: 0.997                       # near-undiscounted: 0.997^90 ≈ 0.76 at episode end
+  gae_lambda: 0.95
+  clip_ratio: 0.2
+  value_loss_coef: 0.5
+  entropy_coef: 0.0005               # 10x lower: action_dim≈1000 makes the per-sample entropy bonus dominate the policy gradient at the old 0.005, driving entropy/std and clip_frac upward over training
+  max_grad_norm: 0.5
+  normalize_advantages: true
+  normalize_rewards: true
+  normalize_observations: true
+  log_std_min: -2.0                  # std ≈ 0.14 floor
+  log_std_max: 1.5                   # std ≈ 4.48 ceiling (prevents overly noisy actions)
+
+action:
+  method: softplus     # clamp | softplus | relu
+  scale: 30.0          # multiplicative scaling post-non-negativity
+  round_to_int: true   # integer projection for replenishment quantities
+
+runtime:
+  device: cuda:0
+  mixed_precision: true
+  checkpoint_every_updates: 100
+  log_every_updates: 2
+  eval_every_updates: 100             # tighter visibility into the second learning stage
+  eval_episodes: 1000
+  early_stop_patience: 0             # disabled; let full training budget run
+
+notes:
+  description: >
+    PPO config for the ts1 (test_structure_1) scenario. ts1's larger
+    obs_dim (~1921) and action_dim (~1000) make the baseline rollout shape
+    (num_envs=196608 x rollout_length=128) infeasible on a single H100:
+    the rollout buffer alone would exceed 350 GB. This config pairs with
+    configs/simulator/gpu_batched_ts1.yaml (num_envs=65536) and uses
+    rollout_length=96 to better utilize a 92 GB GPU. minibatch_size=65536
+    keeps the PPO update phase compute-bound rather than launch-bound on
+    the 1921 -> 256 -> 256 -> 1000 MLP under mixed precision.
+    With 65536 envs x 96 rollout = ~6.29M steps/rollout, 8.0B total env
+    steps yields ~1271 PPO updates.
+
+    Stability tuning (vs. the earlier 32768/4-epoch/0.005-entropy variant):
+    earlier runs showed entropy growing monotonically (534 -> 1084 over
+    750 updates), clip_frac drifting from ~0.15 to a sustained 0.4-0.55
+    band, and KL spikes to 0.13-0.21. Root cause was the entropy bonus
+    dominating the policy gradient at action_dim≈1000 (effective bonus
+    ~5+ per sample) combined with ~192 SGD steps/rollout (4 epochs x 48
+    minibatches) drifting too far from pi_old each update. Fix:
+    entropy_coef 0.005 -> 0.0005, update_epochs 4 -> 2, lr_schedule
+    constant -> linear. Doubling num_envs to 65536 keeps grad-steps per
+    rollout near 192 while doubling samples per update for better
+    gradient quality and GPU utilization (~32 GB -> ~64 GB resident).
