@@ -11,7 +11,7 @@ bash Anaconda3-2024.06-1-Linux-x86_64.sh -b -p "$HOME/anaconda3"
 source "$HOME/anaconda3/bin/activate"
 
 # Create the environment from YAML
-conda env create -f env-name.yaml
+conda env create -f environment.yaml
 
 # Activate the environment
 conda activate inventory-lab
