@@ -40,6 +40,10 @@ runs/
 tb_logs/
 tensorboard/
 
+# MLflow (system-of-record local file store)
+mlruns/
+mlflow.db
+
 # Weights & Biases
 wandb/
 

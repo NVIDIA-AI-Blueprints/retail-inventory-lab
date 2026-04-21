@@ -9,6 +9,92 @@ propagation, a real tracking-server topology, model registry usage, and
 sweep integration. This document sequences that work into five phases that
 each ship a complete end-to-end working state.
 
+## Status
+
+| Phase | Status | Notes |
+| --- | --- | --- |
+| Phase 1 — Turn it on | **Complete** | Both shipped experiments wire `tracking: configs/tracking/mlflow.yaml`; README has an "Experiment tracking" section; `mlruns/` is gitignored; integration test asserts both backends are present per shipped experiment. |
+| Phase 2 — Artifact propagation | **Next** | Wire `tracker.log_artifact(...)` into the PPO checkpoint save path, the eval JSON write path, and a one-shot resolved-config snapshot at run start. |
+| Phase 3 — Tracking server topology | Pending | Requires Phase 2. |
+| Phase 4 — Model Registry | Pending | Requires Phase 2. |
+| Phase 5 — Sweeps and nested runs | Pending | Requires Phases 3 + 4. |
+
+### Phase 1 — what shipped
+
+- `configs/experiments/baseline_experiment.yaml` and
+  `configs/experiments/ts1_experiment.yaml` now reference
+  `tracking: configs/tracking/mlflow.yaml`. The reference config keeps
+  `tensorboard.enabled: true`, so this is purely additive (TensorBoard
+  invariant preserved).
+- `.gitignore` now ignores `mlruns/` and `mlflow.db`.
+- `README.md` has a new "Experiment tracking" section covering: the
+  default local artifact location, the exact `mlflow ui` launch command
+  and URL, that `mlflow` is already a dep, how to filter to the
+  `inventory-lab` experiment in the UI, the `project: inventory-lab`
+  tag, and the side-by-side TensorBoard equivalent.
+- New integration test
+  `TestExperimentConfigTracking.test_shipped_experiments_enable_both_backends`
+  loads every `configs/experiments/*.yaml` and asserts the resulting
+  `CompositeTracker` contains **both** a `TensorBoardTracker` and an
+  `MLflowTracker`. This is the Phase 1 test prescribed in §4 of this
+  doc.
+- No source code changes — the sub-config resolver at
+  `src/inventory_lab/config/experiment.py` L192-196 already accepted a
+  path string for `tracking:`.
+
+### Phase 1 exit criteria — verification
+
+1. **MLflow run appears under `mlruns/` with params and per-update
+   metrics.** Verified mechanically by
+   `TestRunBaselineTracking::test_baseline_produces_mlflow_run`
+   (existing test, still passing). A user-facing check: run
+   `inventory-lab train configs/experiments/baseline_experiment.yaml`
+   and inspect `mlruns/`.
+2. **Startup log shows both `TensorBoard tracker enabled` and
+   `MLflow tracker enabled` lines.** Guaranteed by the factory at
+   `src/inventory_lab/tracking/tracker.py` L141 and L148-152 once both
+   backends are enabled in config — which is now the shipped default.
+3. **TensorBoard scalar content unchanged vs. baseline.** No code path
+   touched; only YAML/README/gitignore/test additions. The standing
+   non-regression criterion is satisfied by construction.
+4. **A new contributor can find a run in the MLflow UI from the README
+   alone.** The README "Experiment tracking" section now contains the
+   exact launch command, URL, experiment name, and tag filter.
+
+### Next: Phase 2 — Artifact propagation
+
+The next phase to implement is **Phase 2** as specified in §3 below.
+Concrete checklist for the implementer:
+
+1. **PPO checkpoint artifacts.** In
+   `src/inventory_lab/training/ppo.py`, locate the existing
+   `Checkpoint saved: runs/<run>/checkpoint_NNNNNN.pt` write site and
+   call `tracker.log_artifact(<path>)` immediately after the local
+   write succeeds. Do **not** remove or move the local-disk write —
+   `runs/<run>/` remains the canonical on-disk path.
+2. **Eval summary JSON artifact.** In
+   `src/inventory_lab/evaluation/reporting.py`, after the eval summary
+   JSON is written to local disk, call `tracker.log_artifact(<path>)`.
+3. **Resolved-config snapshot at run start.** Once per run (in the
+   trainer / runner entrypoint, immediately after
+   `tracker.start_run(...)`), serialize the fully resolved
+   `ExperimentConfig` to a temp file and `log_artifact` it. This makes
+   every MLflow run reproducible from the artifact alone.
+4. **Tests (per §4 test plan).** Add a test that asserts
+   `tracker.log_artifact` is called for each checkpoint save and each
+   eval summary write. Use a fake/spy tracker rather than driving real
+   MLflow.
+5. **Invariant checks (standing).** TensorBoard event content
+   unchanged; local `runs/<name>/checkpoint_*.pt` files unchanged in
+   contents; MLflow failures still caught by the L75-76 try/except in
+   `CompositeTracker`.
+
+Risks called out in §3 Phase 2 (large checkpoint upload latency, ~2x
+local disk usage under file store) apply unchanged — note them in the
+Phase 2 PR description.
+
+---
+
 ## Guiding principle (non-negotiable)
 
 **TensorBoard remains the live monitoring backend. MLflow becomes the

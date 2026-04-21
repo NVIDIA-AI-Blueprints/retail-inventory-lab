@@ -114,6 +114,68 @@ Tests are device-parametrized: core tests run on both CPU and CUDA when
 available. The `device` fixture returns `"cuda:0"` when available, else `"cpu"`.
 The scaled `test_structure_1` scenario lives in `tests/test_ts1_structure.py`; use the explicit path above when you want the full larger-topology validation, even if you also use marker-based subsets.
 
+## Experiment tracking
+
+Every shipped experiment under `configs/experiments/` logs to **both**
+backends by default via `tracking: configs/tracking/mlflow.yaml`:
+
+- **TensorBoard** is the live monitoring backend. Scalar curves stream to
+  `runs/<run_name>/` during training and are scrubbable in real time.
+- **MLflow** is the system of record. Per-run params, metrics, and
+  (Phase 2 onward) artifacts land under `mlruns/` relative to the repo
+  root.
+
+Both backends run side-by-side via `CompositeTracker`. A failure in one
+(e.g. MLflow server unreachable) cannot break or slow the other; see
+`src/inventory_lab/tracking/tracker.py`.
+
+`mlflow` is already a hard dependency (`pyproject.toml`,
+`mlflow>=2.10`) — no extra install step is required.
+
+### Viewing a training run
+
+Train as usual:
+
+```bash
+inventory-lab train configs/experiments/baseline_experiment.yaml
+```
+
+The startup log will show two enabled backends:
+
+```
+TensorBoard tracker enabled (log_dir=runs)
+MLflow tracker enabled (uri=mlruns, experiment=inventory-lab)
+```
+
+Open the live scalar dashboards in TensorBoard:
+
+```bash
+tensorboard --logdir runs
+# browse http://127.0.0.1:6006
+```
+
+Browse historical runs, params, and tags in the MLflow UI:
+
+```bash
+mlflow ui --backend-store-uri ./mlruns
+# browse http://127.0.0.1:5000
+```
+
+### Finding your run in the MLflow UI
+
+The reference tracking config (`configs/tracking/mlflow.yaml`) sets:
+
+- `experiment_name: inventory-lab` — pick this from the left-hand
+  experiment list.
+- `tags: { project: inventory-lab }` — usable as a filter expression
+  (`tags.project = "inventory-lab"`) in the run search bar.
+- `run_name: null` — MLflow auto-generates a friendly run name; the
+  experiment's `metadata.name` (e.g. `baseline_structure_single_gpu`)
+  is also recorded as a param so you can search by it.
+
+Use TensorBoard for live scalars during training; use MLflow for browsing
+historical runs and (Phase 2+) downloading artifacts.
+
 ## Configuration
 
 All behavior is driven by composable YAML configs:

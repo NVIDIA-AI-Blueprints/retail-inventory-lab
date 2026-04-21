@@ -422,13 +422,45 @@ class TestCreateTracker:
 class TestExperimentConfigTracking:
     """ExperimentConfig with optional tracking field."""
 
-    def test_tracking_is_none_by_default(self) -> None:
+    def test_shipped_experiments_enable_both_backends(self) -> None:
+        """Phase 1: every shipped experiment YAML must wire both TensorBoard
+        and MLflow via the reference tracking config."""
         from inventory_lab.config.experiment import load_experiment
+        from inventory_lab.tracking.tensorboard_tracker import TensorBoardTracker
+        from inventory_lab.tracking.tracker import create_tracker
 
-        config = load_experiment(
-            Path(__file__).parent.parent / "configs" / "experiments" / "baseline_experiment.yaml"
+        experiments_dir = (
+            Path(__file__).parent.parent / "configs" / "experiments"
         )
-        assert config.tracking is None
+        yaml_files = sorted(experiments_dir.glob("*.yaml"))
+        assert yaml_files, "expected at least one shipped experiment YAML"
+
+        for yaml_file in yaml_files:
+            config = load_experiment(yaml_file)
+            assert config.tracking is not None, (
+                f"{yaml_file.name} must declare a `tracking:` key (Phase 1)"
+            )
+            assert config.tracking.tensorboard.enabled is True, (
+                f"{yaml_file.name} must keep TensorBoard enabled (invariant)"
+            )
+            assert config.tracking.mlflow.enabled is True, (
+                f"{yaml_file.name} must enable MLflow (Phase 1)"
+            )
+
+            ct = create_tracker(config.tracking)
+            backend_types = {type(t).__name__ for t in ct.trackers}
+            assert "TensorBoardTracker" in backend_types, (
+                f"{yaml_file.name} must produce a TensorBoardTracker"
+            )
+            # MLflowTracker is present when mlflow is importable (it is, per
+            # pyproject.toml). If the import path ever regresses we want to
+            # know.
+            assert "MLflowTracker" in backend_types, (
+                f"{yaml_file.name} must produce an MLflowTracker"
+            )
+            # And confirm the TB instance is the real one, not a stub.
+            tb = next(t for t in ct.trackers if isinstance(t, TensorBoardTracker))
+            assert tb is not None
 
     def test_tracking_from_dict(self) -> None:
         cfg = TrackingConfig(

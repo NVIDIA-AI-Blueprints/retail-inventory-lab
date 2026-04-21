@@ -19,6 +19,7 @@ policy: configs/policies/ss_policy_ts1.yaml
 simulator: configs/simulator/gpu_batched_ts1.yaml
 training: configs/training/ppo_small_ts1.yaml
 evaluation: configs/evaluation/monte_carlo.yaml
+tracking: configs/tracking/mlflow.yaml
 
 execution:
   mode: train
