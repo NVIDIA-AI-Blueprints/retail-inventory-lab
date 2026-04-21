@@ -41,8 +41,8 @@ removes, weakens, or gates TensorBoard.**
 | --- | --- | --- |
 | Phase 1 — Turn it on | **Complete** | Both shipped experiments wire `tracking: configs/tracking/mlflow.yaml`; README has "Experiment tracking" section; `mlruns/` gitignored; integration test asserts both backends present. |
 | Phase 2 — Artifact propagation | **Complete** | PPO `save_checkpoint` calls `tracker.log_artifact`; `save_results` propagates `summary.json` + `manifest.json`; `_snapshot_resolved_config` logs a `resolved_config.json` once per run (train + evaluate). |
-| Phase 3 — Tracking server topology | **Next** | Requires Phase 2. |
-| Phase 4 — Model Registry | Pending | Requires Phase 2. |
+| Phase 3 — Tracking server topology | **Complete** | `MLFLOW_TRACKING_URI` and `MLFLOW_ARTIFACT_URI` env vars override `MLflowConfig` at tracker construction; README documents dev/persistent/team-shared tiers, team-server browsing, and the soft-fallback contract. |
+| Phase 4 — Model Registry | **Next** | Requires Phase 2. |
 | Phase 5 — Sweeps and nested runs | Pending | Requires Phases 3 + 4. |
 
 ### Phase 1 — what shipped
@@ -132,6 +132,66 @@ per-backend failures.
 
 Carry forward the §3 Phase 2 risks (large checkpoint upload latency, ~2x
 local disk usage under file store) into the PR description.
+
+### Phase 3 — what shipped
+
+- `MLflowConfig` (`src/inventory_lab/config/tracking.py`) gained an
+  optional `artifact_location: str | None` field (default `None`).
+  Existing YAMLs are unaffected; `extra="forbid"` is unchanged.
+- `MLflowTracker.__init__`
+  (`src/inventory_lab/tracking/mlflow_tracker.py`) resolves
+  `MLFLOW_TRACKING_URI` and `MLFLOW_ARTIFACT_URI` env vars (constants
+  `ENV_TRACKING_URI` / `ENV_ARTIFACT_URI` exported from the module) and
+  uses them to override `MLflowConfig.tracking_uri` /
+  `MLflowConfig.artifact_location`. Resolved values are exposed on the
+  tracker as `tracking_uri` and `artifact_location` properties for
+  observability.
+- The env-var values are **snapshotted once at module import** into
+  `_INITIAL_TRACKING_URI` / `_INITIAL_ARTIFACT_URI`. This is load-bearing:
+  `mlflow.set_tracking_uri(...)` mutates `os.environ[MLFLOW_TRACKING_URI]`
+  as a side effect, so a naive per-construction `os.environ.get` would
+  cause the first tracker built in a process to clobber the YAML default
+  of every subsequent tracker. The snapshot captures the user's actual
+  shell-set override and is immune to MLflow's own writes. Tests
+  simulating an override patch the module attribute directly.
+- When `experiment_name` is set, an `artifact_location` (from env or
+  YAML) is passed to `mlflow.create_experiment` only when the experiment
+  doesn't already exist — MLflow pins `artifact_location` at creation,
+  so existing experiments retain their original artifact root. The
+  README calls this out explicitly.
+- `create_tracker` (`src/inventory_lab/tracking/tracker.py`) now logs
+  the resolved `uri` / `artifact_location` from the constructed
+  `MLflowTracker` so the startup log surfaces what the env var actually
+  pointed at.
+- README "Experiment tracking" section gained three new subsections:
+  "Tracking server topology" (dev / persistent / team-shared table +
+  invocation examples), "Viewing experiments on the team server", and
+  "Fallback when the tracking server is unreachable" (documents the
+  L75-76 try/except soft-fallback and the `MLFLOW_TRACKING_URI=mlruns`
+  re-run pattern).
+- No source changes touch `tensorboard_tracker.py`, `TensorBoardConfig`,
+  the `runs/` layout, or `CompositeTracker` ordering / try/except. The
+  TensorBoard `log_dir` remains local under `runs/` regardless of which
+  MLflow tier is selected.
+
+**Tests added** (`tests/test_tracking.py::TestMLflowTracker`):
+
+- `test_tracking_uri_env_var_overrides_yaml` — `MLFLOW_TRACKING_URI`
+  overrides `MLflowConfig.tracking_uri` at construction; the resolved
+  value is what `mlflow.set_tracking_uri` receives.
+- `test_tracking_uri_yaml_used_when_env_unset` — YAML default is
+  preserved when no env override is present.
+- `test_artifact_uri_env_var_creates_experiment_with_location` —
+  `MLFLOW_ARTIFACT_URI` is forwarded to `create_experiment` when the
+  experiment doesn't exist yet.
+- `test_artifact_uri_skips_create_when_experiment_exists` — existing
+  experiments are never re-created (MLflow contract).
+- `test_artifact_location_yaml_default` — YAML
+  `artifact_location` is honored when no env override is present.
+
+**Standing TensorBoard non-regression.** No code path touched here can
+affect TensorBoard scalar writes; per-backend isolation in
+`CompositeTracker` is unchanged.
 
 ---
 

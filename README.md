@@ -182,6 +182,85 @@ The reference tracking config (`configs/tracking/mlflow.yaml`) sets:
 Use TensorBoard for live scalars during training; use MLflow for browsing
 historical runs and (Phase 2+) downloading artifacts.
 
+### Tracking server topology
+
+The same shipped experiment YAML targets three deployment tiers without a
+config edit. The MLflow client honors the standard
+`MLFLOW_TRACKING_URI` env var; we additionally honor `MLFLOW_ARTIFACT_URI`
+as the `artifact_location` for newly created experiments. TensorBoard
+`log_dir` stays under `runs/` regardless of tier.
+
+| Tier | `MLFLOW_TRACKING_URI` | `MLFLOW_ARTIFACT_URI` | Use case |
+| --- | --- | --- | --- |
+| Dev (default, no env vars) | `mlruns` (local file store) | colocated under `mlruns/` | Single-user, ephemeral |
+| Persistent single-machine | `sqlite:///mlflow.db` | e.g. `/var/mlflow/artifacts` | Single-user, durable |
+| Team-shared | `http://mlflow.<org>.internal:5000` (Postgres-backed) | `s3://…`, `gs://…`, or `azure://…` | Multi-user, system-of-record |
+
+YAML is the default; environment variables override. Set the env vars on
+the shell **before** launching `inventory-lab` (the values are snapshotted
+once at module import, since `mlflow.set_tracking_uri` itself writes
+`MLFLOW_TRACKING_URI` and would otherwise leak between trackers in the
+same process). Examples:
+
+```bash
+# Persistent single-machine tier — same train command, durable backend.
+MLFLOW_TRACKING_URI=sqlite:///$PWD/mlflow.db \
+MLFLOW_ARTIFACT_URI=$PWD/mlflow-artifacts \
+inventory-lab train configs/experiments/baseline_experiment.yaml
+
+# Team-shared tier — point at the org's MLflow server and object store.
+MLFLOW_TRACKING_URI=http://mlflow.example.internal:5000 \
+MLFLOW_ARTIFACT_URI=s3://inventory-lab-mlflow/artifacts \
+inventory-lab train configs/experiments/baseline_experiment.yaml
+```
+
+The startup log surfaces the resolved values so you can confirm where
+the run will land:
+
+```
+MLflow tracker enabled (uri=http://mlflow.example.internal:5000, experiment=inventory-lab, artifact_location=s3://inventory-lab-mlflow/artifacts)
+```
+
+Note: `MLFLOW_ARTIFACT_URI` is consulted only when MLflow first creates
+the experiment. To repoint an existing experiment to a new artifact root,
+create a new experiment (e.g. `experiment_name: inventory-lab-v2`) with
+the new `MLFLOW_ARTIFACT_URI` set.
+
+### Viewing experiments on the team server
+
+When a team server is configured, point the MLflow UI client at the same
+URI to browse runs without copying any local files:
+
+```bash
+# From any developer machine — read-only by default.
+mlflow ui --backend-store-uri http://mlflow.example.internal:5000
+# browse http://127.0.0.1:5000
+
+# Or open the server's own UI directly in a browser:
+#   http://mlflow.example.internal:5000
+```
+
+TensorBoard remains a per-machine tool: each developer scrubs their own
+local `runs/` directory with `tensorboard --logdir runs`. Team-shared
+historical browsing happens in MLflow.
+
+### Fallback when the tracking server is unreachable
+
+`CompositeTracker` isolates per-backend failures
+(`src/inventory_lab/tracking/tracker.py` L75-76 try/except), so an
+unreachable MLflow server **degrades to "no system-of-record write" while
+TensorBoard logging and the local checkpoint/eval JSON writes continue
+unchanged**. Training does not abort and `runs/<name>/` artifacts on
+disk are intact.
+
+To force the local file store explicitly (e.g. while the team server is
+down) re-run with the env var pointed at the local path:
+
+```bash
+MLFLOW_TRACKING_URI=mlruns \
+inventory-lab train configs/experiments/baseline_experiment.yaml
+```
+
 ## Configuration
 
 All behavior is driven by composable YAML configs:

@@ -144,11 +144,13 @@ def create_tracker(config: TrackingConfig | None = None) -> CompositeTracker:
         try:
             from inventory_lab.tracking.mlflow_tracker import MLflowTracker
 
-            backends.append(MLflowTracker(config.mlflow))
+            mlflow_tracker = MLflowTracker(config.mlflow)
+            backends.append(mlflow_tracker)
             _log.info(
-                "MLflow tracker enabled (uri=%s, experiment=%s)",
-                config.mlflow.tracking_uri,
+                "MLflow tracker enabled (uri=%s, experiment=%s, artifact_location=%s)",
+                mlflow_tracker.tracking_uri,
                 config.mlflow.experiment_name,
+                mlflow_tracker.artifact_location,
             )
         except ImportError:
             _log.warning(

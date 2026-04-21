@@ -24,12 +24,20 @@ class MLflowConfig(BaseModel):
 
     MLflow is opt-in: if the ``mlflow`` package is not installed,
     the tracker logs a warning and skips MLflow logging.
+
+    The ``tracking_uri`` and ``artifact_location`` fields are the YAML
+    defaults; they are overridden at tracker construction by the
+    ``MLFLOW_TRACKING_URI`` and ``MLFLOW_ARTIFACT_URI`` environment
+    variables when those are set. This lets the same shipped config
+    target a local file store on a developer laptop and a remote
+    tracking server in CI / a shared deployment without a config edit.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = False
     tracking_uri: str = "mlruns"
+    artifact_location: str | None = None
     experiment_name: str | None = None
     run_name: str | None = None
     tags: dict[str, str] = {}

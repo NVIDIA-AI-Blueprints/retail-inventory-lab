@@ -9,6 +9,7 @@ works without MLflow installed.
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -18,16 +19,57 @@ from inventory_lab.config.tracking import MLflowConfig
 
 _log = logging.getLogger(__name__)
 
+#: Environment variable that overrides ``MLflowConfig.tracking_uri`` at
+#: tracker construction. Honored by the official MLflow client too.
+ENV_TRACKING_URI = "MLFLOW_TRACKING_URI"
+
+#: Environment variable that overrides ``MLflowConfig.artifact_location``
+#: at tracker construction. Used as the ``artifact_location`` argument to
+#: ``mlflow.create_experiment`` for new experiments. It does NOT migrate
+#: an existing experiment's artifact root — MLflow pins that at creation.
+ENV_ARTIFACT_URI = "MLFLOW_ARTIFACT_URI"
+
+# Snapshot the env-var values at module import time. ``mlflow.set_tracking_uri``
+# mutates ``os.environ[MLFLOW_TRACKING_URI]`` as a side effect, so reading
+# the env var fresh on every ``MLflowTracker.__init__`` call would treat
+# the previous tracker's URI as a user-set override and clobber the YAML
+# default of subsequent trackers in the same process. Snapshotting once
+# captures the user's actual override (set on the shell before launching
+# ``inventory-lab train``) and is immune to MLflow's own writes. Tests
+# that need to simulate a user-set override should ``monkeypatch.setattr``
+# these module attributes (see ``tests/test_tracking.py``).
+_INITIAL_TRACKING_URI: str | None = os.environ.get(ENV_TRACKING_URI) or None
+_INITIAL_ARTIFACT_URI: str | None = os.environ.get(ENV_ARTIFACT_URI) or None
+
 
 class MLflowTracker:
     """MLflow implementation of the Tracker protocol."""
 
     def __init__(self, config: MLflowConfig) -> None:
         self._config = config
-        mlflow.set_tracking_uri(config.tracking_uri)
+        self._tracking_uri = _INITIAL_TRACKING_URI or config.tracking_uri
+        self._artifact_location = _INITIAL_ARTIFACT_URI or config.artifact_location
+        mlflow.set_tracking_uri(self._tracking_uri)
         if config.experiment_name:
+            if self._artifact_location:
+                existing = mlflow.get_experiment_by_name(config.experiment_name)
+                if existing is None:
+                    mlflow.create_experiment(
+                        config.experiment_name,
+                        artifact_location=self._artifact_location,
+                    )
             mlflow.set_experiment(config.experiment_name)
         self._run: mlflow.ActiveRun | None = None
+
+    @property
+    def tracking_uri(self) -> str:
+        """Resolved tracking URI (env-var override applied)."""
+        return self._tracking_uri
+
+    @property
+    def artifact_location(self) -> str | None:
+        """Resolved artifact location (env-var override applied)."""
+        return self._artifact_location
 
     def start_run(
         self,

@@ -362,6 +362,115 @@ class TestMLflowTracker:
         self._mock.end_run.assert_called_once()
         assert tracker._run is None
 
+    def test_tracking_uri_env_var_overrides_yaml(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Phase 3: ``MLFLOW_TRACKING_URI`` (snapshotted at module import)
+        overrides ``MLflowConfig.tracking_uri`` at construction.
+
+        The snapshot pattern (see ``mlflow_tracker._INITIAL_TRACKING_URI``)
+        exists because ``mlflow.set_tracking_uri`` mutates the env var as a
+        side effect — re-reading ``os.environ`` per construction would
+        clobber YAML defaults for any tracker built after the first one.
+        Tests simulate the user-set override by patching the snapshot.
+        """
+        monkeypatch.setattr(
+            self._mod, "_INITIAL_TRACKING_URI", "http://team-server:5000",
+        )
+        cfg = MLflowConfig(enabled=True, tracking_uri="mlruns")
+        tracker = self._mod.MLflowTracker(cfg)
+        assert tracker.tracking_uri == "http://team-server:5000"
+        self._mock.set_tracking_uri.assert_called_with("http://team-server:5000")
+
+    def test_tracking_uri_yaml_used_when_env_unset(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """YAML default is honored when no env override is present."""
+        monkeypatch.setattr(self._mod, "_INITIAL_TRACKING_URI", None)
+        cfg = MLflowConfig(enabled=True, tracking_uri="mlruns")
+        tracker = self._mod.MLflowTracker(cfg)
+        assert tracker.tracking_uri == "mlruns"
+        self._mock.set_tracking_uri.assert_called_with("mlruns")
+
+    def test_subsequent_tracker_yaml_default_survives_prior_set_uri(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Constructing one tracker must not turn its tracking URI into a
+        de facto override for the next tracker.
+
+        Regression guard: ``mlflow.set_tracking_uri`` writes
+        ``MLFLOW_TRACKING_URI`` as a side effect, so a naive
+        ``os.environ.get`` per construction would observe the first
+        tracker's URI and clobber the second tracker's YAML default.
+        """
+        monkeypatch.setattr(self._mod, "_INITIAL_TRACKING_URI", None)
+        # First tracker pins the (mocked) global URI.
+        first = self._mod.MLflowTracker(
+            MLflowConfig(enabled=True, tracking_uri="mlruns"),
+        )
+        assert first.tracking_uri == "mlruns"
+        # Second tracker must still resolve to its own YAML default.
+        second = self._mod.MLflowTracker(
+            MLflowConfig(enabled=True, tracking_uri="sqlite:///x.db"),
+        )
+        assert second.tracking_uri == "sqlite:///x.db"
+
+    def test_artifact_uri_env_var_creates_experiment_with_location(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """``MLFLOW_ARTIFACT_URI`` is passed to ``create_experiment`` when the
+        experiment doesn't already exist."""
+        monkeypatch.setattr(
+            self._mod, "_INITIAL_ARTIFACT_URI", "s3://bucket/artifacts",
+        )
+        self._mock.get_experiment_by_name.return_value = None
+        cfg = MLflowConfig(
+            enabled=True,
+            tracking_uri="http://team:5000",
+            experiment_name="phase3-exp",
+        )
+        tracker = self._mod.MLflowTracker(cfg)
+        assert tracker.artifact_location == "s3://bucket/artifacts"
+        self._mock.create_experiment.assert_called_once_with(
+            "phase3-exp", artifact_location="s3://bucket/artifacts",
+        )
+        self._mock.set_experiment.assert_called_with("phase3-exp")
+
+    def test_artifact_uri_skips_create_when_experiment_exists(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Existing experiments keep their original artifact root — MLflow
+        pins ``artifact_location`` at creation."""
+        monkeypatch.setattr(
+            self._mod, "_INITIAL_ARTIFACT_URI", "s3://bucket/artifacts",
+        )
+        self._mock.get_experiment_by_name.return_value = MagicMock()
+        cfg = MLflowConfig(
+            enabled=True,
+            tracking_uri="http://team:5000",
+            experiment_name="phase3-exp",
+        )
+        self._mod.MLflowTracker(cfg)
+        self._mock.create_experiment.assert_not_called()
+        self._mock.set_experiment.assert_called_with("phase3-exp")
+
+    def test_artifact_location_yaml_default(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """YAML ``artifact_location`` is honored when no env override exists."""
+        monkeypatch.setattr(self._mod, "_INITIAL_ARTIFACT_URI", None)
+        self._mock.get_experiment_by_name.return_value = None
+        cfg = MLflowConfig(
+            enabled=True,
+            experiment_name="yaml-exp",
+            artifact_location="/var/mlflow/artifacts",
+        )
+        tracker = self._mod.MLflowTracker(cfg)
+        assert tracker.artifact_location == "/var/mlflow/artifacts"
+        self._mock.create_experiment.assert_called_once_with(
+            "yaml-exp", artifact_location="/var/mlflow/artifacts",
+        )
+
 
 # ---------------------------------------------------------------------------
 # Factory
