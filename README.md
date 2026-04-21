@@ -22,7 +22,13 @@ Isaac Sim is not a runtime dependency.
 conda env create -f environment.yaml
 conda activate inventory-lab
 pip install -e ".[dev]"
+git config core.hooksPath .githooks
 ```
+
+The final step activates `.githooks/commit-msg`, which appends a
+`Co-Authored-By: Claude <claude@anthropic.com>` trailer to every commit.
+The hook is idempotent (won't duplicate an existing trailer) but is
+per-clone — fresh clones must run it once.
 
 Verify the installation:
 
