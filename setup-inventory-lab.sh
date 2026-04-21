@@ -21,3 +21,6 @@ pip install -e ".[dev]"
 
 # Reinstall pinned setuptools and tensorboard
 python -m pip install --force-reinstall "setuptools<70" tensorboard
+
+# Install Claude CLI
+curl -fsSL https://claude.ai/install.sh | bash
