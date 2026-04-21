@@ -9,6 +9,32 @@ propagation, a real tracking-server topology, model registry usage, and
 sweep integration. This document sequences that work into five phases that
 each ship a complete end-to-end working state.
 
+## Delivery rule (process)
+
+**Each phase ships as its own pull request.** No phase may piggy-back on
+another phase's PR, even when scoped as a one-line YAML change. This
+keeps the TensorBoard non-regression check, the per-phase exit criteria,
+and the test-coverage delta in §4 mechanically reviewable in isolation.
+
+Concretely, per phase:
+
+1. Branch from the latest `main` (e.g. `mlflow-phase-2-artifacts`).
+2. Implement only the scope of that phase (see §3). Do not bundle
+   speculative work from later phases.
+3. Update this document's **Status** table and the per-phase "what
+   shipped" subsection in the same PR.
+4. Open one PR per phase. Title prefix: `ml-flow Phase N: <goal>`.
+5. PR description must explicitly state: (a) which phase, (b) the exit
+   criteria from §3 with evidence each is met, (c) the standing
+   TensorBoard non-regression check from §3, (d) the test-coverage
+   delta from §4 added in this PR.
+6. Per the **Phase Boundary Rule** in `CLAUDE.md`: stop after the PR
+   merges and wait for explicit approval before branching for the next
+   phase. Do not auto-start.
+
+Note: Phase 1 was merged directly to `main` (commit `5aae393`) before
+this rule was added; Phases 2-5 follow the per-phase PR rule.
+
 ## Status
 
 | Phase | Status | Notes |
