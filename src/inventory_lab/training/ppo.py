@@ -573,6 +573,12 @@ class PPOTrainer:
             ckpt["rng"]["torch_cuda"] = torch.cuda.get_rng_state(self.device)
         torch.save(ckpt, path)
         logger.info("Checkpoint saved: %s", path)
+        # Phase 2: propagate the checkpoint to the experiment tracker
+        # (e.g. MLflow artifacts).  CompositeTracker isolates per-backend
+        # failures, so a misconfigured/unreachable MLflow server cannot
+        # affect local-disk persistence above.
+        if self._tracker is not None:
+            self._tracker.log_artifact(path)
 
     def load_checkpoint(self, path: Path) -> dict[str, Any]:
         """Load policy, optimizer, and RNG state from checkpoint.

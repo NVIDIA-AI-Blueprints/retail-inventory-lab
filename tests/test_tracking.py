@@ -554,6 +554,195 @@ class TestRunBaselineTracking:
         assert len(runs) >= 1
 
 
+class TestPhase2ArtifactPropagation:
+    """Phase 2: artifacts (checkpoints, eval JSON, resolved config) are
+    propagated via ``tracker.log_artifact`` while local-disk persistence
+    is unchanged."""
+
+    def test_ppo_checkpoint_calls_log_artifact(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """``PPOTrainer.save_checkpoint`` propagates the saved file via the
+        tracker after the local write succeeds."""
+        from types import SimpleNamespace
+
+        from inventory_lab.training import ppo as ppo_module
+        from inventory_lab.training.ppo import PPOTrainer
+
+        # Stub torch.save (PPO state contains MagicMocks that won't pickle).
+        # We only need to confirm save_checkpoint invokes log_artifact after
+        # a successful local write.
+        saved: list[Path] = []
+
+        def fake_save(_obj: Any, path: Path) -> None:
+            Path(path).write_bytes(b"stub")
+            saved.append(Path(path))
+
+        monkeypatch.setattr(ppo_module.torch, "save", fake_save)
+
+        spy_tracker = _FakeTracker()
+        trainer = SimpleNamespace(
+            _tracker=spy_tracker,
+            _raw_policy=SimpleNamespace(state_dict=lambda: {}),
+            optimizer=SimpleNamespace(state_dict=lambda: {}),
+            obs_normalizer=None,
+            reward_normalizer=None,
+            _generator=SimpleNamespace(get_state=lambda: b"rng"),
+            device=SimpleNamespace(type="cpu"),
+            config=SimpleNamespace(),
+        )
+
+        ckpt_path = tmp_path / "checkpoint_000001.pt"
+        PPOTrainer.save_checkpoint(trainer, ckpt_path, update_step=1, env_steps=10)
+
+        assert ckpt_path in saved, "local checkpoint must be written"
+        artifact_calls = [c for c in spy_tracker.calls if c[0] == "log_artifact"]
+        assert len(artifact_calls) == 1
+        assert artifact_calls[0][1][0] == ckpt_path
+
+    def test_ppo_checkpoint_without_tracker_still_saves(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Backward compatibility: trainer with ``tracker=None`` saves locally."""
+        from types import SimpleNamespace
+
+        from inventory_lab.training import ppo as ppo_module
+        from inventory_lab.training.ppo import PPOTrainer
+
+        saved: list[Path] = []
+
+        def fake_save(_obj: Any, path: Path) -> None:
+            Path(path).write_bytes(b"stub")
+            saved.append(Path(path))
+
+        monkeypatch.setattr(ppo_module.torch, "save", fake_save)
+
+        trainer = SimpleNamespace(
+            _tracker=None,
+            _raw_policy=SimpleNamespace(state_dict=lambda: {}),
+            optimizer=SimpleNamespace(state_dict=lambda: {}),
+            obs_normalizer=None,
+            reward_normalizer=None,
+            _generator=SimpleNamespace(get_state=lambda: b"rng"),
+            device=SimpleNamespace(type="cpu"),
+            config=SimpleNamespace(),
+        )
+
+        ckpt_path = tmp_path / "checkpoint_000001.pt"
+        PPOTrainer.save_checkpoint(trainer, ckpt_path, update_step=1, env_steps=10)
+        assert ckpt_path in saved
+
+    def test_save_results_logs_summary_artifact(self, tmp_path: Path) -> None:
+        """``save_results`` logs ``summary.json`` to the tracker after writing."""
+        from inventory_lab.config.experiment import load_experiment
+        from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
+        from inventory_lab.evaluation.reporting import save_results
+
+        config = load_experiment(EXPERIMENT_YAML)
+        config.simulator.num_envs = 4
+        config.simulator.episode_horizon = 10
+        config.evaluation.num_episodes = 4
+        config.evaluation.seeds = [42]
+
+        result = run_monte_carlo_evaluation(config)
+
+        spy = _FakeTracker()
+        run_dir = save_results(result, output_dir=tmp_path, tracker=spy)
+        assert run_dir is not None
+        summary_path = run_dir / "summary.json"
+        assert summary_path.exists(), "local summary.json must be written"
+
+        artifact_paths = [c[1][0] for c in spy.calls if c[0] == "log_artifact"]
+        assert summary_path in artifact_paths
+
+    def test_save_results_logs_manifest_artifact(self, tmp_path: Path) -> None:
+        """``save_results`` logs ``manifest.json`` when a manifest is supplied."""
+        from inventory_lab.config.experiment import load_experiment
+        from inventory_lab.evaluation.manifest import build_manifest
+        from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
+        from inventory_lab.evaluation.reporting import save_results
+
+        config = load_experiment(EXPERIMENT_YAML)
+        config.simulator.num_envs = 4
+        config.simulator.episode_horizon = 10
+        config.evaluation.num_episodes = 4
+        config.evaluation.seeds = [42]
+
+        result = run_monte_carlo_evaluation(config)
+        manifest = build_manifest(config, run_type="baseline", device="cpu")
+        manifest.finalize(wall_clock_seconds=result.wall_clock_seconds)
+
+        spy = _FakeTracker()
+        run_dir = save_results(
+            result, output_dir=tmp_path, manifest=manifest, tracker=spy,
+        )
+        assert run_dir is not None
+        artifact_paths = [c[1][0] for c in spy.calls if c[0] == "log_artifact"]
+        assert (run_dir / "summary.json") in artifact_paths
+        assert (run_dir / "manifest.json") in artifact_paths
+
+    def test_save_results_without_tracker_still_writes(
+        self, tmp_path: Path
+    ) -> None:
+        """``save_results`` works without a tracker (default behavior)."""
+        from inventory_lab.config.experiment import load_experiment
+        from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
+        from inventory_lab.evaluation.reporting import save_results
+
+        config = load_experiment(EXPERIMENT_YAML)
+        config.simulator.num_envs = 4
+        config.simulator.episode_horizon = 10
+        config.evaluation.num_episodes = 4
+        config.evaluation.seeds = [42]
+
+        result = run_monte_carlo_evaluation(config)
+        run_dir = save_results(result, output_dir=tmp_path)
+        assert run_dir is not None
+        assert (run_dir / "summary.json").exists()
+
+    def test_resolved_config_snapshot_writes_and_logs(
+        self, tmp_path: Path
+    ) -> None:
+        """``_snapshot_resolved_config`` writes the snapshot next to the run
+        outputs and propagates it via the tracker."""
+        from inventory_lab.config.experiment import load_experiment
+        from inventory_lab.run import _snapshot_resolved_config
+
+        config = load_experiment(EXPERIMENT_YAML)
+        spy = _FakeTracker()
+
+        _snapshot_resolved_config(config, spy, tmp_path)  # type: ignore[arg-type]
+
+        snap = tmp_path / "resolved_config.json"
+        assert snap.exists()
+        artifact_paths = [c[1][0] for c in spy.calls if c[0] == "log_artifact"]
+        assert snap in artifact_paths
+
+        import json as _json
+
+        with open(snap) as f:
+            data = _json.load(f)
+        assert data["metadata"]["name"] == config.metadata.name
+
+    def test_resolved_config_snapshot_uses_temp_when_no_output_dir(
+        self,
+    ) -> None:
+        """When no ``output_dir`` is given, snapshot is logged via temp file
+        and cleaned up afterwards."""
+        from inventory_lab.config.experiment import load_experiment
+        from inventory_lab.run import _snapshot_resolved_config
+
+        config = load_experiment(EXPERIMENT_YAML)
+        spy = _FakeTracker()
+
+        _snapshot_resolved_config(config, spy, None)  # type: ignore[arg-type]
+
+        artifact_paths = [c[1][0] for c in spy.calls if c[0] == "log_artifact"]
+        assert len(artifact_paths) == 1
+        # Temp file should be cleaned up after the call.
+        assert not Path(artifact_paths[0]).exists()
+
+
 class TestReportingLogToTensorboard:
     """reporting.log_to_tensorboard uses TensorBoardTracker internally."""
 

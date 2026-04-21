@@ -15,7 +15,10 @@ import json
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from inventory_lab.tracking.tracker import Tracker
 
 _log = logging.getLogger(__name__)
 
@@ -24,6 +27,7 @@ def save_results(
     result: Any,
     output_dir: str | Path | None = None,
     manifest: Any | None = None,
+    tracker: Tracker | None = None,
 ) -> Path | None:
     """Serialize evaluation results to disk.
 
@@ -37,11 +41,12 @@ def save_results(
     manifest:
         Optional :class:`~inventory_lab.evaluation.manifest.ExperimentManifest`.
         If provided, saved as ``manifest.json`` in the run directory.
-
-    Returns
-    -------
-    Path or None
-        The run-specific output directory, or ``None`` if serialization was skipped.
+    tracker:
+        Optional experiment tracker.  When provided, ``summary.json`` and
+        (if present) ``manifest.json`` are propagated as artifacts after
+        the local writes complete.  Per-backend failures are isolated by
+        :class:`~inventory_lab.tracking.tracker.CompositeTracker` so a
+        broken MLflow backend cannot affect local-disk persistence.
     """
     if output_dir is None:
         output_dir = result.config.evaluation.output_dir
@@ -83,6 +88,8 @@ def save_results(
     with open(summary_path, "w") as f:
         json.dump(summary_payload, f, indent=2, default=str)
     _log.info("Saved summary to %s", summary_path)
+    if tracker is not None:
+        tracker.log_artifact(summary_path)
 
     # --- episodes.parquet ---
     # Always write so the KPI dashboard (strict file check) can load the run.
@@ -139,7 +146,9 @@ def save_results(
 
     # --- manifest.json (optional) ---
     if manifest is not None:
-        manifest.save(run_dir)
+        manifest_path = manifest.save(run_dir)
+        if tracker is not None:
+            tracker.log_artifact(manifest_path)
 
     return Path(run_dir)
 

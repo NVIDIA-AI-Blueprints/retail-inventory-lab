@@ -84,6 +84,48 @@ def _build_tracker(config: ExperimentConfig) -> CompositeTracker:
     return create_tracker(config.tracking)
 
 
+def _snapshot_resolved_config(
+    config: ExperimentConfig,
+    tracker: CompositeTracker,
+    output_dir: str | Path | None,
+) -> None:
+    """Serialize the resolved ``ExperimentConfig`` and log it as an artifact.
+
+    The snapshot is the single source of truth for what was actually run
+    (after path-resolution and Pydantic validation): every MLflow run can
+    be re-launched from this artifact alone, without the original YAML
+    fragments.
+
+    The file is written into ``output_dir`` when supplied so it lives next
+    to checkpoints / TensorBoard events on disk; otherwise a temp file is
+    used (the artifact is what we care about — local persistence falls
+    back to MLflow's artifact store).
+    """
+    import json
+    import tempfile
+
+    payload = config.model_dump(mode="json")
+
+    if output_dir is not None:
+        target_dir = Path(output_dir)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        snapshot_path = target_dir / "resolved_config.json"
+        with open(snapshot_path, "w") as f:
+            json.dump(payload, f, indent=2, default=str)
+        tracker.log_artifact(snapshot_path)
+        return
+
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".json", prefix="resolved_config_", delete=False
+    ) as f:
+        json.dump(payload, f, indent=2, default=str)
+        snapshot_path = Path(f.name)
+    try:
+        tracker.log_artifact(snapshot_path)
+    finally:
+        snapshot_path.unlink(missing_ok=True)
+
+
 def _config_params(config: ExperimentConfig) -> dict[str, Any]:
     """Extract a flat dictionary of config parameters for tracking."""
     params: dict[str, Any] = {
@@ -263,6 +305,7 @@ def run_train(
         params=_config_params(config),
         log_dir=checkpoint_dir,
     )
+    _snapshot_resolved_config(config, tracker, checkpoint_dir)
 
     manifest = build_manifest(
         config, run_type="train", device=device, tracker=tracker,
@@ -519,6 +562,7 @@ def run_evaluate(
         params=_config_params(config),
         log_dir=eval_log_dir,
     )
+    _snapshot_resolved_config(config, tracker, eval_log_dir)
 
     extra = {"checkpoint": str(checkpoint)} if checkpoint is not None else {}
     manifest = build_manifest(
@@ -536,11 +580,11 @@ def run_evaluate(
 
         manifest.finalize(wall_clock_seconds=result.wall_clock_seconds)
 
-        results_dir = save_results(result, output_dir=output_dir, manifest=manifest)
+        results_dir = save_results(
+            result, output_dir=output_dir, manifest=manifest, tracker=tracker,
+        )
         if results_dir is not None:
             _log.info("Results saved to %s", results_dir)
-            tracker.log_artifact(results_dir / "summary.json")
-            tracker.log_artifact(results_dir / "manifest.json")
     finally:
         tracker.end_run()
 

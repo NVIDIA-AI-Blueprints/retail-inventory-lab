@@ -40,8 +40,8 @@ removes, weakens, or gates TensorBoard.**
 | Phase | Status | Notes |
 | --- | --- | --- |
 | Phase 1 — Turn it on | **Complete** | Both shipped experiments wire `tracking: configs/tracking/mlflow.yaml`; README has "Experiment tracking" section; `mlruns/` gitignored; integration test asserts both backends present. |
-| Phase 2 — Artifact propagation | **Next** | Wire `tracker.log_artifact(...)` into PPO checkpoint save, eval JSON write, and a one-shot resolved-config snapshot at run start. |
-| Phase 3 — Tracking server topology | Pending | Requires Phase 2. |
+| Phase 2 — Artifact propagation | **Complete** | PPO `save_checkpoint` calls `tracker.log_artifact`; `save_results` propagates `summary.json` + `manifest.json`; `_snapshot_resolved_config` logs a `resolved_config.json` once per run (train + evaluate). |
+| Phase 3 — Tracking server topology | **Next** | Requires Phase 2. |
 | Phase 4 — Model Registry | Pending | Requires Phase 2. |
 | Phase 5 — Sweeps and nested runs | Pending | Requires Phases 3 + 4. |
 
@@ -63,7 +63,56 @@ removes, weakens, or gates TensorBoard.**
   `src/inventory_lab/config/experiment.py` L192-196 already accepted a
   path string for `tracking:`.
 
-### Next: Phase 2 — implementer checklist
+### Phase 2 — what shipped
+
+- `PPOTrainer.save_checkpoint` (`src/inventory_lab/training/ppo.py`)
+  calls `self._tracker.log_artifact(path)` after the local `torch.save`
+  succeeds. The local `runs/<name>/checkpoint_*.pt` write path is
+  unchanged; tracker call is guarded by `self._tracker is not None`.
+- `save_results` (`src/inventory_lab/evaluation/reporting.py`) accepts an
+  optional `tracker` parameter and propagates `summary.json` and (when a
+  manifest is supplied) `manifest.json` via `tracker.log_artifact` after
+  the local writes complete. Default `tracker=None` preserves backward
+  compatibility for direct callers / tests.
+- New helper `_snapshot_resolved_config` in `src/inventory_lab/run.py`
+  serializes the validated `ExperimentConfig` (Pydantic
+  `model_dump(mode="json")`) to `resolved_config.json` inside the run's
+  `output_dir` and logs it as an artifact. When no `output_dir` is set,
+  a temp file is used and cleaned up after the call. Wired in once per
+  run for both `run_train` and `run_evaluate`, immediately after
+  `tracker.start_run(...)`.
+- `run_evaluate` now passes `tracker` into `save_results`; the previous
+  redundant `tracker.log_artifact(summary.json / manifest.json)` calls
+  in `run.py` were removed (logic moved to the writer).
+- Per-backend failures continue to be isolated by `CompositeTracker`
+  L75-76 try/except, so a slow/unreachable MLflow backend cannot affect
+  the local-disk writes upstream of these new calls.
+
+**Tests added** (`tests/test_tracking.py::TestPhase2ArtifactPropagation`):
+
+- `test_ppo_checkpoint_calls_log_artifact` — spy tracker observes
+  exactly one `log_artifact(<ckpt_path>)` after `save_checkpoint`.
+- `test_ppo_checkpoint_without_tracker_still_saves` — `tracker=None`
+  path still writes to disk (backward compat).
+- `test_save_results_logs_summary_artifact` — spy tracker sees
+  `summary.json` after `save_results`.
+- `test_save_results_logs_manifest_artifact` — spy tracker also sees
+  `manifest.json` when a manifest is passed.
+- `test_save_results_without_tracker_still_writes` — default behavior
+  unchanged.
+- `test_resolved_config_snapshot_writes_and_logs` — snapshot file lands
+  in `output_dir` and is logged.
+- `test_resolved_config_snapshot_uses_temp_when_no_output_dir` — temp
+  file is logged then cleaned up.
+
+**Standing TensorBoard non-regression.** None of the changes touch
+`tensorboard_tracker.py`, `TensorBoardConfig`, the `runs/` layout, the
+metric set logged to TensorBoard in `PPOTrainer.train`, or the
+`CompositeTracker` ordering / try/except. All new artifact-side calls
+go through `CompositeTracker.log_artifact`, which already isolates
+per-backend failures.
+
+### Phase 2 — implementer checklist *(complete)*
 
 1. **PPO checkpoint artifacts.** In `src/inventory_lab/training/ppo.py`,
    at the existing `Checkpoint saved: runs/<run>/checkpoint_NNNNNN.pt`
