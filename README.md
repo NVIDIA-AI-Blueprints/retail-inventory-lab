@@ -24,17 +24,6 @@ conda activate inventory-lab
 pip install -e ".[dev]"
 ```
 
-Verify the installation:
-
-```bash
-python -c "import inventory_lab; print(inventory_lab.__version__)"
-python -m pytest --collect-only
-python -m ruff check src/ tests/
-```
-
-Target hardware is 8× NVIDIA H100 GPUs; correctness and profiling start on a
-single GPU. Tests auto-skip CUDA parametrizations on CPU-only machines.
-
 ## Architecture
 
 ```
@@ -52,6 +41,83 @@ src/inventory_lab/
 ├── cli.py        # Typer CLI entry point
 └── run.py        # Experiment runner
 ```
+
+## Simulator ↔ RL step loop
+
+The Gymnasium wrapper (`InventoryVecEnv`) is intentionally thin: all transition,
+reward, and stochastic semantics live in `sim/`. The full GPU-resident state
+`SimState` (inventory, pipeline, time, accumulators) never leaves the device —
+the agent only sees a flat observation tensor `o_t` derived from it.
+
+Per-step contract (matches Gymnasium's 5-tuple, batched over `B` envs):
+
+1. `o_t = build_obs(SimState_t)` — feature vector returned by `reset()` / previous `step()`.
+2. `a_t ~ policy(o_t)` — continuous shipment quantities, shape `(B, |F|)`.
+3. `env.step(a_t)`:
+   - `decode_actions` enforces non-negativity (softplus / clamp).
+   - `sim.transition.step` runs the canonical **10-step transition** (`docs/math_appendix.md` A.5)
+     in-place on `SimState`: receive arrivals → realize on-hand → controller action →
+     proportional rationing → deduct shipments → age pipeline + insert new shipments at
+     lead-time bucket → sample demand → fulfillment / lost sales → 5-component cost →
+     advance time, set `done`.
+   - Reward is `r_t = -total_cost_t`, shape `(B,)`.
+   - Done envs are auto-reset; `info["final_obs"]` carries their terminal observation
+     and `info["kpis"]` carries episode-level KPIs.
+4. Returns `(o_{t+1}, r_t, terminated, truncated, info)`.
+
+Note: the env does **not** return a `(s_t, a_t, r_t, s_{t+1})` quadruple. The
+training loop (e.g. `RolloutBuffer` in `training/ppo.py`) is responsible for
+storing whatever transition tuple the algorithm needs (PPO is on-policy and
+stores `(o_t, a_t, log_prob_t, value_t, r_t, done_t)` plus a final `next_obs`
+for GAE bootstrap). The raw `SimState` remains accessible via `env.state` for
+evaluation, dashboards, and invariant checks, but is not part of the RL contract.
+
+### Architecture diagram
+
+```mermaid
+flowchart LR
+    subgraph CPU["CPU / orchestration"]
+        CFG["YAML configs<br/>(network, demand, lead times,<br/>costs, policy, training)"]
+        RUN["run.py / cli.py"]
+        TRACK["Tracker<br/>(TensorBoard + MLflow)"]
+    end
+
+    subgraph GPU["GPU (CUDA tensors, batched over B envs)"]
+        direction LR
+        POLICY["Policy<br/>MLP / (s,S)"]
+        WRAP["InventoryVecEnv<br/>(Gymnasium wrapper)<br/>build_obs · decode_actions"]
+        subgraph SIM["sim/ — source of truth"]
+            STATE[("SimState<br/>inventory (B,N,K)<br/>pipeline (B,E,K,L_max)<br/>time, accumulators")]
+            STEP["transition.step<br/>10-step kernel"]
+            DEMAND["DemandSampler"]
+            LEAD["LeadTimeModule"]
+            COST["CostModule<br/>(5 components)"]
+        end
+        BUF["RolloutBuffer<br/>(o, a, logp, V, r, done)"]
+    end
+
+    CFG --> RUN
+    RUN -->|build| WRAP
+    RUN -->|build| POLICY
+
+    WRAP -- "o_t" --> POLICY
+    POLICY -- "a_t" --> WRAP
+    WRAP -- "actions" --> STEP
+    STEP <--> STATE
+    DEMAND --> STEP
+    LEAD --> STEP
+    COST --> STEP
+    STEP -- "r_t = -cost_t,<br/>terminated, info" --> WRAP
+    WRAP -- "(o_t, a_t, r_t, o_{t+1}, done)" --> BUF
+
+    BUF -->|PPO update| POLICY
+    BUF -->|metrics| TRACK
+    WRAP -.->|cost_components, KPIs| TRACK
+```
+
+Solid arrows are per-step hot-path tensor flow on GPU; dashed arrows are
+out-of-band logging. Nothing in the hot path crosses the GPU↔CPU boundary
+(no `.cpu()` / `.numpy()` / `.item()` during rollout generation).
 
 ## CLI
 
@@ -77,25 +143,6 @@ inventory-lab dashboard artifacts/eval_runs/<experiment_metadata_name>/<timestam
 
 # Run a hyperparameter sweep (Ray Tune)
 inventory-lab sweep configs/tuning/sweep_ppo.yaml
-```
-
-## Quick Verification
-
-Use `verify_sim_with_dashboard.py` to run (s,S) rollouts, save dashboard
-artifacts, and optionally launch the dashboard:
-
-```bash
-# Quick developer run (small rollout + dashboard launch)
-python verify_sim_with_dashboard.py \
-  --output-dir artifacts/eval_runs \
-  --quick \
-  --store-trajectories
-
-# Full config run, artifact generation only (no dashboard launch)
-python verify_sim_with_dashboard.py \
-  --experiment configs/experiments/baseline_experiment.yaml \
-  --output-dir artifacts/eval_runs \
-  --no-launch
 ```
 
 ## Running Tests
