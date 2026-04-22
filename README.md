@@ -49,6 +49,20 @@ reward, and stochastic semantics live in `sim/`. The full GPU-resident state
 `SimState` (inventory, pipeline, time, accumulators) never leaves the device —
 the agent only sees a flat observation tensor `o_t` derived from it.
 
+**Dimension symbols** (used throughout this section, the simulator code, and
+`docs/math_appendix.md`):
+
+| Symbol | Meaning |
+|--------|---------|
+| `B` | batch size — number of parallel environments stepped together |
+| `T` | episode length (periods) |
+| `N` | number of nodes (suppliers + warehouses + retailers) |
+| `E` | number of directed edges in the network |
+| `K` | number of SKUs |
+| `N_ret` | number of retailer (demand-bearing) nodes |
+| `L_max` | maximum lead time, in periods (pipeline depth) |
+| `\|F\|` | number of eligible *(edge, SKU)* action pairs — the action dimension |
+
 Per-step contract (matches Gymnasium's 5-tuple, batched over `B` envs):
 
 1. `o_t = build_obs(SimState_t)` — feature vector returned by `reset()` / previous `step()`.
@@ -64,13 +78,6 @@ Per-step contract (matches Gymnasium's 5-tuple, batched over `B` envs):
    - Done envs are auto-reset; `info["final_obs"]` carries their terminal observation
      and `info["kpis"]` carries episode-level KPIs.
 4. Returns `(o_{t+1}, r_t, terminated, truncated, info)`.
-
-Note: the env does **not** return a `(s_t, a_t, r_t, s_{t+1})` quadruple. The
-training loop (e.g. `RolloutBuffer` in `training/ppo.py`) is responsible for
-storing whatever transition tuple the algorithm needs (PPO is on-policy and
-stores `(o_t, a_t, log_prob_t, value_t, r_t, done_t)` plus a final `next_obs`
-for GAE bootstrap). The raw `SimState` remains accessible via `env.state` for
-evaluation, dashboards, and invariant checks, but is not part of the RL contract.
 
 ### Architecture diagram
 

@@ -31,6 +31,43 @@
 - Retailer-level parameters are computed correctly from per-SKU demand in `normal_iid_ts1.yaml`.
 - After tuning, re-run evaluation to compare fill rates and cost decomposition against the current baseline.
 
+### Observation: Pipeline feature is aggregated, not per-day
+
+- `build_obs()` in `src/inventory_lab/envs/observations.py` reduces the full
+  `state.pipeline` tensor of shape `(B, E, K, L_max)` down to `(B, N*K)` by
+  (a) summing across the `L_max` lead-time buckets and (b) scatter-adding
+  per-edge totals to destination nodes. The resulting feature is "total
+  inbound quantity per (node, SKU)" — it tells the policy *how much* is in
+  transit but not *when* it arrives or *which edge* it came from.
+- This is a real partial-observability hole, not just a normalization
+  choice. For `L_max = 5` the policy cannot distinguish a unit arriving
+  next period from one arriving four periods later, even though the cost
+  and stockout consequences are very different. Two upstream warehouses
+  shipping the same SKU to the same retailer are also indistinguishable
+  in the feature.
+- Likely impact: the policy under-reacts to imminent arrivals (over-orders
+  when next-period inflow is already large) and over-reacts to far-future
+  arrivals (treats them as if they were available now). Expect this to
+  show up as excess holding cost on long-lead-time SKUs and avoidable
+  stockouts immediately after a large but late shipment lands.
+- Resolution options, in increasing fidelity / dim cost:
+  1. **Per-bucket per-node summary**: sum edges to destinations but keep
+     the `L_max` axis → feature shape `(B, N, K, L_max)` flattened to
+     `(B, N*K*L_max)`. Baseline grows from 50 → 250 pipeline features.
+  2. **Time-to-arrival moments**: emit `(total_inbound, mean_eta,
+     next_period_inbound)` per `(node, SKU)` → `(B, N*K*3)` features.
+     Cheaper than (1) and captures the most decision-relevant signal.
+  3. **Full per-edge per-bucket**: keep `(B, E, K, L_max)` flattened.
+     Most informative, scales worst with topology and `L_max`.
+- Whichever option is chosen, update `compute_obs_dim()`, the
+  `ObservationConfig` knobs, and the feature-layout docstring at the top
+  of `observations.py`. Add a regression test that asserts the policy
+  observation can distinguish two `SimState`s that differ only in how
+  the same total pipeline mass is distributed across `L_max`.
+- Also add a benchmark: train PPO with the current aggregated feature vs.
+  option (2) on `baseline_structure` and `test_structure_1`, compare cost
+  and fill rate. A cleanly winning option is the default going forward.
+
 ### Regularization: Reduce PPO overfitting
 - **Reduce update epochs**: `update_epochs` is currently 6. Reducing to 3-4 limits how many gradient steps are taken on the same rollout data — the most common fix for PPO overfitting.
 - **Increase entropy coefficient**: `entropy_coef` is currently 0.01. Raising to 0.02-0.05 prevents the policy from collapsing to a narrow action distribution too early. Consider an entropy schedule (high early, decay later).
