@@ -111,9 +111,14 @@ class _FakeTracker:
         run_name: str | None = None,
         params: dict[str, Any] | None = None,
         log_dir: str | None = None,
+        tags: dict[str, str] | None = None,
     ) -> None:
         self.calls.append(
-            ("start_run", (run_name,), {"params": params, "log_dir": log_dir})
+            (
+                "start_run",
+                (run_name,),
+                {"params": params, "log_dir": log_dir, "tags": tags},
+            )
         )
 
     def log_params(self, params: dict[str, Any]) -> None:
@@ -1174,3 +1179,280 @@ class TestPhase4ModelRegistry:
                 checkpoint=tmp_path / "ckpt.pt",
                 model_uri="models:/x/Production",
             )
+
+
+# ---------------------------------------------------------------------------
+# Phase 5: sweeps and nested runs
+# ---------------------------------------------------------------------------
+
+
+class TestPhase5SweepsNestedRuns:
+    """Phase 5: Ray Tune sweeps emit one parent MLflow run plus N child
+    trial runs (linked via the ``mlflow.parentRunId`` tag) while each
+    trial keeps writing its own TensorBoard event file."""
+
+    def test_tensorboard_start_run_accepts_tags(self, tmp_path: Path) -> None:
+        """TB tracker accepts the ``tags`` kwarg for protocol compatibility
+        and ignores it (no native tag concept)."""
+        from inventory_lab.tracking.tensorboard_tracker import TensorBoardTracker
+
+        cfg = TensorBoardConfig(log_dir=str(tmp_path / "tb"))
+        tracker = TensorBoardTracker(cfg)
+        # Must not raise even though tags are MLflow-specific.
+        tracker.start_run(
+            run_name="run1",
+            params={"lr": 0.001},
+            tags={"mlflow.parentRunId": "abc123"},
+        )
+        assert tracker._writer is not None
+        tracker.end_run()
+
+    def test_composite_forwards_tags_to_all_backends(self) -> None:
+        t1, t2 = _FakeTracker(), _FakeTracker()
+        ct = CompositeTracker([t1, t2])
+        ct.start_run(
+            run_name="r",
+            tags={"mlflow.parentRunId": "p-1", "sweep": "child"},
+        )
+        for t in (t1, t2):
+            assert t.calls[0][2]["tags"] == {
+                "mlflow.parentRunId": "p-1", "sweep": "child",
+            }
+
+    def test_mlflow_start_run_merges_per_call_tags(self) -> None:
+        """Per-call ``tags`` merge into ``MLflowConfig.tags`` so the parent
+        link can be added without losing project tags from YAML."""
+        mod = _get_mlflow_tracker_module()
+        mock = MagicMock()
+        orig = mod.mlflow
+        mod.mlflow = mock
+        try:
+            tracker = mod.MLflowTracker(
+                MLflowConfig(enabled=True, tags={"project": "inventory-lab"}),
+            )
+            tracker.start_run(
+                run_name="trial-0",
+                tags={"mlflow.parentRunId": "parent-xyz", "sweep": "child"},
+            )
+            mock.start_run.assert_called_once_with(
+                run_name="trial-0",
+                tags={
+                    "project": "inventory-lab",
+                    "mlflow.parentRunId": "parent-xyz",
+                    "sweep": "child",
+                },
+            )
+        finally:
+            mod.mlflow = orig
+
+    def test_mlflow_active_run_id_property(self) -> None:
+        """``active_run_id`` exposes the MLflow run id so the sweep
+        orchestrator can capture the parent and propagate it to children."""
+        mod = _get_mlflow_tracker_module()
+        mock = MagicMock()
+        orig = mod.mlflow
+        mod.mlflow = mock
+        try:
+            run_obj = MagicMock()
+            run_obj.info.run_id = "parent-run-id-42"
+            mock.start_run.return_value = run_obj
+
+            tracker = mod.MLflowTracker(MLflowConfig(enabled=True))
+            assert tracker.active_run_id is None
+            tracker.start_run(run_name="parent")
+            assert tracker.active_run_id == "parent-run-id-42"
+            tracker.end_run()
+            assert tracker.active_run_id is None
+        finally:
+            mod.mlflow = orig
+
+    def test_start_parent_sweep_run_captures_run_id(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """``_start_parent_sweep_run`` returns the MLflow parent run id
+        from the constructed tracker and starts a parent run with sweep
+        params + ``sweep=parent`` tag."""
+        from inventory_lab.config.tuning import (
+            SchedulerConfig,
+            SearchDimension,
+            TuningConfig,
+        )
+        from inventory_lab.tuning import sweep as sweep_mod
+
+        captured: dict[str, Any] = {}
+
+        class _FakeMLflowBackend:
+            active_run_id = "parent-id-99"
+
+        class _FakeTrackerObj:
+            def __init__(self) -> None:
+                self.trackers = [_FakeMLflowBackend()]
+
+            def start_run(self, **kw: Any) -> None:
+                captured["start"] = kw
+
+            def log_metrics(self, *_a: Any, **_kw: Any) -> None: ...
+            def log_artifact(self, *_a: Any, **_kw: Any) -> None: ...
+            def end_run(self) -> None: ...
+
+        monkeypatch.setattr(
+            sweep_mod, "create_tracker", lambda _cfg: _FakeTrackerObj(),
+            raising=False,
+        )
+        # ``create_tracker`` is imported inside the helper, so patch the
+        # source module too.
+        from inventory_lab.tracking import tracker as tracker_mod
+        monkeypatch.setattr(tracker_mod, "create_tracker", lambda _cfg: _FakeTrackerObj())
+
+        tuning_cfg = TuningConfig(
+            experiment_yaml="exp.yaml",
+            search_space={
+                "training.optimizer.lr": SearchDimension(
+                    type="loguniform", low=1e-5, high=1e-2,
+                ),
+            },
+            scheduler=SchedulerConfig(name="asha", max_t=20, grace_period=2),
+            num_samples=4,
+            metric="eval_mean_reward",
+            mode="max",
+        )
+
+        from types import SimpleNamespace
+
+        base_cfg = SimpleNamespace(tracking=SimpleNamespace())
+        tracker, parent_id = sweep_mod._start_parent_sweep_run(
+            base_config=base_cfg,
+            tuning_config=tuning_cfg,
+            sweep_name="my-sweep",
+        )
+        assert parent_id == "parent-id-99"
+        assert tracker is not None
+        assert captured["start"]["run_name"] == "my-sweep"
+        assert captured["start"]["tags"]["sweep"] == "parent"
+        params = captured["start"]["params"]
+        assert params["sweep.num_samples"] == 4
+        assert params["sweep.scheduler"] == "asha"
+        assert "training.optimizer.lr" in params["sweep.search_space_keys"]
+
+    def test_start_parent_sweep_run_soft_falls_back(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A failure constructing the parent tracker degrades to
+        ``(None, None)`` so a misconfigured tracker can never abort a sweep."""
+        from types import SimpleNamespace
+
+        from inventory_lab.config.tuning import SearchDimension, TuningConfig
+        from inventory_lab.tracking import tracker as tracker_mod
+        from inventory_lab.tuning import sweep as sweep_mod
+
+        def _boom(_cfg: Any) -> Any:
+            raise RuntimeError("simulated tracker failure")
+
+        monkeypatch.setattr(tracker_mod, "create_tracker", _boom)
+
+        tuning_cfg = TuningConfig(
+            experiment_yaml="e.yaml",
+            search_space={
+                "x": SearchDimension(type="uniform", low=0.0, high=1.0),
+            },
+        )
+        tracker, parent_id = sweep_mod._start_parent_sweep_run(
+            base_config=SimpleNamespace(tracking=SimpleNamespace()),
+            tuning_config=tuning_cfg,
+            sweep_name="s",
+        )
+        assert tracker is None
+        assert parent_id is None
+
+    def test_end_parent_sweep_run_logs_summary_and_artifact(
+        self, tmp_path: Path,
+    ) -> None:
+        from inventory_lab.tuning import sweep as sweep_mod
+
+        spy = _FakeTracker()
+        artifact = tmp_path / "best_config.json"
+        artifact.write_text("{}")
+        sweep_mod._end_parent_sweep_run(
+            spy,
+            summary={"best_metric": 1.5, "num_trials": 4.0},
+            best_config_path=artifact,
+        )
+        names = [c[0] for c in spy.calls]
+        assert "log_metrics" in names
+        assert "log_artifact" in names
+        assert names[-1] == "end_run"
+
+    def test_end_parent_sweep_run_handles_none_tracker(self) -> None:
+        from inventory_lab.tuning import sweep as sweep_mod
+
+        sweep_mod._end_parent_sweep_run(
+            None, summary={"x": 1.0}, best_config_path=None,
+        )
+
+    def test_trial_start_kwargs_include_parent_tag_and_nested_log_dir(
+        self,
+    ) -> None:
+        """A trial that received ``_mlflow_parent_run_id`` must surface it
+        as the ``mlflow.parentRunId`` tag, and its TensorBoard ``log_dir``
+        must nest under ``<base>/<sweep_name>/<trial_name>/`` so all N
+        trials in a sweep are browsable under one ``tensorboard --logdir
+        runs/<sweep>/`` invocation."""
+        from inventory_lab.tuning.trainable import _build_trial_start_kwargs
+
+        tracking = TrackingConfig(
+            tensorboard=TensorBoardConfig(enabled=True, log_dir="runs"),
+            mlflow=MLflowConfig(enabled=True),
+        )
+        kw = _build_trial_start_kwargs(
+            trial_name="trainable_abc",
+            hp_overrides={"training.optimizer.lr": 1e-4},
+            sweep_name="my-sweep",
+            mlflow_parent_run_id="parent-xyz",
+            tracking_config=tracking,
+        )
+        assert kw["run_name"] == "sweep_trainable_abc"
+        assert kw["log_dir"] == str(Path("runs") / "my-sweep" / "trainable_abc")
+        tags = kw["tags"]
+        assert tags["mlflow.parentRunId"] == "parent-xyz"
+        assert tags["sweep"] == "child"
+        assert tags["sweep.name"] == "my-sweep"
+        assert tags["trial_name"] == "trainable_abc"
+        assert kw["params"]["training.optimizer.lr"] == "0.0001"
+        assert kw["params"]["trial_name"] == "trainable_abc"
+
+    def test_trial_start_kwargs_omit_parent_tag_when_no_mlflow(self) -> None:
+        """Non-sweep / TensorBoard-only callers must not receive a
+        ``mlflow.parentRunId`` tag (no parent to link to)."""
+        from inventory_lab.tuning.trainable import _build_trial_start_kwargs
+
+        tracking = TrackingConfig(
+            tensorboard=TensorBoardConfig(enabled=True),
+            mlflow=MLflowConfig(enabled=False),
+        )
+        kw = _build_trial_start_kwargs(
+            trial_name="t0",
+            hp_overrides={},
+            sweep_name=None,
+            mlflow_parent_run_id=None,
+            tracking_config=tracking,
+        )
+        assert kw["log_dir"] is None
+        assert "mlflow.parentRunId" not in kw["tags"]
+        assert "sweep" not in kw["tags"]
+
+    def test_trial_start_kwargs_skip_log_dir_when_tb_disabled(self) -> None:
+        from inventory_lab.tuning.trainable import _build_trial_start_kwargs
+
+        tracking = TrackingConfig(
+            tensorboard=TensorBoardConfig(enabled=False),
+            mlflow=MLflowConfig(enabled=True),
+        )
+        kw = _build_trial_start_kwargs(
+            trial_name="t0",
+            hp_overrides={},
+            sweep_name="my-sweep",
+            mlflow_parent_run_id="p",
+            tracking_config=tracking,
+        )
+        assert kw["log_dir"] is None
+        assert kw["tags"]["mlflow.parentRunId"] == "p"

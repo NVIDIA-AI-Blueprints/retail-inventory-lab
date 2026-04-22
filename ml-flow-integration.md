@@ -43,7 +43,7 @@ removes, weakens, or gates TensorBoard.**
 | Phase 2 — Artifact propagation | **Complete** | PPO `save_checkpoint` calls `tracker.log_artifact`; `save_results` propagates `summary.json` + `manifest.json`; `_snapshot_resolved_config` logs a `resolved_config.json` once per run (train + evaluate). |
 | Phase 3 — Tracking server topology | **Complete** | `MLFLOW_TRACKING_URI` and `MLFLOW_ARTIFACT_URI` env vars override `MLflowConfig` at tracker construction; README documents dev/persistent/team-shared tiers, team-server browsing, and the soft-fallback contract. |
 | Phase 4 — Model Registry | **Complete** | `MLflowTracker.log_model` invoked from `PPOTrainer.save_checkpoint`; `inventory-lab register-policy <run_id>` promotes a run's `policy/` artifact into the registry; `inventory-lab evaluate --model-uri models:/<name>/<stage>` loads from the registry. |
-| Phase 5 — Sweeps and nested runs | **Next** | Requires Phases 3 + 4. |
+| Phase 5 — Sweeps and nested runs | **Complete** | `run_sweep` starts a parent MLflow run summarizing the sweep; each Ray Tune trial nests under it via the `mlflow.parentRunId` tag (cross-process); per-trial TensorBoard event files land under `runs/<sweep>/<trial>/`. |
 
 ### Phase 1 — what shipped
 
@@ -272,6 +272,120 @@ affect TensorBoard scalar writes; per-backend isolation in
 writes to TensorBoard scalars, hparams, or events. The TensorBoard
 backend's `log_model` is a text-only no-op; per-backend failure
 isolation in `CompositeTracker` is unchanged.
+
+### Phase 5 — what shipped
+
+- `Tracker.start_run` gained an optional `tags: dict[str, str] | None`
+  parameter (`src/inventory_lab/tracking/tracker.py`).
+  `CompositeTracker.start_run` forwards it to every backend; per-backend
+  failures stay isolated by the existing L75-76 try/except contract.
+- `MLflowTracker.start_run`
+  (`src/inventory_lab/tracking/mlflow_tracker.py`) merges per-call
+  `tags` into `MLflowConfig.tags` so the parent-run linkage tag can be
+  added without losing project tags from YAML. New
+  `MLflowTracker.active_run_id` property exposes the active MLflow
+  run id so the sweep orchestrator can capture the parent and
+  propagate it to children.
+- `TensorBoardTracker.start_run` accepts `tags=...` for protocol
+  compatibility and intentionally ignores it (TensorBoard has no
+  native tag concept; the equivalent grouping mechanism for sweeps is
+  the per-trial subdir layout introduced below).
+- `run_sweep` (`src/inventory_lab/tuning/sweep.py`) gained two helpers:
+  `_start_parent_sweep_run` and `_end_parent_sweep_run`. Before
+  launching the Ray Tune `Tuner`, the orchestrator constructs a
+  tracker from the base experiment's tracking config and starts a
+  parent run named after `tuning_config.name` (or
+  `sweep_<base_experiment_name>`). Sweep params (`sweep.num_samples`,
+  `sweep.metric`, `sweep.mode`, `sweep.scheduler`,
+  `sweep.scheduler.max_t/grace_period/reduction_factor`,
+  `sweep.search_space_keys`, `sweep.experiment_yaml`) are logged as
+  parent params; the run is tagged `sweep=parent`. The parent's
+  MLflow `run_id` is captured via `active_run_id` and injected into
+  the Ray search space as `_mlflow_parent_run_id`. After
+  `tuner.fit()` completes (or raises), the parent run is finalized
+  with `best_metric`, `num_trials`, and the saved `best_config.json`
+  as an artifact; failures during finalization are caught so they
+  cannot mask the `SweepResult` returned to the caller.
+- `_start_parent_sweep_run` is itself wrapped in try/except: a
+  misconfigured tracker (e.g. unreachable team server at construction
+  time) degrades to `(None, None)` so trials still run without
+  nested-run linkage — matching the standing soft-fallback contract.
+- `ppo_trainable` (`src/inventory_lab/tuning/trainable.py`) pops two
+  new internal keys from the trial config (`_mlflow_parent_run_id`,
+  `_sweep_name`) and delegates the tracker `start_run` kwargs to a
+  small `_build_trial_start_kwargs` helper. The helper:
+  - Sets `tags={"mlflow.parentRunId": <parent_id>, "sweep": "child",
+    "sweep.name": <name>, "trial_name": <trial>}` so each child
+    trial nests under the sweep parent across the Ray-worker process
+    boundary (Ray workers don't share the driver's active-run
+    state, so `mlflow.start_run(nested=True)` alone is insufficient
+    — only the tag-based mechanism survives `cloudpickle`).
+  - Computes a per-trial TensorBoard `log_dir` of
+    `<base_log_dir>/<sweep_name>/<trial_name>/` (only when a sweep
+    is active and TB is enabled), passed via the `log_dir` start_run
+    kwarg. A single `tensorboard --logdir runs/<sweep>/` shows all
+    N trials' curves side-by-side in real time. Non-sweep callers
+    (and TB-disabled deployments) get the previous default.
+- README "Experiment tracking" section gained a new "Sweeps and
+  nested runs (Phase 5)" subsection: `run_sweep` invocation, the
+  parent/child run model, the tag-propagation rationale, the
+  per-trial TB layout, MLflow UI filter examples
+  (`tags.sweep = "parent"`, `tags."sweep.name" = "..."`), and the
+  soft-fallback note.
+- No source path touched here weakens, gates, or removes any
+  TensorBoard write. The trial-level TB log_dir change is purely
+  additive: it nests trials under a sweep-named subdir while
+  preserving the prior `runs/` root layout for non-sweep training
+  runs.
+
+**Tests added** (`tests/test_tracking.py::TestPhase5SweepsNestedRuns`):
+
+- `test_tensorboard_start_run_accepts_tags` — TB tracker accepts the
+  new `tags` kwarg and ignores it (no native tag concept).
+- `test_composite_forwards_tags_to_all_backends` — `CompositeTracker`
+  fans `tags` out to every backend.
+- `test_mlflow_start_run_merges_per_call_tags` — per-call tags merge
+  into `MLflowConfig.tags`; the parent linkage tag is added without
+  clobbering project tags from YAML.
+- `test_mlflow_active_run_id_property` — `active_run_id` exposes the
+  active MLflow run id and returns `None` outside a run.
+- `test_start_parent_sweep_run_captures_run_id` — the orchestrator
+  starts a parent run with the correct sweep params/tags and
+  surfaces the MLflow `run_id` for child propagation.
+- `test_start_parent_sweep_run_soft_falls_back` — a tracker
+  construction failure degrades to `(None, None)` so a misconfigured
+  tracker can never abort an otherwise-healthy sweep.
+- `test_end_parent_sweep_run_logs_summary_and_artifact` — best
+  metrics + `best_config.json` land on the parent run before
+  `end_run`.
+- `test_end_parent_sweep_run_handles_none_tracker` — finalization
+  is a no-op when the parent tracker fell back to `None`.
+- `test_trial_start_kwargs_include_parent_tag_and_nested_log_dir` —
+  child-trial `start_run` carries `mlflow.parentRunId`, `sweep`,
+  `sweep.name`, `trial_name` tags and the nested
+  `<base>/<sweep>/<trial>/` TB log_dir.
+- `test_trial_start_kwargs_omit_parent_tag_when_no_mlflow` /
+  `test_trial_start_kwargs_skip_log_dir_when_tb_disabled` — the new
+  behavior is gated on the relevant config so non-sweep / TB-disabled
+  callers see no behavior change.
+
+The existing `tests/test_tuning.py::TestSweepGPUSmoke::test_each_trial_logs_independently`
+was updated for the new nested layout and continues to assert
+end-to-end (real Ray + GPU) that each trial produces an independent
+TensorBoard event file under the sweep-scoped subdir. The full
+`tests/test_tuning.py` GPU smoke (108 tests across `test_tracking.py`
+and `test_tuning.py`) plus the 1201-test fast suite (`pytest -m "not
+slow"`) pass on this branch.
+
+**Standing TensorBoard non-regression.** TB scalar content, the
+`runs/` layout for non-sweep training runs, the `CompositeTracker`
+ordering / try/except, and the `tensorboard_tracker.py`
+write path are all unchanged. Sweep trials write into a sweep-scoped
+subdirectory (`runs/<sweep>/<trial>/`) — the only TB-visible change —
+which is purely additive (no path that worked pre-Phase-5 stops
+working). A failing/unreachable MLflow parent or child write degrades
+to "no system-of-record write" via the unchanged L75-76 try/except,
+without affecting TensorBoard or local-disk writes.
 
 ---
 

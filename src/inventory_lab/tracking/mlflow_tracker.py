@@ -81,13 +81,30 @@ class MLflowTracker:
         run_name: str | None = None,
         params: dict[str, Any] | None = None,
         log_dir: str | None = None,
+        tags: dict[str, str] | None = None,
     ) -> None:
         name = run_name or self._config.run_name
-        tags = dict(self._config.tags) if self._config.tags else None
-        self._run = mlflow.start_run(run_name=name, tags=tags)
+        merged_tags: dict[str, str] = dict(self._config.tags or {})
+        if tags:
+            merged_tags.update(tags)
+        self._run = mlflow.start_run(
+            run_name=name, tags=merged_tags or None,
+        )
         if params:
             self.log_params(params)
         _log.debug("MLflow run started: %s", self._run.info.run_id)
+
+    @property
+    def active_run_id(self) -> str | None:
+        """Return the active MLflow run id, or ``None`` if no run is active.
+
+        Used by the sweep orchestrator (Phase 5) to capture a parent
+        run id and propagate it as ``mlflow.parentRunId`` to child
+        trial runs running in separate Ray worker processes.
+        """
+        if self._run is None:
+            return None
+        return self._run.info.run_id
 
     def log_params(self, params: dict[str, Any]) -> None:
         flat = _flatten_params(params)

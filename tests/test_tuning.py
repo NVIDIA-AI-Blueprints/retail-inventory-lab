@@ -722,9 +722,13 @@ class TestSweepGPUSmoke:
         )
 
         assert result.num_trials == 2
-        # Each trial should have created a TensorBoard log subdirectory
-        if tb_dir.exists():
-            tb_runs = list(tb_dir.iterdir())
+        # Phase 5: each trial writes under <tb_dir>/<sweep_name>/<trial_name>/
+        # so a single ``tensorboard --logdir runs/<sweep>/`` shows all N
+        # trials side-by-side.
+        sweep_tb_dir = tb_dir / "test_tb"
+        if sweep_tb_dir.exists():
+            tb_runs = [p for p in sweep_tb_dir.iterdir() if p.is_dir()]
             assert len(tb_runs) >= 2, (
-                f"Expected >= 2 TensorBoard run dirs, got {len(tb_runs)}"
+                f"Expected >= 2 TensorBoard trial dirs under "
+                f"{sweep_tb_dir}, got {len(tb_runs)}"
             )

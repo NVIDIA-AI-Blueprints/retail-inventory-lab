@@ -31,8 +31,18 @@ class Tracker(Protocol):
         run_name: str | None = None,
         params: dict[str, Any] | None = None,
         log_dir: str | None = None,
+        tags: dict[str, str] | None = None,
     ) -> None:
-        """Start a tracking run, optionally logging initial parameters."""
+        """Start a tracking run, optionally logging initial parameters.
+
+        ``tags`` is forwarded to backends that support tagging (e.g.
+        MLflow). Backends without a native tag concept (e.g. TensorBoard)
+        accept the argument and ignore it. The reserved MLflow tag
+        ``"mlflow.parentRunId"`` is honored to express parent/child run
+        relationships across processes — used by the Ray Tune sweep
+        orchestrator (Phase 5) so each trial appears as a nested run
+        under a single parent sweep run.
+        """
         ...
 
     def log_params(self, params: dict[str, Any]) -> None:
@@ -87,10 +97,16 @@ class CompositeTracker:
         run_name: str | None = None,
         params: dict[str, Any] | None = None,
         log_dir: str | None = None,
+        tags: dict[str, str] | None = None,
     ) -> None:
         for t in self._trackers:
             try:
-                t.start_run(run_name=run_name, params=params, log_dir=log_dir)
+                t.start_run(
+                    run_name=run_name,
+                    params=params,
+                    log_dir=log_dir,
+                    tags=tags,
+                )
             except Exception:
                 _log.warning("Tracker %s failed on start_run", type(t).__name__, exc_info=True)
 

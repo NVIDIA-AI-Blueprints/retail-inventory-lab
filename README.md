@@ -286,6 +286,58 @@ inventory-lab evaluate configs/experiments/ts1_experiment.yaml \
 path (`--checkpoint runs/<name>/checkpoint_NNNNNN.pt`) keeps working
 unchanged. `manifest.json` records whichever source was used.
 
+### Sweeps and nested runs (Phase 5)
+
+Ray Tune sweeps emit **one parent MLflow run per sweep + N child trial
+runs** linked via the standard `mlflow.parentRunId` tag. The MLflow UI
+groups them under a single parent so a sweep is browsable as one
+experiment, not N detached runs.
+
+```bash
+inventory-lab sweep configs/tuning/sweep_ppo.yaml
+```
+
+What `run_sweep` does for tracking:
+
+- Starts a parent run named after `tuning_config.name` (or
+  `sweep_<base_experiment_name>`) and logs the search-space spec,
+  scheduler config, `num_samples`, `metric`, and `mode` as parent
+  params with the `sweep.` prefix. Tagged `sweep=parent`.
+- Captures the parent's MLflow run id (`MLflowTracker.active_run_id`)
+  and propagates it to every Ray worker through the trial config.
+- Each trial process starts its own MLflow run with
+  `tags={"mlflow.parentRunId": <parent_id>, "sweep": "child",
+  "sweep.name": <name>}` so the parent/child link survives the
+  worker-process boundary. (Ray workers don't share the driver's
+  active-run state, so `nested=True` alone is insufficient.)
+- After `tuner.fit()` completes, the parent run is finalized with
+  `best_metric`, `num_trials`, and the `best_config.json` artifact.
+  Failures during finalization can never mask the `SweepResult`
+  returned to the caller.
+
+What stays unchanged for TensorBoard:
+
+- Each trial keeps writing its own event file under
+  `runs/<sweep_name>/<trial_name>/`, so a single
+  `tensorboard --logdir runs/<sweep_name>/` shows all N trials'
+  curves side-by-side in real time.
+- TensorBoard has no native parent/child concept; the trial subdir
+  layout is the equivalent grouping mechanism.
+
+Filter sweep runs in the MLflow UI:
+
+```
+tags.sweep = "parent"                     # all sweep parent runs
+tags."sweep.name" = "sweep_ppo_baseline"  # parent + children of one sweep
+tags.sweep = "child"                      # trial runs only
+```
+
+The same soft-fallback contract applies: if the tracking server
+becomes unreachable mid-sweep, individual trial runs and the parent's
+end-of-sweep summary write degrade to "no system-of-record write",
+while local TensorBoard event files and the saved `best_config.json`
+remain on disk.
+
 ### Fallback when the tracking server is unreachable
 
 `CompositeTracker` isolates per-backend failures

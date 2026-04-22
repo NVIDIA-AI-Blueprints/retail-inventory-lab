@@ -56,6 +56,11 @@ def ppo_trainable(config: dict[str, Any]) -> None:
     # Fixed overrides are not part of the search space but force specific
     # config values (e.g., tiny total_steps for testing).
     fixed_overrides: dict[str, Any] = config.pop("_fixed_overrides", {})
+    # Phase 5: parent sweep run id + sweep name. The parent id is set
+    # as the ``mlflow.parentRunId`` tag on this trial's MLflow run so
+    # the trial nests under the sweep parent across processes.
+    mlflow_parent_run_id: str | None = config.pop("_mlflow_parent_run_id", None)
+    sweep_name: str | None = config.pop("_sweep_name", None)
 
     # Remaining keys are hyperparameter overrides
     hp_overrides = config
@@ -76,10 +81,15 @@ def ppo_trainable(config: dict[str, Any]) -> None:
     # Build tracker for this trial
     tracker = create_tracker(exp_config.tracking)
     trial_name = tune.get_context().get_trial_name() or "trial"
-    tracker.start_run(
-        run_name=f"sweep_{trial_name}",
-        params={**_flat_overrides(hp_overrides), "trial_name": trial_name},
+
+    start_kwargs = _build_trial_start_kwargs(
+        trial_name=trial_name,
+        hp_overrides=hp_overrides,
+        sweep_name=sweep_name,
+        mlflow_parent_run_id=mlflow_parent_run_id,
+        tracking_config=exp_config.tracking,
     )
+    tracker.start_run(**start_kwargs)
 
     try:
         # Build simulator components
@@ -228,6 +238,53 @@ def _apply_hp_overrides(
 def _flat_overrides(overrides: dict[str, Any]) -> dict[str, str]:
     """Flatten override values to strings for tracker params."""
     return {k: str(v) for k, v in overrides.items()}
+
+
+def _build_trial_start_kwargs(
+    trial_name: str,
+    hp_overrides: dict[str, Any],
+    sweep_name: str | None,
+    mlflow_parent_run_id: str | None,
+    tracking_config: Any,
+) -> dict[str, Any]:
+    """Build the ``tracker.start_run`` kwargs for a sweep trial.
+
+    Phase 5 contract:
+
+    - ``mlflow.parentRunId`` tag links the child trial run to the parent
+      sweep run across processes (Ray workers don't share the driver's
+      MLflow active-run state).
+    - ``sweep`` / ``sweep.name`` tags make sweep membership filterable
+      in the MLflow UI.
+    - The TensorBoard ``log_dir`` for the trial nests under
+      ``<base_log_dir>/<sweep_name>/<trial_name>/`` so a single
+      ``tensorboard --logdir runs/<sweep_name>/`` shows all N trials
+      side-by-side in real time. Skipped when no sweep_name (non-sweep
+      callers) or TB is disabled — preserves prior behavior.
+    """
+    tb_log_dir: str | None = None
+    if (
+        sweep_name
+        and tracking_config is not None
+        and tracking_config.tensorboard.enabled
+    ):
+        tb_log_dir = str(
+            Path(tracking_config.tensorboard.log_dir) / sweep_name / trial_name,
+        )
+
+    trial_tags: dict[str, str] = {"trial_name": trial_name}
+    if sweep_name:
+        trial_tags["sweep.name"] = sweep_name
+        trial_tags["sweep"] = "child"
+    if mlflow_parent_run_id:
+        trial_tags["mlflow.parentRunId"] = mlflow_parent_run_id
+
+    return {
+        "run_name": f"sweep_{trial_name}",
+        "params": {**_flat_overrides(hp_overrides), "trial_name": trial_name},
+        "log_dir": tb_log_dir,
+        "tags": trial_tags,
+    }
 
 
 __all__ = ["ppo_trainable"]

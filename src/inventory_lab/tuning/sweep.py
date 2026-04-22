@@ -204,6 +204,21 @@ def run_sweep(
     storage_path = output_dir or tuning_config.output_dir
     experiment_name = tuning_config.name or f"sweep_{base_config.metadata.name}"
 
+    # Phase 5: start a parent MLflow run that summarizes the sweep, so
+    # the N child trial runs (each in its own Ray worker process) can
+    # nest under it via the ``mlflow.parentRunId`` tag. The parent run
+    # also captures the search-space spec, scheduler config, and
+    # selection criteria as params so the sweep is reproducible from
+    # the registry alone.
+    parent_tracker, parent_run_id = _start_parent_sweep_run(
+        base_config=base_config,
+        tuning_config=tuning_config,
+        sweep_name=experiment_name,
+    )
+    search_space["_sweep_name"] = experiment_name
+    if parent_run_id is not None:
+        search_space["_mlflow_parent_run_id"] = parent_run_id
+
     # Initialize Ray if not already running
     if not ray.is_initialized():
         ray.init(ignore_reinit_error=True)
@@ -226,7 +241,11 @@ def run_sweep(
         ),
     )
 
-    results = _fit_with_pg_workaround(tuner)
+    try:
+        results = _fit_with_pg_workaround(tuner)
+    except BaseException:
+        _end_parent_sweep_run(parent_tracker, summary=None)
+        raise
 
     # Extract best trial
     best_result = results.get_best_result(
@@ -280,7 +299,100 @@ def run_sweep(
         result.best_metric,
     )
 
+    # Close out the parent MLflow run with best-trial metrics + the
+    # saved best_config.json as an artifact. End-of-run is wrapped in
+    # try/except by the tracker contract; failures here cannot mask
+    # the SweepResult that callers depend on.
+    _end_parent_sweep_run(
+        parent_tracker,
+        summary={
+            "best_metric": float(result.best_metric),
+            "num_trials": float(result.num_trials),
+        },
+        best_config_path=best_config_path,
+    )
+
     return result
+
+
+def _start_parent_sweep_run(
+    base_config: Any,
+    tuning_config: TuningConfig,
+    sweep_name: str,
+) -> tuple[Any, str | None]:
+    """Start a parent tracker run for the sweep and return ``(tracker, run_id)``.
+
+    The returned ``run_id`` is the MLflow run id of the parent run when
+    an ``MLflowTracker`` is enabled in the base experiment's tracking
+    config; ``None`` otherwise (TensorBoard-only deployments still get
+    a parent tracker but no nested-run linkage to propagate).
+
+    On any failure we fall back to ``(None, None)`` so a misconfigured
+    tracker can never abort an otherwise-healthy sweep — matching the
+    plan's standing soft-fallback contract.
+    """
+    from inventory_lab.tracking.tracker import create_tracker
+
+    try:
+        tracker = create_tracker(base_config.tracking)
+        sched = tuning_config.scheduler
+        params: dict[str, Any] = {
+            "sweep.name": sweep_name,
+            "sweep.num_samples": tuning_config.num_samples,
+            "sweep.metric": tuning_config.metric,
+            "sweep.mode": tuning_config.mode,
+            "sweep.scheduler": sched.name,
+            "sweep.scheduler.max_t": sched.max_t,
+            "sweep.scheduler.grace_period": sched.grace_period,
+            "sweep.scheduler.reduction_factor": sched.reduction_factor,
+            "sweep.experiment_yaml": tuning_config.experiment_yaml,
+            "sweep.search_space_keys": ",".join(
+                sorted(tuning_config.search_space.keys())
+            ),
+        }
+        tracker.start_run(
+            run_name=sweep_name,
+            params=params,
+            tags={"sweep": "parent", "sweep.name": sweep_name},
+        )
+    except Exception:
+        logger.warning(
+            "Failed to start parent sweep tracker; trials will run "
+            "without nested-run linkage.",
+            exc_info=True,
+        )
+        return None, None
+
+    parent_run_id: str | None = None
+    for backend in getattr(tracker, "trackers", []):
+        run_id = getattr(backend, "active_run_id", None)
+        if run_id:
+            parent_run_id = run_id
+            break
+
+    return tracker, parent_run_id
+
+
+def _end_parent_sweep_run(
+    tracker: Any,
+    summary: dict[str, float] | None,
+    best_config_path: Path | None = None,
+) -> None:
+    """Finalize the parent sweep run, logging summary metrics + artifact."""
+    if tracker is None:
+        return
+    try:
+        if summary:
+            tracker.log_metrics(summary)
+        if best_config_path is not None and best_config_path.exists():
+            tracker.log_artifact(best_config_path)
+    except Exception:
+        logger.warning("Parent sweep tracker failed during finalization", exc_info=True)
+    finally:
+        try:
+            tracker.end_run()
+        except Exception:
+            logger.warning("Parent sweep tracker failed on end_run", exc_info=True)
 
 
 __all__ = ["SweepResult", "load_tuning_config", "run_sweep"]

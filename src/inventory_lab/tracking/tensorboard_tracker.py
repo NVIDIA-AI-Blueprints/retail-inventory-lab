@@ -32,7 +32,12 @@ class TensorBoardTracker:
         run_name: str | None = None,
         params: dict[str, Any] | None = None,
         log_dir: str | None = None,
+        tags: dict[str, str] | None = None,
     ) -> None:
+        # ``tags`` are MLflow-specific; TensorBoard has no native tag
+        # concept. Accepted for protocol compatibility (CompositeTracker
+        # fan-out) and intentionally ignored here.
+        del tags
         if log_dir is not None:
             resolved_dir = log_dir
         elif run_name:
