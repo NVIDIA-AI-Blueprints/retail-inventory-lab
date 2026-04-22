@@ -14,8 +14,6 @@ observation construction, cost computation, and policy interaction tightly
 coupled to the GPU. The inventory simulator itself is custom PyTorch-on-CUDA;
 Isaac Sim is not a runtime dependency.
 
-**Baseline scenario:** 1 supplier, 2 warehouses, 2 retailers, 7 edges, 10 SKUs.
-
 ## Setup
 
 ```bash
