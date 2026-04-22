@@ -376,45 +376,13 @@ def run_train(
             activation=policy_cfg.activation,
         ).to(device)
 
-        # Build PPO config from experiment training config
-        t = config.training.training
-        o = config.training.optimizer
-        r = config.training.runtime
-
-        ppo_cfg = PPOConfig(
-            total_steps=t.total_steps,
-            rollout_length=t.rollout_length,
-            minibatch_size=t.minibatch_size,
-            update_epochs=t.update_epochs,
-            gamma=t.gamma,
-            gae_lambda=t.gae_lambda,
-            clip_ratio=t.clip_ratio,
-            value_loss_coef=t.value_loss_coef,
-            entropy_coef=t.entropy_coef,
-            max_grad_norm=t.max_grad_norm or 0.5,
-            log_std_min=t.log_std_min if t.log_std_min is not None else -2.0,
-            log_std_max=t.log_std_max if t.log_std_max is not None else 2.0,
-            normalize_advantages=(
-                t.normalize_advantages if t.normalize_advantages is not None else True
-            ),
-            normalize_rewards=(
-                t.normalize_rewards if t.normalize_rewards is not None else True
-            ),
-            normalize_observations=(
-                t.normalize_observations if t.normalize_observations is not None else True
-            ),
-            lr=o.lr,
-            lr_schedule=o.lr_schedule or "linear",
-            eps=o.eps or 1e-8,
+        # Build PPO config from experiment training config via the single
+        # factory shared with the Ray Tune trainable (see PPOConfig.from_training_config).
+        ppo_cfg = PPOConfig.from_training_config(
+            config.training,
             device=device,
-            checkpoint_dir=checkpoint_dir,
-            checkpoint_every_updates=r.checkpoint_every_updates or 50 if r else 50,
-            log_every_updates=r.log_every_updates or 10 if r else 10,
-            eval_every_updates=r.eval_every_updates or 0 if r else 0,
-            eval_episodes=r.eval_episodes or 10 if r else 10,
-            early_stop_patience=r.early_stop_patience or 0 if r else 0,
-            mixed_precision=r.mixed_precision if r else False,
             seed=config.metadata.seed,
+            checkpoint_dir=checkpoint_dir,
         )
 
         trainer = PPOTrainer(

@@ -1,5 +1,16 @@
 ## TODOs
 
+### Modeling: Supplier exogenous production `Y` (currently stubbed)
+- Step 2 of the transition (`docs/math_appendix.md` A.5, T2) defines
+  `I_tilde = I + R + Y` for supplier nodes. The current implementation in
+  `src/inventory_lab/sim/transition.py` skips `Y` and instead treats supplier
+  inventory as infinite by zeroing the supplier deduction in Step 5 (see
+  `graph.supplier_mask`).
+- When supplier capacity or finite production is needed, add a
+  `supplier_production_y(state, graph, ...)` term gated by config, populate
+  `inv_avail` with it, and remove the supplier-deduction skip. Update A.5 and
+  A.7 (X2) to match.
+
 ### Performance: Investigate `torch.compile` for transition kernel
 - `torch.compile` is applied to the MLP policy in PPO training but not to the transition `step()` function, which is called thousands of times per rollout.
 - The step function consists of sequential element-wise operations (scatter_add, arithmetic, clamp, where) that are strong candidates for kernel fusion.

@@ -39,6 +39,11 @@ if TYPE_CHECKING:
     from inventory_lab.sim.buffers import StepBuffers
 
 
+# Module-level flag for the one-time RuntimeWarning emitted when
+# transition.step() is called without a CostModule.
+_ZERO_REWARD_WARNED: bool = False
+
+
 def step(
     state: SimState,
     actions: Tensor,
@@ -52,6 +57,7 @@ def step(
     lead_time_override: Tensor | None = None,
     compute_detailed_costs: bool = False,
     buffers: StepBuffers | None = None,
+    allow_zero_reward: bool = False,
 ) -> Tensor | tuple[Tensor, Tensor]:
     """Execute one period of the inventory MDP transition in-place on *state*.
 
@@ -192,7 +198,12 @@ def step(
     if lead_time_override is not None:
         lead_times = lead_time_override
     else:
-        lead_times = lead_time_module.sample(B, generator=generator)
+        lt_out = (
+            buffers.lead_time_noise
+            if (buffers is not None and lead_time_module._config.mode != "fixed")
+            else None
+        )
+        lead_times = lead_time_module.sample(B, generator=generator, out=lt_out)
     # lead_times is (E, K) for fixed or (B, E, K) for stochastic.
     if lead_times.dim() == 2:
         # Fixed: broadcast across batch; bucket index = lead_time - 1.
@@ -221,7 +232,10 @@ def step(
     if demand_override is not None:
         demand = demand_override
     else:
-        demand = demand_sampler.sample(B, generator=generator)  # (B, N_ret, K)
+        d_out = buffers.demand_noise if buffers is not None else None
+        demand = demand_sampler.sample(
+            B, generator=generator, out=d_out
+        )  # (B, N_ret, K)
 
     # ------------------------------------------------------------------
     # Step 8. Fulfillment and lost sales (T4a-T4c).
@@ -248,6 +262,25 @@ def step(
     # Falls back to zeros when cost_module is None (backwards compatible).
     # ------------------------------------------------------------------
     detailed_costs_out: Tensor | None = None
+    if cost_module is None and not allow_zero_reward:
+        # Loud, one-time-per-process warning so RL / training paths that
+        # accidentally drop the CostModule do not silently optimize r=0.
+        # Tests and other zero-cost callers should pass allow_zero_reward=True
+        # to opt in explicitly. See docs/math_appendix.md A.6 for the
+        # objective contract (r = -c).
+        global _ZERO_REWARD_WARNED
+        if not _ZERO_REWARD_WARNED:
+            import warnings as _warnings
+
+            _warnings.warn(
+                "transition.step() called without a CostModule. The reward "
+                "will be zero, which is almost never what RL / training code "
+                "wants. Pass cost_module=... or allow_zero_reward=True "
+                "(see docs/math_appendix.md A.6).",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            _ZERO_REWARD_WARNED = True
     if cost_module is not None:
         if compute_detailed_costs:
             state.costs, detailed_costs_out = cost_module.compute_with_detailed(

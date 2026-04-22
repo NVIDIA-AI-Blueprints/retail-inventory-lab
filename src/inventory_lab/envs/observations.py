@@ -89,6 +89,7 @@ def build_obs(
     config: ObservationConfig,
     *,
     pipe_buffer: Tensor | None = None,
+    mask_buffer: Tensor | None = None,
 ) -> Tensor:
     """Build a flat observation tensor from simulator state.
 
@@ -104,6 +105,11 @@ def build_obs(
         Optional pre-allocated (B, N, K) tensor for pipeline scatter.
         When provided, zeroed in-place and reused to avoid per-step
         GPU allocation.
+    mask_buffer:
+        Optional pre-allocated (B, |F|) tensor used in place of allocating
+        a fresh ones-tensor when ``config.include_action_mask`` is True.
+        The buffer must be filled with 1.0 by the caller (eligibility is
+        baked into |F|, so the mask values are constant for a given B/F).
 
     Returns
     -------
@@ -161,7 +167,15 @@ def build_obs(
         # The mask is 1.0 for eligible actions; graph padding would be 0.0
         # but since F = |eligible pairs| there is no padding in the action vector.
         F = graph.num_actions
-        mask = torch.ones(B, F, dtype=torch.float32, device=state.inventory.device)
+        if mask_buffer is not None:
+            assert mask_buffer.shape == (B, F), (
+                f"mask_buffer shape {tuple(mask_buffer.shape)} != ({B}, {F})"
+            )
+            mask = mask_buffer
+        else:
+            mask = torch.ones(
+                B, F, dtype=torch.float32, device=state.inventory.device
+            )
         parts.append(mask)
 
     return torch.cat(parts, dim=-1)

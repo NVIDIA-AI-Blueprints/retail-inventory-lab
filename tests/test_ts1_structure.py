@@ -316,6 +316,70 @@ class TestRolloutSmoke:
         assert result.num_episodes == 32
         assert result.horizon == 10
 
+    @pytest.mark.regression
+    def test_ts1_deterministic_replay(
+        self, graph, demand_sampler, lead_time_module, cost_module
+    ):
+        """Same-seed transition.step trajectories on TS1 produce identical state."""
+        from inventory_lab.sim.state import SimState
+        from inventory_lab.sim.transition import step as sim_step
+
+        device = str(_dev(graph))
+        B = 4
+        L_max = lead_time_module.L_max
+
+        def _run(seed: int) -> list[torch.Tensor]:
+            st = SimState.zeros(B, graph, L_max, device=device)
+            st.inventory[:] = 50.0
+            gen = torch.Generator(device=device)
+            gen.manual_seed(seed)
+            actions = torch.zeros(B, graph.num_actions, device=device)
+            snapshots: list[torch.Tensor] = []
+            for _ in range(8):
+                sim_step(
+                    st, actions, graph, demand_sampler, lead_time_module,
+                    episode_length=20, cost_module=cost_module, generator=gen,
+                )
+                snapshots.append(st.inventory.clone())
+            return snapshots
+
+        traj1 = _run(seed=7)
+        traj2 = _run(seed=7)
+        for t, (s1, s2) in enumerate(zip(traj1, traj2, strict=True)):
+            torch.testing.assert_close(
+                s1, s2, rtol=0.0, atol=0.0,
+                msg=lambda m, t=t: f"TS1 trajectories differ at step {t}: {m}",
+            )
+
+    @pytest.mark.regression
+    def test_ts1_rollout_reproducible(
+        self, graph, policy, cost_module, demand_sampler, lead_time_module
+    ):
+        """Same-seed TS1 rollouts produce identical KPIs (regression lock)."""
+        kwargs = dict(
+            num_envs=4,
+            episode_horizon=10,
+            device=str(_dev(graph)),
+            graph=graph,
+            policy=policy,
+            cost_module=cost_module,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            num_episodes=4,
+            seeds=[1, 2, 3, 4],
+        )
+        r1 = run_rollout(**kwargs)
+        r2 = run_rollout(**kwargs)
+        assert r1.num_episodes == r2.num_episodes == 4
+        for i in range(r1.num_episodes):
+            for key in ("total_cost", "fill_rate", "service_level"):
+                torch.testing.assert_close(
+                    r1.episode_kpis[i][key],
+                    r2.episode_kpis[i][key],
+                    rtol=0.0,
+                    atol=0.0,
+                )
+
     def test_kpi_keys_present(
         self, graph, policy, cost_module, demand_sampler, lead_time_module
     ):
@@ -418,3 +482,54 @@ class TestTS1GpuSmoke:
         )
         assert isinstance(result, RolloutResult)
         assert result.num_episodes == 16
+
+
+@pytest.mark.slow
+@pytest.mark.gpu
+@pytest.mark.performance
+class TestTS1LargeScale:
+    """Large-scale TS1 GPU rollout stress test (memory / kernel surface)."""
+
+    def test_large_rollout(self, gpu_device):
+        graph = compile_graph(TS1_NETWORK_DIR, device=gpu_device)
+        ss_cfg = SSPolicyConfig.model_validate(
+            yaml.safe_load((CONFIGS_DIR / "policies" / "ss_policy_ts1.yaml").open())
+        )
+        policy = SSPolicy(ss_cfg, graph)
+        lt_mod = LeadTimeModule(
+            LeadTimeConfig.model_validate(
+                yaml.safe_load((CONFIGS_DIR / "lead_times" / "fixed_ts1.yaml").open())
+            ),
+            graph, device=gpu_device,
+        )
+        dm_mod = DemandSampler(
+            DemandConfig.model_validate(
+                yaml.safe_load((CONFIGS_DIR / "demand" / "normal_iid_ts1.yaml").open())
+            ),
+            graph, device=gpu_device,
+        )
+        c_mod = CostModule(
+            CostConfig.model_validate(
+                yaml.safe_load((CONFIGS_DIR / "costs" / "ts1_costs.yaml").open())
+            ),
+            graph, device=gpu_device,
+        )
+        # Smaller (B, T) than baseline TestLargeScale — TS1 per-env tensor
+        # footprint is ~20-30x baseline, so 1024 x 90 keeps the test within
+        # a single H100 budget while still exercising the scaled (N, E, K, |F|)
+        # dimensions documented in PLAN.md.
+        result = run_rollout(
+            num_envs=1024,
+            episode_horizon=90,
+            device=gpu_device,
+            graph=graph,
+            policy=policy,
+            cost_module=c_mod,
+            demand_sampler=dm_mod,
+            lead_time_module=lt_mod,
+            num_episodes=1024,
+            seeds=list(range(1024)),
+        )
+        assert result.num_episodes == 1024
+        assert result.horizon == 90
+        assert result.episode_kpis[0]["total_cost"].item() > 0.0

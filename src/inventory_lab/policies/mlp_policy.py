@@ -210,13 +210,32 @@ class MLPRolloutPolicy:
         self._action_method = action_method if action_method is not None else _NNM.SOFTPLUS
         self._action_scale = action_scale
         self._action_round_to_int = action_round_to_int
+        # Lazily-allocated (B, N, K) scratch tensor for build_obs pipeline scatter.
+        # Reused across rollout steps to avoid per-step allocator churn.
+        self._pipe_buffer: Tensor | None = None
+
+    def _ensure_pipe_buffer(self, state: SimState) -> Tensor:
+        B = state.inventory.shape[0]
+        N = self._graph.num_nodes
+        K = self._graph.num_skus
+        dev = state.inventory.device
+        buf = self._pipe_buffer
+        if (
+            buf is None
+            or buf.shape != (B, N, K)
+            or buf.device != dev
+        ):
+            buf = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
+            self._pipe_buffer = buf
+        return buf
 
     @torch.no_grad()
     def __call__(self, state: SimState) -> Tensor:
         from inventory_lab.envs.actions import decode_actions
         from inventory_lab.envs.observations import build_obs
 
-        obs = build_obs(state, self._graph, self._obs_config)
+        pipe_buf = self._ensure_pipe_buffer(state)
+        obs = build_obs(state, self._graph, self._obs_config, pipe_buffer=pipe_buf)
         if self._obs_normalizer is not None:
             obs = self._obs_normalizer.normalize(obs).clamp(-10.0, 10.0)
         dist, _value = self._policy.get_action_distribution(obs)

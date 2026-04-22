@@ -416,29 +416,47 @@ def _build_edge_labels(graph: CompiledGraph) -> list[str]:
     return labels
 
 
+_FLAT_RECORD_KPI_KEYS: tuple[str, ...] = (
+    "total_cost",
+    "holding_cost",
+    "lost_sales_cost",
+    "fixed_cost",
+    "variable_cost",
+    "shipping_cost",
+    "fill_rate",
+    "service_level",
+    "inventory_turns",
+    "working_capital_proxy",
+)
+
+
 def _kpi_dict_to_flat_record(
     kpis: dict[str, Tensor],
     episode_id: int,
     master_seed: int,
 ) -> dict[str, float]:
-    """Convert a per-episode KPI dict (Tensors) to a flat dict of floats."""
-    # stockout_events: fraction of demand-periods with stockout = 1 - service_level
-    stockout_events = 1.0 - _scalar(kpis["service_level"])
+    """Convert a per-episode KPI dict (Tensors) to a flat dict of floats.
+
+    Batches the per-KPI ``.cpu()`` transfers into a single host copy to keep
+    GPU sync overhead at one boundary per episode rather than O(num KPIs).
+    """
+    # Reduce each tensor to a scalar on its current device, stack into one
+    # 1-D tensor, then move once to CPU. Avoids O(N) host-device syncs.
+    scalars = []
+    for key in _FLAT_RECORD_KPI_KEYS:
+        t = kpis[key].detach()
+        if t.numel() == 1:
+            scalars.append(t.reshape(()))
+        else:
+            scalars.append(t.float().mean())
+    stacked = torch.stack(scalars).cpu().tolist()
+    values = dict(zip(_FLAT_RECORD_KPI_KEYS, stacked, strict=True))
     return {
         "episode_id": float(episode_id),
         "seed": float(master_seed),
         "master_seed": float(master_seed),
-        "total_cost": _scalar(kpis["total_cost"]),
-        "holding_cost": _scalar(kpis["holding_cost"]),
-        "lost_sales_cost": _scalar(kpis["lost_sales_cost"]),
-        "fixed_cost": _scalar(kpis["fixed_cost"]),
-        "variable_cost": _scalar(kpis["variable_cost"]),
-        "shipping_cost": _scalar(kpis["shipping_cost"]),
-        "fill_rate": _scalar(kpis["fill_rate"]),
-        "service_level": _scalar(kpis["service_level"]),
-        "stockout_events": stockout_events,
-        "inventory_turns": _scalar(kpis["inventory_turns"]),
-        "working_capital_proxy": _scalar(kpis["working_capital_proxy"]),
+        **values,
+        "stockout_events": 1.0 - values["service_level"],
     }
 
 

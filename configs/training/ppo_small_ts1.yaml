@@ -46,7 +46,7 @@ runtime:
 notes:
   description: >
     PPO config for the ts1 (test_structure_1) scenario. ts1's larger
-    obs_dim (~1921) and action_dim (~1000) make the baseline rollout shape
+    obs_dim (3361 with default ObservationConfig) and action_dim (375) make the baseline rollout shape
     (num_envs=196608 x rollout_length=128) infeasible on a single H100:
     the rollout buffer alone would exceed 350 GB. This config pairs with
     configs/simulator/gpu_batched_ts1.yaml (num_envs=45056) and uses

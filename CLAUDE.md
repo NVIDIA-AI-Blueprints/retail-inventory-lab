@@ -142,7 +142,7 @@ Core test files (`test_transition`, `test_invariants`, `test_costs`, `test_kpi`)
 
 ```
 python -m pytest                              # all tests (GPU auto-skip if no CUDA)
-python -m pytest -m gpu                       # GPU-only smoke tests
+python -m pytest -m gpu                       # all GPU-marked tests (not limited to smoke)
 python -m pytest -m "not gpu"                 # skip GPU tests explicitly
 python -m pytest tests/test_ts1_structure.py  # scaled-network gate
 ```

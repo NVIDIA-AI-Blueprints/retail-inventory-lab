@@ -19,7 +19,8 @@ supplier_model:
 notes:
   description: >
     Simulator execution settings for the ts1 (test_structure_1) scenario on a
-    single GPU. ts1 has N=18, E=25, K=40, |F|≈1000, obs_dim≈1921, which is
+    single GPU. ts1 has N=18, E=25, K=40, |F|=375, obs_dim=3361 (default
+    ObservationConfig without action mask; see compute_obs_dim), which is
     roughly 20-30x the per-env tensor footprint of the baseline scenario.
     num_envs=45056 (backed off from 65536 -> 57344 -> 45056 after both
     larger variants OOM'd at ~93.0/93.09 GiB on the H100 during the

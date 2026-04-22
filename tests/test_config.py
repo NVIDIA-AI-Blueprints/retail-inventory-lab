@@ -678,6 +678,8 @@ class TestLoadExperiment:
 
 
 class TestExperimentConsistency:
+    pytestmark = pytest.mark.regression
+
     def test_baseline_experiment_consistent_with_graph(self, repo_root: Path) -> None:
         exp = load_experiment(
             repo_root / "configs" / "experiments" / "baseline_experiment.yaml",

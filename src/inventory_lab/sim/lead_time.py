@@ -169,6 +169,7 @@ class LeadTimeModule:
         self,
         batch_size: int,
         generator: torch.Generator | None = None,
+        out: Tensor | None = None,
     ) -> Tensor:
         """Return lead times for one period.
 
@@ -199,11 +200,18 @@ class LeadTimeModule:
 
         # Stochastic: sample Normal(mu, sigma), project to integer in [1, L_max].
         E, K = self._mu_ek.shape
-        raw = torch.empty(
-            batch_size, E, K,
-            dtype=torch.float32,
-            device=self._device,
-        )
+        if out is not None:
+            assert out.shape == (batch_size, E, K) and out.dtype == torch.float32, (
+                f"out buffer shape/dtype mismatch: got {tuple(out.shape)}/{out.dtype},"
+                f" expected {(batch_size, E, K)}/float32"
+            )
+            raw = out
+        else:
+            raw = torch.empty(
+                batch_size, E, K,
+                dtype=torch.float32,
+                device=self._device,
+            )
         raw.normal_(mean=0.0, std=1.0, generator=generator)
         raw.mul_(self._sigma_ek.unsqueeze(0)).add_(self._mu_ek.unsqueeze(0))
 

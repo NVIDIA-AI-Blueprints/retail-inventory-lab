@@ -748,6 +748,7 @@ class TestBatchedSampling:
 
 @pytest.mark.slow
 @pytest.mark.gpu
+@pytest.mark.performance
 class TestLargeScale:
     """4096-env, 365-step episodes on GPU."""
 

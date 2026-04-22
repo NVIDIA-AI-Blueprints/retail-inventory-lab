@@ -122,42 +122,16 @@ def ppo_trainable(config: dict[str, Any]) -> None:
             activation=policy_cfg.activation,
         ).to(device)
 
-        # Build PPO config
-        t = exp_config.training.training
-        o = exp_config.training.optimizer
-        r = exp_config.training.runtime
-        ppo_cfg = PPOConfig(
-            total_steps=t.total_steps,
-            rollout_length=t.rollout_length,
-            minibatch_size=t.minibatch_size,
-            update_epochs=t.update_epochs,
-            gamma=t.gamma,
-            gae_lambda=t.gae_lambda,
-            clip_ratio=t.clip_ratio,
-            value_loss_coef=t.value_loss_coef,
-            entropy_coef=t.entropy_coef,
-            max_grad_norm=t.max_grad_norm or 0.5,
-            normalize_advantages=(
-                t.normalize_advantages if t.normalize_advantages is not None else True
-            ),
-            normalize_rewards=(
-                t.normalize_rewards if t.normalize_rewards is not None else True
-            ),
-            normalize_observations=(
-                t.normalize_observations if t.normalize_observations is not None else True
-            ),
-            lr=o.lr,
-            lr_schedule=o.lr_schedule or "linear",
-            eps=o.eps or 1e-8,
+        # Build PPO config via the shared factory (single source of truth);
+        # override fields that Ray Tune owns: checkpointing and ASHA-driven
+        # early stopping.
+        ppo_cfg = PPOConfig.from_training_config(
+            exp_config.training,
             device=device,
-            # Checkpointing handled by Ray Tune
+            seed=exp_config.metadata.seed,
             checkpoint_dir=None,
             checkpoint_every_updates=0,
-            log_every_updates=r.log_every_updates or 10 if r else 10,
-            eval_every_updates=r.eval_every_updates or 0 if r else 0,
-            eval_episodes=r.eval_episodes or 10 if r else 10,
-            early_stop_patience=0,  # ASHA handles early stopping
-            seed=exp_config.metadata.seed,
+            early_stop_patience=0,
         )
 
         trainer = PPOTrainer(env=env, policy=policy, config=ppo_cfg)

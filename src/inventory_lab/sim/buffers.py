@@ -43,6 +43,12 @@ class StepBuffers:
     pool_consumption : Tensor, shape (B, num_pools), float32
         Capacity-pool consumption scratch (step 4, stage 2b).
         Shape is ``(B, 0)`` when no pools exist.
+    demand_noise : Tensor, shape (B, N_ret, K), float32
+        Scratch for `DemandSampler.sample`'s standard-normal draw (step 7).
+    lead_time_noise : Tensor, shape (B, E, K), float32
+        Scratch for `LeadTimeModule.sample`'s standard-normal draw in
+        stochastic mode (step 6 input). Unused in fixed mode but kept for
+        signature stability.
     """
 
     arrivals: Tensor
@@ -52,6 +58,8 @@ class StepBuffers:
     total_out: Tensor
     ratio: Tensor
     pool_consumption: Tensor
+    demand_noise: Tensor
+    lead_time_noise: Tensor
 
     @classmethod
     def create(
@@ -80,6 +88,7 @@ class StepBuffers:
         E = graph.num_edges
         K = graph.num_skus
         num_pools = graph.capacity_pools.pool_daily_cap.shape[0]
+        N_ret = int(graph.retailer_mask.sum().item())
 
         return cls(
             arrivals=torch.zeros(B, N, K, dtype=torch.float32, device=dev),
@@ -89,6 +98,8 @@ class StepBuffers:
             total_out=torch.zeros(B, N, K, dtype=torch.float32, device=dev),
             ratio=torch.ones(B, N, K, dtype=torch.float32, device=dev),
             pool_consumption=torch.zeros(B, num_pools, dtype=torch.float32, device=dev),
+            demand_noise=torch.empty(B, N_ret, K, dtype=torch.float32, device=dev),
+            lead_time_noise=torch.empty(B, E, K, dtype=torch.float32, device=dev),
         )
 
 

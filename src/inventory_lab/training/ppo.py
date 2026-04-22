@@ -67,6 +67,13 @@ class PPOConfig:
     normalize_advantages: bool = True
     normalize_rewards: bool = True
     normalize_observations: bool = True
+    # When normalize_rewards is True, the per-step reward is divided by the
+    # running std of returns and then clamped to [-reward_clip, +reward_clip]
+    # before being inserted into the rollout buffer for GAE / loss
+    # computation. Raw env reward (r = -c, per docs/math_appendix.md A.6) is
+    # always preserved on self._ep_raw_return for logging. Set
+    # normalize_rewards=False to optimize the raw reward directly.
+    reward_clip: float = 10.0
 
     # Optimizer
     lr: float = 3e-4
@@ -83,6 +90,112 @@ class PPOConfig:
     early_stop_patience: int = 0  # 0 = disabled; eval cycles without improvement
     checkpoint_dir: str | None = None
     seed: int = 42
+
+    @classmethod
+    def from_training_config(
+        cls,
+        training: Any,
+        *,
+        device: str,
+        seed: int,
+        checkpoint_dir: str | None = None,
+        **overrides: Any,
+    ) -> PPOConfig:
+        """Build a PPOConfig from a validated TrainingConfig pydantic block.
+
+        This is the single source of truth for translating an experiment's
+        ``training`` Pydantic block (as defined in
+        :mod:`inventory_lab.config.training`) into a runtime ``PPOConfig``.
+        Both ``run_train`` (CLI) and ``ppo_trainable`` (Ray Tune) must
+        delegate to this method so that Tune trials cannot diverge from CLI
+        runs through silently-omitted fields.
+
+        Parameters
+        ----------
+        training:
+            Validated ``TrainingConfig`` (sub-blocks: ``training``,
+            ``optimizer``, ``runtime``, ``policy``).
+        device:
+            Torch device string (e.g. ``"cuda:0"``).
+        seed:
+            RNG seed (typically ``experiment.metadata.seed``).
+        checkpoint_dir:
+            Directory for trainer-managed checkpoints, or ``None`` (e.g.
+            when Ray Tune owns checkpointing).
+        **overrides:
+            Optional keyword overrides applied last (e.g.
+            ``checkpoint_every_updates=0``, ``early_stop_patience=0`` in
+            the Tune trainable).
+        """
+        t = training.training
+        o = training.optimizer
+        r = training.runtime
+        kwargs: dict[str, Any] = dict(
+            total_steps=t.total_steps,
+            rollout_length=t.rollout_length,
+            minibatch_size=t.minibatch_size,
+            update_epochs=t.update_epochs,
+            gamma=t.gamma,
+            gae_lambda=t.gae_lambda,
+            clip_ratio=t.clip_ratio,
+            value_loss_coef=t.value_loss_coef,
+            entropy_coef=t.entropy_coef,
+            max_grad_norm=t.max_grad_norm if t.max_grad_norm is not None else cls.max_grad_norm,
+            log_std_min=t.log_std_min if t.log_std_min is not None else cls.log_std_min,
+            log_std_max=t.log_std_max if t.log_std_max is not None else cls.log_std_max,
+            normalize_advantages=(
+                t.normalize_advantages
+                if t.normalize_advantages is not None
+                else cls.normalize_advantages
+            ),
+            normalize_rewards=(
+                t.normalize_rewards
+                if t.normalize_rewards is not None
+                else cls.normalize_rewards
+            ),
+            normalize_observations=(
+                t.normalize_observations
+                if t.normalize_observations is not None
+                else cls.normalize_observations
+            ),
+            lr=o.lr,
+            lr_schedule=o.lr_schedule or cls.lr_schedule,
+            eps=o.eps if o.eps is not None else cls.eps,
+            device=device,
+            mixed_precision=(
+                r.mixed_precision if (r is not None and r.mixed_precision is not None)
+                else cls.mixed_precision
+            ),
+            checkpoint_dir=checkpoint_dir,
+            checkpoint_every_updates=(
+                r.checkpoint_every_updates
+                if (r is not None and r.checkpoint_every_updates is not None)
+                else cls.checkpoint_every_updates
+            ),
+            log_every_updates=(
+                r.log_every_updates
+                if (r is not None and r.log_every_updates is not None)
+                else cls.log_every_updates
+            ),
+            eval_every_updates=(
+                r.eval_every_updates
+                if (r is not None and r.eval_every_updates is not None)
+                else cls.eval_every_updates
+            ),
+            eval_episodes=(
+                r.eval_episodes
+                if (r is not None and r.eval_episodes is not None)
+                else cls.eval_episodes
+            ),
+            early_stop_patience=(
+                r.early_stop_patience
+                if (r is not None and r.early_stop_patience is not None)
+                else cls.early_stop_patience
+            ),
+            seed=seed,
+        )
+        kwargs.update(overrides)
+        return cls(**kwargs)
 
     @classmethod
     def from_yaml(cls, raw: dict[str, Any]) -> PPOConfig:
@@ -112,6 +225,7 @@ class PPOConfig:
             normalize_observations=t.get(
                 "normalize_observations", cls.normalize_observations
             ),
+            reward_clip=t.get("reward_clip", cls.reward_clip),
             lr=o.get("lr", cls.lr),
             lr_schedule=o.get("lr_schedule", cls.lr_schedule),
             eps=o.get("eps", cls.eps),
@@ -129,6 +243,7 @@ class PPOConfig:
                 "early_stop_patience", cls.early_stop_patience
             ),
             seed=t.get("seed", cls.seed),
+            checkpoint_dir=r.get("checkpoint_dir", cls.checkpoint_dir),
         )
 
 
@@ -335,7 +450,8 @@ class PPOTrainer:
                 if self.reward_normalizer is not None:
                     self.reward_normalizer.update(reward)
                     normalized_reward = self.reward_normalizer.normalize(reward)
-                    normalized_reward = normalized_reward.clamp(-10.0, 10.0)
+                    clip = self.config.reward_clip
+                    normalized_reward = normalized_reward.clamp(-clip, clip)
 
                 self._ep_return += normalized_reward
 

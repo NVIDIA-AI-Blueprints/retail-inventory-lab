@@ -275,8 +275,19 @@ def run_rollout(
             traj_actions[vi, vt] = actions[valid]  # type: ignore[index]
 
         # --- Batched sampling for lead-times and demand ---
-        lt_batch = lead_time_module.sample(B, generator=rollout_gen)   # (B, E, K) or (E, K)
-        demand_batch = demand_sampler.sample(B, generator=rollout_gen)  # (B, N_ret, K)
+        # Reuse step_buffers' noise scratch tensors to avoid per-step allocator
+        # churn for the (B, E, K) and (B, N_ret, K) standard-normal draws.
+        # In fixed-lead-time mode the sampler ignores `out` and returns the
+        # cached (E, K) tensor.
+        lt_out = (
+            step_buffers.lead_time_noise
+            if lead_time_module._config.mode != "fixed"
+            else None
+        )
+        lt_batch = lead_time_module.sample(B, generator=rollout_gen, out=lt_out)
+        demand_batch = demand_sampler.sample(
+            B, generator=rollout_gen, out=step_buffers.demand_noise,
+        )
 
         # --- Transition step ---
         step_result = step(

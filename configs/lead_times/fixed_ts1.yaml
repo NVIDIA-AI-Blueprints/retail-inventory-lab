@@ -2,7 +2,7 @@ name: fixed_ts1_lead_times
 mode: fixed
 family: deterministic
 bucket_semantics: discrete_arrival_buckets
-integer_projection: floor
+integer_projection: round
 edge_groups:
   INBOUND:
     mean: 3

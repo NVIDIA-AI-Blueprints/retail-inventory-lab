@@ -168,6 +168,13 @@ $$
 where $Y_{n,k,t} \geq 0$ is the exogenous production quantity at supplier $n$, subject to
 supply capacity (see A.7).
 
+> **Implementation note (current scope).** The simulator currently treats supplier nodes
+> as having infinite stock (uncapacitated production): $Y_{n,k,t}$ is not added to
+> on-hand inventory because supplier inventory is never decremented in Step 5
+> (`graph.supplier_mask` zeros the deduction). When supplier capacity or finite
+> production is introduced, populate $Y$ via a `supplier_production_y(state, graph, ...)`
+> term and remove the supplier-deduction skip. Tracked in `future-work.md`.
+
 **Step 3. Controller action.** The controller observes the pre-demand state
 $(\tilde{\mathbf{I}}_t,\, \mathbf{P}_{t-1},\, t)$ and chooses $\mathbf{a}_t$
 per equation (A).
@@ -316,12 +323,24 @@ alongside the scalar.
 
 ## A.7 Constraints
 
-**Storage capacity.** Total on-hand at any node must not exceed node capacity:
+**Storage capacity (dispatch-time).** Total on-hand plus inbound dispatch (newly realized
+shipments entering the pipeline this period) at any destination node must not exceed node
+storage capacity. The constraint is enforced *proactively* in Step 4 (see
+`src/inventory_lab/sim/rationing.py`, Stage 4) by scaling inbound shipments destined for
+node $n$ down so that:
 
 $$
-\sum_{k \in \mathcal{K}} I_{n,k,t} \leq \bar{I}_n \qquad \forall\, n \in \mathcal{N}
+\sum_{k \in \mathcal{K}} I_{n,k,t-1}
++ \sum_{k \in \mathcal{K}} \sum_{e \in \mathcal{E}^{\text{in}}(n)} \bar{a}_{e,k,t}
+\;\leq\; \bar{I}_n
+\qquad \forall\, n \in \mathcal{N}
 \tag{X1}
 $$
+
+Items already in the pipeline (in-transit but not yet arrived) are not re-scaled.
+Equivalently, end-of-period on-hand $I_{n,k,t}$ remains bounded by $\bar{I}_n$ when no
+demand is realized at node $n$, but the binding quantity tracked by the simulator is the
+dispatch-time sum above.
 
 **Supply capacity.** Total outbound flow from each supplier is bounded per period:
 

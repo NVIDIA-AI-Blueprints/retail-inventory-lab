@@ -625,7 +625,10 @@ class TestCostsInTransition:
         state.inventory[:] = 50.0
 
         actions = torch.zeros(B, graph.num_actions, device=device)
-        step(state, actions, graph, demand_sampler, lt_module, episode_length=100)
+        step(
+            state, actions, graph, demand_sampler, lt_module,
+            episode_length=100, allow_zero_reward=True,
+        )
 
         assert state.costs.sum().item() == 0.0
         assert state.cumulative_cost.sum().item() == 0.0

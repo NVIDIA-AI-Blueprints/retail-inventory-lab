@@ -123,6 +123,7 @@ class DemandSampler:
         self,
         batch_size: int,
         generator: torch.Generator | None = None,
+        out: Tensor | None = None,
     ) -> Tensor:
         """Sample demand for one period across *batch_size* environments.
 
@@ -143,12 +144,21 @@ class DemandSampler:
             Non-negative integer demand values stored as float32 for direct
             use in arithmetic with inventory tensors.
         """
-        # Allocate (B, N_ret, K) and fill with standard normal samples.
-        raw = torch.empty(
-            batch_size, self._N_ret, self._K,
-            dtype=torch.float32,
-            device=self._device,
-        )
+        # Allocate (B, N_ret, K) and fill with standard normal samples
+        # (or reuse a caller-supplied scratch buffer).
+        expected_shape = (batch_size, self._N_ret, self._K)
+        if out is not None:
+            assert out.shape == expected_shape and out.dtype == torch.float32, (
+                f"out buffer shape/dtype mismatch: got {tuple(out.shape)}/{out.dtype},"
+                f" expected {expected_shape}/float32"
+            )
+            raw = out
+        else:
+            raw = torch.empty(
+                *expected_shape,
+                dtype=torch.float32,
+                device=self._device,
+            )
         raw.normal_(mean=0.0, std=1.0, generator=generator)
 
         # Scale and shift: raw = mu + sigma * z
