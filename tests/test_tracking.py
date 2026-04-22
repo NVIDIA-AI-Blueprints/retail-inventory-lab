@@ -1020,18 +1020,62 @@ class TestPhase4ModelRegistry:
 
     def test_mlflow_log_model_invokes_pytorch_log_model(self) -> None:
         """``MLflowTracker.log_model`` forwards to ``mlflow.pytorch.log_model``
-        without ``extra_files`` when no extra state is supplied."""
+        without ``extra_files`` when no extra state is supplied, and
+        synthesizes an ``input_example`` from ``model.obs_dim`` so the
+        ``pt2`` traced-graph format can capture the forward pass."""
+        import torch
+        from torch import nn
+
         mod = _get_mlflow_tracker_module()
         mock = MagicMock()
         orig = mod.mlflow
         mod.mlflow = mock
         try:
             tracker = mod.MLflowTracker(MLflowConfig(enabled=True))
-            sentinel = MagicMock(name="model")
+            model = nn.Linear(7, 3)
+            model.obs_dim = 7  # type: ignore[assignment]
+            tracker.log_model(model)
+            mock.pytorch.log_model.assert_called_once()
+            kwargs = mock.pytorch.log_model.call_args.kwargs
+            assert kwargs["pytorch_model"] is model
+            assert kwargs["name"] == "policy"
+            assert kwargs["serialization_format"] == "pt2"
+            example = kwargs["input_example"]
+            assert isinstance(example, torch.Tensor)
+            assert example.shape == (2, 7)
+            assert example.dtype == torch.float32
+            from mlflow.models import ModelSignature
+            from mlflow.types.schema import TensorSpec
+
+            signature = kwargs["signature"]
+            assert isinstance(signature, ModelSignature)
+            assert signature.inputs.is_tensor_spec()
+            (input_spec,) = signature.inputs.inputs
+            assert isinstance(input_spec, TensorSpec)
+            assert input_spec.shape == (-1, 7)
+        finally:
+            mod.mlflow = orig
+
+    def test_mlflow_log_model_falls_back_without_obs_dim(self) -> None:
+        """When the model exposes no ``obs_dim`` attribute, ``log_model``
+        cannot synthesize an ``input_example`` for ``pt2`` tracing, so it
+        falls back to MLflow's default cloudpickle serialization (no
+        ``serialization_format`` and no ``input_example`` kwarg)."""
+        mod = _get_mlflow_tracker_module()
+        mock = MagicMock()
+        orig = mod.mlflow
+        mod.mlflow = mock
+        try:
+            tracker = mod.MLflowTracker(MLflowConfig(enabled=True))
+            sentinel = MagicMock(name="model", spec=[])
             tracker.log_model(sentinel)
-            mock.pytorch.log_model.assert_called_once_with(
-                pytorch_model=sentinel, artifact_path="policy",
-            )
+            mock.pytorch.log_model.assert_called_once()
+            kwargs = mock.pytorch.log_model.call_args.kwargs
+            assert kwargs["pytorch_model"] is sentinel
+            assert kwargs["name"] == "policy"
+            assert "serialization_format" not in kwargs
+            assert "input_example" not in kwargs
+            assert "signature" not in kwargs
         finally:
             mod.mlflow = orig
 
@@ -1047,13 +1091,28 @@ class TestPhase4ModelRegistry:
         orig = mod.mlflow
         mod.mlflow = mock
 
+        from torch import nn
+
         captured_extras: list[Path] = []
 
         def fake_log_model(
-            *, pytorch_model: Any, artifact_path: str, extra_files: list[str],
+            *,
+            pytorch_model: Any,
+            name: str,
+            extra_files: list[str],
+            serialization_format: str,
+            input_example: torch.Tensor,
+            signature: Any,
         ) -> None:
+            from mlflow.models import ModelSignature
+
             assert pytorch_model is sentinel
-            assert artifact_path == "policy"
+            assert name == "policy"
+            assert serialization_format == "pt2"
+            assert isinstance(input_example, torch.Tensor)
+            assert input_example.shape == (2, 5)
+            assert isinstance(signature, ModelSignature)
+            assert signature.inputs.is_tensor_spec()
             assert len(extra_files) == 1
             extra = Path(extra_files[0])
             persisted = tmp_path / "captured_state.pt"
@@ -1061,7 +1120,8 @@ class TestPhase4ModelRegistry:
             captured_extras.append(persisted)
 
         mock.pytorch.log_model.side_effect = fake_log_model
-        sentinel = MagicMock(name="model")
+        sentinel = nn.Linear(5, 2)
+        sentinel.obs_dim = 5  # type: ignore[assignment]
         try:
             tracker = mod.MLflowTracker(MLflowConfig(enabled=True))
             tracker.log_model(

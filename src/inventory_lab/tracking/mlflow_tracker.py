@@ -134,20 +134,56 @@ class MLflowTracker:
         model. Loaders should resolve the model dir via
         ``mlflow.artifacts.download_artifacts`` and read the sibling file.
         """
-        if extra_state is None:
-            mlflow.pytorch.log_model(
-                pytorch_model=model, artifact_path=artifact_path,
-            )
-            return
-
         import torch
+
+        # ``serialization_format="pt2"`` (the Registry-friendly traced-graph
+        # format) requires an ``input_example`` so MLflow can virtually run
+        # ``model.forward`` to capture the graph. Synthesize a zero tensor
+        # of shape ``(1, obs_dim)`` on the model's device. If the model
+        # does not expose ``obs_dim`` we cannot trace, so fall back to the
+        # default cloudpickle serialization which has no example requirement.
+        obs_dim = getattr(model, "obs_dim", None)
+        log_kwargs: dict[str, Any] = {
+            "pytorch_model": model,
+            "name": artifact_path,
+        }
+        if obs_dim is not None:
+            import numpy as np
+            from mlflow.models import ModelSignature
+            from mlflow.types.schema import Schema, TensorSpec
+
+            try:
+                example_device = next(model.parameters()).device
+            except StopIteration:
+                example_device = torch.device("cpu")
+            log_kwargs["serialization_format"] = "pt2"
+            # Use batch size 2 (not 1) so ``torch.export``'s shape env keeps
+            # the batch dimension dynamic. With batch=1 the exporter infers
+            # the dim must be constant 1 and raises ConstraintViolationError
+            # against the ``(-1, obs_dim)`` TensorSpec we declare below.
+            log_kwargs["input_example"] = torch.zeros(
+                2, int(obs_dim), dtype=torch.float32, device=example_device,
+            )
+            # ``pt2`` additionally requires the input signature to be a
+            # ``TensorSpec`` (MLflow's auto-inferred schema from a torch
+            # tensor example otherwise falls back to ``ColSpec`` and trips
+            # the ``signature.inputs.is_tensor_spec()`` guard inside
+            # ``mlflow.pytorch.save_model``). Specify it explicitly.
+            log_kwargs["signature"] = ModelSignature(
+                inputs=Schema(
+                    [TensorSpec(np.dtype(np.float32), (-1, int(obs_dim)))],
+                ),
+            )
+
+        if extra_state is None:
+            mlflow.pytorch.log_model(**log_kwargs)
+            return
 
         with tempfile.TemporaryDirectory(prefix="il_log_model_") as tmpdir:
             extra_path = Path(tmpdir) / "policy_state.pt"
             torch.save(extra_state, extra_path)
             mlflow.pytorch.log_model(
-                pytorch_model=model,
-                artifact_path=artifact_path,
+                **log_kwargs,
                 extra_files=[str(extra_path)],
             )
 
