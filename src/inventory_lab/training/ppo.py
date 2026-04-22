@@ -64,6 +64,12 @@ class PPOConfig:
     max_grad_norm: float = 0.5
     log_std_min: float = -2.0
     log_std_max: float = 2.0
+    # Per-batch early-stop on the inner SGD loop. When the running mean of
+    # Schulman's approx_kl across the rollout's minibatches exceeds
+    # 1.5 * target_kl, the remaining minibatches (and any further epochs)
+    # are skipped. None disables the check. Acts as a dynamic cap on
+    # grad-steps/rollout when the policy gradient sharpens late in training.
+    target_kl: float | None = None
     normalize_advantages: bool = True
     normalize_rewards: bool = True
     normalize_observations: bool = True
@@ -143,6 +149,7 @@ class PPOConfig:
             max_grad_norm=t.max_grad_norm if t.max_grad_norm is not None else cls.max_grad_norm,
             log_std_min=t.log_std_min if t.log_std_min is not None else cls.log_std_min,
             log_std_max=t.log_std_max if t.log_std_max is not None else cls.log_std_max,
+            target_kl=t.target_kl if t.target_kl is not None else cls.target_kl,
             normalize_advantages=(
                 t.normalize_advantages
                 if t.normalize_advantages is not None
@@ -216,6 +223,7 @@ class PPOConfig:
             max_grad_norm=t.get("max_grad_norm", cls.max_grad_norm),
             log_std_min=t.get("log_std_min", cls.log_std_min),
             log_std_max=t.get("log_std_max", cls.log_std_max),
+            target_kl=t.get("target_kl", cls.target_kl),
             normalize_advantages=t.get(
                 "normalize_advantages", cls.normalize_advantages
             ),
@@ -529,8 +537,16 @@ class PPOTrainer:
         total_approx_kl_t = torch.zeros(1, device=self.device)
         total_clip_frac_t = torch.zeros(1, device=self.device)
         num_batches = 0
+        early_stopped = False
+        # Threshold uses the standard 1.5x multiplier on target_kl (Schulman
+        # PPO heuristic). None disables the check.
+        kl_threshold = (
+            1.5 * self.config.target_kl if self.config.target_kl is not None else None
+        )
 
         for _epoch in range(self.config.update_epochs):
+            if early_stopped:
+                break
             batches = self.buffer.get_batches(
                 self.config.minibatch_size, generator=self._generator
             )
@@ -622,6 +638,15 @@ class PPOTrainer:
                 total_clip_frac_t += clip_frac.detach()
                 num_batches += 1
 
+                # KL early-stop. Sync only every 8 minibatches to amortize
+                # the host-device transfer; ±8-batch slack on the threshold
+                # is acceptable for a safety net.
+                if kl_threshold is not None and num_batches % 8 == 0:
+                    running_kl = total_approx_kl_t.item() / num_batches
+                    if running_kl > kl_threshold:
+                        early_stopped = True
+                        break
+
         n = max(num_batches, 1)
         # Explained variance
         with torch.no_grad():
@@ -652,6 +677,8 @@ class PPOTrainer:
             "log_std_mean": float(self._raw_policy.log_std.detach().mean()),
             "log_std_min": float(self._raw_policy.log_std.detach().min()),
             "log_std_max": float(self._raw_policy.log_std.detach().max()),
+            "kl_early_stop": float(early_stopped),
+            "grad_steps": float(num_batches),
         }
 
     # ------------------------------------------------------------------
@@ -998,9 +1025,14 @@ class PPOTrainer:
                         ep_info += (
                             f" fill={update_metrics['mean_fill_rate']:.3f}"
                         )
+                kl_stop_marker = (
+                    " kl_stop"
+                    if update_metrics.get("kl_early_stop", 0.0) > 0.5
+                    else ""
+                )
                 logger.info(
                     "update=%d env_steps=%d ploss=%.4f vloss=%.4f "
-                    "ent=%.4f kl=%.4f clip=%.3f ev=%.3f sps=%.0f%s",
+                    "ent=%.4f kl=%.4f clip=%.3f ev=%.3f sps=%.0f%s%s",
                     update,
                     env_steps,
                     update_metrics["policy_loss"],
@@ -1011,6 +1043,7 @@ class PPOTrainer:
                     update_metrics["explained_variance"],
                     throughput,
                     ep_info,
+                    kl_stop_marker,
                 )
 
                 # TensorBoard live logging

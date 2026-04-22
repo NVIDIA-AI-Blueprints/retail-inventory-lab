@@ -71,6 +71,14 @@ class TrainingParams(BaseModel):
     normalize_observations: bool | None = None
     log_std_min: float | None = None
     log_std_max: float | None = None
+    target_kl: float | None = None
+
+    @field_validator("target_kl")
+    @classmethod
+    def target_kl_positive(cls, v: float | None) -> float | None:
+        if v is not None and v <= 0:
+            raise ValueError(f"target_kl must be positive when set, got {v}")
+        return v
 
     @field_validator("total_steps", "rollout_length", "minibatch_size", "update_epochs")
     @classmethod

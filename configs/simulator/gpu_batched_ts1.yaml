@@ -2,8 +2,12 @@ name: gpu_batched_ts1
 device: cuda:0
 # device: cpu
 dtype: float32
-num_envs: 45056
+num_envs: 28672
 # num_envs: 32
+# num_envs history: 45056 worked with rollout_length=64 (buffer 2.88M, peak 93/93 GB).
+# Switching rollout_length=90 (episode-aligned) at num_envs=45056 OOM'd by 166 MiB
+# on the first PPO update (buffer 4.05M). Dropped to 28672 -> buffer 2.58M
+# (-10% vs prior known-good), restoring headroom while keeping rollout=90.
 episode_horizon: 90
 reset_mode: masked_batched_reset
 on_device_metrics: true
