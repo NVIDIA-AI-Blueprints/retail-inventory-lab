@@ -71,11 +71,11 @@ Target dimensions (refine during this phase based on memory budget calculation):
 | N | 60–80 | 1 supplier + 3 plants + 6 warehouses + 12 DCs + 40–60 retailers |
 | E | ~150 | Sparse regional connectivity + cross-region secondary edges |
 | K | 400 | 10x ts1; group into core / regional / specialty SKUs |
-| \|F\| | 1500–2500 | Determined by SKU eligibility design |
-| N_ret | 40–60 | |
+| \|F\| | 5000–8000 | Scales with K via core / regional / specialty grouping; preserves ~10–17 SKUs/edge avg density at E≈150 (core ≈40 SKUs on most edges, regional ≈150 on regional subsets, specialty ≈200 on few edges) |
+| N_ret | 40–60 | Set by physical topology, independent of K |
 | L_max | 7 | Longer cross-region lead times |
-| `num_envs` (production) | 65k–131k | Sized to OOM on 1 H100 by ~3–5x; fits comfortably on 8 H100s |
-| `num_envs` (smoke) | 64–256 | Single-GPU validation |
+| `num_envs` (production) | 20k–40k | Sized to OOM on 1 H100 by ~3–5x; scales inversely with K vs prior K=120 estimate (pipeline `B·E·K·L_max·4B` ≈ 31–63 GiB before PPO activations); fits comfortably on 8 H100s |
+| `num_envs` (smoke) | 32–128 | Single-GPU validation; tightened from 64–256 because K=400 raises per-env footprint ~3.3x — keeps smoke pipeline under ~250 MiB and total under ~2 GiB |
 
 The exact dimensions are pinned only after a memory-budget calculation in step 6A. The point is to force multi-GPU at production scale, not to hit a specific number.
 
