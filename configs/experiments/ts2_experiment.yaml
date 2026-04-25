@@ -1,0 +1,27 @@
+metadata:
+  name: test_structure_2_production_8gpu
+  description: "Production-scale ts2 experiment for M7 (8x H100 DDP). num_envs=12288\
+    \ OOMs on a single H100 by ~5x; per-rank 1536 envs fits comfortably on each GPU\
+    \ under DDP. References the same simulator/training YAMLs as the smoke experiment\
+    \ \u2014 set num_envs via the M7 launcher (CLI override or DDP-aware config)."
+  tags:
+  - test_structure_2
+  - scaling
+  - multi_gpu
+  - ddp
+  - production
+  owner: jeremy
+  seed: 42
+network: configs/networks/test_structure_2
+demand: configs/demand/normal_iid_ts2.yaml
+lead_time: configs/lead_times/fixed_ts2.yaml
+cost: configs/costs/ts2_costs.yaml
+policy: configs/policies/ss_policy_ts2.yaml
+simulator: configs/simulator/gpu_batched_ts2.yaml
+training: configs/training/ppo_small_ts2.yaml
+evaluation: configs/evaluation/monte_carlo.yaml
+tracking: configs/tracking/mlflow.yaml
+execution:
+  mode: train
+  enable_training: true
+  enable_evaluation: true
