@@ -16,6 +16,7 @@ Governing rules for this repo. Keep dense; defer detail to `docs/` and skills.
 - **Active scenarios:**
   - `baseline_structure` — N=5, E=7, K=10, |F|=37, N_ret=2, L_max=5
   - `test_structure_1`  — N=18, E=25, K=40, N_ret=12, L_max=5
+  - `test_structure_2`  — N=82, E=150, K=400, |F|=7740, N_ret=60, L_max=7
 - **Source of truth for dimensions:** `PLAN.md` and the relevant `configs/networks/<scenario>/`. Do not assume baseline dimensions apply to scaled work.
 - **Roots:** `src/inventory_lab/` (source), `tests/` (tests), `configs/` (configs), `docs/` (docs), `configs/networks/` (compiled networks).
 

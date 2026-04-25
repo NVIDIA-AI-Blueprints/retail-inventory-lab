@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Milestone 6: Scaled Network — test_structure_2 (single-GPU smoke).** Active.
+**Milestone 7: Single-Node Multi-GPU — DDP (backwards compatible).** Active.
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]`. This file is the single source of truth for which phase is active.
 
@@ -58,7 +58,7 @@ Phasing rationale:
 
 ---
 
-## Milestone 6: Scaled Network — test_structure_2 (single-GPU smoke)
+## [DONE] Milestone 6: Scaled Network — test_structure_2 (single-GPU smoke)
 
 ### Goal
 
