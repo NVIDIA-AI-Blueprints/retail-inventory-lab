@@ -392,7 +392,7 @@ def validate_experiment_consistency(
     _lane_int_to_str: dict[int, str] = {v: k for k, v in LANE_TYPE_MAP.items()}
     graph_lane_types = {
         _lane_int_to_str[int(lt)]
-        for lt in graph.lane_types.unique().tolist()
+        for lt in graph.lane_types.unique().tolist()  # type: ignore[no-untyped-call]
     }
     configured_groups = {g.strip().upper() for g in config.lead_time.edge_groups}
     missing_groups = graph_lane_types - configured_groups

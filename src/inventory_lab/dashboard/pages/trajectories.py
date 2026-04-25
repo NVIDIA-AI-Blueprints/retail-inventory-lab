@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import dash_bootstrap_components as dbc
 from dash import Input, Output, callback, dcc, html, register_page
 
@@ -370,7 +372,7 @@ def _demand_and_lost_sales_figure(
 
 
 def _overlay_inventory_after_arrivals(
-    fig: object,
+    fig: Any,  # plotly.graph_objects.Figure — plotly ships no type stubs
     inv_aa: object,
     episode_idx: int,
     node_idx: int,
@@ -392,12 +394,12 @@ def _overlay_inventory_after_arrivals(
         line=dict(color="#FFA15A", dash="dash"),
     ))
     # Rename the existing trace for clarity
-    if fig.data:  # type: ignore[attr-defined]
-        fig.data[0].name = "End-of-Period"  # type: ignore[attr-defined]
+    if fig.data:
+        fig.data[0].name = "End-of-Period"
 
 
 def _overlay_inventory_after_arrivals_aggregate(
-    fig: object,
+    fig: Any,  # plotly.graph_objects.Figure — plotly ships no type stubs
     inv_aa: object,
     node_idx: int,
     sku_idx: int,
@@ -421,7 +423,7 @@ def _overlay_inventory_after_arrivals_aggregate(
         line=dict(color="#FFA15A", dash="dash"),
     ))
     # Rename the existing mean trace for clarity
-    for trace in fig.data:  # type: ignore[attr-defined]
+    for trace in fig.data:
         if getattr(trace, "name", "") == "Inventory":
-            trace.name = "End-of-Period (Mean)"  # type: ignore[attr-defined]
+            trace.name = "End-of-Period (Mean)"
             break

@@ -96,6 +96,17 @@ module = [
 ]
 ignore_missing_imports = true
 
+# torch ships partial stubs: torch.utils.tensorboard.SummaryWriter and
+# torch.distributions.* classes are flagged as untyped calls under strict
+# mode even though they import successfully. Targeting only the callers
+# that directly use these APIs keeps strictness elsewhere intact.
+[[tool.mypy.overrides]]
+module = [
+    "inventory_lab.tracking.tensorboard_tracker",
+    "inventory_lab.policies.mlp_policy",
+]
+disallow_untyped_calls = false
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-v --tb=short"

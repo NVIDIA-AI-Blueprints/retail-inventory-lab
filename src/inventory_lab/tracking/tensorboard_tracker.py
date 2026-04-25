@@ -10,7 +10,9 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from torch.utils.tensorboard import SummaryWriter
+# Import from the underlying writer module — torch's __init__ stubs don't
+# explicitly re-export ``SummaryWriter`` (mypy attr-defined error otherwise).
+from torch.utils.tensorboard.writer import SummaryWriter
 
 from inventory_lab.config.tracking import TensorBoardConfig
 

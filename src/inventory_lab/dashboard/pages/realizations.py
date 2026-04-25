@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import dash_bootstrap_components as dbc
 from dash import Input, Output, callback, dcc, html, register_page
 
 from inventory_lab.dashboard.components.figures import distribution_histogram
 from inventory_lab.dashboard.data_loader import DashboardData, get_cached_data
+
+if TYPE_CHECKING:
+    import torch
 
 register_page(__name__, path="/realizations", name="Realizations")  # type: ignore[no-untyped-call]
 
@@ -218,7 +223,7 @@ def update_lead_time_histogram(
 # ---------------------------------------------------------------------------
 
 def _node_display_label(data: DashboardData, node_idx: int) -> str:
-    labels = getattr(data, "node_display_labels_by_idx", [])
+    labels: list[str] = getattr(data, "node_display_labels_by_idx", [])
     if 0 <= node_idx < len(labels):
         return labels[node_idx]
     return f"Node {node_idx}"
@@ -272,7 +277,7 @@ def _select_eligible_demand_values(
 def _retailer_sku_eligibility_mask(
     data: DashboardData,
     demand: object,
-) -> object:
+) -> torch.Tensor | None:
     """Return a ``(N_ret, K)`` eligibility mask when metadata is available."""
     import torch
 

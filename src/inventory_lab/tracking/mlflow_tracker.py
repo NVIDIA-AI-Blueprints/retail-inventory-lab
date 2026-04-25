@@ -104,7 +104,10 @@ class MLflowTracker:
         """
         if self._run is None:
             return None
-        return self._run.info.run_id
+        # mlflow's stubs return Any from RunInfo.run_id; the runtime value
+        # is always a str.
+        run_id: str = self._run.info.run_id
+        return run_id
 
     def log_params(self, params: dict[str, Any]) -> None:
         flat = _flatten_params(params)
