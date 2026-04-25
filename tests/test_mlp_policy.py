@@ -257,7 +257,10 @@ class TestParameterCount:
 # GPU smoke test
 # ---------------------------------------------------------------------------
 @pytest.mark.gpu
+@pytest.mark.smoke
 class TestGPUSmoke:
+    """MLP forward/grad smoke per docs/simulator_tests.md § Required smoke tests."""
+
     def test_forward_on_gpu(self, gpu_device: str) -> None:
         policy = MLPPolicy(
             obs_dim=OBS_DIM, action_dim=ACTION_DIM,

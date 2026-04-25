@@ -342,8 +342,13 @@ class TestWrapperThinness:
 
 
 @pytest.mark.gpu
+@pytest.mark.smoke
 class TestGPUSmoke:
-    """GPU-only smoke tests."""
+    """GPU-only smoke tests.
+
+    Marked ``smoke`` per docs/simulator_tests.md § "Required smoke tests" —
+    one observation/action pass through the vectorized environment interface.
+    """
 
     def test_full_episode_on_gpu(self, gpu_device):
         """Complete a full episode on GPU without error."""

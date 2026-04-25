@@ -199,6 +199,7 @@ def compile_graph(
             edge_costs_arr[e][k] = float(cpu_override)
 
     edge_sku_mask_t = torch.tensor(edge_sku_mask_arr, dtype=torch.bool, device=dev)  # (E,K)
+    edge_sku_mask_f32_t = edge_sku_mask_t.to(torch.float32)  # cached for hot-path multiplies
     edge_costs_t = torch.tensor(edge_costs_arr, dtype=torch.float32, device=dev)     # (E,K)
 
     # action_edge, action_sku: indices of eligible (edge,SKU) pairs, sorted by (edge, sku)
@@ -281,6 +282,7 @@ def compile_graph(
         lane_types=lane_types_t,
         edge_priority=edge_priority_t,
         edge_sku_mask=edge_sku_mask_t,
+        edge_sku_mask_f32=edge_sku_mask_f32_t,
         action_edge=action_edge_t,
         action_sku=action_sku_t,
         inbound_edges=inbound_edges_t,
@@ -468,7 +470,11 @@ def _build_capacity_pools(
             continue
         lane_id = int(row["member_id"])
         if lane_id not in lane_id_to_edge_idx:
-            continue
+            raise ValueError(
+                f"Capacity constraint member references unknown lane_id={lane_id} "
+                f"(constraint_id={row['capacity_constraint_id']!r}); "
+                f"no matching edge in compiled_edges.csv"
+            )
         e = lane_id_to_edge_idx[lane_id]
         # Find which constraint this member belongs to, then get pool_id
         constraint_id = row["capacity_constraint_id"].strip()

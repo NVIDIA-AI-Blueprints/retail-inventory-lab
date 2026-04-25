@@ -340,6 +340,115 @@ class TestRationingConservation:
 
 
 # ---------------------------------------------------------------------------
+# Constraint X1: Destination storage capacity rationing
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(params=_available_devices())
+def fresh_graph(request):
+    """Function-scoped graph for tests that mutate fields like storage caps."""
+    return compile_graph(BASELINE_CSV_DIR, device=request.param)
+
+
+@pytest.mark.property
+class TestStorageCapRationing:
+    """X1 (docs/math_appendix.md A.7): destination storage cap is enforced.
+
+    Storage caps default to ``inf`` in the compiler. These tests patch
+    ``node_storage_cap`` and ``has_finite_storage_cap`` on a function-scoped
+    graph so the X1 stage in ``proportional_rationing`` activates without
+    leaking state into other tests.
+    """
+
+    def _patch_storage_cap(self, graph, dst_idx: int, cap: float) -> None:
+        device = _dev(graph)
+        new_cap = torch.full(
+            (graph.num_nodes,), float("inf"), dtype=torch.float32, device=device
+        )
+        new_cap[dst_idx] = cap
+        graph.node_storage_cap = new_cap
+        graph.has_finite_storage_cap = True
+
+    def test_destination_storage_cap_respected(self, fresh_graph):
+        """Inbound shipments to a capped destination cannot exceed remaining headroom."""
+        B = 2
+        device = str(_dev(fresh_graph))
+        e5_idx = fresh_graph.edge_id_to_idx["E-5"]
+        src_idx = int(fresh_graph.edge_src[e5_idx].item())
+        dst_idx = int(fresh_graph.edge_dst[e5_idx].item())
+
+        cap = 30.0
+        self._patch_storage_cap(fresh_graph, dst_idx, cap)
+
+        # Pre-existing inventory at dst eats most of the headroom; only a small
+        # remaining slice is available for inbound.
+        existing = 25.0
+        inventory = torch.zeros(
+            B, fresh_graph.num_nodes, fresh_graph.num_skus, device=device
+        )
+        inventory[:, dst_idx, :] = existing / max(1, fresh_graph.num_skus)
+        inventory[:, src_idx, 0] = 1000.0  # ample source stock
+
+        # Request 100 units inbound on (E-5, SKU 0) — would push dst above cap.
+        action_idx = (
+            (fresh_graph.action_edge == e5_idx) & (fresh_graph.action_sku == 0)
+        ).nonzero()[0, 0]
+        actions = torch.zeros(B, fresh_graph.num_actions, device=device)
+        actions[:, action_idx] = 100.0
+
+        a_bar = proportional_rationing(actions, inventory, fresh_graph)
+
+        E = fresh_graph.num_edges
+        K = fresh_graph.num_skus
+        N = fresh_graph.num_nodes
+        edge_dst_exp = fresh_graph.edge_dst.view(1, E, 1).expand(B, E, K)
+        inbound = torch.zeros(B, N, K, device=device)
+        inbound.scatter_add_(1, edge_dst_exp, a_bar)
+        end_state = inventory.sum(dim=2) + inbound.sum(dim=2)  # (B, N)
+
+        # At dst node: existing + inbound must respect the cap (within tolerance).
+        assert (end_state[:, dst_idx] <= cap + 1e-4).all(), (
+            f"X1 violated at dst={dst_idx}: end_state={end_state[:, dst_idx].tolist()} "
+            f"vs cap={cap}"
+        )
+
+    def test_no_op_when_headroom_exceeds_inbound(self, fresh_graph):
+        """When inbound fits within remaining storage, X1 must not scale shipments."""
+        B = 2
+        device = str(_dev(fresh_graph))
+        e5_idx = fresh_graph.edge_id_to_idx["E-5"]
+        src_idx = int(fresh_graph.edge_src[e5_idx].item())
+        dst_idx = int(fresh_graph.edge_dst[e5_idx].item())
+
+        cap = 1000.0
+        self._patch_storage_cap(fresh_graph, dst_idx, cap)
+
+        inventory = torch.zeros(
+            B, fresh_graph.num_nodes, fresh_graph.num_skus, device=device
+        )
+        inventory[:, src_idx, 0] = 50.0  # tight source — T6a gates the answer
+
+        action_idx = (
+            (fresh_graph.action_edge == e5_idx) & (fresh_graph.action_sku == 0)
+        ).nonzero()[0, 0]
+        requested = 50.0
+        actions = torch.zeros(B, fresh_graph.num_actions, device=device)
+        actions[:, action_idx] = requested
+
+        a_bar = proportional_rationing(actions, inventory, fresh_graph)
+
+        # Source has exactly 50, requested 50 — T6a leaves it untouched.
+        # Cap of 1000 leaves room, so X1 stage must not further reduce it.
+        torch.testing.assert_close(
+            a_bar[:, e5_idx, 0],
+            torch.full((B,), requested, device=device),
+            atol=1e-4,
+            rtol=0.0,
+            msg="X1 scaled inbound shipment despite ample destination headroom",
+        )
+
+
+# ---------------------------------------------------------------------------
 # Invariant 6: Pipeline conservation (no demand, no arrivals test)
 # ---------------------------------------------------------------------------
 

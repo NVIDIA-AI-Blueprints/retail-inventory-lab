@@ -33,7 +33,11 @@ from inventory_lab.sim.demand import DemandSampler
 from inventory_lab.sim.lead_time import LeadTimeModule
 from inventory_lab.sim.rollout import RolloutResult, run_rollout
 
-pytestmark = pytest.mark.smoke
+# NOTE: Smoke marker is applied per-class below rather than module-wide so the
+# heavy ``TestTS1LargeScale`` performance/slow test is not auto-promoted into
+# ``pytest -m smoke``. Smoke selection covers the lightweight structure,
+# rollout, and GPU smoke classes; large-scale stress tests stay opt-in via
+# ``pytest -m performance`` or ``pytest -m slow``.
 
 TS1_NETWORK_DIR = Path(__file__).parent.parent / "configs" / "networks" / "test_structure_1"
 CONFIGS_DIR = Path(__file__).parent.parent / "configs"
@@ -109,6 +113,7 @@ def policy(ss_config, graph) -> SSPolicy:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.smoke
 class TestGraphDimensions:
     """Verify compiled graph dimensions match expected values."""
 
@@ -128,6 +133,7 @@ class TestGraphDimensions:
         assert graph.retailer_mask.sum().item() == 12
 
 
+@pytest.mark.smoke
 class TestNodeTypes:
     """Verify DC node type is correctly assigned."""
 
@@ -165,6 +171,7 @@ class TestNodeTypes:
         assert graph.retailer_mask.sum().item() == 12
 
 
+@pytest.mark.smoke
 class TestEdgeTopology:
     """Verify edge sources, destinations, and lane types."""
 
@@ -240,6 +247,7 @@ class TestEdgeTopology:
         assert graph.num_edges == 25
 
 
+@pytest.mark.smoke
 class TestSKUEligibility:
     """Verify SKU eligibility on edges."""
 
@@ -274,6 +282,7 @@ class TestSKUEligibility:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.smoke
 class TestConfigLoading:
     """Verify all ts1 configs load without error."""
 
@@ -293,6 +302,7 @@ class TestConfigLoading:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.smoke
 class TestRolloutSmoke:
     """Verify batched rollout completes on the scaled network."""
 
@@ -449,6 +459,7 @@ class TestRolloutSmoke:
 
 
 @pytest.mark.gpu
+@pytest.mark.smoke
 class TestTS1GpuSmoke:
     """GPU-only TS1 rollout smoke test, selectable via ``pytest -m gpu``."""
 

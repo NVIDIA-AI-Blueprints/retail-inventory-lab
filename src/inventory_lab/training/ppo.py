@@ -71,7 +71,9 @@ class PPOConfig:
     # grad-steps/rollout when the policy gradient sharpens late in training.
     target_kl: float | None = None
     normalize_advantages: bool = True
-    normalize_rewards: bool = True
+    # Default off so PPO optimizes the raw r = -c MDP reward (docs/math_appendix.md A.6 / A.8)
+    # by default. Opt in explicitly via config when reward scaling is needed.
+    normalize_rewards: bool = False
     normalize_observations: bool = True
     # When normalize_rewards is True, the per-step reward is divided by the
     # running std of returns and then clamped to [-reward_clip, +reward_clip]

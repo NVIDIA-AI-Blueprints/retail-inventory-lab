@@ -206,6 +206,22 @@ Performance tests exist to verify that the simulator remains GPU-native and scal
 - frequent device synchronization in the hot path
 - memory growth inconsistent with batch size changes
 
+### Performance test discovery
+
+Performance tests live co-located with their feature test files (e.g.
+``tests/test_rollout.py::TestLargeScale``,
+``tests/test_ts1_structure.py::TestTS1LargeScale``) and are tagged with
+``@pytest.mark.performance`` plus ``@pytest.mark.slow`` and/or
+``@pytest.mark.gpu`` as appropriate. ``tests/performance/`` is intentionally
+empty; do not run ``pytest tests/performance/``. Select the layer by marker
+instead:
+
+```
+python -m pytest -m performance      # all throughput-sensitive tests
+python -m pytest -m "performance and gpu"
+python -m pytest -m "slow"           # heavy tests regardless of layer
+```
+
 ---
 
 ## Required First-Milestone Tests

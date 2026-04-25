@@ -135,6 +135,7 @@ def ppo_config(graph):
         entropy_coef=0.01,
         max_grad_norm=0.5,
         normalize_advantages=True,
+        normalize_rewards=True,  # explicit: PPOConfig default is False
         lr=1e-3,
         device=str(_dev(graph)),
         log_every_updates=1,
@@ -1509,9 +1510,14 @@ class TestResumeTraining:
 
 
 class TestGPUSmoke:
-    """GPU-only smoke tests."""
+    """GPU-only smoke tests.
+
+    Marked ``smoke`` per docs/simulator_tests.md § "Required smoke tests" —
+    one tiny PPO update step with minimal rollout batch.
+    """
 
     @pytest.mark.gpu
+    @pytest.mark.smoke
     def test_full_training_on_gpu(self, gpu_device):
         """Complete a training cycle on GPU."""
         device = gpu_device

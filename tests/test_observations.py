@@ -239,6 +239,57 @@ class TestFeatureContent:
 
 
 # ---------------------------------------------------------------------------
+# Tests: action-mask integrity on the scaled ts1 graph
+# ---------------------------------------------------------------------------
+
+
+TS1_CSV_DIR = Path(__file__).parent.parent / "configs" / "networks" / "test_structure_1"
+
+
+class TestActionMaskTS1:
+    """Invariant 7 (docs/simulator_tests.md): masks preserve invalid-edge exclusion.
+
+    Baseline coverage in ``test_action_mask_all_ones`` only exercises a graph
+    where |F| equals every (e, k) pair, so the all-ones expectation is trivially
+    satisfied. ts1 has |F|=375 over 25*40=1000 (e, k) slots, so any future
+    change introducing |F| padding or stricter eligibility must surface here.
+    """
+
+    @pytest.fixture(params=_available_devices(), ids=lambda d: d.replace(":", ""))
+    def ts1_graph(self, request):
+        return compile_graph(TS1_CSV_DIR, device=request.param)
+
+    def test_F_equals_eligible_pair_count(self, ts1_graph):
+        """|F| must equal the number of True slots in edge_sku_mask."""
+        eligible_count = int(ts1_graph.edge_sku_mask.sum().item())
+        assert ts1_graph.num_actions == eligible_count
+        # Sanity: ts1 has fewer eligible pairs than the dense (E*K) space.
+        assert ts1_graph.num_actions < ts1_graph.num_edges * ts1_graph.num_skus
+
+    def test_action_indices_only_index_eligible_pairs(self, ts1_graph):
+        """Every (action_edge[i], action_sku[i]) must satisfy edge_sku_mask=True."""
+        eligibility = ts1_graph.edge_sku_mask[
+            ts1_graph.action_edge, ts1_graph.action_sku
+        ]
+        assert eligibility.all(), (
+            "action_edge / action_sku reference an ineligible (e, k) pair"
+        )
+
+    def test_dense_mask_zero_on_ineligible_pairs(self, ts1_graph):
+        """Expanding the |F|-mask back to (E, K) must zero out ineligible pairs."""
+        device = ts1_graph.node_types.device
+        E = ts1_graph.num_edges
+        K = ts1_graph.num_skus
+        dense_mask = torch.zeros(E, K, dtype=torch.float32, device=device)
+        dense_mask[ts1_graph.action_edge, ts1_graph.action_sku] = 1.0
+        # Where edge_sku_mask is False, dense_mask must be 0.
+        ineligible = ~ts1_graph.edge_sku_mask
+        assert (dense_mask[ineligible] == 0.0).all()
+        # And where eligible, dense_mask must be 1.
+        assert (dense_mask[ts1_graph.edge_sku_mask] == 1.0).all()
+
+
+# ---------------------------------------------------------------------------
 # Tests: normalization
 # ---------------------------------------------------------------------------
 

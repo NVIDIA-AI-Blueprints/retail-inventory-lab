@@ -278,20 +278,22 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         info = self._build_info(terminated_mask=terminated)
 
         # --- Masked auto-reset for done environments ---
-        # Unconditional: when no envs are done, indexing with an all-False
-        # mask is a zero-cost no-op on GPU, avoiding the host-device sync
-        # that terminated.any() would require every step.
-        final_obs = build_obs(
-            self._state, self._graph, self._obs_config,
-            pipe_buffer=self._pipe_buffer, mask_buffer=self._mask_buffer,
-        )
-        info["final_obs"] = final_obs[terminated]
-        self._state.reset(terminated)
-
+        # Build pre-reset observation once and save final-obs rows for
+        # terminated envs. Skip the post-reset rebuild when no envs are
+        # done. Reuses the host sync already paid by _build_info via
+        # `done_indices.numel() > 0` so we are not adding a new sync.
         obs = build_obs(
             self._state, self._graph, self._obs_config,
             pipe_buffer=self._pipe_buffer, mask_buffer=self._mask_buffer,
         )
+        info["final_obs"] = obs[terminated].clone()
+        self._state.reset(terminated)
+        if "done_indices" in info:
+            reset_obs = build_obs(
+                self._state, self._graph, self._obs_config,
+                pipe_buffer=self._pipe_buffer, mask_buffer=self._mask_buffer,
+            )
+            obs[terminated] = reset_obs[terminated]
         return obs, reward, terminated, truncated, info
 
     # ------------------------------------------------------------------

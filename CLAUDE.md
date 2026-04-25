@@ -144,8 +144,12 @@ Core test files (`test_transition`, `test_invariants`, `test_costs`, `test_kpi`)
 python -m pytest                              # all tests (GPU auto-skip if no CUDA)
 python -m pytest -m gpu                       # all GPU-marked tests (not limited to smoke)
 python -m pytest -m "not gpu"                 # skip GPU tests explicitly
+python -m pytest -m smoke                     # documented smoke tests (vec-env, MLP, PPO, ts1 structure)
+python -m pytest -m performance               # throughput-sensitive tests (co-located with feature tests)
 python -m pytest tests/test_ts1_structure.py  # scaled-network gate
 ```
+
+Performance tests live co-located with feature tests under `@pytest.mark.performance` (see `docs/simulator_tests.md` § "Performance test discovery"). `tests/performance/` is intentionally empty; select the performance layer via the marker, not the directory.
 
 ## Claude CLI and Cursor
 

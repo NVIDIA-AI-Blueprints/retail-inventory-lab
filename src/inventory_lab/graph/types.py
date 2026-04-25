@@ -89,6 +89,9 @@ class CompiledGraph:
 
     edge_sku_mask : Tensor (E, K) bool
         True where SKU k is eligible to flow on edge e.
+    edge_sku_mask_f32 : Tensor (E, K) float32
+        Float32 cast of ``edge_sku_mask`` cached at compile time so the
+        rationing hot path can broadcast-multiply without per-step casts.
     action_edge : Tensor (|F|,) int64
         Edge index for each eligible (edge, SKU) pair, sorted (edge, sku).
     action_sku : Tensor (|F|,) int64
@@ -140,6 +143,7 @@ class CompiledGraph:
 
     # Eligibility
     edge_sku_mask: Tensor    # (E, K) bool
+    edge_sku_mask_f32: Tensor  # (E, K) float32, cached cast for hot-path multiplies
     action_edge: Tensor      # (|F|,) int64
     action_sku: Tensor       # (|F|,) int64
 

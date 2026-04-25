@@ -88,7 +88,9 @@ def proportional_rationing(
     a_ek.clamp_(min=0.0)
 
     # Apply edge_sku_mask to zero out any residual on ineligible (e,k) slots.
-    a_ek.mul_(graph.edge_sku_mask.float().unsqueeze(0))  # (B, E, K)
+    # Use the precomputed float32 cast cached on the graph at compile time
+    # to avoid per-step (E, K) tensor allocation in the hot path.
+    a_ek.mul_(graph.edge_sku_mask_f32.unsqueeze(0))  # (1, E, K) cached
 
     # ------------------------------------------------------------------
     # Stage 1: Proportional rationing (T6a).

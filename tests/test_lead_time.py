@@ -61,6 +61,41 @@ def stochastic_module(stochastic_config, baseline_graph, device):
     return LeadTimeModule(stochastic_config, baseline_graph, device=device)
 
 
+@pytest.fixture
+def ts1_graph(ts1_network_dir, device):
+    return compile_graph(ts1_network_dir, device=device)
+
+
+@pytest.fixture
+def ts1_fixed_config(configs_dir):
+    import yaml
+
+    path = configs_dir / "lead_times" / "fixed_ts1.yaml"
+    with open(path) as f:
+        raw = yaml.safe_load(f)
+    return LeadTimeConfig.model_validate(raw)
+
+
+@pytest.fixture
+def ts1_stochastic_config(configs_dir):
+    import yaml
+
+    path = configs_dir / "lead_times" / "stochastic_ts1.yaml"
+    with open(path) as f:
+        raw = yaml.safe_load(f)
+    return LeadTimeConfig.model_validate(raw)
+
+
+@pytest.fixture
+def ts1_fixed_module(ts1_fixed_config, ts1_graph, device):
+    return LeadTimeModule(ts1_fixed_config, ts1_graph, device=device)
+
+
+@pytest.fixture
+def ts1_stochastic_module(ts1_stochastic_config, ts1_graph, device):
+    return LeadTimeModule(ts1_stochastic_config, ts1_graph, device=device)
+
+
 # ---------------------------------------------------------------------------
 # L_max tests
 # ---------------------------------------------------------------------------
@@ -84,6 +119,27 @@ class TestLMax:
         module = LeadTimeModule(fixed_config, baseline_graph, device=device)
         # The compiled graph spec also says L_max=5, but the source is the config.
         assert module.L_max == 5
+
+
+class TestLMaxTS1:
+    """L_max coverage for the scaled test_structure_1 lead-time YAMLs.
+
+    Pinned per docs/data_contract.md and tests/conftest.py ts1_scenario_dims;
+    a future edit to fixed_ts1.yaml or stochastic_ts1.yaml that changes
+    pipeline depth must surface here.
+    """
+
+    def test_fixed_ts1_lmax(self, ts1_fixed_module, ts1_scenario_dims):
+        assert ts1_fixed_module.L_max == ts1_scenario_dims["L_max"]
+
+    def test_stochastic_ts1_lmax(self, ts1_stochastic_module, ts1_scenario_dims):
+        assert ts1_stochastic_module.L_max == ts1_scenario_dims["L_max"]
+
+    def test_compute_lmax_helper_ts1_fixed(self, ts1_fixed_config, ts1_scenario_dims):
+        assert _compute_lmax(ts1_fixed_config) == ts1_scenario_dims["L_max"]
+
+    def test_compute_lmax_helper_ts1_stochastic(self, ts1_stochastic_config, ts1_scenario_dims):
+        assert _compute_lmax(ts1_stochastic_config) == ts1_scenario_dims["L_max"]
 
 
 # ---------------------------------------------------------------------------
