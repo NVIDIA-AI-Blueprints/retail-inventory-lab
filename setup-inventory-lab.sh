@@ -19,8 +19,11 @@ conda activate inventory-lab
 # Install package in editable mode with dev extras
 pip install -e ".[dev]"
 
-# Reinstall pinned setuptools and tensorboard
-python -m pip install --force-reinstall "setuptools<70" tensorboard
-
 # Install Claude CLI
 curl -fsSL https://claude.ai/install.sh | bash
+
+# Install Codex
+sudo apt update
+sudo apt install -y nodejs npm
+
+npm install -g @openai/codex

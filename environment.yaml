@@ -6,8 +6,9 @@ channels:
   - defaults
 
 dependencies:
-  - python>=3.11
+  - python=3.11
   - pip
+  - setuptools>=68,<70
   - numpy
   - scipy
   - pandas
@@ -32,7 +33,10 @@ dependencies:
       - omegaconf>=2.3
       - rich>=13
       - typer>=0.12
-      - tensorboard>=2.17
+      # TensorBoard 2.20 works with setuptools<70; protobuf<7 keeps
+      # MLflow/OpenTelemetry/Databricks SDK constraints compatible.
+      - tensorboard==2.20.0
+      - protobuf>=6.32,<7
       - pyarrow>=14
       - dash>=2.14
       - dash-bootstrap-components>=1.5
