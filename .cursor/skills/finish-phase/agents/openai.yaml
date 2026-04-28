@@ -1,0 +1,4 @@
+interface:
+  display_name: "Finish Phase"
+  short_description: "Finalize and validate the active inventory-lab phase."
+  default_prompt: "Finish the current inventory-lab phase."

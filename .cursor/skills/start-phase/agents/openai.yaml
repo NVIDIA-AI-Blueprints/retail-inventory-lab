@@ -1,0 +1,4 @@
+interface:
+  display_name: "Start Phase"
+  short_description: "Start the active inventory-lab phase from PLAN.md."
+  default_prompt: "Start the current inventory-lab phase."

@@ -23,12 +23,23 @@ import logging
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import torch
 import torch.nn as nn
 from torch import Tensor
+from torch.nn.parallel import DistributedDataParallel as DDP
 
+from inventory_lab.distributed import (
+    DistInfo,
+    allreduce_mean,
+    allreduce_sum,
+    broadcast_object,
+    get_dist_info,
+)
+from inventory_lab.distributed import (
+    barrier as dist_barrier,
+)
 from inventory_lab.envs.vec_env import InventoryVecEnv
 from inventory_lab.policies.mlp_policy import MLPPolicy
 from inventory_lab.training.rollout_buffer import RolloutBuffer, RunningMeanStd
@@ -279,6 +290,19 @@ class TrainMetrics:
 # ---------------------------------------------------------------------------
 
 
+class _DDPPolicyAdapter(nn.Module):
+    """DDP-facing policy wrapper that includes ``log_std`` in forward output."""
+
+    def __init__(self, policy: MLPPolicy) -> None:
+        super().__init__()
+        self.policy = policy
+
+    def forward(self, obs: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+        action_mean, value = self.policy(obs)
+        log_std = self.policy.log_std.expand_as(action_mean)
+        return action_mean, value, log_std
+
+
 class PPOTrainer:
     """End-to-end PPO trainer for the inventory simulator.
 
@@ -299,25 +323,37 @@ class PPOTrainer:
         config: PPOConfig,
         tracker: CompositeTracker | None = None,
         eval_env: InventoryVecEnv | None = None,
+        dist_info: DistInfo | None = None,
     ) -> None:
         self.env = env
         self.eval_env = eval_env
         self.config = config
         self.device = torch.device(config.device)
         self._tracker = tracker
+        self._dist_info = dist_info if dist_info is not None else get_dist_info()
 
         # Keep reference to the original (uncompiled) module for checkpointing
         # and direct parameter access (log_std clamping).
         self._raw_policy = policy
 
+        self._policy_returns_log_std = False
+        policy_module: nn.Module = policy
+        if self._dist_info.is_distributed:
+            policy_module = DDP(
+                _DDPPolicyAdapter(policy),
+                device_ids=[self._dist_info.local_rank],
+                output_device=self._dist_info.local_rank,
+            )
+            self._policy_returns_log_std = True
+
         # Compile the policy for fused kernels and reduced launch overhead.
         # mode="reduce-overhead" uses CUDA graphs internally, minimizing
         # the Python dispatch latency that dominates small-kernel workloads.
-        self.policy: MLPPolicy
+        self.policy: nn.Module
         if self.device.type == "cuda":
-            self.policy = torch.compile(policy, mode="reduce-overhead")  # type: ignore[assignment]
+            self.policy = torch.compile(policy_module, mode="reduce-overhead")  # type: ignore[assignment]
         else:
-            self.policy = policy
+            self.policy = policy_module
 
         # Optimizer and LR schedule (use raw policy for parameter access)
         self.optimizer = torch.optim.Adam(
@@ -325,6 +361,21 @@ class PPOTrainer:
         )
         self._lr_schedule = config.lr_schedule
         self._initial_lr = config.lr
+        self._minibatch_size = config.minibatch_size
+        if self._dist_info.is_distributed:
+            if config.minibatch_size < self._dist_info.world_size:
+                raise ValueError(
+                    "training.minibatch_size must be at least WORLD_SIZE under DDP "
+                    f"(got {config.minibatch_size} for world_size="
+                    f"{self._dist_info.world_size})."
+                )
+            if config.minibatch_size % self._dist_info.world_size != 0:
+                raise ValueError(
+                    "training.minibatch_size must be divisible by WORLD_SIZE under "
+                    f"DDP (got {config.minibatch_size} for world_size="
+                    f"{self._dist_info.world_size})."
+                )
+            self._minibatch_size = config.minibatch_size // self._dist_info.world_size
 
         # Rollout buffer
         obs_shape = env.observation_space.shape
@@ -349,13 +400,15 @@ class PPOTrainer:
         self.obs_normalizer: RunningMeanStd | None = None
         if config.normalize_observations:
             self.obs_normalizer = RunningMeanStd(
-                shape=(obs_shape[-1],), device=config.device
+                shape=(obs_shape[-1],), device=config.device, dist_info=self._dist_info
             )
 
         # Reward normalization (scalar running mean/std)
         self.reward_normalizer: RunningMeanStd | None = None
         if config.normalize_rewards:
-            self.reward_normalizer = RunningMeanStd(device=config.device)
+            self.reward_normalizer = RunningMeanStd(
+                device=config.device, dist_info=self._dist_info
+            )
 
         # Per-environment episode accumulators (persist across rollouts)
         self._ep_return = torch.zeros(
@@ -393,6 +446,28 @@ class PPOTrainer:
                 pg["lr"] = lr
             return lr
         return self._initial_lr
+
+    # ------------------------------------------------------------------
+    # Policy helpers
+    # ------------------------------------------------------------------
+
+    def _forward_policy(self, obs: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+        """Run the policy module and return mean, value, expanded log_std."""
+        out = self.policy(obs)
+        if self._policy_returns_log_std:
+            return cast(tuple[Tensor, Tensor, Tensor], out)
+        action_mean, value = cast(tuple[Tensor, Tensor], out)
+        log_std = self._raw_policy.log_std.expand_as(action_mean)
+        return action_mean, value, log_std
+
+    def _get_action_distribution(
+        self, obs: Tensor
+    ) -> tuple[torch.distributions.Normal, Tensor]:
+        """Build the diagonal Gaussian action distribution from policy output."""
+        action_mean, value, log_std = self._forward_policy(obs)
+        std = log_std.exp()
+        dist = torch.distributions.Normal(action_mean, std)  # type: ignore[no-untyped-call]
+        return dist, value
 
     # ------------------------------------------------------------------
     # Observation normalization
@@ -445,7 +520,7 @@ class PPOTrainer:
                 # Observation normalization
                 policy_obs = self._normalize_obs(obs)
 
-                dist, value = self.policy.get_action_distribution(policy_obs)
+                dist, value = self._get_action_distribution(policy_obs)
                 action = dist.sample()  # type: ignore[no-untyped-call]
                 log_prob = dist.log_prob(action).sum(dim=-1)  # type: ignore[no-untyped-call]
 
@@ -514,7 +589,7 @@ class PPOTrainer:
                 obs = next_obs
 
             # Bootstrap value for GAE (use normalized obs)
-            _, next_value = self.policy.forward(self._normalize_obs(obs))
+            _, next_value, _ = self._forward_policy(self._normalize_obs(obs))
             self.buffer.compute_gae(next_value.squeeze(-1))
 
         return obs
@@ -550,7 +625,7 @@ class PPOTrainer:
             if early_stopped:
                 break
             batches = self.buffer.get_batches(
-                self.config.minibatch_size, generator=self._generator
+                self._minibatch_size, generator=self._generator
             )
             for batch in batches:
                 obs = batch["obs"]
@@ -574,7 +649,7 @@ class PPOTrainer:
                     "cuda", dtype=torch.bfloat16, enabled=use_amp
                 ):
                     # Forward pass
-                    dist, values = self.policy.get_action_distribution(obs)
+                    dist, values = self._get_action_distribution(obs)
                     values = values.squeeze(-1)
                     new_log_probs = dist.log_prob(actions).sum(dim=-1)  # type: ignore[no-untyped-call]
                     entropy = dist.entropy().sum(dim=-1).mean()  # type: ignore[no-untyped-call]
@@ -644,7 +719,9 @@ class PPOTrainer:
                 # the host-device transfer; ±8-batch slack on the threshold
                 # is acceptable for a safety net.
                 if kl_threshold is not None and num_batches % 8 == 0:
-                    running_kl = total_approx_kl_t.item() / num_batches
+                    running_kl_t = total_approx_kl_t / num_batches
+                    running_kl_t = allreduce_mean(running_kl_t.detach())
+                    running_kl = running_kl_t.item()
                     if running_kl > kl_threshold:
                         early_stopped = True
                         break
@@ -660,27 +737,37 @@ class PPOTrainer:
                     1.0 - (flat_returns - flat_values).var() / var_returns
                 )
             else:
-                explained_var = torch.tensor(0.0)
+                explained_var = torch.tensor(0.0, device=self.device)
 
-        # Single CPU transfer for all accumulated metrics
-        total_policy_loss = total_policy_loss_t.item() / n
-        total_value_loss = total_value_loss_t.item() / n
-        total_entropy = total_entropy_t.item() / n
-        total_approx_kl = total_approx_kl_t.item() / n
-        total_clip_frac = total_clip_frac_t.item() / n
+        metric_t = torch.stack(
+            [
+                (total_policy_loss_t / n).squeeze(),
+                (total_value_loss_t / n).squeeze(),
+                (total_entropy_t / n).squeeze(),
+                (total_approx_kl_t / n).squeeze(),
+                (total_clip_frac_t / n).squeeze(),
+                explained_var.reshape(()),
+                self._raw_policy.log_std.detach().mean(),
+                self._raw_policy.log_std.detach().min(),
+                self._raw_policy.log_std.detach().max(),
+                torch.tensor(float(early_stopped), device=self.device),
+                torch.tensor(float(num_batches), device=self.device),
+            ]
+        )
+        metric_t = allreduce_mean(metric_t).detach()
 
         return {
-            "policy_loss": total_policy_loss,
-            "value_loss": total_value_loss,
-            "entropy": total_entropy,
-            "approx_kl": total_approx_kl,
-            "clip_fraction": total_clip_frac,
-            "explained_variance": float(explained_var),
-            "log_std_mean": float(self._raw_policy.log_std.detach().mean()),
-            "log_std_min": float(self._raw_policy.log_std.detach().min()),
-            "log_std_max": float(self._raw_policy.log_std.detach().max()),
-            "kl_early_stop": float(early_stopped),
-            "grad_steps": float(num_batches),
+            "policy_loss": float(metric_t[0]),
+            "value_loss": float(metric_t[1]),
+            "entropy": float(metric_t[2]),
+            "approx_kl": float(metric_t[3]),
+            "clip_fraction": float(metric_t[4]),
+            "explained_variance": float(metric_t[5]),
+            "log_std_mean": float(metric_t[6]),
+            "log_std_min": float(metric_t[7]),
+            "log_std_max": float(metric_t[8]),
+            "kl_early_stop": float(metric_t[9]),
+            "grad_steps": float(metric_t[10]),
         }
 
     # ------------------------------------------------------------------
@@ -689,6 +776,9 @@ class PPOTrainer:
 
     def save_checkpoint(self, path: Path, update_step: int, env_steps: int) -> None:
         """Save policy, optimizer, RNG states, and metadata."""
+        dist_info = getattr(self, "_dist_info", get_dist_info())
+        if dist_info.is_distributed and dist_info.rank != 0:
+            return
         path.parent.mkdir(parents=True, exist_ok=True)
         ckpt: dict[str, Any] = {
             "policy_state_dict": self._raw_policy.state_dict(),
@@ -759,7 +849,15 @@ class PPOTrainer:
         Older checkpoints without ``rng`` metadata still load successfully;
         a warning is emitted that resume may not be bitwise-identical.
         """
-        data: dict[str, Any] = torch.load(path, map_location=self.device, weights_only=False)
+        if self._dist_info.is_distributed:
+            data_obj = (
+                torch.load(path, map_location="cpu", weights_only=False)
+                if self._dist_info.rank == 0
+                else None
+            )
+            data = cast(dict[str, Any], broadcast_object(data_obj, src=0))
+        else:
+            data = torch.load(path, map_location=self.device, weights_only=False)
         self._raw_policy.load_state_dict(data["policy_state_dict"])
         self.optimizer.load_state_dict(data["optimizer_state_dict"])
         if self.obs_normalizer is not None and "obs_normalizer" in data:
@@ -839,7 +937,7 @@ class PPOTrainer:
             while completed < num_episodes:
                 # Normalize without updating stats
                 policy_obs = self._normalize_obs(obs, update_stats=False)
-                dist, _value = self.policy.get_action_distribution(policy_obs)
+                dist, _value = self._get_action_distribution(policy_obs)
                 action = dist.sample()  # type: ignore[no-untyped-call]
                 obs, reward, terminated, _truncated, info = eval_env.step(
                     action
@@ -888,6 +986,56 @@ class PPOTrainer:
             )
         return metrics
 
+    def _drain_completed_episode_metrics(self) -> dict[str, float]:
+        """Aggregate completed episode returns/lengths across ranks."""
+        stats = torch.zeros(4, device=self.device)
+        if self._completed_returns:
+            all_ret = torch.cat(self._completed_returns)
+            all_raw = torch.cat(self._completed_raw_returns)
+            all_len = torch.cat(self._completed_lengths)
+            stats[0] = float(all_ret.numel())
+            if all_ret.numel() > 0:
+                stats[1] = all_ret.sum()
+                stats[2] = all_raw.sum()
+                stats[3] = all_len.float().sum()
+            self._completed_returns.clear()
+            self._completed_raw_returns.clear()
+            self._completed_lengths.clear()
+
+        stats = allreduce_sum(stats)
+        n = int(stats[0].item())
+        if n <= 0:
+            return {}
+        return {
+            "episodes_completed": float(n),
+            "mean_episode_return": float(stats[1] / n),
+            "mean_episode_raw_return": float(stats[2] / n),
+            "mean_episode_length": float(stats[3] / n),
+        }
+
+    def _drain_completed_kpi_metrics(self) -> dict[str, float]:
+        """Aggregate weighted KPI means across ranks."""
+        keys = ("total_cost", "fill_rate", "service_level", "holding_cost")
+        stats = torch.zeros(1 + 2 * len(keys), device=self.device)
+        if self._completed_kpis:
+            for kpi_batch in self._completed_kpis:
+                n_done = int(kpi_batch["_n_done"])
+                stats[0] += float(n_done)
+                for idx, key in enumerate(keys, start=1):
+                    value = kpi_batch.get(key)
+                    if value is not None:
+                        stats[idx] += cast(Tensor, value).detach().float() * n_done
+                        stats[idx + len(keys)] += float(n_done)
+            self._completed_kpis.clear()
+
+        stats = allreduce_sum(stats)
+        metrics: dict[str, float] = {}
+        for idx, key in enumerate(keys, start=1):
+            key_count = int(stats[idx + len(keys)].item())
+            if key_count > 0:
+                metrics[f"mean_{key}"] = float(stats[idx] / key_count)
+        return metrics
+
     # ------------------------------------------------------------------
     # Main training loop
     # ------------------------------------------------------------------
@@ -912,7 +1060,8 @@ class PPOTrainer:
         TrainMetrics with per-update metrics and throughput.
         """
         cfg = self.config
-        steps_per_rollout = cfg.rollout_length * self.env.num_envs
+        local_steps_per_rollout = cfg.rollout_length * self.env.num_envs
+        steps_per_rollout = local_steps_per_rollout * self._dist_info.world_size
         num_updates = cfg.total_steps // steps_per_rollout
 
         if num_updates == 0:
@@ -983,35 +1132,12 @@ class PPOTrainer:
 
             # Episode statistics from completed episodes
             # (single host transfer at update boundary)
-            if self._completed_returns:
-                all_ret = torch.cat(self._completed_returns)
-                all_raw = torch.cat(self._completed_raw_returns)
-                all_len = torch.cat(self._completed_lengths)
-                n = all_ret.numel()
-                if n > 0:
-                    update_metrics["episodes_completed"] = float(n)
-                    update_metrics["mean_episode_return"] = float(all_ret.mean())
-                    update_metrics["mean_episode_raw_return"] = float(all_raw.mean())
-                    update_metrics["mean_episode_length"] = float(all_len.float().mean())
-                self._completed_returns.clear()
-                self._completed_raw_returns.clear()
-                self._completed_lengths.clear()
+            update_metrics.update(self._drain_completed_episode_metrics())
 
             # Business KPIs (weighted average across termination batches)
             # float() conversion deferred here from the rollout loop to
             # avoid host-device sync during collection.
-            if self._completed_kpis:
-                total_done = sum(int(k["_n_done"]) for k in self._completed_kpis)
-                if total_done > 0:
-                    for key in ("total_cost", "fill_rate", "service_level", "holding_cost"):
-                        vals = [
-                            float(k[key]) * int(k["_n_done"])
-                            for k in self._completed_kpis
-                            if key in k
-                        ]
-                        if vals:
-                            update_metrics[f"mean_{key}"] = sum(vals) / total_done
-                self._completed_kpis.clear()
+            update_metrics.update(self._drain_completed_kpi_metrics())
 
             metrics.update_metrics.append(update_metrics)
 
@@ -1075,15 +1201,23 @@ class PPOTrainer:
                 and update % cfg.checkpoint_every_updates == 0
             ):
                 ckpt_path = Path(cfg.checkpoint_dir) / f"checkpoint_{update:06d}.pt"
-                self.save_checkpoint(ckpt_path, update, env_steps)
+                if self._dist_info.rank == 0:
+                    self.save_checkpoint(ckpt_path, update, env_steps)
+                dist_barrier()
 
             # Periodic evaluation
             if (
                 cfg.eval_every_updates > 0
                 and update % cfg.eval_every_updates == 0
             ):
-                eval_metrics = self.evaluate(
-                    num_episodes=cfg.eval_episodes, seed=cfg.seed + update
+                if self._dist_info.rank == 0:
+                    eval_metrics = self.evaluate(
+                        num_episodes=cfg.eval_episodes, seed=cfg.seed + update
+                    )
+                else:
+                    eval_metrics = {}
+                eval_metrics = cast(
+                    dict[str, float], broadcast_object(eval_metrics, src=0)
                 )
                 for k, v in eval_metrics.items():
                     update_metrics[k] = v

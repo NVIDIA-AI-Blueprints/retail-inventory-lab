@@ -1,0 +1,4 @@
+interface:
+  display_name: "Code Review"
+  short_description: "Run the inventory-lab evidence-grounded code review workflow."
+  default_prompt: "Review the inventory-lab code."

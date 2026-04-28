@@ -70,17 +70,21 @@ def small_batch_size() -> int:
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Auto-skip tests marked @pytest.mark.gpu when CUDA is unavailable."""
+    cuda_devices = 0
     try:
         import torch
 
         if torch.cuda.is_available():
-            return
+            cuda_devices = torch.cuda.device_count()
     except ImportError:
-        pass
+        cuda_devices = 0
     skip_gpu = pytest.mark.skip(reason="CUDA not available")
+    skip_multi_gpu = pytest.mark.skip(reason="at least two CUDA GPUs required")
     for item in items:
-        if "gpu" in item.keywords:
+        if cuda_devices == 0 and "gpu" in item.keywords:
             item.add_marker(skip_gpu)
+        if cuda_devices < 2 and "multi_gpu" in item.keywords:
+            item.add_marker(skip_multi_gpu)
 
 
 @pytest.fixture

@@ -18,6 +18,14 @@ from inventory_lab.config.experiment import (
     validate_experiment_consistency,
 )
 from inventory_lab.config.simulator import resolve_device
+from inventory_lab.distributed import (
+    SEED_STRIDE,
+    DistInfo,
+    init_distributed,
+)
+from inventory_lab.distributed import (
+    barrier as dist_barrier,
+)
 from inventory_lab.evaluation.manifest import build_manifest
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.graph.types import CompiledGraph
@@ -34,12 +42,13 @@ _log = logging.getLogger(__name__)
 
 def _resolve_and_validate(
     experiment_config: ExperimentConfig,
+    device_override: str | None = None,
 ) -> tuple[str, CompiledGraph]:
     """Resolve device, compile graph, and run consistency checks.
 
     Returns (device, graph).
     """
-    device = experiment_config.simulator.device
+    device = device_override or experiment_config.simulator.device
     if device.startswith("cuda"):
         device = resolve_device(device)
 
@@ -79,8 +88,13 @@ def _apply_capacity_config(
         graph.has_finite_supplier_cap = True
 
 
-def _build_tracker(config: ExperimentConfig) -> CompositeTracker:
+def _build_tracker(
+    config: ExperimentConfig,
+    dist_info: DistInfo | None = None,
+) -> CompositeTracker:
     """Build a tracker from the experiment config."""
+    if dist_info is not None and dist_info.is_distributed and dist_info.rank != 0:
+        return CompositeTracker([])
     return create_tracker(config.tracking)
 
 
@@ -280,7 +294,16 @@ def run_train(
     _check_execution_mode(config, "train")
     _log.info("Running PPO training: %s", config.metadata.name)
 
-    device, graph = _resolve_and_validate(config)
+    dist_info = init_distributed(config.simulator.device)
+    device_override = (
+        f"cuda:{dist_info.local_rank}" if dist_info.is_distributed else None
+    )
+    device, graph = _resolve_and_validate(config, device_override=device_override)
+    if dist_info.is_distributed and dist_info.rank == 0:
+        _log.info(
+            "Distributed training initialized: world_size=%d, backend=NCCL",
+            dist_info.world_size,
+        )
 
     # Resolve checkpoint for resume (before output_dir logic so we can
     # default output_dir to the resumed run directory).
@@ -297,15 +320,18 @@ def run_train(
     checkpoint_dir: str | None = None
     if output_dir is not None:
         checkpoint_dir = str(output_dir)
-        Path(checkpoint_dir).mkdir(parents=True, exist_ok=True)
+        if dist_info.rank == 0:
+            Path(checkpoint_dir).mkdir(parents=True, exist_ok=True)
+        dist_barrier()
 
-    tracker = _build_tracker(config)
+    tracker = _build_tracker(config, dist_info)
     tracker.start_run(
         run_name=f"train_{config.metadata.name}",
         params=_config_params(config),
         log_dir=checkpoint_dir,
     )
-    _snapshot_resolved_config(config, tracker, checkpoint_dir)
+    if dist_info.rank == 0:
+        _snapshot_resolved_config(config, tracker, checkpoint_dir)
 
     manifest = build_manifest(
         config, run_type="train", device=device, tracker=tracker,
@@ -320,18 +346,29 @@ def run_train(
         # Build environment
         sim_cfg = config.simulator
         action_cfg = config.training.action
+        if dist_info.is_distributed and sim_cfg.num_envs % dist_info.world_size != 0:
+            raise ValueError(
+                "simulator.num_envs must be divisible by WORLD_SIZE for DDP "
+                f"(got num_envs={sim_cfg.num_envs}, world_size={dist_info.world_size})."
+            )
+        per_rank_envs = (
+            sim_cfg.num_envs // dist_info.world_size
+            if dist_info.is_distributed
+            else sim_cfg.num_envs
+        )
+        rank_seed = config.metadata.seed + dist_info.rank * SEED_STRIDE
         initial_inv_fn = build_initial_inventory_fn(
             sim_cfg, graph, device, policy_config=config.policy,
         )
         env = InventoryVecEnv(
-            num_envs=sim_cfg.num_envs,
+            num_envs=per_rank_envs,
             episode_length=sim_cfg.episode_horizon,
             graph=graph,
             cost_module=cost_module,
             demand_sampler=demand_sampler,
             lead_time_module=lead_time_module,
             device=device,
-            seed=config.metadata.seed,
+            seed=rank_seed,
             action_method=NonNegativityMethod(action_cfg.method),
             action_scale=action_cfg.scale,
             action_round_to_int=action_cfg.round_to_int,
@@ -350,14 +387,14 @@ def run_train(
                 sim_cfg, graph, device, policy_config=config.policy,
             )
             eval_env = InventoryVecEnv(
-                num_envs=sim_cfg.num_envs,
+                num_envs=per_rank_envs,
                 episode_length=sim_cfg.episode_horizon,
                 graph=graph,
                 cost_module=eval_cost,
                 demand_sampler=eval_demand,
                 lead_time_module=eval_lead_time,
                 device=device,
-                seed=config.metadata.seed + 1_000_000,
+                seed=rank_seed + 1_000_000,
                 action_method=NonNegativityMethod(action_cfg.method),
                 action_scale=action_cfg.scale,
                 action_round_to_int=action_cfg.round_to_int,
@@ -381,13 +418,13 @@ def run_train(
         ppo_cfg = PPOConfig.from_training_config(
             config.training,
             device=device,
-            seed=config.metadata.seed,
+            seed=rank_seed,
             checkpoint_dir=checkpoint_dir,
         )
 
         trainer = PPOTrainer(
             env=env, policy=policy, config=ppo_cfg, tracker=tracker,
-            eval_env=eval_env,
+            eval_env=eval_env, dist_info=dist_info,
         )
 
         # Resume from checkpoint if requested
@@ -409,20 +446,24 @@ def run_train(
             resume_env_steps=resume_env_steps,
         )
 
-        _log.info(
-            "Training complete: %d updates, %d env steps, %.1f steps/s",
-            metrics.total_updates,
-            metrics.total_env_steps,
-            metrics.throughput_steps_per_sec,
-        )
+        if dist_info.rank == 0:
+            _log.info(
+                "Training complete: %d updates, %d env steps, %.1f steps/s",
+                metrics.total_updates,
+                metrics.total_env_steps,
+                metrics.throughput_steps_per_sec,
+            )
 
-        manifest.finalize(wall_clock_seconds=metrics.wall_time_seconds)
-        manifest.extra["total_updates"] = metrics.total_updates
-        manifest.extra["total_env_steps"] = metrics.total_env_steps
-        manifest.extra["throughput_steps_per_sec"] = metrics.throughput_steps_per_sec
-        if checkpoint_dir:
-            manifest_path = manifest.save(Path(checkpoint_dir))
-            tracker.log_artifact(manifest_path)
+        if dist_info.rank == 0:
+            manifest.finalize(wall_clock_seconds=metrics.wall_time_seconds)
+            manifest.extra["total_updates"] = metrics.total_updates
+            manifest.extra["total_env_steps"] = metrics.total_env_steps
+            manifest.extra["throughput_steps_per_sec"] = (
+                metrics.throughput_steps_per_sec
+            )
+            if checkpoint_dir:
+                manifest_path = manifest.save(Path(checkpoint_dir))
+                tracker.log_artifact(manifest_path)
     finally:
         tracker.end_run()
 

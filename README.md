@@ -138,6 +138,10 @@ inventory-lab baseline configs/experiments/baseline_experiment.yaml
 # Train a centralized MLP policy with PPO
 inventory-lab train configs/experiments/baseline_experiment.yaml
 
+# Train with single-node DDP across G GPUs
+torchrun --standalone --nproc_per_node=G -m inventory_lab.cli train \
+  configs/experiments/ts1_experiment.yaml
+
 # Evaluate a trained checkpoint (writes dashboard artifacts when -o is set)
 inventory-lab evaluate configs/experiments/baseline_experiment.yaml \
   --checkpoint runs/my_run/checkpoint_000050.pt \

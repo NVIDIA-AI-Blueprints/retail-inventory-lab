@@ -13,6 +13,8 @@ from __future__ import annotations
 import torch
 from torch import Tensor
 
+from inventory_lab.distributed import DistInfo, allreduce_sum, get_dist_info
+
 
 class RunningMeanStd:
     """Welford's online algorithm for running mean/variance on GPU.
@@ -36,10 +38,12 @@ class RunningMeanStd:
         shape: tuple[int, ...] = (),
         device: str = "cpu",
         epsilon: float = 1e-8,
+        dist_info: DistInfo | None = None,
     ) -> None:
         self.shape = shape
         self.device = torch.device(device)
         self.epsilon = epsilon
+        self._dist_info = dist_info if dist_info is not None else get_dist_info()
         self.mean = torch.zeros(shape, device=self.device)
         self.var = torch.ones(shape, device=self.device)
         self.count = torch.zeros(1, device=self.device, dtype=torch.float64)
@@ -55,12 +59,16 @@ class RunningMeanStd:
             and D matches ``self.shape[-1]``.
         """
         batch = batch.detach().float()
-        if self.shape == ():
+        if self._dist_info.is_distributed:
+            batch_mean, batch_var, batch_count = self._distributed_batch_stats(batch)
+        elif self.shape == ():
             # Scalar mode: flatten everything
             batch = batch.reshape(-1)
             batch_mean = batch.mean()
             batch_var = batch.var(correction=0) if batch.numel() > 1 else torch.zeros_like(self.var)
-            batch_count = batch.numel()
+            batch_count = torch.tensor(
+                float(batch.numel()), device=self.device, dtype=torch.float64
+            )
         else:
             # Vector mode: mean/var over the batch dimension (dim=0)
             if batch.ndim == 1:
@@ -71,7 +79,9 @@ class RunningMeanStd:
                 if batch.shape[0] > 1
                 else torch.zeros_like(self.var)
             )
-            batch_count = batch.shape[0]
+            batch_count = torch.tensor(
+                float(batch.shape[0]), device=self.device, dtype=torch.float64
+            )
 
         delta = batch_mean - self.mean
         total_count = self.count + batch_count
@@ -88,6 +98,33 @@ class RunningMeanStd:
         self.mean = new_mean
         self.var = new_var
         self.count = total_count
+
+    def _distributed_batch_stats(self, batch: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+        """Compute global batch mean/variance from rank-local sufficient stats."""
+        if self.shape == ():
+            batch = batch.reshape(-1)
+            local_sum = batch.sum().reshape(())
+            local_sumsq = batch.pow(2).sum().reshape(())
+            local_count = torch.tensor(
+                float(batch.numel()), device=self.device, dtype=torch.float64
+            )
+        else:
+            if batch.ndim == 1:
+                batch = batch.unsqueeze(0)
+            local_sum = batch.sum(dim=0)
+            local_sumsq = batch.pow(2).sum(dim=0)
+            local_count = torch.tensor(
+                float(batch.shape[0]), device=self.device, dtype=torch.float64
+            )
+
+        global_sum = allreduce_sum(local_sum)
+        global_sumsq = allreduce_sum(local_sumsq)
+        global_count = allreduce_sum(local_count)
+        count = global_count.clamp_min(1.0).to(dtype=global_sum.dtype)
+
+        batch_mean = global_sum / count
+        batch_var = (global_sumsq / count - batch_mean.pow(2)).clamp_min(0.0)
+        return batch_mean.to(self.mean.dtype), batch_var.to(self.var.dtype), global_count
 
     def normalize(self, x: Tensor) -> Tensor:
         """Normalize values using running mean and std.

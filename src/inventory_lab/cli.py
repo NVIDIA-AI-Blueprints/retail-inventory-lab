@@ -13,6 +13,7 @@ Commands
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import Annotated
 
@@ -48,7 +49,8 @@ TrajectoriesOpt = Annotated[
 
 
 def _setup_logging(verbose: bool = False) -> None:
-    level = logging.DEBUG if verbose else logging.INFO
+    rank = int(os.environ.get("RANK", "0") or "0")
+    level = logging.WARNING if rank != 0 else (logging.DEBUG if verbose else logging.INFO)
     logging.basicConfig(
         level=level,
         format="%(message)s",
