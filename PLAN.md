@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Milestone 7: Single-Node Multi-GPU — DDP (backwards compatible).** Active.
+**Milestone 8: Multi-Node Multi-GPU — DDP across nodes.** Active.
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]`. This file is the single source of truth for which phase is active.
 
@@ -121,7 +121,7 @@ The exact dimensions are pinned only after a memory-budget calculation in step 6
 
 ---
 
-## Milestone 7: Single-Node Multi-GPU — DDP (backwards compatible)
+## [DONE] Milestone 7: Single-Node Multi-GPU — DDP (backwards compatible)
 
 ### Goal
 
@@ -260,4 +260,3 @@ Hyperparameter sweeps where each Ray Tune trial uses K > 1 GPUs via DDP, with `f
 - MLflow parent/child run nesting from M5/sweep era still works.
 
 ---
-
