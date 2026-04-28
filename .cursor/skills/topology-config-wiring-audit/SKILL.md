@@ -17,7 +17,7 @@ This skill is for catching the class of failures where:
 ## Read First
 
 Read these before auditing:
-- `CLAUDE.md`
+- `docs/agent_governance.md`
 - `docs/config_schema.md`
 - `docs/data_contract.md`
 - `configs/networks/COMPILED_GRAPH_SPEC.md`

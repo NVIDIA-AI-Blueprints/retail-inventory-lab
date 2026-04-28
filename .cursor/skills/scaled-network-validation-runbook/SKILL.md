@@ -20,7 +20,7 @@ This repo's rule is not "baseline only". When scaled-network behavior is in scop
 ## Read First
 
 Read these before validating:
-- `CLAUDE.md`
+- `docs/agent_governance.md`
 - `docs/simulator_tests.md`
 - `PLAN.md`
 - `README.md`

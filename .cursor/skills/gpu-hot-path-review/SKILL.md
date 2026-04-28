@@ -19,7 +19,7 @@ The main job is to preserve:
 ## Read First
 
 Always read:
-- `CLAUDE.md`
+- `docs/agent_governance.md`
 - `docs/math_appendix.md`
 - `docs/simulator_tests.md`
 

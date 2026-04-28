@@ -5,59 +5,134 @@ description: Implement HIGH and MEDIUM findings from inventory-lab code-review.m
 
 # Code Fix
 
-Read `code-review.md` and implement all HIGH and MEDIUM fixes. Do not commit changes unless explicitly asked.
+Read `code-review.md` and implement all HIGH and MEDIUM fixes. Do not commit
+changes unless explicitly asked. This workflow is the authoritative body for the
+Claude `/code-fix` command.
 
-## Workflow
+## Step 1. Load context
 
-1. Load context.
-   - Read `AGENTS.md` or `CLAUDE.md`.
-   - Read `PLAN.md`.
-   - Read `docs/math_appendix.md`.
-   - Read `docs/simulator_tests.md`.
-   - If graph/compiler/config/scenario findings exist, also read `docs/config_schema.md`, `docs/data_contract.md`, and `configs/networks/COMPILED_GRAPH_SPEC.md`.
+1. Read `docs/agent_governance.md`.
+2. Read `PLAN.md` to understand the current phase and project state.
+3. Read `docs/math_appendix.md` for the formal simulator contract.
+4. Read `docs/simulator_tests.md` for the required validation layers.
+5. If any finding touches graph/compiler/config/scenario-scaling work, also read:
+   - `docs/config_schema.md`
+   - `docs/data_contract.md`
+   - `configs/networks/COMPILED_GRAPH_SPEC.md`
+6. Use `PLAN.md`, the scoped configs, and the affected tests as the source of
+   truth for scenario dimensions. Do not assume baseline dimensions apply to
+   scaled-network findings.
 
-2. Read review findings.
-   - Read root `code-review.md`.
-   - If missing, stop and tell the user to run code review first.
-   - Parse HIGH and MEDIUM findings.
-   - If none exist, stop and say no HIGH or MEDIUM issues need fixing.
+## Step 2. Read review findings
 
-3. Plan fixes before editing.
-   - For `src/inventory_lab/sim/` or `src/inventory_lab/graph/`: restate affected simulator contract, MDP element(s), tensor shapes, device placement, and smallest safe change.
-   - For `envs/`, `training/`, or `policies/`: confirm wrappers remain thin and no CPU-heavy hot-path logic is introduced.
-   - For dead code or abstraction cleanup: confirm no other module depends on removed code.
-   - For tests/docs/automation: confirm coverage or validation improves without changing simulator semantics.
+1. Read `code-review.md` from the repository root.
+2. If `code-review.md` does not exist, stop immediately and tell the user:
+   "No code-review.md found. Run `/code-review` first to generate findings."
+3. Parse all HIGH and MEDIUM findings.
+4. If there are no findings, stop and tell the user: "No issues to fix.
+   code-review.md has no HIGH or MEDIUM findings."
 
-4. Implement fixes.
-   - Fix HIGH findings first, then MEDIUM findings.
-   - Make the smallest change that resolves each finding.
-   - Avoid unrelated refactors.
+## Step 3. Plan fixes before editing
 
-5. Validate in layers.
-   - Run targeted tests for each fix.
-   - Always run `python -m ruff check src/ tests/`.
-   - For simulator/graph fixes, run relevant unit/invariant tests and scaled-network gates.
-   - For rollout, training, GPU hot path, actions, observations, costs, or baseline policies, run seeded smoke coverage and GPU checks when relevant.
-   - If Codex sandbox hides GPUs, rerun GPU-sensitive validation with escalated GPU access and report that explicitly.
-   - After targeted checks, run `python -m pytest -v` when practical.
+For each finding:
 
-6. Update `code-review.md`.
-   - For each fixed finding append:
+1. If the fix touches core simulator code (`src/inventory_lab/sim/`,
+   `src/inventory_lab/graph/`):
+   - Restate the affected simulator contract section.
+   - State which MDP element(s) change: state variables, decision variables,
+     exogenous information, transition function, or objective function.
+   - Identify affected tensor shapes and device placement.
+   - Propose the smallest safe change.
+2. If the fix touches wrapper/integration code (`src/inventory_lab/envs/`,
+   `src/inventory_lab/training/`, `src/inventory_lab/policies/`):
+   - Confirm the wrapper is not becoming the source of truth.
+   - Confirm the change does not introduce CPU-heavy logic in the hot path.
+3. If the fix is removing dead code or unnecessary abstraction:
+   - Confirm no other module depends on the code being removed.
+4. If the fix touches tests, command docs, or review automation for scaled
+   scenarios:
+   - Confirm the change improves automated coverage or validation for the
+     intended topology without changing simulator semantics.
+   - Confirm marker or command guidance matches real tests in `tests/` and
+     `pyproject.toml`.
+
+## Step 4. Implement fixes
+
+Implement all HIGH findings first, then all MEDIUM findings. For each fix:
+
+1. Make the smallest change that resolves the finding.
+2. Do not refactor beyond what the finding requires.
+3. Do not introduce new abstractions unless the finding explicitly calls for one.
+
+## Step 5. Run tests
+
+Run validation in layers, from most targeted to broadest:
+
+1. Run the smallest targeted tests that exercise each fixed finding.
+2. Always run:
 
 ```
-- **Status:** FIXED — <brief description>
+python -m ruff check src/ tests/
 ```
 
-   - For deferred findings append:
+3. If a fix touches core simulator or graph/compiler code, also run the relevant
+   validation expected by `docs/agent_governance.md` and
+   `docs/simulator_tests.md`:
+   - affected unit tests
+   - at least one property or invariant test if transition, mask, or
+     conservation semantics changed
+   - `python -m pytest tests/test_ts1_structure.py` when scaled topology, graph
+     compilation, or scenario wiring is touched
+4. If a fix touches rollout, hot-path GPU code, envs, training integration,
+   actions, observations, costs, or baseline policies, also run:
+   - at least one seeded deterministic smoke test if available
+   - at least one batched GPU rollout or smoke check if CUDA is available;
+     otherwise report the gap explicitly
+   - at least one baseline sanity or KPI-oriented test when cost or policy
+     behavior changed
+5. After targeted checks, run the broad regression gate when practical:
 
 ```
-- **Status:** DEFERRED — <reason>
+python -m pytest -v
+python -m ruff check src/ tests/
 ```
 
-7. Present results.
-   - Number fixed vs deferred.
-   - Files modified.
-   - Test results.
-   - Risks or follow-ups.
+If any test fails:
 
-Do not delete `code-review.md`; it is the audit trail.
+1. Diagnose whether the failure is caused by the fix or was pre-existing.
+2. If caused by the fix, correct the fix and rerun.
+3. If the failure appears pre-existing, document the exact failing command/test
+   and whether it blocks confidence in the fix.
+4. Fix pre-existing failures only when clearly in scope and low risk; otherwise
+   mark the related finding as deferred or partially validated.
+
+If a sandbox hides GPUs, rerun GPU-sensitive validation with escalated GPU access
+when available and report that explicitly.
+
+## Step 6. Update `code-review.md`
+
+Update `code-review.md` in place. For each addressed finding, append:
+
+```
+- **Status:** FIXED - <brief description of what changed>
+```
+
+For any finding that could not be safely fixed, append:
+
+```
+- **Status:** DEFERRED - <reason why the fix was not applied>
+```
+
+Do not delete `code-review.md`; it is the audit trail for what was fixed,
+deferred, and how validation turned out.
+
+## Step 7. Present results
+
+Print a summary to the user:
+
+- Number of findings fixed vs deferred
+- Files modified
+- Test results
+- Any risks or follow-up items
+
+Do not commit changes unless the user explicitly asks.

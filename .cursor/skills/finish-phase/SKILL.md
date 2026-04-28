@@ -5,58 +5,146 @@ description: Finalize the current inventory-lab phase. Use when the user asks to
 
 # Finish Phase
 
-Follow this workflow after implementation. Stop before merging or starting the next phase unless the user explicitly approves.
+Follow this workflow after implementation. Stop before merging or starting the
+next phase unless the user explicitly approves.
 
-## Workflow
+## 1. Re-read the phase definition
 
-1. Re-read the phase definition.
-   - Read `PLAN.md`, identify the current phase and acceptance criteria verbatim.
-   - Read `AGENTS.md` or `CLAUDE.md` Quick Reference and note whether active scenario dimensions need updates after merge.
+- Read `docs/agent_governance.md`.
+- Read `PLAN.md` and identify the current phase, its sub-phase letter if any,
+  and its acceptance criteria verbatim.
+- Confirm whether the phase introduces a new active scenario or validation gate.
+  If it does, the Quick Reference and test guidance in
+  `docs/agent_governance.md` will need to be updated during post-merge
+  bookkeeping.
 
-2. Run the post-edit simulator checklist when simulator or simulator-adjacent code changed.
-   - Run `python -m pytest tests/test_transition.py tests/test_invariants.py tests/test_costs.py -v`.
-   - Run `python -m pytest -m smoke -v`.
-   - Run `python -m pytest -m gpu` when CUDA is available.
-   - If Codex sandbox hides GPUs, rerun GPU-sensitive commands with escalated GPU access and state that explicitly.
+## 2. Run the post-edit simulator checklist if simulator code changed
 
-3. Run the full phase test suite.
-   - Run `python -m pytest -v`.
-   - Run `python -m ruff check src/ tests/`.
-   - Run `python -m mypy src/` when practical.
-   - Fix failures before proceeding.
+If any file under `src/inventory_lab/sim/`, `src/inventory_lab/envs/`, or
+simulator-adjacent kernels changed in this branch, complete the post-edit
+checklist from `docs/agent_governance.md` Change Management Rules:
 
-4. Run scaled-network gates when applicable.
-   - Run `python -m pytest tests/test_baseline_structure.py` if present.
-   - Run `python -m pytest tests/test_ts1_structure.py`.
-   - Run `python -m pytest tests/test_ts2_structure.py` if present.
+```
+python -m pytest tests/test_transition.py tests/test_invariants.py tests/test_costs.py -v
+python -m pytest -m smoke -v
+python -m pytest -m gpu                             # only if CUDA is available
+```
 
-5. Verify acceptance criteria explicitly.
-   - Copy each criterion from `PLAN.md`.
-   - Mark PASS, FAIL, or DEFERRED with the proving command, output, or file path.
-   - Stop if any required criterion is failing.
+Report changed files, commands run, risks, and unresolved assumptions. A green
+learning curve is not proof of correctness; invariants and baseline comparisons
+are.
 
-6. Audit the diff.
-   - Run `git status`.
-   - Run `git diff --stat`.
-   - Run `git log --oneline main..HEAD`.
-   - Confirm only current-phase files changed and no unrelated configs/docs drifted.
+If a sandbox hides GPUs, rerun GPU-sensitive commands with escalated GPU access
+when available and state that explicitly.
 
-7. Draft the PR.
-   - Title: `Phase <N>: <phase title>`.
-   - Body sections: Summary, Files changed, Test plan, Acceptance criteria, Risks/follow-ups, Quick Reference impact.
-   - Include MDP elements changed when simulator code changed.
-   - Do not push or create a PR unless the user asked for that action.
+## 3. Run the full test suite for the phase
 
-8. Present the merge plan.
-   - Summarize implementation, commands run, acceptance checklist, drafted PR title/body, and exact merge sequence.
-   - Use the repo's preferred squash merge flow from `PLAN.md`.
+```
+python -m pytest -v
+python -m ruff check src/ tests/
+python -m mypy src/                                 # recommended when practical
+```
 
-9. Stop.
-   - Do not auto-merge.
-   - Do not start the next phase.
-   - Do not edit `PLAN.md` bookkeeping until the user confirms the phase was merged.
+If any tests fail, fix them and rerun. Do not proceed with a red suite unless
+the failure is clearly pre-existing and reported as a blocker or validation gap.
 
-10. Post-merge bookkeeping only after human confirmation.
-   - Update `PLAN.md` current-phase marker and prefix the completed phase heading with `[DONE]`.
-   - Update `AGENTS.md` / `CLAUDE.md` Quick Reference and test guidance if a phase added scenarios or gates.
-   - Commit bookkeeping directly on `main` with the phase marker commit message.
+## 4. Run the scaled-network gate if applicable
+
+Per `docs/agent_governance.md` Validation Rules, when graph compilation,
+topology CSVs, or scenario wiring changed, run:
+
+```
+python -m pytest tests/test_baseline_structure.py   # if present
+python -m pytest tests/test_ts1_structure.py
+python -m pytest tests/test_ts2_structure.py        # only if it exists
+```
+
+All scaled-network scenarios that exist on `main` must still pass, even if the
+current phase only touched one scenario.
+
+## 5. Verify acceptance criteria explicitly
+
+Reproduce the acceptance-criteria list from `PLAN.md` for this phase as a
+checklist, and mark each item PASS / FAIL / DEFERRED with the command, output,
+or file path that proves it. Quote each criterion verbatim so the reviewer can
+audit it.
+
+If any required criterion is FAIL or DEFERRED, stop and report. Do not draft a
+PR for an incomplete phase.
+
+## 6. Audit the diff
+
+```
+git status
+git diff --stat
+git log --oneline main..HEAD
+```
+
+Confirm:
+
+- Only files relevant to the current phase changed.
+- No accidental changes to unrelated configs, scenarios, or docs.
+- Commit messages follow `phase-<N>: <what changed>` from `PLAN.md`.
+
+If any new shell command appeared in the phase that is not covered by
+`.claude/settings.json`, update the allowlist and call it out in the PR body.
+
+## 7. Draft the PR
+
+**PR title:** `Phase <N>: <phase title>` matching `PLAN.md` Pull requests.
+
+**PR body sections:**
+
+- **Summary** - what was implemented; why; which MDP element(s) changed if
+  simulator code was touched.
+- **Files changed** - grouped by area: config, graph, sim, tests, docs.
+- **Test plan** - every command run in steps 2-4 with PASS/FAIL.
+- **Acceptance criteria** - the verbatim checklist from step 5.
+- **Risks / follow-ups** - known limitations, deferred work, and items added to
+  `future-work.md`.
+- **Quick Reference impact** - list any updates needed to
+  `docs/agent_governance.md` Quick Reference.
+
+Do not push or create a PR unless the user explicitly asked for that action.
+
+## 8. Present the merge plan to the human
+
+Print:
+
+- Everything implemented in this phase.
+- Every command run with its result.
+- The acceptance-criteria checklist from step 5.
+- The drafted PR title and body.
+- The exact merge sequence the human will run, following `PLAN.md` Merge process:
+
+```
+git fetch origin
+git checkout phase-<N><letter?>-<short-name>
+git rebase origin/main
+git checkout main
+git pull --ff-only origin main
+git merge --squash phase-<N><letter?>-<short-name>
+git commit -m "Phase <N>: <phase title>"
+git push origin main
+git branch -d phase-<N><letter?>-<short-name>
+git push origin --delete phase-<N><letter?>-<short-name>
+```
+
+## 9. Stop
+
+Per `docs/agent_governance.md` Phase Boundary Rule: do not auto-merge, do not
+auto-start the next phase, and do not edit `PLAN.md` bookkeeping yet. Wait for
+explicit human approval.
+
+## 10. Post-merge bookkeeping
+
+Only after the human confirms the merge landed on `main`:
+
+- Update `PLAN.md`: change the Current Phase marker to the next phase, and
+  prefix the just-merged phase heading with `[DONE]`.
+- If the phase introduced a new active scenario, update
+  `docs/agent_governance.md` Quick Reference with the new dimensions.
+- If the phase introduced a new scaled-network test file, update
+  `docs/agent_governance.md` Validation Rules and Test Execution guidance.
+- Commit bookkeeping directly on `main` with message
+  `phase-<N>: mark done and advance current-phase marker`.
