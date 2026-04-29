@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import atexit
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -18,6 +19,29 @@ import torch.distributed as dist
 from torch import Tensor
 
 SEED_STRIDE = 10_000
+
+_RENDEZVOUS_ENV_KEYS = (
+    "MASTER_ADDR",
+    "MASTER_PORT",
+    "RANK",
+    "WORLD_SIZE",
+    "LOCAL_RANK",
+    "LOCAL_WORLD_SIZE",
+    "GROUP_RANK",
+    "ROLE_RANK",
+    "ROLE_WORLD_SIZE",
+    "TORCHELASTIC_RUN_ID",
+)
+_NCCL_ENV_KEYS = (
+    "CUDA_VISIBLE_DEVICES",
+    "NCCL_DEBUG",
+    "NCCL_SOCKET_IFNAME",
+    "NCCL_IB_HCA",
+    "NCCL_IB_DISABLE",
+    "NCCL_NET_GDR_LEVEL",
+    "NCCL_ASYNC_ERROR_HANDLING",
+    "TORCH_NCCL_ASYNC_ERROR_HANDLING",
+)
 
 
 @dataclass(frozen=True)
@@ -158,6 +182,30 @@ def cleanup() -> None:
     _DIST_INFO = DistInfo()
 
 
+def nccl_env_snapshot() -> dict[str, str]:
+    """Return the DDP/NCCL environment values that should appear in logs.
+
+    The snapshot includes torchrun rendezvous variables, common NCCL transport
+    overrides, and any additional ``NCCL_*`` / ``TORCH_NCCL_*`` variables set
+    by the operator. Unset common keys are retained as ``"<unset>"`` so logs
+    make both explicit overrides and default behavior visible.
+    """
+    dynamic_keys = tuple(
+        sorted(
+            key
+            for key in os.environ
+            if key.startswith("NCCL_") or key.startswith("TORCH_NCCL_")
+        )
+    )
+    keys = tuple(dict.fromkeys((*_RENDEZVOUS_ENV_KEYS, *_NCCL_ENV_KEYS, *dynamic_keys)))
+    return {key: os.environ.get(key, "<unset>") for key in keys}
+
+
+def format_env_snapshot(snapshot: Mapping[str, str]) -> str:
+    """Format an environment snapshot for deterministic multi-line logging."""
+    return "\n".join(f"  {key}={snapshot[key]}" for key in sorted(snapshot))
+
+
 __all__ = [
     "SEED_STRIDE",
     "DistInfo",
@@ -168,7 +216,9 @@ __all__ = [
     "broadcast",
     "broadcast_object",
     "cleanup",
+    "format_env_snapshot",
     "get_dist_info",
     "init_distributed",
     "is_main_process",
+    "nccl_env_snapshot",
 ]

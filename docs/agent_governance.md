@@ -266,6 +266,7 @@ Read the relevant doc before working on the related area:
   rules
 - `docs/simulator_tests.md` - testing layers and milestone acceptance criteria
 - `docs/training_rules.md` - RL integration, PPO scope, observation/action rules
+- `docs/multi_node.md` - multi-node DDP launch, shared-FS, and NCCL runbook
 - `docs/agents.md` - agent orchestration scope and boundaries
 - `configs/networks/COMPILED_GRAPH_SPEC.md` - compiled-graph CSV schema
 - `future-work.md` - open performance / regularization items

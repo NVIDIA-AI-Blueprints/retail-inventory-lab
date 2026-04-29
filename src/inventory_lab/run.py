@@ -8,9 +8,12 @@ These are the backend for the CLI commands defined in ``cli.py``.
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from inventory_lab.config.experiment import (
     ExperimentConfig,
@@ -21,7 +24,11 @@ from inventory_lab.config.simulator import resolve_device
 from inventory_lab.distributed import (
     SEED_STRIDE,
     DistInfo,
+    all_gather_object,
+    broadcast_object,
+    format_env_snapshot,
     init_distributed,
+    nccl_env_snapshot,
 )
 from inventory_lab.distributed import (
     barrier as dist_barrier,
@@ -96,6 +103,98 @@ def _build_tracker(
     if dist_info is not None and dist_info.is_distributed and dist_info.rank != 0:
         return CompositeTracker([])
     return create_tracker(config.tracking)
+
+
+def _log_distributed_environment(dist_info: DistInfo) -> None:
+    """Log rendezvous and NCCL transport variables on rank 0."""
+    if dist_info.is_distributed and dist_info.rank == 0:
+        _log.info(
+            "DDP/NCCL environment snapshot:\n%s",
+            format_env_snapshot(nccl_env_snapshot()),
+        )
+
+
+def _probe_shared_checkpoint_dir(
+    output_dir: str | Path,
+    dist_info: DistInfo,
+    experiment_name: str,
+) -> dict[str, Any]:
+    """Check that rank 0 can write and all ranks can read ``output_dir``.
+
+    This preflights the shared directory used for checkpoints, TensorBoard
+    events, and rank-0 artifacts in distributed training. It deliberately
+    checks the cross-rank visibility property, not just local POSIX writability.
+    """
+    shared_dir = Path(output_dir)
+    probe_id = f"{os.getpid()}-{uuid4().hex}" if dist_info.rank == 0 else ""
+    probe_id = broadcast_object(probe_id, src=0)
+    marker_path = shared_dir / f".inventory_lab_multinode_probe_{probe_id}.json"
+
+    write_error: str | None = None
+    if dist_info.rank == 0:
+        try:
+            shared_dir.mkdir(parents=True, exist_ok=True)
+            with marker_path.open("w") as f:
+                json.dump(
+                    {
+                        "experiment": experiment_name,
+                        "probe_id": probe_id,
+                        "rank": dist_info.rank,
+                        "world_size": dist_info.world_size,
+                    },
+                    f,
+                )
+        except OSError as exc:
+            write_error = f"{type(exc).__name__}: {exc}"
+
+    write_error = broadcast_object(write_error, src=0)
+    if write_error is not None:
+        raise RuntimeError(
+            f"Rank 0 could not write shared checkpoint directory "
+            f"{shared_dir}: {write_error}"
+        )
+
+    dist_barrier()
+    read_result: dict[str, Any] = {
+        "rank": dist_info.rank,
+        "readable": False,
+        "error": None,
+    }
+    try:
+        with marker_path.open() as f:
+            payload = json.load(f)
+        read_result["readable"] = (
+            payload.get("probe_id") == probe_id
+            and payload.get("world_size") == dist_info.world_size
+        )
+        if not read_result["readable"]:
+            read_result["error"] = "probe marker contents did not match"
+    except OSError as exc:
+        read_result["error"] = f"{type(exc).__name__}: {exc}"
+    except json.JSONDecodeError as exc:
+        read_result["error"] = f"{type(exc).__name__}: {exc}"
+
+    rank_results = all_gather_object(read_result)
+    failures = [r for r in rank_results if not r.get("readable")]
+
+    if dist_info.rank == 0:
+        marker_path.unlink(missing_ok=True)
+    dist_barrier()
+
+    if failures:
+        details = "; ".join(
+            f"rank {r.get('rank')}: {r.get('error')}" for r in failures
+        )
+        raise RuntimeError(
+            f"Shared checkpoint directory {shared_dir} is not readable from "
+            f"all ranks after rank 0 writes the probe marker: {details}"
+        )
+
+    return {
+        "output_dir": str(shared_dir),
+        "world_size": dist_info.world_size,
+        "rank_results": rank_results,
+    }
 
 
 def _snapshot_resolved_config(
@@ -186,6 +285,65 @@ def run_validate(experiment_yaml: Path) -> ExperimentConfig:
               _device, _graph.num_nodes, _graph.num_edges)
 
     return config
+
+
+def run_validate_multinode(
+    experiment_yaml: Path,
+    output_dir: str | Path,
+) -> dict[str, Any]:
+    """Preflight a multi-node DDP training launch.
+
+    The validation covers the same config/schema/graph checks as
+    :func:`run_validate`, initializes the existing M7 DDP abstraction when
+    launched under ``torchrun``, logs rendezvous/NCCL environment settings,
+    and verifies that rank 0's checkpoint/log directory is visible to every
+    rank. It does not run simulator steps or alter training semantics.
+    """
+    config = load_experiment(experiment_yaml)
+    _check_execution_mode(config, "train")
+    _log.info("Validating multi-node launch: %s", config.metadata.name)
+
+    dist_info = init_distributed(config.simulator.device)
+    device_override = (
+        f"cuda:{dist_info.local_rank}" if dist_info.is_distributed else None
+    )
+    device, graph = _resolve_and_validate(config, device_override=device_override)
+    _log_distributed_environment(dist_info)
+
+    if dist_info.is_distributed and config.simulator.num_envs % dist_info.world_size != 0:
+        raise ValueError(
+            "simulator.num_envs must be divisible by WORLD_SIZE for DDP "
+            f"(got num_envs={config.simulator.num_envs}, "
+            f"world_size={dist_info.world_size})."
+        )
+
+    shared_probe = _probe_shared_checkpoint_dir(
+        output_dir,
+        dist_info,
+        experiment_name=config.metadata.name,
+    )
+    if dist_info.rank == 0:
+        _log.info(
+            "Multi-node validation passed (device=%s, nodes=%d, edges=%d, "
+            "world_size=%d, output_dir=%s)",
+            device,
+            graph.num_nodes,
+            graph.num_edges,
+            dist_info.world_size,
+            output_dir,
+        )
+
+    return {
+        "experiment_name": config.metadata.name,
+        "device": device,
+        "num_nodes": graph.num_nodes,
+        "num_edges": graph.num_edges,
+        "world_size": dist_info.world_size,
+        "rank": dist_info.rank,
+        "is_distributed": dist_info.is_distributed,
+        "shared_probe": shared_probe,
+        "nccl_env": nccl_env_snapshot(),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -304,6 +462,7 @@ def run_train(
             "Distributed training initialized: world_size=%d, backend=NCCL",
             dist_info.world_size,
         )
+    _log_distributed_environment(dist_info)
 
     # Resolve checkpoint for resume (before output_dir logic so we can
     # default output_dir to the resumed run directory).
@@ -788,4 +947,5 @@ __all__ = [
     "run_sweep",
     "run_train",
     "run_validate",
+    "run_validate_multinode",
 ]

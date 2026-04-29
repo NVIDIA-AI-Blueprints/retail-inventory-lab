@@ -1,5 +1,22 @@
 ## TODOs
 
+### Distributed validation: Real 2-node M8 acceptance
+- Run the Phase 8 acceptance job on real two-node hardware:
+  `torchrun --nnodes=2 --nproc_per_node=<G> --rdzv-backend=c10d
+  --rdzv-endpoint=<head_node>:<port> -m inventory_lab.cli train
+  configs/experiments/ts1_experiment.yaml --output-dir <shared_fs_path>`.
+- Before training, run the same launch shape with
+  `-m inventory_lab.cli validate-multinode configs/experiments/ts1_experiment.yaml
+  --output-dir <shared_fs_path>` to verify rank-0 write / all-rank read access
+  to the shared checkpoint and log directory.
+- Compare the multi-node `manifest.json`, checkpoint layout, MLflow run, and
+  TensorBoard event directory against a single-node DDP run. The artifact shape
+  should be indistinguishable except for distributed metadata such as
+  `WORLD_SIZE`, node count, and wall-clock timing.
+- Once the real two-node run passes, record the exact node count, GPU count,
+  rendezvous endpoint pattern, shared filesystem, NCCL overrides, and final
+  validation commands in `docs/multi_node.md`.
+
 ### Modeling: Supplier exogenous production `Y` (currently stubbed)
 - Step 2 of the transition (`docs/math_appendix.md` A.5, T2) defines
   `I_tilde = I + R + Y` for supplier nodes. The current implementation in
@@ -76,4 +93,3 @@
 - **Separate policy and value networks**: Currently `shared_backbone: true`. Value-function loss gradients can distort policy feature representations. Separate backbones for policy and value heads avoid this interference.
 - **Reduce network capacity**: `[256, 256]` with 121 obs dims / 37 action dims gives ~100K parameters. Smaller networks (`[128, 128]` or `[64, 64]`) generalize better.
 - **Weight decay**: Add small `weight_decay` (e.g., 1e-4) to Adam as L2 regularization on weights.
-

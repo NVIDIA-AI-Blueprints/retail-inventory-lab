@@ -1,0 +1,50 @@
+name: ppo_multinode_smoke
+algorithm: ppo
+
+policy:
+  family: mlp
+  hidden_sizes: [32, 32]
+  activation: relu
+
+optimizer:
+  name: adam
+  lr: 1.0e-3
+  lr_schedule: constant
+  eps: 1.0e-5
+
+training:
+  total_steps: 80
+  rollout_length: 4
+  minibatch_size: 4
+  update_epochs: 1
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_ratio: 0.2
+  value_loss_coef: 0.5
+  entropy_coef: 0.0
+  max_grad_norm: 0.5
+  normalize_advantages: true
+  normalize_rewards: true
+  normalize_observations: true
+  log_std_min: -2.0
+  log_std_max: 1.5
+
+action:
+  method: softplus
+  scale: 30.0
+  round_to_int: true
+
+runtime:
+  device: cuda:0
+  mixed_precision: false
+  checkpoint_every_updates: 5
+  log_every_updates: 1
+  eval_every_updates: 0
+  eval_episodes: 0
+  early_stop_patience: 0
+
+notes:
+  description: >
+    Five-update PPO config for the M8 multi-node smoke harness. This is not a
+    benchmark config; it only exercises DDP initialization, synchronized PPO
+    metrics, checkpoint writing, and tracker artifact structure.

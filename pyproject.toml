@@ -113,6 +113,7 @@ addopts = "-v --tb=short"
 markers = [
     "gpu: requires CUDA GPU",
     "multi_gpu: requires at least two CUDA GPUs",
+    "multi_node: requires an externally launched multi-node torchrun job",
     "slow: long-running test",
     "smoke: end-to-end smoke test",
     "property: property-based / invariant test",

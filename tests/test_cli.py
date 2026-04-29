@@ -37,13 +37,26 @@ class TestCLIHelp:
     def test_help_shows_all_commands(self) -> None:
         result = runner.invoke(app, ["--help"])
         assert result.exit_code == 0
-        for cmd in ("validate", "baseline", "train", "evaluate", "dashboard", "sweep"):
+        for cmd in (
+            "validate",
+            "validate-multinode",
+            "baseline",
+            "train",
+            "evaluate",
+            "dashboard",
+            "sweep",
+        ):
             assert cmd in result.stdout
 
     def test_validate_help(self) -> None:
         result = runner.invoke(app, ["validate", "--help"])
         assert result.exit_code == 0
         assert "experiment" in result.stdout.lower()
+
+    def test_validate_multinode_help(self) -> None:
+        result = runner.invoke(app, ["validate-multinode", "--help"])
+        assert result.exit_code == 0
+        assert "output-dir" in result.stdout.lower()
 
     def test_baseline_help(self) -> None:
         result = runner.invoke(app, ["baseline", "--help"])
@@ -92,6 +105,27 @@ class TestValidateCommand:
         result = runner.invoke(app, ["validate", str(bad_yaml)])
         assert result.exit_code != 0
 
+    def test_validate_multinode_command_calls_run(self, tmp_path: Path) -> None:
+        with patch("inventory_lab.run.run_validate_multinode") as mock_run:
+            mock_run.return_value = {
+                "experiment_name": "baseline_structure_multinode_smoke",
+                "world_size": 1,
+            }
+            result = runner.invoke(
+                app,
+                [
+                    "validate-multinode",
+                    str(EXPERIMENT_YAML),
+                    "--output-dir",
+                    str(tmp_path),
+                ],
+            )
+
+        assert result.exit_code == 0
+        assert mock_run.called
+        assert Path(mock_run.call_args.args[0]) == EXPERIMENT_YAML
+        assert mock_run.call_args.kwargs["output_dir"] == tmp_path
+
 
 # ---------------------------------------------------------------------------
 # sweep command
@@ -127,6 +161,27 @@ class TestRunValidate:
 
         with pytest.raises(FileNotFoundError):
             run_validate(Path("/nonexistent/path.yaml"))
+
+
+class TestRunValidateMultinode:
+    """Unit coverage for multi-node preflight helpers."""
+
+    def test_probe_shared_checkpoint_dir_single_rank(self, tmp_path: Path) -> None:
+        from inventory_lab.distributed import DistInfo
+        from inventory_lab.run import _probe_shared_checkpoint_dir
+
+        result = _probe_shared_checkpoint_dir(
+            tmp_path,
+            DistInfo(),
+            experiment_name="unit-test",
+        )
+
+        assert result["output_dir"] == str(tmp_path)
+        assert result["world_size"] == 1
+        assert result["rank_results"] == [
+            {"rank": 0, "readable": True, "error": None}
+        ]
+        assert not list(tmp_path.glob(".inventory_lab_multinode_probe_*.json"))
 
 
 # ---------------------------------------------------------------------------

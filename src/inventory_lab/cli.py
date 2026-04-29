@@ -3,6 +3,7 @@
 Commands
 --------
 - ``inventory-lab validate <experiment.yaml>``
+- ``inventory-lab validate-multinode <experiment.yaml> --output-dir <shared_dir>``
 - ``inventory-lab baseline <experiment.yaml>`` (alias for evaluate without checkpoint)
 - ``inventory-lab train <experiment.yaml>``
 - ``inventory-lab evaluate <experiment.yaml> [--checkpoint <path>]``
@@ -46,6 +47,15 @@ OutputDirOpt = Annotated[
 TrajectoriesOpt = Annotated[
     bool, typer.Option("--trajectories", help="Store per-step trajectory snapshots.")
 ]
+RequiredOutputDirOpt = Annotated[
+    Path,
+    typer.Option(
+        "--output-dir",
+        "-o",
+        help="Shared checkpoint/log directory visible from every distributed rank.",
+        file_okay=False,
+    ),
+]
 
 
 def _setup_logging(verbose: bool = False) -> None:
@@ -79,6 +89,31 @@ def validate(
         console.print(f"[green]Validation passed:[/green] {config.metadata.name}")
     except Exception as exc:
         console.print(f"[red]Validation failed:[/red] {exc}")
+        raise typer.Exit(code=1) from None
+
+
+@app.command("validate-multinode")
+def validate_multinode(
+    experiment_yaml: ExperimentArg,
+    output_dir: RequiredOutputDirOpt,
+    verbose: VerboseOpt = False,
+) -> None:
+    """Validate multi-node DDP launch prerequisites."""
+    _setup_logging(verbose)
+    from inventory_lab.run import run_validate_multinode
+
+    rank = int(os.environ.get("RANK", "0") or "0")
+    try:
+        result = run_validate_multinode(experiment_yaml, output_dir=output_dir)
+        if rank == 0:
+            console.print(
+                "[green]Multi-node validation passed:[/green] "
+                f"{result['experiment_name']} "
+                f"(world_size={result['world_size']}, output_dir={output_dir})"
+            )
+    except Exception as exc:
+        if rank == 0:
+            console.print(f"[red]Multi-node validation failed:[/red] {exc}")
         raise typer.Exit(code=1) from None
 
 

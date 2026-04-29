@@ -93,3 +93,25 @@ def test_distributed_cpu_device_rejected(monkeypatch: pytest.MonkeyPatch) -> Non
 
     with pytest.raises(RuntimeError, match="requires a CUDA device"):
         dist_mod.init_distributed("cpu")
+
+
+def test_nccl_env_snapshot_includes_common_unset_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_rank_env(monkeypatch)
+    monkeypatch.delenv("NCCL_SOCKET_IFNAME", raising=False)
+    monkeypatch.setenv("NCCL_DEBUG", "INFO")
+    monkeypatch.setenv("TORCH_NCCL_ASYNC_ERROR_HANDLING", "1")
+
+    snapshot = dist_mod.nccl_env_snapshot()
+
+    assert snapshot["MASTER_ADDR"] == "<unset>"
+    assert snapshot["NCCL_SOCKET_IFNAME"] == "<unset>"
+    assert snapshot["NCCL_DEBUG"] == "INFO"
+    assert snapshot["TORCH_NCCL_ASYNC_ERROR_HANDLING"] == "1"
+
+
+def test_format_env_snapshot_is_sorted() -> None:
+    text = dist_mod.format_env_snapshot({"B": "2", "A": "1"})
+
+    assert text.splitlines() == ["  A=1", "  B=2"]
