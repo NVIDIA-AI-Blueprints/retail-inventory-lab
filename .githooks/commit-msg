@@ -1,25 +1,40 @@
 #!/bin/sh
-# Ensure every commit includes configured agent attribution trailers.
+# Add the selected agent attribution trailer.
 # Activated via: git config core.hooksPath .githooks
 #
 # Uses git interpret-trailers which correctly places the trailer after a
 # blank line separator and is idempotent (won't duplicate an existing trailer).
+#
+# Set INVENTORY_LAB_AGENT=claude or INVENTORY_LAB_AGENT=codex before committing.
+# If unset, no agent co-author trailer is added.
 
-git interpret-trailers \
-    --if-exists=addIfDifferent \
-    --trailer "Co-authored-by: Claude <claude@anthropic.com>" \
-    --in-place "$1"
+agent=$(printf '%s' "${INVENTORY_LAB_AGENT:-}" | tr '[:upper:]' '[:lower:]')
+trailer=""
 
-codex_config=".codex/config.toml"
-if [ -f "$codex_config" ]; then
-    codex_attribution=$(
-        sed -n 's/^[[:space:]]*commit_attribution[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$codex_config"
-    )
+case "$agent" in
+    "")
+        exit 0
+        ;;
+    claude)
+        trailer="Co-authored-by: Claude <claude@anthropic.com>"
+        ;;
+    codex)
+        codex_config=".codex/config.toml"
+        if [ -f "$codex_config" ]; then
+            trailer=$(
+                sed -n 's/^[[:space:]]*commit_attribution[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$codex_config"
+            )
+        fi
+        ;;
+    *)
+        echo "warning: unknown INVENTORY_LAB_AGENT '$INVENTORY_LAB_AGENT'; expected 'claude' or 'codex'" >&2
+        exit 0
+        ;;
+esac
 
-    if [ -n "$codex_attribution" ]; then
-        git interpret-trailers \
-            --if-exists=addIfDifferent \
-            --trailer "$codex_attribution" \
-            --in-place "$1"
-    fi
+if [ -n "$trailer" ]; then
+    git interpret-trailers \
+        --if-exists=addIfDifferent \
+        --trailer "$trailer" \
+        --in-place "$1"
 fi

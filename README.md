@@ -245,7 +245,7 @@ All behavior is driven by composable YAML configs:
 | `CLAUDE.md` / `AGENTS.md` | Thin compatibility stubs that point to canonical governance |
 | `.claude/commands/` | Claude CLI slash-command wrappers that delegate to shared skills |
 | `.cursor/skills/` | Shared workflow skills used across agent surfaces |
-| `.githooks/commit-msg` | Commit attribution hook; reads Codex attribution from `.codex/config.toml` |
+| `.githooks/commit-msg` | Commit attribution hook selected by `INVENTORY_LAB_AGENT=claude` or `codex` |
 | `PLAN.md` | Phased development plan with acceptance criteria |
 | `docs/math_appendix.md` | Formal MDP notation, tensor shapes, transition equations |
 | `docs/config_schema.md` | Config design rules and schema guidance |
