@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Milestone 8: Multi-Node Multi-GPU — DDP across nodes.** Active.
+**Milestone 9: Sweep DDP-per-trial (hybrid K-GPU per trial).** Active.
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]`. This file is the single source of truth for which phase is active.
 
@@ -197,46 +197,27 @@ Train PPO across G GPUs on one node via `torch.distributed` DDP. Single-GPU code
 
 ---
 
-## Milestone 8: Multi-Node Multi-GPU — DDP across nodes
+## [DONE] Milestone 8: Multi-Node Multi-GPU — DDP across nodes
 
-### Goal
+### Completed Summary
 
-Run the same DDP code from M7 across multiple nodes with no changes to `PPOTrainer` or simulator code. Adds the operational scaffolding (rendezvous, NCCL transport selection, shared filesystem for checkpoints/artifacts) and validates an end-to-end 2-node run.
+Added multi-node operational scaffolding around the M7 DDP path without changing
+`PPOTrainer` or simulator semantics:
 
-### Key Decisions
+- `inventory-lab validate-multinode` preflights config consistency, DDP init,
+  global `num_envs` divisibility, and rank-0 write / all-rank read access to a
+  shared output directory.
+- Distributed runs log a rank-0 DDP/NCCL environment snapshot.
+- `docs/multi_node.md` documents c10d rendezvous, per-node launch commands,
+  shared-FS requirements, MLflow requirements, NCCL overrides, failure modes,
+  and promotion checklist.
+- `tests/test_multinode_smoke.py` plus tiny smoke configs provide an externally
+  gated `@pytest.mark.multi_node` harness for real multi-node validation.
 
-- **No core code changes.** If M7 was built correctly (rank/world abstraction, rank-0 IO), this phase is launcher + ops + docs.
-- **Rendezvous:** `torchrun --rdzv-backend=c10d --rdzv-endpoint=<head_node>:<port>` (built-in; no etcd dependency). Fallback to `--rdzv-backend=static` when listing all node IPs is acceptable.
-- **Network:** assume NCCL auto-picks transport. Add documented overrides (`NCCL_SOCKET_IFNAME`, `NCCL_IB_HCA`, `NCCL_DEBUG=INFO`) in a new `docs/multi_node.md`.
-- **Shared filesystem:** checkpoint dir, MLflow artifact store, and TensorBoard logs must be on a path reachable from all nodes. Document supported topologies (NFS, Lustre, S3-backed FUSE).
-- **MLflow tracking server:** must be reachable over network from all nodes. Already true today; just document the requirement explicitly.
-
-### Implementation Steps
-
-**8A. Validation harness.** Either a real 2-node test bed or a single-node simulation (2 ranks split across `cuda:0` and `cuda:1` with `--rdzv-backend=c10d`). Document which is used in CI and which only runs on real multi-node hardware.
-
-**8B. Shared-FS validation.** Add `inventory-lab validate-multinode <experiment.yaml>` (or extend `validate`) to check that `checkpoint_dir` is writable by rank 0 and readable by all other ranks. Catch shared-FS misconfig before a 60-minute training run.
-
-**8C. NCCL diagnostics surface.** Add a `--print-nccl-env` option (or log it on every distributed run at INFO when `is_distributed`) so production logs always capture which transport was selected.
-
-**8D. Documentation.** New `docs/multi_node.md`:
-- Required environment variables.
-- `torchrun` invocation per node (head and worker).
-- Shared FS requirements and supported topologies.
-- Common failure modes (clock skew, IB HCA mismatch, MLflow server unreachable from worker).
-- Promotion checklist before a multi-node run.
-
-**8E. Tests.**
-- `tests/test_multinode_smoke.py` (`@pytest.mark.multi_node`, auto-skip without env var `INVENTORY_LAB_MULTINODE=1`):
-  - 2-node, 1 GPU per node, c10d rendezvous, 5-update PPO smoke on `baseline_structure`.
-  - Assert: rank 0 wrote checkpoint to shared dir, all ranks observed identical loss values.
-
-### Acceptance Criteria
-
-- 2-node DDP run on `test_structure_1` completes end-to-end with no source code changes from M7 (only launcher + env-var changes).
-- Checkpoints, MLflow runs, and TensorBoard events from a multi-node run are indistinguishable in structure from a single-node run (verified by comparing manifests).
-- `docs/multi_node.md` exists and is accurate.
-- Single-GPU and single-node multi-GPU tests from M7 still pass unchanged.
+Validation completed on the single-node H100 host: full pytest, ruff, mypy,
+explicit ts1/ts2 gates, M7 single-node DDP regression, and an escalated
+single-node c10d torchrun smoke. Real two-node `test_structure_1` acceptance and
+manifest/artifact comparison are tracked in `future-work.md`.
 
 ---
 
