@@ -23,7 +23,13 @@ pip install -e ".[dev]"
 curl -fsSL https://claude.ai/install.sh | bash
 
 # Install Codex
-sudo apt update
-sudo apt install -y nodejs npm
+curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
+source ~/.bashrc
 
 npm install -g @openai/codex
+
+# configure git
+sudo apt install gh
+git config --global user.email "jcoupe@nvidia.com"
+git config --global user.name "Jeremy Coupe"
+git config core.hooksPath .githooks

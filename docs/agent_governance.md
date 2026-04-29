@@ -166,6 +166,9 @@ plus repo-local skills).
   duplicating workflow bodies.
 - `.claude/settings.json` is the Claude CLI shell-command allowlist. Do not
   invoke commands outside it in Claude CLI without updating the file.
+- `.githooks/commit-msg` appends configured agent attribution trailers. It reads
+  Codex attribution from `.codex/config.toml`; activate it with
+  `git config core.hooksPath .githooks`.
 
 ### Codex GPU Access Rules
 

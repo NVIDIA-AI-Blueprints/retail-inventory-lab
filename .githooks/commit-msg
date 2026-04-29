@@ -1,10 +1,25 @@
 #!/bin/sh
-# Ensure every commit credits Claude as co-author.
+# Ensure every commit includes configured agent attribution trailers.
 # Activated via: git config core.hooksPath .githooks
 #
 # Uses git interpret-trailers which correctly places the trailer after a
 # blank line separator and is idempotent (won't duplicate an existing trailer).
 
 git interpret-trailers \
-    --trailer "Co-Authored-By: Claude <claude@anthropic.com>" \
+    --if-exists=addIfDifferent \
+    --trailer "Co-authored-by: Claude <claude@anthropic.com>" \
     --in-place "$1"
+
+codex_config=".codex/config.toml"
+if [ -f "$codex_config" ]; then
+    codex_attribution=$(
+        sed -n 's/^[[:space:]]*commit_attribution[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$codex_config"
+    )
+
+    if [ -n "$codex_attribution" ]; then
+        git interpret-trailers \
+            --if-exists=addIfDifferent \
+            --trailer "$codex_attribution" \
+            --in-place "$1"
+    fi
+fi

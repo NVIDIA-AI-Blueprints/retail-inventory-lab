@@ -241,9 +241,11 @@ All behavior is driven by composable YAML configs:
 
 | Document | Purpose |
 |----------|---------|
-| `CLAUDE.md` | Governing rules, simulator contract, MDP standard |
-| `.claude/commands/` | Claude CLI slash-command workflows for env verification, review, and fix-up tasks |
-| `.cursor/skills/` | Shared Cursor workflow skills; Claude CLI is also instructed via `CLAUDE.md` to read matching skill files when relevant |
+| `docs/agent_governance.md` | Canonical governing rules, simulator contract, MDP standard |
+| `CLAUDE.md` / `AGENTS.md` | Thin compatibility stubs that point to canonical governance |
+| `.claude/commands/` | Claude CLI slash-command wrappers that delegate to shared skills |
+| `.cursor/skills/` | Shared workflow skills used across agent surfaces |
+| `.githooks/commit-msg` | Commit attribution hook; reads Codex attribution from `.codex/config.toml` |
 | `PLAN.md` | Phased development plan with acceptance criteria |
 | `docs/math_appendix.md` | Formal MDP notation, tensor shapes, transition equations |
 | `docs/config_schema.md` | Config design rules and schema guidance |
