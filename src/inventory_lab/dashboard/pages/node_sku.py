@@ -28,29 +28,42 @@ def layout() -> html.Div:
     label_map = _node_label_map(data, ns)
     node_options = [{"label": label_map.get(n, n), "value": n} for n in nodes]
 
-    return html.Div([
-        html.H3("Node & SKU Drill-Down"),
-        html.Hr(),
-        dbc.Row([
-            dbc.Col([
-                dbc.Label("Filter by Node"),
-                dcc.Dropdown(
-                    id="ns-node-dropdown",
-                    options=node_options,
-                    value=None,
-                    placeholder="All nodes",
-                    style={"color": "#000"},
-                ),
-            ], md=4),
-        ], className="mb-4"),
-        dbc.Row([
-            dbc.Col(dcc.Graph(id="ns-fill-rate-chart"), md=6),
-            dbc.Col(dcc.Graph(id="ns-heatmap-chart"), md=6),
-        ]),
-        dbc.Row([
-            dbc.Col(id="ns-service-level-table", md=12),
-        ], className="mt-4"),
-    ])
+    return html.Div(
+        [
+            html.H3("Node & SKU Drill-Down"),
+            html.Hr(),
+            dbc.Row(
+                [
+                    dbc.Col(
+                        [
+                            dbc.Label("Filter by Node"),
+                            dcc.Dropdown(
+                                id="ns-node-dropdown",
+                                options=node_options,
+                                value=None,
+                                placeholder="All nodes",
+                                style={"color": "#000"},
+                            ),
+                        ],
+                        md=4,
+                    ),
+                ],
+                className="mb-4",
+            ),
+            dbc.Row(
+                [
+                    dbc.Col(dcc.Graph(id="ns-fill-rate-chart"), md=6),
+                    dbc.Col(dcc.Graph(id="ns-heatmap-chart"), md=6),
+                ]
+            ),
+            dbc.Row(
+                [
+                    dbc.Col(id="ns-service-level-table", md=12),
+                ],
+                className="mt-4",
+            ),
+        ]
+    )
 
 
 @callback(
@@ -69,12 +82,14 @@ def update_node_sku(selected_node: str | None):  # type: ignore[no-untyped-def]
         ns = ns[ns["node"] == selected_node]
 
     fill_fig = fill_rate_by_node_sku(
-        ns, node_label_map=label_map,
+        ns,
+        node_label_map=label_map,
         all_sku_ids=data.sku_ids_by_idx or None,
         serviceable_sku_ids_by_node=data.serviceable_sku_ids_by_node or None,
     )
     heat_fig = stockout_heatmap(
-        ns, node_label_map=label_map,
+        ns,
+        node_label_map=label_map,
         all_sku_ids=data.sku_ids_by_idx or None,
         serviceable_sku_ids_by_node=data.serviceable_sku_ids_by_node or None,
     )

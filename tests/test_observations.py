@@ -179,7 +179,7 @@ class TestFeatureContent:
 
         e = edge_idx[0].item()
         state.pipeline[0, e, 0, 0] = 10.0  # env 0, edge e, SKU 0, slot 0
-        state.pipeline[0, e, 0, 2] = 5.0   # env 0, edge e, SKU 0, slot 2
+        state.pipeline[0, e, 0, 2] = 5.0  # env 0, edge e, SKU 0, slot 2
 
         obs = build_obs(state, graph, default_config)
         pipe_block = obs[:, N * K : 2 * N * K]  # pipeline features
@@ -268,12 +268,8 @@ class TestActionMaskTS1:
 
     def test_action_indices_only_index_eligible_pairs(self, ts1_graph):
         """Every (action_edge[i], action_sku[i]) must satisfy edge_sku_mask=True."""
-        eligibility = ts1_graph.edge_sku_mask[
-            ts1_graph.action_edge, ts1_graph.action_sku
-        ]
-        assert eligibility.all(), (
-            "action_edge / action_sku reference an ineligible (e, k) pair"
-        )
+        eligibility = ts1_graph.edge_sku_mask[ts1_graph.action_edge, ts1_graph.action_sku]
+        assert eligibility.all(), "action_edge / action_sku reference an ineligible (e, k) pair"
 
     def test_dense_mask_zero_on_ineligible_pairs(self, ts1_graph):
         """Expanding the |F|-mask back to (E, K) must zero out ineligible pairs."""

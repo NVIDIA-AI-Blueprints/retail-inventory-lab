@@ -141,10 +141,7 @@ class CostModule:
         #   + config.shipping_cost.default_per_unit (flat surcharge)
         # Applied only to eligible (e,k) pairs.
         # ------------------------------------------------------------------
-        c_s = (
-            graph.edge_costs.clone().to(self._device)
-            + config.shipping_cost.default_per_unit
-        )
+        c_s = graph.edge_costs.clone().to(self._device) + config.shipping_cost.default_per_unit
         c_s = c_s * graph.edge_sku_mask.float()
         self._c_s = c_s  # (E, K)
 
@@ -300,9 +297,7 @@ class CostModule:
 
         # Col 1 — lost-sales penalty: scatter retailer costs to full node dim
         retailer_idxs = torch.where(graph.retailer_mask)[0]  # (N_ret,)
-        result[:, retailer_idxs, :, COL_LOST] = (
-            lost_sales * self._p.unsqueeze(0)
-        )
+        result[:, retailer_idxs, :, COL_LOST] = lost_sales * self._p.unsqueeze(0)
 
         # Shared edge-dst expansion for scatter_add_
         edge_dst_exp = graph.edge_dst.view(1, E, 1).expand(B, E, K)

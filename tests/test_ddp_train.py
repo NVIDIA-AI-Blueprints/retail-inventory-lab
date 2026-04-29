@@ -146,16 +146,11 @@ def test_two_rank_ddp_ppo_checkpoint_resume(tmp_path: Path) -> None:
         join=True,
     )
 
-    results = [
-        torch.load(tmp_path / f"rank_{rank}.pt", weights_only=False)
-        for rank in range(2)
-    ]
+    results = [torch.load(tmp_path / f"rank_{rank}.pt", weights_only=False) for rank in range(2)]
     assert (tmp_path / "checkpoint_000002.pt").exists()
     assert results[0]["loaded_update"] == 2
     assert results[1]["loaded_update"] == 2
     assert results[0]["loaded_env_steps"] == results[1]["loaded_env_steps"]
     assert results[0]["loss"] == pytest.approx(results[1]["loss"], abs=1e-6)
-    assert results[0]["resume_loss"] == pytest.approx(
-        results[1]["resume_loss"], abs=1e-6
-    )
+    assert results[0]["resume_loss"] == pytest.approx(results[1]["resume_loss"], abs=1e-6)
     assert torch.allclose(results[0]["params"], results[1]["params"], atol=1e-6)

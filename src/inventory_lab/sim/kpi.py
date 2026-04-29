@@ -84,7 +84,7 @@ def compute_episode_kpis(
     fill_rate_by_node_sku = (cum_sales / denom).clamp(min=0.0, max=1.0)  # (B, N_ret, K)
 
     # Scalar fill rate per environment: aggregate across retailers and SKUs.
-    total_sales = cum_sales.sum(dim=(1, 2))     # (B,)
+    total_sales = cum_sales.sum(dim=(1, 2))  # (B,)
     total_demand = state.cumulative_demand.sum(dim=(1, 2))  # (B,)
     fill_rate = torch.where(
         total_demand > 0,
@@ -139,23 +139,23 @@ def compute_episode_kpis(
     var_95, cvar_95 = _var_cvar(total_cost, quantile=0.95)
 
     return {
-        "fill_rate": fill_rate,                          # (B,)
+        "fill_rate": fill_rate,  # (B,)
         "fill_rate_by_node_sku": fill_rate_by_node_sku,  # (B, N_ret, K)
-        "stockout_rate_by_node_sku": stockout_rate,      # (B, N_ret, K)
+        "stockout_rate_by_node_sku": stockout_rate,  # (B, N_ret, K)
         "cumulative_lost_sales_by_node_sku": state.cumulative_lost_sales,  # (B, N_ret, K)
-        "cumulative_demand_by_node_sku": state.cumulative_demand,          # (B, N_ret, K)
-        "service_level": service_level,                  # (B,)
-        "total_cost": total_cost,                        # (B,)
-        "cost_by_component": cost_by_component,          # (B, 5)
+        "cumulative_demand_by_node_sku": state.cumulative_demand,  # (B, N_ret, K)
+        "service_level": service_level,  # (B,)
+        "total_cost": total_cost,  # (B,)
+        "cost_by_component": cost_by_component,  # (B, 5)
         "holding_cost": cost_by_component[:, COL_HOLDING],
         "lost_sales_cost": cost_by_component[:, COL_LOST],
         "fixed_cost": cost_by_component[:, COL_FIXED],
         "variable_cost": cost_by_component[:, COL_VAR],
         "shipping_cost": cost_by_component[:, COL_SHIP],
         "working_capital_proxy": working_capital_proxy,  # (B,)
-        "inventory_turns": inventory_turns,              # (B,)
-        "var_95": var_95,                                # scalar
-        "cvar_95": cvar_95,                              # scalar
+        "inventory_turns": inventory_turns,  # (B,)
+        "var_95": var_95,  # scalar
+        "cvar_95": cvar_95,  # scalar
     }
 
 

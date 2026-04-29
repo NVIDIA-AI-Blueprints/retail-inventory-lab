@@ -118,9 +118,7 @@ def _fresh_state(graph, lead_time_module, B=4, inventory_value=0.0):
 def _find_action_idx(graph, edge_id: str, sku_idx: int) -> int:
     """Return the flat action index for a given edge_id and sku tensor index."""
     e_idx = graph.edge_id_to_idx[edge_id]
-    matches = (
-        (graph.action_edge == e_idx) & (graph.action_sku == sku_idx)
-    ).nonzero(as_tuple=False)
+    matches = ((graph.action_edge == e_idx) & (graph.action_sku == sku_idx)).nonzero(as_tuple=False)
     assert matches.shape[0] == 1, f"No eligible action found for edge {edge_id}, sku {sku_idx}"
     return int(matches[0, 0].item())
 
@@ -157,8 +155,14 @@ class TestArrivals:
         st.pipeline[:, e5_idx, 0, 0] = 10.0
 
         inv_before = st.inventory[:, dst_idx, 0].clone()
-        step(st, _zero_actions(B, graph), graph,
-             zero_demand_sampler, lead_time_module, episode_length=100)
+        step(
+            st,
+            _zero_actions(B, graph),
+            graph,
+            zero_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+        )
 
         inv_after = st.inventory[:, dst_idx, 0]
         added = (inv_after - inv_before).tolist()
@@ -172,8 +176,14 @@ class TestArrivals:
         st = _fresh_state(graph, lead_time_module, B=B, inventory_value=50.0)
         inv_before = st.inventory.clone()
 
-        step(st, _zero_actions(B, graph), graph,
-             zero_demand_sampler, lead_time_module, episode_length=100)
+        step(
+            st,
+            _zero_actions(B, graph),
+            graph,
+            zero_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+        )
 
         # No arrivals, no demand (zero sampler), no shipments → inventory unchanged.
         torch.testing.assert_close(st.inventory, inv_before)
@@ -191,8 +201,14 @@ class TestArrivals:
 
         inv_before = st.inventory.clone()
 
-        step(st, _zero_actions(B, graph), graph,
-             zero_demand_sampler, lead_time_module, episode_length=100)
+        step(
+            st,
+            _zero_actions(B, graph),
+            graph,
+            zero_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+        )
 
         expected = inv_before.clone()
         expected[:, dst_idx, 0] += 7.0
@@ -204,8 +220,14 @@ class TestArrivals:
         """inventory_after_arrivals has shape (B, N, K) on the correct device."""
         B = 4
         st = _fresh_state(graph, lead_time_module, B=B)
-        step(st, _zero_actions(B, graph), graph,
-             zero_demand_sampler, lead_time_module, episode_length=100)
+        step(
+            st,
+            _zero_actions(B, graph),
+            graph,
+            zero_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+        )
         assert st.inventory_after_arrivals.shape == (B, graph.num_nodes, graph.num_skus)
         assert st.inventory_after_arrivals.device == st.inventory.device
 
@@ -223,8 +245,14 @@ class TestDemandFulfillment:
         B = 2
         st = _fresh_state(graph, lead_time_module, B=B, inventory_value=100.0)
         inv_before = st.inventory.clone()
-        step(st, _zero_actions(B, graph), graph,
-             zero_demand_sampler, lead_time_module, episode_length=100)
+        step(
+            st,
+            _zero_actions(B, graph),
+            graph,
+            zero_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+        )
         torch.testing.assert_close(st.inventory, inv_before)
 
     def test_demand_deducts_from_retailer(self, graph, lead_time_module, real_demand_sampler):
@@ -236,8 +264,15 @@ class TestDemandFulfillment:
         inv_ret_before = st.inventory[:, retailer_idxs, :].clone()
 
         gen = _make_gen(42, graph)
-        step(st, _zero_actions(B, graph), graph,
-             real_demand_sampler, lead_time_module, episode_length=100, generator=gen)
+        step(
+            st,
+            _zero_actions(B, graph),
+            graph,
+            real_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+            generator=gen,
+        )
 
         # With 1000 inventory, all demand is satisfied (no lost sales).
         assert st.lost_sales.sum().item() == 0.0, "Expected no lost sales with large inventory"
@@ -252,22 +287,34 @@ class TestDemandFulfillment:
         st = _fresh_state(graph, lead_time_module, B=B, inventory_value=0.0)
 
         gen = _make_gen(7, graph)
-        step(st, _zero_actions(B, graph), graph,
-             real_demand_sampler, lead_time_module, episode_length=100, generator=gen)
+        step(
+            st,
+            _zero_actions(B, graph),
+            graph,
+            real_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+            generator=gen,
+        )
 
         # No inventory → all demand is lost.
         torch.testing.assert_close(st.lost_sales, st.demand, atol=1e-4, rtol=0.0)
 
-    def test_lost_sales_zero_with_enough_stock(
-        self, graph, lead_time_module, real_demand_sampler
-    ):
+    def test_lost_sales_zero_with_enough_stock(self, graph, lead_time_module, real_demand_sampler):
         """With very large inventory, lost sales must be zero."""
         B = 4
         st = _fresh_state(graph, lead_time_module, B=B, inventory_value=1e6)
 
         gen = _make_gen(99, graph)
-        step(st, _zero_actions(B, graph), graph,
-             real_demand_sampler, lead_time_module, episode_length=100, generator=gen)
+        step(
+            st,
+            _zero_actions(B, graph),
+            graph,
+            real_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+            generator=gen,
+        )
 
         assert st.lost_sales.sum().item() == 0.0
 
@@ -277,8 +324,15 @@ class TestDemandFulfillment:
         st = _fresh_state(graph, lead_time_module, B=B, inventory_value=0.0)
 
         gen = _make_gen(11, graph)
-        step(st, _zero_actions(B, graph), graph,
-             real_demand_sampler, lead_time_module, episode_length=100, generator=gen)
+        step(
+            st,
+            _zero_actions(B, graph),
+            graph,
+            real_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+            generator=gen,
+        )
 
         assert (st.demand >= 0.0).all()
         # Integer-valued (float representation of integers).
@@ -316,9 +370,7 @@ class TestInventoryDeduction:
             f"Expected 20.0 deducted from source, got {deducted}"
         )
 
-    def test_supplier_inventory_not_deducted(
-        self, graph, lead_time_module, zero_demand_sampler
-    ):
+    def test_supplier_inventory_not_deducted(self, graph, lead_time_module, zero_demand_sampler):
         """Supplier inventory must not be decremented by any outbound shipments."""
         B = 2
         supplier_idxs = torch.where(graph.supplier_mask)[0]
@@ -380,15 +432,11 @@ class TestOrderingRegression:
             episode_length=100,
         )
 
-        assert order[:3] == ["rationing", "lead_time", "demand"], (
-            f"Unexpected order: {order}"
-        )
+        assert order[:3] == ["rationing", "lead_time", "demand"], f"Unexpected order: {order}"
 
 
 class TestPipelineShift:
-    def test_pipeline_shifts_by_one_each_step(
-        self, graph, lead_time_module, zero_demand_sampler
-    ):
+    def test_pipeline_shifts_by_one_each_step(self, graph, lead_time_module, zero_demand_sampler):
         """Contents at pipeline slot i move to slot i-1 after each step."""
         B = 2
         e3_idx = graph.edge_id_to_idx["E-3"]
@@ -398,8 +446,14 @@ class TestPipelineShift:
         # Place units in slot 2 (will take 2 more steps to reach slot 0 after shift).
         st.pipeline[:, e3_idx, 0, 2] = 5.0
 
-        step(st, _zero_actions(B, graph), graph,
-             zero_demand_sampler, lead_time_module, episode_length=100)
+        step(
+            st,
+            _zero_actions(B, graph),
+            graph,
+            zero_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+        )
 
         # After 1 step, units should be in slot 1.
         assert (st.pipeline[:, e3_idx, 0, 1] == 5.0).all(), (
@@ -409,9 +463,7 @@ class TestPipelineShift:
         if L_max > 2:
             assert (st.pipeline[:, e3_idx, 0, 2] == 0.0).all()
 
-    def test_lead_time_1_delivers_next_step(
-        self, graph, lead_time_module, zero_demand_sampler
-    ):
+    def test_lead_time_1_delivers_next_step(self, graph, lead_time_module, zero_demand_sampler):
         """Shipment on E-5 (L=1) arrives exactly 1 step after placement."""
         # E-5: warehouse_1 → retailer_1, lead time = 1.
         e5_idx = graph.edge_id_to_idx["E-5"]
@@ -435,8 +487,14 @@ class TestPipelineShift:
 
         # Step 2: no new actions.
         inv_dst_before = st.inventory[:, dst_idx, 0].clone()
-        step(st, _zero_actions(B, graph), graph,
-             zero_demand_sampler, lead_time_module, episode_length=100)
+        step(
+            st,
+            _zero_actions(B, graph),
+            graph,
+            zero_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+        )
 
         inv_dst_after = st.inventory[:, dst_idx, 0]
         delivered = (inv_dst_after - inv_dst_before).tolist()
@@ -444,9 +502,7 @@ class TestPipelineShift:
             f"Expected delivery of 10.0 at retailer_1, got {delivered}"
         )
 
-    def test_lead_time_2_delivers_after_2_steps(
-        self, graph, lead_time_module, zero_demand_sampler
-    ):
+    def test_lead_time_2_delivers_after_2_steps(self, graph, lead_time_module, zero_demand_sampler):
         """Shipment on E-3 (L=2) arrives exactly 2 steps after placement.
 
         Timeline (0-indexed):
@@ -475,8 +531,14 @@ class TestPipelineShift:
 
         # Call #2: no actions; bucket 1 shifts to bucket 0.  No arrival.
         inv_dst_before_call3 = st.inventory[:, dst_idx, 0].clone()
-        step(st, _zero_actions(B, graph), graph,
-             zero_demand_sampler, lead_time_module, episode_length=100)
+        step(
+            st,
+            _zero_actions(B, graph),
+            graph,
+            zero_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+        )
         # Verify units shifted to bucket 0.
         assert (st.pipeline[:, e3_idx, 0, 0] == 15.0).all(), (
             f"Expected 15.0 in bucket 0 after call #2 shift, got {st.pipeline[:, e3_idx, 0, 0]}"
@@ -487,8 +549,14 @@ class TestPipelineShift:
         )
 
         # Call #3: Step 1 receives from bucket 0 → delivery.
-        step(st, _zero_actions(B, graph), graph,
-             zero_demand_sampler, lead_time_module, episode_length=100)
+        step(
+            st,
+            _zero_actions(B, graph),
+            graph,
+            zero_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+        )
 
         inv_dst_after_call3 = st.inventory[:, dst_idx, 0]
         delivered = (inv_dst_after_call3 - inv_dst_before_call3).tolist()
@@ -506,8 +574,14 @@ class TestPipelineShift:
         st = _fresh_state(graph, lead_time_module, B=B)
         st.pipeline[:, e5_idx, 0, 0] = 8.0
 
-        step(st, _zero_actions(B, graph), graph,
-             zero_demand_sampler, lead_time_module, episode_length=100)
+        step(
+            st,
+            _zero_actions(B, graph),
+            graph,
+            zero_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+        )
 
         # Slot 0 after shift = old slot 1 = 0; the 8.0 was received and is gone.
         assert (st.pipeline[:, e5_idx, 0, 0] == 0.0).all()
@@ -523,16 +597,28 @@ class TestCostsStub:
         """Phase 1F stub: costs remain zero."""
         B = 4
         st = _fresh_state(graph, lead_time_module, B=B, inventory_value=100.0)
-        step(st, _zero_actions(B, graph), graph,
-             zero_demand_sampler, lead_time_module, episode_length=100)
+        step(
+            st,
+            _zero_actions(B, graph),
+            graph,
+            zero_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+        )
         assert st.costs.sum().item() == 0.0
 
     def test_reward_shape_and_zero(self, graph, lead_time_module, zero_demand_sampler):
         """Reward tensor has shape (B,) and is zero in the Phase 1F stub."""
         B = 4
         st = _fresh_state(graph, lead_time_module, B=B)
-        reward = step(st, _zero_actions(B, graph), graph,
-                      zero_demand_sampler, lead_time_module, episode_length=100)
+        reward = step(
+            st,
+            _zero_actions(B, graph),
+            graph,
+            zero_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+        )
         assert reward.shape == (B,)
         assert reward.sum().item() == 0.0
 
@@ -548,8 +634,14 @@ class TestTimeAndDone:
         B = 4
         st = _fresh_state(graph, lead_time_module, B=B)
         for expected_t in range(1, 6):
-            step(st, _zero_actions(B, graph), graph,
-                 zero_demand_sampler, lead_time_module, episode_length=100)
+            step(
+                st,
+                _zero_actions(B, graph),
+                graph,
+                zero_demand_sampler,
+                lead_time_module,
+                episode_length=100,
+            )
             assert (st.time_step == expected_t).all()
 
     def test_done_false_before_horizon(self, graph, lead_time_module, zero_demand_sampler):
@@ -558,8 +650,14 @@ class TestTimeAndDone:
         T = 5
         st = _fresh_state(graph, lead_time_module, B=B)
         for _ in range(T - 1):
-            step(st, _zero_actions(B, graph), graph,
-                 zero_demand_sampler, lead_time_module, episode_length=T)
+            step(
+                st,
+                _zero_actions(B, graph),
+                graph,
+                zero_demand_sampler,
+                lead_time_module,
+                episode_length=T,
+            )
         assert not st.done.any()
 
     def test_done_set_at_horizon(self, graph, lead_time_module, zero_demand_sampler):
@@ -568,20 +666,30 @@ class TestTimeAndDone:
         T = 5
         st = _fresh_state(graph, lead_time_module, B=B)
         for _ in range(T):
-            step(st, _zero_actions(B, graph), graph,
-                 zero_demand_sampler, lead_time_module, episode_length=T)
+            step(
+                st,
+                _zero_actions(B, graph),
+                graph,
+                zero_demand_sampler,
+                lead_time_module,
+                episode_length=T,
+            )
         assert st.done.all()
 
-    def test_done_set_when_already_past_horizon(
-        self, graph, lead_time_module, zero_demand_sampler
-    ):
+    def test_done_set_when_already_past_horizon(self, graph, lead_time_module, zero_demand_sampler):
         """Stepping past episode_length still keeps done=True."""
         B = 2
         T = 3
         st = _fresh_state(graph, lead_time_module, B=B)
         for _ in range(T + 2):
-            step(st, _zero_actions(B, graph), graph,
-                 zero_demand_sampler, lead_time_module, episode_length=T)
+            step(
+                st,
+                _zero_actions(B, graph),
+                graph,
+                zero_demand_sampler,
+                lead_time_module,
+                episode_length=T,
+            )
         assert st.done.all()
 
 
@@ -634,8 +742,14 @@ class TestRealizedShipments:
         """Zero actions produce zero realized shipments."""
         B = 4
         st = _fresh_state(graph, lead_time_module, B=B, inventory_value=100.0)
-        step(st, _zero_actions(B, graph), graph,
-             zero_demand_sampler, lead_time_module, episode_length=100)
+        step(
+            st,
+            _zero_actions(B, graph),
+            graph,
+            zero_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+        )
         assert st.realized_shipments.shape == (B, graph.num_edges, graph.num_skus)
         assert st.realized_shipments.sum().item() == 0.0
 
@@ -674,8 +788,15 @@ class TestDeterministicReplay:
         snapshots = []
         for _ in range(10):
             actions = _zero_actions(B, graph)
-            step(st, actions, graph, real_demand_sampler, lead_time_module,
-                 episode_length=20, generator=gen)
+            step(
+                st,
+                actions,
+                graph,
+                real_demand_sampler,
+                lead_time_module,
+                episode_length=20,
+                generator=gen,
+            )
             snapshots.append(st.inventory.clone())
         return snapshots
 
@@ -732,8 +853,15 @@ class TestGPUTransition:
 
         gen = torch.Generator(device=gpu_device)
         gen.manual_seed(42)
-        reward = step(st, torch.zeros(B, graph.num_actions, device=gpu_device),
-                      graph, ds, lt_mod, episode_length=20, generator=gen)
+        reward = step(
+            st,
+            torch.zeros(B, graph.num_actions, device=gpu_device),
+            graph,
+            ds,
+            lt_mod,
+            episode_length=20,
+            generator=gen,
+        )
 
         assert str(st.inventory.device).startswith("cuda")
         assert str(st.pipeline.device).startswith("cuda")
@@ -771,10 +899,14 @@ class TestGPUTransition:
             st.inventory[:] = 50.0
 
             for _ in range(5):
-                step(st, torch.zeros(B, graph.num_actions, device=dev),
-                     graph, ds, lt_mod, episode_length=20)
+                step(
+                    st,
+                    torch.zeros(B, graph.num_actions, device=dev),
+                    graph,
+                    ds,
+                    lt_mod,
+                    episode_length=20,
+                )
             results[dev] = st.inventory.cpu()
 
-        torch.testing.assert_close(
-            results["cpu"], results[gpu_device], atol=1e-4, rtol=1e-5
-        )
+        torch.testing.assert_close(results["cpu"], results[gpu_device], atol=1e-4, rtol=1e-5)

@@ -157,9 +157,7 @@ class TestTuningConfig:
         cfg = TuningConfig(
             experiment_yaml="exp.yaml",
             search_space={
-                "training.optimizer.lr": SearchDimension(
-                    type="loguniform", low=1e-5, high=1e-2
-                ),
+                "training.optimizer.lr": SearchDimension(type="loguniform", low=1e-5, high=1e-2),
                 "training.training.entropy_coef": SearchDimension(
                     type="choice", values=[0.0, 0.01, 0.05]
                 ),
@@ -189,9 +187,7 @@ class TestTuningConfig:
             TuningConfig(
                 experiment_yaml="exp.yaml",
                 search_space={
-                    "training.optimizer.lr": SearchDimension(
-                        type="uniform", low=0.1, high=0.5
-                    ),
+                    "training.optimizer.lr": SearchDimension(type="uniform", low=0.1, high=0.5),
                 },
                 num_samples=0,
             )
@@ -201,9 +197,7 @@ class TestTuningConfig:
             TuningConfig(
                 experiment_yaml="exp.yaml",
                 search_space={
-                    "training.optimizer.lr": SearchDimension(
-                        type="uniform", low=0.1, high=0.5
-                    ),
+                    "training.optimizer.lr": SearchDimension(type="uniform", low=0.1, high=0.5),
                 },
                 bogus="bad",  # type: ignore[call-arg]
             )
@@ -219,9 +213,7 @@ class TestPBTMutationValidation:
 
     def _base_search_space(self) -> dict[str, SearchDimension]:
         return {
-            "training.optimizer.lr": SearchDimension(
-                type="loguniform", low=1e-5, high=1e-2
-            ),
+            "training.optimizer.lr": SearchDimension(type="loguniform", low=1e-5, high=1e-2),
             "training.training.entropy_coef": SearchDimension(
                 type="choice", values=[0.0, 0.01, 0.05]
             ),
@@ -365,6 +357,7 @@ class TestApplyOverrides:
 # ---------------------------------------------------------------------------
 # build_search_space (requires ray[tune])
 # ---------------------------------------------------------------------------
+
 
 class TestBuildSearchSpace:
     """Test YAML-to-Ray search space builder."""
@@ -729,6 +722,5 @@ class TestSweepGPUSmoke:
         if sweep_tb_dir.exists():
             tb_runs = [p for p in sweep_tb_dir.iterdir() if p.is_dir()]
             assert len(tb_runs) >= 2, (
-                f"Expected >= 2 TensorBoard trial dirs under "
-                f"{sweep_tb_dir}, got {len(tb_runs)}"
+                f"Expected >= 2 TensorBoard trial dirs under {sweep_tb_dir}, got {len(tb_runs)}"
             )

@@ -76,7 +76,11 @@ class SchedulerConfig(BaseModel):
     hyperparam_mutations: dict[str, Any] | None = None
 
     @field_validator(
-        "max_t", "grace_period", "reduction_factor", "brackets", "perturbation_interval",
+        "max_t",
+        "grace_period",
+        "reduction_factor",
+        "brackets",
+        "perturbation_interval",
     )
     @classmethod
     def must_be_positive(cls, v: int) -> int:
@@ -156,8 +160,7 @@ class TuningConfig(BaseModel):
                     continue  # non-numeric pair, treat as choice list
                 if lo >= hi:
                     raise ValueError(
-                        f"PBT hyperparam_mutations['{key}'] range "
-                        f"[{lo}, {hi}]: low must be < high"
+                        f"PBT hyperparam_mutations['{key}'] range [{lo}, {hi}]: low must be < high"
                     )
 
         return self

@@ -142,8 +142,7 @@ def ppo_trainable(config: dict[str, Any]) -> None:
 
         if num_updates == 0:
             raise ValueError(
-                f"total_steps ({ppo_cfg.total_steps}) < steps per rollout "
-                f"({steps_per_rollout})"
+                f"total_steps ({ppo_cfg.total_steps}) < steps per rollout ({steps_per_rollout})"
             )
 
         obs, _ = env.reset(seed=ppo_cfg.seed)
@@ -158,10 +157,7 @@ def ppo_trainable(config: dict[str, Any]) -> None:
             update_metrics["update"] = float(update)
 
             # Periodic evaluation
-            if (
-                ppo_cfg.eval_every_updates > 0
-                and update % ppo_cfg.eval_every_updates == 0
-            ):
+            if ppo_cfg.eval_every_updates > 0 and update % ppo_cfg.eval_every_updates == 0:
                 eval_metrics = trainer.evaluate(
                     num_episodes=ppo_cfg.eval_episodes,
                     seed=ppo_cfg.seed + update,
@@ -237,11 +233,7 @@ def _build_trial_start_kwargs(
       callers) or TB is disabled — preserves prior behavior.
     """
     tb_log_dir: str | None = None
-    if (
-        sweep_name
-        and tracking_config is not None
-        and tracking_config.tensorboard.enabled
-    ):
+    if sweep_name and tracking_config is not None and tracking_config.tensorboard.enabled:
         tb_log_dir = str(
             Path(tracking_config.tensorboard.log_dir) / sweep_name / trial_name,
         )

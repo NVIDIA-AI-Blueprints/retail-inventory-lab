@@ -78,8 +78,7 @@ class EvaluationConfig(BaseModel):
         unknown = [m for m in v if m not in SUPPORTED_METRICS]
         if unknown:
             raise ValueError(
-                f"Unknown metric(s): {unknown}. "
-                f"Supported: {sorted(SUPPORTED_METRICS)}"
+                f"Unknown metric(s): {unknown}. Supported: {sorted(SUPPORTED_METRICS)}"
             )
         return v
 

@@ -202,8 +202,7 @@ class TestRunningMeanStd:
         D = 5
         rms = RunningMeanStd(shape=(D,), device=dev)
         data = torch.tensor(
-            [[1.0, 2.0, 3.0, 4.0, 5.0],
-             [3.0, 4.0, 5.0, 6.0, 7.0]],
+            [[1.0, 2.0, 3.0, 4.0, 5.0], [3.0, 4.0, 5.0, 6.0, 7.0]],
             device=dev,
         )
         rms.update(data)
@@ -698,9 +697,7 @@ class TestTrainingCycle:
 
         # With B=4, T_EPISODE=10, T_ROLLOUT=8, 3 updates = 24 steps:
         # episodes should complete and be logged
-        has_episode_data = any(
-            "episodes_completed" in m for m in metrics.update_metrics
-        )
+        has_episode_data = any("episodes_completed" in m for m in metrics.update_metrics)
         assert has_episode_data, "No episodes completed during training"
 
         # Verify episode metrics structure
@@ -716,8 +713,9 @@ class TestTrainingCycle:
 class TestCrossRolloutEpisodeTracking:
     """Episode tracking across rollout boundaries."""
 
-    def test_episodes_spanning_rollouts(self, graph, cost_module, demand_sampler,
-                                        lead_time_module, obs_dim_val, action_dim):
+    def test_episodes_spanning_rollouts(
+        self, graph, cost_module, demand_sampler, lead_time_module, obs_dim_val, action_dim
+    ):
         """Episodes longer than rollout_length are tracked correctly."""
         dev = str(_dev(graph))
         # episode_length=10, rollout_length=3 → episodes span multiple rollouts
@@ -746,9 +744,7 @@ class TestCrossRolloutEpisodeTracking:
         metrics = trainer.train()
 
         # 30 steps with episode_length=10 → at least 2 full episodes per env
-        completed_updates = [
-            m for m in metrics.update_metrics if "episodes_completed" in m
-        ]
+        completed_updates = [m for m in metrics.update_metrics if "episodes_completed" in m]
         assert len(completed_updates) > 0, (
             "Episodes spanning multiple rollouts should still be tracked"
         )
@@ -879,15 +875,11 @@ class TestPeriodicEvaluation:
         metrics = trainer.train()
 
         # Updates 2 and 4 should have eval metrics
-        eval_updates = [
-            m for m in metrics.update_metrics if "eval_mean_reward" in m
-        ]
+        eval_updates = [m for m in metrics.update_metrics if "eval_mean_reward" in m]
         assert len(eval_updates) == 2
 
         # Updates 1 and 3 should NOT have eval metrics
-        non_eval = [
-            m for m in metrics.update_metrics if "eval_mean_reward" not in m
-        ]
+        non_eval = [m for m in metrics.update_metrics if "eval_mean_reward" not in m]
         assert len(non_eval) == 2
 
         for m in eval_updates:
@@ -958,12 +950,21 @@ class TestEvalEnvIsolation:
         )
 
     def test_eval_does_not_mutate_training_env(
-        self, env, policy, graph, cost_module, demand_sampler, lead_time_module,
+        self,
+        env,
+        policy,
+        graph,
+        cost_module,
+        demand_sampler,
+        lead_time_module,
     ):
         """evaluate() with eval_env leaves training env state untouched."""
         dev = str(_dev(graph))
         eval_env = self._make_eval_env(
-            graph, cost_module, demand_sampler, lead_time_module,
+            graph,
+            cost_module,
+            demand_sampler,
+            lead_time_module,
         )
         config = PPOConfig(
             total_steps=B * T_ROLLOUT * 4,
@@ -974,7 +975,10 @@ class TestEvalEnvIsolation:
             seed=42,
         )
         trainer = PPOTrainer(
-            env=env, policy=policy, config=config, eval_env=eval_env,
+            env=env,
+            policy=policy,
+            config=config,
+            eval_env=eval_env,
         )
         obs, _ = env.reset(seed=42)
 
@@ -998,12 +1002,21 @@ class TestEvalEnvIsolation:
         assert torch.equal(trainer._ep_length, ep_length_before)
 
     def test_obs_normalizer_frozen_during_eval_with_eval_env(
-        self, env, policy, graph, cost_module, demand_sampler, lead_time_module,
+        self,
+        env,
+        policy,
+        graph,
+        cost_module,
+        demand_sampler,
+        lead_time_module,
     ):
         """Obs normalizer stats remain frozen during eval even with separate eval_env."""
         dev = str(_dev(graph))
         eval_env = self._make_eval_env(
-            graph, cost_module, demand_sampler, lead_time_module,
+            graph,
+            cost_module,
+            demand_sampler,
+            lead_time_module,
         )
         config = PPOConfig(
             total_steps=B * T_ROLLOUT * 2,
@@ -1015,7 +1028,10 @@ class TestEvalEnvIsolation:
             seed=42,
         )
         trainer = PPOTrainer(
-            env=env, policy=policy, config=config, eval_env=eval_env,
+            env=env,
+            policy=policy,
+            config=config,
+            eval_env=eval_env,
         )
         trainer.train()
 
@@ -1029,12 +1045,21 @@ class TestEvalEnvIsolation:
         assert torch.allclose(trainer.obs_normalizer.mean, mean_before)
 
     def test_training_with_periodic_eval_no_state_reset(
-        self, env, policy, graph, cost_module, demand_sampler, lead_time_module,
+        self,
+        env,
+        policy,
+        graph,
+        cost_module,
+        demand_sampler,
+        lead_time_module,
     ):
         """Training with eval_every_updates and eval_env preserves training obs continuity."""
         dev = str(_dev(graph))
         eval_env = self._make_eval_env(
-            graph, cost_module, demand_sampler, lead_time_module,
+            graph,
+            cost_module,
+            demand_sampler,
+            lead_time_module,
         )
         config = PPOConfig(
             total_steps=B * T_ROLLOUT * 4,  # 4 updates
@@ -1047,14 +1072,15 @@ class TestEvalEnvIsolation:
             seed=42,
         )
         trainer = PPOTrainer(
-            env=env, policy=policy, config=config, eval_env=eval_env,
+            env=env,
+            policy=policy,
+            config=config,
+            eval_env=eval_env,
         )
         metrics = trainer.train()
 
         # All 4 updates should have eval metrics
-        eval_updates = [
-            m for m in metrics.update_metrics if "eval_mean_reward" in m
-        ]
+        eval_updates = [m for m in metrics.update_metrics if "eval_mean_reward" in m]
         assert len(eval_updates) == 4
 
         # Episode returns should not show the collapse pattern:
@@ -1321,9 +1347,7 @@ class TestCheckpoint:
         assert data["update_step"] == 1
 
         # Verify weights restored (not all zero)
-        has_nonzero = any(
-            p.abs().sum() > 0 for p in policy.parameters()
-        )
+        has_nonzero = any(p.abs().sum() > 0 for p in policy.parameters())
         assert has_nonzero, "Weights should be restored from checkpoint"
 
         # Verify reward normalizer state restored

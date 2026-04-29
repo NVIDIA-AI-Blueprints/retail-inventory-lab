@@ -82,9 +82,7 @@ def decode_actions(
     """
     F = graph.num_actions
     if raw_actions.ndim != 2 or raw_actions.shape[1] != F:
-        raise ValueError(
-            f"Expected raw_actions shape (B, {F}), got {tuple(raw_actions.shape)}"
-        )
+        raise ValueError(f"Expected raw_actions shape (B, {F}), got {tuple(raw_actions.shape)}")
 
     if method == NonNegativityMethod.CLAMP:
         actions = raw_actions.clamp(min=0.0)

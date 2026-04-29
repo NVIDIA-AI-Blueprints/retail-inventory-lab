@@ -45,39 +45,40 @@ def create_app(results_dir: str | Path) -> dash.Dash:
         suppress_callback_exceptions=True,
     )
 
-    app.layout = dbc.Container([
-        dbc.NavbarSimple(
-            brand="Inventory Lab — KPI Dashboard",
-            brand_href="/",
-            color="primary",
-            dark=True,
-            children=[
-                dbc.NavItem(dbc.NavLink("Overview", href="/")),
-                dbc.NavItem(dbc.NavLink("Distributions", href="/distributions")),
-                dbc.NavItem(dbc.NavLink("Node & SKU", href="/node-sku")),
-                dbc.NavItem(dbc.NavLink("Trajectories", href="/trajectories")),
-                dbc.NavItem(dbc.NavLink("Realizations", href="/realizations")),
-            ],
-        ),
-        dbc.Container(
-            dash.page_container,
-            fluid=True,
-            className="mt-4",
-        ),
-        html.Footer(
-            html.Small(f"Results: {data.results_dir}"),
-            className="text-muted mt-4 mb-2",
-        ),
-    ], fluid=True)
+    app.layout = dbc.Container(
+        [
+            dbc.NavbarSimple(
+                brand="Inventory Lab — KPI Dashboard",
+                brand_href="/",
+                color="primary",
+                dark=True,
+                children=[
+                    dbc.NavItem(dbc.NavLink("Overview", href="/")),
+                    dbc.NavItem(dbc.NavLink("Distributions", href="/distributions")),
+                    dbc.NavItem(dbc.NavLink("Node & SKU", href="/node-sku")),
+                    dbc.NavItem(dbc.NavLink("Trajectories", href="/trajectories")),
+                    dbc.NavItem(dbc.NavLink("Realizations", href="/realizations")),
+                ],
+            ),
+            dbc.Container(
+                dash.page_container,
+                fluid=True,
+                className="mt-4",
+            ),
+            html.Footer(
+                html.Small(f"Results: {data.results_dir}"),
+                className="text-muted mt-4 mb-2",
+            ),
+        ],
+        fluid=True,
+    )
 
     return app
 
 
 def main() -> None:
     """CLI entrypoint for the dashboard."""
-    parser = argparse.ArgumentParser(
-        description="Launch the Inventory Lab KPI Dashboard"
-    )
+    parser = argparse.ArgumentParser(description="Launch the Inventory Lab KPI Dashboard")
     parser.add_argument(
         "results_dir",
         type=str,

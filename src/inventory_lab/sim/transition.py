@@ -157,7 +157,10 @@ def step(
     # Returns (B, E, K) float32 realized shipments.
     # ------------------------------------------------------------------
     a_bar = proportional_rationing(
-        actions, inv_avail, graph, time_step=state.time_step,
+        actions,
+        inv_avail,
+        graph,
+        time_step=state.time_step,
         buffers=buffers,
     )  # (B, E, K)
 
@@ -233,17 +236,15 @@ def step(
         demand = demand_override
     else:
         d_out = buffers.demand_noise if buffers is not None else None
-        demand = demand_sampler.sample(
-            B, generator=generator, out=d_out
-        )  # (B, N_ret, K)
+        demand = demand_sampler.sample(B, generator=generator, out=d_out)  # (B, N_ret, K)
 
     # ------------------------------------------------------------------
     # Step 8. Fulfillment and lost sales (T4a-T4c).
     # Demand is satisfied from post-shipment on-hand inventory.
     # ------------------------------------------------------------------
     inv_ret = state.inventory[:, retailer_idxs, :]  # (B, N_ret, K)
-    sales = torch.minimum(inv_ret, demand)          # (B, N_ret, K)
-    lost = demand - sales                           # (B, N_ret, K)
+    sales = torch.minimum(inv_ret, demand)  # (B, N_ret, K)
+    lost = demand - sales  # (B, N_ret, K)
 
     # Apply sales deduction to retailer slots.
     state.inventory[:, retailer_idxs, :] -= sales
@@ -284,7 +285,10 @@ def step(
     if cost_module is not None:
         if compute_detailed_costs:
             state.costs, detailed_costs_out = cost_module.compute_with_detailed(
-                state.inventory, state.lost_sales, a_bar, graph,
+                state.inventory,
+                state.lost_sales,
+                a_bar,
+                graph,
             )
         else:
             state.costs = cost_module.compute(state.inventory, state.lost_sales, a_bar)

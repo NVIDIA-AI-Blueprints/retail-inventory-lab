@@ -103,9 +103,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         self._initial_inventory_fn = initial_inventory_fn
 
         # Observation / action config
-        self._obs_config = obs_config or ObservationConfig(
-            episode_length=episode_length
-        )
+        self._obs_config = obs_config or ObservationConfig(episode_length=episode_length)
         self._action_method = action_method
         self._action_scale = action_scale
         self._action_round_to_int = action_round_to_int
@@ -183,37 +181,43 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
             self._generator.manual_seed(seed)
 
         if self._state is None:
-            self._state = SimState.zeros(
-                self._num_envs, self._graph, self._L_max, self._device
-            )
+            self._state = SimState.zeros(self._num_envs, self._graph, self._L_max, self._device)
             self._buffers = StepBuffers.create(
                 self._num_envs, self._graph, self._L_max, self._device
             )
             self._pipe_buffer = torch.zeros(
-                self._num_envs, self._graph.num_nodes, self._graph.num_skus,
-                dtype=torch.float32, device=self._device,
+                self._num_envs,
+                self._graph.num_nodes,
+                self._graph.num_skus,
+                dtype=torch.float32,
+                device=self._device,
             )
             if self._obs_config.include_action_mask:
                 self._mask_buffer = torch.ones(
-                    self._num_envs, self._graph.num_actions,
-                    dtype=torch.float32, device=self._device,
+                    self._num_envs,
+                    self._graph.num_actions,
+                    dtype=torch.float32,
+                    device=self._device,
                 )
             self._truncated = torch.zeros(
-                self._num_envs, dtype=torch.bool, device=self._device,
+                self._num_envs,
+                dtype=torch.bool,
+                device=self._device,
             )
             if self._initial_inventory_fn is not None:
                 self._initial_inventory_fn(self._state, None)
         else:
             # Reset all environments
-            all_mask = torch.ones(
-                self._num_envs, dtype=torch.bool, device=self._device
-            )
+            all_mask = torch.ones(self._num_envs, dtype=torch.bool, device=self._device)
             self._state.reset(all_mask)
 
         self._needs_reset = False
         obs = build_obs(
-            self._state, self._graph, self._obs_config,
-            pipe_buffer=self._pipe_buffer, mask_buffer=self._mask_buffer,
+            self._state,
+            self._graph,
+            self._obs_config,
+            pipe_buffer=self._pipe_buffer,
+            mask_buffer=self._mask_buffer,
         )
         info = self._build_info()
         return obs, info
@@ -283,15 +287,21 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         # done. Reuses the host sync already paid by _build_info via
         # `done_indices.numel() > 0` so we are not adding a new sync.
         obs = build_obs(
-            self._state, self._graph, self._obs_config,
-            pipe_buffer=self._pipe_buffer, mask_buffer=self._mask_buffer,
+            self._state,
+            self._graph,
+            self._obs_config,
+            pipe_buffer=self._pipe_buffer,
+            mask_buffer=self._mask_buffer,
         )
         info["final_obs"] = obs[terminated].clone()
         self._state.reset(terminated)
         if "done_indices" in info:
             reset_obs = build_obs(
-                self._state, self._graph, self._obs_config,
-                pipe_buffer=self._pipe_buffer, mask_buffer=self._mask_buffer,
+                self._state,
+                self._graph,
+                self._obs_config,
+                pipe_buffer=self._pipe_buffer,
+                mask_buffer=self._mask_buffer,
             )
             obs[terminated] = reset_obs[terminated]
         return obs, reward, terminated, truncated, info
@@ -300,9 +310,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
     # Info construction
     # ------------------------------------------------------------------
 
-    def _build_info(
-        self, terminated_mask: Tensor | None = None
-    ) -> dict[str, Any]:
+    def _build_info(self, terminated_mask: Tensor | None = None) -> dict[str, Any]:
         """Build the info dict with cost decomposition and optional KPIs.
 
         Cost components are always included. KPIs are included only for

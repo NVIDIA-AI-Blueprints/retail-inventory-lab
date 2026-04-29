@@ -39,13 +39,15 @@ def cost_decomposition_bar(episodes: pd.DataFrame) -> go.Figure:
         if col in episodes.columns:
             mean_val = episodes[col].mean()
             std_val = episodes[col].std()
-            fig.add_trace(go.Bar(
-                name=label,
-                x=[label],
-                y=[mean_val],
-                error_y=dict(type="data", array=[std_val], visible=True),
-                marker_color=color,
-            ))
+            fig.add_trace(
+                go.Bar(
+                    name=label,
+                    x=[label],
+                    y=[mean_val],
+                    error_y=dict(type="data", array=[std_val], visible=True),
+                    marker_color=color,
+                )
+            )
     fig.update_layout(
         title="Cost Decomposition (Mean ± Std)",
         yaxis_title="Cost",
@@ -68,12 +70,14 @@ def cost_waterfall(episodes: pd.DataFrame) -> go.Figure:
     labels.append("Total")
     means.append(sum(means))
 
-    fig = go.Figure(go.Waterfall(
-        x=labels,
-        y=[*means[:-1], 0],  # waterfall auto-computes total
-        measure=measures,
-        textposition="outside",
-    ))
+    fig = go.Figure(
+        go.Waterfall(
+            x=labels,
+            y=[*means[:-1], 0],  # waterfall auto-computes total
+            measure=measures,
+            textposition="outside",
+        )
+    )
     fig.update_layout(
         title="Cost Waterfall",
         yaxis_title="Cost",
@@ -89,13 +93,15 @@ def cost_histogram(
 ) -> go.Figure:
     """Histogram of total episode cost with VaR/CVaR vertical lines."""
     fig = go.Figure()
-    fig.add_trace(go.Histogram(
-        x=episodes["total_cost"],
-        nbinsx=50,
-        name="Total Cost",
-        marker_color="#636EFA",
-        opacity=0.7,
-    ))
+    fig.add_trace(
+        go.Histogram(
+            x=episodes["total_cost"],
+            nbinsx=50,
+            name="Total Cost",
+            marker_color="#636EFA",
+            opacity=0.7,
+        )
+    )
     labels_tight = False
     if (
         var_95 is not None
@@ -150,27 +156,31 @@ def cost_ecdf(
     cdf = [(i + 1) / n for i in range(n)]
 
     fig = go.Figure()
-    fig.add_trace(go.Scatter(
-        x=sorted_costs,
-        y=cdf,
-        mode="lines",
-        name="ECDF",
-        line=dict(color="#636EFA"),
-    ))
+    fig.add_trace(
+        go.Scatter(
+            x=sorted_costs,
+            y=cdf,
+            mode="lines",
+            name="ECDF",
+            line=dict(color="#636EFA"),
+        )
+    )
 
     if var_95 is not None:
         # Shade the tail region (above 95th percentile)
         tail_x = sorted_costs[sorted_costs >= var_95]
         tail_cdf = [c for c, x in zip(cdf, sorted_costs, strict=True) if x >= var_95]
-        fig.add_trace(go.Scatter(
-            x=tail_x,
-            y=tail_cdf,
-            fill="tozeroy",
-            mode="lines",
-            name="Tail (>95th)",
-            fillcolor="rgba(239, 85, 59, 0.3)",
-            line=dict(color="#EF553B"),
-        ))
+        fig.add_trace(
+            go.Scatter(
+                x=tail_x,
+                y=tail_cdf,
+                fill="tozeroy",
+                mode="lines",
+                name="Tail (>95th)",
+                fillcolor="rgba(239, 85, 59, 0.3)",
+                line=dict(color="#EF553B"),
+            )
+        )
 
     fig.update_layout(
         title="Empirical CDF — Total Cost",
@@ -186,13 +196,15 @@ def component_violin(episodes: pd.DataFrame) -> go.Figure:
     fig = go.Figure()
     for col, label, color in COST_COMPONENTS:
         if col in episodes.columns:
-            fig.add_trace(go.Violin(
-                y=episodes[col],
-                name=label,
-                box_visible=True,
-                meanline_visible=True,
-                marker_color=color,
-            ))
+            fig.add_trace(
+                go.Violin(
+                    y=episodes[col],
+                    name=label,
+                    box_visible=True,
+                    meanline_visible=True,
+                    marker_color=color,
+                )
+            )
     fig.update_layout(
         title="Per-Component Cost Distributions",
         yaxis_title="Cost",
@@ -218,11 +230,7 @@ def fill_rate_by_node_sku(
 
     sku_col = "sku_id" if "sku_id" in node_sku_kpis.columns else "sku_idx"
 
-    grouped = (
-        node_sku_kpis.groupby(["node", sku_col])["fill_rate"]
-        .mean()
-        .reset_index()
-    )
+    grouped = node_sku_kpis.groupby(["node", sku_col])["fill_rate"].mean().reset_index()
     nodes = sorted(grouped["node"].unique())
     skus = sorted(all_sku_ids) if all_sku_ids else sorted(grouped[sku_col].unique())
 
@@ -241,12 +249,14 @@ def fill_rate_by_node_sku(
                 values.append(sku_data[sku_data["node"] == n]["fill_rate"].values[0])
             else:
                 values.append(None)
-        fig.add_trace(go.Bar(
-            name=f"SKU {sku}",
-            x=values,
-            y=display_nodes,
-            orientation="h",
-        ))
+        fig.add_trace(
+            go.Bar(
+                name=f"SKU {sku}",
+                x=values,
+                y=display_nodes,
+                orientation="h",
+            )
+        )
 
     fig.update_layout(
         title="Fill Rate by Node and SKU",
@@ -274,11 +284,7 @@ def stockout_heatmap(
 
     sku_col = "sku_id" if "sku_id" in node_sku_kpis.columns else "sku_idx"
 
-    grouped = (
-        node_sku_kpis.groupby(["node", sku_col])["fill_rate"]
-        .mean()
-        .reset_index()
-    )
+    grouped = node_sku_kpis.groupby(["node", sku_col])["fill_rate"].mean().reset_index()
     grouped["stockout_rate"] = 1.0 - grouped["fill_rate"]
 
     nodes = sorted(grouped["node"].unique())
@@ -302,20 +308,24 @@ def stockout_heatmap(
     display_nodes = [node_label_map.get(n, str(n)) for n in nodes]
     sku_labels = [f"SKU {s}" for s in skus]
 
-    fig = go.Figure(go.Heatmap(
-        z=z,
-        x=sku_labels,
-        y=display_nodes,
-        colorscale="RdYlGn_r",
-        colorbar_title="Stockout Rate",
-        hoverongaps=False,
-    ))
+    fig = go.Figure(
+        go.Heatmap(
+            z=z,
+            x=sku_labels,
+            y=display_nodes,
+            colorscale="RdYlGn_r",
+            colorbar_title="Stockout Rate",
+            hoverongaps=False,
+        )
+    )
 
     for row_idx, col_idx in ineligible_cells:
         fig.add_shape(
             type="rect",
-            x0=col_idx - 0.5, x1=col_idx + 0.5,
-            y0=row_idx - 0.5, y1=row_idx + 0.5,
+            x0=col_idx - 0.5,
+            x1=col_idx + 0.5,
+            y0=row_idx - 0.5,
+            y1=row_idx + 0.5,
             fillcolor="rgba(128,128,128,0.5)",
             line_width=0,
         )
@@ -375,12 +385,18 @@ def trajectory_line(
         for i, (name, color) in enumerate(zip(component_names, colors, strict=True)):
             if i < ep_data.shape[1]:
                 cumulative = ep_data[:, i].cumsum(0).numpy()
-                fig.add_trace(go.Scatter(
-                    x=steps, y=cumulative, mode="lines", name=name,
-                    line=dict(color=color),
-                ))
-        fig.update_layout(title=title, xaxis_title="Step", yaxis_title="Cumulative Cost",
-                          template=_TEMPLATE)
+                fig.add_trace(
+                    go.Scatter(
+                        x=steps,
+                        y=cumulative,
+                        mode="lines",
+                        name=name,
+                        line=dict(color=color),
+                    )
+                )
+        fig.update_layout(
+            title=title, xaxis_title="Step", yaxis_title="Cumulative Cost", template=_TEMPLATE
+        )
     elif key == "costs" and data.dim() == 3:
         # (B, T, 5) — plot all 5 cost components (global fallback)
         ep_data = data[episode_idx]  # (T, 5)
@@ -391,12 +407,18 @@ def trajectory_line(
         for i, (name, color) in enumerate(zip(component_names, colors, strict=True)):
             if i < ep_data.shape[1]:
                 cumulative = ep_data[:, i].cumsum(0).numpy()
-                fig.add_trace(go.Scatter(
-                    x=steps, y=cumulative, mode="lines", name=name,
-                    line=dict(color=color),
-                ))
-        fig.update_layout(title=title, xaxis_title="Step", yaxis_title="Cumulative Cost",
-                          template=_TEMPLATE)
+                fig.add_trace(
+                    go.Scatter(
+                        x=steps,
+                        y=cumulative,
+                        mode="lines",
+                        name=name,
+                        line=dict(color=color),
+                    )
+                )
+        fig.update_layout(
+            title=title, xaxis_title="Step", yaxis_title="Cumulative Cost", template=_TEMPLATE
+        )
     elif key == "actions_by_node_sku" and data.dim() == 4:
         # (B, T, N, K) — inbound realized shipments per node x SKU
         n_idx = min(node_idx, data.shape[2] - 1)
@@ -404,24 +426,36 @@ def trajectory_line(
         ep_data = data[episode_idx, :, n_idx, k_idx].numpy()
         T = len(ep_data)
         steps = list(range(T))
-        fig.add_trace(go.Scatter(
-            x=steps, y=ep_data, mode="lines", name="Inbound Replenishment",
-            line=dict(color="#636EFA"),
-        ))
-        fig.update_layout(title=title, xaxis_title="Step",
-                          yaxis_title="Inbound Replenishment", template=_TEMPLATE)
+        fig.add_trace(
+            go.Scatter(
+                x=steps,
+                y=ep_data,
+                mode="lines",
+                name="Inbound Replenishment",
+                line=dict(color="#636EFA"),
+            )
+        )
+        fig.update_layout(
+            title=title, xaxis_title="Step", yaxis_title="Inbound Replenishment", template=_TEMPLATE
+        )
     elif key == "actions" and data.dim() == 3:
         # (B, T, |F|) — sum actions for the selected episode
         ep_data = data[episode_idx]  # (T, |F|)
         T = ep_data.shape[0]
         steps = list(range(T))
         total_actions = ep_data.sum(dim=1).numpy()
-        fig.add_trace(go.Scatter(
-            x=steps, y=total_actions, mode="lines", name="Total Actions",
-            line=dict(color="#636EFA"),
-        ))
-        fig.update_layout(title=title, xaxis_title="Step", yaxis_title="Total Actions",
-                          template=_TEMPLATE)
+        fig.add_trace(
+            go.Scatter(
+                x=steps,
+                y=total_actions,
+                mode="lines",
+                name="Total Actions",
+                line=dict(color="#636EFA"),
+            )
+        )
+        fig.update_layout(
+            title=title, xaxis_title="Step", yaxis_title="Total Actions", template=_TEMPLATE
+        )
     elif data.dim() == 4:
         # (B, T, N, K) — single node/sku
         n_idx = min(node_idx, data.shape[2] - 1)
@@ -429,13 +463,20 @@ def trajectory_line(
         ep_data = data[episode_idx, :, n_idx, k_idx].numpy()
         T = len(ep_data)
         steps = list(range(T))
-        fig.add_trace(go.Scatter(
-            x=steps, y=ep_data, mode="lines", name=key.replace("_", " ").title(),
-            line=dict(color="#636EFA"),
-        ))
+        fig.add_trace(
+            go.Scatter(
+                x=steps,
+                y=ep_data,
+                mode="lines",
+                name=key.replace("_", " ").title(),
+                line=dict(color="#636EFA"),
+            )
+        )
         fig.update_layout(
-            title=title, xaxis_title="Step",
-            yaxis_title=key.replace("_", " ").title(), template=_TEMPLATE,
+            title=title,
+            xaxis_title="Step",
+            yaxis_title=key.replace("_", " ").title(),
+            template=_TEMPLATE,
         )
     else:
         return _empty_figure(f"Unsupported shape for {key}: {data.shape}")
@@ -477,8 +518,9 @@ def trajectory_line_aggregate(
             if i < all_ep.shape[2]:
                 cumulative = all_ep[:, :, i].cumsum(1)  # (B, T)
                 _add_mean_std_traces(fig, cumulative, steps, name, color)
-        fig.update_layout(title=title, xaxis_title="Step",
-                          yaxis_title="Cumulative Cost", template=_TEMPLATE)
+        fig.update_layout(
+            title=title, xaxis_title="Step", yaxis_title="Cumulative Cost", template=_TEMPLATE
+        )
 
     elif key == "costs" and data.dim() == 3:
         all_ep = data  # (B, T, 5)
@@ -490,8 +532,9 @@ def trajectory_line_aggregate(
             if i < all_ep.shape[2]:
                 cumulative = all_ep[:, :, i].cumsum(1)  # (B, T)
                 _add_mean_std_traces(fig, cumulative, steps, name, color)
-        fig.update_layout(title=title, xaxis_title="Step",
-                          yaxis_title="Cumulative Cost", template=_TEMPLATE)
+        fig.update_layout(
+            title=title, xaxis_title="Step", yaxis_title="Cumulative Cost", template=_TEMPLATE
+        )
 
     elif key == "actions_by_node_sku" and data.dim() == 4:
         n_idx = min(node_idx, data.shape[2] - 1)
@@ -500,16 +543,18 @@ def trajectory_line_aggregate(
         T = all_ep.shape[1]
         steps = list(range(T))
         _add_mean_std_traces(fig, all_ep, steps, "Inbound Replenishment", "#636EFA")
-        fig.update_layout(title=title, xaxis_title="Step",
-                          yaxis_title="Inbound Replenishment", template=_TEMPLATE)
+        fig.update_layout(
+            title=title, xaxis_title="Step", yaxis_title="Inbound Replenishment", template=_TEMPLATE
+        )
 
     elif key == "actions" and data.dim() == 3:
         all_ep = data.sum(dim=2)  # (B, T)
         T = all_ep.shape[1]
         steps = list(range(T))
         _add_mean_std_traces(fig, all_ep, steps, "Total Actions", "#636EFA")
-        fig.update_layout(title=title, xaxis_title="Step",
-                          yaxis_title="Total Actions", template=_TEMPLATE)
+        fig.update_layout(
+            title=title, xaxis_title="Step", yaxis_title="Total Actions", template=_TEMPLATE
+        )
 
     elif data.dim() == 4:
         n_idx = min(node_idx, data.shape[2] - 1)
@@ -518,12 +563,17 @@ def trajectory_line_aggregate(
         T = all_ep.shape[1]
         steps = list(range(T))
         _add_mean_std_traces(
-            fig, all_ep, steps,
-            key.replace("_", " ").title(), "#636EFA",
+            fig,
+            all_ep,
+            steps,
+            key.replace("_", " ").title(),
+            "#636EFA",
         )
         fig.update_layout(
-            title=title, xaxis_title="Step",
-            yaxis_title=key.replace("_", " ").title(), template=_TEMPLATE,
+            title=title,
+            xaxis_title="Step",
+            yaxis_title=key.replace("_", " ").title(),
+            template=_TEMPLATE,
         )
 
     else:
@@ -558,20 +608,27 @@ def _add_mean_std_traces(
     x_rev = list(reversed(steps))
     lower_rev = list(np.flip(lower))
 
-    fig.add_trace(go.Scatter(
-        x=steps + x_rev,
-        y=list(upper) + lower_rev,
-        fill="toself",
-        fillcolor=fill_rgba,
-        line=dict(color="rgba(0,0,0,0)"),
-        showlegend=False,
-        hoverinfo="skip",
-        name=f"{name} \u00b11std",
-    ))
-    fig.add_trace(go.Scatter(
-        x=steps, y=list(mean), mode="lines", name=name,
-        line=dict(color=color),
-    ))
+    fig.add_trace(
+        go.Scatter(
+            x=steps + x_rev,
+            y=list(upper) + lower_rev,
+            fill="toself",
+            fillcolor=fill_rgba,
+            line=dict(color="rgba(0,0,0,0)"),
+            showlegend=False,
+            hoverinfo="skip",
+            name=f"{name} \u00b11std",
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=steps,
+            y=list(mean),
+            mode="lines",
+            name=name,
+            line=dict(color=color),
+        )
+    )
 
 
 def distribution_histogram(
@@ -603,13 +660,15 @@ def distribution_histogram(
         return _empty_figure(f"No data for {title}")
 
     fig = go.Figure()
-    fig.add_trace(go.Histogram(
-        x=arr,
-        nbinsx=nbins,
-        name=xaxis_title,
-        marker_color=color,
-        opacity=0.7,
-    ))
+    fig.add_trace(
+        go.Histogram(
+            x=arr,
+            nbinsx=nbins,
+            name=xaxis_title,
+            marker_color=color,
+            opacity=0.7,
+        )
+    )
     fig.update_layout(
         title=title,
         xaxis_title=xaxis_title,
@@ -624,8 +683,10 @@ def _empty_figure(message: str) -> go.Figure:
     fig = go.Figure()
     fig.add_annotation(
         text=message,
-        xref="paper", yref="paper",
-        x=0.5, y=0.5,
+        xref="paper",
+        yref="paper",
+        x=0.5,
+        y=0.5,
         showarrow=False,
         font=dict(size=16, color="gray"),
     )

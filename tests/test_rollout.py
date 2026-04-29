@@ -164,9 +164,7 @@ class TestSmoke:
 class TestKPIShapes:
     """Completed episodes yield KPI dicts with expected keys and shapes."""
 
-    def test_kpi_keys_present(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_kpi_keys_present(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         result = run_rollout(
             num_envs=4,
             episode_horizon=5,
@@ -201,9 +199,7 @@ class TestKPIShapes:
         for kpi in result.episode_kpis:
             assert set(kpi.keys()) == expected_keys
 
-    def test_kpi_shapes(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_kpi_shapes(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         N_ret = int(graph.retailer_mask.sum().item())
         K = graph.num_skus
 
@@ -322,9 +318,7 @@ class TestTrajectory:
         E = graph.num_edges
         assert traj["lead_times"].shape == (num_ep, T, E, K)
 
-    def test_trajectory_on_cpu(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_trajectory_on_cpu(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         """Trajectory tensors are on CPU after rollout."""
         result = run_rollout(
             num_envs=4,
@@ -449,24 +443,22 @@ class TestTrajectory:
         traj = result.trajectories
         assert traj is not None
 
-        inv = traj["inventory"]          # (num_ep, T, N, K) — end-of-period
-        demand = traj["demand"]          # (num_ep, T, N_ret, K)
-        lost = traj["lost_sales"]        # (num_ep, T, N_ret, K)
+        inv = traj["inventory"]  # (num_ep, T, N, K) — end-of-period
+        demand = traj["demand"]  # (num_ep, T, N_ret, K)
+        lost = traj["lost_sales"]  # (num_ep, T, N_ret, K)
 
         retailer_idxs = torch.where(graph.retailer_mask.cpu())[0]
 
         for r_dim, r_node in enumerate(retailer_idxs):
-            inv_ret = inv[:, :, r_node, :]       # (num_ep, T, K)
+            inv_ret = inv[:, :, r_node, :]  # (num_ep, T, K)
             demand_ret = demand[:, :, r_dim, :]  # (num_ep, T, K)
-            lost_ret = lost[:, :, r_dim, :]      # (num_ep, T, K)
+            lost_ret = lost[:, :, r_dim, :]  # (num_ep, T, K)
 
             # 1. Nonnegativity
             assert (inv_ret >= -1e-5).all(), (
                 f"Retailer {r_node}: end-of-period inventory must be >= 0"
             )
-            assert (lost_ret >= -1e-5).all(), (
-                f"Retailer {r_node}: lost_sales must be >= 0"
-            )
+            assert (lost_ret >= -1e-5).all(), f"Retailer {r_node}: lost_sales must be >= 0"
 
             # 2. Lost sales bounded by demand
             assert (lost_ret <= demand_ret + 1e-5).all(), (
@@ -521,9 +513,7 @@ class TestTrajectory:
 class TestMetadata:
     """Result metadata is correct."""
 
-    def test_metadata_fields(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_metadata_fields(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         result = run_rollout(
             num_envs=4,
             episode_horizon=5,
@@ -703,9 +693,7 @@ class TestSeedValidation:
 
         costs1 = [kpi["total_cost"].item() for kpi in r1.episode_kpis]
         costs2 = [kpi["total_cost"].item() for kpi in r2.episode_kpis]
-        assert costs1 != costs2, (
-            "Different seed lists must produce different results"
-        )
+        assert costs1 != costs2, "Different seed lists must produce different results"
 
 
 # ---------------------------------------------------------------------------
@@ -728,9 +716,7 @@ class TestBatchedSampling:
         K = graph.num_skus
         assert sample.shape == (B, N_ret, K)
 
-    def test_batched_lt_shape(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_batched_lt_shape(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         """Batched lead-time sampling returns (E, K) for fixed or (B, E, K) for stochastic."""
         B = 16
         gen = torch.Generator(device=_dev(graph))

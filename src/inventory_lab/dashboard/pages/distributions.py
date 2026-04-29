@@ -37,35 +37,45 @@ def layout() -> html.Div:
             {"Quantile": "95th", "Value": f"{tc.quantile(0.95):,.1f}"},
         ]
 
-    return html.Div([
-        html.H3("Cost Distributions & Tail Risk"),
-        html.Hr(),
-        dbc.Row([
-            dbc.Col(
-                dcc.Graph(figure=cost_histogram(episodes, var_95, cvar_95)),
-                md=6,
+    return html.Div(
+        [
+            html.H3("Cost Distributions & Tail Risk"),
+            html.Hr(),
+            dbc.Row(
+                [
+                    dbc.Col(
+                        dcc.Graph(figure=cost_histogram(episodes, var_95, cvar_95)),
+                        md=6,
+                    ),
+                    dbc.Col(
+                        dcc.Graph(figure=cost_ecdf(episodes, var_95)),
+                        md=6,
+                    ),
+                ]
             ),
-            dbc.Col(
-                dcc.Graph(figure=cost_ecdf(episodes, var_95)),
-                md=6,
+            dbc.Row(
+                [
+                    dbc.Col(
+                        dcc.Graph(figure=component_violin(episodes)),
+                        md=8,
+                    ),
+                    dbc.Col(
+                        [
+                            html.H5("Total Cost Quantiles"),
+                            dash_table.DataTable(  # type: ignore[attr-defined]
+                                data=quantile_data,
+                                columns=[
+                                    {"name": "Quantile", "id": "Quantile"},
+                                    {"name": "Value", "id": "Value"},
+                                ],
+                                style_header={"backgroundColor": "#333", "color": "white"},
+                                style_cell={"backgroundColor": "#222", "color": "white"},
+                            ),
+                        ],
+                        md=4,
+                    ),
+                ],
+                className="mt-4",
             ),
-        ]),
-        dbc.Row([
-            dbc.Col(
-                dcc.Graph(figure=component_violin(episodes)),
-                md=8,
-            ),
-            dbc.Col([
-                html.H5("Total Cost Quantiles"),
-                dash_table.DataTable(  # type: ignore[attr-defined]
-                    data=quantile_data,
-                    columns=[
-                        {"name": "Quantile", "id": "Quantile"},
-                        {"name": "Value", "id": "Value"},
-                    ],
-                    style_header={"backgroundColor": "#333", "color": "white"},
-                    style_cell={"backgroundColor": "#222", "color": "white"},
-                ),
-            ], md=4),
-        ], className="mt-4"),
-    ])
+        ]
+    )

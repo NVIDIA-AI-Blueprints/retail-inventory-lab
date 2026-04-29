@@ -150,9 +150,7 @@ class TestDevicePlacement:
             st.inventory_after_arrivals,
         ]
         for t in tensors:
-            assert t.device.type == target.type, (
-                f"Tensor on {t.device}, expected {target}"
-            )
+            assert t.device.type == target.type, f"Tensor on {t.device}, expected {target}"
 
 
 # ---------------------------------------------------------------------------
@@ -314,9 +312,7 @@ class TestApplyInitialInventoryValidation:
             on_device_metrics=True,
             profile_step_timing=False,
             strict_determinism=False,
-            initial_inventory=InitialInventoryConfig(
-                warehouse_0={99999: 100}
-            ),
+            initial_inventory=InitialInventoryConfig(warehouse_0={99999: 100}),
         )
         with pytest.raises(ValueError, match="not found in compiled graph"):
             st.apply_initial_inventory(sim_cfg, baseline_graph_cpu)
@@ -356,14 +352,18 @@ def _make_policy_cfg():
         family="sS",
         inventory_position_definition="on_hand_plus_pipeline",
         parameters={
-            "warehouse_0": SSNodeParams(per_sku={
-                1001: SSSkuParams(s=113, S=223),
-                1002: SSSkuParams(s=101, S=205),
-            }),
-            "retailer_0": SSNodeParams(per_sku={
-                1001: SSSkuParams(s=75, S=130),
-                1003: SSSkuParams(s=83, S=140),
-            }),
+            "warehouse_0": SSNodeParams(
+                per_sku={
+                    1001: SSSkuParams(s=113, S=223),
+                    1002: SSSkuParams(s=101, S=205),
+                }
+            ),
+            "retailer_0": SSNodeParams(
+                per_sku={
+                    1001: SSSkuParams(s=75, S=130),
+                    1003: SSSkuParams(s=83, S=140),
+                }
+            ),
         },
     )
 
@@ -386,7 +386,10 @@ class TestBuildInitialInventoryTensor:
         sim_cfg = _make_sim_cfg(source="policy_S")
         policy_cfg = _make_policy_cfg()
         t = build_initial_inventory_tensor(
-            sim_cfg, g, "cpu", policy_config=policy_cfg,
+            sim_cfg,
+            g,
+            "cpu",
+            policy_config=policy_cfg,
         )
         assert t.shape == (g.num_nodes, g.num_skus)
 
@@ -403,7 +406,10 @@ class TestBuildInitialInventoryTensor:
         sim_cfg = _make_sim_cfg(source="policy_S")
         policy_cfg = _make_policy_cfg()
         t = build_initial_inventory_tensor(
-            sim_cfg, g, "cpu", policy_config=policy_cfg,
+            sim_cfg,
+            g,
+            "cpu",
+            policy_config=policy_cfg,
         )
 
         # SKUs NOT in the policy for a given node must be zero
@@ -427,13 +433,14 @@ class TestBuildInitialInventoryTensor:
         g = baseline_graph_cpu
         sim_cfg = _make_sim_cfg(
             source="policy_S",
-            supplier_model=SupplierModelConfig(
-                mode="uncapacitated", infinite_stock=True
-            ),
+            supplier_model=SupplierModelConfig(mode="uncapacitated", infinite_stock=True),
         )
         policy_cfg = _make_policy_cfg()
         t = build_initial_inventory_tensor(
-            sim_cfg, g, "cpu", policy_config=policy_cfg,
+            sim_cfg,
+            g,
+            "cpu",
+            policy_config=policy_cfg,
         )
         assert (t[g.supplier_mask] == 1e9).all()
 
@@ -448,9 +455,7 @@ class TestBuildInitialInventoryTensor:
         g = baseline_graph_cpu
         sim_cfg = _make_sim_cfg(
             source="explicit",
-            initial_inventory=InitialInventoryConfig(
-                warehouse_0={1001: 100, 1002: 200}
-            ),
+            initial_inventory=InitialInventoryConfig(warehouse_0={1001: 100, 1002: 200}),
         )
         t = build_initial_inventory_tensor(sim_cfg, g, "cpu")
         n = self._idx(g, "warehouse_0")
@@ -486,7 +491,10 @@ class TestBuildInitialInventoryTensor:
         )
         sim_cfg = _make_sim_cfg(source="policy_S")
         t = build_initial_inventory_tensor(
-            sim_cfg, g, "cpu", policy_config=policy_cfg,
+            sim_cfg,
+            g,
+            "cpu",
+            policy_config=policy_cfg,
         )
         n = self._idx(g, "warehouse_0")
         assert (t[n] == 250.0).all()
@@ -496,7 +504,10 @@ class TestBuildInitialInventoryTensor:
         sim_cfg = _make_sim_cfg(source="policy_S")
         policy_cfg = _make_policy_cfg()
         t = build_initial_inventory_tensor(
-            sim_cfg, g, "cpu", policy_config=policy_cfg,
+            sim_cfg,
+            g,
+            "cpu",
+            policy_config=policy_cfg,
         )
         policy_nodes = set(policy_cfg.parameters.keys())
         for name, idx in g.node_name_to_idx.items():

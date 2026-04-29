@@ -306,9 +306,7 @@ class TestBuildManifest:
         config.metadata.seed = 42
         config.evaluation.seeds = [42, 100, 200]
         config.simulator.device = "cpu"
-        config.model_dump.return_value = {
-            "metadata": {"name": "test_experiment", "seed": 42}
-        }
+        config.model_dump.return_value = {"metadata": {"name": "test_experiment", "seed": 42}}
         return config
 
     def test_basic_build(self, mock_config: MagicMock) -> None:
@@ -335,7 +333,10 @@ class TestBuildManifest:
         tracker.trackers = [mlflow_backend]
 
         m = build_manifest(
-            mock_config, run_type="train", device="cuda:0", tracker=tracker,
+            mock_config,
+            run_type="train",
+            device="cuda:0",
+            tracker=tracker,
         )
         assert m.mlflow_run_id == "mlflow-run-42"
         assert m.mlflow_experiment_name == "my_mlflow_exp"

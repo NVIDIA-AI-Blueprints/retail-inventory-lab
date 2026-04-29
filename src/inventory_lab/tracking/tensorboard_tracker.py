@@ -80,8 +80,7 @@ class TensorBoardTracker:
         writer = self._ensure_writer()
         writer.add_text(
             "model",
-            f"log_model(artifact_path={artifact_path!r}, "
-            f"class={type(model).__name__})",
+            f"log_model(artifact_path={artifact_path!r}, class={type(model).__name__})",
         )
         writer.flush()
 

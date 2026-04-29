@@ -216,9 +216,7 @@ class TestSKUEligibility:
     """SKU eligibility — broad shape + targeted spot checks."""
 
     def test_edge_sku_mask_shape(self, graph, ts2_scenario_dims):
-        assert graph.edge_sku_mask.shape == (
-            ts2_scenario_dims["E"], ts2_scenario_dims["K"]
-        )
+        assert graph.edge_sku_mask.shape == (ts2_scenario_dims["E"], ts2_scenario_dims["K"])
 
     def test_total_eligible_pairs(self, graph, ts2_scenario_dims):
         assert graph.num_actions == ts2_scenario_dims["F"]
@@ -343,9 +341,7 @@ class TestPPORegression:
             action_scale=30.0,
             action_round_to_int=True,
         )
-        obs_dim_val = compute_obs_dim(
-            graph, ObservationConfig(episode_length=SMOKE_T)
-        )
+        obs_dim_val = compute_obs_dim(graph, ObservationConfig(episode_length=SMOKE_T))
         action_dim = graph.num_actions
         # Small hidden sizes — smoke validates wiring, not capacity.
         mlp = MLPPolicy(obs_dim_val, action_dim, hidden_sizes=(64, 64)).to(device)
@@ -378,9 +374,7 @@ class TestPPORegression:
         assert len(metrics.update_metrics) == n_updates
         for um in metrics.update_metrics:
             for key in ("policy_loss", "value_loss", "entropy"):
-                assert torch.isfinite(torch.tensor(um[key])), (
-                    f"{key} not finite in update metrics"
-                )
+                assert torch.isfinite(torch.tensor(um[key])), f"{key} not finite in update metrics"
 
 
 # ---------------------------------------------------------------------------
@@ -403,19 +397,22 @@ class TestTS2GpuSmoke:
             LeadTimeConfig.model_validate(
                 yaml.safe_load((CONFIGS_DIR / "lead_times" / "fixed_ts2.yaml").open())
             ),
-            graph, device=gpu_device,
+            graph,
+            device=gpu_device,
         )
         dm_mod = DemandSampler(
             DemandConfig.model_validate(
                 yaml.safe_load((CONFIGS_DIR / "demand" / "normal_iid_ts2.yaml").open())
             ),
-            graph, device=gpu_device,
+            graph,
+            device=gpu_device,
         )
         c_mod = CostModule(
             CostConfig.model_validate(
                 yaml.safe_load((CONFIGS_DIR / "costs" / "ts2_costs.yaml").open())
             ),
-            graph, device=gpu_device,
+            graph,
+            device=gpu_device,
         )
         result = run_rollout(
             num_envs=SMOKE_B,

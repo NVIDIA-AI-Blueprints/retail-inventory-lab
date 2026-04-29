@@ -150,19 +150,18 @@ def build_initial_inventory_fn(
     """
     source = getattr(sim_cfg, "initial_inventory_source", "explicit")
     has_inv = sim_cfg.initial_inventory is not None
-    has_supplier = (
-        sim_cfg.supplier_model is not None and sim_cfg.supplier_model.infinite_stock
-    )
+    has_supplier = sim_cfg.supplier_model is not None and sim_cfg.supplier_model.infinite_stock
     has_policy_s = source == "policy_S"
     if not has_inv and not has_supplier and not has_policy_s:
         return None
 
-    def _set_initial_inventory(
-        state: SimState, mask: torch.Tensor | None = None
-    ) -> None:
+    def _set_initial_inventory(state: SimState, mask: torch.Tensor | None = None) -> None:
         if mask is None:
             inv_tensor = build_initial_inventory_tensor(
-                sim_cfg, graph, device, policy_config=policy_config,
+                sim_cfg,
+                graph,
+                device,
+                policy_config=policy_config,
             )
             state._initial_inventory = inv_tensor
             B = state.inventory.shape[0]
@@ -223,27 +222,27 @@ class SimState:
     """
 
     # Core state (S)
-    inventory: Tensor             # (B, N, K)        float32
-    pipeline: Tensor              # (B, E, K, L_max)  float32
-    time_step: Tensor             # (B,)              int64
-    done: Tensor                  # (B,)              bool
+    inventory: Tensor  # (B, N, K)        float32
+    pipeline: Tensor  # (B, E, K, L_max)  float32
+    time_step: Tensor  # (B,)              int64
+    done: Tensor  # (B,)              bool
 
     # Per-step exogenous / derived quantities
-    lost_sales: Tensor            # (B, N_ret, K)     float32
-    demand: Tensor                # (B, N_ret, K)     float32
-    costs: Tensor                 # (B, 5)            float32
-    realized_shipments: Tensor    # (B, E, K)         float32
+    lost_sales: Tensor  # (B, N_ret, K)     float32
+    demand: Tensor  # (B, N_ret, K)     float32
+    costs: Tensor  # (B, 5)            float32
+    realized_shipments: Tensor  # (B, E, K)         float32
 
     # KPI accumulators (reset with the environment)
-    cumulative_cost: Tensor                  # (B,)              float32
-    cumulative_costs_by_component: Tensor    # (B, 5)            float32
-    cumulative_lost_sales: Tensor            # (B, N_ret, K)     float32
-    cumulative_demand: Tensor                # (B, N_ret, K)     float32
-    stockout_steps: Tensor                   # (B, N_ret, K)     int64
-    cumulative_inventory: Tensor             # (B, N, K)         float32
+    cumulative_cost: Tensor  # (B,)              float32
+    cumulative_costs_by_component: Tensor  # (B, 5)            float32
+    cumulative_lost_sales: Tensor  # (B, N_ret, K)     float32
+    cumulative_demand: Tensor  # (B, N_ret, K)     float32
+    stockout_steps: Tensor  # (B, N_ret, K)     int64
+    cumulative_inventory: Tensor  # (B, N, K)         float32
 
     # Step-2 intermediate (set each step by transition.step)
-    inventory_after_arrivals: Tensor         # (B, N, K)         float32
+    inventory_after_arrivals: Tensor  # (B, N, K)         float32
 
     # Initial inventory template (N, K); applied on reset when set.
     _initial_inventory: Tensor | None = None
@@ -372,7 +371,10 @@ class SimState:
             Required when ``initial_inventory_source == "policy_S"``.
         """
         init_inv = build_initial_inventory_tensor(
-            sim_config, graph, self.inventory.device, policy_config=policy_config,
+            sim_config,
+            graph,
+            self.inventory.device,
+            policy_config=policy_config,
         )
         self._initial_inventory = init_inv
         B = self.inventory.shape[0]

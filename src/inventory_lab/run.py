@@ -67,9 +67,7 @@ def _resolve_and_validate(
     errors = validate_experiment_consistency(experiment_config, graph)
     if errors:
         details = "\n".join(f"  - {msg}" for msg in errors)
-        raise ValueError(
-            f"Experiment config is inconsistent with compiled graph:\n{details}"
-        )
+        raise ValueError(f"Experiment config is inconsistent with compiled graph:\n{details}")
 
     return device, graph
 
@@ -150,8 +148,7 @@ def _probe_shared_checkpoint_dir(
     write_error = broadcast_object(write_error, src=0)
     if write_error is not None:
         raise RuntimeError(
-            f"Rank 0 could not write shared checkpoint directory "
-            f"{shared_dir}: {write_error}"
+            f"Rank 0 could not write shared checkpoint directory {shared_dir}: {write_error}"
         )
 
     dist_barrier()
@@ -182,9 +179,7 @@ def _probe_shared_checkpoint_dir(
     dist_barrier()
 
     if failures:
-        details = "; ".join(
-            f"rank {r.get('rank')}: {r.get('error')}" for r in failures
-        )
+        details = "; ".join(f"rank {r.get('rank')}: {r.get('error')}" for r in failures)
         raise RuntimeError(
             f"Shared checkpoint directory {shared_dir} is not readable from "
             f"all ranks after rank 0 writes the probe marker: {details}"
@@ -281,8 +276,12 @@ def run_validate(experiment_yaml: Path) -> ExperimentConfig:
     _log.info("Config loaded: %s", config.metadata.name)
 
     _device, _graph = _resolve_and_validate(config)
-    _log.info("Validation passed (device=%s, nodes=%d, edges=%d)",
-              _device, _graph.num_nodes, _graph.num_edges)
+    _log.info(
+        "Validation passed (device=%s, nodes=%d, edges=%d)",
+        _device,
+        _graph.num_nodes,
+        _graph.num_edges,
+    )
 
     return config
 
@@ -304,9 +303,7 @@ def run_validate_multinode(
     _log.info("Validating multi-node launch: %s", config.metadata.name)
 
     dist_info = init_distributed(config.simulator.device)
-    device_override = (
-        f"cuda:{dist_info.local_rank}" if dist_info.is_distributed else None
-    )
+    device_override = f"cuda:{dist_info.local_rank}" if dist_info.is_distributed else None
     device, graph = _resolve_and_validate(config, device_override=device_override)
     _log_distributed_environment(dist_info)
 
@@ -416,9 +413,7 @@ def _resolve_checkpoint_path(resume_from: Path) -> Path:
     if resume_from.is_dir():
         checkpoints = sorted(resume_from.glob("checkpoint_*.pt"))
         if not checkpoints:
-            raise FileNotFoundError(
-                f"No checkpoint_*.pt files found in {resume_from}"
-            )
+            raise FileNotFoundError(f"No checkpoint_*.pt files found in {resume_from}")
         return checkpoints[-1]
     raise FileNotFoundError(f"Resume path does not exist: {resume_from}")
 
@@ -453,9 +448,7 @@ def run_train(
     _log.info("Running PPO training: %s", config.metadata.name)
 
     dist_info = init_distributed(config.simulator.device)
-    device_override = (
-        f"cuda:{dist_info.local_rank}" if dist_info.is_distributed else None
-    )
+    device_override = f"cuda:{dist_info.local_rank}" if dist_info.is_distributed else None
     device, graph = _resolve_and_validate(config, device_override=device_override)
     if dist_info.is_distributed and dist_info.rank == 0:
         _log.info(
@@ -493,7 +486,10 @@ def run_train(
         _snapshot_resolved_config(config, tracker, checkpoint_dir)
 
     manifest = build_manifest(
-        config, run_type="train", device=device, tracker=tracker,
+        config,
+        run_type="train",
+        device=device,
+        tracker=tracker,
     )
 
     try:
@@ -517,7 +513,10 @@ def run_train(
         )
         rank_seed = config.metadata.seed + dist_info.rank * SEED_STRIDE
         initial_inv_fn = build_initial_inventory_fn(
-            sim_cfg, graph, device, policy_config=config.policy,
+            sim_cfg,
+            graph,
+            device,
+            policy_config=config.policy,
         )
         env = InventoryVecEnv(
             num_envs=per_rank_envs,
@@ -543,7 +542,10 @@ def run_train(
             eval_demand = DemandSampler(config.demand, graph, device=device)
             eval_lead_time = LeadTimeModule(config.lead_time, graph, device=device)
             eval_initial_inv_fn = build_initial_inventory_fn(
-                sim_cfg, graph, device, policy_config=config.policy,
+                sim_cfg,
+                graph,
+                device,
+                policy_config=config.policy,
             )
             eval_env = InventoryVecEnv(
                 num_envs=per_rank_envs,
@@ -582,8 +584,12 @@ def run_train(
         )
 
         trainer = PPOTrainer(
-            env=env, policy=policy, config=ppo_cfg, tracker=tracker,
-            eval_env=eval_env, dist_info=dist_info,
+            env=env,
+            policy=policy,
+            config=ppo_cfg,
+            tracker=tracker,
+            eval_env=eval_env,
+            dist_info=dist_info,
         )
 
         # Resume from checkpoint if requested
@@ -617,9 +623,7 @@ def run_train(
             manifest.finalize(wall_clock_seconds=metrics.wall_time_seconds)
             manifest.extra["total_updates"] = metrics.total_updates
             manifest.extra["total_env_steps"] = metrics.total_env_steps
-            manifest.extra["throughput_steps_per_sec"] = (
-                metrics.throughput_steps_per_sec
-            )
+            manifest.extra["throughput_steps_per_sec"] = metrics.throughput_steps_per_sec
             if checkpoint_dir:
                 manifest_path = manifest.save(Path(checkpoint_dir))
                 tracker.log_artifact(manifest_path)
@@ -676,7 +680,8 @@ def _load_policy_from_registry(
             on = extras.get("obs_normalizer")
             if on is not None:
                 obs_normalizer = RunningMeanStd(
-                    shape=tuple(on["mean"].shape), device=device,
+                    shape=tuple(on["mean"].shape),
+                    device=device,
                 )
                 obs_normalizer.mean = on["mean"].to(device)
                 obs_normalizer.var = on["var"].to(device)
@@ -691,7 +696,9 @@ def _load_policy_from_registry(
     except Exception:
         _log.warning(
             "Could not download policy_state.pt from %s; falling back to "
-            "no observation normalizer.", model_uri, exc_info=True,
+            "no observation normalizer.",
+            model_uri,
+            exc_info=True,
         )
 
     action_cfg = config.training.action
@@ -741,7 +748,10 @@ def run_evaluate(
     policy: Any
     if model_uri is not None:
         policy = _load_policy_from_registry(
-            model_uri, config, graph, device,
+            model_uri,
+            config,
+            graph,
+            device,
         )
         run_type = "evaluate"
     elif checkpoint is not None:
@@ -775,7 +785,8 @@ def run_evaluate(
         if "obs_normalizer" in ckpt:
             on = ckpt["obs_normalizer"]
             obs_normalizer = RunningMeanStd(
-                shape=tuple(on["mean"].shape), device=device,
+                shape=tuple(on["mean"].shape),
+                device=device,
             )
             obs_normalizer.mean = on["mean"].to(device)
             obs_normalizer.var = on["var"].to(device)
@@ -819,13 +830,20 @@ def run_evaluate(
     elif checkpoint is not None:
         extra["checkpoint"] = str(checkpoint)
     manifest = build_manifest(
-        config, run_type=run_type, device=device, tracker=tracker, extra=extra,
+        config,
+        run_type=run_type,
+        device=device,
+        tracker=tracker,
+        extra=extra,
     )
 
     try:
         result = run_monte_carlo_evaluation(
-            config, policy=policy, store_trajectories=store_trajectories,
-            graph=graph, device=device,
+            config,
+            policy=policy,
+            store_trajectories=store_trajectories,
+            graph=graph,
+            device=device,
         )
 
         print_summary_table(result)
@@ -834,7 +852,10 @@ def run_evaluate(
         manifest.finalize(wall_clock_seconds=result.wall_clock_seconds)
 
         results_dir = save_results(
-            result, output_dir=output_dir, manifest=manifest, tracker=tracker,
+            result,
+            output_dir=output_dir,
+            manifest=manifest,
+            tracker=tracker,
         )
         if results_dir is not None:
             _log.info("Results saved to %s", results_dir)
@@ -864,9 +885,7 @@ def _default_registry_name(run_params: dict[str, str]) -> str:
     a valid name on older runs that may not have all three. Raises if no
     usable param is present (the caller must then pass ``--name``).
     """
-    parts = [
-        run_params[k] for k in DEFAULT_REGISTRY_NAME_PARAMS if run_params.get(k)
-    ]
+    parts = [run_params[k] for k in DEFAULT_REGISTRY_NAME_PARAMS if run_params.get(k)]
     if not parts:
         raise ValueError(
             "Cannot derive registry name automatically: run is missing "
@@ -902,7 +921,9 @@ def run_register_policy(
     model_uri = f"runs:/{run_id}/{artifact_path}"
     _log.info(
         "Registering %s as Model Registry entry %r (stage=%s)",
-        model_uri, resolved_name, stage,
+        model_uri,
+        resolved_name,
+        stage,
     )
     version = mlflow.register_model(model_uri=model_uri, name=resolved_name)
 

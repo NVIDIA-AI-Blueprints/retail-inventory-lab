@@ -178,9 +178,7 @@ class TestRunValidateMultinode:
 
         assert result["output_dir"] == str(tmp_path)
         assert result["world_size"] == 1
-        assert result["rank_results"] == [
-            {"rank": 0, "readable": True, "error": None}
-        ]
+        assert result["rank_results"] == [{"rank": 0, "readable": True, "error": None}]
         assert not list(tmp_path.glob(".inventory_lab_multinode_probe_*.json"))
 
 

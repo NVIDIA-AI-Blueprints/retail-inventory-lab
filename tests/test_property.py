@@ -112,8 +112,15 @@ class TestInventoryNonnegativityHypothesis:
         scale=action_scales,
     )
     def test_inventory_nonneg(
-        self, graph, lead_time_module, demand_sampler,
-        seed, B, inv_level, steps, scale,
+        self,
+        graph,
+        lead_time_module,
+        demand_sampler,
+        seed,
+        B,
+        inv_level,
+        steps,
+        scale,
     ):
         device = str(_dev(graph))
         st_state = SimState.zeros(B, graph, lead_time_module.L_max, device=device)
@@ -123,12 +130,15 @@ class TestInventoryNonnegativityHypothesis:
         gen.manual_seed(seed)
 
         for _ in range(steps):
-            actions = torch.rand(
-                B, graph.num_actions, device=device
-            ) * scale
+            actions = torch.rand(B, graph.num_actions, device=device) * scale
             step(
-                st_state, actions, graph, demand_sampler, lead_time_module,
-                episode_length=100, generator=gen,
+                st_state,
+                actions,
+                graph,
+                demand_sampler,
+                lead_time_module,
+                episode_length=100,
+                generator=gen,
             )
             assert (st_state.inventory >= -1e-4).all(), (
                 f"Inventory went negative: min={st_state.inventory.min().item():.6f}"
@@ -157,8 +167,16 @@ class TestCostFinitenessHypothesis:
         scale=action_scales,
     )
     def test_costs_finite(
-        self, graph, lead_time_module, demand_sampler, cost_module,
-        seed, B, inv_level, steps, scale,
+        self,
+        graph,
+        lead_time_module,
+        demand_sampler,
+        cost_module,
+        seed,
+        B,
+        inv_level,
+        steps,
+        scale,
     ):
         device = str(_dev(graph))
         st_state = SimState.zeros(B, graph, lead_time_module.L_max, device=device)
@@ -170,14 +188,16 @@ class TestCostFinitenessHypothesis:
         for _ in range(steps):
             actions = torch.rand(B, graph.num_actions, device=device) * scale
             step(
-                st_state, actions, graph, demand_sampler, lead_time_module,
-                episode_length=100, generator=gen, cost_module=cost_module,
+                st_state,
+                actions,
+                graph,
+                demand_sampler,
+                lead_time_module,
+                episode_length=100,
+                generator=gen,
+                cost_module=cost_module,
             )
             assert st_state.costs.isfinite().all(), (
                 f"Non-finite costs: {st_state.costs[~st_state.costs.isfinite()]}"
             )
-            assert st_state.cumulative_cost.isfinite().all(), (
-                "Non-finite cumulative cost"
-            )
-
-
+            assert st_state.cumulative_cost.isfinite().all(), "Non-finite cumulative cost"

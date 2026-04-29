@@ -311,8 +311,7 @@ class TestPrimaryEdgeRouting:
                     # SKU only available on alternative edge(s) — just
                     # verify it routes to a valid inbound edge
                     assert actual_edge in valid_inbound, (
-                        f"{node_name} SKU {k}: routed to non-inbound edge "
-                        f"{actual_edge}"
+                        f"{node_name} SKU {k}: routed to non-inbound edge {actual_edge}"
                     )
 
     def test_no_orders_on_lateral_edges(self, policy, state, graph):
@@ -327,7 +326,7 @@ class TestPrimaryEdgeRouting:
 
         # E-6 should always be zero — lateral transfer not used by (s,S)
         e6_idx = graph.edge_id_to_idx["E-6"]
-        e6_actions = (graph.action_edge == e6_idx)
+        e6_actions = graph.action_edge == e6_idx
         if e6_actions.any():
             assert (actions[:, e6_actions] == 0).all(), (
                 "Non-zero action on lateral transfer edge E-6"
@@ -336,11 +335,9 @@ class TestPrimaryEdgeRouting:
         # E-7 should always be zero — alternative delivery, retailer_0's
         # primary is E-3
         e7_idx = graph.edge_id_to_idx["E-7"]
-        e7_actions = (graph.action_edge == e7_idx)
+        e7_actions = graph.action_edge == e7_idx
         if e7_actions.any():
-            assert (actions[:, e7_actions] == 0).all(), (
-                "Non-zero action on alternative edge E-7"
-            )
+            assert (actions[:, e7_actions] == 0).all(), "Non-zero action on alternative edge E-7"
 
         # E-4: for SKUs also eligible on E-5 (primary for retailer_1),
         # E-4 should carry zero. For SKUs only on E-4, it's the only option.

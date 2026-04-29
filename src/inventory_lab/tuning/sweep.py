@@ -113,8 +113,7 @@ def _fit_with_pg_workaround(tuner: Any) -> Any:
                 _orig(self, resource_request)
             except KeyError:
                 logger.debug(
-                    "Suppressed KeyError in PlacementGroup cleanup "
-                    "(known Ray 2.49.x bug)."
+                    "Suppressed KeyError in PlacementGroup cleanup (known Ray 2.49.x bug)."
                 )
 
         PlacementGroupResourceManager.cancel_resource_request = _safe_cancel  # type: ignore[method-assign]
@@ -158,14 +157,16 @@ def run_sweep(
         from ray import tune
     except ImportError as exc:
         raise ImportError(
-            "Ray Tune is required for hyperparameter sweeps. "
-            "Install with: pip install 'ray[tune]'"
+            "Ray Tune is required for hyperparameter sweeps. Install with: pip install 'ray[tune]'"
         ) from exc
 
     # Load and validate config
     tuning_config = load_tuning_config(sweep_yaml)
-    logger.info("Sweep config loaded: %d search dimensions, %d samples",
-                len(tuning_config.search_space), tuning_config.num_samples)
+    logger.info(
+        "Sweep config loaded: %d search dimensions, %d samples",
+        len(tuning_config.search_space),
+        tuning_config.num_samples,
+    )
 
     # Resolve experiment YAML path relative to sweep config
     sweep_path = Path(sweep_yaml).resolve()
@@ -253,10 +254,7 @@ def run_sweep(
         mode=tuning_config.mode,
     )
 
-    best_config = {
-        k: v for k, v in (best_result.config or {}).items()
-        if not k.startswith("_")
-    }
+    best_config = {k: v for k, v in (best_result.config or {}).items() if not k.startswith("_")}
 
     best_checkpoint_path = None
     if best_result.checkpoint:
@@ -346,9 +344,7 @@ def _start_parent_sweep_run(
             "sweep.scheduler.grace_period": sched.grace_period,
             "sweep.scheduler.reduction_factor": sched.reduction_factor,
             "sweep.experiment_yaml": tuning_config.experiment_yaml,
-            "sweep.search_space_keys": ",".join(
-                sorted(tuning_config.search_space.keys())
-            ),
+            "sweep.search_space_keys": ",".join(sorted(tuning_config.search_space.keys())),
         }
         tracker.start_run(
             run_name=sweep_name,
@@ -357,8 +353,7 @@ def _start_parent_sweep_run(
         )
     except Exception:
         logger.warning(
-            "Failed to start parent sweep tracker; trials will run "
-            "without nested-run linkage.",
+            "Failed to start parent sweep tracker; trials will run without nested-run linkage.",
             exc_info=True,
         )
         return None, None

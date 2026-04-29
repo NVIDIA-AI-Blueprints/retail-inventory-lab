@@ -102,30 +102,28 @@ def build_cytoscape_elements(data: DashboardData) -> list[dict[str, Any]]:
         hover_lines = [format_node_display_name(node_id)]
         hover_lines.append(f"Type: {node_type}")
         if node_type == "retailer":
-            demand_for_node = [
-                d for d in data.retailer_demand if d.get("node") == node_id
-            ]
+            demand_for_node = [d for d in data.retailer_demand if d.get("node") == node_id]
             if demand_for_node:
                 n_skus = len(demand_for_node)
                 means = [d["mean"] for d in demand_for_node]
                 hover_lines.append(f"SKUs: {n_skus}")
-                hover_lines.append(
-                    f"Demand \u03bc: {min(means):.1f}\u2013{max(means):.1f}"
-                )
+                hover_lines.append(f"Demand \u03bc: {min(means):.1f}\u2013{max(means):.1f}")
 
-        elements.append({
-            "data": {
-                "id": node_id,
-                "display_label": format_node_display_name(node_id),
-                "node_type": node_type,
-                "color": _TYPE_COLOR.get(node_type, "#6c757d"),
-                "hover_text": "\n".join(hover_lines),
-            },
-            "position": {
-                "x": x_pos * 180 - (count_in_tier * 180 / 2),
-                "y": tier * 150,
-            },
-        })
+        elements.append(
+            {
+                "data": {
+                    "id": node_id,
+                    "display_label": format_node_display_name(node_id),
+                    "node_type": node_type,
+                    "color": _TYPE_COLOR.get(node_type, "#6c757d"),
+                    "hover_text": "\n".join(hover_lines),
+                },
+                "position": {
+                    "x": x_pos * 180 - (count_in_tier * 180 / 2),
+                    "y": tier * 150,
+                },
+            }
+        )
 
     # --- Edges ---
     for edge in data.graph_edges:

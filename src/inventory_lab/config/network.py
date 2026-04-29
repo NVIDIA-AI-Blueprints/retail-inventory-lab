@@ -77,13 +77,9 @@ class NetworkConfig(BaseModel):
         node_id_set = set(node_ids)
         for edge in self.edges:
             if edge.source not in node_id_set:
-                raise ValueError(
-                    f"Edge '{edge.id}' source '{edge.source}' is not a known node ID"
-                )
+                raise ValueError(f"Edge '{edge.id}' source '{edge.source}' is not a known node ID")
             if edge.target not in node_id_set:
-                raise ValueError(
-                    f"Edge '{edge.id}' target '{edge.target}' is not a known node ID"
-                )
+                raise ValueError(f"Edge '{edge.id}' target '{edge.target}' is not a known node ID")
 
         # Lost sales and backorders cannot both be enabled simultaneously
         if self.lost_sales and self.backorders:
@@ -109,4 +105,3 @@ class NetworkConfig(BaseModel):
 
 # Re-export for convenience
 __all__ = ["EdgeConfig", "NetworkConfig", "NodeConfig"]
-

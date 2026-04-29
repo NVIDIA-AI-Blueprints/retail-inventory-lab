@@ -90,8 +90,14 @@ class TestStepBuffersCreate:
         dev = graph.node_types.device
         bufs = StepBuffers.create(B, graph, L_max, dev)
 
-        for name in ("arrivals", "deductions", "new_pipeline",
-                      "a_ek", "total_out", "pool_consumption"):
+        for name in (
+            "arrivals",
+            "deductions",
+            "new_pipeline",
+            "a_ek",
+            "total_out",
+            "pool_consumption",
+        ):
             t = getattr(bufs, name)
             assert t.dtype == torch.float32, f"{name} has dtype {t.dtype}"
 
@@ -102,8 +108,14 @@ class TestStepBuffersCreate:
         dev = graph.node_types.device
         bufs = StepBuffers.create(B, graph, L_max, dev)
 
-        for name in ("arrivals", "deductions", "new_pipeline",
-                      "a_ek", "total_out", "pool_consumption"):
+        for name in (
+            "arrivals",
+            "deductions",
+            "new_pipeline",
+            "a_ek",
+            "total_out",
+            "pool_consumption",
+        ):
             t = getattr(bufs, name)
             assert t.device == dev, f"{name} on {t.device}, expected {dev}"
 
@@ -114,8 +126,14 @@ class TestStepBuffersCreate:
         dev = graph.node_types.device
         bufs = StepBuffers.create(B, graph, L_max, dev)
 
-        for name in ("arrivals", "deductions", "new_pipeline",
-                      "a_ek", "total_out", "pool_consumption"):
+        for name in (
+            "arrivals",
+            "deductions",
+            "new_pipeline",
+            "a_ek",
+            "total_out",
+            "pool_consumption",
+        ):
             t = getattr(bufs, name)
             assert t.sum().item() == 0.0, f"{name} is not zero"
 
@@ -128,8 +146,9 @@ class TestStepBuffersCreate:
 class TestBufferEquivalence:
     """step() with pre-allocated buffers must produce identical results."""
 
-    def _run_trajectory(self, graph, lead_time_module, demand_sampler,
-                        seed, num_steps, use_buffers):
+    def _run_trajectory(
+        self, graph, lead_time_module, demand_sampler, seed, num_steps, use_buffers
+    ):
         B = 8
         dev = graph.node_types.device
         L_max = lead_time_module.L_max
@@ -147,17 +166,25 @@ class TestBufferEquivalence:
         for _ in range(num_steps):
             actions = torch.zeros(B, graph.num_actions, device=dev)
             reward = step(
-                st, actions, graph, demand_sampler, lead_time_module,
-                episode_length=num_steps + 5, generator=gen, buffers=bufs,
+                st,
+                actions,
+                graph,
+                demand_sampler,
+                lead_time_module,
+                episode_length=num_steps + 5,
+                generator=gen,
+                buffers=bufs,
             )
-            snapshots.append({
-                "inventory": st.inventory.clone(),
-                "pipeline": st.pipeline.clone(),
-                "lost_sales": st.lost_sales.clone(),
-                "demand": st.demand.clone(),
-                "costs": st.costs.clone(),
-                "reward": reward.clone() if isinstance(reward, torch.Tensor) else reward,
-            })
+            snapshots.append(
+                {
+                    "inventory": st.inventory.clone(),
+                    "pipeline": st.pipeline.clone(),
+                    "lost_sales": st.lost_sales.clone(),
+                    "demand": st.demand.clone(),
+                    "costs": st.costs.clone(),
+                    "reward": reward.clone() if isinstance(reward, torch.Tensor) else reward,
+                }
+            )
         return snapshots
 
     def test_identical_trajectories(self, graph, lead_time_module, real_demand_sampler):
@@ -165,17 +192,26 @@ class TestBufferEquivalence:
         seed = 42
         num_steps = 10
         traj_no_buf = self._run_trajectory(
-            graph, lead_time_module, real_demand_sampler, seed, num_steps,
+            graph,
+            lead_time_module,
+            real_demand_sampler,
+            seed,
+            num_steps,
             use_buffers=False,
         )
         traj_buf = self._run_trajectory(
-            graph, lead_time_module, real_demand_sampler, seed, num_steps,
+            graph,
+            lead_time_module,
+            real_demand_sampler,
+            seed,
+            num_steps,
             use_buffers=True,
         )
         for t, (s1, s2) in enumerate(zip(traj_no_buf, traj_buf, strict=True)):
             for key in s1:
                 torch.testing.assert_close(
-                    s1[key], s2[key],
+                    s1[key],
+                    s2[key],
                     msg=f"Mismatch at step {t}, key '{key}'",
                 )
 
@@ -198,8 +234,14 @@ class TestBufferEquivalence:
             actions = torch.ones(B, graph.num_actions, device=dev) * 5.0
             for _ in range(5):
                 step(
-                    st, actions, graph, real_demand_sampler, lead_time_module,
-                    episode_length=20, generator=gen, buffers=bufs,
+                    st,
+                    actions,
+                    graph,
+                    real_demand_sampler,
+                    lead_time_module,
+                    episode_length=20,
+                    generator=gen,
+                    buffers=bufs,
                 )
             results[label] = {
                 "inventory": st.inventory.clone(),
@@ -209,6 +251,7 @@ class TestBufferEquivalence:
 
         for key in results["no_buf"]:
             torch.testing.assert_close(
-                results["no_buf"][key], results["buf"][key],
+                results["no_buf"][key],
+                results["buf"][key],
                 msg=f"Mismatch in '{key}' between buffered and unbuffered",
             )

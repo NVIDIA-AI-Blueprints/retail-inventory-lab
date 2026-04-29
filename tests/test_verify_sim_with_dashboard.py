@@ -84,6 +84,7 @@ def test_run_orchestrates_and_launches_dashboard(monkeypatch, tmp_path: Path) ->
         class _FakeResult:
             returncode: int = 1
             stdout: str = ""
+
         return _FakeResult()
 
     monkeypatch.setattr(verify_script, "_repo_root", _fake_repo_root)
@@ -154,9 +155,7 @@ def test_no_launch_skips_dashboard_start(monkeypatch, tmp_path: Path) -> None:
     assert not popen_called
 
 
-def test_debug_flag_forwarded_to_dashboard_subprocess(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_debug_flag_forwarded_to_dashboard_subprocess(monkeypatch, tmp_path: Path) -> None:
     captured_cmd: list[str] | None = None
 
     class _FakeProc:
@@ -187,6 +186,7 @@ def test_debug_flag_forwarded_to_dashboard_subprocess(
         class _FakeResult:
             returncode: int = 1
             stdout: str = ""
+
         return _FakeResult()
 
     monkeypatch.setattr(verify_script, "_repo_root", _fake_repo_root)

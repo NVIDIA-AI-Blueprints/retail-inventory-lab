@@ -41,9 +41,7 @@ class SupplierModelConfig(BaseModel):
     def validate_capacity(self) -> SupplierModelConfig:
         if self.mode == "capacitated":
             if self.capacity_per_period is None:
-                raise ValueError(
-                    "capacity_per_period is required when mode='capacitated'"
-                )
+                raise ValueError("capacity_per_period is required when mode='capacitated'")
             if self.capacity_per_period <= 0:
                 raise ValueError(
                     f"capacity_per_period must be positive, got {self.capacity_per_period}"
@@ -114,8 +112,7 @@ class SimulatorConfig(BaseModel):
     def strict_determinism_not_yet_supported(cls, v: bool) -> bool:
         if v:
             raise ValueError(
-                "strict_determinism=true is not yet implemented. "
-                "Set to false or omit the field."
+                "strict_determinism=true is not yet implemented. Set to false or omit the field."
             )
         return v
 

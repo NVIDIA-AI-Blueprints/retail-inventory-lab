@@ -32,9 +32,7 @@ def test_init_distributed_unset_world_size_is_noop(
     def fake_init_process_group(*args: Any, **kwargs: Any) -> None:
         calls.append((args, kwargs))
 
-    monkeypatch.setattr(
-        dist_mod.dist, "init_process_group", fake_init_process_group
-    )
+    monkeypatch.setattr(dist_mod.dist, "init_process_group", fake_init_process_group)
 
     info = dist_mod.init_distributed("cpu")
 
@@ -57,9 +55,7 @@ def test_init_distributed_world_size_one_is_noop(
     def fake_init_process_group(*args: Any, **kwargs: Any) -> None:
         calls.append((args, kwargs))
 
-    monkeypatch.setattr(
-        dist_mod.dist, "init_process_group", fake_init_process_group
-    )
+    monkeypatch.setattr(dist_mod.dist, "init_process_group", fake_init_process_group)
 
     info = dist_mod.init_distributed("cuda:0")
 

@@ -72,15 +72,9 @@ def save_results(
         "metrics": result.summary,
         "node_labels_by_idx": result.metadata.get("node_labels_by_idx", []),
         "sku_ids_by_idx": result.metadata.get("sku_ids_by_idx", []),
-        "serviceable_sku_ids_by_node": result.metadata.get(
-            "serviceable_sku_ids_by_node", {}
-        ),
-        "retailer_node_indices": result.metadata.get(
-            "retailer_node_indices", []
-        ),
-        "edge_labels_by_idx": result.metadata.get(
-            "edge_labels_by_idx", []
-        ),
+        "serviceable_sku_ids_by_node": result.metadata.get("serviceable_sku_ids_by_node", {}),
+        "retailer_node_indices": result.metadata.get("retailer_node_indices", []),
+        "edge_labels_by_idx": result.metadata.get("edge_labels_by_idx", []),
         "graph_nodes": result.metadata.get("graph_nodes", []),
         "graph_edges": result.metadata.get("graph_edges", []),
         "retailer_demand": result.metadata.get("retailer_demand", []),
@@ -137,9 +131,7 @@ def save_results(
         )
     node_sku_path = run_dir / "node_sku_kpis.parquet"
     node_sku_df.to_parquet(node_sku_path, index=False)
-    _log.info(
-        "Saved %d node-SKU records to %s", len(node_sku_df), node_sku_path
-    )
+    _log.info("Saved %d node-SKU records to %s", len(node_sku_df), node_sku_path)
 
     # --- trajectories/ (optional) ---
     _save_trajectories(result, run_dir)
@@ -210,8 +202,7 @@ def print_summary_table(result: Any) -> None:
         highlight=False,
     )
     console.print(
-        f"  Episodes: {n_eps}  |  Seeds: {n_seeds}  |  "
-        f"Wall time: {wall_s:.1f}s",
+        f"  Episodes: {n_eps}  |  Seeds: {n_seeds}  |  Wall time: {wall_s:.1f}s",
         highlight=False,
     )
     console.print()

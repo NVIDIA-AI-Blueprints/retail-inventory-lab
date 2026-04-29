@@ -705,10 +705,7 @@ class TestExperimentConsistency:
         bad_exp = exp.model_copy(update={"demand": DemandConfig(**demand_dict)})
 
         errors = validate_experiment_consistency(bad_exp, graph)
-        assert any(
-            "retailer_0" in msg and "no inbound supply path" in msg
-            for msg in errors
-        )
+        assert any("retailer_0" in msg and "no inbound supply path" in msg for msg in errors)
 
     def test_unserviceable_policy_sku_is_rejected(self, repo_root: Path) -> None:
         exp = load_experiment(
@@ -728,9 +725,7 @@ class TestExperimentConsistency:
             for msg in errors
         )
 
-    def test_scalar_initial_inventory_rejected_for_subset_node(
-        self, repo_root: Path
-    ) -> None:
+    def test_scalar_initial_inventory_rejected_for_subset_node(self, repo_root: Path) -> None:
         exp = load_experiment(
             repo_root / "configs" / "experiments" / "baseline_experiment.yaml",
             base_dir=repo_root,
@@ -741,19 +736,12 @@ class TestExperimentConsistency:
         if sim_dict.get("initial_inventory") is None:
             sim_dict["initial_inventory"] = {}
         sim_dict["initial_inventory"]["retailer_0"] = 130
-        bad_exp = exp.model_copy(
-            update={"simulator": SimulatorConfig(**sim_dict)}
-        )
+        bad_exp = exp.model_copy(update={"simulator": SimulatorConfig(**sim_dict)})
 
         errors = validate_experiment_consistency(bad_exp, graph)
-        assert any(
-            "retailer_0" in msg and "scalar value" in msg
-            for msg in errors
-        )
+        assert any("retailer_0" in msg and "scalar value" in msg for msg in errors)
 
-    def test_ineligible_initial_inventory_sku_is_rejected(
-        self, repo_root: Path
-    ) -> None:
+    def test_ineligible_initial_inventory_sku_is_rejected(self, repo_root: Path) -> None:
         exp = load_experiment(
             repo_root / "configs" / "experiments" / "baseline_experiment.yaml",
             base_dir=repo_root,
@@ -764,9 +752,7 @@ class TestExperimentConsistency:
         if sim_dict.get("initial_inventory") is None:
             sim_dict["initial_inventory"] = {}
         sim_dict["initial_inventory"]["retailer_0"] = {1001: 130, 1004: 100}
-        bad_exp = exp.model_copy(
-            update={"simulator": SimulatorConfig(**sim_dict)}
-        )
+        bad_exp = exp.model_copy(update={"simulator": SimulatorConfig(**sim_dict)})
 
         errors = validate_experiment_consistency(bad_exp, graph)
         assert any(
@@ -774,9 +760,7 @@ class TestExperimentConsistency:
             for msg in errors
         )
 
-    def test_unknown_initial_inventory_node_is_rejected(
-        self, repo_root: Path
-    ) -> None:
+    def test_unknown_initial_inventory_node_is_rejected(self, repo_root: Path) -> None:
         """Regression: typos in initial_inventory node names must raise errors."""
         exp = load_experiment(
             repo_root / "configs" / "experiments" / "baseline_experiment.yaml",
@@ -788,15 +772,10 @@ class TestExperimentConsistency:
         if sim_dict.get("initial_inventory") is None:
             sim_dict["initial_inventory"] = {}
         sim_dict["initial_inventory"]["warehous_0"] = 100  # typo
-        bad_exp = exp.model_copy(
-            update={"simulator": SimulatorConfig(**sim_dict)}
-        )
+        bad_exp = exp.model_copy(update={"simulator": SimulatorConfig(**sim_dict)})
 
         errors = validate_experiment_consistency(bad_exp, graph)
-        assert any(
-            "warehous_0" in msg and "not in graph nodes" in msg
-            for msg in errors
-        )
+        assert any("warehous_0" in msg and "not in graph nodes" in msg for msg in errors)
 
     def test_ts1_experiment_consistent_with_graph(self, repo_root: Path) -> None:
         """Regression: test_structure_1 experiment must load and pass consistency."""
@@ -821,32 +800,40 @@ class TestMissingNetworkKey:
 
     def test_missing_network_key_raises(self, tmp_path: Path) -> None:
         exp_yaml = tmp_path / "no_network.yaml"
-        exp_yaml.write_text(yaml.dump({
-            "metadata": {"name": "test", "seed": 1},
-            "demand": "configs/demand/normal_iid.yaml",
-            "lead_time": "configs/lead_times/fixed_deterministic.yaml",
-            "cost": "configs/cost/baseline.yaml",
-            "policy": "configs/policy/ss_baseline.yaml",
-            "simulator": "configs/simulator/gpu_batched.yaml",
-            "training": "configs/training/ppo_small.yaml",
-            "evaluation": "configs/evaluation/mc_1024.yaml",
-        }))
+        exp_yaml.write_text(
+            yaml.dump(
+                {
+                    "metadata": {"name": "test", "seed": 1},
+                    "demand": "configs/demand/normal_iid.yaml",
+                    "lead_time": "configs/lead_times/fixed_deterministic.yaml",
+                    "cost": "configs/cost/baseline.yaml",
+                    "policy": "configs/policy/ss_baseline.yaml",
+                    "simulator": "configs/simulator/gpu_batched.yaml",
+                    "training": "configs/training/ppo_small.yaml",
+                    "evaluation": "configs/evaluation/mc_1024.yaml",
+                }
+            )
+        )
         with pytest.raises(ValueError, match="missing a required non-empty 'network'"):
             load_experiment(exp_yaml, base_dir=REPO_ROOT)
 
     def test_empty_network_key_raises(self, tmp_path: Path) -> None:
         exp_yaml = tmp_path / "empty_network.yaml"
-        exp_yaml.write_text(yaml.dump({
-            "metadata": {"name": "test", "seed": 1},
-            "network": "",
-            "demand": "configs/demand/normal_iid.yaml",
-            "lead_time": "configs/lead_times/fixed_deterministic.yaml",
-            "cost": "configs/cost/baseline.yaml",
-            "policy": "configs/policy/ss_baseline.yaml",
-            "simulator": "configs/simulator/gpu_batched.yaml",
-            "training": "configs/training/ppo_small.yaml",
-            "evaluation": "configs/evaluation/mc_1024.yaml",
-        }))
+        exp_yaml.write_text(
+            yaml.dump(
+                {
+                    "metadata": {"name": "test", "seed": 1},
+                    "network": "",
+                    "demand": "configs/demand/normal_iid.yaml",
+                    "lead_time": "configs/lead_times/fixed_deterministic.yaml",
+                    "cost": "configs/cost/baseline.yaml",
+                    "policy": "configs/policy/ss_baseline.yaml",
+                    "simulator": "configs/simulator/gpu_batched.yaml",
+                    "training": "configs/training/ppo_small.yaml",
+                    "evaluation": "configs/evaluation/mc_1024.yaml",
+                }
+            )
+        )
         with pytest.raises(ValueError, match="missing a required non-empty 'network'"):
             load_experiment(exp_yaml, base_dir=REPO_ROOT)
 

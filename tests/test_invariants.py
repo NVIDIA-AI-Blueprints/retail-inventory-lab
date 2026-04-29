@@ -128,33 +128,32 @@ class TestInventoryNonnegativity:
         gen.manual_seed(seed)
         for _ in range(steps):
             actions = _random_actions(B, graph.num_actions, graph)
-            step(st, actions, graph, demand_sampler, lead_time_module,
-                 episode_length=steps + 1, generator=gen)
+            step(
+                st,
+                actions,
+                graph,
+                demand_sampler,
+                lead_time_module,
+                episode_length=steps + 1,
+                generator=gen,
+            )
             assert (st.inventory >= -1e-4).all(), (
                 f"Inventory went negative: min={st.inventory.min().item():.6f}"
             )
 
-    def test_inventory_nonneg_with_real_demand(
-        self, graph, lead_time_module, real_demand_sampler
-    ):
+    def test_inventory_nonneg_with_real_demand(self, graph, lead_time_module, real_demand_sampler):
         """Inventory stays >= 0 over 20 steps with real demand and random actions."""
         self._run_and_check(graph, lead_time_module, real_demand_sampler, seed=0)
 
-    def test_inventory_nonneg_with_zero_demand(
-        self, graph, lead_time_module, zero_demand_sampler
-    ):
+    def test_inventory_nonneg_with_zero_demand(self, graph, lead_time_module, zero_demand_sampler):
         """Inventory stays >= 0 over 20 steps with zero demand and random actions."""
         self._run_and_check(graph, lead_time_module, zero_demand_sampler, seed=1)
 
     def test_inventory_nonneg_large_batch(self, graph, lead_time_module, real_demand_sampler):
         """Invariant holds for a large batch size."""
-        self._run_and_check(
-            graph, lead_time_module, real_demand_sampler, seed=2, steps=10, B=64
-        )
+        self._run_and_check(graph, lead_time_module, real_demand_sampler, seed=2, steps=10, B=64)
 
-    def test_inventory_nonneg_from_zero_start(
-        self, graph, lead_time_module, real_demand_sampler
-    ):
+    def test_inventory_nonneg_from_zero_start(self, graph, lead_time_module, real_demand_sampler):
         """Invariant holds even when starting from zero inventory."""
         self._run_and_check(
             graph,
@@ -177,12 +176,17 @@ class TestInventoryNonnegativity:
         gen.manual_seed(42)
         for _ in range(10):
             actions = _random_actions(B, graph.num_actions, graph, max_qty=100.0)
-            step(st, actions, graph, zero_demand_sampler, lead_time_module,
-                 episode_length=100, generator=gen)
+            step(
+                st,
+                actions,
+                graph,
+                zero_demand_sampler,
+                lead_time_module,
+                episode_length=100,
+                generator=gen,
+            )
             # Supplier inventory must stay at sentinel (not decremented).
-            assert (
-                st.inventory[:, graph.supplier_mask, :] == 1000.0
-            ).all(), (
+            assert (st.inventory[:, graph.supplier_mask, :] == 1000.0).all(), (
                 f"Supplier inventory changed from 1000: "
                 f"{st.inventory[:, graph.supplier_mask, :].unique()}"
             )
@@ -206,8 +210,15 @@ class TestPipelineNonnegativity:
         gen.manual_seed(10)
         for _ in range(20):
             actions = _random_actions(B, graph.num_actions, graph)
-            step(st, actions, graph, real_demand_sampler, lead_time_module,
-                 episode_length=100, generator=gen)
+            step(
+                st,
+                actions,
+                graph,
+                real_demand_sampler,
+                lead_time_module,
+                episode_length=100,
+                generator=gen,
+            )
             assert (st.pipeline >= -1e-5).all(), (
                 f"Pipeline went negative: min={st.pipeline.min().item():.6f}"
             )
@@ -230,8 +241,15 @@ class TestLostSalesNonnegativity:
         gen.manual_seed(20)
         for _ in range(15):
             actions = _random_actions(B, graph.num_actions, graph)
-            step(st, actions, graph, real_demand_sampler, lead_time_module,
-                 episode_length=100, generator=gen)
+            step(
+                st,
+                actions,
+                graph,
+                real_demand_sampler,
+                lead_time_module,
+                episode_length=100,
+                generator=gen,
+            )
             assert (st.lost_sales >= -1e-5).all()
 
 
@@ -252,8 +270,15 @@ class TestDemandDecomposition:
         gen = torch.Generator(device=device)
         gen.manual_seed(30)
         for t in range(10):
-            step(st, torch.zeros(B, graph.num_actions, device=device), graph,
-                 real_demand_sampler, lead_time_module, episode_length=100, generator=gen)
+            step(
+                st,
+                torch.zeros(B, graph.num_actions, device=device),
+                graph,
+                real_demand_sampler,
+                lead_time_module,
+                episode_length=100,
+                generator=gen,
+            )
 
             # state.demand is D_t; state.lost_sales is lost_t.
             # sales_t = demand_t - lost_t  (>= 0 by construction).
@@ -264,8 +289,11 @@ class TestDemandDecomposition:
             # demand = sales + lost
             reconstructed = sales + st.lost_sales
             torch.testing.assert_close(
-                reconstructed, st.demand, atol=1e-5, rtol=0.0,
-                msg=f"Step {t}: demand != sales + lost_sales"
+                reconstructed,
+                st.demand,
+                atol=1e-5,
+                rtol=0.0,
+                msg=f"Step {t}: demand != sales + lost_sales",
             )
 
 
@@ -307,8 +335,7 @@ class TestRationingConservation:
                 f"{excess.max().item():.6f}"
             )
 
-    def test_rationing_proportional_scaling(self, graph, lead_time_module,
-                                             zero_demand_sampler):
+    def test_rationing_proportional_scaling(self, graph, lead_time_module, zero_demand_sampler):
         """When total outbound is exactly 2x available stock, each request is halved.
 
         Uses warehouse_0 (non-supplier, no capacity pool on E-3/E-4) as source and
@@ -362,9 +389,7 @@ class TestStorageCapRationing:
 
     def _patch_storage_cap(self, graph, dst_idx: int, cap: float) -> None:
         device = _dev(graph)
-        new_cap = torch.full(
-            (graph.num_nodes,), float("inf"), dtype=torch.float32, device=device
-        )
+        new_cap = torch.full((graph.num_nodes,), float("inf"), dtype=torch.float32, device=device)
         new_cap[dst_idx] = cap
         graph.node_storage_cap = new_cap
         graph.has_finite_storage_cap = True
@@ -383,9 +408,7 @@ class TestStorageCapRationing:
         # Pre-existing inventory at dst eats most of the headroom; only a small
         # remaining slice is available for inbound.
         existing = 25.0
-        inventory = torch.zeros(
-            B, fresh_graph.num_nodes, fresh_graph.num_skus, device=device
-        )
+        inventory = torch.zeros(B, fresh_graph.num_nodes, fresh_graph.num_skus, device=device)
         inventory[:, dst_idx, :] = existing / max(1, fresh_graph.num_skus)
         inventory[:, src_idx, 0] = 1000.0  # ample source stock
 
@@ -408,8 +431,7 @@ class TestStorageCapRationing:
 
         # At dst node: existing + inbound must respect the cap (within tolerance).
         assert (end_state[:, dst_idx] <= cap + 1e-4).all(), (
-            f"X1 violated at dst={dst_idx}: end_state={end_state[:, dst_idx].tolist()} "
-            f"vs cap={cap}"
+            f"X1 violated at dst={dst_idx}: end_state={end_state[:, dst_idx].tolist()} vs cap={cap}"
         )
 
     def test_no_op_when_headroom_exceeds_inbound(self, fresh_graph):
@@ -423,9 +445,7 @@ class TestStorageCapRationing:
         cap = 1000.0
         self._patch_storage_cap(fresh_graph, dst_idx, cap)
 
-        inventory = torch.zeros(
-            B, fresh_graph.num_nodes, fresh_graph.num_skus, device=device
-        )
+        inventory = torch.zeros(B, fresh_graph.num_nodes, fresh_graph.num_skus, device=device)
         inventory[:, src_idx, 0] = 50.0  # tight source — T6a gates the answer
 
         action_idx = (
@@ -467,8 +487,14 @@ class TestPipelineConservation:
         st.pipeline[:, :, :, 2] = 5.0
 
         total_before = st.pipeline.sum()
-        step(st, torch.zeros(B, graph.num_actions, device=device), graph,
-             zero_demand_sampler, lead_time_module, episode_length=100)
+        step(
+            st,
+            torch.zeros(B, graph.num_actions, device=device),
+            graph,
+            zero_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+        )
 
         total_after = st.pipeline.sum()
         assert abs(total_after.item() - total_before.item()) < 1e-4, (
@@ -491,8 +517,14 @@ class TestPipelineConservation:
         inv_dst_before = st.inventory[:, dst_idx, 0].clone()
         pipeline_slot0_before = st.pipeline[:, e5_idx, 0, 0].clone()
 
-        step(st, torch.zeros(B, graph.num_actions, device=device), graph,
-             zero_demand_sampler, lead_time_module, episode_length=100)
+        step(
+            st,
+            torch.zeros(B, graph.num_actions, device=device),
+            graph,
+            zero_demand_sampler,
+            lead_time_module,
+            episode_length=100,
+        )
 
         inv_gain = st.inventory[:, dst_idx, 0] - inv_dst_before
         torch.testing.assert_close(inv_gain, pipeline_slot0_before, atol=1e-5, rtol=0.0)
@@ -506,9 +538,7 @@ class TestPipelineConservation:
 @pytest.mark.smoke
 @pytest.mark.property
 class TestMultiStepStress:
-    def test_all_invariants_hold_over_rollout(
-        self, graph, lead_time_module, real_demand_sampler
-    ):
+    def test_all_invariants_hold_over_rollout(self, graph, lead_time_module, real_demand_sampler):
         """Run 30-step random rollout and check all major invariants at each step."""
         seed = 0
         B = 32
@@ -521,8 +551,15 @@ class TestMultiStepStress:
 
         for t in range(30):
             actions = _random_actions(B, graph.num_actions, graph, max_qty=30.0)
-            step(st, actions, graph, real_demand_sampler, lead_time_module,
-                 episode_length=100, generator=gen)
+            step(
+                st,
+                actions,
+                graph,
+                real_demand_sampler,
+                lead_time_module,
+                episode_length=100,
+                generator=gen,
+            )
 
             assert (st.inventory >= -1e-5).all(), (
                 f"seed={seed}, step={t}: inventory negative: {st.inventory.min():.6f}"
@@ -530,13 +567,9 @@ class TestMultiStepStress:
             assert (st.pipeline >= -1e-5).all(), (
                 f"seed={seed}, step={t}: pipeline negative: {st.pipeline.min():.6f}"
             )
-            assert (st.lost_sales >= -1e-5).all(), (
-                f"seed={seed}, step={t}: lost_sales negative"
-            )
+            assert (st.lost_sales >= -1e-5).all(), f"seed={seed}, step={t}: lost_sales negative"
             sales = st.demand - st.lost_sales
-            assert (sales >= -1e-5).all(), (
-                f"seed={seed}, step={t}: sales negative"
-            )
+            assert (sales >= -1e-5).all(), f"seed={seed}, step={t}: sales negative"
 
 
 # ---------------------------------------------------------------------------
@@ -601,8 +634,14 @@ class TestGPUInvariants:
         st.pipeline[:, :, :, 2] = 5.0
 
         total_before = st.pipeline.sum().item()
-        step(st, torch.zeros(B, graph.num_actions, device=gpu_device),
-             graph, ds, lt_mod, episode_length=100)
+        step(
+            st,
+            torch.zeros(B, graph.num_actions, device=gpu_device),
+            graph,
+            ds,
+            lt_mod,
+            episode_length=100,
+        )
         total_after = st.pipeline.sum().item()
 
         assert abs(total_after - total_before) < 1e-3, (

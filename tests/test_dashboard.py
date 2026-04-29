@@ -48,26 +48,41 @@ def synthetic_results(tmp_path: Path) -> Path:
         ],
         "metrics": {
             "total_cost": {
-                "mean": 5000.0, "std": 500.0,
-                "q0.05": 4200.0, "q0.5": 5000.0, "q0.95": 5800.0,
+                "mean": 5000.0,
+                "std": 500.0,
+                "q0.05": 4200.0,
+                "q0.5": 5000.0,
+                "q0.95": 5800.0,
             },
             "fill_rate": {
-                "mean": 0.85, "std": 0.05,
-                "q0.05": 0.78, "q0.5": 0.85, "q0.95": 0.92,
+                "mean": 0.85,
+                "std": 0.05,
+                "q0.05": 0.78,
+                "q0.5": 0.85,
+                "q0.95": 0.92,
             },
             "service_level": {
-                "mean": 0.90, "std": 0.03,
-                "q0.05": 0.85, "q0.5": 0.90, "q0.95": 0.95,
+                "mean": 0.90,
+                "std": 0.03,
+                "q0.05": 0.85,
+                "q0.5": 0.90,
+                "q0.95": 0.95,
             },
             "var_95": {"value": 5800.0},
             "cvar_95": {"value": 6100.0},
             "inventory_turns": {
-                "mean": 12.0, "std": 1.5,
-                "q0.05": 9.5, "q0.5": 12.0, "q0.95": 14.5,
+                "mean": 12.0,
+                "std": 1.5,
+                "q0.05": 9.5,
+                "q0.5": 12.0,
+                "q0.95": 14.5,
             },
             "working_capital_proxy": {
-                "mean": 2500.0, "std": 300.0,
-                "q0.05": 2000.0, "q0.5": 2500.0, "q0.95": 3000.0,
+                "mean": 2500.0,
+                "std": 300.0,
+                "q0.05": 2000.0,
+                "q0.5": 2500.0,
+                "q0.95": 3000.0,
             },
         },
     }
@@ -75,21 +90,23 @@ def synthetic_results(tmp_path: Path) -> Path:
         json.dump(summary, f)
 
     # --- episodes.parquet ---
-    episodes = pd.DataFrame({
-        "episode_id": list(range(10)),
-        "seed": [42] * 5 + [123] * 5,
-        "total_cost": [4800 + i * 100 for i in range(10)],
-        "holding_cost": [1000 + i * 20 for i in range(10)],
-        "lost_sales_cost": [2000 + i * 50 for i in range(10)],
-        "fixed_cost": [500 + i * 10 for i in range(10)],
-        "variable_cost": [800 + i * 15 for i in range(10)],
-        "shipping_cost": [500 + i * 5 for i in range(10)],
-        "fill_rate": [0.80 + i * 0.01 for i in range(10)],
-        "service_level": [0.85 + i * 0.01 for i in range(10)],
-        "stockout_events": [0.15 - i * 0.01 for i in range(10)],
-        "inventory_turns": [10.0 + i * 0.5 for i in range(10)],
-        "working_capital_proxy": [2000 + i * 100 for i in range(10)],
-    })
+    episodes = pd.DataFrame(
+        {
+            "episode_id": list(range(10)),
+            "seed": [42] * 5 + [123] * 5,
+            "total_cost": [4800 + i * 100 for i in range(10)],
+            "holding_cost": [1000 + i * 20 for i in range(10)],
+            "lost_sales_cost": [2000 + i * 50 for i in range(10)],
+            "fixed_cost": [500 + i * 10 for i in range(10)],
+            "variable_cost": [800 + i * 15 for i in range(10)],
+            "shipping_cost": [500 + i * 5 for i in range(10)],
+            "fill_rate": [0.80 + i * 0.01 for i in range(10)],
+            "service_level": [0.85 + i * 0.01 for i in range(10)],
+            "stockout_events": [0.15 - i * 0.01 for i in range(10)],
+            "inventory_turns": [10.0 + i * 0.5 for i in range(10)],
+            "working_capital_proxy": [2000 + i * 100 for i in range(10)],
+        }
+    )
     episodes.to_parquet(results_dir / "episodes.parquet", index=False)
 
     # --- node_sku_kpis.parquet ---
@@ -97,13 +114,15 @@ def synthetic_results(tmp_path: Path) -> Path:
     for ep in range(10):
         for node in ["retailer_0", "retailer_1"]:
             for sku in range(3):
-                node_sku_records.append({
-                    "episode_id": ep,
-                    "node": node,
-                    "node_idx": 3 + (0 if node == "retailer_0" else 1),
-                    "sku_idx": sku,
-                    "fill_rate": 0.80 + sku * 0.05 + ep * 0.005,
-                })
+                node_sku_records.append(
+                    {
+                        "episode_id": ep,
+                        "node": node,
+                        "node_idx": 3 + (0 if node == "retailer_0" else 1),
+                        "sku_idx": sku,
+                        "fill_rate": 0.80 + sku * 0.05 + ep * 0.005,
+                    }
+                )
     node_sku_df = pd.DataFrame(node_sku_records)
     node_sku_df.to_parquet(results_dir / "node_sku_kpis.parquet", index=False)
 
@@ -122,8 +141,11 @@ def synthetic_results_with_graph(tmp_path: Path) -> Path:
         "num_seeds": 1,
         "wall_clock_seconds": 0.8,
         "node_labels_by_idx": [
-            "supplier_0", "warehouse_0", "warehouse_1",
-            "retailer_0", "retailer_1",
+            "supplier_0",
+            "warehouse_0",
+            "warehouse_1",
+            "retailer_0",
+            "retailer_1",
         ],
         "edge_labels_by_idx": [
             "supplier_0 \u2192 warehouse_0",
@@ -137,12 +159,18 @@ def synthetic_results_with_graph(tmp_path: Path) -> Path:
         "retailer_node_indices": [3, 4],
         "metrics": {
             "total_cost": {
-                "mean": 5000.0, "std": 500.0,
-                "q0.05": 4200.0, "q0.5": 5000.0, "q0.95": 5800.0,
+                "mean": 5000.0,
+                "std": 500.0,
+                "q0.05": 4200.0,
+                "q0.5": 5000.0,
+                "q0.95": 5800.0,
             },
             "fill_rate": {
-                "mean": 0.85, "std": 0.05,
-                "q0.05": 0.78, "q0.5": 0.85, "q0.95": 0.92,
+                "mean": 0.85,
+                "std": 0.05,
+                "q0.05": 0.78,
+                "q0.5": 0.85,
+                "q0.95": 0.92,
             },
         },
         "graph_nodes": [
@@ -153,72 +181,110 @@ def synthetic_results_with_graph(tmp_path: Path) -> Path:
             {"idx": 4, "id": "retailer_1", "label": "retailer_1", "type": "retailer"},
         ],
         "graph_edges": [
-            {"idx": 0, "source": "supplier_0", "target": "warehouse_0",
-             "label": "supplier_0 \u2192 warehouse_0", "lane_type": "INBOUND",
-             "lead_time_mean": 3.0, "lead_time_std": 0.5},
-            {"idx": 1, "source": "supplier_0", "target": "warehouse_1",
-             "label": "supplier_0 \u2192 warehouse_1", "lane_type": "INBOUND",
-             "lead_time_mean": 3.0, "lead_time_std": 0.5},
-            {"idx": 2, "source": "warehouse_0", "target": "retailer_0",
-             "label": "warehouse_0 \u2192 retailer_0", "lane_type": "DELIVERY",
-             "lead_time_mean": 1.0},
-            {"idx": 3, "source": "warehouse_0", "target": "retailer_1",
-             "label": "warehouse_0 \u2192 retailer_1", "lane_type": "DELIVERY",
-             "lead_time_mean": 1.0},
-            {"idx": 4, "source": "warehouse_1", "target": "retailer_0",
-             "label": "warehouse_1 \u2192 retailer_0", "lane_type": "DELIVERY",
-             "lead_time_mean": 1.0},
-            {"idx": 5, "source": "warehouse_1", "target": "retailer_1",
-             "label": "warehouse_1 \u2192 retailer_1", "lane_type": "DELIVERY",
-             "lead_time_mean": 1.0},
-            {"idx": 6, "source": "warehouse_0", "target": "warehouse_1",
-             "label": "warehouse_0 \u2192 warehouse_1", "lane_type": "TRANSFER",
-             "lead_time_mean": 2.0, "lead_time_std": 0.3},
+            {
+                "idx": 0,
+                "source": "supplier_0",
+                "target": "warehouse_0",
+                "label": "supplier_0 \u2192 warehouse_0",
+                "lane_type": "INBOUND",
+                "lead_time_mean": 3.0,
+                "lead_time_std": 0.5,
+            },
+            {
+                "idx": 1,
+                "source": "supplier_0",
+                "target": "warehouse_1",
+                "label": "supplier_0 \u2192 warehouse_1",
+                "lane_type": "INBOUND",
+                "lead_time_mean": 3.0,
+                "lead_time_std": 0.5,
+            },
+            {
+                "idx": 2,
+                "source": "warehouse_0",
+                "target": "retailer_0",
+                "label": "warehouse_0 \u2192 retailer_0",
+                "lane_type": "DELIVERY",
+                "lead_time_mean": 1.0,
+            },
+            {
+                "idx": 3,
+                "source": "warehouse_0",
+                "target": "retailer_1",
+                "label": "warehouse_0 \u2192 retailer_1",
+                "lane_type": "DELIVERY",
+                "lead_time_mean": 1.0,
+            },
+            {
+                "idx": 4,
+                "source": "warehouse_1",
+                "target": "retailer_0",
+                "label": "warehouse_1 \u2192 retailer_0",
+                "lane_type": "DELIVERY",
+                "lead_time_mean": 1.0,
+            },
+            {
+                "idx": 5,
+                "source": "warehouse_1",
+                "target": "retailer_1",
+                "label": "warehouse_1 \u2192 retailer_1",
+                "lane_type": "DELIVERY",
+                "lead_time_mean": 1.0,
+            },
+            {
+                "idx": 6,
+                "source": "warehouse_0",
+                "target": "warehouse_1",
+                "label": "warehouse_0 \u2192 warehouse_1",
+                "lane_type": "TRANSFER",
+                "lead_time_mean": 2.0,
+                "lead_time_std": 0.3,
+            },
         ],
         "retailer_demand": [
-            {"node": "retailer_0", "node_idx": 3, "sku_id": 1001,
-             "mean": 50.0, "std": 10.0},
-            {"node": "retailer_0", "node_idx": 3, "sku_id": 1002,
-             "mean": 30.0, "std": 5.0},
-            {"node": "retailer_1", "node_idx": 4, "sku_id": 1001,
-             "mean": 40.0, "std": 8.0},
-            {"node": "retailer_1", "node_idx": 4, "sku_id": 1003,
-             "mean": 20.0, "std": 4.0},
+            {"node": "retailer_0", "node_idx": 3, "sku_id": 1001, "mean": 50.0, "std": 10.0},
+            {"node": "retailer_0", "node_idx": 3, "sku_id": 1002, "mean": 30.0, "std": 5.0},
+            {"node": "retailer_1", "node_idx": 4, "sku_id": 1001, "mean": 40.0, "std": 8.0},
+            {"node": "retailer_1", "node_idx": 4, "sku_id": 1003, "mean": 20.0, "std": 4.0},
         ],
     }
     with open(results_dir / "summary.json", "w") as f:
         json.dump(summary, f)
 
-    episodes = pd.DataFrame({
-        "episode_id": list(range(4)),
-        "seed": [42] * 4,
-        "total_cost": [5000 + i * 100 for i in range(4)],
-        "holding_cost": [1000] * 4,
-        "lost_sales_cost": [2000] * 4,
-        "fixed_cost": [500] * 4,
-        "variable_cost": [800] * 4,
-        "shipping_cost": [500] * 4,
-        "fill_rate": [0.85] * 4,
-        "service_level": [0.90] * 4,
-        "stockout_events": [0.10] * 4,
-        "inventory_turns": [12.0] * 4,
-        "working_capital_proxy": [2500.0] * 4,
-    })
+    episodes = pd.DataFrame(
+        {
+            "episode_id": list(range(4)),
+            "seed": [42] * 4,
+            "total_cost": [5000 + i * 100 for i in range(4)],
+            "holding_cost": [1000] * 4,
+            "lost_sales_cost": [2000] * 4,
+            "fixed_cost": [500] * 4,
+            "variable_cost": [800] * 4,
+            "shipping_cost": [500] * 4,
+            "fill_rate": [0.85] * 4,
+            "service_level": [0.90] * 4,
+            "stockout_events": [0.10] * 4,
+            "inventory_turns": [12.0] * 4,
+            "working_capital_proxy": [2500.0] * 4,
+        }
+    )
     episodes.to_parquet(results_dir / "episodes.parquet", index=False)
 
     node_sku_records = []
     for ep in range(4):
         for node, skus in [("retailer_0", [1001, 1002]), ("retailer_1", [1001, 1003])]:
             for sku_id in skus:
-                node_sku_records.append({
-                    "episode_id": ep, "node": node,
-                    "node_idx": 3 if node == "retailer_0" else 4,
-                    "sku_idx": [1001, 1002, 1003].index(sku_id),
-                    "sku_id": sku_id, "fill_rate": 0.85,
-                })
-    pd.DataFrame(node_sku_records).to_parquet(
-        results_dir / "node_sku_kpis.parquet", index=False
-    )
+                node_sku_records.append(
+                    {
+                        "episode_id": ep,
+                        "node": node,
+                        "node_idx": 3 if node == "retailer_0" else 4,
+                        "sku_idx": [1001, 1002, 1003].index(sku_id),
+                        "sku_id": sku_id,
+                        "fill_rate": 0.85,
+                    }
+                )
+    pd.DataFrame(node_sku_records).to_parquet(results_dir / "node_sku_kpis.parquet", index=False)
 
     return results_dir
 
@@ -446,9 +512,7 @@ class TestMissingTrajectories:
             assert response.status_code == 200
             # Should not crash — page renders with info message
 
-    def test_with_trajectory_data(
-        self, synthetic_results_with_trajectories: Path
-    ) -> None:
+    def test_with_trajectory_data(self, synthetic_results_with_trajectories: Path) -> None:
         """Trajectory page should render with dropdowns when trajectories exist."""
         from inventory_lab.dashboard.app import create_app
 
@@ -681,6 +745,7 @@ class TestDemandTrajectoryIndexing:
 
         # Overwrite demand tensor with known values per retailer dimension
         import torch
+
         B, T, N_ret, K = 4, 10, 2, 3
         demand = torch.zeros(B, T, N_ret, K)
         demand[:, :, 0, :] = 100.0  # retailer dim 0 → all 100
@@ -693,9 +758,7 @@ class TestDemandTrajectoryIndexing:
         # Select node=3 (retailer_0) which should map to retailer dim 0
         _inv, demand_fig, _cost, _action = update_trajectories(0, 3, 0)
         demand_y = list(demand_fig.data[0].y)
-        assert all(v == 100.0 for v in demand_y), (
-            f"Expected retailer dim 0 (100.0), got {demand_y}"
-        )
+        assert all(v == 100.0 for v in demand_y), f"Expected retailer dim 0 (100.0), got {demand_y}"
 
         # Select node=4 (retailer_1) which should map to retailer dim 1
         _inv, demand_fig2, _cost, _action = update_trajectories(0, 4, 0)
@@ -859,28 +922,35 @@ class TestAggregateTrajectoryView:
             "node_labels_by_idx": ["supplier_0", "warehouse_0", "retailer_0"],
             "retailer_node_indices": [2],
             "metrics": {
-                "total_cost": {"mean": 100.0, "std": 10.0,
-                               "q0.05": 80.0, "q0.5": 100.0, "q0.95": 120.0},
+                "total_cost": {
+                    "mean": 100.0,
+                    "std": 10.0,
+                    "q0.05": 80.0,
+                    "q0.5": 100.0,
+                    "q0.95": 120.0,
+                },
             },
         }
         with open(results_dir / "summary.json", "w") as f:
             json.dump(summary, f)
 
-        episodes = pd.DataFrame({
-            "episode_id": list(range(50)),
-            "seed": [42] * 50,
-            "total_cost": [100.0] * 50,
-            "holding_cost": [30.0] * 50,
-            "lost_sales_cost": [20.0] * 50,
-            "fixed_cost": [10.0] * 50,
-            "variable_cost": [25.0] * 50,
-            "shipping_cost": [15.0] * 50,
-            "fill_rate": [0.9] * 50,
-            "service_level": [0.95] * 50,
-            "stockout_events": [0.05] * 50,
-            "inventory_turns": [12.0] * 50,
-            "working_capital_proxy": [2500.0] * 50,
-        })
+        episodes = pd.DataFrame(
+            {
+                "episode_id": list(range(50)),
+                "seed": [42] * 50,
+                "total_cost": [100.0] * 50,
+                "holding_cost": [30.0] * 50,
+                "lost_sales_cost": [20.0] * 50,
+                "fixed_cost": [10.0] * 50,
+                "variable_cost": [25.0] * 50,
+                "shipping_cost": [15.0] * 50,
+                "fill_rate": [0.9] * 50,
+                "service_level": [0.95] * 50,
+                "stockout_events": [0.05] * 50,
+                "inventory_turns": [12.0] * 50,
+                "working_capital_proxy": [2500.0] * 50,
+            }
+        )
         episodes.to_parquet(results_dir / "episodes.parquet", index=False)
         pd.DataFrame().to_parquet(results_dir / "node_sku_kpis.parquet", index=False)
 
@@ -1002,7 +1072,8 @@ class TestEligibilityNodeSkuCharts:
         assert trace_names == {"SKU 1001", "SKU 1002", "SKU 1003"}
 
     def test_legacy_heatmap_no_none_cells(
-        self, synthetic_results: Path,
+        self,
+        synthetic_results: Path,
     ) -> None:
         """Without eligibility metadata, heatmap should use current behavior
         (no None cells, no shapes)."""
@@ -1018,7 +1089,8 @@ class TestEligibilityNodeSkuCharts:
         assert len(fig.layout.shapes) == 0
 
     def test_legacy_bar_chart_no_none_values(
-        self, synthetic_results: Path,
+        self,
+        synthetic_results: Path,
     ) -> None:
         """Without eligibility metadata, bar chart should use current behavior."""
         from inventory_lab.dashboard.components.figures import fill_rate_by_node_sku
@@ -1043,18 +1115,14 @@ class TestEligibilityNodeSkuCharts:
         # Heatmap should have grey shapes for ineligible cells
         assert len(heat_fig.layout.shapes) >= 1
         # Bar chart should have None values for ineligible SKUs
-        has_none = any(
-            val is None for trace in fill_fig.data for val in trace.x
-        )
+        has_none = any(val is None for trace in fill_fig.data for val in trace.x)
         assert has_none, "Bar chart should have None values for ineligible SKUs"
 
 
 class TestRealizationsPage:
     """Tests for the realized demand & lead-time distributions page."""
 
-    def test_no_trajectories_shows_info_alert(
-        self, synthetic_results: Path
-    ) -> None:
+    def test_no_trajectories_shows_info_alert(self, synthetic_results: Path) -> None:
         """Realizations page renders info alert when trajectories are absent."""
         from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
         from inventory_lab.dashboard.pages.realizations import layout
@@ -1084,9 +1152,7 @@ class TestRealizationsPage:
         assert demand_dropdown is not None, "Demand retailer dropdown missing"
         assert lt_dropdown is not None, "Lead-time edge dropdown missing"
 
-    def test_demand_histogram_global(
-        self, synthetic_results_with_trajectories: Path
-    ) -> None:
+    def test_demand_histogram_global(self, synthetic_results_with_trajectories: Path) -> None:
         """Demand histogram with no filters returns a valid figure."""
         from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
         from inventory_lab.dashboard.pages.realizations import update_demand_histogram
@@ -1134,10 +1200,12 @@ class TestRealizationsPage:
         results_dir = _make_eligibility_results(tmp_path, with_trajectories=True)
         traj_dir = results_dir / "trajectories"
         demand = torch.tensor(
-            [[
-                [[5.0, 11.0, 0.0], [17.0, 0.0, 23.0]],
-                [[7.0, 13.0, 0.0], [19.0, 0.0, 29.0]],
-            ]]
+            [
+                [
+                    [[5.0, 11.0, 0.0], [17.0, 0.0, 23.0]],
+                    [[7.0, 13.0, 0.0], [19.0, 0.0, 29.0]],
+                ]
+            ]
         )
         torch.save(demand, traj_dir / "demand.pt")
 
@@ -1150,12 +1218,17 @@ class TestRealizationsPage:
         fig = update_demand_histogram(-1, -1)
         assert len(fig.data) == 1
         assert sorted(float(x) for x in fig.data[0].x) == [
-            5.0, 7.0, 11.0, 13.0, 17.0, 19.0, 23.0, 29.0,
+            5.0,
+            7.0,
+            11.0,
+            13.0,
+            17.0,
+            19.0,
+            23.0,
+            29.0,
         ]
 
-    def test_demand_histogram_excludes_ineligible_zero_demand_for_sku(
-        self, tmp_path: Path
-    ) -> None:
+    def test_demand_histogram_excludes_ineligible_zero_demand_for_sku(self, tmp_path: Path) -> None:
         """SKU-filtered demand histogram should only include eligible retailers."""
         from inventory_lab.dashboard.app import create_app
         from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
@@ -1163,10 +1236,12 @@ class TestRealizationsPage:
         results_dir = _make_eligibility_results(tmp_path, with_trajectories=True)
         traj_dir = results_dir / "trajectories"
         demand = torch.tensor(
-            [[
-                [[5.0, 11.0, 0.0], [17.0, 0.0, 23.0]],
-                [[7.0, 13.0, 0.0], [19.0, 0.0, 29.0]],
-            ]]
+            [
+                [
+                    [[5.0, 11.0, 0.0], [17.0, 0.0, 23.0]],
+                    [[7.0, 13.0, 0.0], [19.0, 0.0, 29.0]],
+                ]
+            ]
         )
         torch.save(demand, traj_dir / "demand.pt")
 
@@ -1180,9 +1255,7 @@ class TestRealizationsPage:
         assert len(fig.data) == 1
         assert sorted(float(x) for x in fig.data[0].x) == [11.0, 13.0]
 
-    def test_lead_time_histogram_global(
-        self, synthetic_results_with_trajectories: Path
-    ) -> None:
+    def test_lead_time_histogram_global(self, synthetic_results_with_trajectories: Path) -> None:
         """Lead-time histogram with no filters returns a valid figure."""
         from inventory_lab.dashboard.data_loader import load_artifacts, set_cached_data
         from inventory_lab.dashboard.pages.realizations import update_lead_time_histogram
@@ -1221,9 +1294,7 @@ class TestRealizationsPage:
         fig = update_lead_time_histogram(0, 0)
         assert "SKU" in fig.layout.title.text
 
-    def test_edge_labels_loaded(
-        self, synthetic_results_with_trajectories: Path
-    ) -> None:
+    def test_edge_labels_loaded(self, synthetic_results_with_trajectories: Path) -> None:
         """DashboardData should parse edge_labels_by_idx from summary."""
         from inventory_lab.dashboard.data_loader import load_artifacts
 
@@ -1240,9 +1311,7 @@ class TestRealizationsPage:
         fig = distribution_histogram(np.array([]), "Empty", "X")
         assert len(fig.layout.annotations) > 0
 
-    def test_realizations_no_lead_times_shows_warning(
-        self, tmp_path: Path
-    ) -> None:
+    def test_realizations_no_lead_times_shows_warning(self, tmp_path: Path) -> None:
         """When trajectories exist but lead_times.pt is missing, show warning."""
         results_dir = tmp_path / "results" / "no_lt" / "20260409_120000"
         results_dir.mkdir(parents=True)
@@ -1254,28 +1323,36 @@ class TestRealizationsPage:
             "node_labels_by_idx": ["supplier_0", "retailer_0"],
             "retailer_node_indices": [1],
             "metrics": {
-                "total_cost": {"mean": 100.0, "std": 10.0,
-                               "q0.05": 80.0, "q0.5": 100.0, "q0.95": 120.0},
+                "total_cost": {
+                    "mean": 100.0,
+                    "std": 10.0,
+                    "q0.05": 80.0,
+                    "q0.5": 100.0,
+                    "q0.95": 120.0,
+                },
             },
         }
         import json
+
         with open(results_dir / "summary.json", "w") as f:
             json.dump(summary, f)
-        episodes = pd.DataFrame({
-            "episode_id": list(range(4)),
-            "seed": [42] * 4,
-            "total_cost": [100.0] * 4,
-            "holding_cost": [30.0] * 4,
-            "lost_sales_cost": [20.0] * 4,
-            "fixed_cost": [10.0] * 4,
-            "variable_cost": [25.0] * 4,
-            "shipping_cost": [15.0] * 4,
-            "fill_rate": [0.9] * 4,
-            "service_level": [0.95] * 4,
-            "stockout_events": [0.05] * 4,
-            "inventory_turns": [12.0] * 4,
-            "working_capital_proxy": [2500.0] * 4,
-        })
+        episodes = pd.DataFrame(
+            {
+                "episode_id": list(range(4)),
+                "seed": [42] * 4,
+                "total_cost": [100.0] * 4,
+                "holding_cost": [30.0] * 4,
+                "lost_sales_cost": [20.0] * 4,
+                "fixed_cost": [10.0] * 4,
+                "variable_cost": [25.0] * 4,
+                "shipping_cost": [15.0] * 4,
+                "fill_rate": [0.9] * 4,
+                "service_level": [0.95] * 4,
+                "stockout_events": [0.05] * 4,
+                "inventory_turns": [12.0] * 4,
+                "working_capital_proxy": [2500.0] * 4,
+            }
+        )
         episodes.to_parquet(results_dir / "episodes.parquet", index=False)
         pd.DataFrame().to_parquet(results_dir / "node_sku_kpis.parquet", index=False)
         traj_dir = results_dir / "trajectories"
@@ -1311,9 +1388,7 @@ class TestRealizationsPage:
 class TestGraphView:
     """Tests for network graph visualization on the overview page."""
 
-    def test_data_loader_parses_graph_metadata(
-        self, synthetic_results_with_graph: Path
-    ) -> None:
+    def test_data_loader_parses_graph_metadata(self, synthetic_results_with_graph: Path) -> None:
         """DashboardData should contain graph_nodes, graph_edges, retailer_demand."""
         from inventory_lab.dashboard.data_loader import load_artifacts
 
@@ -1324,9 +1399,7 @@ class TestGraphView:
         assert data.graph_nodes[0]["type"] == "supplier"
         assert data.graph_edges[0]["lead_time_mean"] == 3.0
 
-    def test_overview_renders_graph_component(
-        self, synthetic_results_with_graph: Path
-    ) -> None:
+    def test_overview_renders_graph_component(self, synthetic_results_with_graph: Path) -> None:
         """Overview layout should include the Cytoscape graph component."""
         from inventory_lab.dashboard.app import create_app
 
@@ -1388,9 +1461,14 @@ class TestGraphView:
         from inventory_lab.dashboard.pages.overview import update_retailer_detail
 
         # Simulate selecting retailer_0
-        result = update_retailer_detail([{
-            "id": "retailer_0", "node_type": "retailer",
-        }])
+        result = update_retailer_detail(
+            [
+                {
+                    "id": "retailer_0",
+                    "node_type": "retailer",
+                }
+            ]
+        )
 
         # Should contain per-SKU demand table with values
         result_text = _component_text(result)
@@ -1408,16 +1486,19 @@ class TestGraphView:
 
         from inventory_lab.dashboard.pages.overview import update_retailer_detail
 
-        result = update_retailer_detail([{
-            "id": "warehouse_0", "node_type": "warehouse",
-        }])
+        result = update_retailer_detail(
+            [
+                {
+                    "id": "warehouse_0",
+                    "node_type": "warehouse",
+                }
+            ]
+        )
         result_text = _component_text(result)
         assert "Warehouse 0" in result_text
         assert "retailer" in result_text.lower()
 
-    def test_empty_selection_shows_default(
-        self, synthetic_results_with_graph: Path
-    ) -> None:
+    def test_empty_selection_shows_default(self, synthetic_results_with_graph: Path) -> None:
         """No selection should show the default message."""
         from inventory_lab.dashboard.app import create_app
 
@@ -1475,9 +1556,7 @@ def _component_text(component: Any) -> str:
     return " ".join(parts)
 
 
-def _make_eligibility_results(
-    tmp_path: Path, *, with_trajectories: bool = False
-) -> Path:
+def _make_eligibility_results(tmp_path: Path, *, with_trajectories: bool = False) -> Path:
     """Create synthetic results with eligibility metadata."""
     results_dir = tmp_path / "results" / "elig_test" / "20260331_120000"
     results_dir.mkdir(parents=True)
@@ -1488,8 +1567,11 @@ def _make_eligibility_results(
         "num_seeds": 1,
         "wall_clock_seconds": 0.5,
         "node_labels_by_idx": [
-            "supplier_0", "warehouse_0", "warehouse_1",
-            "retailer_0", "retailer_1",
+            "supplier_0",
+            "warehouse_0",
+            "warehouse_1",
+            "retailer_0",
+            "retailer_1",
         ],
         "sku_ids_by_idx": [1001, 1002, 1003],
         "serviceable_sku_ids_by_node": {
@@ -1501,47 +1583,63 @@ def _make_eligibility_results(
         },
         "retailer_node_indices": [3, 4],
         "metrics": {
-            "total_cost": {"mean": 5000.0, "std": 500.0,
-                           "q0.05": 4200.0, "q0.5": 5000.0, "q0.95": 5800.0},
-            "fill_rate": {"mean": 0.85, "std": 0.05,
-                          "q0.05": 0.78, "q0.5": 0.85, "q0.95": 0.92},
+            "total_cost": {
+                "mean": 5000.0,
+                "std": 500.0,
+                "q0.05": 4200.0,
+                "q0.5": 5000.0,
+                "q0.95": 5800.0,
+            },
+            "fill_rate": {"mean": 0.85, "std": 0.05, "q0.05": 0.78, "q0.5": 0.85, "q0.95": 0.92},
         },
     }
     with open(results_dir / "summary.json", "w") as f:
         json.dump(summary, f)
 
-    episodes = pd.DataFrame({
-        "episode_id": list(range(4)),
-        "seed": [42] * 4,
-        "total_cost": [5000 + i * 100 for i in range(4)],
-        "holding_cost": [1000] * 4,
-        "lost_sales_cost": [2000] * 4,
-        "fixed_cost": [500] * 4,
-        "variable_cost": [800] * 4,
-        "shipping_cost": [500] * 4,
-        "fill_rate": [0.85] * 4,
-        "service_level": [0.90] * 4,
-        "stockout_events": [0.10] * 4,
-        "inventory_turns": [12.0] * 4,
-        "working_capital_proxy": [2500.0] * 4,
-    })
+    episodes = pd.DataFrame(
+        {
+            "episode_id": list(range(4)),
+            "seed": [42] * 4,
+            "total_cost": [5000 + i * 100 for i in range(4)],
+            "holding_cost": [1000] * 4,
+            "lost_sales_cost": [2000] * 4,
+            "fixed_cost": [500] * 4,
+            "variable_cost": [800] * 4,
+            "shipping_cost": [500] * 4,
+            "fill_rate": [0.85] * 4,
+            "service_level": [0.90] * 4,
+            "stockout_events": [0.10] * 4,
+            "inventory_turns": [12.0] * 4,
+            "working_capital_proxy": [2500.0] * 4,
+        }
+    )
     episodes.to_parquet(results_dir / "episodes.parquet", index=False)
 
     node_sku_records = []
     # Only serviceable pairs
     for ep in range(4):
         for sku_id in [1001, 1002]:
-            node_sku_records.append({
-                "episode_id": ep, "node": "retailer_0", "node_idx": 3,
-                "sku_idx": [1001, 1002, 1003].index(sku_id),
-                "sku_id": sku_id, "fill_rate": 0.85,
-            })
+            node_sku_records.append(
+                {
+                    "episode_id": ep,
+                    "node": "retailer_0",
+                    "node_idx": 3,
+                    "sku_idx": [1001, 1002, 1003].index(sku_id),
+                    "sku_id": sku_id,
+                    "fill_rate": 0.85,
+                }
+            )
         for sku_id in [1001, 1003]:
-            node_sku_records.append({
-                "episode_id": ep, "node": "retailer_1", "node_idx": 4,
-                "sku_idx": [1001, 1002, 1003].index(sku_id),
-                "sku_id": sku_id, "fill_rate": 0.80,
-            })
+            node_sku_records.append(
+                {
+                    "episode_id": ep,
+                    "node": "retailer_1",
+                    "node_idx": 4,
+                    "sku_idx": [1001, 1002, 1003].index(sku_id),
+                    "sku_id": sku_id,
+                    "fill_rate": 0.80,
+                }
+            )
     node_sku_df = pd.DataFrame(node_sku_records)
     node_sku_df.to_parquet(results_dir / "node_sku_kpis.parquet", index=False)
 

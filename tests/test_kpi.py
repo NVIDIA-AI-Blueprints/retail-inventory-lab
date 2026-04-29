@@ -152,8 +152,10 @@ class TestFillRate:
             kpis["fill_rate"], torch.ones(B, device=device), atol=1e-5, rtol=0.0
         )
         torch.testing.assert_close(
-            kpis["fill_rate_by_node_sku"], torch.ones_like(kpis["fill_rate_by_node_sku"]),
-            atol=1e-5, rtol=0.0,
+            kpis["fill_rate_by_node_sku"],
+            torch.ones_like(kpis["fill_rate_by_node_sku"]),
+            atol=1e-5,
+            rtol=0.0,
         )
 
     def test_zero_fill_rate(self, graph):
@@ -216,7 +218,7 @@ class TestFillRate:
         state.time_step[:] = 10
 
         state.cumulative_demand[0] = 100.0
-        state.cumulative_lost_sales[0] = 0.0   # env 0: perfect fill
+        state.cumulative_lost_sales[0] = 0.0  # env 0: perfect fill
 
         state.cumulative_demand[1] = 100.0
         state.cumulative_lost_sales[1] = 100.0  # env 1: zero fill
@@ -329,11 +331,14 @@ class TestCostKpis:
         device = _dev(graph)
         state = _make_state(B, graph)
         state.time_step[:] = 8
-        costs = torch.tensor([
-            [1.0, 2.0, 3.0, 4.0, 5.0],
-            [6.0, 7.0, 8.0, 9.0, 10.0],
-            [11.0, 12.0, 13.0, 14.0, 15.0],
-        ], device=device)
+        costs = torch.tensor(
+            [
+                [1.0, 2.0, 3.0, 4.0, 5.0],
+                [6.0, 7.0, 8.0, 9.0, 10.0],
+                [11.0, 12.0, 13.0, 14.0, 15.0],
+            ],
+            device=device,
+        )
         state.cumulative_costs_by_component[:] = costs
 
         kpis = compute_episode_kpis(state, graph)
@@ -537,8 +542,16 @@ class TestEndToEndKpis:
 
         for _ in range(T):
             actions = torch.zeros(B, graph.num_actions, device=device)
-            step(state, actions, graph, demand_sampler, lt_module,
-                 episode_length=T, cost_module=cost_module, generator=gen)
+            step(
+                state,
+                actions,
+                graph,
+                demand_sampler,
+                lt_module,
+                episode_length=T,
+                cost_module=cost_module,
+                generator=gen,
+            )
 
         kpis = compute_episode_kpis(state, graph, cost_module=cost_module)
 
@@ -547,9 +560,7 @@ class TestEndToEndKpis:
 
         # With large initial stock and zero actions, demand should be served.
         # Fill rate should be close to 1 (demand ≤ inventory each step).
-        assert (kpis["fill_rate"] > 0.9).all(), (
-            f"Expected fill_rate > 0.9, got {kpis['fill_rate']}"
-        )
+        assert (kpis["fill_rate"] > 0.9).all(), f"Expected fill_rate > 0.9, got {kpis['fill_rate']}"
 
         # Service level close to 1.
         assert (kpis["service_level"] > 0.9).all()
@@ -610,13 +621,19 @@ class TestEndToEndKpis:
         running_cost = torch.zeros(B, device=device)
         for _ in range(T):
             actions = torch.zeros(B, graph.num_actions, device=device)
-            reward = step(state, actions, graph, demand_sampler, lt_module,
-                          episode_length=T, cost_module=cost_module, generator=gen)
+            reward = step(
+                state,
+                actions,
+                graph,
+                demand_sampler,
+                lt_module,
+                episode_length=T,
+                cost_module=cost_module,
+                generator=gen,
+            )
             running_cost += -reward
 
-        torch.testing.assert_close(
-            state.cumulative_cost, running_cost, atol=1e-4, rtol=0.0
-        )
+        torch.testing.assert_close(state.cumulative_cost, running_cost, atol=1e-4, rtol=0.0)
 
 
 # ---------------------------------------------------------------------------

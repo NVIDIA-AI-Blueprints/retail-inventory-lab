@@ -50,17 +50,11 @@ class ExecutionConfig(BaseModel):
     @model_validator(mode="after")
     def _mode_matches_flags(self) -> ExecutionConfig:
         if self.mode == "baseline_only" and self.enable_training:
-            raise ValueError(
-                "mode='baseline_only' conflicts with enable_training=True"
-            )
+            raise ValueError("mode='baseline_only' conflicts with enable_training=True")
         if self.mode == "train" and not self.enable_training:
-            raise ValueError(
-                "mode='train' requires enable_training=True"
-            )
+            raise ValueError("mode='train' requires enable_training=True")
         if self.mode == "evaluate" and self.enable_training:
-            raise ValueError(
-                "mode='evaluate' conflicts with enable_training=True"
-            )
+            raise ValueError("mode='evaluate' conflicts with enable_training=True")
         return self
 
 
@@ -224,9 +218,7 @@ def validate_experiment_consistency(
 
     # Retailer names from graph
     retailer_names = {
-        graph.node_idx_to_name[i]
-        for i in range(graph.num_nodes)
-        if graph.retailer_mask[i]
+        graph.node_idx_to_name[i] for i in range(graph.num_nodes) if graph.retailer_mask[i]
     }
 
     serviceable_skus_by_node = graph.serviceable_skus_by_node()
@@ -236,8 +228,7 @@ def validate_experiment_consistency(
     for name in config.demand.target_nodes:
         if name not in retailer_names:
             errors.append(
-                f"Demand target_node '{name}' not in graph retailer nodes: "
-                f"{sorted(retailer_names)}"
+                f"Demand target_node '{name}' not in graph retailer nodes: {sorted(retailer_names)}"
             )
             continue
         demand_params = config.demand.target_nodes[name]
@@ -273,8 +264,7 @@ def validate_experiment_consistency(
     for name in config.policy.parameters:
         if name not in node_names:
             errors.append(
-                f"Policy parameter node '{name}' not in graph nodes: "
-                f"{sorted(node_names)}"
+                f"Policy parameter node '{name}' not in graph nodes: {sorted(node_names)}"
             )
             continue
         serviceable = serviceable_skus_by_node.get(name, set())
@@ -303,9 +293,7 @@ def validate_experiment_consistency(
 
     # Initial inventory: reject ineligible SKU entries
     supplier_names = {
-        graph.node_idx_to_name[i]
-        for i in range(graph.num_nodes)
-        if graph.supplier_mask[i]
+        graph.node_idx_to_name[i] for i in range(graph.num_nodes) if graph.supplier_mask[i]
     }
     inv_cfg = config.simulator.initial_inventory
     if inv_cfg is not None:
@@ -313,8 +301,7 @@ def validate_experiment_consistency(
         for node_name, value in extra.items():
             if node_name not in node_names:
                 errors.append(
-                    f"Initial inventory node '{node_name}' not in graph nodes: "
-                    f"{sorted(node_names)}"
+                    f"Initial inventory node '{node_name}' not in graph nodes: {sorted(node_names)}"
                 )
                 continue
             if node_name in supplier_names:
@@ -347,32 +334,26 @@ def validate_experiment_consistency(
     for name in config.cost.holding_cost:
         if name not in node_names:
             errors.append(
-                f"Cost holding_cost node '{name}' not in graph nodes: "
-                f"{sorted(node_names)}"
+                f"Cost holding_cost node '{name}' not in graph nodes: {sorted(node_names)}"
             )
 
     for name in config.cost.lost_sales_penalty:
         if name not in node_names:
             errors.append(
-                f"Cost lost_sales_penalty node '{name}' not in graph nodes: "
-                f"{sorted(node_names)}"
+                f"Cost lost_sales_penalty node '{name}' not in graph nodes: {sorted(node_names)}"
             )
 
     for name in config.cost.fixed_order_cost:
         if name not in node_names:
             errors.append(
-                f"Cost fixed_order_cost node '{name}' not in graph nodes: "
-                f"{sorted(node_names)}"
+                f"Cost fixed_order_cost node '{name}' not in graph nodes: {sorted(node_names)}"
             )
 
     # Lead-time edge_overrides keys must be valid edge IDs
     edge_ids = set(graph.edge_id_to_idx.keys())
     for eid in config.lead_time.edge_overrides:
         if eid not in edge_ids:
-            errors.append(
-                f"Lead-time edge_override '{eid}' not in graph edges: "
-                f"{sorted(edge_ids)}"
-            )
+            errors.append(f"Lead-time edge_override '{eid}' not in graph edges: {sorted(edge_ids)}")
 
     # Lead-time edge_groups keys should match graph lane_type values
     from inventory_lab.graph.types import LANE_TYPE_MAP

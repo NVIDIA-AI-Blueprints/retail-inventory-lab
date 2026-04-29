@@ -58,22 +58,27 @@ def _build_graph_section(data: Any) -> list[Any]:
             "Click a retailer node to see per-SKU demand parameters.",
             className="text-muted small",
         ),
-        dbc.Row([
-            dbc.Col(graph_component, md=8),
-            dbc.Col(
-                dbc.Card([
-                    dbc.CardHeader("Retailer Demand Detail"),
-                    dbc.CardBody(
-                        html.Div(
-                            "Select a retailer node to view demand parameters.",
-                            id="overview-retailer-detail",
-                            className="text-muted",
-                        ),
+        dbc.Row(
+            [
+                dbc.Col(graph_component, md=8),
+                dbc.Col(
+                    dbc.Card(
+                        [
+                            dbc.CardHeader("Retailer Demand Detail"),
+                            dbc.CardBody(
+                                html.Div(
+                                    "Select a retailer node to view demand parameters.",
+                                    id="overview-retailer-detail",
+                                    className="text-muted",
+                                ),
+                            ),
+                        ]
                     ),
-                ]),
-                md=4,
-            ),
-        ], className="mb-4"),
+                    md=4,
+                ),
+            ],
+            className="mb-4",
+        ),
     ]
 
 
@@ -89,10 +94,12 @@ def layout() -> html.Div:
         value_str = kpi_card_value(stats) if stats else "-"
         cards.append(
             dbc.Col(
-                dbc.Card([
-                    dbc.CardHeader(label),
-                    dbc.CardBody(html.H4(value_str, className="card-title")),
-                ]),
+                dbc.Card(
+                    [
+                        dbc.CardHeader(label),
+                        dbc.CardBody(html.H4(value_str, className="card-title")),
+                    ]
+                ),
                 md=2,
             )
         )
@@ -104,17 +111,21 @@ def layout() -> html.Div:
     # Graph section
     graph_section = _build_graph_section(data)
 
-    return html.Div([
-        html.H3(f"Evaluation Overview — {exp_name}"),
-        html.P(f"{num_eps} episodes"),
-        html.Hr(),
-        dbc.Row(cards, className="mb-4"),
-        dbc.Row([
-            dbc.Col(dcc.Graph(figure=cost_decomposition_bar(data.episodes)), md=6),
-            dbc.Col(dcc.Graph(figure=cost_waterfall(data.episodes)), md=6),
-        ]),
-        *graph_section,
-    ])
+    return html.Div(
+        [
+            html.H3(f"Evaluation Overview — {exp_name}"),
+            html.P(f"{num_eps} episodes"),
+            html.Hr(),
+            dbc.Row(cards, className="mb-4"),
+            dbc.Row(
+                [
+                    dbc.Col(dcc.Graph(figure=cost_decomposition_bar(data.episodes)), md=6),
+                    dbc.Col(dcc.Graph(figure=cost_waterfall(data.episodes)), md=6),
+                ]
+            ),
+            *graph_section,
+        ]
+    )
 
 
 @callback(
@@ -135,23 +146,25 @@ def update_retailer_detail(
 
     if node_type != "retailer":
         display = format_node_display_name(node_id)
-        return html.Div([
-            html.P(f"{display} ({node_type})", className="fw-bold"),
-            html.P("Select a retailer node to see demand detail.", className="text-muted"),
-        ])
+        return html.Div(
+            [
+                html.P(f"{display} ({node_type})", className="fw-bold"),
+                html.P("Select a retailer node to see demand detail.", className="text-muted"),
+            ]
+        )
 
     data = get_cached_data()
-    demand_for_node = [
-        d for d in data.retailer_demand if d.get("node") == node_id
-    ]
+    demand_for_node = [d for d in data.retailer_demand if d.get("node") == node_id]
 
     display_name = format_node_display_name(node_id)
 
     if not demand_for_node:
-        return html.Div([
-            html.P(display_name, className="fw-bold"),
-            html.P("No demand parameters available.", className="text-muted"),
-        ])
+        return html.Div(
+            [
+                html.P(display_name, className="fw-bold"),
+                html.P("No demand parameters available.", className="text-muted"),
+            ]
+        )
 
     # Build a table of per-SKU demand parameters
     rows = []
@@ -159,21 +172,34 @@ def update_retailer_detail(
         sku = d.get("sku_id")
         sku_label = f"SKU {sku}" if sku is not None else "All SKUs"
         rows.append(
-            html.Tr([
-                html.Td(sku_label),
-                html.Td(f"{d['mean']:.1f}"),
-                html.Td(f"{d['std']:.1f}"),
-            ])
+            html.Tr(
+                [
+                    html.Td(sku_label),
+                    html.Td(f"{d['mean']:.1f}"),
+                    html.Td(f"{d['std']:.1f}"),
+                ]
+            )
         )
 
-    return html.Div([
-        html.P(display_name, className="fw-bold mb-2"),
-        dbc.Table([
-            html.Thead(html.Tr([
-                html.Th("SKU"),
-                html.Th("\u03bc"),
-                html.Th("\u03c3"),
-            ])),
-            html.Tbody(rows),
-        ], bordered=True, size="sm", className="mb-0"),
-    ])
+    return html.Div(
+        [
+            html.P(display_name, className="fw-bold mb-2"),
+            dbc.Table(
+                [
+                    html.Thead(
+                        html.Tr(
+                            [
+                                html.Th("SKU"),
+                                html.Th("\u03bc"),
+                                html.Th("\u03c3"),
+                            ]
+                        )
+                    ),
+                    html.Tbody(rows),
+                ],
+                bordered=True,
+                size="sm",
+                className="mb-0",
+            ),
+        ]
+    )

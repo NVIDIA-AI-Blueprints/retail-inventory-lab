@@ -75,9 +75,7 @@ class RunningMeanStd:
                 batch = batch.unsqueeze(0)
             batch_mean = batch.mean(dim=0)
             batch_var = (
-                batch.var(dim=0, correction=0)
-                if batch.shape[0] > 1
-                else torch.zeros_like(self.var)
+                batch.var(dim=0, correction=0) if batch.shape[0] > 1 else torch.zeros_like(self.var)
             )
             batch_count = torch.tensor(
                 float(batch.shape[0]), device=self.device, dtype=torch.float64
@@ -88,11 +86,7 @@ class RunningMeanStd:
         new_mean = self.mean + delta * batch_count / total_count.float()
         m_a = self.var * self.count.float()
         m_b = batch_var * batch_count
-        m2 = (
-            m_a + m_b
-            + delta.pow(2) * self.count.float() * batch_count
-            / total_count.float()
-        )
+        m2 = m_a + m_b + delta.pow(2) * self.count.float() * batch_count / total_count.float()
         new_var = m2 / total_count.float()
 
         self.mean = new_mean
@@ -189,32 +183,16 @@ class RolloutBuffer:
         self.total_size = num_envs * rollout_length
 
         # Pre-allocate storage — shape (T, B, ...) for cache-friendly sequential writes
-        self.observations = torch.zeros(
-            rollout_length, num_envs, obs_dim, device=self.device
-        )
-        self.actions = torch.zeros(
-            rollout_length, num_envs, action_dim, device=self.device
-        )
-        self.log_probs = torch.zeros(
-            rollout_length, num_envs, device=self.device
-        )
-        self.rewards = torch.zeros(
-            rollout_length, num_envs, device=self.device
-        )
-        self.values = torch.zeros(
-            rollout_length, num_envs, device=self.device
-        )
-        self.dones = torch.zeros(
-            rollout_length, num_envs, dtype=torch.bool, device=self.device
-        )
+        self.observations = torch.zeros(rollout_length, num_envs, obs_dim, device=self.device)
+        self.actions = torch.zeros(rollout_length, num_envs, action_dim, device=self.device)
+        self.log_probs = torch.zeros(rollout_length, num_envs, device=self.device)
+        self.rewards = torch.zeros(rollout_length, num_envs, device=self.device)
+        self.values = torch.zeros(rollout_length, num_envs, device=self.device)
+        self.dones = torch.zeros(rollout_length, num_envs, dtype=torch.bool, device=self.device)
 
         # Computed by compute_gae()
-        self.advantages = torch.zeros(
-            rollout_length, num_envs, device=self.device
-        )
-        self.returns = torch.zeros(
-            rollout_length, num_envs, device=self.device
-        )
+        self.advantages = torch.zeros(rollout_length, num_envs, device=self.device)
+        self.returns = torch.zeros(rollout_length, num_envs, device=self.device)
 
         self._step = 0
 
@@ -259,11 +237,7 @@ class RolloutBuffer:
             nonterminal = (~self.dones[t]).float()
             next_val = next_value if t == self.rollout_length - 1 else self.values[t + 1]
 
-            delta = (
-                self.rewards[t]
-                + self.gamma * next_val * nonterminal
-                - self.values[t]
-            )
+            delta = self.rewards[t] + self.gamma * next_val * nonterminal - self.values[t]
             gae = delta + self.gamma * self.gae_lambda * nonterminal * gae
             self.advantages[t] = gae
 

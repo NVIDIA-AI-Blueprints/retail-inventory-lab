@@ -136,9 +136,7 @@ def build_obs(
         pipe_per_node = pipe_buffer
         pipe_per_node.zero_()
     else:
-        pipe_per_node = torch.zeros(
-            B, N, K, dtype=torch.float32, device=state.inventory.device
-        )
+        pipe_per_node = torch.zeros(B, N, K, dtype=torch.float32, device=state.inventory.device)
     pipe_per_node.scatter_add_(1, dst_expanded, pipe_per_edge)  # (B, N, K)
     pipe_flat = pipe_per_node.reshape(B, -1)  # (B, N*K)
     if config.pipeline_scale != 1.0:
@@ -151,9 +149,7 @@ def build_obs(
 
     # --- Normalised time index: (B,) -> (B, 1) ---
     if config.episode_length is not None and config.episode_length > 0:
-        time_feat = (
-            state.time_step.float() / config.episode_length
-        ).unsqueeze(-1)  # (B, 1)
+        time_feat = (state.time_step.float() / config.episode_length).unsqueeze(-1)  # (B, 1)
     else:
         time_feat = state.time_step.float().unsqueeze(-1)  # (B, 1)
 
@@ -173,9 +169,7 @@ def build_obs(
             )
             mask = mask_buffer
         else:
-            mask = torch.ones(
-                B, F, dtype=torch.float32, device=state.inventory.device
-            )
+            mask = torch.ones(B, F, dtype=torch.float32, device=state.inventory.device)
         parts.append(mask)
 
     return torch.cat(parts, dim=-1)

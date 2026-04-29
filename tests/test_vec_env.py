@@ -256,7 +256,7 @@ class TestEpisodeLifecycle:
             if t < T - 1:
                 assert not terminated.any(), f"Premature termination at step {t}"
             else:
-                assert terminated.all(), f"Not all terminated at step {T-1}"
+                assert terminated.all(), f"Not all terminated at step {T - 1}"
 
     def test_auto_reset_produces_zero_obs(self, env, graph):
         """After auto-reset, done envs should have zero observation (fresh state)."""

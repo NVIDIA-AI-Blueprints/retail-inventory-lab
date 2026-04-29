@@ -145,7 +145,9 @@ class CompositeTracker:
                 log_model(model, artifact_path=artifact_path, extra_state=extra_state)
             except Exception:
                 _log.warning(
-                    "Tracker %s failed on log_model", type(t).__name__, exc_info=True,
+                    "Tracker %s failed on log_model",
+                    type(t).__name__,
+                    exc_info=True,
                 )
 
     def log_summary(self, summary: dict[str, dict[str, float]]) -> None:

@@ -197,7 +197,11 @@ class TestRoundToInt:
         F = graph.num_actions
         raw = torch.ones(B, F, device=dev) * 1.7
         result = decode_actions(
-            raw, graph, method=NonNegativityMethod.CLAMP, scale=2.0, round_to_int=True,
+            raw,
+            graph,
+            method=NonNegativityMethod.CLAMP,
+            scale=2.0,
+            round_to_int=True,
         )
         torch.testing.assert_close(result, torch.full((B, F), 3.0, device=dev))
 
@@ -291,7 +295,11 @@ class TestSoftplusScale30:
         F = graph.num_actions
         raw = torch.zeros(1, F, device=dev)
         result = decode_actions(
-            raw, graph, method=NonNegativityMethod.SOFTPLUS, scale=30.0, round_to_int=True,
+            raw,
+            graph,
+            method=NonNegativityMethod.SOFTPLUS,
+            scale=30.0,
+            round_to_int=True,
         )
         assert (result == 21.0).all()
 
@@ -304,11 +312,15 @@ class TestSoftplusScale30:
         for rv, exp in zip(raw_vals, expected_rounded, strict=True):
             raw = torch.full((1, F), rv, device=dev)
             result = decode_actions(
-                raw, graph, method=NonNegativityMethod.SOFTPLUS,
-                scale=30.0, round_to_int=True,
+                raw,
+                graph,
+                method=NonNegativityMethod.SOFTPLUS,
+                scale=30.0,
+                round_to_int=True,
             )
             torch.testing.assert_close(
-                result[0, 0], torch.tensor(exp, device=dev),
+                result[0, 0],
+                torch.tensor(exp, device=dev),
             )
 
     def test_negative_input_small_output(self, graph):
@@ -317,7 +329,11 @@ class TestSoftplusScale30:
         F = graph.num_actions
         raw = torch.full((1, F), -4.0, device=dev)
         result = decode_actions(
-            raw, graph, method=NonNegativityMethod.SOFTPLUS, scale=30.0, round_to_int=True,
+            raw,
+            graph,
+            method=NonNegativityMethod.SOFTPLUS,
+            scale=30.0,
+            round_to_int=True,
         )
         assert (result <= 1.0).all()
         assert (result >= 0.0).all()
@@ -328,7 +344,11 @@ class TestSoftplusScale30:
         F = graph.num_actions
         raw = torch.randn(4, F, device=dev, requires_grad=True)
         result = decode_actions(
-            raw, graph, method=NonNegativityMethod.SOFTPLUS, scale=30.0, round_to_int=False,
+            raw,
+            graph,
+            method=NonNegativityMethod.SOFTPLUS,
+            scale=30.0,
+            round_to_int=False,
         )
         result.sum().backward()
         assert raw.grad is not None

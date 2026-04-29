@@ -126,13 +126,9 @@ def compile_graph(
         to_nid = int(row["to_node_id"])
 
         if from_nid not in node_id_to_idx:
-            raise ValueError(
-                f"Edge {eid}: from_node_id={from_nid} not in compiled_nodes"
-            )
+            raise ValueError(f"Edge {eid}: from_node_id={from_nid} not in compiled_nodes")
         if to_nid not in node_id_to_idx:
-            raise ValueError(
-                f"Edge {eid}: to_node_id={to_nid} not in compiled_nodes"
-            )
+            raise ValueError(f"Edge {eid}: to_node_id={to_nid} not in compiled_nodes")
 
         lane_str = row["lane_type"].strip().upper()
         if lane_str not in LANE_TYPE_MAP:
@@ -169,9 +165,7 @@ def compile_graph(
     # Step 4: compiled_edge_skus.csv
     # ------------------------------------------------------------------
     edge_skus_rows = _read_csv(csv_dir / "compiled_edge_skus.csv")
-    edge_skus_rows = [
-        r for r in edge_skus_rows if r["compiled_graph_id"] == compiled_graph_id
-    ]
+    edge_skus_rows = [r for r in edge_skus_rows if r["compiled_graph_id"] == compiled_graph_id]
 
     # Build sorted SKU index from unique sku_id values
     all_sku_ids = sorted({int(r["sku_id"]) for r in edge_skus_rows})
@@ -187,9 +181,7 @@ def compile_graph(
     for row in edge_skus_rows:
         eid = row["edge_id"].strip()
         if eid not in edge_id_to_idx:
-            raise ValueError(
-                f"compiled_edge_skus references unknown edge_id '{eid}'"
-            )
+            raise ValueError(f"compiled_edge_skus references unknown edge_id '{eid}'")
         e = edge_id_to_idx[eid]
         k = sku_id_to_idx[int(row["sku_id"])]
         edge_sku_mask_arr[e][k] = True
@@ -200,18 +192,13 @@ def compile_graph(
 
     edge_sku_mask_t = torch.tensor(edge_sku_mask_arr, dtype=torch.bool, device=dev)  # (E,K)
     edge_sku_mask_f32_t = edge_sku_mask_t.to(torch.float32)  # cached for hot-path multiplies
-    edge_costs_t = torch.tensor(edge_costs_arr, dtype=torch.float32, device=dev)     # (E,K)
+    edge_costs_t = torch.tensor(edge_costs_arr, dtype=torch.float32, device=dev)  # (E,K)
 
     # action_edge, action_sku: indices of eligible (edge,SKU) pairs, sorted by (edge, sku)
-    F_pairs = [
-        (e, k)
-        for e in range(E)
-        for k in range(K)
-        if edge_sku_mask_arr[e][k]
-    ]
+    F_pairs = [(e, k) for e in range(E) for k in range(K) if edge_sku_mask_arr[e][k]]
     F = len(F_pairs)
     action_edge_t = torch.tensor([p[0] for p in F_pairs], dtype=torch.int64, device=dev)
-    action_sku_t  = torch.tensor([p[1] for p in F_pairs], dtype=torch.int64, device=dev)
+    action_sku_t = torch.tensor([p[1] for p in F_pairs], dtype=torch.int64, device=dev)
 
     # ------------------------------------------------------------------
     # Derived node masks
@@ -222,9 +209,7 @@ def compile_graph(
     # ------------------------------------------------------------------
     # Padded adjacency lists
     # ------------------------------------------------------------------
-    inbound_edges_t, outbound_edges_t = _build_adjacency(
-        N, E, edge_src_list, edge_dst_list, dev
-    )
+    inbound_edges_t, outbound_edges_t = _build_adjacency(N, E, edge_src_list, edge_dst_list, dev)
 
     # ------------------------------------------------------------------
     # Edge cost/bounds tensors
@@ -240,14 +225,10 @@ def compile_graph(
     # ------------------------------------------------------------------
     cap_constraints_rows = _read_csv(csv_dir / "compiled_capacity_constraints.csv")
     cap_constraints_rows = [
-        r for r in cap_constraints_rows
-        if r["compiled_graph_id"] == compiled_graph_id
+        r for r in cap_constraints_rows if r["compiled_graph_id"] == compiled_graph_id
     ]
     cap_members_rows = _read_csv(csv_dir / "compiled_capacity_constraint_members.csv")
-    cap_members_rows = [
-        r for r in cap_members_rows
-        if r["compiled_graph_id"] == compiled_graph_id
-    ]
+    cap_members_rows = [r for r in cap_members_rows if r["compiled_graph_id"] == compiled_graph_id]
 
     capacity_pools = _build_capacity_pools(
         E, cap_constraints_rows, cap_members_rows, lane_id_to_edge_idx, dev
@@ -404,8 +385,11 @@ def _build_capacity_pools(
         bucket_day_boundaries = torch.zeros(0, dtype=torch.int64, device=device)
         pool_edge_coeff = torch.zeros(E, dtype=torch.float32, device=device)
         return CapacityPools(
-            edge_pool_idx, pool_daily_cap, pool_bucket_daily_caps,
-            bucket_day_boundaries, pool_edge_coeff,
+            edge_pool_idx,
+            pool_daily_cap,
+            pool_bucket_daily_caps,
+            bucket_day_boundaries,
+            pool_edge_coeff,
         )
 
     # Gather pool_ids in sorted order for stable indexing
@@ -456,7 +440,9 @@ def _build_capacity_pools(
 
     pool_daily_cap_t = torch.tensor(pool_avg_daily, dtype=torch.float32, device=device)
     pool_bucket_daily_caps_t = torch.tensor(
-        bucket_daily_caps, dtype=torch.float32, device=device,
+        bucket_daily_caps,
+        dtype=torch.float32,
+        device=device,
     )  # (num_pools, num_buckets)
 
     # Assign each edge to a pool via member table (member_type=LANE).
@@ -506,8 +492,12 @@ def _build_capacity_pools(
     cycle_len = int(day_boundaries[-1]) if day_boundaries else 0
 
     return CapacityPools(
-        edge_pool_idx_t, pool_daily_cap_t, pool_bucket_daily_caps_t,
-        bucket_day_boundaries_t, pool_edge_coeff_t, cycle_len,
+        edge_pool_idx_t,
+        pool_daily_cap_t,
+        pool_bucket_daily_caps_t,
+        bucket_day_boundaries_t,
+        pool_edge_coeff_t,
+        cycle_len,
     )
 
 

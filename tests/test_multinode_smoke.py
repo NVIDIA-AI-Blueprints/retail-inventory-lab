@@ -14,10 +14,7 @@ import pytest
 import torch
 
 SMOKE_EXPERIMENT = (
-    Path(__file__).parent.parent
-    / "configs"
-    / "experiments"
-    / "multinode_smoke_experiment.yaml"
+    Path(__file__).parent.parent / "configs" / "experiments" / "multinode_smoke_experiment.yaml"
 )
 
 

@@ -41,9 +41,7 @@ def _compute_lmax(config: LeadTimeConfig) -> int:
     import math
 
     all_means: list[float] = [g.mean for g in config.edge_groups.values()]
-    all_means += [
-        o.mean for o in config.edge_overrides.values() if o.mean is not None
-    ]
+    all_means += [o.mean for o in config.edge_overrides.values() if o.mean is not None]
     max_mean = max(all_means)
 
     proj = config.integer_projection
@@ -122,7 +120,7 @@ class LeadTimeModule:
         mu_vec = torch.tensor(mu_list, dtype=torch.float32, device=self._device)
         sigma_vec = torch.tensor(sigma_list, dtype=torch.float32, device=self._device)
 
-        self._mu_ek: Tensor = mu_vec.unsqueeze(1).expand(E, K).clone()     # (E, K) float32
+        self._mu_ek: Tensor = mu_vec.unsqueeze(1).expand(E, K).clone()  # (E, K) float32
         self._sigma_ek: Tensor = sigma_vec.unsqueeze(1).expand(E, K).clone()  # (E, K) float32
 
         # Compute L_max from config (not from the compiled graph).
@@ -208,7 +206,9 @@ class LeadTimeModule:
             raw = out
         else:
             raw = torch.empty(
-                batch_size, E, K,
+                batch_size,
+                E,
+                K,
                 dtype=torch.float32,
                 device=self._device,
             )

@@ -108,7 +108,7 @@ class TestCostParameterTensors:
 
     def test_holding_cost_warehouse_positive(self, cost_module, graph):
         """Warehouse holding cost must be positive."""
-        wh_mask = (graph.node_types == 1)  # warehouse
+        wh_mask = graph.node_types == 1  # warehouse
         wh_h = cost_module.holding_costs[wh_mask, :]
         assert (wh_h > 0.0).all()
 
@@ -454,7 +454,7 @@ class TestFullDecompositionAndReward:
           a_bar on E-3 (wh0→ret0), SKU 0 = 10.
         """
         B = 1
-        wh0_idx = graph.node_id_to_idx[2]   # warehouse_0
+        wh0_idx = graph.node_id_to_idx[2]  # warehouse_0
         ret0_idx = graph.node_id_to_idx[4]  # retailer_0
         e3_idx = graph.edge_id_to_idx["E-3"]
 
@@ -501,9 +501,7 @@ class TestFullDecompositionAndReward:
 
         total = costs[0].sum().item()
         expected_total = expected_holding + expected_lost + k_e3 + expected_var + expected_ship
-        assert abs(total - expected_total) < 1e-2, (
-            f"total={total}, expected {expected_total}"
-        )
+        assert abs(total - expected_total) < 1e-2, f"total={total}, expected {expected_total}"
 
     def test_batched_costs_independent(self, cost_module, graph):
         """Different batch entries have independent cost calculations."""
@@ -575,8 +573,15 @@ class TestCostsInTransition:
         state.inventory[:] = 50.0
 
         actions = torch.zeros(B, graph.num_actions, device=device)
-        step(state, actions, graph, demand_sampler, lt_module,
-             episode_length=100, cost_module=cost_module)
+        step(
+            state,
+            actions,
+            graph,
+            demand_sampler,
+            lt_module,
+            episode_length=100,
+            cost_module=cost_module,
+        )
 
         # Holding cost must be positive (inventory > 0).
         assert (state.costs[:, COL_HOLDING] > 0).all()
@@ -626,8 +631,13 @@ class TestCostsInTransition:
 
         actions = torch.zeros(B, graph.num_actions, device=device)
         step(
-            state, actions, graph, demand_sampler, lt_module,
-            episode_length=100, allow_zero_reward=True,
+            state,
+            actions,
+            graph,
+            demand_sampler,
+            lt_module,
+            episode_length=100,
+            allow_zero_reward=True,
         )
 
         assert state.costs.sum().item() == 0.0

@@ -190,11 +190,11 @@ class TestEdgeTopology:
     def test_warehouse_to_dc_edges(self, graph):
         """E-3 through E-7: warehouse -> DC connections."""
         expected = {
-            "E-3": (1, 3),   # wh0 -> dc0
-            "E-4": (1, 5),   # wh0 -> dc2
-            "E-5": (2, 4),   # wh1 -> dc1
-            "E-6": (2, 5),   # wh1 -> dc2
-            "E-7": (2, 3),   # wh1 -> dc0 (secondary)
+            "E-3": (1, 3),  # wh0 -> dc0
+            "E-4": (1, 5),  # wh0 -> dc2
+            "E-5": (2, 4),  # wh1 -> dc1
+            "E-6": (2, 5),  # wh1 -> dc2
+            "E-7": (2, 3),  # wh1 -> dc0 (secondary)
         }
         for eid, (src, dst) in expected.items():
             idx = graph.edge_id_to_idx[eid]
@@ -224,12 +224,12 @@ class TestEdgeTopology:
     def test_secondary_dc_to_retailer_edges(self, graph):
         """E-20 through E-25: secondary cross-region DC -> retailer edges."""
         expected = {
-            "E-20": (3, 10),   # dc0 -> retailer_4
-            "E-21": (3, 14),   # dc0 -> retailer_8
-            "E-22": (4, 6),    # dc1 -> retailer_0
-            "E-23": (4, 14),   # dc1 -> retailer_8
-            "E-24": (5, 9),    # dc2 -> retailer_3
-            "E-25": (5, 13),   # dc2 -> retailer_7
+            "E-20": (3, 10),  # dc0 -> retailer_4
+            "E-21": (3, 14),  # dc0 -> retailer_8
+            "E-22": (4, 6),  # dc1 -> retailer_0
+            "E-23": (4, 14),  # dc1 -> retailer_8
+            "E-24": (5, 9),  # dc2 -> retailer_3
+            "E-25": (5, 13),  # dc2 -> retailer_7
         }
         for eid, (src, dst) in expected.items():
             idx = graph.edge_id_to_idx[eid]
@@ -327,9 +327,7 @@ class TestRolloutSmoke:
         assert result.horizon == 10
 
     @pytest.mark.regression
-    def test_ts1_deterministic_replay(
-        self, graph, demand_sampler, lead_time_module, cost_module
-    ):
+    def test_ts1_deterministic_replay(self, graph, demand_sampler, lead_time_module, cost_module):
         """Same-seed transition.step trajectories on TS1 produce identical state."""
         from inventory_lab.sim.state import SimState
         from inventory_lab.sim.transition import step as sim_step
@@ -347,8 +345,14 @@ class TestRolloutSmoke:
             snapshots: list[torch.Tensor] = []
             for _ in range(8):
                 sim_step(
-                    st, actions, graph, demand_sampler, lead_time_module,
-                    episode_length=20, cost_module=cost_module, generator=gen,
+                    st,
+                    actions,
+                    graph,
+                    demand_sampler,
+                    lead_time_module,
+                    episode_length=20,
+                    cost_module=cost_module,
+                    generator=gen,
                 )
                 snapshots.append(st.inventory.clone())
             return snapshots
@@ -357,7 +361,10 @@ class TestRolloutSmoke:
         traj2 = _run(seed=7)
         for t, (s1, s2) in enumerate(zip(traj1, traj2, strict=True)):
             torch.testing.assert_close(
-                s1, s2, rtol=0.0, atol=0.0,
+                s1,
+                s2,
+                rtol=0.0,
+                atol=0.0,
                 msg=lambda m, t=t: f"TS1 trajectories differ at step {t}: {m}",
             )
 
@@ -390,9 +397,7 @@ class TestRolloutSmoke:
                     atol=0.0,
                 )
 
-    def test_rollout_kpis_valid(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
+    def test_rollout_kpis_valid(self, graph, policy, cost_module, demand_sampler, lead_time_module):
         """One rollout validates KPI keys, cost decomposition, and fill-rate bounds."""
         result = run_rollout(
             num_envs=8,
@@ -477,19 +482,22 @@ class TestTS1LargeScale:
             LeadTimeConfig.model_validate(
                 yaml.safe_load((CONFIGS_DIR / "lead_times" / "fixed_ts1.yaml").open())
             ),
-            graph, device=gpu_device,
+            graph,
+            device=gpu_device,
         )
         dm_mod = DemandSampler(
             DemandConfig.model_validate(
                 yaml.safe_load((CONFIGS_DIR / "demand" / "normal_iid_ts1.yaml").open())
             ),
-            graph, device=gpu_device,
+            graph,
+            device=gpu_device,
         )
         c_mod = CostModule(
             CostConfig.model_validate(
                 yaml.safe_load((CONFIGS_DIR / "costs" / "ts1_costs.yaml").open())
             ),
-            graph, device=gpu_device,
+            graph,
+            device=gpu_device,
         )
         # Smaller (B, T) than baseline TestLargeScale — TS1 per-env tensor
         # footprint is ~20-30x baseline, so 1024 x 90 keeps the test within

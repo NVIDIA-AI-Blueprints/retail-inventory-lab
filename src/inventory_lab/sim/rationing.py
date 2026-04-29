@@ -167,7 +167,7 @@ def proportional_rationing(
     # ------------------------------------------------------------------
     num_pools = graph.capacity_pools.pool_daily_cap.shape[0]
     if num_pools > 0:
-        edge_pool_idx = graph.capacity_pools.edge_pool_idx   # (E,) int64, -1=none
+        edge_pool_idx = graph.capacity_pools.edge_pool_idx  # (E,) int64, -1=none
         pool_edge_coeff = graph.capacity_pools.pool_edge_coeff  # (E,) float32
 
         # Resolve time-bucketed capacity or fall back to averaged cap.
@@ -207,7 +207,7 @@ def proportional_rationing(
 
         # Scale factor per pool: min(1, cap / consumption).
         # pool_daily_cap is (B, P) or (1, P) — broadcasts correctly.
-        pool_scale = (pool_daily_cap / pool_consumption.clamp(min=1e-8))
+        pool_scale = pool_daily_cap / pool_consumption.clamp(min=1e-8)
         pool_scale = pool_scale.clamp_(max=1.0)  # (B, P)
 
         # Map pool scale back to each edge.

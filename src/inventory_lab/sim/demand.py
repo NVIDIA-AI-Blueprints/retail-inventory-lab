@@ -52,9 +52,7 @@ class DemandSampler:
 
         # Build name -> retailer_idx mapping from graph.
         # Retailer indices are 0..N_ret-1 in ascending node-index order.
-        retailer_node_indices: list[int] = (
-            torch.where(graph.retailer_mask)[0].tolist()
-        )
+        retailer_node_indices: list[int] = torch.where(graph.retailer_mask)[0].tolist()
         name_to_ret_idx: dict[str, int] = {
             graph.node_idx_to_name[node_idx]: ret_idx
             for ret_idx, node_idx in enumerate(retailer_node_indices)
@@ -94,7 +92,7 @@ class DemandSampler:
                 mu[ret_idx, :] = params.mean
                 sigma[ret_idx, :] = params.std
 
-        self._mu = mu       # (N_ret, K)
+        self._mu = mu  # (N_ret, K)
         self._sigma = sigma  # (N_ret, K)
         self._N_ret = N_ret
         self._K = K

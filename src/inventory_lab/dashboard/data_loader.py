@@ -89,9 +89,7 @@ def validate_artifact_dir(results_dir: str | Path) -> Path:
 
     missing = [f for f in _REQUIRED_FILES if not (path / f).exists()]
     if missing:
-        raise ArtifactValidationError(
-            f"Missing required artifacts in {path}: {', '.join(missing)}"
-        )
+        raise ArtifactValidationError(f"Missing required artifacts in {path}: {', '.join(missing)}")
     return path
 
 
@@ -129,9 +127,7 @@ def load_artifacts(results_dir: str | Path) -> DashboardData:
 
         for pt_file in sorted(traj_dir.glob("*.pt")):
             key = pt_file.stem
-            trajectories[key] = torch.load(
-                pt_file, weights_only=True, map_location="cpu"
-            )
+            trajectories[key] = torch.load(pt_file, weights_only=True, map_location="cpu")
             has_trajectories = True
 
     node_labels_by_idx, node_display_labels_by_idx = _resolve_node_labels(
@@ -202,9 +198,7 @@ def _resolve_node_labels(
         and "node" in node_sku_kpis.columns
     ):
         unique_pairs = (
-            node_sku_kpis[["node_idx", "node"]]
-            .drop_duplicates()
-            .sort_values(by="node_idx")
+            node_sku_kpis[["node_idx", "node"]].drop_duplicates().sort_values(by="node_idx")
         )
         if not unique_pairs.empty:
             idx_to_name: dict[int, str] = {}

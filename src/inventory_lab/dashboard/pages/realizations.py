@@ -27,11 +27,13 @@ def layout() -> html.Div:
     data = get_cached_data()
 
     if not data.has_trajectories:
-        return html.Div([
-            html.H3("Realized Demand & Lead Times"),
-            html.Hr(),
-            dbc.Alert(_NO_TRAJECTORY_MSG, color="info", className="mt-4"),
-        ])
+        return html.Div(
+            [
+                html.H3("Realized Demand & Lead Times"),
+                html.Hr(),
+                dbc.Alert(_NO_TRAJECTORY_MSG, color="info", className="mt-4"),
+            ]
+        )
 
     demand = data.trajectories.get("demand")
     lead_times = data.trajectories.get("lead_times")
@@ -67,34 +69,47 @@ def layout() -> html.Div:
 
     # --- Demand section ---
     if has_demand:
-        children.extend([
-            html.H4("Demand Distribution", className="mt-3"),
-            dbc.Row([
-                dbc.Col([
-                    dbc.Label("Retailer"),
-                    dcc.Dropdown(
-                        id="real-demand-retailer",
-                        options=retailer_opts,
-                        value=-1,
-                        clearable=False,
-                        style={"color": "#000"},
-                    ),
-                ], md=3),
-                dbc.Col([
-                    dbc.Label("SKU"),
-                    dcc.Dropdown(
-                        id="real-demand-sku",
-                        options=sku_opts_demand,
-                        value=-1,
-                        clearable=False,
-                        style={"color": "#000"},
-                    ),
-                ], md=3),
-            ], className="mb-3"),
-            dbc.Row([
-                dbc.Col(dcc.Graph(id="real-demand-hist"), md=12),
-            ]),
-        ])
+        children.extend(
+            [
+                html.H4("Demand Distribution", className="mt-3"),
+                dbc.Row(
+                    [
+                        dbc.Col(
+                            [
+                                dbc.Label("Retailer"),
+                                dcc.Dropdown(
+                                    id="real-demand-retailer",
+                                    options=retailer_opts,
+                                    value=-1,
+                                    clearable=False,
+                                    style={"color": "#000"},
+                                ),
+                            ],
+                            md=3,
+                        ),
+                        dbc.Col(
+                            [
+                                dbc.Label("SKU"),
+                                dcc.Dropdown(
+                                    id="real-demand-sku",
+                                    options=sku_opts_demand,
+                                    value=-1,
+                                    clearable=False,
+                                    style={"color": "#000"},
+                                ),
+                            ],
+                            md=3,
+                        ),
+                    ],
+                    className="mb-3",
+                ),
+                dbc.Row(
+                    [
+                        dbc.Col(dcc.Graph(id="real-demand-hist"), md=12),
+                    ]
+                ),
+            ]
+        )
     else:
         children.append(
             dbc.Alert("No demand trajectory data available.", color="warning"),
@@ -102,34 +117,47 @@ def layout() -> html.Div:
 
     # --- Lead-time section ---
     if has_lead_times:
-        children.extend([
-            html.H4("Lead-Time Distribution", className="mt-4"),
-            dbc.Row([
-                dbc.Col([
-                    dbc.Label("Edge"),
-                    dcc.Dropdown(
-                        id="real-lt-edge",
-                        options=edge_opts,
-                        value=-1,
-                        clearable=False,
-                        style={"color": "#000"},
-                    ),
-                ], md=4),
-                dbc.Col([
-                    dbc.Label("SKU"),
-                    dcc.Dropdown(
-                        id="real-lt-sku",
-                        options=sku_opts_lt,
-                        value=-1,
-                        clearable=False,
-                        style={"color": "#000"},
-                    ),
-                ], md=3),
-            ], className="mb-3"),
-            dbc.Row([
-                dbc.Col(dcc.Graph(id="real-lt-hist"), md=12),
-            ]),
-        ])
+        children.extend(
+            [
+                html.H4("Lead-Time Distribution", className="mt-4"),
+                dbc.Row(
+                    [
+                        dbc.Col(
+                            [
+                                dbc.Label("Edge"),
+                                dcc.Dropdown(
+                                    id="real-lt-edge",
+                                    options=edge_opts,
+                                    value=-1,
+                                    clearable=False,
+                                    style={"color": "#000"},
+                                ),
+                            ],
+                            md=4,
+                        ),
+                        dbc.Col(
+                            [
+                                dbc.Label("SKU"),
+                                dcc.Dropdown(
+                                    id="real-lt-sku",
+                                    options=sku_opts_lt,
+                                    value=-1,
+                                    clearable=False,
+                                    style={"color": "#000"},
+                                ),
+                            ],
+                            md=3,
+                        ),
+                    ],
+                    className="mb-3",
+                ),
+                dbc.Row(
+                    [
+                        dbc.Col(dcc.Graph(id="real-lt-hist"), md=12),
+                    ]
+                ),
+            ]
+        )
     elif has_demand:
         children.append(
             dbc.Alert(
@@ -147,6 +175,7 @@ def layout() -> html.Div:
 # Demand callback
 # ---------------------------------------------------------------------------
 
+
 @callback(
     Output("real-demand-hist", "figure"),
     Input("real-demand-retailer", "value"),
@@ -154,13 +183,15 @@ def layout() -> html.Div:
     prevent_initial_call=False,
 )
 def update_demand_histogram(
-    retailer: int, sku: int,
+    retailer: int,
+    sku: int,
 ) -> object:
     """Update the demand distribution histogram based on filters."""
     data = get_cached_data()
     demand = data.trajectories.get("demand")
     if demand is None:
         from inventory_lab.dashboard.components.figures import _empty_figure
+
         return _empty_figure("No demand data")
 
     # demand shape: (B, T, N_ret, K)
@@ -182,6 +213,7 @@ def update_demand_histogram(
 # Lead-time callback
 # ---------------------------------------------------------------------------
 
+
 @callback(
     Output("real-lt-hist", "figure"),
     Input("real-lt-edge", "value"),
@@ -189,13 +221,15 @@ def update_demand_histogram(
     prevent_initial_call=False,
 )
 def update_lead_time_histogram(
-    edge: int, sku: int,
+    edge: int,
+    sku: int,
 ) -> object:
     """Update the lead-time distribution histogram based on filters."""
     data = get_cached_data()
     lead_times = data.trajectories.get("lead_times")
     if lead_times is None:
         from inventory_lab.dashboard.components.figures import _empty_figure
+
         return _empty_figure("No lead-time data")
 
     # lead_times shape: (B, T, E, K)
@@ -221,6 +255,7 @@ def update_lead_time_histogram(
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _node_display_label(data: DashboardData, node_idx: int) -> str:
     labels: list[str] = getattr(data, "node_display_labels_by_idx", [])
@@ -256,9 +291,9 @@ def _select_eligible_demand_values(
 
     values = demand
     if retailer >= 0:
-        values = values[:, :, retailer:retailer + 1, :]
+        values = values[:, :, retailer : retailer + 1, :]
     if sku >= 0:
-        values = values[:, :, :, sku:sku + 1]
+        values = values[:, :, :, sku : sku + 1]
 
     eligibility = _retailer_sku_eligibility_mask(data, demand)
     if eligibility is None:
@@ -266,9 +301,9 @@ def _select_eligible_demand_values(
 
     selected_mask = eligibility
     if retailer >= 0:
-        selected_mask = selected_mask[retailer:retailer + 1, :]
+        selected_mask = selected_mask[retailer : retailer + 1, :]
     if sku >= 0:
-        selected_mask = selected_mask[:, sku:sku + 1]
+        selected_mask = selected_mask[:, sku : sku + 1]
 
     expanded_mask = selected_mask.view(1, 1, *selected_mask.shape).expand_as(values)
     return values[expanded_mask].numpy()
@@ -294,10 +329,7 @@ def _retailer_sku_eligibility_mask(
 
     num_retailers = demand.shape[2]
     num_skus = demand.shape[3]
-    if (
-        len(data.retailer_node_indices) < num_retailers
-        or len(data.sku_ids_by_idx) < num_skus
-    ):
+    if len(data.retailer_node_indices) < num_retailers or len(data.sku_ids_by_idx) < num_skus:
         return None
 
     mask = torch.zeros((num_retailers, num_skus), dtype=torch.bool)
@@ -316,7 +348,10 @@ def _retailer_sku_eligibility_mask(
 
 
 def _sku_options(
-    data: DashboardData, tensor: object, dim_idx: int, label: str,
+    data: DashboardData,
+    tensor: object,
+    dim_idx: int,
+    label: str,
 ) -> list[dict[str, str | int]]:
     """Build SKU dropdown options from data metadata or tensor shape."""
     import torch

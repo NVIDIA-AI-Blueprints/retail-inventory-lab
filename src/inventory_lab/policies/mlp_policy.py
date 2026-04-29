@@ -47,10 +47,7 @@ def _build_mlp(
     """Build an MLP trunk (no output head)."""
     act_cls = _ACTIVATIONS.get(activation)
     if act_cls is None:
-        raise ValueError(
-            f"Unknown activation '{activation}'. "
-            f"Supported: {sorted(_ACTIVATIONS)}"
-        )
+        raise ValueError(f"Unknown activation '{activation}'. Supported: {sorted(_ACTIVATIONS)}")
     layers: list[nn.Module] = []
     prev = in_dim
     for h in hidden_sizes:
@@ -118,9 +115,7 @@ class MLPPolicy(nn.Module):
         self.value_head = nn.Linear(backbone_out, 1)
 
         # Learnable log standard deviation (state-independent)
-        self.log_std = nn.Parameter(
-            torch.full((action_dim,), log_std_init, dtype=torch.float32)
-        )
+        self.log_std = nn.Parameter(torch.full((action_dim,), log_std_init, dtype=torch.float32))
 
         # Orthogonal init for better early training stability
         self._init_weights()
@@ -158,9 +153,7 @@ class MLPPolicy(nn.Module):
         value = self.value_head(features)
         return action_mean, value
 
-    def get_action_distribution(
-        self, obs: Tensor
-    ) -> tuple[torch.distributions.Normal, Tensor]:
+    def get_action_distribution(self, obs: Tensor) -> tuple[torch.distributions.Normal, Tensor]:
         """Build action distribution and value estimate.
 
         Convenience method for PPO rollout collection and loss computation.
@@ -220,11 +213,7 @@ class MLPRolloutPolicy:
         K = self._graph.num_skus
         dev = state.inventory.device
         buf = self._pipe_buffer
-        if (
-            buf is None
-            or buf.shape != (B, N, K)
-            or buf.device != dev
-        ):
+        if buf is None or buf.shape != (B, N, K) or buf.device != dev:
             buf = torch.zeros(B, N, K, dtype=torch.float32, device=dev)
             self._pipe_buffer = buf
         return buf

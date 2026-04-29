@@ -73,8 +73,8 @@ class SSPolicy:
                 s_thresh[idx, :] = params.s
                 S_thresh[idx, :] = params.S
 
-        self._s = s_thresh          # (N, K)
-        self._S = S_thresh          # (N, K)
+        self._s = s_thresh  # (N, K)
+        self._S = S_thresh  # (N, K)
 
         # Build primary-edge mapping: for each (node, SKU) pair that has
         # a policy entry, find the primary inbound edge and its action index.
@@ -90,8 +90,8 @@ class SSPolicy:
         # This is a static graph mask — avoids .any() sync in __call__.
         valid = self._primary_action_idx >= 0  # (N, K) mask
         node_idx, sku_idx = torch.where(valid)  # each (num_valid,)
-        self._valid_node_idx = node_idx          # (num_valid,) int64
-        self._valid_sku_idx = sku_idx            # (num_valid,) int64
+        self._valid_node_idx = node_idx  # (num_valid,) int64
+        self._valid_sku_idx = sku_idx  # (num_valid,) int64
         self._valid_act_idx = self._primary_action_idx[node_idx, sku_idx]  # (num_valid,)
         self._has_valid_actions = node_idx.numel() > 0
 
@@ -125,8 +125,11 @@ class SSPolicy:
             or self._ip_buffer.device != state.inventory.device
         ):
             self._ip_buffer = torch.zeros(
-                B, graph.num_nodes, graph.num_skus,
-                dtype=torch.float32, device=state.inventory.device,
+                B,
+                graph.num_nodes,
+                graph.num_skus,
+                dtype=torch.float32,
+                device=state.inventory.device,
             )
         ip = _compute_inventory_position(state, graph, self._ip_buffer)  # (B, N, K)
 
@@ -178,17 +181,13 @@ def _compute_inventory_position(
     if buffer is not None:
         inbound_pipeline = buffer.zero_()
     else:
-        inbound_pipeline = torch.zeros(
-            B, N, K, dtype=torch.float32, device=state.inventory.device
-        )
+        inbound_pipeline = torch.zeros(B, N, K, dtype=torch.float32, device=state.inventory.device)
     inbound_pipeline.scatter_add_(1, dst_expanded, pipeline_total)
 
     return state.inventory + inbound_pipeline
 
 
-def _build_primary_action_map(
-    config: SSPolicyConfig, graph: CompiledGraph
-) -> Tensor:
+def _build_primary_action_map(config: SSPolicyConfig, graph: CompiledGraph) -> Tensor:
     """Build (N, K) tensor mapping each (node, SKU) to its primary action index.
 
     For each controllable node with a policy entry, and for each SKU eligible
@@ -202,9 +201,7 @@ def _build_primary_action_map(
     K = graph.num_skus
     device = graph.device
 
-    primary_map = torch.full(
-        (N, K), -1, dtype=torch.int64, device=device
-    )
+    primary_map = torch.full((N, K), -1, dtype=torch.int64, device=device)
 
     # Build a reverse lookup: action index for a given (edge_idx, sku_idx)
     # action_edge and action_sku are sorted by (edge, sku) from compilation

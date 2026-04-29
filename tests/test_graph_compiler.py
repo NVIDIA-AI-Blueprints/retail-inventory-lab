@@ -256,10 +256,7 @@ class TestActionMap:
         )
         E, K = baseline_graph.edge_sku_mask.shape
         pairs_from_mask = {
-            (e, k)
-            for e in range(E)
-            for k in range(K)
-            if baseline_graph.edge_sku_mask[e, k].item()
+            (e, k) for e in range(E) for k in range(K) if baseline_graph.edge_sku_mask[e, k].item()
         }
         assert pairs_from_map == pairs_from_mask
 
@@ -629,6 +626,7 @@ class TestCapacityPools:
     def test_bucket_daily_caps_match_expected(self, baseline_graph):
         """Verify per-bucket daily caps from the CSV data."""
         import pytest
+
         caps = baseline_graph.capacity_pools
         daily_caps = caps.pool_bucket_daily_caps[0].tolist()
         # All buckets have capacity_value=1e9; durations: Q1=90d, Q2=91d, Q3=92d, Q4=92d
@@ -656,11 +654,7 @@ class TestCsvParserRobustness:
         from inventory_lab.graph.compiler import _read_csv
 
         csv_file = tmp_path / "test.csv"
-        csv_file.write_text(
-            'col_a,col_b,col_c\n'
-            '1,"hello, world",3\n'
-            '4,"quoted ""value""",6\n'
-        )
+        csv_file.write_text('col_a,col_b,col_c\n1,"hello, world",3\n4,"quoted ""value""",6\n')
         rows = _read_csv(csv_file)
         assert len(rows) == 2
         assert rows[0]["col_b"] == "hello, world"

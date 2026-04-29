@@ -192,9 +192,7 @@ def nccl_env_snapshot() -> dict[str, str]:
     """
     dynamic_keys = tuple(
         sorted(
-            key
-            for key in os.environ
-            if key.startswith("NCCL_") or key.startswith("TORCH_NCCL_")
+            key for key in os.environ if key.startswith("NCCL_") or key.startswith("TORCH_NCCL_")
         )
     )
     keys = tuple(dict.fromkeys((*_RENDEZVOUS_ENV_KEYS, *_NCCL_ENV_KEYS, *dynamic_keys)))

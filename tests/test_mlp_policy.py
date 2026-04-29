@@ -165,8 +165,10 @@ class TestConfigVariations:
     @pytest.mark.parametrize("activation", ["relu", "tanh", "elu", "leaky_relu"])
     def test_activations(self, activation: str) -> None:
         policy = MLPPolicy(
-            obs_dim=OBS_DIM, action_dim=ACTION_DIM,
-            hidden_sizes=(64,), activation=activation,
+            obs_dim=OBS_DIM,
+            action_dim=ACTION_DIM,
+            hidden_sizes=(64,),
+            activation=activation,
         )
         obs = torch.randn(4, OBS_DIM)
         action_mean, value = policy(obs)
@@ -175,8 +177,10 @@ class TestConfigVariations:
 
     def test_single_hidden_layer(self) -> None:
         policy = MLPPolicy(
-            obs_dim=OBS_DIM, action_dim=ACTION_DIM,
-            hidden_sizes=(128,), activation="relu",
+            obs_dim=OBS_DIM,
+            action_dim=ACTION_DIM,
+            hidden_sizes=(128,),
+            activation="relu",
         )
         obs = torch.randn(4, OBS_DIM)
         action_mean, _value = policy(obs)
@@ -184,8 +188,10 @@ class TestConfigVariations:
 
     def test_deep_network(self) -> None:
         policy = MLPPolicy(
-            obs_dim=OBS_DIM, action_dim=ACTION_DIM,
-            hidden_sizes=(128, 128, 64, 32), activation="relu",
+            obs_dim=OBS_DIM,
+            action_dim=ACTION_DIM,
+            hidden_sizes=(128, 128, 64, 32),
+            activation="relu",
         )
         obs = torch.randn(4, OBS_DIM)
         action_mean, _value = policy(obs)
@@ -193,8 +199,10 @@ class TestConfigVariations:
 
     def test_custom_log_std_init(self) -> None:
         policy = MLPPolicy(
-            obs_dim=OBS_DIM, action_dim=ACTION_DIM,
-            hidden_sizes=(64,), activation="relu",
+            obs_dim=OBS_DIM,
+            action_dim=ACTION_DIM,
+            hidden_sizes=(64,),
+            activation="relu",
             log_std_init=-1.0,
         )
         expected_std = torch.exp(torch.tensor(-1.0))
@@ -204,8 +212,10 @@ class TestConfigVariations:
         """Policy works with the larger obs dim when action mask is included."""
         obs_dim_with_mask = 158  # 121 + 37
         policy = MLPPolicy(
-            obs_dim=obs_dim_with_mask, action_dim=ACTION_DIM,
-            hidden_sizes=(256, 256), activation="relu",
+            obs_dim=obs_dim_with_mask,
+            action_dim=ACTION_DIM,
+            hidden_sizes=(256, 256),
+            activation="relu",
         )
         obs = torch.randn(4, obs_dim_with_mask)
         action_mean, value = policy(obs)
@@ -241,8 +251,10 @@ class TestParameterCount:
     def test_parameter_count_default(self) -> None:
         """Verify parameter count for the default ppo_small config."""
         policy = MLPPolicy(
-            obs_dim=OBS_DIM, action_dim=ACTION_DIM,
-            hidden_sizes=(256, 256), activation="relu",
+            obs_dim=OBS_DIM,
+            action_dim=ACTION_DIM,
+            hidden_sizes=(256, 256),
+            activation="relu",
         )
         total = sum(p.numel() for p in policy.parameters())
         # backbone: (121*256 + 256) + (256*256 + 256) = 31232 + 65792 = 97024
@@ -263,8 +275,10 @@ class TestGPUSmoke:
 
     def test_forward_on_gpu(self, gpu_device: str) -> None:
         policy = MLPPolicy(
-            obs_dim=OBS_DIM, action_dim=ACTION_DIM,
-            hidden_sizes=(256, 256), activation="relu",
+            obs_dim=OBS_DIM,
+            action_dim=ACTION_DIM,
+            hidden_sizes=(256, 256),
+            activation="relu",
         ).to(gpu_device)
         obs = torch.randn(64, OBS_DIM, device=gpu_device)
         action_mean, value = policy(obs)
@@ -273,8 +287,10 @@ class TestGPUSmoke:
 
     def test_gradient_flow_on_gpu(self, gpu_device: str) -> None:
         policy = MLPPolicy(
-            obs_dim=OBS_DIM, action_dim=ACTION_DIM,
-            hidden_sizes=(256, 256), activation="relu",
+            obs_dim=OBS_DIM,
+            action_dim=ACTION_DIM,
+            hidden_sizes=(256, 256),
+            activation="relu",
         ).to(gpu_device)
         obs = torch.randn(64, OBS_DIM, device=gpu_device)
         dist, value = policy.get_action_distribution(obs)

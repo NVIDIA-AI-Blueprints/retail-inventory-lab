@@ -60,17 +60,13 @@ def _small_experiment_config(device: str = "cpu") -> ExperimentConfig:
     sim_dict["device"] = device
     sim_dict["num_envs"] = 8
     sim_dict["episode_horizon"] = 10
-    config = config.model_copy(
-        update={"simulator": SimulatorConfig(**sim_dict)}
-    )
+    config = config.model_copy(update={"simulator": SimulatorConfig(**sim_dict)})
 
     # Override evaluation settings for fast testing
     eval_dict = config.evaluation.model_dump()
     eval_dict["num_episodes"] = 16
     eval_dict["seeds"] = [0, 1]
-    config = config.model_copy(
-        update={"evaluation": EvaluationConfig(**eval_dict)}
-    )
+    config = config.model_copy(update={"evaluation": EvaluationConfig(**eval_dict)})
 
     return config
 
@@ -96,9 +92,7 @@ class TestFlatRecordExtraction:
             "inventory_turns": torch.tensor([4.5]),
             "working_capital_proxy": torch.tensor([500.0]),
         }
-        rec = _kpi_dict_to_flat_record(
-            kpis, episode_id=0, master_seed=42
-        )
+        rec = _kpi_dict_to_flat_record(kpis, episode_id=0, master_seed=42)
         assert rec["episode_id"] == 0.0
         assert rec["seed"] == 42.0
         assert rec["master_seed"] == 42.0
@@ -111,10 +105,7 @@ class TestAggregation:
     """Test _aggregate_summary."""
 
     def test_computes_mean_std_quantiles(self):
-        records = [
-            {"total_cost": float(i), "fill_rate": 0.8 + 0.01 * i}
-            for i in range(100)
-        ]
+        records = [{"total_cost": float(i), "fill_rate": 0.8 + 0.01 * i} for i in range(100)]
         eval_cfg = EvaluationConfig(
             name="test",
             num_episodes=100,
@@ -271,34 +262,52 @@ class TestSeedProvenance:
         demand_sampler = DemandSampler(config.demand, graph, device="cpu")
         lead_time_module = LeadTimeModule(config.lead_time, graph, device="cpu")
         initial_inv_fn = build_initial_inventory_fn(
-            config.simulator, graph, "cpu", policy_config=config.policy,
+            config.simulator,
+            graph,
+            "cpu",
+            policy_config=config.policy,
         )
 
         from inventory_lab.policies.ss_policy import SSPolicy
+
         policy = SSPolicy(config.policy, graph)
 
         seeds_a = [42, 100, 200, 300]
         seeds_b = [42, 999, 888, 777]  # same first seed, different rest
 
         result_a = run_rollout(
-            num_envs=4, episode_horizon=10, device="cpu",
-            graph=graph, policy=policy, cost_module=cost_module,
-            demand_sampler=demand_sampler, lead_time_module=lead_time_module,
-            num_episodes=4, seeds=seeds_a,
+            num_envs=4,
+            episode_horizon=10,
+            device="cpu",
+            graph=graph,
+            policy=policy,
+            cost_module=cost_module,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            num_episodes=4,
+            seeds=seeds_a,
             initial_inventory_fn=initial_inv_fn,
         )
         result_b = run_rollout(
-            num_envs=4, episode_horizon=10, device="cpu",
-            graph=graph, policy=policy, cost_module=cost_module,
-            demand_sampler=demand_sampler, lead_time_module=lead_time_module,
-            num_episodes=4, seeds=seeds_b,
+            num_envs=4,
+            episode_horizon=10,
+            device="cpu",
+            graph=graph,
+            policy=policy,
+            cost_module=cost_module,
+            demand_sampler=demand_sampler,
+            lead_time_module=lead_time_module,
+            num_episodes=4,
+            seeds=seeds_b,
             initial_inventory_fn=initial_inv_fn,
         )
 
         for kpi_a, kpi_b in zip(result_a.episode_kpis, result_b.episode_kpis, strict=True):
             assert kpi_a["total_cost"].item() == pytest.approx(
-                kpi_b["total_cost"].item(), rel=1e-5,
+                kpi_b["total_cost"].item(),
+                rel=1e-5,
             ), "Shared-gen mode: changing seeds after index 0 should not alter trajectories"
+
 
 # ---------------------------------------------------------------------------
 # Serialization
@@ -490,10 +499,7 @@ class TestDefaultAggregationSummary:
     """Summary stats are non-empty even without explicit aggregation config."""
 
     def test_summary_stats_populated_with_default_aggregation(self):
-        records = [
-            {"total_cost": float(i), "fill_rate": 0.8 + 0.01 * i}
-            for i in range(20)
-        ]
+        records = [{"total_cost": float(i), "fill_rate": 0.8 + 0.01 * i} for i in range(20)]
         eval_cfg = EvaluationConfig(
             name="test",
             num_episodes=20,

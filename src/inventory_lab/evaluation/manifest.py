@@ -210,9 +210,7 @@ def _extract_tracker_metadata(tracker: Any) -> dict[str, str | None]:
                     result["mlflow_run_id"] = getattr(info, "run_id", None)
             cfg = getattr(backend, "_config", None)
             if cfg is not None:
-                result["mlflow_experiment_name"] = getattr(
-                    cfg, "experiment_name", None
-                )
+                result["mlflow_experiment_name"] = getattr(cfg, "experiment_name", None)
 
         elif cls_name == "TensorBoardTracker":
             writer = getattr(backend, "_writer", None)

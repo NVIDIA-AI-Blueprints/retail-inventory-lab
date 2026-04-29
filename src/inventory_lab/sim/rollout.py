@@ -169,9 +169,7 @@ def run_rollout(
     # Seed management
     # ---------------------------------------------------------------
     if seeds is not None and len(seeds) < num_episodes:
-        raise ValueError(
-            f"seeds list length ({len(seeds)}) < num_episodes ({num_episodes})"
-        )
+        raise ValueError(f"seeds list length ({len(seeds)}) < num_episodes ({num_episodes})")
 
     # Shared rollout-level generator used for all stochastic draws.
     rollout_gen = torch.Generator(device=dev)
@@ -279,14 +277,12 @@ def run_rollout(
         # churn for the (B, E, K) and (B, N_ret, K) standard-normal draws.
         # In fixed-lead-time mode the sampler ignores `out` and returns the
         # cached (E, K) tensor.
-        lt_out = (
-            step_buffers.lead_time_noise
-            if lead_time_module._config.mode != "fixed"
-            else None
-        )
+        lt_out = step_buffers.lead_time_noise if lead_time_module._config.mode != "fixed" else None
         lt_batch = lead_time_module.sample(B, generator=rollout_gen, out=lt_out)
         demand_batch = demand_sampler.sample(
-            B, generator=rollout_gen, out=step_buffers.demand_noise,
+            B,
+            generator=rollout_gen,
+            out=step_buffers.demand_noise,
         )
 
         # --- Transition step ---
@@ -365,9 +361,7 @@ def run_rollout(
             # Compute KPIs for done envs we still need (on-device).
             # Clone values so that state.reset() doesn't zero them.
             if n_done > 0:
-                batch_kpis = _compute_batch_env_kpis(
-                    state, done_indices, graph, cost_module
-                )
+                batch_kpis = _compute_batch_env_kpis(state, done_indices, graph, cost_module)
                 # Accumulate batch KPIs and seeds on-device.
                 # Per-episode splitting is deferred to after the loop.
                 collected_batch_kpis.append(batch_kpis)
@@ -412,8 +406,10 @@ def run_rollout(
                     new_seeds = all_seeds_t[seed_cursor : seed_cursor + n_assign]
                 else:
                     new_seeds = torch.arange(
-                        seed_cursor, seed_cursor + n_assign,
-                        dtype=torch.long, device=dev,
+                        seed_cursor,
+                        seed_cursor + n_assign,
+                        dtype=torch.long,
+                        device=dev,
                     )
                 env_seed[done_indices_all[:n_assign]] = new_seeds
 
@@ -447,9 +443,7 @@ def run_rollout(
         n = next(iter(batch_kpis.values())).shape[0]
         for i in range(n):
             kpis = {
-                k: v[i : i + 1].clone()
-                for k, v in batch_kpis.items()
-                if k not in _BATCH_LEVEL_KEYS
+                k: v[i : i + 1].clone() for k, v in batch_kpis.items() if k not in _BATCH_LEVEL_KEYS
             }
             collected_kpis.append(kpis)
     collected_kpis = collected_kpis[:num_episodes]
@@ -457,9 +451,7 @@ def run_rollout(
     # Transfer seeds to CPU (single host sync at rollout boundary)
     collected_seeds: list[int] = []
     if collected_seed_batches:
-        collected_seeds = (
-            torch.cat(collected_seed_batches)[:num_episodes].cpu().tolist()
-        )
+        collected_seeds = torch.cat(collected_seed_batches)[:num_episodes].cpu().tolist()
 
     # ---------------------------------------------------------------
     # Assemble trajectories (transfer to CPU at the end)

@@ -88,7 +88,8 @@ class MLflowTracker:
         if tags:
             merged_tags.update(tags)
         self._run = mlflow.start_run(
-            run_name=name, tags=merged_tags or None,
+            run_name=name,
+            tags=merged_tags or None,
         )
         if params:
             self.log_params(params)
@@ -165,7 +166,10 @@ class MLflowTracker:
             # the dim must be constant 1 and raises ConstraintViolationError
             # against the ``(-1, obs_dim)`` TensorSpec we declare below.
             log_kwargs["input_example"] = torch.zeros(
-                2, int(obs_dim), dtype=torch.float32, device=example_device,
+                2,
+                int(obs_dim),
+                dtype=torch.float32,
+                device=example_device,
             )
             # ``pt2`` additionally requires the input signature to be a
             # ``TensorSpec`` (MLflow's auto-inferred schema from a torch

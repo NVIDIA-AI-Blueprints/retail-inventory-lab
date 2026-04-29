@@ -36,12 +36,12 @@ class CapacityPools:
         0.0 for edges that are not members of any pool.
     """
 
-    edge_pool_idx: Tensor   # (E,)  int64, -1 = unconstrained
+    edge_pool_idx: Tensor  # (E,)  int64, -1 = unconstrained
     pool_daily_cap: Tensor  # (num_pools,) float32  — averaged fallback
     pool_bucket_daily_caps: Tensor  # (num_pools, num_buckets) float32
-    bucket_day_boundaries: Tensor   # (num_buckets + 1,) int64
+    bucket_day_boundaries: Tensor  # (num_buckets + 1,) int64
     pool_edge_coeff: Tensor  # (E,) float32
-    cycle_length: int = 0   # Total cycle length in days (Python int, no .item() needed)
+    cycle_length: int = 0  # Total cycle length in days (Python int, no .item() needed)
 
 
 @dataclass
@@ -131,43 +131,42 @@ class CompiledGraph:
     node_idx_to_name: dict[int, str]
 
     # Node tensors
-    node_types: Tensor       # (N,) int64
-    retailer_mask: Tensor    # (N,) bool
-    supplier_mask: Tensor    # (N,) bool
+    node_types: Tensor  # (N,) int64
+    retailer_mask: Tensor  # (N,) bool
+    supplier_mask: Tensor  # (N,) bool
 
     # Edge tensors
-    edge_src: Tensor         # (E,) int64
-    edge_dst: Tensor         # (E,) int64
-    lane_types: Tensor       # (E,) int64
-    edge_priority: Tensor    # (E,) int64
+    edge_src: Tensor  # (E,) int64
+    edge_dst: Tensor  # (E,) int64
+    lane_types: Tensor  # (E,) int64
+    edge_priority: Tensor  # (E,) int64
 
     # Eligibility
-    edge_sku_mask: Tensor    # (E, K) bool
+    edge_sku_mask: Tensor  # (E, K) bool
     edge_sku_mask_f32: Tensor  # (E, K) float32, cached cast for hot-path multiplies
-    action_edge: Tensor      # (|F|,) int64
-    action_sku: Tensor       # (|F|,) int64
+    action_edge: Tensor  # (|F|,) int64
+    action_sku: Tensor  # (|F|,) int64
 
     # Adjacency (padded)
-    inbound_edges: Tensor    # (N, max_in_degree) int64, -1 = pad
-    outbound_edges: Tensor   # (N, max_out_degree) int64, -1 = pad
+    inbound_edges: Tensor  # (N, max_in_degree) int64, -1 = pad
+    outbound_edges: Tensor  # (N, max_out_degree) int64, -1 = pad
 
     # Cost tensors
-    edge_costs: Tensor       # (E, K) float32  variable transport cost
-    edge_fixed_costs: Tensor # (E,) float32
-    edge_ship_bounds: Tensor # (E, 2) float32  [min, max]
-
+    edge_costs: Tensor  # (E, K) float32  variable transport cost
+    edge_fixed_costs: Tensor  # (E,) float32
+    edge_ship_bounds: Tensor  # (E, 2) float32  [min, max]
 
     # Capacity
     capacity_pools: CapacityPools
 
     # Node-level capacity constraints (A.7)
-    node_storage_cap: Tensor     # (N,) float32, inf = unconstrained (X1)
-    supplier_out_cap: Tensor     # (N,) float32, inf = unconstrained (X2, only supplier slots)
+    node_storage_cap: Tensor  # (N,) float32, inf = unconstrained (X1)
+    supplier_out_cap: Tensor  # (N,) float32, inf = unconstrained (X2, only supplier slots)
     has_finite_storage_cap: bool  # True if any node has finite storage cap (avoids hot-path sync)
     has_finite_supplier_cap: bool  # True if any supplier has finite outbound cap
 
     # Derived convenience fields (built at compile time)
-    retailer_indices: Tensor   # (N_ret,) int64 — torch.where(retailer_mask)[0]
+    retailer_indices: Tensor  # (N_ret,) int64 — torch.where(retailer_mask)[0]
     node_name_to_idx: dict[str, int]  # reverse of node_idx_to_name
 
     device: torch.device

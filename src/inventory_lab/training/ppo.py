@@ -169,9 +169,7 @@ class PPOConfig:
                 else cls.normalize_advantages
             ),
             normalize_rewards=(
-                t.normalize_rewards
-                if t.normalize_rewards is not None
-                else cls.normalize_rewards
+                t.normalize_rewards if t.normalize_rewards is not None else cls.normalize_rewards
             ),
             normalize_observations=(
                 t.normalize_observations
@@ -183,7 +181,8 @@ class PPOConfig:
             eps=o.eps if o.eps is not None else cls.eps,
             device=device,
             mixed_precision=(
-                r.mixed_precision if (r is not None and r.mixed_precision is not None)
+                r.mixed_precision
+                if (r is not None and r.mixed_precision is not None)
                 else cls.mixed_precision
             ),
             checkpoint_dir=checkpoint_dir,
@@ -237,15 +236,9 @@ class PPOConfig:
             log_std_min=t.get("log_std_min", cls.log_std_min),
             log_std_max=t.get("log_std_max", cls.log_std_max),
             target_kl=t.get("target_kl", cls.target_kl),
-            normalize_advantages=t.get(
-                "normalize_advantages", cls.normalize_advantages
-            ),
-            normalize_rewards=t.get(
-                "normalize_rewards", cls.normalize_rewards
-            ),
-            normalize_observations=t.get(
-                "normalize_observations", cls.normalize_observations
-            ),
+            normalize_advantages=t.get("normalize_advantages", cls.normalize_advantages),
+            normalize_rewards=t.get("normalize_rewards", cls.normalize_rewards),
+            normalize_observations=t.get("normalize_observations", cls.normalize_observations),
             reward_clip=t.get("reward_clip", cls.reward_clip),
             lr=o.get("lr", cls.lr),
             lr_schedule=o.get("lr_schedule", cls.lr_schedule),
@@ -256,13 +249,9 @@ class PPOConfig:
                 "checkpoint_every_updates", cls.checkpoint_every_updates
             ),
             log_every_updates=r.get("log_every_updates", cls.log_every_updates),
-            eval_every_updates=r.get(
-                "eval_every_updates", cls.eval_every_updates
-            ),
+            eval_every_updates=r.get("eval_every_updates", cls.eval_every_updates),
             eval_episodes=r.get("eval_episodes", cls.eval_episodes),
-            early_stop_patience=r.get(
-                "early_stop_patience", cls.early_stop_patience
-            ),
+            early_stop_patience=r.get("early_stop_patience", cls.early_stop_patience),
             seed=t.get("seed", cls.seed),
             checkpoint_dir=r.get("checkpoint_dir", cls.checkpoint_dir),
         )
@@ -406,20 +395,12 @@ class PPOTrainer:
         # Reward normalization (scalar running mean/std)
         self.reward_normalizer: RunningMeanStd | None = None
         if config.normalize_rewards:
-            self.reward_normalizer = RunningMeanStd(
-                device=config.device, dist_info=self._dist_info
-            )
+            self.reward_normalizer = RunningMeanStd(device=config.device, dist_info=self._dist_info)
 
         # Per-environment episode accumulators (persist across rollouts)
-        self._ep_return = torch.zeros(
-            env.num_envs, device=self.device
-        )
-        self._ep_raw_return = torch.zeros(
-            env.num_envs, device=self.device
-        )
-        self._ep_length = torch.zeros(
-            env.num_envs, dtype=torch.int64, device=self.device
-        )
+        self._ep_return = torch.zeros(env.num_envs, device=self.device)
+        self._ep_raw_return = torch.zeros(env.num_envs, device=self.device)
+        self._ep_length = torch.zeros(env.num_envs, dtype=torch.int64, device=self.device)
 
         # Completed-episode logs (drained each update).
         # Stored as on-device tensors to avoid host-device sync in the
@@ -460,9 +441,7 @@ class PPOTrainer:
         log_std = self._raw_policy.log_std.expand_as(action_mean)
         return action_mean, value, log_std
 
-    def _get_action_distribution(
-        self, obs: Tensor
-    ) -> tuple[torch.distributions.Normal, Tensor]:
+    def _get_action_distribution(self, obs: Tensor) -> tuple[torch.distributions.Normal, Tensor]:
         """Build the diagonal Gaussian action distribution from policy output."""
         action_mean, value, log_std = self._forward_policy(obs)
         std = log_std.exp()
@@ -473,9 +452,7 @@ class PPOTrainer:
     # Observation normalization
     # ------------------------------------------------------------------
 
-    def _normalize_obs(
-        self, obs: Tensor, *, update_stats: bool = True
-    ) -> Tensor:
+    def _normalize_obs(self, obs: Tensor, *, update_stats: bool = True) -> Tensor:
         """Optionally update obs running stats and return normalized observations.
 
         Parameters
@@ -553,15 +530,9 @@ class PPOTrainer:
                 # Unconditional: indexing with the bool mask is a zero-cost
                 # no-op on GPU when no envs are done, avoiding the host-device
                 # sync that terminated.any() would force every step.
-                self._completed_returns.append(
-                    self._ep_return[terminated].clone()
-                )
-                self._completed_raw_returns.append(
-                    self._ep_raw_return[terminated].clone()
-                )
-                self._completed_lengths.append(
-                    self._ep_length[terminated].clone()
-                )
+                self._completed_returns.append(self._ep_return[terminated].clone())
+                self._completed_raw_returns.append(self._ep_raw_return[terminated].clone())
+                self._completed_lengths.append(self._ep_length[terminated].clone())
                 # Reset accumulators for done envs
                 self._ep_return[terminated] = 0.0
                 self._ep_raw_return[terminated] = 0.0
@@ -617,16 +588,12 @@ class PPOTrainer:
         early_stopped = False
         # Threshold uses the standard 1.5x multiplier on target_kl (Schulman
         # PPO heuristic). None disables the check.
-        kl_threshold = (
-            1.5 * self.config.target_kl if self.config.target_kl is not None else None
-        )
+        kl_threshold = 1.5 * self.config.target_kl if self.config.target_kl is not None else None
 
         for _epoch in range(self.config.update_epochs):
             if early_stopped:
                 break
-            batches = self.buffer.get_batches(
-                self._minibatch_size, generator=self._generator
-            )
+            batches = self.buffer.get_batches(self._minibatch_size, generator=self._generator)
             for batch in batches:
                 obs = batch["obs"]
                 actions = batch["actions"]
@@ -637,17 +604,13 @@ class PPOTrainer:
 
                 # Normalize advantages
                 if self.config.normalize_advantages and advantages.numel() > 1:
-                    advantages = (advantages - advantages.mean()) / (
-                        advantages.std() + 1e-8
-                    )
+                    advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
 
                 # Forward + loss under optional BF16 autocast.
                 # BF16 has the same dynamic range as FP32 so GradScaler
                 # is not needed.  Optimizer master weights stay FP32
                 # automatically (standard AMP pattern).
-                with torch.autocast(
-                    "cuda", dtype=torch.bfloat16, enabled=use_amp
-                ):
+                with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_amp):
                     # Forward pass
                     dist, values = self._get_action_distribution(obs)
                     values = values.squeeze(-1)
@@ -676,9 +639,7 @@ class PPOTrainer:
                     )
                     value_loss_unclipped = (values - returns).pow(2)
                     value_loss_clipped = (value_pred_clipped - returns).pow(2)
-                    value_loss = (
-                        0.5 * torch.max(value_loss_unclipped, value_loss_clipped).mean()
-                    )
+                    value_loss = 0.5 * torch.max(value_loss_unclipped, value_loss_clipped).mean()
 
                     # Total loss
                     loss = (
@@ -689,9 +650,7 @@ class PPOTrainer:
 
                 self.optimizer.zero_grad()
                 loss.backward()
-                nn.utils.clip_grad_norm_(
-                    self._raw_policy.parameters(), self.config.max_grad_norm
-                )
+                nn.utils.clip_grad_norm_(self._raw_policy.parameters(), self.config.max_grad_norm)
                 self.optimizer.step()
 
                 # Clamp log_std to prevent divergence (use raw policy for
@@ -704,9 +663,7 @@ class PPOTrainer:
                 # Accumulate metrics (detached)
                 with torch.no_grad():
                     approx_kl = ((ratio - 1) - log_ratio).mean()
-                    clip_frac = (
-                        (ratio - 1.0).abs().gt(self.config.clip_ratio).float().mean()
-                    )
+                    clip_frac = (ratio - 1.0).abs().gt(self.config.clip_ratio).float().mean()
 
                 total_policy_loss_t += policy_loss.detach()
                 total_value_loss_t += value_loss.detach()
@@ -733,9 +690,7 @@ class PPOTrainer:
             flat_returns = self.buffer.returns.reshape(-1)
             var_returns = flat_returns.var()
             if var_returns > 0:
-                explained_var = (
-                    1.0 - (flat_returns - flat_values).var() / var_returns
-                )
+                explained_var = 1.0 - (flat_returns - flat_values).var() / var_returns
             else:
                 explained_var = torch.tensor(0.0, device=self.device)
 
@@ -929,9 +884,7 @@ class PPOTrainer:
         fill_rate_batches: list[Tensor] = []
         service_level_batches: list[Tensor] = []
         completed = 0
-        current_returns = torch.zeros(
-            eval_env.num_envs, device=self.device
-        )
+        current_returns = torch.zeros(eval_env.num_envs, device=self.device)
 
         with torch.no_grad():
             while completed < num_episodes:
@@ -939,9 +892,7 @@ class PPOTrainer:
                 policy_obs = self._normalize_obs(obs, update_stats=False)
                 dist, _value = self._get_action_distribution(policy_obs)
                 action = dist.sample()  # type: ignore[no-untyped-call]
-                obs, reward, terminated, _truncated, info = eval_env.step(
-                    action
-                )
+                obs, reward, terminated, _truncated, info = eval_env.step(action)
                 current_returns += reward
 
                 done_idx = terminated.nonzero(as_tuple=False).squeeze(-1)
@@ -963,9 +914,7 @@ class PPOTrainer:
                         if "fill_rate" in kpis:
                             fill_rate_batches.append(kpis["fill_rate"][:take])
                         if "service_level" in kpis:
-                            service_level_batches.append(
-                                kpis["service_level"][:take]
-                            )
+                            service_level_batches.append(kpis["service_level"][:take])
 
         # Single host transfer at evaluation boundary
         all_rewards = torch.cat(reward_batches) if reward_batches else torch.zeros(0)
@@ -977,13 +926,9 @@ class PPOTrainer:
         if cost_batches:
             metrics["eval_mean_cost"] = float(torch.cat(cost_batches).mean())
         if fill_rate_batches:
-            metrics["eval_mean_fill_rate"] = float(
-                torch.cat(fill_rate_batches).mean()
-            )
+            metrics["eval_mean_fill_rate"] = float(torch.cat(fill_rate_batches).mean())
         if service_level_batches:
-            metrics["eval_mean_service_level"] = float(
-                torch.cat(service_level_batches).mean()
-            )
+            metrics["eval_mean_service_level"] = float(torch.cat(service_level_batches).mean())
         return metrics
 
     def _drain_completed_episode_metrics(self) -> dict[str, float]:
@@ -1082,8 +1027,7 @@ class PPOTrainer:
 
         if resume_update > 0:
             logger.info(
-                "Resuming PPO training from update %d (env_steps=%d). "
-                "Remaining: %d updates.",
+                "Resuming PPO training from update %d (env_steps=%d). Remaining: %d updates.",
                 resume_update,
                 resume_env_steps,
                 num_updates - resume_update,
@@ -1150,13 +1094,9 @@ class PPOTrainer:
                         f" ret={update_metrics['mean_episode_raw_return']:.1f}"
                     )
                     if "mean_fill_rate" in update_metrics:
-                        ep_info += (
-                            f" fill={update_metrics['mean_fill_rate']:.3f}"
-                        )
+                        ep_info += f" fill={update_metrics['mean_fill_rate']:.3f}"
                 kl_stop_marker = (
-                    " kl_stop"
-                    if update_metrics.get("kl_early_stop", 0.0) > 0.5
-                    else ""
+                    " kl_stop" if update_metrics.get("kl_early_stop", 0.0) > 0.5 else ""
                 )
                 logger.info(
                     "update=%d env_steps=%d ploss=%.4f vloss=%.4f "
@@ -1184,9 +1124,9 @@ class PPOTrainer:
                         "perf/throughput_sps": throughput,
                     }
                     if "mean_episode_raw_return" in update_metrics:
-                        tb_metrics["reward/mean_raw_return"] = (
-                            update_metrics["mean_episode_raw_return"]
-                        )
+                        tb_metrics["reward/mean_raw_return"] = update_metrics[
+                            "mean_episode_raw_return"
+                        ]
                     if "mean_total_cost" in update_metrics:
                         tb_metrics["reward/mean_cost"] = update_metrics["mean_total_cost"]
                     if "mean_fill_rate" in update_metrics:
@@ -1196,29 +1136,21 @@ class PPOTrainer:
                     self._tracker.log_metrics(tb_metrics, step=env_steps)
 
             # Checkpoint
-            if (
-                cfg.checkpoint_dir is not None
-                and update % cfg.checkpoint_every_updates == 0
-            ):
+            if cfg.checkpoint_dir is not None and update % cfg.checkpoint_every_updates == 0:
                 ckpt_path = Path(cfg.checkpoint_dir) / f"checkpoint_{update:06d}.pt"
                 if self._dist_info.rank == 0:
                     self.save_checkpoint(ckpt_path, update, env_steps)
                 dist_barrier()
 
             # Periodic evaluation
-            if (
-                cfg.eval_every_updates > 0
-                and update % cfg.eval_every_updates == 0
-            ):
+            if cfg.eval_every_updates > 0 and update % cfg.eval_every_updates == 0:
                 if self._dist_info.rank == 0:
                     eval_metrics = self.evaluate(
                         num_episodes=cfg.eval_episodes, seed=cfg.seed + update
                     )
                 else:
                     eval_metrics = {}
-                eval_metrics = cast(
-                    dict[str, float], broadcast_object(eval_metrics, src=0)
-                )
+                eval_metrics = cast(dict[str, float], broadcast_object(eval_metrics, src=0))
                 for k, v in eval_metrics.items():
                     update_metrics[k] = v
                 logger.info(
@@ -1262,8 +1194,8 @@ class PPOTrainer:
         metrics.total_env_steps = resume_env_steps + actual_new_updates * steps_per_rollout
         metrics.total_updates = resume_update + actual_new_updates
         metrics.wall_time_seconds = wall_end - wall_start
-        metrics.throughput_steps_per_sec = (
-            metrics.total_env_steps / max(metrics.wall_time_seconds, 1e-9)
+        metrics.throughput_steps_per_sec = metrics.total_env_steps / max(
+            metrics.wall_time_seconds, 1e-9
         )
 
         logger.info(

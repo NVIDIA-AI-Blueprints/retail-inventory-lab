@@ -38,9 +38,7 @@ console = Console()
 ExperimentArg = Annotated[
     Path, typer.Argument(help="Path to experiment YAML file.", exists=True, readable=True)
 ]
-VerboseOpt = Annotated[
-    bool, typer.Option("--verbose", "-v", help="Enable debug logging.")
-]
+VerboseOpt = Annotated[bool, typer.Option("--verbose", "-v", help="Enable debug logging.")]
 OutputDirOpt = Annotated[
     Path | None, typer.Option("--output-dir", "-o", help="Output directory for results.")
 ]
@@ -241,7 +239,8 @@ def register_policy(
     name: Annotated[
         str | None,
         typer.Option(
-            "--name", help="Registered model name (default: derived from run params).",
+            "--name",
+            help="Registered model name (default: derived from run params).",
         ),
     ] = None,
     stage: Annotated[
@@ -266,7 +265,10 @@ def register_policy(
 
     try:
         info = run_register_policy(
-            run_id=run_id, name=name, stage=stage, artifact_path=artifact_path,
+            run_id=run_id,
+            name=name,
+            stage=stage,
+            artifact_path=artifact_path,
         )
         console.print(
             f"[green]Registered:[/green] {info['name']} "

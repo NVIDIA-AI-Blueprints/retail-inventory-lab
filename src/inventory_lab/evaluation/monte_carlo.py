@@ -154,15 +154,10 @@ def run_monte_carlo_evaluation(
         consistency_errors = validate_experiment_consistency(experiment_config, graph)
         if consistency_errors:
             details = "\n".join(f"- {msg}" for msg in consistency_errors)
-            raise ValueError(
-                "Experiment config is inconsistent with compiled graph:\n"
-                f"{details}"
-            )
+            raise ValueError(f"Experiment config is inconsistent with compiled graph:\n{details}")
     cost_module = CostModule(experiment_config.cost, graph, device=device)
     demand_sampler = DemandSampler(experiment_config.demand, graph, device=device)
-    lead_time_module = LeadTimeModule(
-        experiment_config.lead_time, graph, device=device
-    )
+    lead_time_module = LeadTimeModule(experiment_config.lead_time, graph, device=device)
     if policy is None:
         from inventory_lab.policies.ss_policy import SSPolicy
 
@@ -170,7 +165,10 @@ def run_monte_carlo_evaluation(
 
     # Initial inventory function
     initial_inv_fn = build_initial_inventory_fn(
-        sim_cfg, graph, device, policy_config=experiment_config.policy,
+        sim_cfg,
+        graph,
+        device,
+        policy_config=experiment_config.policy,
     )
 
     # --- Seed management ---
@@ -208,8 +206,7 @@ def run_monte_carlo_evaluation(
         rng = torch.Generator()
         rng.manual_seed(seed)
         ep_seeds = [
-            int(torch.randint(0, 2**31, (1,), generator=rng).item())
-            for _ in range(eps_this_seed)
+            int(torch.randint(0, 2**31, (1,), generator=rng).item()) for _ in range(eps_this_seed)
         ]
 
         _log.info(
@@ -278,21 +275,15 @@ def run_monte_carlo_evaluation(
             "num_envs_per_rollout": sim_cfg.num_envs,
             "episode_horizon": sim_cfg.episode_horizon,
             "node_labels_by_idx": [
-                graph.node_idx_to_name.get(i, f"node_{i}")
-                for i in range(graph.num_nodes)
+                graph.node_idx_to_name.get(i, f"node_{i}") for i in range(graph.num_nodes)
             ],
             "sku_ids_by_idx": [
-                sid for sid, _ in sorted(
-                    graph.sku_id_to_idx.items(), key=lambda x: x[1]
-                )
+                sid for sid, _ in sorted(graph.sku_id_to_idx.items(), key=lambda x: x[1])
             ],
             "serviceable_sku_ids_by_node": {
-                name: sorted(skus)
-                for name, skus in graph.serviceable_skus_by_node().items()
+                name: sorted(skus) for name, skus in graph.serviceable_skus_by_node().items()
             },
-            "retailer_node_indices": graph.retailer_mask.nonzero(
-                as_tuple=False
-            ).flatten().tolist(),
+            "retailer_node_indices": graph.retailer_mask.nonzero(as_tuple=False).flatten().tolist(),
             "edge_labels_by_idx": _build_edge_labels(graph),
             **_build_graph_view_metadata(graph, experiment_config),
         },
@@ -320,12 +311,14 @@ def _build_graph_view_metadata(
     for i in range(graph.num_nodes):
         canonical = graph.node_idx_to_name.get(i, f"node_{i}")
         node_type_int = int(graph.node_types[i].item())
-        node_records.append({
-            "idx": i,
-            "id": canonical,
-            "label": canonical,
-            "type": _NODE_TYPE_NAMES.get(node_type_int, "unknown"),
-        })
+        node_records.append(
+            {
+                "idx": i,
+                "id": canonical,
+                "label": canonical,
+                "type": _NODE_TYPE_NAMES.get(node_type_int, "unknown"),
+            }
+        )
 
     # --- Edge records (with lead-time mean/std) ---
     lt_cfg = experiment_config.lead_time
@@ -381,21 +374,25 @@ def _build_graph_view_metadata(
             continue
         if target.per_sku is not None:
             for sku_id, params in sorted(target.per_sku.items()):
-                retailer_demand.append({
+                retailer_demand.append(
+                    {
+                        "node": node_name,
+                        "node_idx": i,
+                        "sku_id": sku_id,
+                        "mean": params.mean,
+                        "std": params.std,
+                    }
+                )
+        elif target.mean is not None and target.std is not None:
+            retailer_demand.append(
+                {
                     "node": node_name,
                     "node_idx": i,
-                    "sku_id": sku_id,
-                    "mean": params.mean,
-                    "std": params.std,
-                })
-        elif target.mean is not None and target.std is not None:
-            retailer_demand.append({
-                "node": node_name,
-                "node_idx": i,
-                "sku_id": None,
-                "mean": target.mean,
-                "std": target.std,
-            })
+                    "sku_id": None,
+                    "mean": target.mean,
+                    "std": target.std,
+                }
+            )
 
     return {
         "graph_nodes": node_records,
@@ -481,9 +478,7 @@ def _slice_kpis_batch_row(kpis: dict[str, Tensor], row: int) -> dict[str, Tensor
         if v.dim() == 0:
             continue
         if v.shape[0] <= row:
-            raise ValueError(
-                f"KPI '{k}' batch dim {v.shape[0]} too small for row index {row}"
-            )
+            raise ValueError(f"KPI '{k}' batch dim {v.shape[0]} too small for row index {row}")
         out[k] = v[row : row + 1]
     return out
 
@@ -598,9 +593,7 @@ def _aggregate_summary(
     values: dict[str, Tensor] = {}
     for key, rec_key in metric_keys.items():
         if rec_key and rec_key in episode_records[0]:
-            values[key] = torch.tensor(
-                [r[rec_key] for r in episode_records], dtype=torch.float64
-            )
+            values[key] = torch.tensor([r[rec_key] for r in episode_records], dtype=torch.float64)
 
     # total_cost tensor for VaR/CVaR
     total_costs = values.get("total_cost")
