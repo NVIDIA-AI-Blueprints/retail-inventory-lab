@@ -1,23 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Download Anaconda installer
-wget https://repo.anaconda.com/archive/Anaconda3-2024.06-1-Linux-x86_64.sh
+# Install uv if needed.
+if ! command -v uv >/dev/null 2>&1; then
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  export PATH="$HOME/.local/bin:$PATH"
+fi
 
-# Run installer in batch mode to avoid prompts
-bash Anaconda3-2024.06-1-Linux-x86_64.sh -b -p "$HOME/anaconda3"
-
-# Initialize Conda for this shell session
-source "$HOME/anaconda3/bin/activate"
-
-# Create the environment from YAML
-conda env create -f environment.yaml
-
-# Activate the environment
-conda activate inventory-lab
-
-# Install package in editable mode with dev extras
-pip install -e ".[dev]"
+# Create the Python 3.11 environment from pyproject.toml + uv.lock.
+uv python install 3.11
+uv sync --extra dev
+uv run python -c "import inventory_lab; print(inventory_lab.__version__)"
 
 # Install Claude CLI
 curl -fsSL https://claude.ai/install.sh | bash
@@ -29,7 +22,7 @@ source ~/.bashrc
 npm install -g @openai/codex
 
 # configure git
-sudo apt install gh
+sudo apt install -y gh
 git config --global user.email "jcoupe@nvidia.com"
 git config --global user.name "Jeremy Coupe"
 git config core.hooksPath .githooks

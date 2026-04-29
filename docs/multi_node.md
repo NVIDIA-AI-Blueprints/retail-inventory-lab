@@ -19,7 +19,7 @@ Single-node simulation:
 mkdir -p /shared/inventory-lab/m8-smoke
 INVENTORY_LAB_MULTINODE=1 \
 INVENTORY_LAB_MULTINODE_OUTPUT_DIR=/shared/inventory-lab/m8-smoke \
-torchrun --nnodes=1 --nproc_per_node=2 \
+uv run torchrun --nnodes=1 --nproc_per_node=2 \
   --rdzv-backend=c10d --rdzv-endpoint=127.0.0.1:29500 \
   -m pytest tests/test_multinode_smoke.py -q
 ```
@@ -30,14 +30,14 @@ Real 2-node smoke, run one command on each node:
 # head node
 INVENTORY_LAB_MULTINODE=1 \
 INVENTORY_LAB_MULTINODE_OUTPUT_DIR=/shared/inventory-lab/m8-smoke \
-torchrun --nnodes=2 --node_rank=0 --nproc_per_node=1 \
+uv run torchrun --nnodes=2 --node_rank=0 --nproc_per_node=1 \
   --rdzv-backend=c10d --rdzv-endpoint=<head_node_ip>:29500 \
   -m pytest tests/test_multinode_smoke.py -q
 
 # worker node
 INVENTORY_LAB_MULTINODE=1 \
 INVENTORY_LAB_MULTINODE_OUTPUT_DIR=/shared/inventory-lab/m8-smoke \
-torchrun --nnodes=2 --node_rank=1 --nproc_per_node=1 \
+uv run torchrun --nnodes=2 --node_rank=1 --nproc_per_node=1 \
   --rdzv-backend=c10d --rdzv-endpoint=<head_node_ip>:29500 \
   -m pytest tests/test_multinode_smoke.py -q
 ```
@@ -51,14 +51,14 @@ to the output directory and every rank can read it.
 
 ```bash
 # head node
-torchrun --nnodes=2 --node_rank=0 --nproc_per_node=8 \
+uv run torchrun --nnodes=2 --node_rank=0 --nproc_per_node=8 \
   --rdzv-backend=c10d --rdzv-endpoint=<head_node_ip>:29500 \
   -m inventory_lab.cli validate-multinode \
   configs/experiments/ts1_experiment.yaml \
   --output-dir /shared/inventory-lab/ts1-multinode
 
 # worker node
-torchrun --nnodes=2 --node_rank=1 --nproc_per_node=8 \
+uv run torchrun --nnodes=2 --node_rank=1 --nproc_per_node=8 \
   --rdzv-backend=c10d --rdzv-endpoint=<head_node_ip>:29500 \
   -m inventory_lab.cli validate-multinode \
   configs/experiments/ts1_experiment.yaml \
@@ -68,7 +68,7 @@ torchrun --nnodes=2 --node_rank=1 --nproc_per_node=8 \
 Then train with the same rendezvous and output directory:
 
 ```bash
-torchrun --nnodes=2 --node_rank=<0-or-1> --nproc_per_node=8 \
+uv run torchrun --nnodes=2 --node_rank=<0-or-1> --nproc_per_node=8 \
   --rdzv-backend=c10d --rdzv-endpoint=<head_node_ip>:29500 \
   -m inventory_lab.cli train configs/experiments/ts1_experiment.yaml \
   --output-dir /shared/inventory-lab/ts1-multinode
@@ -157,8 +157,8 @@ Before promoting a multi-node run:
    the exact node count and `nproc_per_node` planned for training.
 2. Rank-0 logs include the DDP/NCCL environment snapshot.
 3. `tests/test_multinode_smoke.py` passes on two real nodes.
-4. `python -m pytest tests/test_distributed.py tests/test_ddp_train.py` still
-   passes on the single-node multi-GPU host.
+4. `uv run python -m pytest tests/test_distributed.py tests/test_ddp_train.py`
+   still passes on the single-node multi-GPU host.
 5. The training output directory contains `checkpoint_*.pt`,
    `resolved_config.json`, TensorBoard events, and `manifest.json`.
 6. The MLflow run and TensorBoard directory have the same rank-0 artifact shape

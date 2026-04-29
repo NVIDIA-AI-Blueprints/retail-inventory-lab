@@ -25,13 +25,13 @@ simulator-adjacent kernels changed in this branch, run the smallest focused
 diagnostics that can fail fast before the full closeout:
 
 ```
-python -m pytest tests/test_transition.py tests/test_invariants.py tests/test_costs.py -v
+uv run python -m pytest tests/test_transition.py tests/test_invariants.py tests/test_costs.py -v
 ```
 
-Use `python -m pytest -m smoke -v` or `python -m pytest -m gpu` only when a
-targeted smoke/GPU diagnostic will materially shorten debugging. If the full
-suite in step 3 will run with the required hardware visible, do not rerun those
-marker subsets afterward.
+Use `uv run python -m pytest -m smoke -v` or `uv run python -m pytest -m gpu`
+only when a targeted smoke/GPU diagnostic will materially shorten debugging. If
+the full suite in step 3 will run with the required hardware visible, do not
+rerun those marker subsets afterward.
 
 Report changed files, commands run, risks, and unresolved assumptions. A green
 learning curve is not proof of correctness; invariants and baseline comparisons
@@ -43,9 +43,9 @@ when available and state that explicitly.
 ## 3. Run the authoritative closeout gate
 
 ```
-python -m pytest -v
-python -m ruff check src/ tests/
-python -m mypy src/                                 # recommended when practical
+uv run python -m pytest -v
+uv run python -m ruff check src/ tests/
+uv run python -m mypy src/                                 # recommended when practical
 ```
 
 If any tests fail, fix them and rerun. Do not proceed with a red suite unless
@@ -61,8 +61,8 @@ scenarios. If step 3 passed, cite that full-suite result; otherwise run the
 explicit paths once:
 
 ```
-python -m pytest tests/test_baseline_structure.py   # if present
-python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py
+uv run python -m pytest tests/test_baseline_structure.py   # if present
+uv run python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py
 ```
 
 All scaled-network scenarios that exist on `main` must still pass, even if the

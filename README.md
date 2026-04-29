@@ -17,10 +17,16 @@ Isaac Sim is not a runtime dependency.
 ## Setup
 
 ```bash
-conda env create -f environment.yaml
-conda activate inventory-lab
-pip install -e ".[dev]"
+uv python install 3.11
+uv sync --extra dev
+uv run python -c "import inventory_lab; print(inventory_lab.__version__)"
 ```
+
+`uv.lock` is the canonical environment lockfile. On Linux x86_64, uv installs
+PyTorch from the CUDA 12.4 PyTorch wheel index configured in `pyproject.toml`;
+the NVIDIA driver and GPU visibility still come from the host or container. Add
+optional tooling as needed, for example `uv sync --extra dev --extra jupyter` or
+`uv sync --extra dev --extra analysis`.
 
 ## Architecture
 
@@ -130,45 +136,45 @@ All commands are available via the `inventory-lab` console script:
 
 ```bash
 # Validate an experiment config (catches errors before GPU allocation)
-inventory-lab validate configs/experiments/baseline_experiment.yaml
+uv run inventory-lab validate configs/experiments/baseline_experiment.yaml
 
 # Run (s,S) baseline Monte Carlo evaluation
-inventory-lab baseline configs/experiments/baseline_experiment.yaml
+uv run inventory-lab baseline configs/experiments/baseline_experiment.yaml
 
 # Train a centralized MLP policy with PPO
-inventory-lab train configs/experiments/baseline_experiment.yaml
+uv run inventory-lab train configs/experiments/baseline_experiment.yaml
 
 # Train with single-node DDP across G GPUs
-torchrun --standalone --nproc_per_node=G -m inventory_lab.cli train \
+uv run torchrun --standalone --nproc_per_node=G -m inventory_lab.cli train \
   configs/experiments/ts1_experiment.yaml
 
 # Evaluate a trained checkpoint (writes dashboard artifacts when -o is set)
-inventory-lab evaluate configs/experiments/baseline_experiment.yaml \
+uv run inventory-lab evaluate configs/experiments/baseline_experiment.yaml \
   --checkpoint runs/my_run/checkpoint_000050.pt \
   --output-dir artifacts/eval_runs
 
 # Launch the interactive KPI dashboard (use the timestamped run folder)
-inventory-lab dashboard artifacts/eval_runs/<experiment_metadata_name>/<timestamp> --port 8050
+uv run inventory-lab dashboard artifacts/eval_runs/<experiment_metadata_name>/<timestamp> --port 8050
 
 # Run a hyperparameter sweep (Ray Tune)
-inventory-lab sweep configs/tuning/sweep_ppo.yaml
+uv run inventory-lab sweep configs/tuning/sweep_ppo.yaml
 ```
 
 ## Running Tests
 
 ```bash
-python -m pytest -m "not gpu and not slow"  # fast pre-change baseline
-python -m pytest -m smoke                   # end-to-end smoke diagnostics
-python -m pytest -m gpu                     # GPU-marked diagnostics
-python -m pytest -m performance             # throughput-sensitive opt-in checks
-python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py
+uv run python -m pytest -m "not gpu and not slow"  # fast pre-change baseline
+uv run python -m pytest -m smoke                   # end-to-end smoke diagnostics
+uv run python -m pytest -m gpu                     # GPU-marked diagnostics
+uv run python -m pytest -m performance             # throughput-sensitive opt-in checks
+uv run python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py
                                              # explicit scaled-network gate if full suite is skipped
-python -m pytest -v                         # authoritative closeout gate
+uv run python -m pytest -v                         # authoritative closeout gate
 ```
 
 Tests are device-parametrized: core tests run on both CPU and CUDA when
 available. The `device` fixture returns `"cuda:0"` when available, else `"cpu"`.
-Use marker and path subsets for fast diagnosis. Once `python -m pytest -v`
+Use marker and path subsets for fast diagnosis. Once `uv run python -m pytest -v`
 passes in the same environment with the required GPU visibility, do not rerun
 smoke, GPU, or explicit scaled-network subsets unless you need a fail-fast or
 PR-proof command.
@@ -182,13 +188,13 @@ backend cannot break the other.
 
 ```bash
 # Train (logs to runs/<run_name>/ and mlruns/ by default)
-inventory-lab train configs/experiments/baseline_experiment.yaml
+uv run inventory-lab train configs/experiments/baseline_experiment.yaml
 
 # Live scalars
-tensorboard --logdir runs                         # http://127.0.0.1:6006
+uv run tensorboard --logdir runs                  # http://127.0.0.1:6006
 
 # Historical runs, params, artifacts
-mlflow ui --backend-store-uri ./mlruns            # http://127.0.0.1:5000
+uv run mlflow ui --backend-store-uri ./mlruns     # http://127.0.0.1:5000
 ```
 
 To point at a durable or team-shared backend, set env vars before launching:
@@ -196,7 +202,7 @@ To point at a durable or team-shared backend, set env vars before launching:
 ```bash
 MLFLOW_TRACKING_URI=http://mlflow.example.internal:5000 \
 MLFLOW_ARTIFACT_URI=s3://inventory-lab-mlflow/artifacts \
-inventory-lab train configs/experiments/baseline_experiment.yaml
+uv run inventory-lab train configs/experiments/baseline_experiment.yaml
 ```
 
 For the full guide — deployment tiers, model registry, sweep parent/child

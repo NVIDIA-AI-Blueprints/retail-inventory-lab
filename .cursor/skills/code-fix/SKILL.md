@@ -75,7 +75,7 @@ Run validation in layers, from most targeted to broadest:
    - affected unit tests
    - at least one property or invariant test if transition, mask, or
      conservation semantics changed
-   - `python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py`
+   - `uv run python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py`
      when scaled topology, graph compilation, or scenario wiring is touched and
      the full suite will not be run
 3. If a fix touches rollout, hot-path GPU code, envs, training integration,
@@ -88,8 +88,8 @@ Run validation in layers, from most targeted to broadest:
 4. After targeted checks, run one broad regression gate when practical:
 
 ```
-python -m pytest -v
-python -m ruff check src/ tests/
+uv run python -m pytest -v
+uv run python -m ruff check src/ tests/
 ```
 
 Do not run an earlier standalone `ruff check` unless lint is the finding being

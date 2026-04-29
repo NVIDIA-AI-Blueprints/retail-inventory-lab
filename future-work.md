@@ -2,7 +2,7 @@
 
 ### Distributed validation: Real 2-node M8 acceptance
 - Run the Phase 8 acceptance job on real two-node hardware:
-  `torchrun --nnodes=2 --nproc_per_node=<G> --rdzv-backend=c10d
+  `uv run torchrun --nnodes=2 --nproc_per_node=<G> --rdzv-backend=c10d
   --rdzv-endpoint=<head_node>:<port> -m inventory_lab.cli train
   configs/experiments/ts1_experiment.yaml --output-dir <shared_fs_path>`.
 - Before training, run the same launch shape with

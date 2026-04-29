@@ -19,9 +19,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-# Force pure-Python protobuf to avoid incompatibility between the conda
-# C extension (libprotobuf 3.x) and the pip protobuf package (6.x).
-# The C extension's FieldDescriptor is missing attributes like
+# Force pure-Python protobuf to avoid incompatibility with older compiled
+# protobuf extensions that can be left behind by mixed environment installs.
+# Those extensions may expose FieldDescriptor objects without attributes like
 # ``is_repeated`` that Ray's result serialisation requires.
 os.environ.setdefault("PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION", "python")
 # Ray 2.49.x emits migration notices for the still-supported Ray Train +
@@ -193,7 +193,7 @@ def run_sweep(
         from ray import tune
     except ImportError as exc:
         raise ImportError(
-            "Ray Tune is required for hyperparameter sweeps. Install with: pip install 'ray[tune]'"
+            "Ray Tune is required for hyperparameter sweeps. Install with: uv sync"
         ) from exc
 
     # Load and validate config

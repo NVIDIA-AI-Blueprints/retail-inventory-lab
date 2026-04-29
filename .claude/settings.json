@@ -9,8 +9,8 @@
       "Bash(git reset --hard*)",
       "Bash(git clean -fd*)",
       "Bash(pip uninstall *)",
-      "Bash(conda remove *)",
-      "Bash(conda env remove *)",
+      "Bash(uv cache clean*)",
+      "Bash(uv python uninstall *)",
       "Bash(rm *)"
     ]
   }

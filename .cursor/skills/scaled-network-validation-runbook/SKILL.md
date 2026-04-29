@@ -69,11 +69,11 @@ Use this skill when changing:
 
 3. Run the most specific tests first.
 Default scaled-network checks:
-- `python -m pytest tests/test_graph_compiler.py`
-- `python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py`
+- `uv run python -m pytest tests/test_graph_compiler.py`
+- `uv run python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py`
 
-If `python -m pytest -v` passed with the required hardware visible, cite that
-full-suite result instead of rerunning the explicit scaled paths.
+If `uv run python -m pytest -v` passed with the required hardware visible, cite
+that full-suite result instead of rerunning the explicit scaled paths.
 
 4. If graph or experiment wiring changed, include:
 - the relevant `tests/test_config.py` consistency coverage

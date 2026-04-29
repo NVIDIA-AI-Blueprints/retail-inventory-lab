@@ -34,11 +34,11 @@ Use the narrowest tier that answers the current question, and avoid stacking a
 marker subset with a later full-suite run unless the subset is being used as a
 fail-fast diagnostic.
 
-1. **Bootstrap / environment:** `python -m pytest --collect-only` and
-   `python -m ruff check src/ tests/` prove tests import and static lint passes.
+1. **Bootstrap / environment:** `uv run python -m pytest --collect-only` and
+   `uv run python -m ruff check src/ tests/` prove tests import and static lint passes.
    Run once per fresh clone or session, then cite the result in paired
    workflows.
-2. **Fast pre-change baseline:** `python -m pytest -m "not gpu and not slow"`
+2. **Fast pre-change baseline:** `uv run python -m pytest -m "not gpu and not slow"`
    gives a quick before-edit regression signal.
 3. **Focused diagnostics:** run affected test paths or markers such as
    `-m smoke`, `-m gpu`, `-m property`, or `-m performance` to isolate failures
@@ -47,8 +47,8 @@ fail-fast diagnostic.
    changes, cover `tests/test_ts1_structure.py` and `tests/test_ts2_structure.py`
    if present. A successful full-suite run may be cited as this coverage;
    otherwise run the explicit paths once.
-5. **Universal closeout:** `python -m pytest -v` plus
-   `python -m ruff check src/ tests/` is the merge-oriented bar. It subsumes
+5. **Universal closeout:** `uv run python -m pytest -v` plus
+   `uv run python -m ruff check src/ tests/` is the merge-oriented bar. It subsumes
    smoke, GPU-marked, and explicit scaled-network tests when it ran in the same
    environment with the required GPU visibility.
 
@@ -245,9 +245,9 @@ empty; do not run ``pytest tests/performance/``. Select the layer by marker
 instead:
 
 ```
-python -m pytest -m performance      # all throughput-sensitive tests
-python -m pytest -m "performance and gpu"
-python -m pytest -m "slow"           # heavy tests regardless of layer
+uv run python -m pytest -m performance      # all throughput-sensitive tests
+uv run python -m pytest -m "performance and gpu"
+uv run python -m pytest -m "slow"           # heavy tests regardless of layer
 ```
 
 ---
@@ -330,19 +330,19 @@ When changing core simulator logic, Claude should run or specify running:
 
 When changing graph compilation, topology wiring, or scaled-scenario coverage, Claude should also run or specify running:
 
-1. `python -m pytest tests/test_graph_compiler.py` as the focused compiler
+1. `uv run python -m pytest tests/test_graph_compiler.py` as the focused compiler
    diagnostic.
-2. `python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py`
+2. `uv run python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py`
    if the full suite is not being run for closeout.
-3. `python -m pytest -m smoke` only as a fail-fast diagnostic after confirming
+3. `uv run python -m pytest -m smoke` only as a fail-fast diagnostic after confirming
    the intended scaled-network tests are marked for smoke selection.
 4. at least one scaled-network rollout-oriented check when larger `N`, `E`, `K`,
    or `|F|` could affect memory use or shape logic differently from the
    baseline graph.
 
-If `python -m pytest -v` ran successfully in the same environment, report that
-it covered the smoke and scaled-network tests instead of rerunning those
-subsets.
+If `uv run python -m pytest -v` ran successfully in the same environment,
+report that it covered the smoke and scaled-network tests instead of rerunning
+those subsets.
 
 Claude must report:
 

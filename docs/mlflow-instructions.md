@@ -27,7 +27,7 @@ Both backends run side-by-side via `CompositeTracker`. A failure in one
 Train as usual:
 
 ```bash
-inventory-lab train configs/experiments/baseline_experiment.yaml
+uv run inventory-lab train configs/experiments/baseline_experiment.yaml
 ```
 
 The startup log will show two enabled backends:
@@ -40,14 +40,14 @@ MLflow tracker enabled (uri=mlruns, experiment=inventory-lab)
 Open the live scalar dashboards in TensorBoard:
 
 ```bash
-tensorboard --logdir runs
+uv run tensorboard --logdir runs
 # browse http://127.0.0.1:6006
 ```
 
 Browse historical runs, params, and tags in the MLflow UI:
 
 ```bash
-mlflow ui --backend-store-uri ./mlruns
+uv run mlflow ui --backend-store-uri ./mlruns
 # browse http://127.0.0.1:5000
 ```
 
@@ -81,7 +81,7 @@ as the `artifact_location` for newly created experiments. TensorBoard
 | Team-shared | `http://mlflow.<org>.internal:5000` (Postgres-backed) | `s3://…`, `gs://…`, or `azure://…` | Multi-user, system-of-record |
 
 YAML is the default; environment variables override. Set the env vars on
-the shell **before** launching `inventory-lab` (the values are snapshotted
+the shell **before** launching `uv run inventory-lab` (the values are snapshotted
 once at module import, since `mlflow.set_tracking_uri` itself writes
 `MLFLOW_TRACKING_URI` and would otherwise leak between trackers in the
 same process). Examples:
@@ -90,12 +90,12 @@ same process). Examples:
 # Persistent single-machine tier — same train command, durable backend.
 MLFLOW_TRACKING_URI=sqlite:///$PWD/mlflow.db \
 MLFLOW_ARTIFACT_URI=$PWD/mlflow-artifacts \
-inventory-lab train configs/experiments/baseline_experiment.yaml
+uv run inventory-lab train configs/experiments/baseline_experiment.yaml
 
 # Team-shared tier — point at the org's MLflow server and object store.
 MLFLOW_TRACKING_URI=http://mlflow.example.internal:5000 \
 MLFLOW_ARTIFACT_URI=s3://inventory-lab-mlflow/artifacts \
-inventory-lab train configs/experiments/baseline_experiment.yaml
+uv run inventory-lab train configs/experiments/baseline_experiment.yaml
 ```
 
 The startup log surfaces the resolved values so you can confirm where
@@ -117,7 +117,7 @@ URI to browse runs without copying any local files:
 
 ```bash
 # From any developer machine — read-only by default.
-mlflow ui --backend-store-uri http://mlflow.example.internal:5000
+uv run mlflow ui --backend-store-uri http://mlflow.example.internal:5000
 # browse http://127.0.0.1:5000
 
 # Or open the server's own UI directly in a browser:
@@ -125,7 +125,7 @@ mlflow ui --backend-store-uri http://mlflow.example.internal:5000
 ```
 
 TensorBoard remains a per-machine tool: each developer scrubs their own
-local `runs/` directory with `tensorboard --logdir runs`. Team-shared
+local `runs/` directory with `uv run tensorboard --logdir runs`. Team-shared
 historical browsing happens in MLflow.
 
 ## Model Registry
@@ -144,25 +144,25 @@ Promote a finished run's policy to the registry:
 
 ```bash
 # Auto-derives name from run params: <experiment_name>-<algorithm>-<policy_family>
-inventory-lab register-policy <run_id>
+uv run inventory-lab register-policy <run_id>
 
 # Or override:
-inventory-lab register-policy <run_id> --name ts1-ppo-mlp --stage Production
+uv run inventory-lab register-policy <run_id> --name ts1-ppo-mlp --stage Production
 ```
 
 Evaluate from the registry instead of a local checkpoint:
 
 ```bash
 # By stage:
-inventory-lab evaluate configs/experiments/ts1_experiment.yaml \
+uv run inventory-lab evaluate configs/experiments/ts1_experiment.yaml \
   --model-uri models:/ts1-ppo-mlp/Production
 
 # By explicit version:
-inventory-lab evaluate configs/experiments/ts1_experiment.yaml \
+uv run inventory-lab evaluate configs/experiments/ts1_experiment.yaml \
   --model-uri models:/ts1-ppo-mlp/3
 
 # Direct from a run (no registration required):
-inventory-lab evaluate configs/experiments/ts1_experiment.yaml \
+uv run inventory-lab evaluate configs/experiments/ts1_experiment.yaml \
   --model-uri runs:/<run_id>/policy
 ```
 
@@ -178,7 +178,7 @@ groups them under a single parent so a sweep is browsable as one
 experiment, not N detached runs.
 
 ```bash
-inventory-lab sweep configs/tuning/sweep_ppo.yaml
+uv run inventory-lab sweep configs/tuning/sweep_ppo.yaml
 ```
 
 What `run_sweep` does for tracking:
@@ -203,7 +203,7 @@ What stays unchanged for TensorBoard:
 
 - Each trial keeps writing its own event file under
   `runs/<sweep_name>/<trial_name>/`, so a single
-  `tensorboard --logdir runs/<sweep_name>/` shows all N trials'
+  `uv run tensorboard --logdir runs/<sweep_name>/` shows all N trials'
   curves side-by-side in real time.
 - TensorBoard has no native parent/child concept; the trial subdir
   layout is the equivalent grouping mechanism.
@@ -236,5 +236,5 @@ down) re-run with the env var pointed at the local path:
 
 ```bash
 MLFLOW_TRACKING_URI=mlruns \
-inventory-lab train configs/experiments/baseline_experiment.yaml
+uv run inventory-lab train configs/experiments/baseline_experiment.yaml
 ```

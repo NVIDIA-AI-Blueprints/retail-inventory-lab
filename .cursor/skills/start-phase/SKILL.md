@@ -65,22 +65,20 @@ proceeding.
 
 ## 5. Verify the environment
 
-Activate the env first. This is the bootstrap validation tier; in a paired
-workflow, report these results so later steps can cite them instead of repeating
-collection or lint unless the environment changes.
+Sync the uv-managed environment first. This is the bootstrap validation tier; in
+a paired workflow, report these results so later steps can cite them instead of
+repeating collection or lint unless the environment changes.
 
 ```
-conda activate inventory-lab
-python -c "import inventory_lab; print(inventory_lab.__version__)"
-python -m pytest --collect-only
-python -m ruff check src/ tests/
+uv sync --extra dev
+uv run python -c "import inventory_lab; print(inventory_lab.__version__)"
+uv run python -m pytest --collect-only
+uv run python -m ruff check src/ tests/
 ```
 
-If `python -c "import inventory_lab"` fails, or this is a fresh clone, run the
-one-time setup:
+On every fresh clone, configure the repo hooks path:
 
 ```
-pip install -e ".[dev]"
 git config core.hooksPath .githooks
 ```
 
@@ -96,14 +94,14 @@ Run a fast pre-edit regression baseline, so any later breakage is attributable
 to this phase's diff:
 
 ```
-python -m pytest -m "not gpu and not slow"
+uv run python -m pytest -m "not gpu and not slow"
 ```
 
 Only add explicit scaled-network paths when the phase can affect graph
 compilation, topology CSVs, or scenario wiring:
 
 ```
-python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py
+uv run python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py
 ```
 
 If anything fails on `main` before any change, stop and report. Do not start the

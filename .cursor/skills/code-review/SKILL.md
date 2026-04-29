@@ -39,9 +39,9 @@ They are review evidence, not a replacement for the final closeout gate that
 `/code-fix` runs after edits:
 
 ```
-python -m ruff check src/ tests/
-python -m ruff format --check src/ tests/
-python -m pytest --collect-only -q
+uv run python -m ruff check src/ tests/
+uv run python -m ruff format --check src/ tests/
+uv run python -m pytest --collect-only -q
 ```
 
 If a diff base was supplied, also run:

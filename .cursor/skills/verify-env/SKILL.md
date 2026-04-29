@@ -15,43 +15,37 @@ source tree changed after verification.
 
 ## Checklist
 
-1. Verify the conda environment.
+1. Sync the uv-managed project environment.
 
 ```
-conda info --envs
+uv sync --extra dev
 ```
 
-Confirm `inventory-lab` is listed and active.
+Confirm the command succeeds and creates or updates `.venv`.
 
-2. Install package in dev mode.
-
-```
-pip install -e ".[dev]"
-```
-
-3. Verify the package is importable.
+2. Verify the package is importable.
 
 ```
-python -c "import inventory_lab; print(inventory_lab.__version__)"
+uv run python -c "import inventory_lab; print(inventory_lab.__version__)"
 ```
 
-4. Verify test collection.
+3. Verify test collection.
 
 ```
-python -m pytest --collect-only
+uv run python -m pytest --collect-only
 ```
 
 Expect zero collection failures.
 
-5. Verify linting.
+4. Verify linting.
 
 ```
-python -m ruff check src/ tests/
+uv run python -m ruff check src/ tests/
 ```
 
 Expect no errors.
 
-6. Verify the repo hooks path.
+5. Verify the repo hooks path.
 
 ```
 git config core.hooksPath .githooks
@@ -59,11 +53,11 @@ git config core.hooksPath .githooks
 
 Confirm the command succeeds.
 
-7. Verify GPU visibility when GPU work is relevant.
+6. Verify GPU visibility when GPU work is relevant.
 
 ```
 nvidia-smi -L
-python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.device_count())"
+uv run python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.device_count())"
 ```
 
 If these fail or report zero GPUs in a sandbox, rerun with escalated GPU access
@@ -74,13 +68,12 @@ distinguish host visibility from sandbox visibility in the report.
 
 Print a summary table:
 
-- Step 1 (conda env): PASS/FAIL
-- Step 2 (pip install): PASS/FAIL
-- Step 3 (import): PASS/FAIL
-- Step 4 (pytest collect): PASS/FAIL
-- Step 5 (ruff check): PASS/FAIL
-- Step 6 (git hooks path): PASS/FAIL
-- Step 7 (GPU visibility, if run): PASS/FAIL and whether sandboxed or escalated
+- Step 1 (uv sync): PASS/FAIL
+- Step 2 (import): PASS/FAIL
+- Step 3 (pytest collect): PASS/FAIL
+- Step 4 (ruff check): PASS/FAIL
+- Step 5 (git hooks path): PASS/FAIL
+- Step 6 (GPU visibility, if run): PASS/FAIL and whether sandboxed or escalated
 
 If any step fails, diagnose the issue and suggest or apply the smallest safe fix
 when the user asked for remediation.

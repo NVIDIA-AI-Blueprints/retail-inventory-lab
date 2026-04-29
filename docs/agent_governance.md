@@ -147,7 +147,8 @@ must exist as config, not hardcoded logic.
 
 ## Environment and Tooling Rules
 
-- **conda** is the primary environment manager.
+- **uv** is the primary environment manager. `pyproject.toml` and `uv.lock`
+  are the dependency sources of truth.
 - Prefer NVIDIA libraries (NeMo, NeMo Agent Toolkit, NIM clients) where
   appropriate.
 - Gymnasium is for wrappers only.
@@ -186,14 +187,14 @@ plus repo-local skills).
 
 ```
 nvidia-smi -L
-python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.device_count())"
+uv run python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.device_count())"
 ```
 
 - Record whether GPU-sensitive commands were run in the default sandbox or with
   escalated GPU access. A GPU test skipped in the sandbox is not evidence that
   the machine lacks GPUs.
-- For multi-GPU work, run `python -m pytest tests/test_ddp_train.py -q` and any
-  `torchrun` acceptance commands with escalated GPU access.
+- For multi-GPU work, run `uv run python -m pytest tests/test_ddp_train.py -q`
+  and any `uv run torchrun` acceptance commands with escalated GPU access.
 
 ## Change Management Rules
 
@@ -227,11 +228,10 @@ starting the next phase. Do not auto-start.
 ## Environment Verification
 
 ```
-conda activate inventory-lab
-pip install -e ".[dev]"
-python -c "import inventory_lab; print(inventory_lab.__version__)"
-python -m pytest --collect-only          # zero collection failures
-python -m ruff check src/ tests/          # passes
+uv sync --extra dev
+uv run python -c "import inventory_lab; print(inventory_lab.__version__)"
+uv run python -m pytest --collect-only          # zero collection failures
+uv run python -m ruff check src/ tests/          # passes
 git config core.hooksPath .githooks       # required on every fresh clone
 ```
 
@@ -251,21 +251,21 @@ Use one validation tier for the job at hand; do not stack marker/path subsets
 and a full-suite run unless you want fail-fast diagnostics.
 
 ```
-python -m pytest -m "not gpu and not slow"     # fast pre-change baseline
-python -m pytest -m smoke                      # focused end-to-end smoke diagnostics
-python -m pytest -m gpu                        # GPU-marked diagnostics; requires real CUDA signal
-python -m pytest -m performance                # throughput-sensitive opt-in checks
-python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py
+uv run python -m pytest -m "not gpu and not slow"     # fast pre-change baseline
+uv run python -m pytest -m smoke                      # focused end-to-end smoke diagnostics
+uv run python -m pytest -m gpu                        # GPU-marked diagnostics; requires real CUDA signal
+uv run python -m pytest -m performance                # throughput-sensitive opt-in checks
+uv run python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py
                                                 # explicit scaled-network gate if full suite is skipped
-python -m pytest -v                            # universal post-change closeout
-python -m ruff check src/ tests/               # static closeout gate
+uv run python -m pytest -v                            # universal post-change closeout
+uv run python -m ruff check src/ tests/               # static closeout gate
 ```
 
 For phase workflows, `start-phase` should establish a fast pre-edit baseline;
 `finish-phase` should make one full post-edit closeout authoritative. Once
-`python -m pytest -v` has passed with the required hardware visible, separate
-`-m smoke`, `-m gpu`, or explicit scaled-network reruns are redundant unless
-they were intentionally run earlier as fail-fast diagnostics.
+`uv run python -m pytest -v` has passed with the required hardware visible,
+separate `-m smoke`, `-m gpu`, or explicit scaled-network reruns are redundant
+unless they were intentionally run earlier as fail-fast diagnostics.
 
 Performance tests live co-located with feature tests under
 `@pytest.mark.performance` (see `docs/simulator_tests.md` section
