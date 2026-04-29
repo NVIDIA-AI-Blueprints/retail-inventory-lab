@@ -7,12 +7,13 @@ Maps to the transition function infrastructure (not the semantics).
 
 from __future__ import annotations
 
+import logging
 import re
-import warnings
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
+logger = logging.getLogger(__name__)
 _DEVICE_RE = re.compile(r"^(cpu|cuda(:\d+)?)$")
 _VALID_DTYPES = frozenset({"float32"})
 
@@ -120,16 +121,14 @@ class SimulatorConfig(BaseModel):
     def warn_unimplemented_fields(self) -> SimulatorConfig:
         """Warn about config fields that are declared but not yet wired to runtime."""
         if self.on_device_metrics:
-            warnings.warn(
+            logger.debug(
                 "on_device_metrics is reserved for future use and has no "
                 "runtime effect. Metrics are always computed on-device.",
-                stacklevel=2,
             )
         if self.profile_step_timing:
-            warnings.warn(
+            logger.debug(
                 "profile_step_timing is reserved for future use and has no "
                 "runtime effect. Step timing profiling is not yet implemented.",
-                stacklevel=2,
             )
         return self
 

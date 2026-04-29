@@ -33,6 +33,10 @@ from inventory_lab.sim.transition import step
 BASELINE_CSV_DIR = Path(__file__).parent.parent / "configs" / "networks" / "baseline_structure"
 CONFIGS_DIR = Path(__file__).parent.parent / "configs"
 
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:transition\\.step\\(\\) called without a CostModule.*:RuntimeWarning"
+)
+
 
 def _dev(graph) -> torch.device:
     return graph.node_types.device

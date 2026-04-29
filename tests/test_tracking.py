@@ -29,6 +29,10 @@ from inventory_lab.tracking.tracker import (
     create_tracker,
 )
 
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:The filesystem tracking backend.*:FutureWarning:mlflow.tracking._tracking_service.utils"
+)
+
 # ---------------------------------------------------------------------------
 # TrackingConfig
 # ---------------------------------------------------------------------------

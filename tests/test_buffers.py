@@ -174,6 +174,7 @@ class TestBufferEquivalence:
                 episode_length=num_steps + 5,
                 generator=gen,
                 buffers=bufs,
+                allow_zero_reward=True,
             )
             snapshots.append(
                 {
@@ -242,6 +243,7 @@ class TestBufferEquivalence:
                     episode_length=20,
                     generator=gen,
                     buffers=bufs,
+                    allow_zero_reward=True,
                 )
             results[label] = {
                 "inventory": st.inventory.clone(),

@@ -114,6 +114,7 @@ class TuningConfig(BaseModel):
     num_samples: int = 10
     max_concurrent_trials: int | None = None
     resources_per_trial: dict[str, float] | None = None
+    gpus_per_trial: int = 1
 
     # Output
     output_dir: str = "ray_results"
@@ -124,6 +125,13 @@ class TuningConfig(BaseModel):
     def num_samples_positive(cls, v: int) -> int:
         if v <= 0:
             raise ValueError(f"num_samples must be positive, got {v}")
+        return v
+
+    @field_validator("gpus_per_trial")
+    @classmethod
+    def gpus_per_trial_positive(cls, v: int) -> int:
+        if v <= 0:
+            raise ValueError(f"gpus_per_trial must be positive, got {v}")
         return v
 
     @field_validator("search_space")

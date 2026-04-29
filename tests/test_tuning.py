@@ -25,7 +25,15 @@ from inventory_lab.config.tuning import (
     TuningConfig,
 )
 
-pytestmark = pytest.mark.slow
+pytestmark = [
+    pytest.mark.slow,
+    pytest.mark.filterwarnings(
+        "ignore:`use_push_based_shuffle` is deprecated!:DeprecationWarning:ray.data.context"
+    ),
+    pytest.mark.filterwarnings(
+        "ignore:`use_polars` is deprecated.*:DeprecationWarning:ray.data.context"
+    ),
+]
 
 # ---------------------------------------------------------------------------
 # SearchDimension validation
@@ -152,6 +160,7 @@ class TestTuningConfig:
         assert cfg.metric == "eval_mean_reward"
         assert cfg.mode == "max"
         assert cfg.num_samples == 10
+        assert cfg.gpus_per_trial == 1
 
     def test_full_config(self) -> None:
         cfg = TuningConfig(
@@ -168,12 +177,14 @@ class TestTuningConfig:
             num_samples=20,
             max_concurrent_trials=4,
             resources_per_trial={"gpu": 1, "cpu": 4},
+            gpus_per_trial=2,
             output_dir="/tmp/sweeps",
             name="my_sweep",
         )
         assert cfg.num_samples == 20
         assert cfg.mode == "min"
         assert len(cfg.search_space) == 2
+        assert cfg.gpus_per_trial == 2
 
     def test_empty_search_space_rejected(self) -> None:
         with pytest.raises(ValueError, match="must not be empty"):
@@ -192,6 +203,11 @@ class TestTuningConfig:
                 num_samples=0,
             )
 
+    def test_gpus_per_trial_positive(self, minimal_config: dict[str, Any]) -> None:
+        minimal_config["gpus_per_trial"] = 0
+        with pytest.raises(ValueError, match="gpus_per_trial must be positive"):
+            TuningConfig(**minimal_config)
+
     def test_extra_fields_rejected(self) -> None:
         with pytest.raises(ValueError):
             TuningConfig(
@@ -201,6 +217,84 @@ class TestTuningConfig:
                 },
                 bogus="bad",  # type: ignore[call-arg]
             )
+
+
+# ---------------------------------------------------------------------------
+# sweep orchestration helpers
+# ---------------------------------------------------------------------------
+
+
+class TestSweepOrchestrationHelpers:
+    """Pure helper coverage for M9 DDP-per-trial sweep routing."""
+
+    def _config(
+        self,
+        *,
+        gpus_per_trial: int = 1,
+        max_concurrent_trials: int | None = None,
+    ) -> TuningConfig:
+        return TuningConfig(
+            experiment_yaml="exp.yaml",
+            search_space={
+                "training.optimizer.lr": SearchDimension(type="choice", values=[1e-4, 3e-4]),
+            },
+            gpus_per_trial=gpus_per_trial,
+            max_concurrent_trials=max_concurrent_trials,
+        )
+
+    def test_single_gpu_concurrency_preserves_config(self) -> None:
+        from inventory_lab.tuning.sweep import _resolve_max_concurrent_trials
+
+        cfg = self._config(gpus_per_trial=1, max_concurrent_trials=3)
+        assert _resolve_max_concurrent_trials(cfg, cluster_gpus=8) == 3
+
+    def test_single_gpu_concurrency_preserves_none(self) -> None:
+        from inventory_lab.tuning.sweep import _resolve_max_concurrent_trials
+
+        cfg = self._config(gpus_per_trial=1, max_concurrent_trials=None)
+        assert _resolve_max_concurrent_trials(cfg, cluster_gpus=8) is None
+
+    def test_multi_gpu_concurrency_defaults_to_floor(self) -> None:
+        from inventory_lab.tuning.sweep import _resolve_max_concurrent_trials
+
+        cfg = self._config(gpus_per_trial=2, max_concurrent_trials=None)
+        assert _resolve_max_concurrent_trials(cfg, cluster_gpus=8) == 4
+
+    def test_multi_gpu_concurrency_caps_explicit_value(self) -> None:
+        from inventory_lab.tuning.sweep import _resolve_max_concurrent_trials
+
+        cfg = self._config(gpus_per_trial=3, max_concurrent_trials=8)
+        assert _resolve_max_concurrent_trials(cfg, cluster_gpus=8) == 2
+
+    def test_multi_gpu_concurrency_rejects_insufficient_gpus(self) -> None:
+        from inventory_lab.tuning.sweep import _resolve_max_concurrent_trials
+
+        cfg = self._config(gpus_per_trial=4)
+        with pytest.raises(ValueError, match="requires more GPUs"):
+            _resolve_max_concurrent_trials(cfg, cluster_gpus=2)
+
+    def test_extract_best_config_handles_function_trainable_shape(self) -> None:
+        from types import SimpleNamespace
+
+        from inventory_lab.tuning.sweep import _extract_best_config
+
+        result = SimpleNamespace(config={"training.optimizer.lr": 1e-4, "_internal": "x"})
+        assert _extract_best_config(result) == {"training.optimizer.lr": 1e-4}
+
+    def test_extract_best_config_handles_torch_trainer_shape(self) -> None:
+        from types import SimpleNamespace
+
+        from inventory_lab.tuning.sweep import _extract_best_config
+
+        result = SimpleNamespace(
+            config={
+                "train_loop_config": {
+                    "training.optimizer.lr": 3e-4,
+                    "_experiment_yaml": "exp.yaml",
+                }
+            }
+        )
+        assert _extract_best_config(result) == {"training.optimizer.lr": 3e-4}
 
 
 # ---------------------------------------------------------------------------
@@ -480,16 +574,22 @@ class TestApplyHPOverrides:
 # ---------------------------------------------------------------------------
 
 _has_cuda = False
+_has_multi_cuda = False
 try:
     import torch
 
     _has_cuda = torch.cuda.is_available()
+    _has_multi_cuda = torch.cuda.device_count() >= 2
 except ImportError:
     pass
 
 _skip_no_gpu = pytest.mark.skipif(
     not _has_cuda,
     reason="requires CUDA GPU",
+)
+_skip_no_multi_gpu = pytest.mark.skipif(
+    not _has_multi_cuda,
+    reason="requires at least two CUDA GPUs",
 )
 
 
@@ -557,6 +657,7 @@ class TestASHAEarlyStopping:
                 "training.runtime.eval_every_updates": 0,
                 "training.runtime.checkpoint_every_updates": 0,
                 "tracking.tensorboard.enabled": False,
+                "tracking.mlflow.enabled": False,
             },
         )
 
@@ -635,6 +736,7 @@ class TestSweepGPUSmoke:
                 "training.runtime.eval_every_updates": 0,
                 "training.runtime.checkpoint_every_updates": 0,
                 "tracking.tensorboard.enabled": False,
+                "tracking.mlflow.enabled": False,
             },
         )
 
@@ -711,6 +813,7 @@ class TestSweepGPUSmoke:
                 "training.runtime.eval_every_updates": 0,
                 "training.runtime.checkpoint_every_updates": 0,
                 "tracking.tensorboard.log_dir": str(tb_dir),
+                "tracking.mlflow.enabled": False,
             },
         )
 
@@ -724,3 +827,87 @@ class TestSweepGPUSmoke:
             assert len(tb_runs) >= 2, (
                 f"Expected >= 2 TensorBoard trial dirs under {sweep_tb_dir}, got {len(tb_runs)}"
             )
+
+
+# ---------------------------------------------------------------------------
+# Multi-GPU smoke test: one DDP-per-trial sweep
+# ---------------------------------------------------------------------------
+
+
+@_skip_no_multi_gpu
+@pytest.mark.gpu
+@pytest.mark.multi_gpu
+class TestSweepDDPPerTrialSmoke:
+    """End-to-end Ray Tune + Ray Train DDP-per-trial smoke."""
+
+    def test_two_gpu_trial_sweep_completes(self, tmp_path: Path) -> None:
+        import json
+
+        import yaml
+
+        from inventory_lab.tuning.sweep import run_sweep
+
+        experiment_path = (
+            Path(__file__).parent.parent / "configs" / "experiments" / "baseline_experiment.yaml"
+        )
+        if not experiment_path.exists():
+            pytest.skip("baseline_experiment.yaml not found")
+
+        sweep_config = {
+            "experiment_yaml": str(experiment_path),
+            "search_space": {
+                "training.optimizer.lr": {
+                    "type": "choice",
+                    "values": [1e-4],
+                },
+            },
+            "scheduler": {
+                "name": "asha",
+                "max_t": 1,
+                "grace_period": 1,
+                "reduction_factor": 2,
+            },
+            "metric": "policy_loss",
+            "mode": "min",
+            "num_samples": 1,
+            "max_concurrent_trials": 1,
+            "gpus_per_trial": 2,
+            "output_dir": str(tmp_path / "ray_results"),
+            "name": "test_ddp_per_trial",
+        }
+
+        sweep_yaml = tmp_path / "sweep_ddp.yaml"
+        with sweep_yaml.open("w") as f:
+            yaml.dump(sweep_config, f)
+
+        result = run_sweep(
+            sweep_yaml,
+            fixed_overrides={
+                "simulator.device": "cuda:0",
+                "simulator.num_envs": 4,
+                "simulator.episode_horizon": 10,
+                "training.training.total_steps": 16,
+                "training.training.rollout_length": 4,
+                "training.training.minibatch_size": 8,
+                "training.training.update_epochs": 1,
+                "training.policy.hidden_sizes": [16, 16],
+                "training.runtime.log_every_updates": 1,
+                "training.runtime.eval_every_updates": 0,
+                "training.runtime.checkpoint_every_updates": 0,
+                "tracking.tensorboard.enabled": False,
+                "tracking.mlflow.enabled": False,
+            },
+        )
+
+        assert result.num_trials == 1
+        assert result.best_config == {"training.optimizer.lr": 1e-4}
+        assert isinstance(result.best_metric, float)
+        assert result.best_checkpoint_path is not None
+        assert Path(result.best_checkpoint_path).exists()
+
+        best_config_path = Path(result.experiment_dir) / "best_config.json"
+        assert best_config_path.exists()
+        with best_config_path.open() as f:
+            saved = json.load(f)
+        assert saved["num_trials"] == 1
+        assert saved["metric_name"] == "policy_loss"

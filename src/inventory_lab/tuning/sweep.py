@@ -24,6 +24,10 @@ from typing import Any
 # The C extension's FieldDescriptor is missing attributes like
 # ``is_repeated`` that Ray's result serialisation requires.
 os.environ.setdefault("PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION", "python")
+# Ray 2.49.x emits migration notices for the still-supported Ray Train +
+# Ray Tune integration used by DDP-per-trial sweeps. Keep test and CLI output
+# focused on actionable warnings until this repo moves to Ray's next Tune API.
+os.environ.setdefault("RAY_TRAIN_ENABLE_V2_MIGRATION_WARNINGS", "0")
 
 from inventory_lab.config.tuning import TuningConfig
 
@@ -126,6 +130,38 @@ def _fit_with_pg_workaround(tuner: Any) -> Any:
         return tuner.fit()
 
 
+def _resolve_max_concurrent_trials(
+    config: TuningConfig,
+    *,
+    cluster_gpus: int | float | None,
+) -> int | None:
+    """Resolve Tune concurrency for single- or multi-GPU trials."""
+    if config.gpus_per_trial <= 1:
+        return config.max_concurrent_trials
+
+    if cluster_gpus is None:
+        raise ValueError("cluster_gpus is required when gpus_per_trial > 1")
+    available_gpus = int(cluster_gpus)
+    if available_gpus < config.gpus_per_trial:
+        raise ValueError(
+            "gpus_per_trial requires more GPUs than the Ray cluster exposes "
+            f"(gpus_per_trial={config.gpus_per_trial}, available_gpus={available_gpus})."
+        )
+
+    computed = max(available_gpus // config.gpus_per_trial, 1)
+    if config.max_concurrent_trials is None:
+        return computed
+    return min(config.max_concurrent_trials, computed)
+
+
+def _extract_best_config(best_result: Any) -> dict[str, Any]:
+    """Return public hyperparameters from a Tune result config."""
+    raw_config = best_result.config or {}
+    if isinstance(raw_config.get("train_loop_config"), dict):
+        raw_config = raw_config["train_loop_config"]
+    return {k: v for k, v in raw_config.items() if not k.startswith("_")}
+
+
 def run_sweep(
     sweep_yaml: Path | str,
     output_dir: str | None = None,
@@ -178,13 +214,13 @@ def run_sweep(
         )
 
     # Validate the base experiment config loads correctly
-    from inventory_lab.config.experiment import load_experiment
+    from inventory_lab.config.experiment import ExperimentConfig, load_experiment
 
     base_config = load_experiment(experiment_path)
     logger.info("Base experiment: %s", base_config.metadata.name)
 
     # Build search space
-    from inventory_lab.tuning.search_space import build_search_space
+    from inventory_lab.tuning.search_space import apply_overrides, build_search_space
 
     search_space = build_search_space(tuning_config.search_space)
 
@@ -198,9 +234,6 @@ def run_sweep(
     # Build scheduler
     scheduler = _build_scheduler(tuning_config)
 
-    # Configure resources per trial
-    resources = tuning_config.resources_per_trial or {"gpu": 1}
-
     # Output directory
     storage_path = output_dir or tuning_config.output_dir
     experiment_name = tuning_config.name or f"sweep_{base_config.metadata.name}"
@@ -211,8 +244,13 @@ def run_sweep(
     # also captures the search-space spec, scheduler config, and
     # selection criteria as params so the sweep is reproducible from
     # the registry alone.
+    parent_config = base_config
+    if fixed_overrides:
+        parent_config = ExperimentConfig.model_validate(
+            apply_overrides(base_config.model_dump(), fixed_overrides)
+        )
     parent_tracker, parent_run_id = _start_parent_sweep_run(
-        base_config=base_config,
+        base_config=parent_config,
         tuning_config=tuning_config,
         sweep_name=experiment_name,
     )
@@ -224,17 +262,42 @@ def run_sweep(
     if not ray.is_initialized():
         ray.init(ignore_reinit_error=True)
 
-    # Import trainable
-    from inventory_lab.tuning.trainable import ppo_trainable
+    cluster_gpus = ray.cluster_resources().get("GPU", 0)
+    max_concurrent_trials = _resolve_max_concurrent_trials(
+        tuning_config,
+        cluster_gpus=cluster_gpus,
+    )
 
     # Configure and run the sweep
+    if tuning_config.gpus_per_trial <= 1:
+        from inventory_lab.tuning.trainable import ppo_trainable
+
+        resources = tuning_config.resources_per_trial or {"gpu": 1}
+        trainable: Any = tune.with_resources(ppo_trainable, resources=resources)
+        param_space: dict[str, Any] = search_space
+    else:
+        from ray.train import ScalingConfig
+        from ray.train.torch import TorchTrainer
+
+        from inventory_lab.tuning.trainable import ppo_train_ddp_worker
+
+        search_space["_gpus_per_trial"] = tuning_config.gpus_per_trial
+        trainable = TorchTrainer(
+            train_loop_per_worker=ppo_train_ddp_worker,
+            scaling_config=ScalingConfig(
+                num_workers=tuning_config.gpus_per_trial,
+                use_gpu=True,
+            ),
+        )
+        param_space = {"train_loop_config": search_space}
+
     tuner = tune.Tuner(
-        tune.with_resources(ppo_trainable, resources=resources),
-        param_space=search_space,
+        trainable,
+        param_space=param_space,
         tune_config=tune.TuneConfig(
             scheduler=scheduler,
             num_samples=tuning_config.num_samples,
-            max_concurrent_trials=tuning_config.max_concurrent_trials,
+            max_concurrent_trials=max_concurrent_trials,
         ),
         run_config=tune.RunConfig(
             name=experiment_name,
@@ -254,7 +317,7 @@ def run_sweep(
         mode=tuning_config.mode,
     )
 
-    best_config = {k: v for k, v in (best_result.config or {}).items() if not k.startswith("_")}
+    best_config = _extract_best_config(best_result)
 
     best_checkpoint_path = None
     if best_result.checkpoint:
