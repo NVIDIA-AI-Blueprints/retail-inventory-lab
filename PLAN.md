@@ -8,7 +8,7 @@ Primary audience: Claude, as a working document to guide implementation sessions
 
 ## Current Phase
 
-**Milestone 9: Sweep DDP-per-trial (hybrid K-GPU per trial).** Active.
+**No active phase.** All listed milestones are merged.
 
 Update this marker as each phase is merged into `main`. When a phase is complete and merged, prefix its heading with `[DONE]`. This file is the single source of truth for which phase is active.
 
@@ -221,7 +221,7 @@ manifest/artifact comparison are tracked in `future-work.md`.
 
 ---
 
-## Milestone 9: Sweep DDP-per-trial (hybrid K-GPU per trial)
+## [DONE] Milestone 9: Sweep DDP-per-trial (hybrid K-GPU per trial)
 
 ### Goal
 
