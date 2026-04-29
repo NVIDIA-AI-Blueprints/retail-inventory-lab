@@ -123,8 +123,10 @@ No simulator feature is complete without tests. Required layers: unit, property
 - Validation must include baseline comparisons and invariants. A learning curve
   is not proof of simulator correctness.
 - **Scaled-network gate:** when graph compilation, topology CSVs, or scenario
-  wiring change, run `python -m pytest tests/test_ts1_structure.py` in addition
-  to baseline tests.
+  wiring change, cover every maintained scaled-network structure test
+  (`tests/test_ts1_structure.py`, `tests/test_ts2_structure.py` when present)
+  in addition to baseline tests. A successful full-suite run may be cited as
+  satisfying this gate; otherwise run the explicit paths once.
 
 ## Current Project Scope
 
@@ -233,6 +235,10 @@ python -m ruff check src/ tests/          # passes
 git config core.hooksPath .githooks       # required on every fresh clone
 ```
 
+Environment verification is the bootstrap layer. In a paired workflow, cite
+these results instead of repeating `pytest --collect-only` or `ruff check` later
+unless the environment changed or a later edit could affect collection/lint.
+
 ## Test Execution
 
 Core test files (`test_transition`, `test_invariants`, `test_costs`,
@@ -241,14 +247,25 @@ CUDA parametrizations auto-skip on CPU-only machines. The `device` fixture in
 `tests/conftest.py` returns `"cuda:0"` when available else `"cpu"`. Tests marked
 `@pytest.mark.gpu` auto-skip without CUDA.
 
+Use one validation tier for the job at hand; do not stack marker/path subsets
+and a full-suite run unless you want fail-fast diagnostics.
+
 ```
-python -m pytest                              # all tests (GPU auto-skip if no CUDA)
-python -m pytest -m gpu                       # all GPU-marked tests (not limited to smoke)
-python -m pytest -m "not gpu"                 # skip GPU tests explicitly
-python -m pytest -m smoke                     # documented smoke tests (vec-env, MLP, PPO, ts1 structure)
-python -m pytest -m performance               # throughput-sensitive tests (co-located with feature tests)
-python -m pytest tests/test_ts1_structure.py  # scaled-network gate
+python -m pytest -m "not gpu and not slow"     # fast pre-change baseline
+python -m pytest -m smoke                      # focused end-to-end smoke diagnostics
+python -m pytest -m gpu                        # GPU-marked diagnostics; requires real CUDA signal
+python -m pytest -m performance                # throughput-sensitive opt-in checks
+python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py
+                                                # explicit scaled-network gate if full suite is skipped
+python -m pytest -v                            # universal post-change closeout
+python -m ruff check src/ tests/               # static closeout gate
 ```
+
+For phase workflows, `start-phase` should establish a fast pre-edit baseline;
+`finish-phase` should make one full post-edit closeout authoritative. Once
+`python -m pytest -v` has passed with the required hardware visible, separate
+`-m smoke`, `-m gpu`, or explicit scaled-network reruns are redundant unless
+they were intentionally run earlier as fail-fast diagnostics.
 
 Performance tests live co-located with feature tests under
 `@pytest.mark.performance` (see `docs/simulator_tests.md` section

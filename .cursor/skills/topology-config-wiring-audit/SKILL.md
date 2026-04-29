@@ -27,6 +27,7 @@ If the network is scaled or newly added, also read:
 - `PLAN.md`
 - `tests/test_config.py`
 - `tests/test_ts1_structure.py`
+- `tests/test_ts2_structure.py` when present
 
 ## When To Use
 

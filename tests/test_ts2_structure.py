@@ -9,7 +9,7 @@ Covers the M6 acceptance criteria from PLAN.md:
   the compiled graph.
 - (s,S) baseline batched rollout completes on a single GPU at smoke
   num_envs.
-- 10-update PPO smoke completes on a single GPU at smoke num_envs.
+- 10-update PPO regression preserves the original M6 smoke acceptance.
 
 The tests intentionally exercise the full ts2 dimensions so any future
 graph-compiler / config-loader regression breaks here. They run on CPU
@@ -49,8 +49,8 @@ from inventory_lab.training.ppo import PPOConfig, PPOTrainer
 
 # NOTE: Smoke marker is applied per-class so heavy classes are not promoted
 # into ``pytest -m smoke``. Smoke selection covers structure, config loading,
-# and short rollout/PPO smoke; large-scale stress tests stay opt-in via
-# ``pytest -m performance`` or ``pytest -m slow``.
+# and short rollout checks; the heavier PPO acceptance regression stays opt-in
+# via ``pytest -m regression`` or the full suite.
 
 TS2_NETWORK_DIR = Path(__file__).parent.parent / "configs" / "networks" / "test_structure_2"
 CONFIGS_DIR = Path(__file__).parent.parent / "configs"
@@ -282,7 +282,7 @@ class TestConfigLoading:
 class TestRolloutSmoke:
     """A short batched (s,S) rollout completes on the ts2 scaled network."""
 
-    def test_small_rollout_completes(
+    def test_small_rollout_outputs_valid(
         self, graph, policy, cost_module, demand_sampler, lead_time_module
     ):
         result = run_rollout(
@@ -300,63 +300,33 @@ class TestRolloutSmoke:
         assert isinstance(result, RolloutResult)
         assert result.num_episodes == SMOKE_B
         assert result.horizon == SMOKE_T
-
-    def test_kpi_keys_present(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
-        result = run_rollout(
-            num_envs=SMOKE_B,
-            episode_horizon=SMOKE_T,
-            device=str(_dev(graph)),
-            graph=graph,
-            policy=policy,
-            cost_module=cost_module,
-            demand_sampler=demand_sampler,
-            lead_time_module=lead_time_module,
-            num_episodes=SMOKE_B,
-            seeds=list(range(SMOKE_B)),
-        )
-        kpis = result.episode_kpis[0]
         expected_keys = {"fill_rate", "total_cost", "cost_by_component", "service_level"}
-        assert expected_keys.issubset(kpis.keys())
-
-    def test_cost_decomposition_finite(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
-        result = run_rollout(
-            num_envs=SMOKE_B,
-            episode_horizon=SMOKE_T,
-            device=str(_dev(graph)),
-            graph=graph,
-            policy=policy,
-            cost_module=cost_module,
-            demand_sampler=demand_sampler,
-            lead_time_module=lead_time_module,
-            num_episodes=SMOKE_B,
-            seeds=list(range(SMOKE_B)),
-        )
         for ep_kpis in result.episode_kpis:
+            assert expected_keys.issubset(ep_kpis.keys())
             cost_by_comp = ep_kpis["cost_by_component"]
             assert cost_by_comp.shape[-1] == 5
             assert torch.isfinite(cost_by_comp).all()
 
 
 # ---------------------------------------------------------------------------
-# 10-update PPO smoke — M6 acceptance
+# 10-update PPO regression — M6 acceptance
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.smoke
-class TestPPOSmoke:
+@pytest.mark.slow
+@pytest.mark.regression
+class TestPPORegression:
     """A short PPO training cycle completes on the ts2 scaled network.
 
     PLAN.md M6 acceptance: "10-update PPO smoke completes on single GPU at
     smoke num_envs." We run 10 updates at SMOKE_B / SMOKE_T to exercise
     the full collect/update path under ts2's 89,601-dim observations and
-    7,740-dim action space.
+    7,740-dim action space. Now that M6 is complete, keep this heavier
+    acceptance check in regression/full validation instead of the frequent
+    smoke lane.
     """
 
-    def test_ten_update_smoke(
+    def test_ten_update_training_regression(
         self, graph, cost_module, demand_sampler, lead_time_module
     ):
         device = str(_dev(graph))

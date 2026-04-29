@@ -390,10 +390,10 @@ class TestRolloutSmoke:
                     atol=0.0,
                 )
 
-    def test_kpi_keys_present(
+    def test_rollout_kpis_valid(
         self, graph, policy, cost_module, demand_sampler, lead_time_module
     ):
-        """Verify KPI output contains expected keys."""
+        """One rollout validates KPI keys, cost decomposition, and fill-rate bounds."""
         result = run_rollout(
             num_envs=8,
             episode_horizon=10,
@@ -406,51 +406,17 @@ class TestRolloutSmoke:
             num_episodes=8,
             seeds=list(range(8)),
         )
-        kpis = result.episode_kpis[0]
         expected_keys = {"fill_rate", "total_cost", "cost_by_component", "service_level"}
-        assert expected_keys.issubset(kpis.keys())
-
-    def test_cost_decomposition_valid(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
-        """Cost decomposition should have 5 components, all finite."""
-        result = run_rollout(
-            num_envs=8,
-            episode_horizon=10,
-            device=str(_dev(graph)),
-            graph=graph,
-            policy=policy,
-            cost_module=cost_module,
-            demand_sampler=demand_sampler,
-            lead_time_module=lead_time_module,
-            num_episodes=8,
-            seeds=list(range(8)),
-        )
         for ep_kpis in result.episode_kpis:
+            assert expected_keys.issubset(ep_kpis.keys())
+
             cost_by_comp = ep_kpis["cost_by_component"]
             assert cost_by_comp.shape[-1] == 5
             assert torch.isfinite(cost_by_comp).all()
 
-    def test_fill_rate_valid_range(
-        self, graph, policy, cost_module, demand_sampler, lead_time_module
-    ):
-        """Fill rate should be in [0, 1]."""
-        result = run_rollout(
-            num_envs=8,
-            episode_horizon=10,
-            device=str(_dev(graph)),
-            graph=graph,
-            policy=policy,
-            cost_module=cost_module,
-            demand_sampler=demand_sampler,
-            lead_time_module=lead_time_module,
-            num_episodes=8,
-            seeds=list(range(8)),
-        )
-        for ep_kpis in result.episode_kpis:
-            fr = ep_kpis["fill_rate"]
-            assert (fr >= 0.0).all()
-            assert (fr <= 1.0).all()
+            fill_rate = ep_kpis["fill_rate"]
+            assert (fill_rate >= 0.0).all()
+            assert (fill_rate <= 1.0).all()
 
 
 # ---------------------------------------------------------------------------

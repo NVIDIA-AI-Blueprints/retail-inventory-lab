@@ -8,6 +8,11 @@ description: Run the inventory-lab environment verification checklist. Use when 
 Run the environment verification checklist from `docs/agent_governance.md`.
 Report pass/fail for each step.
 
+This workflow satisfies the bootstrap validation tier. In a paired
+`start-phase` / `finish-phase` or `code-review` / `code-fix` run, cite the
+collection and lint results instead of rerunning them unless the environment or
+source tree changed after verification.
+
 ## Checklist
 
 1. Verify the conda environment.

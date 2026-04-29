@@ -157,18 +157,21 @@ inventory-lab sweep configs/tuning/sweep_ppo.yaml
 ## Running Tests
 
 ```bash
-python -m pytest                  # all tests (GPU tests auto-skip if no CUDA)
-python -m pytest -m gpu           # GPU-marked tests (smoke + non-smoke)
-python -m pytest -m "not gpu"     # skip GPU tests explicitly
-python -m pytest -m smoke         # smoke tests only
-python -m pytest -m "not slow"    # fast tests only
-python -m pytest tests/test_ts1_structure.py          # scaled-network structure + rollout coverage
-python -m pytest tests/test_ts1_structure.py -k rollout  # scaled-network rollout-focused checks
+python -m pytest -m "not gpu and not slow"  # fast pre-change baseline
+python -m pytest -m smoke                   # end-to-end smoke diagnostics
+python -m pytest -m gpu                     # GPU-marked diagnostics
+python -m pytest -m performance             # throughput-sensitive opt-in checks
+python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py
+                                             # explicit scaled-network gate if full suite is skipped
+python -m pytest -v                         # authoritative closeout gate
 ```
 
 Tests are device-parametrized: core tests run on both CPU and CUDA when
 available. The `device` fixture returns `"cuda:0"` when available, else `"cpu"`.
-The scaled `test_structure_1` scenario lives in `tests/test_ts1_structure.py`; use the explicit path above when you want the full larger-topology validation, even if you also use marker-based subsets.
+Use marker and path subsets for fast diagnosis. Once `python -m pytest -v`
+passes in the same environment with the required GPU visibility, do not rerun
+smoke, GPU, or explicit scaled-network subsets unless you need a fail-fast or
+PR-proof command.
 
 ## Experiment tracking
 

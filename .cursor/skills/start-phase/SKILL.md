@@ -65,8 +65,9 @@ proceeding.
 
 ## 5. Verify the environment
 
-Activate the env first; only run the one-time-per-clone steps if the marker is
-missing.
+Activate the env first. This is the bootstrap validation tier; in a paired
+workflow, report these results so later steps can cite them instead of repeating
+collection or lint unless the environment changes.
 
 ```
 conda activate inventory-lab
@@ -91,13 +92,18 @@ do not proceed with broken collection or lint.
 
 ## 6. Establish a green baseline
 
-Run the regression set that the current phase could affect, so any breakage
-later is attributable to this phase's diff:
+Run a fast pre-edit regression baseline, so any later breakage is attributable
+to this phase's diff:
 
 ```
 python -m pytest -m "not gpu and not slow"
-python -m pytest tests/test_ts1_structure.py        # scaled-network gate
-python -m pytest tests/test_ts2_structure.py        # only if it exists
+```
+
+Only add explicit scaled-network paths when the phase can affect graph
+compilation, topology CSVs, or scenario wiring:
+
+```
+python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py
 ```
 
 If anything fails on `main` before any change, stop and report. Do not start the

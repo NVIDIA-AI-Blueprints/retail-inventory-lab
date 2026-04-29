@@ -18,17 +18,20 @@ next phase unless the user explicitly approves.
   `docs/agent_governance.md` will need to be updated during post-merge
   bookkeeping.
 
-## 2. Run the post-edit simulator checklist if simulator code changed
+## 2. Run focused diagnostics if simulator code changed
 
 If any file under `src/inventory_lab/sim/`, `src/inventory_lab/envs/`, or
-simulator-adjacent kernels changed in this branch, complete the post-edit
-checklist from `docs/agent_governance.md` Change Management Rules:
+simulator-adjacent kernels changed in this branch, run the smallest focused
+diagnostics that can fail fast before the full closeout:
 
 ```
 python -m pytest tests/test_transition.py tests/test_invariants.py tests/test_costs.py -v
-python -m pytest -m smoke -v
-python -m pytest -m gpu                             # only if CUDA is available
 ```
+
+Use `python -m pytest -m smoke -v` or `python -m pytest -m gpu` only when a
+targeted smoke/GPU diagnostic will materially shorten debugging. If the full
+suite in step 3 will run with the required hardware visible, do not rerun those
+marker subsets afterward.
 
 Report changed files, commands run, risks, and unresolved assumptions. A green
 learning curve is not proof of correctness; invariants and baseline comparisons
@@ -37,7 +40,7 @@ are.
 If a sandbox hides GPUs, rerun GPU-sensitive commands with escalated GPU access
 when available and state that explicitly.
 
-## 3. Run the full test suite for the phase
+## 3. Run the authoritative closeout gate
 
 ```
 python -m pytest -v
@@ -47,20 +50,24 @@ python -m mypy src/                                 # recommended when practical
 
 If any tests fail, fix them and rerun. Do not proceed with a red suite unless
 the failure is clearly pre-existing and reported as a blocker or validation gap.
+When this full-suite run succeeds with the required GPU visibility, it subsumes
+separate smoke, GPU, and explicit scaled-network reruns.
 
 ## 4. Run the scaled-network gate if applicable
 
 Per `docs/agent_governance.md` Validation Rules, when graph compilation,
-topology CSVs, or scenario wiring changed, run:
+topology CSVs, or scenario wiring changed, cover all maintained scaled-network
+scenarios. If step 3 passed, cite that full-suite result; otherwise run the
+explicit paths once:
 
 ```
 python -m pytest tests/test_baseline_structure.py   # if present
-python -m pytest tests/test_ts1_structure.py
-python -m pytest tests/test_ts2_structure.py        # only if it exists
+python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py
 ```
 
 All scaled-network scenarios that exist on `main` must still pass, even if the
-current phase only touched one scenario.
+current phase only touched one scenario. Do not run this block again after a
+successful full suite unless you need an explicit PR proof line.
 
 ## 5. Verify acceptance criteria explicitly
 

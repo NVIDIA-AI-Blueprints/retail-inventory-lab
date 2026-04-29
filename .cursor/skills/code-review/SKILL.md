@@ -34,7 +34,9 @@ Capture for the reproducibility header:
 
 ## Step 1. Tooling pass
 
-Run these commands first and treat their output as ground-truth signal:
+Run these commands first and treat their output as ground-truth tooling signal.
+They are review evidence, not a replacement for the final closeout gate that
+`/code-fix` runs after edits:
 
 ```
 python -m ruff check src/ tests/

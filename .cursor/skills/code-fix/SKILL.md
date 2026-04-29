@@ -69,33 +69,33 @@ Implement all HIGH findings first, then all MEDIUM findings. For each fix:
 Run validation in layers, from most targeted to broadest:
 
 1. Run the smallest targeted tests that exercise each fixed finding.
-2. Always run:
-
-```
-python -m ruff check src/ tests/
-```
-
-3. If a fix touches core simulator or graph/compiler code, also run the relevant
+2. If a fix touches core simulator or graph/compiler code, also run the relevant
    validation expected by `docs/agent_governance.md` and
    `docs/simulator_tests.md`:
    - affected unit tests
    - at least one property or invariant test if transition, mask, or
      conservation semantics changed
-   - `python -m pytest tests/test_ts1_structure.py` when scaled topology, graph
-     compilation, or scenario wiring is touched
-4. If a fix touches rollout, hot-path GPU code, envs, training integration,
+   - `python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py`
+     when scaled topology, graph compilation, or scenario wiring is touched and
+     the full suite will not be run
+3. If a fix touches rollout, hot-path GPU code, envs, training integration,
    actions, observations, costs, or baseline policies, also run:
    - at least one seeded deterministic smoke test if available
    - at least one batched GPU rollout or smoke check if CUDA is available;
      otherwise report the gap explicitly
    - at least one baseline sanity or KPI-oriented test when cost or policy
      behavior changed
-5. After targeted checks, run the broad regression gate when practical:
+4. After targeted checks, run one broad regression gate when practical:
 
 ```
 python -m pytest -v
 python -m ruff check src/ tests/
 ```
+
+Do not run an earlier standalone `ruff check` unless lint is the finding being
+fixed or you want a fail-fast diagnostic. A successful full-suite run covers
+smoke, GPU-marked, and explicit scaled-network tests in the same environment; if
+you skip full pytest, run the relevant explicit paths once.
 
 If any test fails:
 

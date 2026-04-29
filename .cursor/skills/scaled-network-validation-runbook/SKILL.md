@@ -7,7 +7,8 @@ description: Validate larger network changes against this repo's simulator, grap
 
 ## Purpose
 
-Use this skill when a change may affect larger maintained scenarios, especially `test_structure_1`.
+Use this skill when a change may affect larger maintained scenarios, especially
+`test_structure_1` or `test_structure_2`.
 
 The goal is to catch:
 - graph shape regressions
@@ -15,7 +16,9 @@ The goal is to catch:
 - scaled rollout failures
 - hidden throughput or memory regressions
 
-This repo's rule is not "baseline only". When scaled-network behavior is in scope, validate both the baseline structure and the largest maintained scenario.
+This repo's rule is not "baseline only". When scaled-network behavior is in
+scope, validate the baseline structure and every maintained scaled scenario, or
+cite a full-suite run that covered them in the same environment.
 
 ## Read First
 
@@ -44,6 +47,7 @@ Use this skill when changing:
 - `configs/policies/`
 - `src/inventory_lab/sim/`
 - `tests/test_ts1_structure.py`
+- `tests/test_ts2_structure.py`
 - `tests/test_graph_compiler.py`
 - `tests/test_config.py`
 
@@ -60,11 +64,16 @@ Use this skill when changing:
 - baseline structure
 - `configs/networks/test_structure_1`
 - `configs/experiments/ts1_experiment.yaml`
+- `configs/networks/test_structure_2`
+- `configs/experiments/ts2_experiment.yaml`
 
 3. Run the most specific tests first.
 Default scaled-network checks:
 - `python -m pytest tests/test_graph_compiler.py`
-- `python -m pytest tests/test_ts1_structure.py`
+- `python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py`
+
+If `python -m pytest -v` passed with the required hardware visible, cite that
+full-suite result instead of rerunning the explicit scaled paths.
 
 4. If graph or experiment wiring changed, include:
 - the relevant `tests/test_config.py` consistency coverage
@@ -77,7 +86,7 @@ Do not claim performance is unchanged unless you checked it or clearly say it is
 
 Before signing off, answer:
 - Does the baseline graph still pass?
-- Does `test_structure_1` still pass?
+- Do `test_structure_1` and `test_structure_2` still pass?
 - Did `N`, `E`, `K`, `N_ret`, or `|F|` change intentionally?
 - Could the change behave differently on the larger graph than on baseline?
 - Is there any remaining uncertainty around memory, reproducibility, or throughput?
@@ -99,11 +108,14 @@ Stop and escalate if:
 - topology semantics are unclear
 - the compiled graph contract is underspecified
 - a scaled scenario loads piecemeal but not as a full experiment
-- the change passes baseline but fails or is untested on `test_structure_1`
+- the change passes baseline but fails or is untested on a maintained scaled
+  scenario
 
 ## Repo-Specific Notes
 
 Follow `docs/simulator_tests.md`:
 - use explicit test paths when needed
 - do not assume marker-based smoke coverage includes the scaled scenario
+- cite full-suite coverage instead of rerunning scaled paths when the full suite
+  was already run in the same environment
 - run or specify at least one scaled rollout-oriented check when larger `N`, `E`, `K`, or `|F|` may stress shapes or memory differently from baseline

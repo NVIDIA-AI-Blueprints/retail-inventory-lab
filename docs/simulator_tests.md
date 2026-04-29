@@ -28,6 +28,30 @@ Tests should be organized into:
 - regression
 - performance
 
+## Validation Command Tiers
+
+Use the narrowest tier that answers the current question, and avoid stacking a
+marker subset with a later full-suite run unless the subset is being used as a
+fail-fast diagnostic.
+
+1. **Bootstrap / environment:** `python -m pytest --collect-only` and
+   `python -m ruff check src/ tests/` prove tests import and static lint passes.
+   Run once per fresh clone or session, then cite the result in paired
+   workflows.
+2. **Fast pre-change baseline:** `python -m pytest -m "not gpu and not slow"`
+   gives a quick before-edit regression signal.
+3. **Focused diagnostics:** run affected test paths or markers such as
+   `-m smoke`, `-m gpu`, `-m property`, or `-m performance` to isolate failures
+   while developing.
+4. **Scaled-network gate:** when topology, graph compilation, or scenario wiring
+   changes, cover `tests/test_ts1_structure.py` and `tests/test_ts2_structure.py`
+   if present. A successful full-suite run may be cited as this coverage;
+   otherwise run the explicit paths once.
+5. **Universal closeout:** `python -m pytest -v` plus
+   `python -m ruff check src/ tests/` is the merge-oriented bar. It subsumes
+   smoke, GPU-marked, and explicit scaled-network tests when it ran in the same
+   environment with the required GPU visibility.
+
 ---
 
 ## Unit Tests
@@ -136,7 +160,11 @@ Smoke tests validate short end-to-end execution.
 Smoke tests should be fast enough to run frequently.
 They should catch shape mismatches, device errors, invalid config wiring, and gross semantic breakage.
 
-When topology, graph compilation, or scenario wiring changes, smoke validation should cover both the baseline graph and the largest maintained scenario that is expected to stay healthy. In the current repo, that means the baseline structure plus `test_structure_1` when scaled-network behavior is in scope.
+When topology, graph compilation, or scenario wiring changes, smoke validation should cover the baseline graph and at least one maintained scaled scenario expected to stay healthy. In the current repo, the full scaled-network gate covers both `test_structure_1` and `test_structure_2` when scaled-network behavior is in scope.
+
+Smoke selection is not the same as full scaled-network validation. Use
+`pytest -m smoke` for quick end-to-end diagnostics, and use the explicit
+scaled-network paths or the full suite for the scaled gate.
 
 ---
 
@@ -302,10 +330,19 @@ When changing core simulator logic, Claude should run or specify running:
 
 When changing graph compilation, topology wiring, or scaled-scenario coverage, Claude should also run or specify running:
 
-1. `python -m pytest tests/test_graph_compiler.py`
-2. `python -m pytest tests/test_ts1_structure.py`
-3. `python -m pytest -m smoke` only after confirming the intended scaled-network tests are marked for smoke selection, otherwise use explicit test paths
-4. at least one scaled-network rollout-oriented check when larger `N`, `E`, `K`, or `|F|` could affect memory use or shape logic differently from the baseline graph
+1. `python -m pytest tests/test_graph_compiler.py` as the focused compiler
+   diagnostic.
+2. `python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py`
+   if the full suite is not being run for closeout.
+3. `python -m pytest -m smoke` only as a fail-fast diagnostic after confirming
+   the intended scaled-network tests are marked for smoke selection.
+4. at least one scaled-network rollout-oriented check when larger `N`, `E`, `K`,
+   or `|F|` could affect memory use or shape logic differently from the
+   baseline graph.
+
+If `python -m pytest -v` ran successfully in the same environment, report that
+it covered the smoke and scaled-network tests instead of rerunning those
+subsets.
 
 Claude must report:
 
@@ -313,4 +350,3 @@ Claude must report:
 - tests not run
 - known gaps
 - whether semantics, reproducibility, or throughput remain uncertain
-
