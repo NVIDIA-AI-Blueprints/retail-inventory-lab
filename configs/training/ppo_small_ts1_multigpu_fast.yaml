@@ -1,0 +1,59 @@
+name: ppo_mlp_small_ts1_multigpu_fast
+algorithm: ppo
+
+policy:
+  family: mlp
+  hidden_sizes: [256, 256]
+  activation: relu
+
+optimizer:
+  name: adam
+  lr: 2.0e-4
+  lr_schedule: constant
+  eps: 1.0e-5
+
+training:
+  total_steps: 8000000000
+  rollout_length: 90
+  minibatch_size: 180224
+  update_epochs: 2
+  gamma: 0.997
+  gae_lambda: 0.95
+  clip_ratio: 0.2
+  value_loss_coef: 0.5
+  entropy_coef: 0.005
+  max_grad_norm: 0.5
+  normalize_advantages: true
+  normalize_rewards: true
+  normalize_observations: true
+  log_std_min: -2.0
+  log_std_max: 1.5
+  # target_kl intentionally omitted to preserve the productive exploration
+  # behavior documented in ppo_small_ts1.yaml.
+
+action:
+  method: softplus
+  scale: 30.0
+  round_to_int: true
+
+runtime:
+  device: cuda:0
+  mixed_precision: true
+  checkpoint_every_updates: 100
+  log_every_updates: 2
+  eval_every_updates: 100
+  eval_episodes: 1000
+  early_stop_patience: 0
+
+notes:
+  description: >
+    Fast 8-GPU TS1 PPO config. Pair this with
+    gpu_batched_ts1_multigpu.yaml. Under DDP, minibatch_size is global and is
+    divided by WORLD_SIZE, so the 8-GPU default of 180224 preserves the
+    existing single-GPU local minibatch of 22528 samples per rank.
+
+    This variant keeps the current global 8.0B env-step budget. With
+    num_envs=229376 and rollout_length=90, each update consumes 20643840
+    global env steps, so the run performs about 387 PPO updates. Use this when
+    the goal is to spend the same sample budget faster while loading all 8
+    GPUs more fully.

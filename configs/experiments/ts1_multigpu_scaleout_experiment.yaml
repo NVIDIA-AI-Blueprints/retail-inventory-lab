@@ -1,0 +1,31 @@
+metadata:
+  name: test_structure_1_multigpu_scaleout
+  description: >
+    TS1 DDP training run for 8-GPU scale-out. Uses the existing TS1 scenario
+    semantics with global simulator and PPO batch sizes scaled so each rank
+    carries the current single-GPU workload, and expands the total sample
+    budget to preserve roughly the single-GPU update count.
+  tags:
+    - test_structure_1
+    - scaling
+    - multi_gpu
+    - ddp
+    - default_8gpu
+    - scaleout
+  owner: jeremy
+  seed: 42
+
+network: configs/networks/test_structure_1
+demand: configs/demand/normal_iid_ts1.yaml
+lead_time: configs/lead_times/stochastic_ts1.yaml
+cost: configs/costs/ts1_costs.yaml
+policy: configs/policies/ss_policy_ts1.yaml
+simulator: configs/simulator/gpu_batched_ts1_multigpu.yaml
+training: configs/training/ppo_small_ts1_multigpu_scaleout.yaml
+evaluation: configs/evaluation/monte_carlo.yaml
+tracking: configs/tracking/mlflow.yaml
+
+execution:
+  mode: train
+  enable_training: true
+  enable_evaluation: true

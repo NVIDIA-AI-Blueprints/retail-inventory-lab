@@ -24,6 +24,46 @@ uv run torchrun --nnodes=1 --nproc_per_node=2 \
   -m pytest tests/test_multinode_smoke.py -q
 ```
 
+## Single-Node 8-GPU TS1 Training
+
+Use the dedicated TS1 multi-GPU experiment configs when the goal is to keep
+each GPU near the current single-GPU TS1 workload.
+
+Preflight both config consistency and DDP output-dir access before a long run:
+
+```bash
+uv run torchrun --standalone --nproc_per_node=8 \
+  -m inventory_lab.cli validate-multinode \
+  configs/experiments/ts1_multigpu_fast_experiment.yaml \
+  --output-dir runs/ts1-multigpu-fast
+```
+
+Run the 8B-step fast-throughput variant:
+
+```bash
+uv run torchrun --standalone --nproc_per_node=8 \
+  -m inventory_lab.cli train \
+  configs/experiments/ts1_multigpu_fast_experiment.yaml \
+  --output-dir runs/ts1-multigpu-fast
+```
+
+Run the 64B-step scale-out variant when you want roughly the same PPO update
+count as the single-GPU TS1 config:
+
+```bash
+uv run torchrun --standalone --nproc_per_node=8 \
+  -m inventory_lab.cli train \
+  configs/experiments/ts1_multigpu_scaleout_experiment.yaml \
+  --output-dir runs/ts1-multigpu-scaleout
+```
+
+`simulator.num_envs` and `training.minibatch_size` are global DDP values. The
+8-GPU TS1 configs set them to `28672 * 8 = 229376` and
+`22528 * 8 = 180224`, respectively, so each rank receives the same env count
+and local minibatch as the single-GPU TS1 config. For a different GPU count
+`G`, scale those two global values as `28672 * G` and `22528 * G`, and keep
+`simulator.num_envs` divisible by `WORLD_SIZE`.
+
 Real 2-node smoke, run one command on each node:
 
 ```bash

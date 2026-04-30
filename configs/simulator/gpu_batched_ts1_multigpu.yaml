@@ -1,0 +1,32 @@
+name: gpu_batched_ts1_multigpu
+device: cuda:0
+dtype: float32
+num_envs: 229376
+# 8-GPU default: 28672 envs/rank * 8 ranks.
+# For G GPUs, set global num_envs to 28672 * G and keep it divisible by WORLD_SIZE.
+episode_horizon: 90
+reset_mode: masked_batched_reset
+on_device_metrics: true
+profile_step_timing: true
+strict_determinism: false
+
+initial_inventory_source: policy_S
+
+supplier_model:
+  mode: uncapacitated
+  infinite_stock: true
+
+notes:
+  description: >
+    Multi-GPU simulator execution settings for the ts1 (test_structure_1)
+    scenario. Under DDP, simulator.num_envs is a global value and training
+    shards it as num_envs / WORLD_SIZE per rank. This default targets 8 H100
+    GPUs and preserves the current single-GPU ts1 per-rank workload by using
+    229376 global envs, which gives 28672 envs on each rank when
+    WORLD_SIZE=8. Retarget non-8-GPU runs by scaling num_envs as
+    28672 * GPU_COUNT, and keep the value divisible by WORLD_SIZE.
+
+    The scenario semantics are unchanged from gpu_batched_ts1: rollout length
+    remains episode-aligned at 90 steps, initial inventory comes from the
+    baseline (s,S) policy's S levels, and the supplier uses uncapacitated
+    infinite stock.

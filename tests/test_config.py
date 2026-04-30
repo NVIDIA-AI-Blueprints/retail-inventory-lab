@@ -777,13 +777,26 @@ class TestExperimentConsistency:
         errors = validate_experiment_consistency(bad_exp, graph)
         assert any("warehous_0" in msg and "not in graph nodes" in msg for msg in errors)
 
-    def test_ts1_experiment_consistent_with_graph(self, repo_root: Path) -> None:
-        """Regression: test_structure_1 experiment must load and pass consistency."""
+    @pytest.mark.parametrize(
+        ("experiment_file", "expected_name"),
+        [
+            ("ts1_experiment.yaml", "test_structure_1_single_gpu"),
+            ("ts1_multigpu_fast_experiment.yaml", "test_structure_1_multigpu_fast"),
+            ("ts1_multigpu_scaleout_experiment.yaml", "test_structure_1_multigpu_scaleout"),
+        ],
+    )
+    def test_ts1_experiment_consistent_with_graph(
+        self,
+        repo_root: Path,
+        experiment_file: str,
+        expected_name: str,
+    ) -> None:
+        """Regression: test_structure_1 experiments must load and pass consistency."""
         exp = load_experiment(
-            repo_root / "configs" / "experiments" / "ts1_experiment.yaml",
+            repo_root / "configs" / "experiments" / experiment_file,
             base_dir=repo_root,
         )
-        assert exp.metadata.name == "test_structure_1_single_gpu"
+        assert exp.metadata.name == expected_name
         assert exp.network.exists()
         assert exp.network.is_dir()
 
