@@ -11,15 +11,20 @@ fi
 uv python install 3.11
 uv sync --extra dev
 uv run python -c "import inventory_lab; print(inventory_lab.__version__)"
+source .venv/bin/activate
 
 # Install Claude CLI
 curl -fsSL https://claude.ai/install.sh | bash
 
 # Install Codex
 curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
-source ~/.bashrc
-
+export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+source "$NVM_DIR/nvm.sh"
+nvm install --lts
+nvm use --lts
 npm install -g @openai/codex
+sudo apt install -y bubblewrap
+codex login --device-auth
 
 # configure git
 sudo apt install -y gh
