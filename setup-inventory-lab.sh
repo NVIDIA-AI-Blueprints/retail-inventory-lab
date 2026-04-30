@@ -32,6 +32,10 @@ git config --global user.email "jcoupe@nvidia.com"
 git config --global user.name "Jeremy Coupe"
 git config core.hooksPath .githooks
 
+# install nvtop
+sudo apt install -y nvtop
+
+
 # Agent attribution for git commits is selected by INVENTORY_LAB_AGENT.
 # Set one of these in your shell before committing:
 #   export INVENTORY_LAB_AGENT=codex
