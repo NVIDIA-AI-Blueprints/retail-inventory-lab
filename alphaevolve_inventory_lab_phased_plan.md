@@ -137,7 +137,7 @@ Use the following only as guardrails or tie-breakers:
 
 ### Explicit Approximations
 
-Record these approximations in `docs/alphaevolve.md` and candidate result manifests:
+Record these approximations in `docs/algorithmic-discovery/alphaevolve.md` and candidate result manifests:
 
 1. **Fitness is Monte Carlo, not exact expectation.** Candidate ranking uses sampled seeds.
 2. **Finite horizon.** Evaluation uses configured episode horizons, not infinite-horizon assumptions.
@@ -160,7 +160,7 @@ Create the documentation and phase boundary that makes AlphaEvolve an explicit, 
 ### Files to add
 
 ```text
-docs/alphaevolve.md
+docs/algorithmic-discovery/alphaevolve.md
 configs/evolution/
 src/inventory_lab/evolution/
 tests/test_evolution_*.py
@@ -168,7 +168,7 @@ tests/test_evolution_*.py
 
 ### Implementation tasks
 
-1. Add `docs/alphaevolve.md`.
+1. Add `docs/algorithmic-discovery/alphaevolve.md`.
 2. Define AlphaEvolve as an offline outer loop around simulator evaluation.
 3. State that `sim/` remains the source of truth for transition, cost, stochastic processes, and constraints.
 4. Define allowed candidate families:
@@ -196,7 +196,7 @@ tests/test_evolution_*.py
 
 ### Acceptance criteria
 
-- `docs/alphaevolve.md` exists and clearly defines boundaries.
+- `docs/algorithmic-discovery/alphaevolve.md` exists and clearly defines boundaries.
 - `PLAN.md` has an AlphaEvolve milestone.
 - The plan states that final evaluation uses original total cost.
 - The plan states that AlphaEvolve is not allowed inside the rollout hot path.
@@ -783,7 +783,7 @@ Each champion PR must include:
 
 Prioritize implementation in this order:
 
-1. `docs/alphaevolve.md`
+1. `docs/algorithmic-discovery/alphaevolve.md`
 2. candidate policy protocol
 3. direct-policy evaluator
 4. deterministic score JSON
@@ -822,7 +822,7 @@ Constraints:
 - Primary metric is mean total cost from Monte Carlo evaluation.
 - Use common random seeds for deterministic ranking.
 - Persist candidate code, resolved config, metrics JSON, stderr/stdout, and manifest.
-- Add docs/alphaevolve.md explaining the MDP formulation, candidate interfaces,
+- Add docs/algorithmic-discovery/alphaevolve.md explaining the MDP formulation, candidate interfaces,
   approximations, and safety boundaries.
 - Add tests for deterministic scoring, invalid candidate failure, and scoring
   the existing (s,S) baseline.

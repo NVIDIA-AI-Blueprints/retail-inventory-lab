@@ -1,0 +1,29 @@
+# Documentation Index
+
+## Core Project References
+
+- `agent_governance.md` - canonical agent workflow, simulator boundaries, and
+  validation rules.
+- `math_appendix.md` - formal MDP, simulator state/action semantics, transition
+  order, and cost equations.
+- `config_schema.md` - validated configuration design and schema guidance.
+- `data_contract.md` - node/SKU mappings, supplier model, and broadcasting
+  rules.
+- `simulator_tests.md` - testing layers and simulator acceptance guidance.
+- `training_rules.md` - RL integration, PPO scope, observation/action rules.
+- `agents.md` - downstream agent orchestration scope and boundaries.
+
+## Operations And Analysis
+
+- `multi_node.md` - multi-node DDP launch, shared filesystem, and NCCL runbook.
+- `mlflow-instructions.md` - MLflow usage notes.
+- `overhead-analysis.md` - overhead and performance analysis notes.
+
+## Algorithmic Discovery
+
+Compact paper distillations and operating guidance for algorithm-discovery
+workflows live in `algorithmic-discovery/`:
+
+- `algorithmic-discovery/alphaevolve.md`
+- `algorithmic-discovery/barbarians-gate.md`
+- `algorithmic-discovery/ai-research-automation.md`
