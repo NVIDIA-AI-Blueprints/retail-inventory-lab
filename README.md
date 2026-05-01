@@ -6,8 +6,8 @@ GPU-native tensorized simulator for multi-echelon inventory control.
 
 This repository builds a batched PyTorch-on-CUDA simulator for multi-echelon,
 multi-SKU inventory networks. It serves as the source of truth for baseline
-policy evaluation, reinforcement learning training, hyperparameter sweeps, and
-experiment orchestration.
+policy evaluation, reinforcement learning training, hyperparameter sweeps,
+experiment orchestration, and offline algorithmic discovery.
 
 The project follows the workflow pattern of Isaac Lab — keeping state, stepping,
 observation construction, cost computation, and policy interaction tightly
@@ -39,6 +39,7 @@ src/inventory_lab/
 ├── envs/         # Gymnasium-compatible vectorized environment, observations, actions
 ├── training/     # PPO training loop and rollout buffer
 ├── evaluation/   # Monte Carlo evaluation, KPI reporting, experiment manifests
+├── discovery/    # Planned offline candidate evaluation, search, artifacts
 ├── tracking/     # Dual TensorBoard + MLflow experiment tracking
 ├── tuning/       # Ray Tune hyperparameter sweeps (ASHA, PBT)
 ├── dashboard/    # Interactive Dash/Plotly KPI dashboard
@@ -153,6 +154,12 @@ uv run inventory-lab evaluate configs/experiments/baseline_experiment.yaml \
   --checkpoint runs/my_run/checkpoint_000050.pt \
   --output-dir artifacts/eval_runs
 
+# Planned discovery candidate evaluation
+uv run inventory-lab discover-evaluate \
+  configs/discovery/baseline.yaml \
+  --candidate path/to/candidate.py \
+  --output artifacts/discovery/eval.json
+
 # Launch the interactive KPI dashboard (use the timestamped run folder)
 uv run inventory-lab dashboard artifacts/eval_runs/<experiment_metadata_name>/<timestamp> --port 8050
 
@@ -222,6 +229,7 @@ All behavior is driven by composable YAML configs:
 | `configs/simulator/` | Simulator execution settings (batch size, horizon, device) |
 | `configs/training/` | PPO hyperparameters |
 | `configs/evaluation/` | Monte Carlo evaluation settings |
+| `configs/discovery/` | Planned discovery configs, search spaces, seed splits, gate budgets |
 | `configs/tracking/` | TensorBoard and MLflow tracking config |
 | `configs/tuning/` | Ray Tune sweep definitions |
 | `configs/experiments/` | Full experiment specifications |
@@ -237,6 +245,9 @@ All behavior is driven by composable YAML configs:
 - **Evaluation:** Monte Carlo rollouts with aggregate KPIs (fill rate, service
   level, inventory turns, working capital, VaR, CVaR) and serialized artifacts
   (`summary.json`, `episodes.parquet`, `node_sku_kpis.parquet`).
+- **Algorithmic discovery:** Planned offline `discovery` subsystem for
+  evaluator-backed candidate search, reproducible score artifacts, seed
+  separation, and human-reviewed promotion.
 - **Dashboard:** Interactive Dash/Plotly dashboard with overview, distributions,
   node/SKU drill-down, and trajectory viewer pages.
 - **Experiment tracking:** Dual TensorBoard (live dashboards) + MLflow (system
@@ -263,6 +274,8 @@ All behavior is driven by composable YAML configs:
 | `docs/training_rules.md` | RL integration rules and PPO scope |
 | `docs/mlflow-instructions.md` | Full MLflow guide: tiers, registry, sweeps, fallback |
 | `docs/agents.md` | Agent orchestration scope and boundaries |
+| `docs/algorithmic-discovery/discovery-subsystem.md` | Phase 0 discovery subsystem contract |
+| `docs/overhead-analysis.md` | TS2 memory diagnostic and minibatch-generator fix notes |
 | `configs/networks/COMPILED_GRAPH_SPEC.md` | Compiled graph CSV contract |
 
 ## License

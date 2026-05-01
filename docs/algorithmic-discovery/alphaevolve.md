@@ -99,6 +99,9 @@ human explicitly opens a simulator-design phase.
 - Penalize complexity when two candidates have similar KPI performance.
 - Prefer candidates that improve several scenarios, not just one seed or one
   topology.
+- Use `NVIDIA Nemotron 3 Super 120B-A12B BF16` as the target LLM for
+  discovery-agent proposal, mutation, critique, and promotion-drafting steps
+  when available through the configured NVIDIA/NIM profile.
 - Keep generated code behind normal tests and review. The LLM proposes; the
   simulator, tests, and human reviewer decide.
 

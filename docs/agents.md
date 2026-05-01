@@ -2,248 +2,177 @@
 
 ## Purpose
 
-This document defines how agents, Nemotron-family models, NIM, and NeMo Agent Toolkit should be used in this repository.
+This document defines how agents, Nemotron-family models, NIM, and NeMo Agent
+Toolkit fit into `inventory-lab`.
 
-Agents are **supporting systems** for experiment orchestration, analysis, and developer productivity. They are not the authority on simulator semantics.
+Agents are supporting systems for offline orchestration, discovery, analysis,
+and reporting. The simulator remains the authority on inventory dynamics, costs,
+rewards, feasibility, and KPIs.
 
-The simulator remains the verifier of all claims about inventory dynamics, costs, and policy behavior.
-
----
-
-## Current Agent Scope
-
-In the current phase of the project, agents may support:
-
-- experiment setup
-- config generation assistance
-- batch run orchestration
-- result summarization
-- baseline-vs-policy comparison
-- profiling and bottleneck summarization
-- run triage and failure categorization
-- documentation and report drafting
-
-Agents must **not** yet be used for:
-
-- autonomous outer-loop policy search
-- autonomous reward redesign
-- autonomous simulator rewrites
-- silent modification of transition semantics
-- silent redefinition of business KPIs
-
-These are deferred until the simulator and first NN control loop are stable.
+For governing rules, always read `docs/agent_governance.md` first.
 
 ---
 
-## Preferred NVIDIA Stack
+## Core Rules
 
-Prefer NVIDIA components where they add clear value:
+- Agents are downstream of simulator outputs. They may propose candidates,
+  critique results, orchestrate runs, and draft review material; they do not
+  define simulator truth.
+- Agentic discovery is an offline outer loop:
+  `prompt or mutation -> candidate -> evaluator -> artifacts -> selector -> next prompt or mutation`.
+- Agents must not run inside simulator, rollout, or training hot paths.
+- Agent workflows must be disableable without breaking simulator, training, or
+  evaluation code.
+- Model names, endpoints, credentials, retries, timeouts, permissions, and
+  service profiles must come from config or environment variables.
+- Agent outputs must be traceable to configs, manifests, candidates, metrics,
+  logs, checkpoints, reports, or artifacts.
+- Any agent suggestion that changes state variables, decision variables,
+  exogenous information, transition function, or objective function is a
+  modeling proposal requiring explicit human review.
+- Candidate promotion requires held-out evaluation, baseline comparison,
+  reproducible artifacts, tests, KPI decomposition, and human review.
 
-- **Nemotron-family models** for reasoning, planning, code review, and experiment-analysis tasks when available
-- **NIM endpoints** for model serving, access control, and deployment consistency
-- **NeMo Agent Toolkit** as the default framework for multi-agent orchestration and workflow composition
+Forbidden without an explicit simulator-modeling phase:
 
-These components should be integrated in a way that allows the simulator and trainer to remain usable even if agent services are unavailable.
-
----
-
-## Core Agent Design Rules
-
-1. Agents are downstream consumers of simulator outputs.
-2. Agent actions must be logged and reproducible.
-3. Agent workflows must be disableable without breaking simulator or training code.
-4. Agent-generated configs or recommendations must be reviewable by humans.
-5. Agent reasoning must not replace explicit config validation, tests, or baseline checks.
-6. Agents should operate on experiment manifests and artifacts, not on hidden state.
-7. Any agent suggestion that changes the five MDP elements must be treated as a modeling proposal and reviewed explicitly.
-
----
-
-## Recommended Agent Roles
-
-### 1. Experiment Coordinator
-
-Responsibilities:
-
-- assemble experiment manifests from validated configs
-- schedule runs
-- track status
-- ensure seeds, devices, and metadata are recorded
-- summarize outcomes across runs
-
-This is the highest-priority agent role for the current phase.
-
-### 2. Results Analyst
-
-Responsibilities:
-
-- compare NN policy against `(s, S)` baseline
-- summarize KPI tradeoffs
-- identify failure modes such as stockouts, overstock, or unstable ordering
-- flag suspicious performance regressions or reward anomalies
-
-### 3. Profiling Analyst
-
-Responsibilities:
-
-- summarize throughput metrics
-- identify likely synchronization bottlenecks
-- compare batch-size scaling
-- recommend targeted profiling or optimization work
-
-### 4. Config Assistant
-
-Responsibilities:
-
-- help generate or modify configs within schema limits
-- explain config deltas
-- prevent malformed or semantically inconsistent scenario definitions
-
-This agent must not bypass schema validation.
+- changing transition order, action semantics, demand, lead-time, supplier,
+  lost-sales/backorder, rationing, inventory nonnegativity, cost, reward, KPI,
+  or graph/config semantics
+- adding wrapper-owned rollout, reward, cost, stochastic-process, or feasibility
+  logic
+- exposing held-out seeds/scenarios to prompt context
+- approving discovered champions, scientific claims, PRs, or merges
 
 ---
 
-## Deferred Agent Roles
+## Current Scope
 
-The following are out of scope for now and should not be prioritized:
+Phase 0 is active: Governance And Subsystem Spec. Work only on this phase until
+a human approves moving forward.
 
-- autonomous policy-search agent
-- reward-engineering agent
-- simulator-redesign agent
-- multi-agent debate loop for algorithm selection
-- direct mutation of training code without human review
+The Phase 0 discovery contract lives in
+`docs/algorithmic-discovery/discovery-subsystem.md`. Agent-facing discovery
+work should align with that spec before adding evaluator or runner code.
 
-These can be revisited after the centralized MLP training path is proven.
+Agents may support experiment setup, config assistance, batch orchestration,
+result summaries, baseline comparison, profiling summaries, failure triage,
+documentation, offline discovery orchestration, candidate proposal/mutation,
+experiment trees, ablation, replication, aggregation, and promotion drafting.
 
----
-
-## NIM and Service Boundary Guidance
-
-Treat NIM endpoints as external services with explicit boundaries.
-
-### Required practices
-
-- endpoint URLs, credentials, and model names must come from config or environment variables
-- agent code must fail gracefully when NIM is unavailable
-- retries, timeouts, and circuit-breaking behavior should be explicit
-- prompts and outputs that affect execution should be logged where appropriate
-- sensitive environment details should not be embedded in prompts unnecessarily
-
-### Recommended config concepts
-
-- model name
-- endpoint identifier
-- timeout settings
-- retry policy
-- response logging mode
-- allowed tools or permissions by agent role
+The first search target is TS1 policy-representation search comparing
+`centralized_mlp`, `decentralized_mlp`, and `gnn_policy` against configured
+baselines. `baseline_structure` is for cheap smoke diagnostics; TS2 is a scaled
+finalist or stress gate.
 
 ---
 
-## NeMo Agent Toolkit Usage Guidance
+## Recommended Roles
 
-Use NeMo Agent Toolkit as the preferred orchestration framework for multi-agent workflows when practical.
+Roles are ordered by the roadmap. Phase 0 roles are active now; later roles are
+design targets until the relevant phase is approved.
 
-### Good fits
+| Role | Phase | Core responsibility | Must not |
+| --- | --- | --- | --- |
+| Discovery Governance Steward | 0 | Maintain `docs/algorithmic-discovery/discovery-subsystem.md`; align `PLAN.md`, `docs/agent_governance.md`, and discovery distillations; document candidate families, forbidden semantic changes, MDP declarations, artifacts, staged evaluation, promotion rules, and default paths. | Implement simulator behavior or approve phase advancement. |
+| Candidate Surface Curator | 0, 2 | Define narrow mutation surfaces for policies, heuristics, training recipes, reward shapers, curricula, analyzers, and search configs; require metadata for MDP effects, imports, mutation scope, device, budgets, hypothesis, and representation family. | Loosen simulator, KPI, graph/config, reward, action, rollout, or GPU hot-path rules. |
+| Evaluator And Gate Designer | 0, 1, 5 | Specify deterministic `evaluate(candidate) -> metrics/artifacts`; design cascaded gates from static checks through TS1/TS2 and held-out promotion; keep search, validation, and held-out seeds separate. | Treat agent judgment as policy truth or make hard failures soft scores. |
+| Artifact And Lineage Curator | 0, 1, 3 | Define candidate store, node record, manifest, journal, log, and artifact schemas; persist code/config, prompts, lineage, resolved configs, seeds, metrics, hardware, runtime, failures, and paths. | Hide failed candidates or overwrite search history. |
+| Discovery Runner Coordinator | 3 | Orchestrate the offline loop, seed from clean baselines/templates, support approved mutations, preserve diversity, and curate prompt context from constraints, metrics, and failure summaries. | Expose held-out seeds, change simulator semantics, or approve candidates. |
+| Experiment Tree Analyst | 4 | Maintain viability, tuning, main-run, ablation, replication, and aggregation nodes; flag metric/plot inconsistencies; recommend expand/repair/stop decisions. | Promote lucky seeds or polish unsupported narratives. |
+| Throughput And Orchestration Analyst | 6 | Measure valid rate, timeout rate, diversity, candidates/hour, GPU-hours/valid candidate, runtime, memory, and agent overhead; separate NAT telemetry from simulator throughput. | Trade away evaluator correctness, seed separation, or GPU-native rollout semantics. |
+| Promotion Review Drafter | 7 | Draft champion review material with MDP effects, baselines, seed policy, KPI decomposition, runtime/memory, ablations, failure modes, validation commands, and risks. | Merge, approve, or redefine simulator semantics. |
 
-- experiment setup pipelines
-- run-summary generation
-- failure-triage workflows
-- comparative-analysis workflows
-- report-generation chains
-
-### Poor fits for now
-
-- simulator hot-path logic
-- per-step rollout decisions
-- anything that inserts agent calls into the inner training loop
-
-Keep agents out of the simulator and rollout hot path.
-
----
-
-## Artifact and Manifest Standards
-
-Agents should operate on explicit artifacts such as:
-
-- experiment configs
-- run manifests
-- checkpoint metadata
-- KPI summaries
-- profiler outputs
-- baseline comparison tables
-- failure logs
-
-### Minimum manifest contents
-
-- experiment name
-- config paths or config snapshot
-- code revision
-- simulator seed(s)
-- training seed(s)
-- device placement
-- run status
-- output locations
-- summary metrics
-
-Agents should read and write manifests rather than infer experiment structure from ad hoc filesystem state.
+Deferred roles: simulator-redesign or MDP-modeling agent without an explicit
+modeling phase; unbounded codebase mutation agent; inner-loop rollout/training
+agent; held-out-seed-aware proposer or selector; autonomous reward redesign;
+automated champion/PR/merge/publication approver; solver-bypass agent; debate
+loop that substitutes rhetoric for simulator evidence.
 
 ---
 
-## Safety and Review Rules
+## NVIDIA And NAT Usage
 
-Any agent-generated recommendation that affects one or more of the following requires explicit human review:
+Prefer NVIDIA components when they add clear value:
 
-- state variables
-- decision variables
-- exogenous information process
-- transition function
-- objective function
+- Target discovery LLM: `NVIDIA Nemotron 3 Super 120B-A12B BF16`, served through
+  configurable NVIDIA/NIM profiles.
+- Use Nemotron-family models for reasoning, planning, code review, and
+  experiment analysis when available.
+- Use NIM endpoints for model serving, access control, and deployment
+  consistency.
+- Use NeMo Agent Toolkit as the preferred framework for multi-agent workflow
+  composition when practical.
 
-This is a direct extension of the MDP modeling standard.
+NAT workflows are config-defined orchestration layers around `inventory-lab`
+artifacts. A workflow config should make the agent graph explicit with named
+`functions`, `llms`, optional `embedders`, `retrievers`, `memory`, `general`,
+and `eval` sections, then bind them through `workflow`.
 
-Any agent-generated recommendation that changes simulator, reward, or policy semantics should be presented as a proposal with:
+Apply these patterns:
 
-- rationale
-- affected configs or modules
-- expected KPI impact
-- validation steps required
+- Keep orchestration config-first: tools, roles, models, telemetry, evaluators,
+  retries, endpoints, permissions, and service settings come from YAML,
+  validated config, or environment interpolation.
+- Model each agent-visible capability as a narrow reusable function/tool with
+  explicit schemas and precise permissions.
+- Use async orchestration for independent runs, artifact reads, evaluations, and
+  reports; never translate it into per-environment rollout loops.
+- Pass artifact identifiers, structured summaries, or validated config between
+  agents, not implicit chat state.
+- Use NAT eval/profiling/telemetry for agent workflow quality: latency, token
+  use, tool calls, bottlenecks, and traceability. Simulator KPIs remain the
+  authority for policy ranking.
+- Expose NAT workflows through MCP or A2A only as narrow service boundaries with
+  filtered tools, inspected schemas, health checks, and localhost/trusted-network
+  or authenticated reverse-proxy deployment.
+- Use performance primitives such as parallel execution, speculative branching,
+  priority routing, Dynamo hints, or cache-aware serving only for offline
+  orchestration. They must not alter ranking rules, seed separation, simulator
+  transitions, or final business-objective evaluation.
+
+Minimum workflow config: purpose/phase, allowed tools and permissions, LLM
+profile, endpoint, timeout, retry, temperature, input/output artifacts,
+telemetry mode, eval dataset/replay cases when applicable, evaluator metrics and
+thresholds when applicable, and a disable/fallback path.
 
 ---
 
-## Logging and Observability Rules
+## Artifacts And Review
 
-Agent workflows should log enough information to be auditable.
+Agents should operate on explicit artifacts, not hidden state. Minimum manifest
+contents:
 
-### Log at minimum
+- experiment name, config paths or snapshot, code revision, seeds, device,
+  status, output locations, summary metrics, failure category, and artifact
+  paths
 
-- agent role
-- model or endpoint used
-- input manifest or artifact identifiers
-- key decision outputs
-- commands or actions requested
-- success/failure state
-- timestamps
+Discovery artifacts should also preserve candidate code/config, prompt summary,
+lineage, resolved configs, scenario, hardware, runtime, KPI decomposition,
+baselines, journals, plots/tables when relevant, and validation commands.
 
-Do not allow opaque agent actions that cannot be reconstructed later.
+Agent workflows must log agent role, model or endpoint, input artifact IDs, key
+decisions, requested commands/actions, success/failure state, and timestamps.
+Opaque actions that cannot be reconstructed later are not acceptable.
+
+Any recommendation changing simulator, reward, policy, or MDP semantics should
+be written as a proposal with rationale, affected configs/modules, expected KPI
+impact, and required validation steps.
 
 ---
 
-## What Claude Should Do When Adding Agent Features
+## When Adding Agent Features
 
 Before editing:
 
-1. verify that the requested feature belongs to current agent scope
-2. identify whether the feature touches simulator semantics or only orchestration
-3. define explicit inputs and outputs for the workflow
-4. verify that the feature can be disabled safely
+1. Verify the feature belongs to current agent scope and phase.
+2. Identify whether it touches simulator semantics or only orchestration.
+3. Define explicit inputs, outputs, artifacts, permissions, and disable path.
+4. Stop if it requires inference in simulator, rollout, or training hot paths.
 
 After editing:
 
-1. validate config and service-boundary handling
-2. run a dry-run or mock workflow where practical
-3. confirm logs and manifests are produced correctly
-4. report changed files, commands, risks, and unresolved assumptions
-
-If an agent feature appears to require moving inference into the simulator or rollout hot path, stop and redesign the boundary.
+1. Validate config and service-boundary handling.
+2. Run a dry-run or mock workflow where practical.
+3. Confirm logs, manifests, and artifacts are produced correctly.
+4. Report changed files, commands, risks, and unresolved assumptions.
 

@@ -1,292 +1,232 @@
 # Agent Governance
 
-Canonical governing rules for repo agents. `CLAUDE.md` and `AGENTS.md` are
-compatibility entrypoints only; keep shared guidance here and keep detailed
-task workflows in `.cursor/skills/`.
+Canonical high-priority rules for repo agents. `CLAUDE.md` and `AGENTS.md` are
+compatibility entrypoints only. Keep this file short enough to read at session
+start; detailed workflows belong in `.cursor/skills/` or the reference docs
+listed below.
 
-## Session Start
+`inventory-lab` is now focused on simulator-verified agentic algorithmic
+discovery. Agents may search over policies, representations, training recipes,
+rewards, curricula, and experiment plans, but they are never the authority on
+inventory dynamics or business metrics.
 
-Do this before any code:
+## Start Here
 
-1. Read `PLAN.md`. Find the **Current Phase** marker. Work only on that phase
-   unless the user explicitly approves a phase-rule exception.
-2. Read the current phase's section: goal, files, decisions, acceptance criteria.
-3. Read the reference docs listed for the current phase.
-4. Run **Environment Verification**. Fix failures before proceeding.
-5. Run `git status`: confirm the correct branch, or branch from latest `main`
-   for a new phase.
+Before implementation work:
 
-## Quick Reference
-
-- **Current phase:** see `PLAN.md` Current Phase marker.
-- **Active scenarios:**
-  - `baseline_structure` - N=5, E=7, K=10, |F|=37, N_ret=2, L_max=5
-  - `test_structure_1` - N=18, E=25, K=40, N_ret=12, L_max=5
-  - `test_structure_2` - N=82, E=150, K=400, |F|=7740, N_ret=60, L_max=7
-- **Source of truth for dimensions:** `PLAN.md` and the relevant
-  `configs/networks/<scenario>/`. Do not assume baseline dimensions apply to
-  scaled work.
-- **Roots:** `src/inventory_lab/` (source), `tests/` (tests), `configs/`
-  (configs), `docs/` (docs), `configs/networks/` (compiled networks).
-
-## Purpose
-
-GPU-native, tensorized simulator for multi-echelon inventory control, used as
-the source of truth for baseline policy evaluation, RL training, and experiment
-orchestration. Workflow follows Isaac Lab's pattern (state, stepping,
-observations, costs, policy on GPU). The simulator itself is custom
-PyTorch-on-CUDA; Isaac Sim is not a runtime dependency.
+1. Read `PLAN.md` and work only on the Current Phase. If `PLAN.md` is empty or
+   lacks a marker, use the user-designated plan for this task and call out that
+   `PLAN.md` needs alignment.
+2. Read the active phase docs and the domain docs relevant to the files you will
+   touch.
+3. Run environment verification unless the task is docs-only, review-only, or
+   explicitly planning-only.
+4. Check `git status` before editing, committing, or creating a PR.
 
 ## What Must Always Be True
 
-1. **Simulator is source of truth.** Wrappers, trainers, dashboards, and agents
-   consume simulator outputs; they do not define semantics.
-2. **MDP framing is mandatory.** Every change must map to state variables,
+1. The simulator is the source of truth for transition, stochastic-process,
+   feasibility, cost, reward, and KPI semantics.
+2. Every simulator-facing, candidate-facing, reward, observation, action, or
+   evaluation change must map to MDP state, decision, exogenous information,
+   transition, and objective elements.
+3. GPU rollout hot paths stay GPU-native and avoid hidden synchronization.
+4. Configuration and persisted artifacts define reproducible runs.
+5. Baselines anchor discovery and training claims.
+6. Agents are downstream of simulator evidence and human review.
+
+## Non-Negotiable Rules
+
+1. **Simulator is the source of truth.** Wrappers, trainers, policies,
+   discovery runners, dashboards, and agents consume simulator outputs; they do
+   not define transition, stochastic-process, feasibility, cost, reward, or KPI
+   semantics.
+2. **MDP framing is mandatory.** Any simulator-facing, candidate-facing, reward,
+   observation, action, or evaluation change must state affected state variables,
    decision variables, exogenous information, transition function, and objective
-   function.
-3. **Build inside-out.** Order: config schema, graph compilation, batched state,
-   transition kernel, demand/lead-time, cost/KPI, baseline policies, vectorized
-   env, RL training, tracking, evaluation, tuning, dashboard, agent
-   orchestration.
-4. **GPU-first means GPU-native.** Hot path stays on CUDA tensors. No CPU-side
-   per-env loops, no per-step host-device transfers, no wrapper-driven rollout
-   logic.
-5. **Configuration defines the model.** Topology, demand, lead times, costs,
-   allocation rules, baseline policy params, and execution settings come from
-   validated config, never hardcoded logic.
-6. **Baselines before RL.** A configurable `(s, S)` policy is mandatory and part
-   of simulator validation. Do not trust NN training before baselines behave
-   sensibly.
-7. **Agents are downstream.** Nemotron / NIM / NeMo Agent Toolkit may
-   orchestrate experiments; they must not redefine simulator semantics.
+   function. If this mapping is unclear, stop.
+3. **GPU-first means GPU-native.** Rollout hot paths stay on CUDA tensors. No
+   per-env Python loops, hidden host-device transfers, `.cpu()`, `.numpy()`, or
+   `.item()` during rollout generation.
+4. **Agents are downstream of simulation.** Nemotron / NIM / NeMo Agent Toolkit
+   may orchestrate experiments, propose candidates, critique results, and draft
+   promotion artifacts; they must not redefine simulator semantics or replace
+   validation.
+5. **Configuration and manifests define runs.** Topology, demand, lead times,
+   costs, baseline params, search spaces, seeds, budgets, model profiles, and
+   execution settings come from validated config or artifacts, not hidden logic.
+6. **Baselines anchor claims.** Compare discovered or NN policies against the
+   configured `(s, S)` baseline and trivial baselines. A learning curve or one
+   lucky seed is not evidence.
+7. **Final ranking uses original business objectives.** Reward shaping,
+   curricula, proxy metrics, and policy abstractions may help search, but final
+   promotion uses simulator total cost and configured KPIs on held-out
+   seeds/scenarios.
+8. **Reproducibility is required.** Persist candidate code/config, prompts,
+   lineage, resolved configs, seeds, metrics, hardware, failures, and artifacts
+   well enough to rerun without chat history.
 
-## Canonical Architecture
+## Discovery-Specific Rules
 
-- **core simulator** - batched PyTorch CUDA dynamics (`src/inventory_lab/sim/`)
-- **config layer** - validated model spec (`src/inventory_lab/config/`)
-- **graph layer** - compiled topology (`src/inventory_lab/graph/`)
-- **vectorized env layer** - Isaac Lab-style batched API (`src/inventory_lab/envs/`)
-- **policy layer** - centralized MLP first (`src/inventory_lab/policies/`)
-- **baseline layer** - configurable `(s, S)` policy
-- **RL adapter / training** - thin wrappers, PPO (`src/inventory_lab/training/`)
-- **tracking layer** - MLflow / TensorBoard adapters (`src/inventory_lab/tracking/`)
-- **evaluation layer** - Monte Carlo, KPI, reporting, manifest
-  (`src/inventory_lab/evaluation/`)
-- **tuning layer** - sweeps, search space (`src/inventory_lab/tuning/`)
-- **dashboard layer** - read-only post-hoc visualization
-  (`src/inventory_lab/dashboard/`)
-- **CLI / orchestration** - `src/inventory_lab/cli.py`, `src/inventory_lab/run.py`
-- **agent layer** - experiment orchestration only, after NN control works
+- Discovery is an offline outer loop:
 
-Wrappers stay thin. They may expose reset/step and transform outputs but must
-not own transition, reward, or stochastic-process semantics.
+```text
+prompt or mutation -> candidate -> evaluator -> artifacts -> selector -> next prompt or mutation
+```
 
-## Sequential Decision Modeling Standard
+- First target: TS1 (`test_structure_1`) policy-representation search comparing
+  `centralized_mlp`, `decentralized_mlp`, and `gnn_policy`.
+- `baseline_structure` is for cheap smoke diagnostics; TS1 is the first ranking
+  scenario; TS2 is a scaled finalist/stress gate.
+- Candidate policies must ultimately emit simulator-compatible `(B, |F|)`
+  actions over eligible `(edge, SKU)` pairs.
+- Policy/observation abstractions may aggregate SKUs, but simulator state,
+  action realization, costs, KPIs, and final evaluation stay at individual SKU
+  granularity.
+- Keep search, validation, and held-out promotion seeds separate. Do not expose
+  held-out seed IDs or hidden stress scenarios to prompt context.
+- Semantic drift, invariant failures, NaNs/Infs, future-randomness leakage,
+  hidden CPU sync, unreproducible artifacts, timeouts, and memory-budget
+  failures are hard rejection gates.
+- Candidate promotion requires held-out evaluation, baseline comparison,
+  reproducible artifacts, tests, KPI decomposition, and human review.
 
-Before changing core simulator logic, state which of these change: state
-variables, decision variables, exogenous information, transition function, and
-objective function. If unclear, stop and resolve the modeling ambiguity first.
+Forbidden without an explicit simulator-modeling phase:
+
+- changing transition order, action semantics, demand, lead-time, supplier,
+  lost-sales/backorder, rationing, inventory nonnegativity, cost, reward, KPI, or
+  graph/config semantics
+- adding wrapper-owned rollout, reward, cost, stochastic-process, or feasibility
+  logic
+- placing agent/LLM calls, network calls, plotting, or filesystem logging inside
+  simulator, rollout, or training inner loops
+
+## Agent and LLM Rules
+
+- Target discovery-agent LLM: `NVIDIA Nemotron 3 Super 120B-A12B BF16`, served
+  through configurable NVIDIA/NIM profiles.
+- Model names, endpoints, credentials, timeouts, retries, and permissions must
+  come from config or environment variables.
+- Agent workflows must be disableable without breaking simulator, training, or
+  evaluation code.
+- Agent outputs must be traceable to explicit configs, manifests, candidates,
+  metrics, logs, checkpoints, reports, or artifacts.
+- Any agent suggestion that changes an MDP element is a modeling proposal and
+  must be reviewed explicitly.
 
 ## Simulator Contract
 
-The full contract - state tensors, action semantics, 10-step transition order,
-cost decomposition, constraint equations - lives in `docs/math_appendix.md`.
-Read it before implementing or modifying simulator logic.
+The full contract lives in `docs/math_appendix.md`. Read it before changing
+simulator logic or simulator-facing candidate adapters.
 
-Invariants:
+Core invariants:
 
-- State is `(inventory, pipeline, time)` on GPU; shapes follow A.9.
-- Actions are per-edge per-SKU shipments over the eligible subset `F`.
-- 10-step transition order (A.5) is canonical. Do not reorder without updating
-  the contract.
-- Costs decompose into 5 named components (A.6) before scalar reward.
-- Proportional rationing (T6a, Step 4) guarantees inventory nonnegativity.
+- State is `(inventory, pipeline, time)` on GPU.
+- Actions are per-edge per-SKU shipments over eligible subset `F`.
+- The 10-step transition order is canonical.
+- Costs decompose into 5 named components before scalar reward.
+- Proportional rationing guarantees inventory nonnegativity.
 
-## Performance Rules
+## Validation Expectations
 
-- Keep state, observations, and cost computation on GPU.
-- No Python loops over environments in the hot path.
-- No `.cpu()` / `.numpy()` / `.item()` during rollout generation.
-- `torch.compile` is acceptable on stable hot kernels (for example MLP policy
-  forward) but must be measured before adoption on simulator code; do not
-  introduce it speculatively.
-- Single-GPU first; do not introduce distributed complexity before validating
-  single-GPU performance.
-- Target hardware is 8x H100; correctness and profiling start on one GPU.
+Use evidence proportional to the change:
 
-## Validation Rules
+- Simulator/simulator-facing changes: unit/property tests, deterministic smoke,
+  batched rollout, baseline sanity check, and relevant regression coverage.
+- Discovery/evaluator changes: static/interface checks, deterministic candidate
+  smoke, baseline comparison, seed-separated evaluation, artifact checks, and
+  promotion-path tests.
+- Scaled-network gate: when graph compilation, topology CSVs, scenario wiring,
+  demand, lead times, costs, or policy config wiring change, run a full suite or
+  explicitly cover `tests/test_ts1_structure.py` and `tests/test_ts2_structure.py`
+  when present.
+- GPU-sensitive claims require real GPU visibility; sandboxed GPU failures are
+  not proof that no GPU exists.
 
-No simulator feature is complete without tests. Required layers: unit, property
-(invariants), smoke (batched GPU rollouts and baseline execution), regression
-(seeded reference scenarios and throughput-sensitive changes).
+## Stop Conditions
 
-- Validation must include baseline comparisons and invariants. A learning curve
-  is not proof of simulator correctness.
-- **Scaled-network gate:** when graph compilation, topology CSVs, or scenario
-  wiring change, cover every maintained scaled-network structure test
-  (`tests/test_ts1_structure.py`, `tests/test_ts2_structure.py` when present)
-  in addition to baseline tests. A successful full-suite run may be cited as
-  satisfying this gate; otherwise run the explicit paths once.
+Stop and surface the issue if:
 
-## Current Project Scope
+- MDP mapping or simulator semantics are ambiguous.
+- A wrapper, trainer, evaluator, dashboard, or agent would become source of
+  simulator truth.
+- Generated code can mutate simulator semantics outside an approved
+  simulator-modeling phase.
+- Held-out seeds/scenarios leak into prompt context.
+- A change adds CPU-heavy or synchronization-prone hot-path logic without
+  measurement.
+- Candidate gains come from accounting, feasibility, projection, or evaluator
+  loopholes rather than control improvement.
 
-The simulator must support:
+## Essential Commands
 
-- arbitrary directed inventory network defined by config
-- configurable demand, lead-time, and cost modules
-- proportional rationing as the first allocation rule
-- lost sales first; backorders extensible
-- fixed lead times and normal i.i.d. demand as the first benchmark
-- centralized MLP control as the first NN policy
-- configurable `(s, S)` baseline policy
-- KPIs: total cost, cost decomposition, fill rate, lost sales, stockouts,
-  service level, inventory turns, working-capital proxy, VaR, CVaR
+Environment verification:
 
-The 1 supplier / 2 warehouse / 2 retailer baseline (7 edges, lateral transfers)
-must exist as config, not hardcoded logic.
-
-## Environment and Tooling Rules
-
-- **uv** is the primary environment manager. `pyproject.toml` and `uv.lock`
-  are the dependency sources of truth.
-- Prefer NVIDIA libraries (NeMo, NeMo Agent Toolkit, NIM clients) where
-  appropriate.
-- Gymnasium is for wrappers only.
-- Heavy dependencies must be justified and explicit.
-
-## Surface-Specific Rules
-
-This repo supports three agent surfaces: **Claude CLI** (`.claude/`),
-**Cursor** (`.cursor/skills/`, `.cursor/rules/`), and **Codex** (`AGENTS.md`
-plus repo-local skills).
-
-- `CLAUDE.md` and `AGENTS.md` are compatibility stubs. Shared governing rules
-  live in this file.
-- `.cursor/skills/` is the authoritative shared skill library. Read the
-  relevant `SKILL.md` before using a workflow or touching its area.
-- `.claude/commands/` are Claude CLI slash-command wrappers. They should
-  delegate to matching `.cursor/skills/<name>/SKILL.md` files instead of
-  duplicating workflow bodies.
-- `.claude/settings.json` is the Claude CLI shell-command allowlist. Do not
-  invoke commands outside it in Claude CLI without updating the file.
-- `.githooks/commit-msg` appends one selected agent attribution trailer. Activate
-  it with `git config core.hooksPath .githooks`, then set
-  `INVENTORY_LAB_AGENT=claude` or `INVENTORY_LAB_AGENT=codex` before committing.
-  The Codex trailer is read from `.codex/config.toml`.
-
-### Codex GPU Access Rules
-
-- The host is expected to expose 8 NVIDIA H100 GPUs. A sandbox may block access
-  to the NVIDIA driver/NVML, causing `nvidia-smi` to fail and
-  `torch.cuda.is_available()` / `torch.cuda.device_count()` to report no GPUs.
-- Do not conclude that no GPUs exist solely from a sandboxed failure. If GPU
-  availability, GPU tests, throughput, or DDP acceptance criteria matter, rerun
-  the relevant command with escalated sandbox permissions so it can access the
-  driver.
-- Verify real GPU visibility with:
-
+```bash
+uv sync --extra dev
+uv run python -c "import inventory_lab; print(inventory_lab.__version__)"
+uv run python -m pytest --collect-only
+uv run python -m ruff check src/ tests/
+git config core.hooksPath .githooks
 ```
+
+Common validation tiers:
+
+```bash
+uv run python -m pytest -m "not gpu and not slow"
+uv run python -m pytest -m smoke
+uv run python -m pytest -m gpu
+uv run python -m pytest -m performance
+uv run python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py
+uv run python -m pytest -v
+uv run python -m ruff check src/ tests/
+```
+
+Verify real GPU visibility when GPU evidence matters:
+
+```bash
 nvidia-smi -L
 uv run python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.device_count())"
 ```
 
-- Record whether GPU-sensitive commands were run in the default sandbox or with
-  escalated GPU access. A GPU test skipped in the sandbox is not evidence that
-  the machine lacks GPUs.
-- For multi-GPU work, run `uv run python -m pytest tests/test_ddp_train.py -q`
-  and any `uv run torchrun` acceptance commands with escalated GPU access.
+Use one validation tier for the job at hand; do not stack subsets and full-suite
+runs unless you want fail-fast diagnostics.
 
-## Change Management Rules
+## Reference Docs
 
-Before editing core simulator code:
+Read the relevant doc before working in that area:
 
-1. Read the relevant config schema and simulator modules.
-2. Restate the affected simulator contract.
-3. State which MDP element(s) change.
-4. Identify affected tensor shapes and device placement.
-5. Propose the smallest safe plan.
+- `PLAN.md` - current phase marker, discovery roadmap, and TS1 target
+- `docs/algorithmic-discovery/alphaevolve.md` - evaluator-backed candidate search
+- `docs/algorithmic-discovery/ai-research-automation.md` - experiment trees,
+  journals, ablation, replication
+- `docs/algorithmic-discovery/barbarians-gate.md` - ADRS framing and failure modes
+- `docs/algorithmic-discovery/discovery-subsystem.md` - Phase 0 discovery
+  subsystem contract
+- `docs/math_appendix.md` - formal simulator MDP and tensor contract
+- `docs/config_schema.md` - config rules
+- `docs/data_contract.md` - node/SKU mappings and broadcasting
+- `docs/simulator_tests.md` - simulator test layers
+- `docs/training_rules.md` - RL/training boundaries
+- `docs/agents.md` - agent/NIM/NeMo boundaries
+- `docs/multi_node.md` - multi-node/DDP runbook
+- `configs/networks/COMPILED_GRAPH_SPEC.md` - compiled graph schema
 
-After editing core simulator code:
+## Codex GPU Access Rules
 
-1. Run the relevant unit tests.
-2. Run at least one seeded deterministic smoke rollout.
-3. Run at least one batched GPU rollout.
-4. Run a baseline sanity check if relevant.
-5. Report changed files, commands run, risks, and unresolved assumptions.
+- The host is expected to expose NVIDIA GPUs, but a sandbox may block
+  NVIDIA driver/NVML access. Do not conclude that no GPUs exist solely from
+  sandboxed `nvidia-smi` or `torch.cuda.is_available()` failures.
+- When GPU visibility, GPU tests, throughput, or DDP acceptance criteria matter,
+  rerun the relevant command with real GPU access and record whether the command
+  used sandboxed or GPU-visible execution.
+- Verify real GPU visibility with:
 
-Stop and surface the issue if: transition semantics are ambiguous; config
-semantics are underspecified; action meaning is unclear; the wrapper would
-become source of truth; the change adds CPU-heavy hot-path logic without
-measurement.
-
-## Phase Boundary Rule
-
-After completing a phase (tests passing, branch created, PR description
-drafted): stop, present results, wait for explicit human approval before
-starting the next phase. Do not auto-start.
-
-## Environment Verification
-
-```
-uv sync --extra dev
-uv run python -c "import inventory_lab; print(inventory_lab.__version__)"
-uv run python -m pytest --collect-only          # zero collection failures
-uv run python -m ruff check src/ tests/          # passes
-git config core.hooksPath .githooks       # required on every fresh clone
+```bash
+nvidia-smi -L
+uv run python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.device_count())"
 ```
 
-Environment verification is the bootstrap layer. In a paired workflow, cite
-these results instead of repeating `pytest --collect-only` or `ruff check` later
-unless the environment changed or a later edit could affect collection/lint.
-
-## Test Execution
-
-Core test files (`test_transition`, `test_invariants`, `test_costs`,
-`test_kpi`) are device-parametrized: they run on CPU and on CUDA when available.
-CUDA parametrizations auto-skip on CPU-only machines. The `device` fixture in
-`tests/conftest.py` returns `"cuda:0"` when available else `"cpu"`. Tests marked
-`@pytest.mark.gpu` auto-skip without CUDA.
-
-Use one validation tier for the job at hand; do not stack marker/path subsets
-and a full-suite run unless you want fail-fast diagnostics.
-
-```
-uv run python -m pytest -m "not gpu and not slow"     # fast pre-change baseline
-uv run python -m pytest -m smoke                      # focused end-to-end smoke diagnostics
-uv run python -m pytest -m gpu                        # GPU-marked diagnostics; requires real CUDA signal
-uv run python -m pytest -m performance                # throughput-sensitive opt-in checks
-uv run python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py
-                                                # explicit scaled-network gate if full suite is skipped
-uv run python -m pytest -v                            # universal post-change closeout
-uv run python -m ruff check src/ tests/               # static closeout gate
-```
-
-For phase workflows, `start-phase` should establish a fast pre-edit baseline;
-`finish-phase` should make one full post-edit closeout authoritative. Once
-`uv run python -m pytest -v` has passed with the required hardware visible,
-separate `-m smoke`, `-m gpu`, or explicit scaled-network reruns are redundant
-unless they were intentionally run earlier as fail-fast diagnostics.
-
-Performance tests live co-located with feature tests under
-`@pytest.mark.performance` (see `docs/simulator_tests.md` section
-"Performance test discovery"). `tests/performance/` is intentionally empty;
-select the performance layer via the marker, not the directory.
-
-## Detailed Reference Docs
-
-Read the relevant doc before working on the related area:
-
-- `docs/math_appendix.md` - formal MDP notation, tensor shapes, transition
-  equations
-- `docs/config_schema.md` - config design rules and schema guidance
-- `docs/data_contract.md` - node/SKU mappings, supplier model, broadcasting
-  rules
-- `docs/simulator_tests.md` - testing layers and milestone acceptance criteria
-- `docs/training_rules.md` - RL integration, PPO scope, observation/action rules
-- `docs/multi_node.md` - multi-node DDP launch, shared-FS, and NCCL runbook
-- `docs/agents.md` - agent orchestration scope and boundaries
-- `configs/networks/COMPILED_GRAPH_SPEC.md` - compiled-graph CSV schema
-- `future-work.md` - open performance / regularization items
-- `.claude/settings.json` - Claude CLI permission allowlist
+GPU-sensitive skipped tests are not evidence that the machine lacks GPUs.
 
 Keep this file dense, stable, and limited to governing rules.

@@ -17,7 +17,8 @@
 
 - `multi_node.md` - multi-node DDP launch, shared filesystem, and NCCL runbook.
 - `mlflow-instructions.md` - MLflow usage notes.
-- `overhead-analysis.md` - overhead and performance analysis notes.
+- `overhead-analysis.md` - TS2 memory diagnostic and minibatch-generator fix
+  notes.
 
 ## Algorithmic Discovery
 
@@ -27,3 +28,6 @@ workflows live in `algorithmic-discovery/`:
 - `algorithmic-discovery/alphaevolve.md`
 - `algorithmic-discovery/barbarians-gate.md`
 - `algorithmic-discovery/ai-research-automation.md`
+- `algorithmic-discovery/discovery-subsystem.md` - Phase 0 canonical discovery
+  subsystem contract, including candidate metadata, evaluator artifacts, seed
+  policy, TS1/TS2 targets, and promotion rules.

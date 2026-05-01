@@ -106,6 +106,9 @@ training recipes; the GPU simulator and validation stack decide what survives.
   smoke, then full training/evaluation.
 - Keep a held-out scenario/seed set invisible to the search prompt.
 - Prefer diversity-preserving selection over only keeping the current best score.
+- Use `NVIDIA Nemotron 3 Super 120B-A12B BF16` as the target LLM for the
+  discovery agent when LLM-backed proposal, mutation, critique, or promotion
+  drafting is needed.
 - Add hints only after observing repeated failure patterns.
 - Penalize complexity unless it produces clear, reproducible KPI gains.
 - Treat ADRS as a research assistant: useful for generating candidates and

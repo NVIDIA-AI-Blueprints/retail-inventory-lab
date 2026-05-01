@@ -56,6 +56,9 @@ configs/
     ppo_small.yaml
   evaluation/
     monte_carlo.yaml
+  discovery/
+    baseline.yaml
+    search_space_ts1.yaml
   experiments/
     baseline_experiment.yaml
 ```
@@ -77,6 +80,7 @@ Each experiment config should compose the following sections:
 - `simulator`
 - `training`
 - `evaluation`
+- `discovery` when running candidate search or `discover-evaluate`
 
 ### Example
 
@@ -96,6 +100,7 @@ policy: configs/policies/ss_policy.yaml
 simulator: configs/simulator/gpu_batched.yaml
 training: configs/training/ppo_small.yaml
 evaluation: configs/evaluation/monte_carlo.yaml
+discovery: configs/discovery/baseline.yaml
 ```
 
 ---
@@ -595,6 +600,80 @@ metrics:
 
 ---
 
+## Discovery Config Schema
+
+This config defines offline candidate evaluation, search-space boundaries, seed
+splits, gate budgets, and artifact output for the planned discovery subsystem.
+Discovery config must not redefine simulator transition, feasibility, cost,
+reward, KPI, graph, demand, or lead-time semantics.
+
+### Required concepts
+
+- discovery run name and schema version
+- candidate family and representation family
+- mutation scope and allowed imports
+- evaluator target scenario and referenced experiment config
+- baselines and trivial policies for comparison
+- primary metric (`mean_total_cost`) and KPI guardrails
+- search, validation, and promotion seed split names
+- common-random-number policy
+- gate cascade and per-gate budgets
+- timeout, memory, and device requirements
+- artifact root and retention policy
+
+### Example
+
+```yaml
+name: discovery_ts1_baseline
+schema_version: 1
+artifact_root: artifacts/discovery
+
+target:
+  scenario: test_structure_1
+  experiment: configs/experiments/ts1_experiment.yaml
+  primary_metric: mean_total_cost
+
+candidate:
+  family: direct_policy
+  representations: [centralized_mlp, decentralized_mlp, gnn_policy]
+  action_shape: "(B, 375)"
+  allowed_imports: [torch]
+  mutation_scope:
+    - candidate_policy
+    - candidate_config
+
+seeds:
+  search: search_v1
+  validation: validation_v1
+  promotion: hidden_promotion_v1
+  common_random_numbers: true
+
+gates:
+  - static_scan
+  - tiny_invariant_rollout
+  - baseline_structure_smoke
+  - ts1_search_ranking
+
+budgets:
+  timeout_sec: 600
+  memory_bytes: 0
+  device: cuda:0
+```
+
+### Validation rules
+
+- `target.experiment` and all referenced configs must exist.
+- `primary_metric` must be `mean_total_cost` unless a human approves a modeling
+  phase change.
+- Promotion seed IDs and hidden stress configs must not be candidate-visible.
+- Candidate action shape must match the target scenario's `|F|`.
+- Allowed imports and mutation scope must be explicit.
+- Artifact roots must stay under `artifacts/discovery/` unless explicitly
+  configured for a trusted external store.
+- Gate budgets must define timeout and memory behavior before candidate import.
+
+---
+
 ## Schema Validation Expectations
 
 The config layer must reject:
@@ -607,5 +686,7 @@ The config layer must reject:
 - malformed demand or lead-time parameters
 - unsupported device or dtype settings
 - training configs that do not match observation/action schema
+- discovery configs that expose held-out seeds, permit forbidden imports, omit
+  artifact paths, or mismatch target action/observation schema
 
 Validation failures must be explicit, actionable, and tied to the config field that failed.

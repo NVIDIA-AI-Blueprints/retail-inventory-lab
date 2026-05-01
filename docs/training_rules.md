@@ -13,22 +13,26 @@ The first goal is **not** to maximize policy performance. The first goal is to p
 
 ---
 
-## Scope of Early Training Work
+## Scope of Training Work
 
-The initial neural-control path is:
+The baseline neural-control path remains:
 
 - centralized controller
 - MLP policy
 - batched GPU rollouts
 - PPO-style training loop
 
-The following are explicitly deferred until the centralized path is stable:
+Algorithmic discovery may now compare centralized MLP, decentralized MLP, and
+GNN policy representations as an offline outer loop around the simulator
+evaluator. This does not allow agents or solvers inside rollout or training hot
+paths.
+
+The following remain deferred unless an explicit phase plan approves them:
 
 - multi-agent RL
 - CTDE
-- GNN policies
 - solver-guided search in the training loop
-- outer-loop agentic policy search
+- autonomous simulator or reward redesign
 
 ---
 
@@ -81,7 +85,8 @@ Do not include features that leak future exogenous information.
 
 ## Action Rules
 
-The first neural policy is a centralized MLP. Action semantics must match simulator semantics exactly.
+All neural policies, including centralized MLP, decentralized MLP, and GNN
+candidates, must match simulator action semantics exactly.
 
 ### Action design requirements
 
