@@ -1,0 +1,76 @@
+name: ppo_mlp_small_ts2_multigpu_scaleout
+algorithm: ppo
+
+policy:
+  family: mlp
+  hidden_sizes: [256, 256]
+  activation: relu
+
+optimizer:
+  name: adam
+  lr: 3.75e-5
+  lr_schedule: constant
+  eps: 1.0e-5
+
+training:
+  total_steps: 32000000000
+  rollout_length: 90
+  minibatch_size: 6144
+  update_epochs: 2
+  gamma: 0.997
+  gae_lambda: 0.95
+  clip_ratio: 0.2
+  value_loss_coef: 0.5
+  entropy_coef: 2.5e-5
+  max_grad_norm: 0.5
+  target_kl: 0.5
+  normalize_advantages: true
+  normalize_rewards: true
+  normalize_observations: true
+  log_std_min: -2.0
+  log_std_max: -0.5
+
+action:
+  method: softplus
+  scale: 30.0
+  round_to_int: true
+
+runtime:
+  device: cuda:0
+  mixed_precision: true
+  checkpoint_every_updates: 100
+  log_every_updates: 2
+  eval_every_updates: 100
+  eval_episodes: 200
+  early_stop_patience: 0
+
+notes:
+  description: >
+    Scale-out 8-GPU TS2 PPO config. Pair this with
+    configs/simulator/gpu_batched_ts2_multigpu.yaml (global num_envs=12288).
+    Under DDP, minibatch_size is global and is divided by WORLD_SIZE, so
+    the 8-GPU default of 6144 gives a per-rank local minibatch of 768 samples.
+
+    Per-rank memory math on 80 GiB H100 (post get_batches generator fix):
+      - Rollout buffer + state at 1536 envs/rank, T=90, obs_dim=89,601:
+        ~57 GiB.
+      - Model + optimizer + DDP + RunningMeanStd: ~1-2 GiB.
+      - Update activations at minibatch=768/rank: ~3-5 GiB.
+      - CUDA Graphs private pool: ~0.6-0.9 GiB.
+      - Total per-rank peak: targeting ~63-66 GiB.
+
+    This variant scales the global sample budget to 32.0B env steps (8x
+    the fast variant). With num_envs=12288 and rollout_length=90, each
+    update consumes 1,105,920 global env steps, giving about 28,935 PPO
+    updates. Each per-rank rollout (138,240 samples) is split into 180
+    minibatches at minibatch_size=768/rank -> 360 grad-steps/rollout at
+    update_epochs=2.
+
+    PPO hyperparameters (lr, entropy_coef, log_std_max, max_grad_norm,
+    target_kl) use the conservative TS2 retune documented in
+    ppo_small_ts2_multigpu_fast.yaml after the earlier scaleout attempt
+    degraded fill rate under sustained high KL/clip pressure.
+
+    See docs/overhead-analysis.md for the diagnostic record on the
+    minibatch-list materialization bug that was fixed before these
+    configs were finalized.

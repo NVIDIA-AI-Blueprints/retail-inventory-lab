@@ -27,6 +27,7 @@ from inventory_lab.config.experiment import (
     ExperimentConfig,
     validate_experiment_consistency,
 )
+from inventory_lab.distributed import DistInfo, all_gather_object
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.sim.costs import CostModule
@@ -77,6 +78,15 @@ class MonteCarloResult:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class EpisodeSpec:
+    """Deterministic assignment metadata for one evaluation episode."""
+
+    episode_id: int
+    master_seed: int
+    rollout_seed: int
+
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -88,6 +98,8 @@ def run_monte_carlo_evaluation(
     store_trajectories: bool = False,
     graph: CompiledGraph | None = None,
     device: str | None = None,
+    num_envs_override: int | None = None,
+    dist_info: DistInfo | None = None,
 ) -> MonteCarloResult:
     """Run Monte Carlo evaluation across multiple seeds.
 
@@ -109,6 +121,12 @@ def run_monte_carlo_evaluation(
     device:
         Device string.  Required when *graph* is provided; otherwise
         resolved from ``experiment_config.simulator.device``.
+    num_envs_override:
+        Optional local rollout batch size. Used by distributed evaluation
+        to run ``global_num_envs / world_size`` environments on each rank.
+    dist_info:
+        Distributed runtime metadata. When ``world_size > 1``, episodes are
+        sharded across ranks and rank 0 aggregates gathered records.
 
     Returns
     -------
@@ -125,6 +143,15 @@ def run_monte_carlo_evaluation(
 
     eval_cfg = experiment_config.evaluation
     sim_cfg = experiment_config.simulator
+    dist = dist_info if dist_info is not None else DistInfo()
+    local_num_envs = num_envs_override if num_envs_override is not None else sim_cfg.num_envs
+    if local_num_envs <= 0:
+        raise ValueError(f"local num_envs must be positive, got {local_num_envs}")
+    if dist.is_distributed and store_trajectories:
+        raise ValueError(
+            "Distributed evaluation does not support --trajectories yet; "
+            "disable trajectory storage or run single-process evaluation."
+        )
 
     if graph is not None:
         # Use the pre-compiled graph (capacity constraints already applied).
@@ -171,48 +198,43 @@ def run_monte_carlo_evaluation(
         policy_config=experiment_config.policy,
     )
 
-    # --- Seed management ---
+    # --- Seed / episode assignment ---
     seeds = eval_cfg.seeds
     num_episodes = eval_cfg.num_episodes
-    episodes_per_seed = math.ceil(num_episodes / len(seeds))
+    episode_plan = _build_episode_plan(seeds, num_episodes)
+    local_plan = _shard_episode_plan(episode_plan, dist.rank, dist.world_size)
 
     _log.info(
-        "Monte Carlo evaluation: %d episodes across %d seeds (%d eps/seed), "
-        "%d envs, %d-step horizon",
+        "Monte Carlo evaluation: %d episodes across %d seeds, %d envs, "
+        "%d-step horizon",
         num_episodes,
         len(seeds),
-        episodes_per_seed,
-        sim_cfg.num_envs,
+        local_num_envs,
         sim_cfg.episode_horizon,
     )
+    if dist.is_distributed:
+        _log.info(
+            "Distributed evaluation shard: rank=%d/%d local_episodes=%d",
+            dist.rank,
+            dist.world_size,
+            len(local_plan),
+        )
 
     # --- Run rollouts per seed ---
     all_rollout_results: list[RolloutResult] = []
     all_episode_records: list[dict[str, float]] = []
     all_node_sku_records: list[dict[str, Any]] = []
-    total_collected = 0
-    global_episode_id = 0
 
-    for seed_idx, seed in enumerate(seeds):
-        if total_collected >= num_episodes:
-            break
-
-        remaining = num_episodes - total_collected
-        eps_this_seed = min(episodes_per_seed, remaining)
-        num_envs = min(sim_cfg.num_envs, eps_this_seed)
-
-        # Generate rollout seed labels for internal provenance. Only the first
-        # value drives randomness in shared-generator mode.
-        rng = torch.Generator()
-        rng.manual_seed(seed)
-        ep_seeds = [
-            int(torch.randint(0, 2**31, (1,), generator=rng).item()) for _ in range(eps_this_seed)
-        ]
+    grouped_plan = _group_episode_plan_by_seed(local_plan)
+    for seed_idx, (seed, specs) in enumerate(grouped_plan):
+        eps_this_seed = len(specs)
+        num_envs = min(local_num_envs, eps_this_seed)
+        ep_seeds = [spec.rollout_seed for spec in specs]
 
         _log.info(
             "  Seed %d/%d (master=%d): collecting %d episodes with %d envs",
             seed_idx + 1,
-            len(seeds),
+            len(grouped_plan),
             seed,
             eps_this_seed,
             num_envs,
@@ -236,43 +258,67 @@ def run_monte_carlo_evaluation(
 
         # Extract per-episode flat records
         for _i, kpis in enumerate(result.episode_kpis):
+            spec = specs[_i]
             rec = _kpi_dict_to_flat_record(
                 kpis,
-                episode_id=global_episode_id,
+                episode_id=spec.episode_id,
                 master_seed=seed,
             )
             all_episode_records.append(rec)
 
             # Node-SKU breakdowns
             node_sku_recs = _extract_node_sku_records(
-                kpis, episode_id=global_episode_id, graph=graph
+                kpis, episode_id=spec.episode_id, graph=graph
             )
             all_node_sku_records.extend(node_sku_recs)
 
-            global_episode_id += 1
+    wall_end = time.perf_counter()
+    local_wall_clock = wall_end - wall_start
 
-        total_collected += result.num_episodes
-
-    # Trim to exactly num_episodes
-    all_episode_records = all_episode_records[:num_episodes]
+    if dist.is_distributed:
+        rank_payload = {
+            "rank": dist.rank,
+            "episode_records": all_episode_records,
+            "node_sku_records": all_node_sku_records,
+            "wall_clock_seconds": local_wall_clock,
+        }
+        gathered_payloads = all_gather_object(rank_payload)
+        if dist.rank == 0:
+            all_episode_records, all_node_sku_records, local_wall_clock = (
+                _merge_distributed_record_payloads(gathered_payloads, num_episodes)
+            )
+        else:
+            all_episode_records = []
+            all_node_sku_records = []
+    else:
+        all_episode_records = sorted(
+            all_episode_records,
+            key=lambda r: int(r["episode_id"]),
+        )[:num_episodes]
+        all_node_sku_records = sorted(
+            all_node_sku_records,
+            key=lambda r: int(r["episode_id"]),
+        )
 
     # --- Aggregate ---
     summary = _aggregate_summary(all_episode_records, eval_cfg)
-
-    wall_end = time.perf_counter()
 
     mc_result = MonteCarloResult(
         summary=summary,
         episode_records=all_episode_records,
         node_sku_records=all_node_sku_records[:],
         rollout_results=all_rollout_results,
-        wall_clock_seconds=wall_end - wall_start,
+        wall_clock_seconds=local_wall_clock,
         config=experiment_config,
         metadata={
             "device": device,
             "num_seeds": len(seeds),
             "num_episodes": len(all_episode_records),
-            "num_envs_per_rollout": sim_cfg.num_envs,
+            "num_envs_per_rollout": local_num_envs,
+            "global_num_envs": sim_cfg.num_envs,
+            "distributed": dist.is_distributed,
+            "rank": dist.rank,
+            "world_size": dist.world_size,
             "episode_horizon": sim_cfg.episode_horizon,
             "node_labels_by_idx": [
                 graph.node_idx_to_name.get(i, f"node_{i}") for i in range(graph.num_nodes)
@@ -299,6 +345,93 @@ def run_monte_carlo_evaluation(
 
 _NODE_TYPE_NAMES = {0: "supplier", 1: "warehouse", 2: "retailer", 3: "dc"}
 _LANE_TYPE_NAMES = {0: "INBOUND", 1: "DELIVERY", 2: "TRANSFER"}
+
+
+def _build_episode_plan(seeds: list[int], num_episodes: int) -> list[EpisodeSpec]:
+    """Build deterministic global episode assignments.
+
+    The assignment preserves the previous single-process grouping of
+    ``ceil(num_episodes / len(seeds))`` episodes per master seed, while making
+    every episode addressable by a stable global episode id for distributed
+    gathering.
+    """
+    if not seeds:
+        raise ValueError("seeds list must not be empty")
+    if num_episodes <= 0:
+        raise ValueError(f"num_episodes must be positive, got {num_episodes}")
+
+    episodes_per_seed = math.ceil(num_episodes / len(seeds))
+    remaining = num_episodes
+    episode_id = 0
+    plan: list[EpisodeSpec] = []
+    for seed in seeds:
+        if remaining <= 0:
+            break
+        eps_this_seed = min(episodes_per_seed, remaining)
+        rng = torch.Generator()
+        rng.manual_seed(seed)
+        for _ in range(eps_this_seed):
+            rollout_seed = int(torch.randint(0, 2**31, (1,), generator=rng).item())
+            plan.append(
+                EpisodeSpec(
+                    episode_id=episode_id,
+                    master_seed=seed,
+                    rollout_seed=rollout_seed,
+                )
+            )
+            episode_id += 1
+        remaining -= eps_this_seed
+    return plan
+
+
+def _shard_episode_plan(
+    episode_plan: list[EpisodeSpec],
+    rank: int,
+    world_size: int,
+) -> list[EpisodeSpec]:
+    """Return the deterministic round-robin shard for one rank."""
+    if world_size <= 0:
+        raise ValueError(f"world_size must be positive, got {world_size}")
+    if not 0 <= rank < world_size:
+        raise ValueError(f"rank must be in [0, {world_size}), got {rank}")
+    return episode_plan[rank::world_size]
+
+
+def _group_episode_plan_by_seed(
+    episode_plan: list[EpisodeSpec],
+) -> list[tuple[int, list[EpisodeSpec]]]:
+    grouped: dict[int, list[EpisodeSpec]] = {}
+    for spec in episode_plan:
+        grouped.setdefault(spec.master_seed, []).append(spec)
+    return list(grouped.items())
+
+
+def _merge_distributed_record_payloads(
+    rank_payloads: list[Any],
+    num_episodes: int,
+) -> tuple[list[dict[str, float]], list[dict[str, Any]], float]:
+    """Merge all rank-local evaluation payloads on rank 0."""
+    episode_records: list[dict[str, float]] = []
+    node_sku_records: list[dict[str, Any]] = []
+    wall_clock_seconds = 0.0
+    for payload in rank_payloads:
+        if payload is None:
+            continue
+        episode_records.extend(payload.get("episode_records", []))
+        node_sku_records.extend(payload.get("node_sku_records", []))
+        wall_clock_seconds = max(
+            wall_clock_seconds,
+            float(payload.get("wall_clock_seconds", 0.0)),
+        )
+    episode_records = sorted(
+        episode_records,
+        key=lambda r: int(r["episode_id"]),
+    )[:num_episodes]
+    node_sku_records = sorted(
+        node_sku_records,
+        key=lambda r: int(r["episode_id"]),
+    )
+    return episode_records, node_sku_records, wall_clock_seconds
 
 
 def _build_graph_view_metadata(

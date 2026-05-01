@@ -357,7 +357,7 @@ class TestRolloutBuffer:
         )
 
         mb_size = B * T_ROLLOUT // 2
-        batches = buf.get_batches(mb_size)
+        batches = list(buf.get_batches(mb_size))
         total_samples = sum(b["obs"].shape[0] for b in batches)
         assert total_samples == B * T_ROLLOUT
 

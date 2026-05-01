@@ -20,6 +20,7 @@ and reproducibility requirements.
 from __future__ import annotations
 
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,6 +49,72 @@ if TYPE_CHECKING:
     from inventory_lab.tracking.tracker import CompositeTracker
 
 logger = logging.getLogger(__name__)
+
+
+def _mem_debug_enabled() -> bool:
+    return os.environ.get("INVENTORY_LAB_MEM_DEBUG", "0") not in ("0", "", "false", "False")
+
+
+def _disable_compile() -> bool:
+    return os.environ.get("INVENTORY_LAB_DISABLE_COMPILE", "0") not in (
+        "0",
+        "",
+        "false",
+        "False",
+    )
+
+
+def _log_mem(tag: str, rank: int) -> None:
+    """Log a one-line CUDA memory snapshot. Rank-0 only to avoid log spam.
+
+    Use INVENTORY_LAB_MEM_DEBUG=1 to enable. Tag identifies the call site so
+    we can correlate growth between checkpoints (env build, policy build,
+    after first rollout, after first update, etc.).
+    """
+    if not _mem_debug_enabled() or rank != 0 or not torch.cuda.is_available():
+        return
+    dev = torch.cuda.current_device()
+    alloc = torch.cuda.memory_allocated(dev) / 1024**3
+    reserved = torch.cuda.memory_reserved(dev) / 1024**3
+    max_alloc = torch.cuda.max_memory_allocated(dev) / 1024**3
+    max_reserved = torch.cuda.max_memory_reserved(dev) / 1024**3
+    logger.info(
+        "[mem] %s: allocated=%.2f GiB reserved=%.2f GiB "
+        "peak_allocated=%.2f GiB peak_reserved=%.2f GiB",
+        tag,
+        alloc,
+        reserved,
+        max_alloc,
+        max_reserved,
+    )
+
+
+def _start_memory_history(rank: int) -> None:
+    """Start recording the allocator history for later snapshot dumping.
+
+    Only rank 0 records to avoid 8x snapshot files. Snapshot is dumped via
+    `_dump_memory_snapshot` and viewable at https://pytorch.org/memory_viz.
+    """
+    if not _mem_debug_enabled() or rank != 0 or not torch.cuda.is_available():
+        return
+    try:
+        torch.cuda.memory._record_memory_history(max_entries=100_000)
+        logger.info("[mem] recording allocator history (rank 0)")
+    except (RuntimeError, AttributeError) as e:
+        logger.warning("[mem] could not start memory history: %s", e)
+
+
+def _dump_memory_snapshot(tag: str, rank: int, output_dir: Path | None = None) -> None:
+    if not _mem_debug_enabled() or rank != 0 or not torch.cuda.is_available():
+        return
+    out = output_dir if output_dir is not None else Path.cwd()
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / f"memory_snapshot_{tag}.pickle"
+    try:
+        torch.cuda.memory._dump_snapshot(str(path))
+        logger.info("[mem] dumped snapshot to %s", path)
+    except (RuntimeError, AttributeError) as e:
+        logger.warning("[mem] could not dump memory snapshot: %s", e)
 
 
 # ---------------------------------------------------------------------------
@@ -335,14 +402,27 @@ class PPOTrainer:
             )
             self._policy_returns_log_std = True
 
+        _start_memory_history(self._dist_info.rank)
+        _log_mem("before_compile", self._dist_info.rank)
+
         # Compile the policy for fused kernels and reduced launch overhead.
         # mode="reduce-overhead" uses CUDA graphs internally, minimizing
         # the Python dispatch latency that dominates small-kernel workloads.
+        # INVENTORY_LAB_DISABLE_COMPILE=1 bypasses compilation entirely; useful
+        # for diagnosing whether the CUDA graphs private pool is contributing
+        # to peak memory at large obs_dim.
         self.policy: nn.Module
-        if self.device.type == "cuda":
+        if self.device.type == "cuda" and not _disable_compile():
             self.policy = torch.compile(policy_module, mode="reduce-overhead")  # type: ignore[assignment]
+        elif _disable_compile():
+            logger.info(
+                "torch.compile disabled via INVENTORY_LAB_DISABLE_COMPILE"
+            )
+            self.policy = policy_module
         else:
             self.policy = policy_module
+
+        _log_mem("after_compile", self._dist_info.rank)
 
         # Optimizer and LR schedule (use raw policy for parameter access)
         self.optimizer = torch.optim.Adam(
@@ -380,6 +460,7 @@ class PPOTrainer:
             gamma=config.gamma,
             gae_lambda=config.gae_lambda,
         )
+        self._action_dim = int(act_shape[-1])
 
         # RNG for minibatch shuffling
         self._generator = torch.Generator(device=self.device)
@@ -672,10 +753,10 @@ class PPOTrainer:
                 total_clip_frac_t += clip_frac.detach()
                 num_batches += 1
 
-                # KL early-stop. Sync only every 8 minibatches to amortize
-                # the host-device transfer; ±8-batch slack on the threshold
-                # is acceptable for a safety net.
-                if kl_threshold is not None and num_batches % 8 == 0:
+                # KL early-stop. Check every minibatch during the first few
+                # grad steps, then sync every 8 minibatches to amortize the
+                # host-device transfer once the update is behaving normally.
+                if kl_threshold is not None and (num_batches <= 8 or num_batches % 8 == 0):
                     running_kl_t = total_approx_kl_t / num_batches
                     running_kl_t = allreduce_mean(running_kl_t.detach())
                     running_kl = running_kl_t.item()
@@ -710,12 +791,15 @@ class PPOTrainer:
             ]
         )
         metric_t = allreduce_mean(metric_t).detach()
+        action_dim = max(self._action_dim, 1)
 
         return {
             "policy_loss": float(metric_t[0]),
             "value_loss": float(metric_t[1]),
             "entropy": float(metric_t[2]),
+            "entropy_per_dim": float(metric_t[2]) / action_dim,
             "approx_kl": float(metric_t[3]),
+            "approx_kl_per_dim": float(metric_t[3]) / action_dim,
             "clip_fraction": float(metric_t[4]),
             "explained_variance": float(metric_t[5]),
             "log_std_mean": float(metric_t[6]),
@@ -1041,13 +1125,21 @@ class PPOTrainer:
             )
 
         metrics = TrainMetrics()
+        _log_mem("before_initial_reset", self._dist_info.rank)
         obs, _ = self.env.reset(seed=cfg.seed)
+        _log_mem("after_initial_reset", self._dist_info.rank)
 
         # Early stopping state
         best_eval_reward = float("-inf")
         patience_counter = 0
 
         wall_start = time.perf_counter()
+
+        snapshot_dir = (
+            Path(cfg.checkpoint_dir).parent / "memory_snapshots"
+            if cfg.checkpoint_dir is not None
+            else None
+        )
 
         for update in range(start_update, num_updates + 1):
             # Learning rate schedule (uses global update/num_updates so
@@ -1058,10 +1150,20 @@ class PPOTrainer:
 
             # Collect rollout
             obs = self.collect_rollout(obs)
+            if update == start_update:
+                _log_mem("after_first_rollout", self._dist_info.rank)
+                _dump_memory_snapshot(
+                    "after_first_rollout", self._dist_info.rank, snapshot_dir
+                )
 
             # PPO update
             update_metrics = self.update()
             update_metrics["learning_rate"] = current_lr
+            if update == start_update:
+                _log_mem("after_first_update", self._dist_info.rank)
+                _dump_memory_snapshot(
+                    "after_first_update", self._dist_info.rank, snapshot_dir
+                )
 
             rollout_end = time.perf_counter()
             rollout_time = rollout_end - rollout_start
@@ -1100,14 +1202,18 @@ class PPOTrainer:
                 )
                 logger.info(
                     "update=%d env_steps=%d ploss=%.4f vloss=%.4f "
-                    "ent=%.4f kl=%.4f clip=%.3f ev=%.3f sps=%.0f%s%s",
+                    "ent=%.4f ent/d=%.6f kl=%.4f kl/d=%.6f "
+                    "clip=%.3f grad=%d ev=%.3f sps=%.0f%s%s",
                     update,
                     env_steps,
                     update_metrics["policy_loss"],
                     update_metrics["value_loss"],
                     update_metrics["entropy"],
+                    update_metrics["entropy_per_dim"],
                     update_metrics["approx_kl"],
+                    update_metrics["approx_kl_per_dim"],
                     update_metrics["clip_fraction"],
+                    int(update_metrics["grad_steps"]),
                     update_metrics["explained_variance"],
                     throughput,
                     ep_info,
@@ -1119,8 +1225,13 @@ class PPOTrainer:
                     tb_metrics: dict[str, float] = {
                         "loss/policy": update_metrics["policy_loss"],
                         "loss/value": update_metrics["value_loss"],
+                        "diagnostics/entropy": update_metrics["entropy"],
+                        "diagnostics/entropy_per_dim": update_metrics["entropy_per_dim"],
                         "diagnostics/approx_kl": update_metrics["approx_kl"],
+                        "diagnostics/approx_kl_per_dim": update_metrics["approx_kl_per_dim"],
+                        "diagnostics/clip_fraction": update_metrics["clip_fraction"],
                         "diagnostics/explained_variance": update_metrics["explained_variance"],
+                        "diagnostics/grad_steps": update_metrics["grad_steps"],
                         "perf/throughput_sps": throughput,
                     }
                     if "mean_episode_raw_return" in update_metrics:

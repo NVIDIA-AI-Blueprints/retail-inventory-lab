@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import torch
+
 from inventory_lab.config.experiment import (
     ExperimentConfig,
     load_experiment,
@@ -606,10 +608,28 @@ def run_train(
                     f"Increase total_steps to continue training."
                 )
 
-        metrics = trainer.train(
-            resume_update=resume_update,
-            resume_env_steps=resume_env_steps,
-        )
+        try:
+            metrics = trainer.train(
+                resume_update=resume_update,
+                resume_env_steps=resume_env_steps,
+            )
+        except torch.cuda.OutOfMemoryError:
+            if (
+                os.environ.get("INVENTORY_LAB_MEM_DEBUG", "0")
+                not in ("0", "", "false", "False")
+                and dist_info.rank == 0
+                and torch.cuda.is_available()
+                and checkpoint_dir is not None
+            ):
+                snap_dir = Path(checkpoint_dir).parent / "memory_snapshots"
+                snap_dir.mkdir(parents=True, exist_ok=True)
+                snap_path = snap_dir / "memory_snapshot_oom.pickle"
+                try:
+                    torch.cuda.memory._dump_snapshot(str(snap_path))
+                    _log.error("Dumped OOM memory snapshot to %s", snap_path)
+                except (RuntimeError, AttributeError) as snap_err:
+                    _log.warning("Could not dump OOM snapshot: %s", snap_err)
+            raise
 
         if dist_info.rank == 0:
             _log.info(
@@ -736,7 +756,33 @@ def run_evaluate(
 
     config = load_experiment(experiment_yaml)
     _check_execution_mode(config, "evaluate")
-    device, graph = _resolve_and_validate(config)
+
+    dist_info = init_distributed(config.simulator.device)
+    device_override = f"cuda:{dist_info.local_rank}" if dist_info.is_distributed else None
+    device, graph = _resolve_and_validate(config, device_override=device_override)
+    if dist_info.is_distributed and dist_info.rank == 0:
+        _log.info(
+            "Distributed evaluation initialized: world_size=%d, backend=NCCL",
+            dist_info.world_size,
+        )
+    _log_distributed_environment(dist_info)
+    if dist_info.is_distributed:
+        if store_trajectories:
+            raise ValueError(
+                "Distributed evaluation does not support --trajectories yet. "
+                "Run without --trajectories or use single-process evaluation."
+            )
+        if config.simulator.num_envs % dist_info.world_size != 0:
+            raise ValueError(
+                "simulator.num_envs must be divisible by WORLD_SIZE for DDP "
+                f"evaluation (got num_envs={config.simulator.num_envs}, "
+                f"world_size={dist_info.world_size})."
+            )
+    per_rank_envs = (
+        config.simulator.num_envs // dist_info.world_size
+        if dist_info.is_distributed
+        else config.simulator.num_envs
+    )
 
     if model_uri is not None and checkpoint is not None:
         raise ValueError(
@@ -814,27 +860,34 @@ def run_evaluate(
     eval_log_dir: str | None = None
     if output_dir is not None:
         eval_log_dir = str(output_dir)
-        Path(eval_log_dir).mkdir(parents=True, exist_ok=True)
+        if dist_info.rank == 0:
+            Path(eval_log_dir).mkdir(parents=True, exist_ok=True)
+        dist_barrier()
 
-    tracker = _build_tracker(config)
+    tracker = _build_tracker(config, dist_info)
     tracker.start_run(
         run_name=f"{run_type}_{config.metadata.name}",
         params=_config_params(config),
         log_dir=eval_log_dir,
     )
-    _snapshot_resolved_config(config, tracker, eval_log_dir)
+    if dist_info.rank == 0:
+        _snapshot_resolved_config(config, tracker, eval_log_dir)
 
     extra: dict[str, Any] = {}
     if model_uri is not None:
         extra["model_uri"] = model_uri
     elif checkpoint is not None:
         extra["checkpoint"] = str(checkpoint)
-    manifest = build_manifest(
-        config,
-        run_type=run_type,
-        device=device,
-        tracker=tracker,
-        extra=extra,
+    manifest = (
+        build_manifest(
+            config,
+            run_type=run_type,
+            device=device,
+            tracker=tracker,
+            extra=extra,
+        )
+        if dist_info.rank == 0
+        else None
     )
 
     try:
@@ -844,23 +897,28 @@ def run_evaluate(
             store_trajectories=store_trajectories,
             graph=graph,
             device=device,
+            num_envs_override=per_rank_envs,
+            dist_info=dist_info,
         )
 
-        print_summary_table(result)
-        tracker.log_summary(result.summary)
+        if dist_info.rank == 0:
+            print_summary_table(result)
+            tracker.log_summary(result.summary)
 
-        manifest.finalize(wall_clock_seconds=result.wall_clock_seconds)
+            assert manifest is not None
+            manifest.finalize(wall_clock_seconds=result.wall_clock_seconds)
 
-        results_dir = save_results(
-            result,
-            output_dir=output_dir,
-            manifest=manifest,
-            tracker=tracker,
-        )
-        if results_dir is not None:
-            _log.info("Results saved to %s", results_dir)
+            results_dir = save_results(
+                result,
+                output_dir=output_dir,
+                manifest=manifest,
+                tracker=tracker,
+            )
+            if results_dir is not None:
+                _log.info("Results saved to %s", results_dir)
     finally:
         tracker.end_run()
+        dist_barrier()
 
     return result
 

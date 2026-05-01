@@ -1,0 +1,34 @@
+metadata:
+  name: test_structure_2_multigpu_scaleout
+  description: >
+    TS2 DDP scale-out training run for 8-GPU throughput on 80 GiB H100s.
+    Uses the test_structure_2 scenario at the README production
+    num_envs=12288 (per-rank 1536) with a global PPO minibatch_size=6144
+    (per-rank 768), targeting ~63-66 GiB peak per GPU. Expands the total
+    sample budget 8x to 32.0B env steps (~28,935 PPO updates) for a long
+    training horizon at full 8-GPU throughput. See
+    docs/overhead-analysis.md for the diagnostic that unblocked this scale.
+  tags:
+    - test_structure_2
+    - scaling
+    - multi_gpu
+    - ddp
+    - default_8gpu
+    - scaleout
+  owner: jeremy
+  seed: 42
+
+network: configs/networks/test_structure_2
+demand: configs/demand/normal_iid_ts2.yaml
+lead_time: configs/lead_times/fixed_ts2.yaml
+cost: configs/costs/ts2_costs.yaml
+policy: configs/policies/ss_policy_ts2.yaml
+simulator: configs/simulator/gpu_batched_ts2_multigpu.yaml
+training: configs/training/ppo_small_ts2_multigpu_scaleout.yaml
+evaluation: configs/evaluation/monte_carlo.yaml
+tracking: configs/tracking/mlflow.yaml
+
+execution:
+  mode: train
+  enable_training: true
+  enable_evaluation: true

@@ -1,0 +1,36 @@
+name: monte_carlo_scaleout_eval
+num_episodes: 12288
+seed_mode: explicit_list
+seeds: [0]
+
+gamma: 1.0
+
+compare_against:
+  - ss_baseline_ts2
+
+metrics:
+  - total_cost
+  - holding_cost
+  - fill_rate
+  - lost_sales
+  - stockout_events
+  - service_level
+  - inventory_turns
+  - working_capital_proxy
+  - var_95
+  - cvar_95
+
+aggregation:
+  compute_mean: true
+  compute_std: true
+  compute_quantiles: [0.05, 0.5, 0.95]
+
+stress_tests:
+  enabled: false
+  scenarios: []
+
+notes:
+  description: >
+    Scaleout Monte Carlo evaluation settings for TS2 baseline demonstrations.
+    num_episodes=12288 matches gpu_batched_ts2_multigpu's global num_envs, so
+    an 8-GPU torchrun launch runs one full 1536-env wave on each rank.
