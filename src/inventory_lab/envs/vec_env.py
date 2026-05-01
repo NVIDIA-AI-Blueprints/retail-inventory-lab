@@ -249,6 +249,10 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         assert not self._needs_reset, "Call reset() before step()"
         assert self._state is not None
 
+        expected_shape = (self._num_envs, self._graph.num_actions)
+        if tuple(action.shape) != expected_shape:
+            raise ValueError(f"Expected action shape {expected_shape}, got {tuple(action.shape)}")
+
         # Decode actions: enforce non-negativity via configured method
         action = decode_actions(
             action,

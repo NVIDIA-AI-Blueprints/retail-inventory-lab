@@ -215,6 +215,22 @@ class TestDiscoveryConfig:
         with pytest.raises(ValidationError, match="forbidden candidate import"):
             DiscoveryConfig(**raw)
 
+    @pytest.mark.parametrize(
+        "module_name",
+        ["urllib.request", "requests.sessions", "subprocess.Popen", "multiprocessing.pool"],
+    )
+    def test_discovery_rejects_nested_forbidden_candidate_import(self, module_name: str) -> None:
+        raw = self._baseline_raw()
+        raw["candidate"]["allowed_imports"].append(module_name)
+        with pytest.raises(ValidationError, match="forbidden candidate import"):
+            DiscoveryConfig(**raw)
+
+    def test_discovery_rejects_artifact_root_traversal(self) -> None:
+        raw = self._baseline_raw()
+        raw["artifact_root"] = "artifacts/discovery/../../outside"
+        with pytest.raises(ValidationError, match="artifact_root"):
+            DiscoveryConfig(**raw)
+
     def test_discovery_rejects_visible_promotion_seed_bundle(self, tmp_path: Path) -> None:
         raw = self._baseline_raw()
         promotion = _load_yaml(CONFIGS_DIR / "discovery" / "seeds" / "hidden_promotion_v1.yaml")

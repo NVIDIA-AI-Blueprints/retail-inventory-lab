@@ -206,6 +206,12 @@ class TestStep:
         _, reward, _, _, _ = env.step(action)
         assert reward.device == _dev(graph)
 
+    def test_step_rejects_wrong_action_batch_size(self, env, graph):
+        env.reset(seed=42)
+        action = torch.zeros(1, graph.num_actions, device=_dev(graph))
+        with pytest.raises(ValueError, match="Expected action shape"):
+            env.step(action)
+
     def test_step_terminated_shape(self, env, graph):
         env.reset(seed=42)
         action = torch.zeros(B, graph.num_actions, device=_dev(graph))

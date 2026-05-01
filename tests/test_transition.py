@@ -703,6 +703,15 @@ class TestTimeAndDone:
 
 
 class TestRationing:
+    def test_action_batch_mismatch_raises(self, graph, lead_time_module, zero_demand_sampler):
+        """The simulator must not broadcast one action row across a larger batch."""
+        B = 2
+        st = _fresh_state(graph, lead_time_module, B=B, inventory_value=100.0)
+        actions = _zero_actions(1, graph)
+
+        with pytest.raises(ValueError, match="Expected actions_flat shape"):
+            step(st, actions, graph, zero_demand_sampler, lead_time_module, episode_length=100)
+
     def test_rationing_scales_down_excess_requests(
         self, graph, lead_time_module, zero_demand_sampler
     ):

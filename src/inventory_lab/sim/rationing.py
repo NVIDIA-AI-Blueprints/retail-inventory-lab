@@ -66,6 +66,12 @@ def proportional_rationing(
         Guaranteed: for every non-supplier source node n and SKU k,
         ``sum_e a_bar[b, e, k] * (edge_src[e]==n) <= inventory[b, n, k]``.
     """
+    expected_shape = (inventory.shape[0], graph.num_actions)
+    if tuple(actions_flat.shape) != expected_shape:
+        raise ValueError(
+            f"Expected actions_flat shape {expected_shape}, got {tuple(actions_flat.shape)}"
+        )
+
     B = actions_flat.shape[0]
     E = graph.num_edges
     K = graph.num_skus

@@ -90,10 +90,14 @@ class DiscoveryCandidateConfig(BaseModel):
     @classmethod
     def imports_must_be_explicit(cls, value: list[str]) -> list[str]:
         forbidden = {"socket", "subprocess", "requests", "urllib", "multiprocessing"}
-        found = sorted(forbidden.intersection(value))
+        normalized = [module.strip() for module in value]
+        if any(not module for module in normalized):
+            raise ValueError("allowed_imports entries must not be empty")
+        top_level = {module.split(".", 1)[0] for module in normalized}
+        found = sorted(forbidden.intersection(top_level))
         if found:
             raise ValueError(f"forbidden candidate import(s): {found}")
-        return value
+        return normalized
 
 
 class DiscoverySeedBundleConfig(BaseModel):
@@ -191,13 +195,9 @@ class DiscoverySeedsConfig(BaseModel):
         }
         for expected_split, bundle in bundles.items():
             if bundle.split != expected_split:
-                raise ValueError(
-                    f"{expected_split} seed bundle declares split={bundle.split!r}"
-                )
+                raise ValueError(f"{expected_split} seed bundle declares split={bundle.split!r}")
             if self.common_random_numbers and not bundle.common_random_numbers:
-                raise ValueError(
-                    f"{expected_split} seed bundle disables common_random_numbers"
-                )
+                raise ValueError(f"{expected_split} seed bundle disables common_random_numbers")
         visible = {split for split, bundle in bundles.items() if bundle.candidate_visible}
         if visible != set(self.candidate_visible_splits):
             raise ValueError(
@@ -283,16 +283,18 @@ class DiscoveryConfig(BaseModel):
 
     @model_validator(mode="after")
     def cross_field_discovery_contract(self) -> DiscoveryConfig:
-        root = self.artifact_root.as_posix().rstrip("/")
-        if (
-            not self.trusted_external_artifact_store
-            and root != "artifacts/discovery"
-            and not root.startswith("artifacts/discovery/")
-        ):
-            raise ValueError(
-                "artifact_root must stay under artifacts/discovery/ unless "
-                "trusted_external_artifact_store is true"
-            )
+        if not self.trusted_external_artifact_store:
+            if self.artifact_root.is_absolute() or ".." in self.artifact_root.parts:
+                raise ValueError(
+                    "artifact_root must be a relative path under artifacts/discovery/ "
+                    "unless trusted_external_artifact_store is true"
+                )
+            root = self.artifact_root.as_posix().rstrip("/")
+            if root != "artifacts/discovery" and not root.startswith("artifacts/discovery/"):
+                raise ValueError(
+                    "artifact_root must stay under artifacts/discovery/ unless "
+                    "trusted_external_artifact_store is true"
+                )
 
         match = _ACTION_SHAPE_RE.match(self.candidate.action_shape)
         assert match is not None
