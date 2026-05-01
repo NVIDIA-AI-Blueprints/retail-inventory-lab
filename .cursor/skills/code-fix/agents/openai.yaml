@@ -1,4 +1,4 @@
 interface:
   display_name: "Code Fix"
-  short_description: "Implement HIGH and MEDIUM findings from code-review.md."
-  default_prompt: "Fix the inventory-lab code review findings."
+  short_description: "Fix HIGH and MEDIUM review findings with simulator safeguards."
+  default_prompt: "Use $code-fix to fix HIGH and MEDIUM findings from code-review.md."

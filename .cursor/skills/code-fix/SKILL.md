@@ -1,126 +1,221 @@
 ---
 name: code-fix
-description: Implement HIGH and MEDIUM findings from inventory-lab code-review.md. Use when the user asks to fix review findings, run /code-fix parity, or address a generated code review audit.
+description: Implement HIGH and MEDIUM findings from inventory-lab code-review.md with safeguards for discovery/evaluator work, simulator semantics, GPU hot paths, tests, artifacts, and roadmap alignment. Use when the user asks to fix review findings, run /code-fix parity, or address a generated code review audit.
 ---
 
 # Code Fix
 
-Read `code-review.md` and implement all HIGH and MEDIUM fixes. Do not commit
+Read `code-review.md` and implement HIGH and MEDIUM fixes. Do not commit
 changes unless explicitly asked. This workflow is the authoritative body for the
-Claude `/code-fix` command.
+Claude `/code-fix` command. It can run at any time; `PLAN.md` is roadmap
+context, not an execution gate.
 
-## Step 1. Load context
+## Step 1. Load governing context
 
-1. Read `docs/agent_governance.md`.
-2. Read `PLAN.md` to understand the current phase and project state.
-3. Read `docs/math_appendix.md` for the formal simulator contract.
-4. Read `docs/simulator_tests.md` for the required validation layers.
-5. If any finding touches graph/compiler/config/scenario-scaling work, also read:
-   - `docs/config_schema.md`
-   - `docs/data_contract.md`
-   - `configs/networks/COMPILED_GRAPH_SPEC.md`
-6. Use `PLAN.md`, the scoped configs, and the affected tests as the source of
-   truth for scenario dimensions. Do not assume baseline dimensions apply to
-   scaled-network findings.
+Read these first:
 
-## Step 2. Read review findings
+1. `docs/agent_governance.md`
+2. `PLAN.md`
+3. `code-review.md`
 
-1. Read `code-review.md` from the repository root.
-2. If `code-review.md` does not exist, stop immediately and tell the user:
-   "No code-review.md found. Run `/code-review` first to generate findings."
-3. Parse all HIGH and MEDIUM findings.
-4. If there are no findings, stop and tell the user: "No issues to fix.
-   code-review.md has no HIGH or MEDIUM findings."
+If `code-review.md` does not exist, stop immediately and tell the user:
+"No code-review.md found. Run `/code-review` first to generate findings."
+
+Record the roadmap context from `PLAN.md`, but do not use roadmap status as a
+fix gate. Start and finish lifecycle work is handled by the `start-phase` and
+`finish-phase` workflows.
+
+Read additional docs according to the findings:
+
+- `docs/algorithmic-discovery/discovery-subsystem.md` for discovery configs,
+  evaluator, candidate loading, score JSON, candidate records, artifacts, seed
+  policy, gate cascade, TS1/TS2 target configs, and promotion rules.
+- `docs/config_schema.md` for config models, validators, discovery seed bundles,
+  and config wiring.
+- `docs/math_appendix.md` for simulator logic or simulator-facing actions,
+  observations, rollout, costs, rewards, KPIs, policies, or evaluator adapters.
+- `docs/data_contract.md` and `configs/networks/COMPILED_GRAPH_SPEC.md` for
+  graph compilation, masks, topology, SKU eligibility, or scenario wiring.
+- `docs/simulator_tests.md` for validation layers.
+- `docs/training_rules.md` for PPO, rollout buffers, trainable candidates,
+  reward shaping, curricula, or candidate training recipes.
+- `docs/agents.md` for agent orchestration, prompt context, NIM/NeMo settings,
+  held-out seed visibility, or generated artifacts.
+- `docs/future-work.md` when a finding mentions TS1 readiness, known baseline
+  calibration limits, observation limits, or deferred GPU synchronization work.
+
+## Step 2. Parse findings and fix eligibility
+
+Parse all HIGH and MEDIUM findings. Treat headings containing `[BLOCKER]` as the
+first HIGH findings to fix. NIT findings are not auto-fixed unless the user
+explicitly asks.
+
+If there are no HIGH or MEDIUM findings, stop and tell the user: "No issues to
+fix. code-review.md has no HIGH or MEDIUM findings."
+
+Before editing, classify each finding:
+
+- **Actionable fix** - the finding is concrete, scoped, and has enough evidence
+  to fix safely.
+- **Roadmap implementation request** - the finding asks to build missing
+  roadmap functionality rather than repair an implemented behavior.
+- **Modeling proposal** - changes simulator transition, action semantics,
+  demand, lead time, supplier behavior, lost-sales/backorder behavior, rationing,
+  inventory nonnegativity, cost, reward, KPI, or graph/config semantics.
+- **Deferred or investigatory** - the finding needs a decision, extra evidence,
+  or a wider modeling review.
+
+Proceed with actionable fixes. If a finding is a roadmap implementation request,
+only implement it when the review and user request give enough scope to do so;
+otherwise mark it `DEFERRED` with the missing scope. If a finding is a modeling
+proposal, do not implement it unless the user explicitly approved simulator
+modeling work.
 
 ## Step 3. Plan fixes before editing
 
-For each finding:
+For each actionable finding, write a short local plan before editing:
 
-1. If the fix touches core simulator code (`src/inventory_lab/sim/`,
-   `src/inventory_lab/graph/`):
-   - Restate the affected simulator contract section.
-   - State which MDP element(s) change: state variables, decision variables,
-     exogenous information, transition function, or objective function.
-   - Identify affected tensor shapes and device placement.
-   - Propose the smallest safe change.
-2. If the fix touches wrapper/integration code (`src/inventory_lab/envs/`,
-   `src/inventory_lab/training/`, `src/inventory_lab/policies/`):
-   - Confirm the wrapper is not becoming the source of truth.
-   - Confirm the change does not introduce CPU-heavy logic in the hot path.
-3. If the fix is removing dead code or unnecessary abstraction:
-   - Confirm no other module depends on the code being removed.
-4. If the fix touches tests, command docs, or review automation for scaled
-   scenarios:
-   - Confirm the change improves automated coverage or validation for the
-     intended topology without changing simulator semantics.
-   - Confirm marker or command guidance matches real tests in `tests/` and
-     `pyproject.toml`.
+- Governance/spec trace from `code-review.md`.
+- Files expected to change.
+- Smallest behavior change that resolves the finding.
+- Validation command or artifact check that will prove the fix.
+
+Use the following domain checks:
+
+- **Simulator or simulator-facing fixes.** Restate the affected simulator
+  contract section. State which MDP elements change or confirm none change:
+  state variables, decision variables, exogenous information, transition
+  function, and objective function. Identify tensor shapes and device placement.
+  Stop if the MDP mapping is unclear.
+- **Discovery evaluator fixes.** Confirm the evaluator remains the owner of
+  simulator construction, reset, rollout, cost aggregation, seed assignment,
+  baseline comparison, and artifact writing. Candidate code must remain unable
+  to redefine simulator semantics or final ranking metrics.
+- **Candidate execution fixes.** Preserve the static scan before import, import
+  allow-list, forbidden-symbol denylist, runtime guards, timeout behavior,
+  artifact-root write limits, and fail-closed categories from the discovery
+  spec. Candidate `act()` must return finite nonnegative `(B, |F|)` tensors on
+  the expected device.
+- **Seed and prompt-context fixes.** Preserve search, validation, and promotion
+  seed separation. Promotion seed IDs, hidden stress configs, and per-seed
+  promotion traces must not become candidate-visible.
+- **Score, record, and artifact fixes.** Keep score JSON, candidate record,
+  gate entries, baseline comparisons, hardware/runtime metadata, resolved config
+  snapshots, and artifact paths reproducible enough to rerun without chat
+  history.
+- **Wrapper, integration, or training fixes.** Confirm wrappers do not become
+  the source of simulator truth. Reward shaping and curricula may affect
+  training only; final evaluation stays original simulator `mean_total_cost`
+  plus configured KPI decomposition.
+- **Config and topology fixes.** Confirm dimensions, masks, `|F|`, paths, seed
+  bundles, and budgets come from validated config or compiled graph artifacts.
+- **Dead-code or abstraction fixes.** Confirm no module depends on removed code
+  and no documented roadmap step relies on the extension point being removed.
+- **Tests or docs fixes.** Confirm the change improves automated validation,
+  plan alignment, or discoverability without changing simulator semantics.
 
 ## Step 4. Implement fixes
 
-Implement all HIGH findings first, then all MEDIUM findings. For each fix:
+Implement all actionable BLOCKER/HIGH findings first, then actionable MEDIUM
+findings.
+
+For each fix:
 
 1. Make the smallest change that resolves the finding.
-2. Do not refactor beyond what the finding requires.
-3. Do not introduce new abstractions unless the finding explicitly calls for one.
+2. Preserve repo naming decisions: discovery is the implementation namespace;
+   retired `evolution` names are compatibility pointers only.
+3. Do not broaden candidate import permissions, prompt context, filesystem
+   access, network access, or simulator mutation scope to make a test pass.
+4. Do not add wrapper-owned feasibility, cost, reward, transition, stochastic
+   process, or KPI semantics.
+5. Keep rollout and candidate `act()` hot paths GPU-native.
+6. Prefer existing config models, serializers, CLI patterns, and test fixtures.
+7. Leave unrelated user changes untouched.
 
-## Step 5. Run tests
+## Step 5. Run validation
 
-Run validation in layers, from most targeted to broadest:
+Run validation in layers, from most targeted to broadest. Use one validation
+tier for the job at hand; do not stack many broad suites unless diagnostics
+require it.
 
-1. Run the smallest targeted tests that exercise each fixed finding.
-2. If a fix touches core simulator or graph/compiler code, also run the relevant
-   validation expected by `docs/agent_governance.md` and
-   `docs/simulator_tests.md`:
-   - affected unit tests
-   - at least one property or invariant test if transition, mask, or
-     conservation semantics changed
-   - `uv run python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py`
-     when scaled topology, graph compilation, or scenario wiring is touched and
-     the full suite will not be run
-3. If a fix touches rollout, hot-path GPU code, envs, training integration,
-   actions, observations, costs, or baseline policies, also run:
-   - at least one seeded deterministic smoke test if available
-   - at least one batched GPU rollout or smoke check if CUDA is available;
-     otherwise report the gap explicitly
-   - at least one baseline sanity or KPI-oriented test when cost or policy
-     behavior changed
-4. After targeted checks, run one broad regression gate when practical:
+Minimum for every code fix:
 
+```bash
+uv run python -m pytest --collect-only -q
+uv run python -m ruff check src/ tests/
 ```
+
+Then run targeted tests for each touched area:
+
+- Discovery evaluator, candidate loading, score JSON, candidate records,
+  artifacts, seed bundles, or `discover-evaluate`: run the relevant
+  `tests/test_discovery_*.py` tests when present, plus affected config and CLI
+  tests. Include tests for invalid candidates failing closed, static scans
+  before import, hidden promotion seed non-visibility, CRN behavior, artifact
+  schema, baseline comparison, and deterministic reruns when the fix touches
+  those surfaces.
+- Discovery config models or seed bundles: run affected config tests and any
+  discovery seed-bundle tests. Confirm search, validation, and promotion split
+  names and candidate visibility match `docs/config_schema.md`.
+- Simulator, transition, cost, rationing, demand, lead time, KPI, action,
+  observation, rollout, or policy behavior: run affected unit tests, at least
+  one invariant/property test when semantics changed, one seeded smoke rollout
+  if available, and a baseline sanity or KPI-oriented test when cost or policy
+  behavior changed.
+- Graph compilation, topology CSVs, scenario wiring, masks, dimensions, or
+  policy config wiring: run affected graph/config tests and
+  `uv run python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py`
+  when those files exist and a full suite will not be run.
+- GPU hot-path changes: run the targeted CPU-safe test first. If GPU evidence
+  matters, verify GPU visibility with `nvidia-smi -L` and
+  `uv run python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.device_count())"`,
+  then run the relevant GPU smoke or performance test. If the sandbox hides GPU
+  access, rerun with real GPU access when available and report the gap.
+- Docs-only or workflow-only fixes: run the affected documentation or workflow
+  checks when present. For discovery documentation closeout work, run
+  `uv run python scripts/check_phase0_docs.py`.
+
+After targeted checks, run one broad regression gate when practical:
+
+```bash
+uv run python -m pytest -m "not gpu and not slow"
+uv run python -m ruff check src/ tests/
+```
+
+If full-suite validation is more appropriate and practical, use:
+
+```bash
 uv run python -m pytest -v
 uv run python -m ruff check src/ tests/
 ```
 
-Do not run an earlier standalone `ruff check` unless lint is the finding being
-fixed or you want a fail-fast diagnostic. A successful full-suite run covers
-smoke, GPU-marked, and explicit scaled-network tests in the same environment; if
-you skip full pytest, run the relevant explicit paths once.
-
 If any test fails:
 
 1. Diagnose whether the failure is caused by the fix or was pre-existing.
-2. If caused by the fix, correct the fix and rerun.
-3. If the failure appears pre-existing, document the exact failing command/test
-   and whether it blocks confidence in the fix.
+2. If caused by the fix, correct the fix and rerun the affected command.
+3. If pre-existing, document the exact failing command/test and whether it
+   blocks confidence in the fix.
 4. Fix pre-existing failures only when clearly in scope and low risk; otherwise
    mark the related finding as deferred or partially validated.
-
-If a sandbox hides GPUs, rerun GPU-sensitive validation with escalated GPU access
-when available and report that explicitly.
 
 ## Step 6. Update `code-review.md`
 
 Update `code-review.md` in place. For each addressed finding, append:
 
-```
+```text
 - **Status:** FIXED - <brief description of what changed>
 ```
 
 For any finding that could not be safely fixed, append:
 
-```
+```text
 - **Status:** DEFERRED - <reason why the fix was not applied>
+```
+
+For any finding that was only partially validated, append:
+
+```text
+- **Status:** PARTIALLY VALIDATED - <remaining validation gap>
 ```
 
 Do not delete `code-review.md`; it is the audit trail for what was fixed,
@@ -130,9 +225,10 @@ deferred, and how validation turned out.
 
 Print a summary to the user:
 
-- Number of findings fixed vs deferred
-- Files modified
-- Test results
-- Any risks or follow-up items
+- Number of findings fixed, deferred, and partially validated.
+- Files modified.
+- Validation commands and results.
+- Whether any roadmap implementation or modeling work was skipped.
+- Any risks or follow-up items.
 
 Do not commit changes unless the user explicitly asks.

@@ -1,4 +1,4 @@
 interface:
   display_name: "Code Review"
-  short_description: "Run the inventory-lab evidence-grounded code review workflow."
-  default_prompt: "Review the inventory-lab code."
+  short_description: "Review governance, discovery, simulator, GPU, tests."
+  default_prompt: "Use $code-review to review the inventory-lab code against governance and discovery contracts."
