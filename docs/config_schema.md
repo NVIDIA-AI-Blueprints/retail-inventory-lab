@@ -612,6 +612,9 @@ The Pydantic anchor is `src/inventory_lab/config/discovery.py`:
 candidate family/import/mutation bounds, seed-split references, gate budgets,
 and artifact root. Phase 1 score JSON and candidate-record serializers must
 remain compatible with `docs/algorithmic-discovery/discovery-subsystem.md`.
+The same module defines `DiscoverySeedBundleConfig` for named seed bundles,
+including split name, seed IDs, candidate visibility, common-random-number
+support, deterministic replay support, env count, and horizon.
 
 ### Required concepts
 

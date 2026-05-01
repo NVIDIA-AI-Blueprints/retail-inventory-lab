@@ -6,9 +6,11 @@ loader, and score/candidate-record serializers are implemented in later phases.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Literal
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 CandidateFamily = Literal[
@@ -21,6 +23,18 @@ CandidateFamily = Literal[
     "bounded_optimizer",
 ]
 SeedSplit = Literal["search", "validation", "promotion"]
+CandidateVisibleSplit = Literal["search", "validation"]
+
+_ACTION_SHAPE_RE = re.compile(r"^\(B,\s*(?P<num_actions>\d+)\)$")
+_KNOWN_ACTION_DIMS = {
+    "baseline_structure": 37,
+    "test_structure_1": 375,
+    "test_structure_2": 7740,
+}
+
+
+def _default_candidate_visible_splits() -> list[CandidateVisibleSplit]:
+    return ["search", "validation"]
 
 
 class DiscoveryTargetConfig(BaseModel):
@@ -31,6 +45,20 @@ class DiscoveryTargetConfig(BaseModel):
     scenario: str
     experiment: Path
     primary_metric: Literal["mean_total_cost"] = "mean_total_cost"
+
+    @field_validator("scenario")
+    @classmethod
+    def scenario_not_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("scenario must not be empty")
+        return value
+
+    @field_validator("experiment")
+    @classmethod
+    def experiment_path_must_exist(cls, value: Path) -> Path:
+        if not value.exists():
+            raise ValueError(f"target.experiment does not exist: {value}")
+        return value
 
 
 class DiscoveryCandidateConfig(BaseModel):
@@ -51,6 +79,13 @@ class DiscoveryCandidateConfig(BaseModel):
             raise ValueError("must not be empty")
         return value
 
+    @field_validator("action_shape")
+    @classmethod
+    def action_shape_must_be_flat_batched(cls, value: str) -> str:
+        if _ACTION_SHAPE_RE.match(value) is None:
+            raise ValueError("action_shape must use '(B, |F|)' format, for example '(B, 375)'")
+        return value
+
     @field_validator("allowed_imports")
     @classmethod
     def imports_must_be_explicit(cls, value: list[str]) -> list[str]:
@@ -59,6 +94,63 @@ class DiscoveryCandidateConfig(BaseModel):
         if found:
             raise ValueError(f"forbidden candidate import(s): {found}")
         return value
+
+
+class DiscoverySeedBundleConfig(BaseModel):
+    """Seed split metadata loaded from configs/discovery/seeds/*.yaml."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    split: SeedSplit
+    candidate_visible: bool
+    common_random_numbers: bool
+    deterministic_stream_replay: bool
+    seed_ids: list[int]
+    num_envs: int
+    episode_horizon: int
+    notes: Any | None = None
+
+    @field_validator("name")
+    @classmethod
+    def name_not_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("name must not be empty")
+        return value
+
+    @field_validator("seed_ids")
+    @classmethod
+    def seed_ids_non_empty_unique(cls, value: list[int]) -> list[int]:
+        if not value:
+            raise ValueError("seed_ids must not be empty")
+        if len(set(value)) != len(value):
+            raise ValueError("seed_ids must be unique")
+        return value
+
+    @field_validator("num_envs", "episode_horizon")
+    @classmethod
+    def rollout_budget_positive(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError(f"seed-bundle rollout budget must be positive, got {value}")
+        return value
+
+    @model_validator(mode="after")
+    def visibility_matches_split(self) -> DiscoverySeedBundleConfig:
+        if self.split == "promotion" and self.candidate_visible:
+            raise ValueError("promotion seed bundle must not be candidate-visible")
+        if self.split in {"search", "validation"} and not self.candidate_visible:
+            raise ValueError(f"{self.split} seed bundle must be candidate-visible")
+        return self
+
+
+def _load_seed_bundle(path: Path) -> DiscoverySeedBundleConfig:
+    if not path.exists():
+        raise ValueError(f"seed bundle path does not exist: {path}")
+    with path.open(encoding="utf-8") as f:
+        raw = yaml.safe_load(f)
+    if not isinstance(raw, dict):
+        raise ValueError(f"seed bundle must be a YAML mapping: {path}")
+    return DiscoverySeedBundleConfig(**raw)
 
 
 class DiscoverySeedsConfig(BaseModel):
@@ -70,9 +162,49 @@ class DiscoverySeedsConfig(BaseModel):
     validation: Path
     promotion: Path
     common_random_numbers: bool = True
-    candidate_visible_splits: list[Literal["search", "validation"]] = Field(
-        default_factory=lambda: ["search", "validation"]
+    candidate_visible_splits: list[CandidateVisibleSplit] = Field(
+        default_factory=_default_candidate_visible_splits
     )
+
+    @field_validator("search", "validation", "promotion")
+    @classmethod
+    def seed_path_must_exist(cls, value: Path) -> Path:
+        if not value.exists():
+            raise ValueError(f"seed bundle path does not exist: {value}")
+        return value
+
+    @field_validator("candidate_visible_splits")
+    @classmethod
+    def candidate_visible_splits_unique(
+        cls, value: list[CandidateVisibleSplit]
+    ) -> list[CandidateVisibleSplit]:
+        if len(set(value)) != len(value):
+            raise ValueError("candidate_visible_splits must be unique")
+        return value
+
+    @model_validator(mode="after")
+    def seed_bundles_match_declared_splits(self) -> DiscoverySeedsConfig:
+        bundles = {
+            "search": _load_seed_bundle(self.search),
+            "validation": _load_seed_bundle(self.validation),
+            "promotion": _load_seed_bundle(self.promotion),
+        }
+        for expected_split, bundle in bundles.items():
+            if bundle.split != expected_split:
+                raise ValueError(
+                    f"{expected_split} seed bundle declares split={bundle.split!r}"
+                )
+            if self.common_random_numbers and not bundle.common_random_numbers:
+                raise ValueError(
+                    f"{expected_split} seed bundle disables common_random_numbers"
+                )
+        visible = {split for split, bundle in bundles.items() if bundle.candidate_visible}
+        if visible != set(self.candidate_visible_splits):
+            raise ValueError(
+                "candidate_visible_splits must match seed bundle visibility "
+                f"(expected {sorted(visible)}, got {sorted(self.candidate_visible_splits)})"
+            )
+        return self
 
 
 class DiscoveryGateBudgetConfig(BaseModel):
@@ -144,27 +276,44 @@ class DiscoveryConfig(BaseModel):
     def gates_not_empty(cls, value: list[DiscoveryGateConfig]) -> list[DiscoveryGateConfig]:
         if not value:
             raise ValueError("gates must not be empty")
+        names = [gate.name for gate in value]
+        if len(set(names)) != len(names):
+            raise ValueError("gate names must be unique")
         return value
 
     @model_validator(mode="after")
-    def artifact_root_stays_in_discovery(self) -> DiscoveryConfig:
+    def cross_field_discovery_contract(self) -> DiscoveryConfig:
         root = self.artifact_root.as_posix().rstrip("/")
-        if self.trusted_external_artifact_store:
-            return self
-        if root != "artifacts/discovery" and not root.startswith("artifacts/discovery/"):
+        if (
+            not self.trusted_external_artifact_store
+            and root != "artifacts/discovery"
+            and not root.startswith("artifacts/discovery/")
+        ):
             raise ValueError(
                 "artifact_root must stay under artifacts/discovery/ unless "
                 "trusted_external_artifact_store is true"
+            )
+
+        match = _ACTION_SHAPE_RE.match(self.candidate.action_shape)
+        assert match is not None
+        expected_dim = _KNOWN_ACTION_DIMS.get(self.target.scenario)
+        actual_dim = int(match.group("num_actions"))
+        if expected_dim is not None and actual_dim != expected_dim:
+            raise ValueError(
+                f"candidate.action_shape {self.candidate.action_shape!r} does not match "
+                f"scenario {self.target.scenario!r} action dimension {expected_dim}"
             )
         return self
 
 
 __all__ = [
     "CandidateFamily",
+    "CandidateVisibleSplit",
     "DiscoveryCandidateConfig",
     "DiscoveryConfig",
     "DiscoveryGateBudgetConfig",
     "DiscoveryGateConfig",
+    "DiscoverySeedBundleConfig",
     "DiscoverySeedsConfig",
     "DiscoveryTargetConfig",
     "SeedSplit",

@@ -9,6 +9,7 @@ Coverage:
 
 from __future__ import annotations
 
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from inventory_lab.config import (
     CostConfig,
     DemandConfig,
     DiscoveryConfig,
+    DiscoverySeedBundleConfig,
     EvaluationConfig,
     LeadTimeConfig,
     NetworkConfig,
@@ -173,7 +175,65 @@ class TestExistingYAMLs:
         assert cfg.candidate.action_shape == "(B, 375)"
         assert cfg.seeds.common_random_numbers is True
         assert cfg.seeds.promotion.as_posix().endswith("hidden_promotion_v1.yaml")
+        assert cfg.seeds.candidate_visible_splits == ["search", "validation"]
         assert cfg.gates[0].name == "static_scan"
+
+
+# ---------------------------------------------------------------------------
+# DiscoveryConfig validators
+# ---------------------------------------------------------------------------
+
+
+class TestDiscoveryConfig:
+    """Phase 0 discovery schema anchor and seed-bundle validation."""
+
+    def _baseline_raw(self) -> dict:
+        return deepcopy(_load_yaml(CONFIGS_DIR / "discovery" / "baseline.yaml"))
+
+    def test_seed_bundle_yaml_validates(self) -> None:
+        raw = _load_yaml(CONFIGS_DIR / "discovery" / "seeds" / "search_v1.yaml")
+        cfg = DiscoverySeedBundleConfig(**raw)
+        assert cfg.split == "search"
+        assert cfg.candidate_visible is True
+        assert cfg.seed_ids == [101, 202, 303, 404]
+
+    def test_discovery_rejects_missing_target_experiment(self) -> None:
+        raw = self._baseline_raw()
+        raw["target"]["experiment"] = "configs/experiments/missing.yaml"
+        with pytest.raises(ValidationError, match=r"target\.experiment"):
+            DiscoveryConfig(**raw)
+
+    def test_discovery_rejects_action_shape_mismatch_for_known_scenario(self) -> None:
+        raw = self._baseline_raw()
+        raw["candidate"]["action_shape"] = "(B, 374)"
+        with pytest.raises(ValidationError, match="action dimension 375"):
+            DiscoveryConfig(**raw)
+
+    def test_discovery_rejects_forbidden_candidate_import(self) -> None:
+        raw = self._baseline_raw()
+        raw["candidate"]["allowed_imports"].append("subprocess")
+        with pytest.raises(ValidationError, match="forbidden candidate import"):
+            DiscoveryConfig(**raw)
+
+    def test_discovery_rejects_visible_promotion_seed_bundle(self, tmp_path: Path) -> None:
+        raw = self._baseline_raw()
+        promotion = _load_yaml(CONFIGS_DIR / "discovery" / "seeds" / "hidden_promotion_v1.yaml")
+        promotion["candidate_visible"] = True
+        bad_path = tmp_path / "visible_promotion.yaml"
+        bad_path.write_text(yaml.safe_dump(promotion), encoding="utf-8")
+        raw["seeds"]["promotion"] = bad_path
+        with pytest.raises(ValidationError, match="promotion seed bundle"):
+            DiscoveryConfig(**raw)
+
+    def test_discovery_rejects_seed_split_mismatch(self, tmp_path: Path) -> None:
+        raw = self._baseline_raw()
+        search = _load_yaml(CONFIGS_DIR / "discovery" / "seeds" / "search_v1.yaml")
+        search["split"] = "validation"
+        bad_path = tmp_path / "wrong_split.yaml"
+        bad_path.write_text(yaml.safe_dump(search), encoding="utf-8")
+        raw["seeds"]["search"] = bad_path
+        with pytest.raises(ValidationError, match="declares split"):
+            DiscoveryConfig(**raw)
 
 
 # ---------------------------------------------------------------------------

@@ -14,10 +14,12 @@ from .cost import AccountingConfig, CostConfig, ShippingCostConfig, VariableOrde
 from .demand import DemandConfig, DemandSamplingConfig, DemandSkuParams, TargetNodeDemandParams
 from .discovery import (
     CandidateFamily,
+    CandidateVisibleSplit,
     DiscoveryCandidateConfig,
     DiscoveryConfig,
     DiscoveryGateBudgetConfig,
     DiscoveryGateConfig,
+    DiscoverySeedBundleConfig,
     DiscoverySeedsConfig,
     DiscoveryTargetConfig,
     SeedSplit,
@@ -46,6 +48,7 @@ __all__ = [
     "AccountingConfig",
     "AggregationConfig",
     "CandidateFamily",
+    "CandidateVisibleSplit",
     "CostConfig",
     "DemandConfig",
     "DemandSamplingConfig",
@@ -54,6 +57,7 @@ __all__ = [
     "DiscoveryConfig",
     "DiscoveryGateBudgetConfig",
     "DiscoveryGateConfig",
+    "DiscoverySeedBundleConfig",
     "DiscoverySeedsConfig",
     "DiscoveryTargetConfig",
     "EdgeConfig",
