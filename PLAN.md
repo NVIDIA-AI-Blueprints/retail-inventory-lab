@@ -4,10 +4,10 @@
 
 **Current Phase:** Phase 0 - Governance And Subsystem Spec
 
-**Status:** Not started
+**Status:** Complete
 
-Work only on Phase 0 until a human explicitly approves moving to the next
-phase.
+Phase 0 is complete. Work on Phase 1 only after a human explicitly approves
+moving to the next phase.
 
 ## Purpose
 
@@ -132,7 +132,7 @@ uv run inventory-lab discover-evaluate \
 
 ### Phase 0 - Governance And Subsystem Spec
 
-**Status:** Not started
+**Status:** Complete
 
 Goal: align discovery with repo governance and create the canonical subsystem
 spec.
