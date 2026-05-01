@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from inventory_lab.config import (
     CostConfig,
     DemandConfig,
+    DiscoveryConfig,
     EvaluationConfig,
     LeadTimeConfig,
     NetworkConfig,
@@ -162,6 +163,17 @@ class TestExistingYAMLs:
         assert exp.policy.family == "sS"
         assert exp.network.exists()
         assert exp.execution is not None
+
+    def test_discovery_baseline(self) -> None:
+        raw = _load_yaml(CONFIGS_DIR / "discovery" / "baseline.yaml")
+        cfg = DiscoveryConfig(**raw)
+        assert cfg.schema_version == 1
+        assert cfg.target.primary_metric == "mean_total_cost"
+        assert cfg.target.experiment.as_posix() == "configs/experiments/ts1_experiment.yaml"
+        assert cfg.candidate.action_shape == "(B, 375)"
+        assert cfg.seeds.common_random_numbers is True
+        assert cfg.seeds.promotion.as_posix().endswith("hidden_promotion_v1.yaml")
+        assert cfg.gates[0].name == "static_scan"
 
 
 # ---------------------------------------------------------------------------

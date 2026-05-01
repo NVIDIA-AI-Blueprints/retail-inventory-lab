@@ -12,6 +12,16 @@ Usage::
 
 from .cost import AccountingConfig, CostConfig, ShippingCostConfig, VariableOrderCostConfig
 from .demand import DemandConfig, DemandSamplingConfig, DemandSkuParams, TargetNodeDemandParams
+from .discovery import (
+    CandidateFamily,
+    DiscoveryCandidateConfig,
+    DiscoveryConfig,
+    DiscoveryGateBudgetConfig,
+    DiscoveryGateConfig,
+    DiscoverySeedsConfig,
+    DiscoveryTargetConfig,
+    SeedSplit,
+)
 from .evaluation import AggregationConfig, EvaluationConfig, StressTestConfig
 from .experiment import ExecutionConfig, ExperimentConfig, MetadataConfig, load_experiment
 from .lead_time import EdgeGroupParams, EdgeOverrideParams, LeadTimeConfig, LeadTimeSamplingConfig
@@ -35,10 +45,17 @@ from .tuning import SchedulerConfig, SearchDimension, TuningConfig
 __all__ = [
     "AccountingConfig",
     "AggregationConfig",
+    "CandidateFamily",
     "CostConfig",
     "DemandConfig",
     "DemandSamplingConfig",
     "DemandSkuParams",
+    "DiscoveryCandidateConfig",
+    "DiscoveryConfig",
+    "DiscoveryGateBudgetConfig",
+    "DiscoveryGateConfig",
+    "DiscoverySeedsConfig",
+    "DiscoveryTargetConfig",
     "EdgeConfig",
     "EdgeGroupParams",
     "EdgeOverrideParams",
@@ -60,6 +77,7 @@ __all__ = [
     "SSSkuParams",
     "SchedulerConfig",
     "SearchDimension",
+    "SeedSplit",
     "ShippingCostConfig",
     "SimulatorConfig",
     "StressTestConfig",

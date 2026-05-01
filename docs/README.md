@@ -16,6 +16,8 @@
 ## Operations And Analysis
 
 - `multi_node.md` - multi-node DDP launch, shared filesystem, and NCCL runbook.
+- `future-work.md` - deferred validation, modeling, performance, policy tuning,
+  observation, and regularization follow-ups.
 - `mlflow-instructions.md` - MLflow usage notes.
 - `overhead-analysis.md` - TS2 memory diagnostic and minibatch-generator fix
   notes.

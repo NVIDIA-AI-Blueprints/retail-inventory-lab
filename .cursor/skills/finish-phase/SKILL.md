@@ -108,7 +108,7 @@ If any new shell command appeared in the phase that is not covered by
 - **Test plan** - every command run in steps 2-4 with PASS/FAIL.
 - **Acceptance criteria** - the verbatim checklist from step 5.
 - **Risks / follow-ups** - known limitations, deferred work, and items added to
-  `future-work.md`.
+  `docs/future-work.md`.
 - **Quick Reference impact** - list any updates needed to
   `docs/agent_governance.md` Quick Reference.
 

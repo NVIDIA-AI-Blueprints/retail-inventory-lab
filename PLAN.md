@@ -109,7 +109,7 @@ TS2 finalist or stress-gate target:
 TS1 readiness preconditions: record the TS1 `(s, S)` baseline calibration status
 and the candidate-visible observation schema before making representation
 ranking claims. If the known TS1 baseline and pipeline-observation limitations
-from `future-work.md` remain open, evaluator output must label them as
+from `docs/future-work.md` remain open, evaluator output must label them as
 limitations and tests must prove the intended observation/action schema.
 
 ## Default Project Shape
@@ -145,6 +145,10 @@ Key work:
   contract, score JSON, candidate record schema, artifact schema, seed policy,
   gate cascade, TS1/TS2 target configs, promotion rules, default paths, and
   phase-exit checklist.
+- Stub `src/inventory_lab/config/discovery.py` with the `DiscoveryConfig`
+  Pydantic anchor for discovery configs, gate budgets, seed bundles, artifact
+  roots, and candidate import/mutation bounds.
+- Add named Phase 1 seed-bundle configs under `configs/discovery/seeds/`.
 - Update root and docs indexes so the discovery subsystem is visible from the
   normal documentation path.
 - Keep this file as the canonical current-phase marker and compact roadmap.
@@ -165,13 +169,20 @@ Acceptance:
   state policy, and acceptance tests for the selected observation/action schema.
 - Compatibility docs for retired/deleted paths are restored or all stale
   references are removed.
+- `src/inventory_lab/config/discovery.py` defines a `DiscoveryConfig` Pydantic
+  model whose fields and validators trace to `docs/config_schema.md` and the
+  score JSON / candidate record schemas in the spec.
+- `configs/networks/test_structure_1/README.md` pins TS1 dimensions, SKU
+  grouping, region structure, and its role as the discovery first target.
+- Named search, validation, and hidden-promotion seed bundles exist under
+  `configs/discovery/seeds/` and are referenced by the discovery config schema.
 - `README.md`, `docs/README.md`, and `docs/config_schema.md` include the
   discovery subsystem, config directory, CLI entry point, artifact root, and
   schema expectations.
 - Documentation closeout checks verify referenced docs exist, retired
   `evolution` paths are not new implementation targets, Phase 0 acceptance
-  bullets trace to the spec, and intentionally deferred questions are recorded
-  in `future-work.md`.
+  bullets trace to the spec, intentionally deferred questions are recorded in
+  `docs/future-work.md`, and `scripts/check_phase0_docs.py` passes.
 - `PLAN.md` contains the active phase marker and Phase 0 status.
 
 ### Phase 1 - Deterministic Evaluator
@@ -184,8 +195,25 @@ Goal: build the evaluator that every discovery loop trusts.
   evaluation and KPI aggregation.
 - Score no-order, base-stock, dynamic threshold, and existing `(s, S)` adapter
   candidates.
-- Accept when repeated runs are deterministic, invalid candidates fail closed,
-  and each run writes reproducible artifacts.
+- Implement Pydantic models and serializers for the spec's score JSON and
+  candidate record, including all hard rejection categories and per-gate timing
+  entries (`gates: [{name, runtime_sec, peak_memory_bytes, status}]`).
+- Implement static scans for forbidden imports and forbidden API usage
+  (`.cpu()`, `.numpy()`, `.item()`, tensor-to-Python helpers, subprocess,
+  network, and out-of-artifact writes) before candidate import.
+- Implement the Phase 1 execution-isolation posture from the spec and map every
+  hard rejection category to static scan, runtime guard, simulator invariant, or
+  post-run artifact validation.
+- Enforce the three seed splits from the spec, and test that promotion seed IDs
+  never appear in `prompt_summary` or other candidate-visible context.
+- Add a common-random-numbers determinism test on at least one shared seed
+  bundle, using the spec's CRN definition.
+- Distinguish bitwise-deterministic evaluator unit tests from
+  production-scale reproducible-within-tolerance TS1/TS2 evaluations.
+- Accept when repeated evaluator tests are deterministic, production reruns stay
+  within the configured tolerance band, invalid candidates fail closed, score and
+  record artifacts conform to the spec, and each run writes reproducible
+  artifacts.
 
 ### Phase 2 - Interfaces And Mutation Scope
 
@@ -196,6 +224,11 @@ Goal: support useful candidate forms without broad or ambiguous mutation.
 - Add metadata for MDP declaration, allowed imports, mutation scope, device,
   budgets, hypothesis, and policy-search representation.
 - Validate that MLP and GNN candidates decode to SKU-level simulator actions.
+- Define the trainable-candidate flow: per-candidate training config snapshot
+  under the candidate artifact directory, checkpoint path under
+  `artifacts/discovery/<run_id>/<candidate_id>/`, training-failure mapping to
+  `nan_or_inf`, `timeout`, or `memory_budget_exceeded`, and single-rank
+  training only until Phase 6.
 - Accept when reward shaping cannot affect final evaluation, curricula cannot
   define target evaluation, and analysis cannot mutate logged simulator outputs.
 
@@ -211,8 +244,11 @@ diversity-aware retention.
 - Support LLM edits, parameter mutation, template mutation, config search, and
   repair of promising failures.
 - Accept when at least 100 generated or stub-mutated candidates can run,
-  selection preserves diversity, and TS1 compares all three policy families
-  against `(s, S)`.
+  selection preserves diversity, and all three TS1 policy families load, decode
+  `(B, 375)` actions, run a smoke rollout, and write conformant score artifacts.
+  Representation-ranking claims against `(s, S)` remain deferred until TS1
+  baseline calibration and candidate-visible pipeline observation readiness are
+  closed.
 
 ### Phase 4 - Staged Experiment Tree
 
@@ -235,6 +271,9 @@ Goal: reject bad candidates cheaply and reserve GPU budget for promising ones.
 - Enforce hard failures for invalid interfaces, schema errors, invariant
   failures, NaNs/Infs, future-randomness leakage, semantic drift, hidden CPU
   sync, timeouts, memory overrun, and unreproducible artifacts.
+- Add the runtime GPU hot-path gate: candidate `act()` calls are measured with
+  configured CUDA-event timing and synchronization-bounded checks relative to a
+  no-op or `(s, S)` baseline; finalist TS2 stress may add profiler diffs.
 - Accept when at least three tiers are implemented and champion promotion uses
   held-out seeds and configurable budgets.
 

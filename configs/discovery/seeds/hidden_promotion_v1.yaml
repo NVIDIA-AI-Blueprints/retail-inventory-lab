@@ -1,0 +1,28 @@
+name: hidden_promotion_v1
+split: promotion
+candidate_visible: false
+common_random_numbers: true
+deterministic_stream_replay: true
+seed_ids:
+  - 2101
+  - 2202
+  - 2303
+  - 2404
+  - 2505
+  - 2606
+  - 2707
+  - 2808
+  - 2909
+  - 3001
+  - 3102
+  - 3203
+  - 3304
+  - 3405
+  - 3506
+  - 3607
+num_envs: 8192
+episode_horizon: 90
+notes:
+  description: >
+    Hidden held-out promotion seed bundle. Seed IDs and per-seed traces must not
+    appear in candidate-visible prompt summaries or search context.

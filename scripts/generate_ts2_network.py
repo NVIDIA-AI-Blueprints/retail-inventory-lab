@@ -674,7 +674,7 @@ def write_costs_yaml():
 def write_ss_policy_yaml():
     """Configurable (s,S) policy parameters per node per SKU.
 
-    Per future-work.md and PLAN.md M6: retailer-level params from demand
+    Per docs/future-work.md and PLAN.md M6: retailer-level params from demand
     directly; warehouse/DC/plant params use a simplified aggregate
     estimate (proper downstream-aggregation tuning is deferred to a later
     milestone).

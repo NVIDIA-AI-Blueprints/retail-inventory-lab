@@ -44,6 +44,16 @@ Supported design targets:
 Every candidate must declare its family, hypothesis, expected device, mutation
 surface, allowed imports, budget, and MDP effects before evaluation.
 
+Trainable candidates additionally must snapshot their training config under the
+candidate artifact directory and write checkpoints under
+`artifacts/discovery/<run_id>/<candidate_id>/checkpoints/`. Training failures map
+to existing hard rejection categories: NaN/Inf loss or metrics to `nan_or_inf`,
+budget exhaustion to `timeout`, and allocator or configured-memory failures to
+`memory_budget_exceeded`. Candidate training is single-rank only until Phase 6
+explicitly enables distributed candidate throughput. The path inherits
+`docs/training_rules.md`; training recipes may not redefine simulator
+transition, reward, demand, lead-time, or KPI semantics.
+
 ## MDP Declaration Template
 
 Candidate metadata must include:
@@ -102,6 +112,28 @@ initial whitelist should be small: Python standard-library modules needed for
 data structures and math, `torch`, and approved `inventory_lab` policy or type
 interfaces. Broader scientific imports require explicit config.
 
+## Execution Isolation
+
+Phase 1 uses the minimum enforceable posture:
+
+- Load candidate code in-process only after an AST import allow-list and
+  forbidden-symbol scan passes.
+- Deny `socket`, `subprocess`, multiprocessing launch helpers, network-capable
+  libraries, and filesystem writes outside the candidate artifact directory.
+- Monkey-patch runtime guards around socket creation, subprocess launch, and
+  filesystem-write APIs while candidate `reset()` and `act()` execute.
+- Run each candidate behind a wall-clock timeout. CPU-only tests may use
+  `signal.alarm`; CUDA evaluation should use a worker thread or process wrapper
+  that can fail closed without leaving a live candidate in the rollout loop.
+- Keep candidate-visible paths to the candidate snapshot, approved config
+  snapshot, and search/validation summaries. Promotion seed IDs, hidden stress
+  configs, evaluator internals, and unrelated artifacts stay outside the context.
+
+The Phase 1 stretch posture is subprocess execution with restricted CWD,
+snapshot-pinned `PYTHONPATH`, and OS-level `resource.setrlimit` for CPU time,
+address space, and file size. Stretch isolation can replace the minimum posture
+only when it preserves GPU rollout semantics and artifact reproducibility.
+
 ## Candidate API Boundary
 
 The first evaluator supports a direct policy API:
@@ -142,6 +174,18 @@ level, lost sales, inventory turns, working capital, VaR, CVaR, runtime, and
 memory. Guardrails may reject a candidate; final champion ranking still uses
 original simulator total cost and configured KPIs on held-out scenarios.
 
+Determinism has two levels:
+
+- **Bitwise-deterministic evaluator tests** run on small toy scenarios with
+  `strict_determinism: true`, seeded `torch.Generator` streams, and deterministic
+  algorithms enabled. These tests prove loader, scoring, artifact, and CRN
+  mechanics.
+- **Reproducible-within-tolerance production evaluations** run at TS1/TS2 scale
+  with named seed bundles and a configured tolerance band on `mean_total_cost`
+  and KPI guardrails. The `unreproducible_artifact` rejection category fires when
+  reruns disagree beyond that band, not merely because production configs use
+  non-bitwise deterministic kernels.
+
 ## Score JSON
 
 Minimum evaluator result:
@@ -174,6 +218,14 @@ Minimum evaluator result:
   "failure_reason": null,
   "runtime_sec": 0.0,
   "peak_memory_bytes": 0,
+  "gates": [
+    {
+      "name": "tiny_invariant_rollout",
+      "runtime_sec": 0.0,
+      "peak_memory_bytes": 0,
+      "status": "passed"
+    }
+  ],
   "hardware": {},
   "artifacts": {}
 }
@@ -195,6 +247,33 @@ Hard rejection categories:
 - `timeout`
 - `memory_budget_exceeded`
 - `unreproducible_artifact`
+
+Detection layers:
+
+| Category | Required Phase 1 detection layer |
+|----------|----------------------------------|
+| `static_check_failed` | AST import allow-list, forbidden-symbol scan, metadata/schema validation |
+| `import_failed` | candidate import smoke after static scan |
+| `invalid_interface` | `CandidatePolicy` protocol check |
+| `shape_or_device_mismatch` | post-`act()` tensor shape, dtype, device, and finite-value checks |
+| `forbidden_side_effect` | runtime guards plus post-run artifact-root diff |
+| `hidden_seed_access` | candidate-visible context audit and path guards |
+| `future_randomness_leakage` | seed-split audit and prompt/artifact visibility checks |
+| `semantic_drift` | resolved-config diff and simulator-owned transition/cost/KPI assertions |
+| `simulator_invariant_failed` | tiny deterministic rollout and simulator invariant tests |
+| `nan_or_inf` | tensor and metric finite-value checks |
+| `hidden_cpu_sync` | AST denylist in Phase 1; CUDA timing/profiler gate required before Phase 5 promotion |
+| `timeout` | wall-clock timeout around candidate load, reset, act, and gate execution |
+| `memory_budget_exceeded` | configured memory budget and device peak-memory checks |
+| `unreproducible_artifact` | bitwise toy rerun or production tolerance-band rerun check |
+
+GPU hot-path detection starts with AST scanning for `.cpu()`, `.numpy()`,
+`.item()`, `tolist()`, tensor truthiness, tensor-index-to-Python helpers, and
+per-env loop patterns in candidate `act()` code. Phase 5 adds the runtime gate:
+wrap candidate `act()` calls in a CUDA-event timing harness and compare
+synchronization-bounded timing and memory-stat deltas against a no-op or
+configured `(s, S)` baseline. TS2 finalists may require `torch.profiler` or
+Nsight profile diffs before promotion.
 
 ## Candidate Record
 
@@ -243,6 +322,28 @@ seed IDs, hidden stress-config paths, and per-seed promotion traces must not be
 included in candidate prompt context. Common random numbers are required for
 baseline comparisons within a gate unless the gate explicitly documents why not.
 
+### Common Random Numbers
+
+Default CRN means the candidate and baseline within a gate share:
+
+- Per-env demand streams.
+- Per-edge per-SKU lead-time streams.
+- Initial-inventory realization.
+- Reset masks and episode-horizon schedule.
+
+CRN gates must run with a deterministic replay mode for the compared stochastic
+streams: deterministic kernels where available, named seed bundles, and seeded
+`torch.Generator` instances per stream on the target device. A required Phase 1
+test runs two seeded rollouts with identical actions on the same device and
+asserts identical trajectories for the CRN-covered state and exogenous streams.
+
+Gates that intentionally resample demand parameters, lead-time parameters, or
+stress scenarios are non-CRN gates. Their score JSON must set
+`common_random_numbers: false` for the affected baseline comparison and record
+the reason in the gate artifact. The contract follows `docs/data_contract.md`
+for per-SKU broadcasting, the `seed_strategy` fields in demand and lead-time
+configs, and the deterministic regression categories in `docs/simulator_tests.md`.
+
 ## Gate Cascade
 
 Default gates:
@@ -285,6 +386,18 @@ Pinned TS1 dimensions from current configs:
 - `obs_dim=3361` for the default observation config without action mask
 - candidate action shape `(B, 375)`
 
+Phase 1 default evaluator budgets:
+
+| Gate split | Seed bundle | Default budget | Determinism |
+|------------|-------------|----------------|-------------|
+| `search` | `configs/discovery/seeds/search_v1.yaml` | 4 seeds x 1024 envs x 90 steps, target wall-clock under 60 s on H100 | CRN, deterministic stream replay |
+| `validation` | `configs/discovery/seeds/validation_v1.yaml` | 8 seeds x 4096 envs x 90 steps | CRN, deterministic stream replay |
+| `promotion` | `configs/discovery/seeds/hidden_promotion_v1.yaml` | 16 hidden seeds x 8192 envs x 90 steps plus TS2 stress when relevant | held-out, not candidate-visible |
+
+These are evaluator defaults, not simulator config replacements. Larger Monte
+Carlo and TS2 budgets may be selected by config after the deterministic subset
+is passing and throughput is measured.
+
 Required TS1 policy families:
 
 - `centralized_mlp`: global observation, one policy emits `(B, |F|)`.
@@ -301,7 +414,7 @@ decomposition, runtime/memory, and validation commands.
 Before TS1 ranking can support representation claims:
 
 - The TS1 `(s, S)` baseline calibration status must be recorded. The current
-  `future-work.md` note says warehouse/DC parameters are simplified and should
+  `docs/future-work.md` note says warehouse/DC parameters are simplified and should
   be refined from downstream demand aggregation.
 - The candidate-visible observation schema must be explicit. The current
   pipeline observation aggregates away lead-time bucket and inbound-edge
@@ -309,6 +422,17 @@ Before TS1 ranking can support representation claims:
 - If these are not resolved before Phase 1 ranking, evaluator output and prompt
   context must label them as limitations, and Phase 1 tests must prove the chosen
   observation/action schema is the intended one.
+
+Current posture: TS1 policy-family work before readiness closure is an interface
+and artifact conformance check only. Phase 3 may load `centralized_mlp`,
+`decentralized_mlp`, and `gnn_policy`, decode `(B, 375)` actions, run smoke
+rollouts, and write conformant score artifacts. It may not make representation
+ranking claims against `(s, S)` until both `docs/future-work.md` items are resolved or
+an explicit human review accepts the remaining limitation.
+
+The evaluator artifact must include a TS1 readiness checklist with baseline
+calibration status, observation feature choice, candidate-visible state policy,
+and the test result that proves the selected observation/action schema.
 
 ## TS2 Stress Target
 
@@ -362,4 +486,5 @@ Phase 0 is complete only when:
   `artifacts/evolution/` are documented only as historical names.
 - TS1 readiness questions are resolved or recorded as explicit limitations.
 - Documentation validation checks for missing references, namespace consistency,
-  and acceptance traceability have been run.
+  and acceptance traceability have been run. For Phase 0 closeout, run
+  `uv run python scripts/check_phase0_docs.py`.

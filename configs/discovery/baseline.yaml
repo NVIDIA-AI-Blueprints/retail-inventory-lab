@@ -1,0 +1,57 @@
+name: discovery_ts1_baseline
+schema_version: 1
+artifact_root: artifacts/discovery
+
+target:
+  scenario: test_structure_1
+  experiment: configs/experiments/ts1_experiment.yaml
+  primary_metric: mean_total_cost
+
+candidate:
+  family: direct_policy
+  representations:
+    - centralized_mlp
+    - decentralized_mlp
+    - gnn_policy
+  action_shape: "(B, 375)"
+  allowed_imports:
+    - torch
+  mutation_scope:
+    - candidate_policy
+    - candidate_config
+
+seeds:
+  search: configs/discovery/seeds/search_v1.yaml
+  validation: configs/discovery/seeds/validation_v1.yaml
+  promotion: configs/discovery/seeds/hidden_promotion_v1.yaml
+  common_random_numbers: true
+
+gates:
+  - name: static_scan
+    seed_split: search
+    budget:
+      timeout_sec: 30
+      memory_bytes: 0
+      device: cpu
+  - name: tiny_invariant_rollout
+    seed_split: search
+    budget:
+      timeout_sec: 120
+      memory_bytes: 0
+      device: cuda:0
+      num_envs: 32
+      episode_horizon: 10
+  - name: ts1_search_ranking
+    seed_split: search
+    budget:
+      timeout_sec: 600
+      memory_bytes: 0
+      device: cuda:0
+      num_envs: 1024
+      episode_horizon: 90
+      target_wall_clock_sec: 60
+
+notes:
+  description: >
+    Planned Phase 1 discovery evaluator default. The CLI is not implemented in
+    Phase 0; this file anchors the schema, seed bundles, and TS1 default budget.

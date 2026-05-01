@@ -25,7 +25,7 @@ Always read:
 
 Read these when relevant:
 - `docs/training_rules.md`
-- `future-work.md`
+- `docs/future-work.md`
 - `code-review.md`
 
 Focus especially on:

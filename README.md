@@ -39,7 +39,6 @@ src/inventory_lab/
 ├── envs/         # Gymnasium-compatible vectorized environment, observations, actions
 ├── training/     # PPO training loop and rollout buffer
 ├── evaluation/   # Monte Carlo evaluation, KPI reporting, experiment manifests
-├── discovery/    # Planned offline candidate evaluation, search, artifacts
 ├── tracking/     # Dual TensorBoard + MLflow experiment tracking
 ├── tuning/       # Ray Tune hyperparameter sweeps (ASHA, PBT)
 ├── dashboard/    # Interactive Dash/Plotly KPI dashboard
@@ -139,6 +138,11 @@ All commands are available via the `inventory-lab` console script:
 # Validate an experiment config (catches errors before GPU allocation)
 uv run inventory-lab validate configs/experiments/baseline_experiment.yaml
 
+# Validate multi-node DDP launch prerequisites
+uv run torchrun --standalone --nproc_per_node=G -m inventory_lab.cli validate-multinode \
+  configs/experiments/ts1_experiment.yaml \
+  --output-dir /shared/checkpoint-log-dir
+
 # Run (s,S) baseline Monte Carlo evaluation
 uv run inventory-lab baseline configs/experiments/baseline_experiment.yaml
 
@@ -149,22 +153,38 @@ uv run inventory-lab train configs/experiments/baseline_experiment.yaml
 uv run torchrun --standalone --nproc_per_node=G -m inventory_lab.cli train \
   configs/experiments/ts1_experiment.yaml
 
+# Resume training from a checkpoint file or run directory
+uv run inventory-lab train configs/experiments/ts1_experiment.yaml \
+  --resume-from runs/my_run
+
 # Evaluate a trained checkpoint (writes dashboard artifacts when -o is set)
 uv run inventory-lab evaluate configs/experiments/baseline_experiment.yaml \
   --checkpoint runs/my_run/checkpoint_000050.pt \
   --output-dir artifacts/eval_runs
 
-# Planned discovery candidate evaluation
-uv run inventory-lab discover-evaluate \
-  configs/discovery/baseline.yaml \
-  --candidate path/to/candidate.py \
-  --output artifacts/discovery/eval.json
+# Evaluate an MLflow-registered policy
+uv run inventory-lab evaluate configs/experiments/baseline_experiment.yaml \
+  --model-uri models:/inventory-lab-policy/Staging \
+  --output-dir artifacts/eval_runs
+
+# Register a logged policy artifact in the MLflow Model Registry
+uv run inventory-lab register-policy <mlflow_run_id> --name inventory-lab-policy
 
 # Launch the interactive KPI dashboard (use the timestamped run folder)
 uv run inventory-lab dashboard artifacts/eval_runs/<experiment_metadata_name>/<timestamp> --port 8050
 
-# Run a hyperparameter sweep (Ray Tune)
+# Run a hyperparameter sweep with Ray Tune
 uv run inventory-lab sweep configs/tuning/sweep_ppo.yaml
+```
+
+Planned (Phase 1): discovery candidate evaluation is specified but not yet
+wired into the Typer CLI:
+
+```bash
+uv run inventory-lab discover-evaluate \
+  configs/discovery/baseline.yaml \
+  --candidate path/to/candidate.py \
+  --output artifacts/discovery/eval.json
 ```
 
 ## Running Tests
@@ -272,6 +292,7 @@ All behavior is driven by composable YAML configs:
 | `docs/data_contract.md` | Data source authority, node/SKU mappings, supplier model |
 | `docs/simulator_tests.md` | Testing strategy and milestone acceptance |
 | `docs/training_rules.md` | RL integration rules and PPO scope |
+| `docs/future-work.md` | Deferred validation, modeling, performance, and tuning follow-ups |
 | `docs/mlflow-instructions.md` | Full MLflow guide: tiers, registry, sweeps, fallback |
 | `docs/agents.md` | Agent orchestration scope and boundaries |
 | `docs/algorithmic-discovery/discovery-subsystem.md` | Phase 0 discovery subsystem contract |

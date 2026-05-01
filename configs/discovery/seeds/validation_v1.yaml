@@ -1,0 +1,12 @@
+name: validation_v1
+split: validation
+candidate_visible: true
+common_random_numbers: true
+deterministic_stream_replay: true
+seed_ids: [1101, 1202, 1303, 1404, 1505, 1606, 1707, 1808]
+num_envs: 4096
+episode_horizon: 90
+notes:
+  description: >
+    Default TS1 validation seed bundle for confirming promising candidates
+    before expensive gates.

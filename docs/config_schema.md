@@ -607,6 +607,12 @@ splits, gate budgets, and artifact output for the planned discovery subsystem.
 Discovery config must not redefine simulator transition, feasibility, cost,
 reward, KPI, graph, demand, or lead-time semantics.
 
+The Pydantic anchor is `src/inventory_lab/config/discovery.py`:
+`DiscoveryConfig` validates the top-level discovery run, target experiment,
+candidate family/import/mutation bounds, seed-split references, gate budgets,
+and artifact root. Phase 1 score JSON and candidate-record serializers must
+remain compatible with `docs/algorithmic-discovery/discovery-subsystem.md`.
+
 ### Required concepts
 
 - discovery run name and schema version
@@ -643,21 +649,34 @@ candidate:
     - candidate_config
 
 seeds:
-  search: search_v1
-  validation: validation_v1
-  promotion: hidden_promotion_v1
+  search: configs/discovery/seeds/search_v1.yaml
+  validation: configs/discovery/seeds/validation_v1.yaml
+  promotion: configs/discovery/seeds/hidden_promotion_v1.yaml
   common_random_numbers: true
 
 gates:
-  - static_scan
-  - tiny_invariant_rollout
-  - baseline_structure_smoke
-  - ts1_search_ranking
-
-budgets:
-  timeout_sec: 600
-  memory_bytes: 0
-  device: cuda:0
+  - name: static_scan
+    seed_split: search
+    budget:
+      timeout_sec: 30
+      memory_bytes: 0
+      device: cpu
+  - name: tiny_invariant_rollout
+    seed_split: search
+    budget:
+      timeout_sec: 120
+      memory_bytes: 0
+      device: cuda:0
+      num_envs: 32
+      episode_horizon: 10
+  - name: ts1_search_ranking
+    seed_split: search
+    budget:
+      timeout_sec: 600
+      memory_bytes: 0
+      device: cuda:0
+      num_envs: 1024
+      episode_horizon: 90
 ```
 
 ### Validation rules
@@ -671,6 +690,9 @@ budgets:
 - Artifact roots must stay under `artifacts/discovery/` unless explicitly
   configured for a trusted external store.
 - Gate budgets must define timeout and memory behavior before candidate import.
+- Seed bundles must name the split, seed IDs, candidate visibility, CRN support,
+  env count, and horizon. Promotion bundles must be marked hidden and must not
+  appear in candidate-visible summaries.
 
 ---
 

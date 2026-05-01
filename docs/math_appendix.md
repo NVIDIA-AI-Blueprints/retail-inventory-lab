@@ -173,7 +173,7 @@ supply capacity (see A.7).
 > on-hand inventory because supplier inventory is never decremented in Step 5
 > (`graph.supplier_mask` zeros the deduction). When supplier capacity or finite
 > production is introduced, populate $Y$ via a `supplier_production_y(state, graph, ...)`
-> term and remove the supplier-deduction skip. Tracked in `future-work.md`.
+> term and remove the supplier-deduction skip. Tracked in `docs/future-work.md`.
 
 **Step 3. Controller action.** The controller observes the pre-demand state
 $(\tilde{\mathbf{I}}_t,\, \mathbf{P}_{t-1},\, t)$ and chooses $\mathbf{a}_t$
