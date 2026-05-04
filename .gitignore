@@ -8,6 +8,7 @@ dist/
 build/
 .eggs/
 *.so
+.env
 
 # Virtual environments
 .venv/
