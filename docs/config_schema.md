@@ -662,13 +662,13 @@ gates:
     seed_split: search
     budget:
       timeout_sec: 30
-      memory_bytes: 0
+      memory_bytes: -1
       device: cpu
   - name: tiny_invariant_rollout
     seed_split: search
     budget:
       timeout_sec: 120
-      memory_bytes: 0
+      memory_bytes: -1
       device: cuda:0
       num_envs: 32
       episode_horizon: 10
@@ -676,7 +676,7 @@ gates:
     seed_split: search
     budget:
       timeout_sec: 600
-      memory_bytes: 0
+      memory_bytes: -1
       device: cuda:0
       num_envs: 1024
       episode_horizon: 90
@@ -692,7 +692,10 @@ gates:
 - Allowed imports and mutation scope must be explicit.
 - Artifact roots must stay under `artifacts/discovery/` unless explicitly
   configured for a trusted external store.
-- Gate budgets must define timeout and memory behavior before candidate import.
+- Gate budgets must define timeout and memory behavior before candidate import:
+  `memory_bytes > 0` is a hard peak-memory cap, while `memory_bytes <= 0` means
+  no enforced cap for that gate.
+- Gate budget devices must be `cpu`, `cuda`, or `cuda:<idx>`.
 - Seed bundles must name the split, seed IDs, candidate visibility, CRN support,
   env count, and horizon. Promotion bundles must be marked hidden and must not
   appear in candidate-visible summaries.

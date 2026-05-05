@@ -251,6 +251,27 @@ class TestDiscoveryConfig:
         with pytest.raises(ValidationError, match="declares split"):
             DiscoveryConfig(**raw)
 
+    @pytest.mark.parametrize("memory_bytes", [-1, 0, 1_048_576])
+    def test_discovery_gate_budget_memory_bytes_semantics(self, memory_bytes: int) -> None:
+        raw = self._baseline_raw()
+        raw["gates"][0]["budget"]["memory_bytes"] = memory_bytes
+        cfg = DiscoveryConfig(**raw)
+        assert cfg.gates[0].budget.memory_bytes == memory_bytes
+
+    @pytest.mark.parametrize("device", ["cpu", "cuda", "cuda:0", " cuda:2 "])
+    def test_discovery_gate_budget_accepts_known_devices(self, device: str) -> None:
+        raw = self._baseline_raw()
+        raw["gates"][0]["budget"]["device"] = device
+        cfg = DiscoveryConfig(**raw)
+        assert cfg.gates[0].budget.device == device.strip()
+
+    @pytest.mark.parametrize("device", ["", "gpu", "mps", "cuba:0", "cuda:-1", "cuda:"])
+    def test_discovery_gate_budget_rejects_unknown_devices(self, device: str) -> None:
+        raw = self._baseline_raw()
+        raw["gates"][0]["budget"]["device"] = device
+        with pytest.raises(ValidationError, match="device must be"):
+            DiscoveryConfig(**raw)
+
 
 # ---------------------------------------------------------------------------
 # NetworkConfig validators

@@ -213,7 +213,12 @@ class DiscoveryGateBudgetConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     timeout_sec: int
-    memory_bytes: int
+    memory_bytes: int = Field(
+        description=(
+            "Positive values are hard peak-memory caps; non-positive values "
+            "disable memory-cap enforcement for this gate."
+        )
+    )
     device: str
     num_envs: int | None = None
     episode_horizon: int | None = None
@@ -226,7 +231,15 @@ class DiscoveryGateBudgetConfig(BaseModel):
             raise ValueError(f"timeout_sec must be positive, got {value}")
         return value
 
-    @field_validator("memory_bytes", "num_envs", "episode_horizon")
+    @field_validator("device")
+    @classmethod
+    def device_is_recognized(cls, value: str) -> str:
+        device = value.strip()
+        if device == "cpu" or device == "cuda" or re.fullmatch(r"cuda:\d+", device):
+            return device
+        raise ValueError(f"device must be 'cpu', 'cuda', or 'cuda:<idx>', got {value!r}")
+
+    @field_validator("num_envs", "episode_horizon")
     @classmethod
     def non_negative_optional_int(cls, value: int | None) -> int | None:
         if value is not None and value < 0:

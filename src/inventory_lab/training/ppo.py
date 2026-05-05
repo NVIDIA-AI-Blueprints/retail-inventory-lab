@@ -415,9 +415,7 @@ class PPOTrainer:
         if self.device.type == "cuda" and not _disable_compile():
             self.policy = torch.compile(policy_module, mode="reduce-overhead")  # type: ignore[assignment]
         elif _disable_compile():
-            logger.info(
-                "torch.compile disabled via INVENTORY_LAB_DISABLE_COMPILE"
-            )
+            logger.info("torch.compile disabled via INVENTORY_LAB_DISABLE_COMPILE")
             self.policy = policy_module
         else:
             self.policy = policy_module
@@ -1152,18 +1150,14 @@ class PPOTrainer:
             obs = self.collect_rollout(obs)
             if update == start_update:
                 _log_mem("after_first_rollout", self._dist_info.rank)
-                _dump_memory_snapshot(
-                    "after_first_rollout", self._dist_info.rank, snapshot_dir
-                )
+                _dump_memory_snapshot("after_first_rollout", self._dist_info.rank, snapshot_dir)
 
             # PPO update
             update_metrics = self.update()
             update_metrics["learning_rate"] = current_lr
             if update == start_update:
                 _log_mem("after_first_update", self._dist_info.rank)
-                _dump_memory_snapshot(
-                    "after_first_update", self._dist_info.rank, snapshot_dir
-                )
+                _dump_memory_snapshot("after_first_update", self._dist_info.rank, snapshot_dir)
 
             rollout_end = time.perf_counter()
             rollout_time = rollout_end - rollout_start

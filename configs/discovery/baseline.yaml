@@ -31,13 +31,13 @@ gates:
     seed_split: search
     budget:
       timeout_sec: 30
-      memory_bytes: 0
+      memory_bytes: -1
       device: cpu
   - name: tiny_invariant_rollout
     seed_split: search
     budget:
       timeout_sec: 120
-      memory_bytes: 0
+      memory_bytes: -1
       device: cuda:0
       num_envs: 32
       episode_horizon: 10
@@ -45,7 +45,7 @@ gates:
     seed_split: search
     budget:
       timeout_sec: 600
-      memory_bytes: 0
+      memory_bytes: -1
       device: cuda:0
       num_envs: 1024
       episode_horizon: 90

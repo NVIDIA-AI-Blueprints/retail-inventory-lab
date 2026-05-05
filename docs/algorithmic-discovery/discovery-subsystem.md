@@ -300,7 +300,7 @@ Minimum retained record:
   "mutation_scope": [],
   "budgets": {
     "timeout_sec": 0,
-    "memory_bytes": 0
+    "memory_bytes": -1
   },
   "prompt_summary": "candidate-visible summary, with no held-out seed IDs",
   "artifact_paths": {}
@@ -308,6 +308,11 @@ Minimum retained record:
 ```
 
 The record must be sufficient to rerun evaluation without chat history.
+Gate budget memory semantics are shared by config, records, and artifacts:
+`memory_bytes > 0` is the hard peak-memory cap that can trigger
+`memory_budget_exceeded`; `memory_bytes <= 0` means no enforced peak-memory cap
+for that gate. Default config examples use `-1` for uncapped gates so `0` is not
+mistaken for a measured zero-byte allocation.
 
 ## Seed Policy
 

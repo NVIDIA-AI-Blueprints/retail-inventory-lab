@@ -229,9 +229,7 @@ def ppo_train_ddp_worker(config: dict[str, Any]) -> None:
 
     dist_info = init_distributed(exp_config.simulator.device)
     device = (
-        f"cuda:{dist_info.local_rank}"
-        if dist_info.is_distributed
-        else exp_config.simulator.device
+        f"cuda:{dist_info.local_rank}" if dist_info.is_distributed else exp_config.simulator.device
     )
     if device.startswith("cuda"):
         device = resolve_device(device)

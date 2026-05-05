@@ -615,8 +615,7 @@ def run_train(
             )
         except torch.cuda.OutOfMemoryError:
             if (
-                os.environ.get("INVENTORY_LAB_MEM_DEBUG", "0")
-                not in ("0", "", "false", "False")
+                os.environ.get("INVENTORY_LAB_MEM_DEBUG", "0") not in ("0", "", "false", "False")
                 and dist_info.rank == 0
                 and torch.cuda.is_available()
                 and checkpoint_dir is not None

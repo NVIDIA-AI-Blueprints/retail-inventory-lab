@@ -205,8 +205,7 @@ def run_monte_carlo_evaluation(
     local_plan = _shard_episode_plan(episode_plan, dist.rank, dist.world_size)
 
     _log.info(
-        "Monte Carlo evaluation: %d episodes across %d seeds, %d envs, "
-        "%d-step horizon",
+        "Monte Carlo evaluation: %d episodes across %d seeds, %d envs, %d-step horizon",
         num_episodes,
         len(seeds),
         local_num_envs,
@@ -267,9 +266,7 @@ def run_monte_carlo_evaluation(
             all_episode_records.append(rec)
 
             # Node-SKU breakdowns
-            node_sku_recs = _extract_node_sku_records(
-                kpis, episode_id=spec.episode_id, graph=graph
-            )
+            node_sku_recs = _extract_node_sku_records(kpis, episode_id=spec.episode_id, graph=graph)
             all_node_sku_records.extend(node_sku_recs)
 
     wall_end = time.perf_counter()
