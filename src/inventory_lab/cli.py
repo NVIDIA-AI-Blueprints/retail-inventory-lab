@@ -257,7 +257,7 @@ def discover_evaluate(
     ],
     gate: Annotated[
         str | None,
-        typer.Option("--gate", help="Optional gate name. Defaults to the final non-static gate."),
+        typer.Option("--gate", help="Optional gate name. Defaults to the final search gate."),
     ] = None,
     verbose: VerboseOpt = False,
 ) -> None:

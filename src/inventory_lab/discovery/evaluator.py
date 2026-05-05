@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -29,6 +30,7 @@ from .candidates import (
     CandidateContext,
     CandidateRolloutAdapter,
     LoadedCandidate,
+    NoOrderCandidate,
     build_candidate_context,
     load_candidate_from_ref,
 )
@@ -95,6 +97,7 @@ def run_discover_evaluate(
             runtime_sec=0.0,
             peak_memory_bytes=0,
             status="passed" if static_scan_result.passed else "failed",
+            details={"kind": "static_scan", "finding_count": len(static_scan_result.findings)},
         )
     )
 
@@ -165,40 +168,63 @@ def run_discover_evaluate(
             trainable_artifacts=trainable_artifacts,
         )
 
-        candidate_result, baseline_result, gate_result, peak_memory = _run_rollout_gate(
-            selected_gate,
-            experiment_config,
-            loaded_candidate,
-            candidate_metadata,
-            baseline_policy,
-            context,
-            graph,
-            obs_config,
-            run_dir,
-        )
-        gates.append(gate_result)
-        metrics = _score_metrics(candidate_result)
-        _assert_metrics_finite(metrics)
-        comparison = _baseline_comparison(
-            candidate_result,
-            baseline_result,
-            baseline_id=_baseline_id(experiment_config),
-            common_random_numbers=seed_bundle.common_random_numbers,
-        )
-        artifact_paths = _write_success_artifacts(
-            run_dir,
-            discovery_config,
-            experiment_config,
-            seed_bundle,
-            candidate_result,
-            baseline_result,
-            record,
-        )
+        gate_kind = _gate_kind(selected_gate)
+        if gate_kind == "runtime_gpu_hot_path":
+            metrics, gate_result, peak_memory = _run_runtime_hot_path_gate(
+                selected_gate,
+                loaded_candidate,
+                candidate_metadata,
+                context,
+                graph,
+                run_dir,
+            )
+            gates.append(gate_result)
+            comparison_list: list[BaselineComparison] = []
+            artifact_paths = _write_runtime_gate_artifacts(
+                run_dir,
+                discovery_config,
+                experiment_config,
+                seed_bundle,
+                record,
+                gate_result,
+                metrics,
+            )
+        else:
+            candidate_result, baseline_result, gate_result, peak_memory = _run_rollout_gate(
+                selected_gate,
+                experiment_config,
+                loaded_candidate,
+                candidate_metadata,
+                baseline_policy,
+                context,
+                graph,
+                obs_config,
+                run_dir,
+            )
+            gates.append(gate_result)
+            metrics = _score_metrics(candidate_result)
+            _assert_metrics_finite(metrics)
+            comparison = _baseline_comparison(
+                candidate_result,
+                baseline_result,
+                baseline_id=_baseline_id(experiment_config),
+                common_random_numbers=seed_bundle.common_random_numbers,
+            )
+            comparison_list = [comparison]
+            artifact_paths = _write_success_artifacts(
+                run_dir,
+                discovery_config,
+                experiment_config,
+                seed_bundle,
+                candidate_result,
+                baseline_result,
+                record,
+            )
         score = DiscoveryScore(
             candidate_id=candidate_id,
             status="passed",
             metrics=metrics,
-            baseline_comparisons=[comparison],
+            baseline_comparisons=comparison_list,
             seed_split=selected_gate.seed_split,
             scenario=discovery_config.target.scenario,
             runtime_sec=time.perf_counter() - wall_start,
@@ -318,9 +344,21 @@ def _select_gate(config: DiscoveryConfig, gate_name: str | None) -> DiscoveryGat
                 return gate
         raise ValueError(f"unknown discovery gate {gate_name!r}")
     non_static = [gate for gate in config.gates if gate.name != "static_scan"]
+    search_gates = [gate for gate in non_static if gate.seed_split == "search"]
+    if search_gates:
+        return search_gates[-1]
+    visible_gates = [
+        gate for gate in non_static if gate.seed_split in config.seeds.candidate_visible_splits
+    ]
+    if visible_gates:
+        return visible_gates[-1]
     if non_static:
         return non_static[-1]
     return config.gates[-1]
+
+
+def _gate_kind(gate: DiscoveryGateConfig) -> str:
+    return gate.kind or gate.name
 
 
 def _seed_bundle_path(config: DiscoveryConfig, split: str) -> Path:
@@ -616,9 +654,186 @@ def _run_rollout_gate(
             runtime_sec=time.perf_counter() - gate_start,
             peak_memory_bytes=peak_memory,
             status="passed",
+            details={
+                "kind": _gate_kind(gate),
+                "seed_split": gate.seed_split,
+                "num_envs": experiment_config.simulator.num_envs,
+                "episode_horizon": experiment_config.simulator.episode_horizon,
+                "baseline": _baseline_id(experiment_config),
+            },
         ),
         peak_memory,
     )
+
+
+def _run_runtime_hot_path_gate(
+    gate: DiscoveryGateConfig,
+    loaded_candidate: LoadedCandidate,
+    candidate_metadata: CandidateMetadata,
+    context: CandidateContext,
+    graph: Any,
+    run_dir: Path,
+) -> tuple[dict[str, float], GateResult, int]:
+    """Measure candidate ``act()`` latency outside simulator rollout semantics."""
+    gate_start = time.perf_counter()
+    peak_start = _reset_peak_memory(context.device)
+    observation = torch.zeros(
+        context.batch_size,
+        context.observation_dim,
+        dtype=torch.float32,
+        device=context.device,
+    )
+    with time_limit(gate.budget.timeout_sec):
+        if isinstance(loaded_candidate.policy, SSPolicy):
+            raise CandidateExecutionError(
+                "invalid_interface",
+                "runtime hot-path gate expects a direct candidate act() API",
+            )
+        baseline_policy = NoOrderCandidate()
+        baseline_policy.reset(batch_size=context.batch_size, device=context.device)
+        _validate_single_act(
+            loaded_candidate,
+            candidate_metadata,
+            observation,
+            context,
+            graph,
+        )
+        candidate_ms, timing_source = _measure_act_latency_ms(
+            loaded_candidate.policy,
+            observation,
+            context,
+            run_dir,
+            warmup=gate.budget.act_timing_warmup,
+            repeats=gate.budget.act_timing_repeats,
+            guard_candidate=True,
+        )
+        baseline_ms, _ = _measure_act_latency_ms(
+            baseline_policy,
+            observation,
+            context,
+            run_dir,
+            warmup=gate.budget.act_timing_warmup,
+            repeats=gate.budget.act_timing_repeats,
+            guard_candidate=False,
+        )
+
+    peak_memory = _peak_memory_bytes(context.device, peak_start)
+    if gate.budget.memory_bytes > 0 and peak_memory > gate.budget.memory_bytes:
+        raise CandidateExecutionError(
+            "memory_budget_exceeded",
+            f"peak memory {peak_memory} exceeded budget {gate.budget.memory_bytes}",
+        )
+
+    ratio = candidate_ms / max(baseline_ms, 1.0e-6)
+    if gate.budget.max_act_time_ratio is not None and ratio > gate.budget.max_act_time_ratio:
+        raise CandidateExecutionError(
+            "hidden_cpu_sync",
+            "candidate act() timing ratio "
+            f"{ratio:.3f} exceeded configured budget {gate.budget.max_act_time_ratio:.3f}",
+        )
+
+    details = {
+        "kind": _gate_kind(gate),
+        "seed_split": gate.seed_split,
+        "num_envs": context.batch_size,
+        "observation_dim": context.observation_dim,
+        "action_dim": context.action_dim,
+        "warmup_calls": gate.budget.act_timing_warmup,
+        "measured_calls": gate.budget.act_timing_repeats,
+        "timing_source": timing_source,
+        "candidate_act_ms": candidate_ms,
+        "baseline_no_order_act_ms": baseline_ms,
+        "candidate_to_baseline_ratio": ratio,
+    }
+    metrics = {
+        "candidate_act_ms": candidate_ms,
+        "baseline_no_order_act_ms": baseline_ms,
+        "candidate_to_baseline_ratio": ratio,
+    }
+    return (
+        metrics,
+        GateResult(
+            name=gate.name,
+            runtime_sec=time.perf_counter() - gate_start,
+            peak_memory_bytes=peak_memory,
+            status="passed",
+            details=details,
+        ),
+        peak_memory,
+    )
+
+
+def _validate_single_act(
+    loaded_candidate: LoadedCandidate,
+    candidate_metadata: CandidateMetadata,
+    observation: torch.Tensor,
+    context: CandidateContext,
+    graph: Any,
+) -> None:
+    try:
+        with candidate_runtime_guard(context.artifact_dir):
+            action = loaded_candidate.policy.act(observation, context)
+    except CandidateExecutionError:
+        raise
+    except Exception as exc:
+        raise CandidateExecutionError(
+            "invalid_interface",
+            f"candidate act() failed during hot-path gate: {type(exc).__name__}: {exc}",
+        ) from exc
+    try:
+        decoded_action = decode_candidate_action(
+            action,
+            graph,
+            representation=candidate_metadata.policy_search_representation,
+            action_format=candidate_metadata.action_format,
+        )
+        validate_decoded_action(
+            decoded_action,
+            batch_size=context.batch_size,
+            action_dim=context.action_dim,
+            device=torch.device(context.device),
+        )
+    except ValueError as exc:
+        category: FailureCategory = (
+            "nan_or_inf" if "NaN/Inf" in str(exc) else "shape_or_device_mismatch"
+        )
+        raise CandidateExecutionError(category, str(exc)) from exc
+
+
+def _measure_act_latency_ms(
+    policy: Any,
+    observation: torch.Tensor,
+    context: CandidateContext,
+    artifact_dir: Path,
+    *,
+    warmup: int,
+    repeats: int,
+    guard_candidate: bool,
+) -> tuple[float, str]:
+    timing_device = torch.device(context.device)
+
+    def call_policy() -> None:
+        policy.act(observation, context)
+
+    guard = candidate_runtime_guard(artifact_dir) if guard_candidate else contextlib.nullcontext()
+    with guard:
+        for _ in range(warmup):
+            call_policy()
+        if timing_device.type == "cuda" and torch.cuda.is_available():
+            torch.cuda.synchronize(timing_device)
+            start = torch.cuda.Event(enable_timing=True)
+            end = torch.cuda.Event(enable_timing=True)
+            start.record()
+            for _ in range(repeats):
+                call_policy()
+            end.record()
+            torch.cuda.synchronize(timing_device)
+            return float(start.elapsed_time(end) / repeats), "cuda_event"
+
+        start_time = time.perf_counter()
+        for _ in range(repeats):
+            call_policy()
+        return ((time.perf_counter() - start_time) * 1000.0 / repeats), "perf_counter"
 
 
 def _smoke_candidate_interface(
@@ -738,6 +953,42 @@ def _write_success_artifacts(
         "resolved_experiment_config": str(experiment_path),
         "candidate_summary": str(candidate_summary_path),
         "baseline_summary": str(baseline_summary_path),
+        "ts1_readiness": str(readiness_path),
+    }
+    record.artifact_paths.update(paths)
+    return {**record.artifact_paths, "seed_bundle": seed_bundle.name}
+
+
+def _write_runtime_gate_artifacts(
+    run_dir: Path,
+    discovery_config: DiscoveryConfig,
+    experiment_config: ExperimentConfig,
+    seed_bundle: DiscoverySeedBundleConfig,
+    record: CandidateRecord,
+    gate_result: GateResult,
+    metrics: dict[str, float],
+) -> dict[str, str]:
+    discovery_path = run_dir / "resolved_discovery_config.json"
+    experiment_path = run_dir / "resolved_experiment_config.json"
+    timing_path = run_dir / "runtime_hot_path_gate.json"
+    readiness_path = run_dir / "ts1_readiness.json"
+    _write_json(discovery_path, discovery_config.model_dump(mode="json"))
+    _write_json(experiment_path, experiment_config.model_dump(mode="json"))
+    _write_json(
+        timing_path,
+        {
+            "schema_version": 1,
+            "gate": gate_result.model_dump(mode="json"),
+            "metrics": metrics,
+            "seed_split": seed_bundle.split,
+            "seed_bundle": seed_bundle.name,
+        },
+    )
+    _write_json(readiness_path, _ts1_readiness(discovery_config))
+    paths = {
+        "resolved_discovery_config": str(discovery_path),
+        "resolved_experiment_config": str(experiment_path),
+        "runtime_hot_path_gate": str(timing_path),
         "ts1_readiness": str(readiness_path),
     }
     record.artifact_paths.update(paths)
