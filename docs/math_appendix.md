@@ -141,8 +141,8 @@ normal family is replaceable.
 
 Given the state $S_{t-1}$ at the end of period $t-1$, the action $\mathbf{a}_t$, demand
 realization $\mathbf{D}_t$, and lead-time realizations $\mathbf{L}_t$, the next state $S_t$
-is produced by the following ordered steps. The numbering matches the 10-step contract in
-CLAUDE.md.
+is produced by the following ordered steps. The numbering matches the canonical
+simulator contract in this appendix and `docs/agent_governance.md`.
 
 ---
 

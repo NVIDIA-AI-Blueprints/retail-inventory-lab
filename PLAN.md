@@ -43,7 +43,7 @@ Read only the references relevant to the task after this file and
 - `docs/math_appendix.md` - formal simulator MDP and tensor contract
 - `docs/training_rules.md` - training boundaries and GPU rollout rules
 - `docs/agents.md` - agent model-routing, optional NIM, and NAT boundaries
-- `docs/algorithmic-discovery/alphaevolve.md` - evaluator-backed evolution
+- `docs/algorithmic-discovery/alphaevolve.md` - evaluator-backed candidate search
 - `docs/algorithmic-discovery/ai-research-automation.md` - staged experiments
 - `docs/algorithmic-discovery/barbarians-gate.md` - ADRS risks and governance
 - `docs/algorithmic-discovery/discovery-subsystem.md` - Phase 0 canonical
@@ -79,8 +79,8 @@ prompt or mutation -> candidate -> evaluator -> artifacts -> selector -> next pr
 ```
 
 Naming decision: **discovery** is the implementation namespace. AlphaEvolve and
-ADRS are conceptual references; historical `evolution` names are compatibility
-pointers only unless a human explicitly reintroduces them.
+ADRS are conceptual references; historical pre-discovery namespace names are
+compatibility pointers only unless a human explicitly reintroduces them.
 
 ## First Search Target
 
@@ -198,9 +198,10 @@ Acceptance:
   discovery subsystem, config directory, CLI entry point, artifact root, and
   schema expectations.
 - Documentation closeout checks verify referenced docs exist, retired
-  `evolution` paths are not new implementation targets, Phase 0 acceptance
-  bullets trace to the spec, intentionally deferred questions are recorded in
-  `docs/future-work.md`, and `scripts/check_discovery_docs.py` passes.
+  pre-discovery implementation paths are not new implementation targets,
+  Phase 0 acceptance bullets trace to the spec, intentionally deferred
+  questions are recorded in `docs/future-work.md`, and
+  `scripts/check_discovery_docs.py` passes.
 - `PLAN.md` contains the active phase marker and Phase 0 status.
 
 ### Phase 1 - Deterministic Evaluator

@@ -1145,7 +1145,12 @@ def _candidate_visible_prompt_summary(
     config: DiscoveryConfig,
     seed_bundle: DiscoverySeedBundleConfig | None,
 ) -> str:
-    bundle_text = f"{seed_bundle.split} bundle {seed_bundle.name}" if seed_bundle else "no bundle"
+    if seed_bundle is None:
+        bundle_text = "no bundle"
+    elif seed_bundle.candidate_visible:
+        bundle_text = f"{seed_bundle.split} bundle {seed_bundle.name}"
+    else:
+        bundle_text = f"{seed_bundle.split} bundle <hidden>"
     return (
         f"Scenario {config.target.scenario}; primary metric mean_total_cost; "
         f"candidate action shape {config.candidate.action_shape}; using {bundle_text}. "

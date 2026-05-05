@@ -150,10 +150,10 @@ locally.
 - **P0 governance, roadmap, and namespace alignment.** Verify canonical
   governance and workflow docs point agents to `docs/agent_governance.md`;
   `PLAN.md` has a usable roadmap marker; reviewed code is consistent with the
-  discovery namespace and simulator-first roadmap; retired `evolution` paths are
-  compatibility pointers only. Flag governance contradictions as BLOCKER when
-  they would cause agents to build the wrong subsystem or trust non-simulator
-  evidence.
+  discovery namespace and simulator-first roadmap; retired pre-discovery
+  implementation paths are historical pointers only. Flag governance
+  contradictions as BLOCKER when they would cause agents to build the wrong
+  subsystem or trust non-simulator evidence.
 - **P1 discovery evaluator and candidate boundary.** For discovery, config, CLI,
   artifact, and evaluator work, verify the canonical discovery spec is followed.
   The evaluator must own simulator construction, reset, rollout, cost aggregation,

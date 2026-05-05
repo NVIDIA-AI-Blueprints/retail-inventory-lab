@@ -129,7 +129,7 @@ For each fix:
 
 1. Make the smallest change that resolves the finding.
 2. Preserve repo naming decisions: discovery is the implementation namespace;
-   retired `evolution` names are compatibility pointers only.
+   retired pre-discovery namespace names are compatibility pointers only.
 3. Do not broaden candidate import permissions, prompt context, filesystem
    access, network access, or simulator mutation scope to make a test pass.
 4. Do not add wrapper-owned feasibility, cost, reward, transition, stochastic

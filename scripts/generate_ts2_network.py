@@ -48,25 +48,29 @@ HORIZON_END = "2026-01-01"
 ACTIVE_FROM = "2024-01-01"
 
 # SKU groupings (K = 400 total)
-CORE_SKUS = list(range(1001, 1041))            # 40 SKUs
-REGIONAL_A_SKUS = list(range(1041, 1081))      # 40 SKUs (region 10)
-REGIONAL_B_SKUS = list(range(1081, 1121))      # 40 SKUs (region 20)
-REGIONAL_C_SKUS = list(range(1121, 1161))      # 40 SKUs (region 30)
-SPECIALTY_1_SKUS = list(range(1201, 1321))     # 120 SKUs
-SPECIALTY_2_SKUS = list(range(1321, 1441))     # 120 SKUs
+CORE_SKUS = list(range(1001, 1041))  # 40 SKUs
+REGIONAL_A_SKUS = list(range(1041, 1081))  # 40 SKUs (region 10)
+REGIONAL_B_SKUS = list(range(1081, 1121))  # 40 SKUs (region 20)
+REGIONAL_C_SKUS = list(range(1121, 1161))  # 40 SKUs (region 30)
+SPECIALTY_1_SKUS = list(range(1201, 1321))  # 120 SKUs
+SPECIALTY_2_SKUS = list(range(1321, 1441))  # 120 SKUs
 ALL_SKUS = (
-    CORE_SKUS + REGIONAL_A_SKUS + REGIONAL_B_SKUS + REGIONAL_C_SKUS
-    + SPECIALTY_1_SKUS + SPECIALTY_2_SKUS
+    CORE_SKUS
+    + REGIONAL_A_SKUS
+    + REGIONAL_B_SKUS
+    + REGIONAL_C_SKUS
+    + SPECIALTY_1_SKUS
+    + SPECIALTY_2_SKUS
 )  # 400 SKUs
 
 assert len(ALL_SKUS) == 400, f"K must be 400, got {len(ALL_SKUS)}"
 
 # Node ID assignment (1..N)
 SUPPLIER_ID = 1
-PLANT_IDS = [2, 3, 4]                          # 3 plants
-WAREHOUSE_IDS = [5, 6, 7, 8, 9, 10]            # 6 warehouses
-DC_IDS = list(range(11, 23))                   # 12 DCs (11..22)
-RETAILER_IDS = list(range(23, 83))             # 60 retailers (23..82)
+PLANT_IDS = [2, 3, 4]  # 3 plants
+WAREHOUSE_IDS = [5, 6, 7, 8, 9, 10]  # 6 warehouses
+DC_IDS = list(range(11, 23))  # 12 DCs (11..22)
+RETAILER_IDS = list(range(23, 83))  # 60 retailers (23..82)
 
 REGION_10 = 10
 REGION_20 = 20
@@ -75,18 +79,29 @@ REGION_30 = 30
 # Region assignment for tier nodes
 PLANT_REGION = 0  # central plants — no specific consumer region
 WAREHOUSE_REGION = {
-    5: REGION_10, 6: REGION_10,
-    7: REGION_20, 8: REGION_20,
-    9: REGION_30, 10: REGION_30,
+    5: REGION_10,
+    6: REGION_10,
+    7: REGION_20,
+    8: REGION_20,
+    9: REGION_30,
+    10: REGION_30,
 }
 DC_REGION = {
-    11: REGION_10, 12: REGION_10, 13: REGION_10, 14: REGION_10,
-    15: REGION_20, 16: REGION_20, 17: REGION_20, 18: REGION_20,
-    19: REGION_30, 20: REGION_30, 21: REGION_30, 22: REGION_30,
+    11: REGION_10,
+    12: REGION_10,
+    13: REGION_10,
+    14: REGION_10,
+    15: REGION_20,
+    16: REGION_20,
+    17: REGION_20,
+    18: REGION_20,
+    19: REGION_30,
+    20: REGION_30,
+    21: REGION_30,
+    22: REGION_30,
 }
 RETAILER_REGION = {
-    rid: REGION_10 if rid < 43 else (REGION_20 if rid < 63 else REGION_30)
-    for rid in RETAILER_IDS
+    rid: REGION_10 if rid < 43 else (REGION_20 if rid < 63 else REGION_30) for rid in RETAILER_IDS
 }
 
 # Plant SKU assortments (what each plant produces)
@@ -104,11 +119,11 @@ PLANT_SKUS = {
 # Region 20 (warehouses 7, 8):  core + regB + spec1[1281-1320] + spec2[1321-1360] -> 160 SKUs
 # Region 30 (warehouses 9, 10): core + regC + spec2[1361-1440]   -> 160 SKUs
 WAREHOUSE_SKUS = {
-    5:  CORE_SKUS + REGIONAL_A_SKUS + SPECIALTY_1_SKUS,
-    6:  CORE_SKUS + REGIONAL_A_SKUS + SPECIALTY_1_SKUS,
-    7:  CORE_SKUS + REGIONAL_B_SKUS + SPECIALTY_1_SKUS[80:120] + SPECIALTY_2_SKUS[:40],
-    8:  CORE_SKUS + REGIONAL_B_SKUS + SPECIALTY_1_SKUS[80:120] + SPECIALTY_2_SKUS[:40],
-    9:  CORE_SKUS + REGIONAL_C_SKUS + SPECIALTY_2_SKUS[40:120],
+    5: CORE_SKUS + REGIONAL_A_SKUS + SPECIALTY_1_SKUS,
+    6: CORE_SKUS + REGIONAL_A_SKUS + SPECIALTY_1_SKUS,
+    7: CORE_SKUS + REGIONAL_B_SKUS + SPECIALTY_1_SKUS[80:120] + SPECIALTY_2_SKUS[:40],
+    8: CORE_SKUS + REGIONAL_B_SKUS + SPECIALTY_1_SKUS[80:120] + SPECIALTY_2_SKUS[:40],
+    9: CORE_SKUS + REGIONAL_C_SKUS + SPECIALTY_2_SKUS[40:120],
     10: CORE_SKUS + REGIONAL_C_SKUS + SPECIALTY_2_SKUS[40:120],
 }
 
@@ -151,10 +166,7 @@ def _retailer_assortment(retailer_id: int) -> list[int]:
 
     # 15 core SKUs (rotating window of 15 out of 40)
     core_offset = (local_idx * 7) % len(CORE_SKUS)
-    core_window = [
-        CORE_SKUS[(core_offset + i) % len(CORE_SKUS)]
-        for i in range(15)
-    ]
+    core_window = [CORE_SKUS[(core_offset + i) % len(CORE_SKUS)] for i in range(15)]
 
     # 8 regional SKUs (rotating window from the region's regional set,
     # restricted to those carried by the region's DCs)
@@ -165,10 +177,7 @@ def _retailer_assortment(retailer_id: int) -> list[int]:
     else:
         regional_pool = REGIONAL_C_SKUS[:20]
     reg_offset = (local_idx * 3) % len(regional_pool)
-    regional_window = [
-        regional_pool[(reg_offset + i) % len(regional_pool)]
-        for i in range(8)
-    ]
+    regional_window = [regional_pool[(reg_offset + i) % len(regional_pool)] for i in range(8)]
 
     # 7 specialty SKUs (from the region's specialty subset)
     if region == REGION_10:
@@ -178,10 +187,7 @@ def _retailer_assortment(retailer_id: int) -> list[int]:
     else:
         spec_pool = SPECIALTY_2_SKUS[40:60]
     spec_offset = (local_idx * 2) % len(spec_pool)
-    spec_window = [
-        spec_pool[(spec_offset + i) % len(spec_pool)]
-        for i in range(7)
-    ]
+    spec_window = [spec_pool[(spec_offset + i) % len(spec_pool)] for i in range(7)]
 
     assortment = core_window + regional_window + spec_window
     assert len(assortment) == 30
@@ -206,74 +212,100 @@ def _enumerate_edges():
     edges = []
     edge_seq = 1
 
-    def add(from_id, to_id, lane_type, transport_mode, lead_time, cost_per_unit,
-            cost_per_shipment, min_q, max_q, priority):
+    def add(
+        from_id,
+        to_id,
+        lane_type,
+        transport_mode,
+        lead_time,
+        cost_per_unit,
+        cost_per_shipment,
+        min_q,
+        max_q,
+        priority,
+    ):
         nonlocal edge_seq
         eid = f"E-{edge_seq}"
-        edges.append({
-            "edge_id": eid,
-            "lane_id": edge_seq,
-            "from_node_id": from_id,
-            "to_node_id": to_id,
-            "lane_type": lane_type,
-            "transport_mode": transport_mode,
-            "lead_time_days": lead_time,
-            "cost_per_unit": cost_per_unit,
-            "cost_per_shipment": cost_per_shipment,
-            "min_ship_qty": min_q,
-            "max_ship_qty": max_q,
-            "priority_rank": priority,
-        })
+        edges.append(
+            {
+                "edge_id": eid,
+                "lane_id": edge_seq,
+                "from_node_id": from_id,
+                "to_node_id": to_id,
+                "lane_type": lane_type,
+                "transport_mode": transport_mode,
+                "lead_time_days": lead_time,
+                "cost_per_unit": cost_per_unit,
+                "cost_per_shipment": cost_per_shipment,
+                "min_ship_qty": min_q,
+                "max_ship_qty": max_q,
+                "priority_rank": priority,
+            }
+        )
         edge_seq += 1
         return eid
 
     # ---- Tier 1 -> Tier 2 (3 INBOUND) ----
     for plant_id in PLANT_IDS:
-        add(SUPPLIER_ID, plant_id, "INBOUND", "TRUCK",
-            5.0, 1.5, 200.0, 20.0, 5000.0, 1)
+        add(SUPPLIER_ID, plant_id, "INBOUND", "TRUCK", 5.0, 1.5, 200.0, 20.0, 5000.0, 1)
 
     # ---- Tier 2 -> Tier 3 (12 DELIVERY: 6 primary + 6 cross-region secondary) ----
     primary_t2_t3 = [
-        (2, 5),  (2, 6),    # plant_0 -> wh_0, wh_1 (region 10)
-        (3, 7),  (3, 8),    # plant_1 -> wh_2, wh_3 (region 20)
-        (4, 9),  (4, 10),   # plant_2 -> wh_4, wh_5 (region 30)
+        (2, 5),
+        (2, 6),  # plant_0 -> wh_0, wh_1 (region 10)
+        (3, 7),
+        (3, 8),  # plant_1 -> wh_2, wh_3 (region 20)
+        (4, 9),
+        (4, 10),  # plant_2 -> wh_4, wh_5 (region 30)
     ]
     for src, dst in primary_t2_t3:
-        add(src, dst, "DELIVERY", "TRUCK",
-            4.0, 1.0, 150.0, 10.0, 3000.0, 1)
+        add(src, dst, "DELIVERY", "TRUCK", 4.0, 1.0, 150.0, 10.0, 3000.0, 1)
     secondary_t2_t3 = [
-        (2, 7),  (3, 9),   (4, 5),   # cross 10->20, 20->30, 30->10 (set 1)
-        (2, 8),  (3, 10),  (4, 6),   # cross 10->20, 20->30, 30->10 (set 2)
+        (2, 7),
+        (3, 9),
+        (4, 5),  # cross 10->20, 20->30, 30->10 (set 1)
+        (2, 8),
+        (3, 10),
+        (4, 6),  # cross 10->20, 20->30, 30->10 (set 2)
     ]
     for src, dst in secondary_t2_t3:
-        add(src, dst, "DELIVERY", "TRUCK",
-            6.0, 1.4, 200.0, 10.0, 2000.0, 2)
+        add(src, dst, "DELIVERY", "TRUCK", 6.0, 1.4, 200.0, 10.0, 2000.0, 2)
 
     # ---- Tier 3 -> Tier 4 (24 DELIVERY: 12 primary + 12 same-region secondary) ----
     # Primary mapping: each warehouse -> 2 specific DCs in its region
     primary_t3_t4 = [
-        (5, 11),  (5, 12),    # wh_0 -> dc_0, dc_1 (region 10)
-        (6, 13),  (6, 14),    # wh_1 -> dc_2, dc_3 (region 10)
-        (7, 15),  (7, 16),    # wh_2 -> dc_4, dc_5 (region 20)
-        (8, 17),  (8, 18),    # wh_3 -> dc_6, dc_7 (region 20)
-        (9, 19),  (9, 20),    # wh_4 -> dc_8, dc_9 (region 30)
-        (10, 21), (10, 22),   # wh_5 -> dc_10, dc_11 (region 30)
+        (5, 11),
+        (5, 12),  # wh_0 -> dc_0, dc_1 (region 10)
+        (6, 13),
+        (6, 14),  # wh_1 -> dc_2, dc_3 (region 10)
+        (7, 15),
+        (7, 16),  # wh_2 -> dc_4, dc_5 (region 20)
+        (8, 17),
+        (8, 18),  # wh_3 -> dc_6, dc_7 (region 20)
+        (9, 19),
+        (9, 20),  # wh_4 -> dc_8, dc_9 (region 30)
+        (10, 21),
+        (10, 22),  # wh_5 -> dc_10, dc_11 (region 30)
     ]
     for src, dst in primary_t3_t4:
-        add(src, dst, "DELIVERY", "TRUCK",
-            2.0, 0.8, 80.0, 5.0, 1500.0, 1)
+        add(src, dst, "DELIVERY", "TRUCK", 2.0, 0.8, 80.0, 5.0, 1500.0, 1)
     # Same-region secondary: each warehouse covers the other warehouse's DCs
     secondary_t3_t4 = [
-        (6, 11),  (6, 12),    # wh_1 -> dc_0, dc_1
-        (5, 13),  (5, 14),    # wh_0 -> dc_2, dc_3
-        (8, 15),  (8, 16),    # wh_3 -> dc_4, dc_5
-        (7, 17),  (7, 18),    # wh_2 -> dc_6, dc_7
-        (10, 19), (10, 20),   # wh_5 -> dc_8, dc_9
-        (9, 21),  (9, 22),    # wh_4 -> dc_10, dc_11
+        (6, 11),
+        (6, 12),  # wh_1 -> dc_0, dc_1
+        (5, 13),
+        (5, 14),  # wh_0 -> dc_2, dc_3
+        (8, 15),
+        (8, 16),  # wh_3 -> dc_4, dc_5
+        (7, 17),
+        (7, 18),  # wh_2 -> dc_6, dc_7
+        (10, 19),
+        (10, 20),  # wh_5 -> dc_8, dc_9
+        (9, 21),
+        (9, 22),  # wh_4 -> dc_10, dc_11
     ]
     for src, dst in secondary_t3_t4:
-        add(src, dst, "DELIVERY", "TRUCK",
-            3.0, 1.0, 100.0, 5.0, 1500.0, 2)
+        add(src, dst, "DELIVERY", "TRUCK", 3.0, 1.0, 100.0, 5.0, 1500.0, 2)
 
     # ---- Tier 4 -> Tier 5 (102 DELIVERY: 60 primary + 42 secondary) ----
     # Primary: each DC -> 5 specific retailers
@@ -289,8 +321,7 @@ def _enumerate_edges():
         for j in range(5):
             primary_t4_t5.append((dc_id, base + j))
     for src, dst in primary_t4_t5:
-        add(src, dst, "DELIVERY", "TRUCK",
-            1.0, 0.5, 30.0, 1.0, 500.0, 1)
+        add(src, dst, "DELIVERY", "TRUCK", 1.0, 0.5, 30.0, 1.0, 500.0, 1)
 
     # Secondary: 14 cross-DC same-region edges per region (42 total).
     # For each region, each retailer (out of 20) gets a secondary DC chosen
@@ -298,9 +329,9 @@ def _enumerate_edges():
     # 3 alternative DCs in the region. 14 = ceil(20 * 14/20). We pick the
     # first 14 retailers in each region for secondary coverage.
     region_retailer_groups = [
-        (REGION_10, list(range(23, 43)),  [11, 12, 13, 14]),  # region 10
-        (REGION_20, list(range(43, 63)),  [15, 16, 17, 18]),  # region 20
-        (REGION_30, list(range(63, 83)),  [19, 20, 21, 22]),  # region 30
+        (REGION_10, list(range(23, 43)), [11, 12, 13, 14]),  # region 10
+        (REGION_20, list(range(43, 63)), [15, 16, 17, 18]),  # region 20
+        (REGION_30, list(range(63, 83)), [19, 20, 21, 22]),  # region 30
     ]
     for _region, retailers, region_dcs in region_retailer_groups:
         # First 14 retailers in each region get a secondary DC
@@ -309,22 +340,22 @@ def _enumerate_edges():
             # Pick a different DC in the same region
             alt_dc_offset = 1 + (k % 3)
             secondary_dc = region_dcs[(primary_dc_idx + alt_dc_offset) % 4]
-            add(secondary_dc, retailer_id, "DELIVERY", "TRUCK",
-                2.0, 0.85, 50.0, 1.0, 300.0, 2)
+            add(secondary_dc, retailer_id, "DELIVERY", "TRUCK", 2.0, 0.85, 50.0, 1.0, 300.0, 2)
 
     # ---- Transfers (9 lateral): 3 cross-region warehouse + 6 same-region DC<->DC ----
     cross_region_wh = [(5, 7), (7, 9), (9, 5)]  # 10->20, 20->30, 30->10
     for src, dst in cross_region_wh:
-        add(src, dst, "TRANSFER", "TRUCK",
-            5.0, 1.2, 150.0, 5.0, 1000.0, 3)
+        add(src, dst, "TRANSFER", "TRUCK", 5.0, 1.2, 150.0, 5.0, 1000.0, 3)
     same_region_dc = [
-        (11, 12), (12, 11),   # region 10
-        (15, 16), (16, 15),   # region 20
-        (19, 20), (20, 19),   # region 30
+        (11, 12),
+        (12, 11),  # region 10
+        (15, 16),
+        (16, 15),  # region 20
+        (19, 20),
+        (20, 19),  # region 30
     ]
     for src, dst in same_region_dc:
-        add(src, dst, "TRANSFER", "TRUCK",
-            2.0, 0.8, 60.0, 1.0, 500.0, 3)
+        add(src, dst, "TRANSFER", "TRUCK", 2.0, 0.8, 60.0, 1.0, 500.0, 3)
 
     return edges
 
@@ -381,14 +412,30 @@ def write_compiled_graphs():
     path = NETWORK_DIR / "compiled_graphs.csv"
     with path.open("w", newline="") as f:
         w = csv.writer(f)
-        w.writerow([
-            "compiled_graph_id", "scenario_id", "graph_name", "compile_ts",
-            "compiler_version", "horizon_start_ts", "horizon_end_ts", "notes",
-        ])
-        w.writerow([
-            GRAPH_ID, SCENARIO_ID, GRAPH_NAME, COMPILE_TS,
-            COMPILER_VERSION, HORIZON_START, HORIZON_END, "",
-        ])
+        w.writerow(
+            [
+                "compiled_graph_id",
+                "scenario_id",
+                "graph_name",
+                "compile_ts",
+                "compiler_version",
+                "horizon_start_ts",
+                "horizon_end_ts",
+                "notes",
+            ]
+        )
+        w.writerow(
+            [
+                GRAPH_ID,
+                SCENARIO_ID,
+                GRAPH_NAME,
+                COMPILE_TS,
+                COMPILER_VERSION,
+                HORIZON_START,
+                HORIZON_END,
+                "",
+            ]
+        )
 
 
 def write_compiled_nodes():
@@ -406,10 +453,16 @@ def write_compiled_nodes():
     rows.sort(key=lambda r: r[0])
     with path.open("w", newline="") as f:
         w = csv.writer(f)
-        w.writerow([
-            "compiled_graph_id", "node_id", "node_type", "region_id",
-            "active_from_ts", "active_to_ts",
-        ])
+        w.writerow(
+            [
+                "compiled_graph_id",
+                "node_id",
+                "node_type",
+                "region_id",
+                "active_from_ts",
+                "active_to_ts",
+            ]
+        )
         for nid, ntype, region in rows:
             w.writerow([GRAPH_ID, nid, ntype, region, ACTIVE_FROM, ""])
 
@@ -418,20 +471,45 @@ def write_compiled_edges(edges: list[dict]):
     path = NETWORK_DIR / "compiled_edges.csv"
     with path.open("w", newline="") as f:
         w = csv.writer(f)
-        w.writerow([
-            "compiled_graph_id", "edge_id", "lane_id", "from_node_id",
-            "to_node_id", "lane_type", "transport_mode", "lead_time_days",
-            "cost_per_unit", "cost_per_shipment", "min_ship_qty",
-            "max_ship_qty", "priority_rank", "active_from_ts", "active_to_ts",
-        ])
+        w.writerow(
+            [
+                "compiled_graph_id",
+                "edge_id",
+                "lane_id",
+                "from_node_id",
+                "to_node_id",
+                "lane_type",
+                "transport_mode",
+                "lead_time_days",
+                "cost_per_unit",
+                "cost_per_shipment",
+                "min_ship_qty",
+                "max_ship_qty",
+                "priority_rank",
+                "active_from_ts",
+                "active_to_ts",
+            ]
+        )
         for e in edges:
-            w.writerow([
-                GRAPH_ID, e["edge_id"], e["lane_id"], e["from_node_id"],
-                e["to_node_id"], e["lane_type"], e["transport_mode"],
-                e["lead_time_days"], e["cost_per_unit"], e["cost_per_shipment"],
-                e["min_ship_qty"], e["max_ship_qty"], e["priority_rank"],
-                ACTIVE_FROM, "",
-            ])
+            w.writerow(
+                [
+                    GRAPH_ID,
+                    e["edge_id"],
+                    e["lane_id"],
+                    e["from_node_id"],
+                    e["to_node_id"],
+                    e["lane_type"],
+                    e["transport_mode"],
+                    e["lead_time_days"],
+                    e["cost_per_unit"],
+                    e["cost_per_shipment"],
+                    e["min_ship_qty"],
+                    e["max_ship_qty"],
+                    e["priority_rank"],
+                    ACTIVE_FROM,
+                    "",
+                ]
+            )
 
 
 def write_compiled_edge_skus(edges: list[dict]):
@@ -443,10 +521,17 @@ def write_compiled_edge_skus(edges: list[dict]):
     rows.sort(key=lambda r: (int(r[0].split("-")[1]), r[1]))
     with path.open("w", newline="") as f:
         w = csv.writer(f)
-        w.writerow([
-            "compiled_graph_id", "edge_id", "sku_id", "flow_status",
-            "lead_time_days", "cost_per_unit", "min_ship_qty",
-        ])
+        w.writerow(
+            [
+                "compiled_graph_id",
+                "edge_id",
+                "sku_id",
+                "flow_status",
+                "lead_time_days",
+                "cost_per_unit",
+                "min_ship_qty",
+            ]
+        )
         for eid, sku in rows:
             w.writerow([GRAPH_ID, eid, sku, "ALLOW", "", "", ""])
     return len(rows)
@@ -462,11 +547,17 @@ def write_compiled_capacity_constraints():
     ]
     with path.open("w", newline="") as f:
         w = csv.writer(f)
-        w.writerow([
-            "compiled_graph_id", "capacity_constraint_id", "capacity_pool_id",
-            "bucket_start_ts", "bucket_end_ts", "capacity_value",
-            "unit_of_measure",
-        ])
+        w.writerow(
+            [
+                "compiled_graph_id",
+                "capacity_constraint_id",
+                "capacity_pool_id",
+                "bucket_start_ts",
+                "bucket_end_ts",
+                "capacity_value",
+                "unit_of_measure",
+            ]
+        )
         for cid, bstart, bend in buckets:
             w.writerow([GRAPH_ID, cid, 1, bstart, bend, 1_000_000_000.0, "UNITS"])
 
@@ -486,10 +577,15 @@ def write_compiled_capacity_constraint_members():
     ]
     with path.open("w", newline="") as f:
         w = csv.writer(f)
-        w.writerow([
-            "compiled_graph_id", "capacity_constraint_id", "member_type",
-            "member_id", "coefficient",
-        ])
+        w.writerow(
+            [
+                "compiled_graph_id",
+                "capacity_constraint_id",
+                "member_type",
+                "member_id",
+                "coefficient",
+            ]
+        )
         for cid in constraint_ids:
             for lane_id in (1, 2, 3):
                 w.writerow([GRAPH_ID, cid, "LANE", lane_id, 1.0])
@@ -521,7 +617,7 @@ def _node_name(node_id: int) -> str:
     if node_id == SUPPLIER_ID:
         return "supplier_0"
     if node_id in PLANT_IDS:
-        return f"warehouse_{node_id - PLANT_IDS[0]}"          # warehouse_0..2
+        return f"warehouse_{node_id - PLANT_IDS[0]}"  # warehouse_0..2
     if node_id in WAREHOUSE_IDS:
         return f"warehouse_{node_id - WAREHOUSE_IDS[0] + len(PLANT_IDS)}"  # warehouse_3..8
     if node_id in DC_IDS:
@@ -544,11 +640,7 @@ def write_demand_yaml():
             if sku in CORE_SKUS:
                 mean = 22.0 + rng.uniform(0.0, 8.0)
                 std = 5.0 + rng.uniform(0.0, 2.0)
-            elif (
-                sku in REGIONAL_A_SKUS
-                or sku in REGIONAL_B_SKUS
-                or sku in REGIONAL_C_SKUS
-            ):
+            elif sku in REGIONAL_A_SKUS or sku in REGIONAL_B_SKUS or sku in REGIONAL_C_SKUS:
                 mean = 18.0 + rng.uniform(0.0, 7.0)
                 std = 4.5 + rng.uniform(0.0, 1.8)
             else:  # specialty
@@ -599,13 +691,19 @@ def write_lead_time_yaml():
             "E-3": {"mean": 5},
             # Tier 2 -> Tier 3 primary (E-4..E-9): default DELIVERY=2 but
             # plant->wh is bulk, override to 4
-            "E-4": {"mean": 4}, "E-5": {"mean": 4},
-            "E-6": {"mean": 4}, "E-7": {"mean": 4},
-            "E-8": {"mean": 4}, "E-9": {"mean": 4},
+            "E-4": {"mean": 4},
+            "E-5": {"mean": 4},
+            "E-6": {"mean": 4},
+            "E-7": {"mean": 4},
+            "E-8": {"mean": 4},
+            "E-9": {"mean": 4},
             # Tier 2 -> Tier 3 cross-region secondary (E-10..E-15): 6 days
-            "E-10": {"mean": 6}, "E-11": {"mean": 6},
-            "E-12": {"mean": 6}, "E-13": {"mean": 6},
-            "E-14": {"mean": 6}, "E-15": {"mean": 6},
+            "E-10": {"mean": 6},
+            "E-11": {"mean": 6},
+            "E-12": {"mean": 6},
+            "E-13": {"mean": 6},
+            "E-14": {"mean": 6},
+            "E-15": {"mean": 6},
             # Tier 3 -> Tier 4 secondary (E-28..E-39): 3 days
             **{f"E-{i}": {"mean": 3} for i in range(28, 40)},
             # Cross-region warehouse transfers — pin L_max=7
@@ -692,11 +790,7 @@ def write_ss_policy_yaml():
             if sku in CORE_SKUS:
                 base_mean = 26.0
                 base_std = 6.0
-            elif (
-                sku in REGIONAL_A_SKUS
-                or sku in REGIONAL_B_SKUS
-                or sku in REGIONAL_C_SKUS
-            ):
+            elif sku in REGIONAL_A_SKUS or sku in REGIONAL_B_SKUS or sku in REGIONAL_C_SKUS:
                 base_mean = 21.0
                 base_std = 5.5
             else:
@@ -707,9 +801,7 @@ def write_ss_policy_yaml():
             s_val = round(2.0 * base_mean + 1.5 * base_std)
             S_val = round(s_val + 4.0 * base_mean)
             per_sku[sku] = {"s": s_val, "S": S_val}
-        parameters[_node_name(rid)] = {
-            "per_sku": {sku: per_sku[sku] for sku in sorted(per_sku)}
-        }
+        parameters[_node_name(rid)] = {"per_sku": {sku: per_sku[sku] for sku in sorted(per_sku)}}
 
     # --- DCs: aggregate estimate — average retailer demand x downstream
     # retailer count x lead-time (~2 days primary).
@@ -718,18 +810,12 @@ def write_ss_policy_yaml():
         for sku in DC_SKUS[did]:
             if sku in CORE_SKUS:
                 s_val, S_val = 220, 480
-            elif (
-                sku in REGIONAL_A_SKUS
-                or sku in REGIONAL_B_SKUS
-                or sku in REGIONAL_C_SKUS
-            ):
+            elif sku in REGIONAL_A_SKUS or sku in REGIONAL_B_SKUS or sku in REGIONAL_C_SKUS:
                 s_val, S_val = 160, 360
             else:
                 s_val, S_val = 110, 260
             per_sku[sku] = {"s": s_val, "S": S_val}
-        parameters[_node_name(did)] = {
-            "per_sku": {sku: per_sku[sku] for sku in sorted(per_sku)}
-        }
+        parameters[_node_name(did)] = {"per_sku": {sku: per_sku[sku] for sku in sorted(per_sku)}}
 
     # --- Warehouses: aggregate estimate — sum of DC demand x upstream
     # lead time (~4 days plant->wh).
@@ -738,31 +824,12 @@ def write_ss_policy_yaml():
         for sku in WAREHOUSE_SKUS[wid]:
             if sku in CORE_SKUS:
                 s_val, S_val = 800, 1700
-            elif (
-                sku in REGIONAL_A_SKUS
-                or sku in REGIONAL_B_SKUS
-                or sku in REGIONAL_C_SKUS
-            ):
-                s_val, S_val = 500, 1100
-            else:
-                s_val, S_val = 280, 660
-        # Re-iterate to assign per_sku keys (above loop overwrites s/S; need to populate dict)
-        per_sku = {}
-        for sku in WAREHOUSE_SKUS[wid]:
-            if sku in CORE_SKUS:
-                s_val, S_val = 800, 1700
-            elif (
-                sku in REGIONAL_A_SKUS
-                or sku in REGIONAL_B_SKUS
-                or sku in REGIONAL_C_SKUS
-            ):
+            elif sku in REGIONAL_A_SKUS or sku in REGIONAL_B_SKUS or sku in REGIONAL_C_SKUS:
                 s_val, S_val = 500, 1100
             else:
                 s_val, S_val = 280, 660
             per_sku[sku] = {"s": s_val, "S": S_val}
-        parameters[_node_name(wid)] = {
-            "per_sku": {sku: per_sku[sku] for sku in sorted(per_sku)}
-        }
+        parameters[_node_name(wid)] = {"per_sku": {sku: per_sku[sku] for sku in sorted(per_sku)}}
 
     # --- Plants: aggregate estimate — sum of all warehouse demand for the
     # SKU's region x upstream lead time (~5 days supplier->plant).
@@ -771,18 +838,12 @@ def write_ss_policy_yaml():
         for sku in PLANT_SKUS[pid]:
             if sku in CORE_SKUS:
                 s_val, S_val = 2400, 5000
-            elif (
-                sku in REGIONAL_A_SKUS
-                or sku in REGIONAL_B_SKUS
-                or sku in REGIONAL_C_SKUS
-            ):
+            elif sku in REGIONAL_A_SKUS or sku in REGIONAL_B_SKUS or sku in REGIONAL_C_SKUS:
                 s_val, S_val = 1500, 3300
             else:
                 s_val, S_val = 850, 2000
             per_sku[sku] = {"s": s_val, "S": S_val}
-        parameters[_node_name(pid)] = {
-            "per_sku": {sku: per_sku[sku] for sku in sorted(per_sku)}
-        }
+        parameters[_node_name(pid)] = {"per_sku": {sku: per_sku[sku] for sku in sorted(per_sku)}}
 
     cfg = {
         "name": "ss_baseline_ts2",
@@ -801,7 +862,7 @@ def write_simulator_yaml():
         "name": "gpu_batched_ts2",
         "device": "cuda:0",
         "dtype": "float32",
-        "num_envs": 64,    # M6 smoke; production = 12288 (see notes)
+        "num_envs": 64,  # M6 smoke; production = 12288 (see notes)
         "episode_horizon": 90,
         "reset_mode": "masked_batched_reset",
         "on_device_metrics": True,
@@ -910,7 +971,10 @@ def write_experiment_yamls():
                 "completes without OOM."
             ),
             "tags": [
-                "test_structure_2", "scaling", "single_gpu", "smoke",
+                "test_structure_2",
+                "scaling",
+                "single_gpu",
+                "smoke",
                 "simulator_validation",
             ],
             "owner": "jeremy",
@@ -949,7 +1013,11 @@ def write_experiment_yamls():
         "via the M7 launcher (CLI override or DDP-aware config)."
     )
     prod_cfg["metadata"]["tags"] = [
-        "test_structure_2", "scaling", "multi_gpu", "ddp", "production",
+        "test_structure_2",
+        "scaling",
+        "multi_gpu",
+        "ddp",
+        "production",
     ]
     out_prod = REPO_ROOT / "configs" / "experiments" / "ts2_experiment.yaml"
     with out_prod.open("w") as f:

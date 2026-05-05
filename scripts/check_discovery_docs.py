@@ -2,7 +2,7 @@
 
 This script enforces the discovery-subsystem documentation contract: the core
 docs, configs, and modules that the discovery surface depends on must exist and
-must reference each other consistently, and retired evolution-era namespaces
+must reference each other consistently, and retired pre-discovery namespaces
 must not leak back into source, configs, tests, scripts, docs, or skills.
 
 It is intentionally narrow: it is not a substitute for full tests or human

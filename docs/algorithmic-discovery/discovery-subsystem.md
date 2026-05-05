@@ -23,8 +23,9 @@ The implementation namespace is **discovery**:
 - CLI entry points: `inventory-lab discover-evaluate`,
   `inventory-lab discover-run`, and `inventory-lab discover-promote`.
 
-AlphaEvolve and ADRS are conceptual references. Historical `evolution` names
-are not new implementation paths unless a human explicitly reintroduces them.
+AlphaEvolve and ADRS are conceptual references. Historical pre-discovery
+namespace names are not new implementation paths unless a human explicitly
+reintroduces them.
 
 ## Candidate Families
 

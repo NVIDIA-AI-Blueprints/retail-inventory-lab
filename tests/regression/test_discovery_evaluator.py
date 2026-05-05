@@ -447,6 +447,8 @@ def test_held_out_promotion_gate_uses_hidden_seed_split(tmp_path: Path) -> None:
     assert result.score.artifacts["seed_bundle"] == "hidden_promotion_test"
     assert "2101" not in result.candidate_record.prompt_summary
     assert "2202" not in result.candidate_record.prompt_summary
+    assert "hidden_promotion_test" not in result.candidate_record.prompt_summary
+    assert "promotion bundle <hidden>" in result.candidate_record.prompt_summary
 
 
 def test_default_gate_selection_does_not_use_hidden_promotion(tmp_path: Path) -> None:
