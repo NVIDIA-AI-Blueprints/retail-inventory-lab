@@ -2,15 +2,15 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 3 - Discovery Runner MVP
+**Current Phase:** Phase 4 - Staged Experiment Tree
 
 **Status:** Complete
 
-**Completed:** Phase 3 - Discovery Runner MVP
+**Completed:** Phase 4 - Staged Experiment Tree
 
-**Next Phase:** Phase 4 - Staged Experiment Tree
+**Next Phase:** Phase 5 - Multi-Fidelity Gates
 
-Work on Phase 4 only after a human explicitly approves moving to the next
+Work on Phase 5 only after a human explicitly approves moving to the next
 phase.
 
 ## Purpose
@@ -263,6 +263,8 @@ diversity-aware retention.
   closed.
 
 ### Phase 4 - Staged Experiment Tree
+
+**Status:** Complete
 
 Goal: make discovery support claims, not just one-off wins.
 

@@ -953,7 +953,7 @@ def run_discovery_runner(
     gate: str | None = None,
     resume: bool = True,
 ) -> Any:
-    """Run the Phase 3 resumable discovery candidate loop."""
+    """Run the discovery candidate loop and Phase 4 experiment-tree artifacts."""
     from inventory_lab.discovery.runner import run_discovery_runner as _run
 
     return _run(

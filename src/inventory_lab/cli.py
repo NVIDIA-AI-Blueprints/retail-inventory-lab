@@ -314,7 +314,7 @@ def discover_run(
     ] = True,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Run the Phase 3 resumable discovery candidate loop."""
+    """Run discovery candidates and write Phase 4 experiment-tree artifacts."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discovery_runner
 

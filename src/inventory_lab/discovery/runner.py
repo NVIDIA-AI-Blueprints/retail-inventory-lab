@@ -27,6 +27,11 @@ from .evaluator import (
     load_seed_bundle,
     run_discover_evaluate,
 )
+from .experiment_tree import (
+    build_experiment_tree_from_runner,
+    review_experiment_tree,
+    write_automated_review_report,
+)
 
 RunnerNodeStatus = Literal["generated", "passed", "failed"]
 RunnerSourceKind = Literal["builtin", "template", "mutation"]
@@ -94,6 +99,8 @@ class DiscoveryRunnerResult:
     summary_path: Path
     store_path: Path
     journal_path: Path
+    experiment_tree_path: Path
+    automated_review_path: Path
 
 
 class CandidateMutationEngine(Protocol):
@@ -466,6 +473,26 @@ def run_discovery_runner(
         )
 
     selected = active_selector.select(store.nodes)
+    experiment_tree = build_experiment_tree_from_runner(
+        discovery_config,
+        discovery_config_path=discovery_config_path,
+        root=output,
+        nodes=store.nodes,
+        selected=selected,
+        gate_name=gate_name,
+        resume=resume,
+        journal=journal,
+    )
+    automated_review = review_experiment_tree(experiment_tree)
+    automated_review_path = write_automated_review_report(output, automated_review)
+    journal.append(
+        "automated_review_completed",
+        {
+            "status": automated_review.status,
+            "finding_count": len(automated_review.findings),
+            "review_path": str(automated_review_path),
+        },
+    )
     prompt_context = build_prompt_context(discovery_config, store.nodes, selected)
     summary_path = output / "run_summary.json"
     _write_json(
@@ -480,6 +507,9 @@ def run_discovery_runner(
             "failed_count": sum(1 for node in store.nodes if node.status == "failed"),
             "selected_node_ids": [node.node_id for node in selected],
             "prompt_context": prompt_context,
+            "experiment_tree_path": str(experiment_tree.path),
+            "automated_review_path": str(automated_review_path),
+            "automated_review_status": automated_review.status,
             "runtime_sec": time.perf_counter() - start,
         },
     )
@@ -499,6 +529,8 @@ def run_discovery_runner(
         summary_path=summary_path,
         store_path=store.path,
         journal_path=journal.path,
+        experiment_tree_path=experiment_tree.path,
+        automated_review_path=automated_review_path,
     )
 
 
@@ -688,6 +720,7 @@ __all__ = [
     "DiversitySelector",
     "RunnerNode",
     "StubMutationEngine",
+    "build_experiment_tree_from_runner",
     "build_prompt_context",
     "run_discovery_runner",
 ]
