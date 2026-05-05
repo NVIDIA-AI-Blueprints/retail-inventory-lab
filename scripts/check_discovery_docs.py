@@ -1,7 +1,13 @@
-"""Phase 0 documentation closeout checks.
+"""Discovery documentation hygiene checks.
 
-This script intentionally checks only concrete Phase 0 contract hygiene. It is
-not a substitute for full tests or human review.
+This script enforces the discovery-subsystem documentation contract: the core
+docs, configs, and modules that the discovery surface depends on must exist and
+must reference each other consistently, and retired evolution-era namespaces
+must not leak back into source, configs, tests, scripts, docs, or skills.
+
+It is intentionally narrow: it is not a substitute for full tests or human
+review. It originated as the Phase 0 closeout linter and is retained as an
+ongoing guardrail for the discovery docs and retired-token surface.
 """
 
 from __future__ import annotations
@@ -29,7 +35,7 @@ REQUIRED_PATHS = [
 REQUIRED_TOKENS = {
     "PLAN.md": [
         "docs/algorithmic-discovery/discovery-subsystem.md",
-        "scripts/check_phase0_docs.py",
+        "scripts/check_discovery_docs.py",
         "src/inventory_lab/config/discovery.py",
         "configs/discovery/seeds/",
     ],
@@ -47,7 +53,7 @@ REQUIRED_TOKENS = {
         "## Execution Isolation",
         "### Common Random Numbers",
         "Phase 1 default evaluator budgets",
-        "uv run python scripts/check_phase0_docs.py",
+        "uv run python scripts/check_discovery_docs.py",
     ],
 }
 
@@ -71,7 +77,7 @@ NO_RETIRED_TOKEN_TARGETS = [
 ]
 
 ALLOWED_RETIRED_TOKEN_FILES = {
-    "scripts/check_phase0_docs.py",
+    "scripts/check_discovery_docs.py",
     "docs/algorithmic-discovery/discovery-subsystem.md",
     ".cursor/skills/code-review/SKILL.md",
 }
@@ -124,12 +130,12 @@ def main() -> int:
                     )
 
     if failures:
-        print("Phase 0 doc checks failed:")
+        print("Discovery doc checks failed:")
         for failure in failures:
             print(f"- {failure}")
         return 1
 
-    print("Phase 0 doc checks passed.")
+    print("Discovery doc checks passed.")
     return 0
 
 

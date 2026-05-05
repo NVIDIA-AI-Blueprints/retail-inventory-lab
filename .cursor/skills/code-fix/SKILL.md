@@ -178,8 +178,8 @@ Then run targeted tests for each touched area:
   then run the relevant GPU smoke or performance test. If the sandbox hides GPU
   access, rerun with real GPU access when available and report the gap.
 - Docs-only or workflow-only fixes: run the affected documentation or workflow
-  checks when present. For discovery documentation closeout work, run
-  `uv run python scripts/check_phase0_docs.py`.
+  checks when present. For discovery documentation hygiene, run
+  `uv run python scripts/check_discovery_docs.py`.
 
 After targeted checks, run one broad regression gate when practical:
 

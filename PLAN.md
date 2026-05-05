@@ -200,7 +200,7 @@ Acceptance:
 - Documentation closeout checks verify referenced docs exist, retired
   `evolution` paths are not new implementation targets, Phase 0 acceptance
   bullets trace to the spec, intentionally deferred questions are recorded in
-  `docs/future-work.md`, and `scripts/check_phase0_docs.py` passes.
+  `docs/future-work.md`, and `scripts/check_discovery_docs.py` passes.
 - `PLAN.md` contains the active phase marker and Phase 0 status.
 
 ### Phase 1 - Deterministic Evaluator

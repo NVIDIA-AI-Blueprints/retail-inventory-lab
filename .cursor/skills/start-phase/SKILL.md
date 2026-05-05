@@ -145,7 +145,7 @@ uv run python -m pytest -m "not gpu and not slow"
 - Simulator or graph semantics: run affected unit/property/invariant tests and
   TS1/TS2 structure tests when scenario wiring can change.
 - Docs-only setup: run the relevant docs script when present, such as
-  `uv run python scripts/check_phase0_docs.py`.
+  `uv run python scripts/check_discovery_docs.py`.
 
 If the chosen baseline fails before edits, stop and report the failure.
 

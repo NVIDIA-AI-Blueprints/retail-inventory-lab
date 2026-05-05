@@ -73,8 +73,8 @@ Run the smallest useful diagnostics first:
 - GPU hot-path changes: targeted CPU-safe tests first, then GPU-visible smoke or
   performance checks when GPU evidence matters. If sandboxing hides GPU access,
   rerun with real GPU visibility when available and report the execution mode.
-- Docs/workflow/script changes: affected doc or workflow tests. For Phase 0
-  documentation checks, run `uv run python scripts/check_phase0_docs.py`.
+- Docs/workflow/script changes: affected doc or workflow tests. For discovery
+  documentation hygiene, run `uv run python scripts/check_discovery_docs.py`.
 
 Fix failures caused by the phase diff and rerun the affected command. If a
 failure is pre-existing, document the exact command and why it does or does not

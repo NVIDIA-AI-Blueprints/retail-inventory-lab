@@ -499,5 +499,5 @@ Phase 0 is complete only when:
   `artifacts/evolution/` are documented only as historical names.
 - TS1 readiness questions are resolved or recorded as explicit limitations.
 - Documentation validation checks for missing references, namespace consistency,
-  and acceptance traceability have been run. For Phase 0 closeout, run
-  `uv run python scripts/check_phase0_docs.py`.
+  and acceptance traceability have been run. The discovery docs guardrail is
+  `uv run python scripts/check_discovery_docs.py`.
