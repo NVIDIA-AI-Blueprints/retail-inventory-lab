@@ -6,8 +6,12 @@
 
 **Status:** Complete
 
-Phase 2 is complete. Work on Phase 3 only after a human explicitly approves
-moving to the next phase.
+**Completed:** Phase 2 - Interfaces And Mutation Scope
+
+**Next Phase:** Phase 3 - Discovery Runner MVP
+
+Work on Phase 3 only after a human explicitly approves moving to the next
+phase.
 
 ## Purpose
 
