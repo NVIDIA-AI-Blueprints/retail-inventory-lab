@@ -9,7 +9,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from inventory_lab.discovery.evaluator import run_discover_evaluate
+from inventory_lab.discovery.evaluator import (
+    _assert_promotion_seeds_hidden,
+    load_discovery_config,
+    run_discover_evaluate,
+)
+from inventory_lab.discovery.runtime_guard import CandidateExecutionError
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -42,7 +47,7 @@ def _seed_bundle(
     )
 
 
-def _discovery_config(tmp_path: Path) -> Path:
+def _discovery_config(tmp_path: Path, *, promotion_seeds: list[int] | None = None) -> Path:
     search = _seed_bundle(
         tmp_path,
         name="search_test",
@@ -62,7 +67,7 @@ def _discovery_config(tmp_path: Path) -> Path:
         name="hidden_promotion_test",
         split="promotion",
         visible=False,
-        seeds=[999_991, 999_992],
+        seeds=promotion_seeds or [999_991, 999_992],
     )
     raw = {
         "name": "discovery_baseline_structure_test",
@@ -273,6 +278,14 @@ def test_promotion_seed_ids_are_redacted_from_record_prompt(tmp_path: Path) -> N
     assert "999991" not in result.candidate_record.prompt_summary
     assert "999992" not in result.candidate_record.prompt_summary
     assert "Promotion seed IDs" in result.candidate_record.prompt_summary
+
+
+def test_prompt_summary_seed_audit_uses_numeric_tokens(tmp_path: Path) -> None:
+    config = load_discovery_config(_discovery_config(tmp_path, promotion_seeds=[2101]))
+
+    _assert_promotion_seeds_hidden(config, "candidate cost was 12101.5")
+    with pytest.raises(CandidateExecutionError, match="promotion seed IDs"):
+        _assert_promotion_seeds_hidden(config, "candidate saw hidden seed 2101")
 
 
 def test_rejects_visible_promotion_bundle_before_candidate_execution(tmp_path: Path) -> None:

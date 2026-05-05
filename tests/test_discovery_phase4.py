@@ -301,6 +301,45 @@ def test_review_requires_human_approval_even_after_required_evidence(tmp_path: P
     assert not [finding for finding in report.findings if finding.severity == "error"]
 
 
+def test_review_does_not_use_main_run_as_aggregation_evidence(tmp_path: Path) -> None:
+    store = ExperimentTreeStore(tmp_path)
+    candidate_id = "candidate_main_only"
+    for node_type in ("viability", "main_run", "ablation", "replication"):
+        store.upsert(
+            _passed_tree_node(
+                candidate_id,
+                node_type=node_type,
+                metrics={} if node_type == "main_run" else {"mean_total_cost": 1.0},
+                baseline_comparisons=[] if node_type == "main_run" else [_baseline()],
+            )
+        )
+
+    report = review_experiment_tree(store, promotion_candidate_ids=[candidate_id])
+
+    categories = {finding.category for finding in report.findings}
+    assert "missing_aggregation" in categories
+    assert "missing_baseline_comparison" not in categories
+    assert "missing_primary_metric" not in categories
+
+
+def test_review_rejects_search_seed_aggregation_evidence(tmp_path: Path) -> None:
+    store = ExperimentTreeStore(tmp_path)
+    candidate_id = "candidate_search_aggregation"
+    for node_type in ("viability", "main_run", "ablation", "replication", "aggregation"):
+        store.upsert(
+            _passed_tree_node(
+                candidate_id,
+                node_type=node_type,
+                seed_split="search" if node_type == "aggregation" else "validation",
+            )
+        )
+
+    report = review_experiment_tree(store, promotion_candidate_ids=[candidate_id])
+
+    categories = {finding.category for finding in report.findings}
+    assert "invalid_promotion_seed_split" in categories
+
+
 def test_review_rejects_contract_unsafe_and_unsupported_claims(tmp_path: Path) -> None:
     store = ExperimentTreeStore(tmp_path)
     node = ExperimentTreeNode(
@@ -331,3 +370,34 @@ def test_review_rejects_contract_unsafe_and_unsupported_claims(tmp_path: Path) -
         "contract_unsafe_claim",
         "unsupported_claim",
     }
+
+
+def _baseline() -> dict[str, object]:
+    return {
+        "baseline_id": "ss_policy_baseline",
+        "delta_mean_total_cost": -1.0,
+        "percent_delta_mean_total_cost": -10.0,
+        "common_random_numbers": True,
+    }
+
+
+def _passed_tree_node(
+    candidate_id: str,
+    *,
+    node_type: str,
+    seed_split: str = "validation",
+    metrics: dict[str, float] | None = None,
+    baseline_comparisons: list[dict[str, object]] | None = None,
+) -> ExperimentTreeNode:
+    return ExperimentTreeNode(
+        node_id=f"exp_{node_type}_{candidate_id}",
+        node_type=node_type,
+        status="passed",
+        candidate_node_id=candidate_id,
+        hypothesis=f"{node_type} fixture",
+        seed_split=seed_split,
+        metrics={"mean_total_cost": 1.0} if metrics is None else metrics,
+        baseline_comparisons=[_baseline()]
+        if baseline_comparisons is None
+        else baseline_comparisons,
+    )

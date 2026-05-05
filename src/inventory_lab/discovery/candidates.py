@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import importlib.util
 import types
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,7 +21,7 @@ from inventory_lab.sim.state import SimState
 
 from .interfaces import DirectPolicyCandidate
 from .representations import CandidateActionFormat, decode_candidate_action
-from .runtime_guard import CandidateExecutionError, candidate_runtime_guard
+from .runtime_guard import CandidateExecutionError, CandidateRuntimeGuard, candidate_runtime_guard
 
 CandidatePolicy = DirectPolicyCandidate
 
@@ -149,10 +152,17 @@ class CandidateRolloutAdapter:
         self.action_format = action_format
         self._pipe_buffer: Tensor | None = None
         self._mask_buffer: Tensor | None = None
+        self._runtime_guard = CandidateRuntimeGuard(self.artifact_dir)
+
+    @contextlib.contextmanager
+    def runtime_guard(self) -> Iterator[None]:
+        """Install candidate side-effect hooks once for a rollout."""
+        with self._runtime_guard:
+            yield
 
     def reset_candidate(self) -> None:
         try:
-            with candidate_runtime_guard(self.artifact_dir):
+            with self._runtime_guard.candidate_call():
                 self.candidate.reset(batch_size=self.context.batch_size, device=self.context.device)
         except CandidateExecutionError:
             raise
@@ -180,7 +190,7 @@ class CandidateRolloutAdapter:
             mask_buffer=self._mask_buffer,
         )
         try:
-            with candidate_runtime_guard(self.artifact_dir):
+            with self._runtime_guard.candidate_call():
                 action = self.candidate.act(observation, self.context)
         except CandidateExecutionError:
             raise
@@ -277,7 +287,8 @@ def _load_builtin_candidate(candidate_ref: str, context: CandidateContext) -> Lo
 def _load_python_candidate(path: Path, context: CandidateContext) -> LoadedCandidate:
     if not path.exists():
         raise CandidateExecutionError("import_failed", f"candidate path does not exist: {path}")
-    module_name = f"_inventory_lab_candidate_{path.stem}_{abs(hash(path.resolve()))}"
+    digest = hashlib.sha256(str(path.resolve()).encode("utf-8")).hexdigest()[:16]
+    module_name = f"_inventory_lab_candidate_{path.stem}_{digest}"
     spec = importlib.util.spec_from_file_location(module_name, path)
     if spec is None or spec.loader is None:
         raise CandidateExecutionError("import_failed", f"could not create import spec for {path}")

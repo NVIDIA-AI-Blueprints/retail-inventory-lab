@@ -516,9 +516,27 @@ def _review_candidate_promotion(
         )
 
     aggregate_nodes = passed("aggregation")
-    evidence_nodes = aggregate_nodes or passed("main_run")
-    if evidence_nodes:
-        if not any(node.baseline_comparisons for node in evidence_nodes):
+    if aggregate_nodes:
+        invalid_seed_splits = sorted(
+            {
+                node.seed_split
+                for node in aggregate_nodes
+                if node.seed_split not in (None, "validation", "promotion")
+            }
+        )
+        if invalid_seed_splits:
+            findings.append(
+                ReviewFinding(
+                    severity="error",
+                    category="invalid_promotion_seed_split",
+                    candidate_node_id=candidate_node_id,
+                    message=(
+                        "promotion-evidence aggregation nodes must use validation or "
+                        f"promotion seed splits, got {invalid_seed_splits}"
+                    ),
+                )
+            )
+        if not any(node.baseline_comparisons for node in aggregate_nodes):
             findings.append(
                 ReviewFinding(
                     severity="error",
@@ -527,7 +545,7 @@ def _review_candidate_promotion(
                     message="promotion evidence must include baseline comparison artifacts",
                 )
             )
-        if not any("mean_total_cost" in node.metrics for node in evidence_nodes):
+        if not any("mean_total_cost" in node.metrics for node in aggregate_nodes):
             findings.append(
                 ReviewFinding(
                     severity="error",
@@ -612,9 +630,7 @@ def _stage_command(
     runner_node: Any,
 ) -> str:
     config_ref = (
-        str(discovery_config_path)
-        if discovery_config_path is not None
-        else discovery_config.name
+        str(discovery_config_path) if discovery_config_path is not None else discovery_config.name
     )
     if node_type == "aggregation":
         return f"inventory-lab discover-run {config_ref} --resume"

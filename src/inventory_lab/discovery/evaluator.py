@@ -45,6 +45,7 @@ from .models import (
 )
 from .representations import decode_candidate_action, validate_decoded_action
 from .runtime_guard import CandidateExecutionError, candidate_runtime_guard, time_limit
+from .seed_visibility import find_seed_id_leaks
 from .static_scan import StaticScanResult, scan_candidate_file
 
 
@@ -571,6 +572,12 @@ def _run_rollout_gate(
     with time_limit(gate.budget.timeout_sec):
         if isinstance(loaded_candidate.policy, SSPolicy):
             candidate_policy: Any = loaded_candidate.policy
+            candidate_result = run_monte_carlo_evaluation(
+                experiment_config,
+                policy=candidate_policy,
+                graph=graph,
+                device=context.device,
+            )
         else:
             adapter = CandidateRolloutAdapter(
                 candidate=loaded_candidate.policy,
@@ -581,14 +588,14 @@ def _run_rollout_gate(
                 representation=candidate_metadata.policy_search_representation,
                 action_format=candidate_metadata.action_format,
             )
-            adapter.reset_candidate()
-            candidate_policy = adapter
-        candidate_result = run_monte_carlo_evaluation(
-            experiment_config,
-            policy=candidate_policy,
-            graph=graph,
-            device=context.device,
-        )
+            with adapter.runtime_guard():
+                adapter.reset_candidate()
+                candidate_result = run_monte_carlo_evaluation(
+                    experiment_config,
+                    policy=adapter,
+                    graph=graph,
+                    device=context.device,
+                )
         baseline_result = run_monte_carlo_evaluation(
             experiment_config,
             policy=baseline_policy,
@@ -896,7 +903,7 @@ def _candidate_visible_prompt_summary(
 
 def _assert_promotion_seeds_hidden(config: DiscoveryConfig, prompt_summary: str) -> None:
     promotion = load_seed_bundle(config.seeds.promotion)
-    leaked = [seed for seed in promotion.seed_ids if str(seed) in prompt_summary]
+    leaked = find_seed_id_leaks(prompt_summary, promotion.seed_ids)
     if leaked:
         raise CandidateExecutionError(
             "hidden_seed_access",

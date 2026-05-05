@@ -5,16 +5,23 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 
-from inventory_lab.discovery.evaluator import DiscoveryEvaluateResult
+from inventory_lab.discovery.evaluator import DiscoveryEvaluateResult, load_discovery_config
 from inventory_lab.discovery.models import (
     CandidateBudgets,
     CandidateHashes,
     CandidateRecord,
     DiscoveryScore,
 )
-from inventory_lab.discovery.runner import DiversitySelector, RunnerNode, run_discovery_runner
+from inventory_lab.discovery.runner import (
+    DiversitySelector,
+    RunnerNode,
+    build_prompt_context,
+    run_discovery_runner,
+)
+from inventory_lab.discovery.static_scan import scan_candidate_file
 
 
 def _write_yaml(path: Path, payload: dict) -> Path:
@@ -54,6 +61,7 @@ def _discovery_config(
     experiment: str = "configs/experiments/baseline_experiment.yaml",
     action_shape: str = "(B, 37)",
     device: str = "cpu",
+    promotion_seeds: list[int] | None = None,
 ) -> Path:
     search = _seed_bundle(
         tmp_path,
@@ -74,7 +82,7 @@ def _discovery_config(
         name="hidden_promotion_test",
         split="promotion",
         visible=False,
-        seeds=[999_991, 999_992],
+        seeds=promotion_seeds or [999_991, 999_992],
     )
     raw = {
         "name": f"discovery_{scenario}_runner_test",
@@ -284,6 +292,41 @@ def test_runner_ts1_policy_family_templates_smoke_rollout(tmp_path: Path) -> Non
         score = json.loads(Path(node.score_path).read_text(encoding="utf-8"))
         assert score["status"] == "passed"
         assert score["artifacts"]["ts1_readiness"].endswith("ts1_readiness.json")
+
+
+def test_prompt_context_seed_audit_ignores_metric_digit_substrings(tmp_path: Path) -> None:
+    config = load_discovery_config(_discovery_config(tmp_path, promotion_seeds=[2101]))
+    selected = _node("metric_substring", 0, "centralized_mlp", 12101.5)
+
+    prompt_context = build_prompt_context(config, [selected], [selected])
+
+    assert prompt_context["selected_candidates"][0]["primary_metric"] == 12101.5
+
+
+def test_prompt_context_seed_audit_rejects_actual_seed_token(tmp_path: Path) -> None:
+    config = load_discovery_config(_discovery_config(tmp_path, promotion_seeds=[2101]))
+    selected = _node("candidate_2101", 0, "centralized_mlp", 1.0)
+
+    with pytest.raises(ValueError, match="promotion seed IDs"):
+        build_prompt_context(config, [selected], [selected])
+
+
+def test_stub_engine_generates_static_scan_clean_candidates(tmp_path: Path) -> None:
+    config_path = _discovery_config(tmp_path)
+    config = load_discovery_config(config_path)
+
+    result = run_discovery_runner(
+        config_path,
+        output=tmp_path / "static_scan_runner",
+        max_candidates=8,
+        gate_name="tiny_invariant_rollout",
+    )
+
+    for node in result.nodes:
+        if node.source_kind not in {"template", "mutation"}:
+            continue
+        scan = scan_candidate_file(Path(node.candidate_ref), config.candidate)
+        assert scan.passed, scan.failure_reason()
 
 
 def _node(node_id: str, sequence: int, representation: str, metric: float) -> RunnerNode:

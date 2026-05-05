@@ -32,6 +32,8 @@ from .experiment_tree import (
     review_experiment_tree,
     write_automated_review_report,
 )
+from .seed_visibility import find_seed_id_leaks
+from .static_scan import scan_candidate_file
 
 RunnerNodeStatus = Literal["generated", "passed", "failed"]
 RunnerSourceKind = Literal["builtin", "template", "mutation"]
@@ -354,8 +356,10 @@ class StubMutationEngine:
             if representation in _POLICY_TEMPLATE_REPRESENTATIONS
             else "simulator_action"
         )
-        action_value = raw_action_value if action_format == "raw_representation" else max(
-            0.0, raw_action_value
+        action_value = (
+            raw_action_value
+            if action_format == "raw_representation"
+            else max(0.0, raw_action_value)
         )
         metadata = {
             "family": discovery_config.candidate.family,
@@ -376,6 +380,11 @@ class StubMutationEngine:
             _render_candidate_source(metadata=metadata, action_value=action_value),
             encoding="utf-8",
         )
+        scan = scan_candidate_file(path, discovery_config.candidate)
+        if not scan.passed:
+            raise ValueError(
+                f"runner-generated candidate failed static scan: {path}: {scan.failure_reason()}"
+            )
         return CandidatePlan(
             node_id=node_id,
             sequence=sequence,
@@ -650,7 +659,7 @@ def _mutation_hypothesis(mutation_kind: str, representation: str) -> str:
 
 
 def _render_candidate_source(*, metadata: dict[str, Any], action_value: float) -> str:
-    return f'''import torch
+    return f"""import torch
 
 CANDIDATE_METADATA = {metadata!r}
 _ACTION_VALUE = {action_value!r}
@@ -670,7 +679,7 @@ class CandidatePolicy:
             dtype=torch.float32,
             device=observation.device,
         )
-'''
+"""
 
 
 def _prompt_candidate_summary(node: RunnerNode) -> dict[str, Any]:
@@ -700,8 +709,7 @@ def _assert_prompt_context_hides_promotion_seeds(
     prompt_context: dict[str, Any],
 ) -> None:
     promotion = load_seed_bundle(discovery_config.seeds.promotion)
-    serialized = json.dumps(prompt_context, sort_keys=True)
-    leaked = [seed for seed in promotion.seed_ids if str(seed) in serialized]
+    leaked = find_seed_id_leaks(prompt_context, promotion.seed_ids)
     if leaked:
         raise ValueError(f"prompt context leaked hidden promotion seed IDs: {leaked}")
 
