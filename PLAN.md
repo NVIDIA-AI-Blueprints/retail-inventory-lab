@@ -2,13 +2,16 @@
 
 ## Current Phase
 
-**Current Phase:** UI Phase 0 - Product Contract And Artifact Inventory
+**Current Phase:** UI Phase 1 - Read-Only Artifact Browser
 
 **Status:** Complete
 
-**Completed:** UI Phase 0 - Product Contract And Artifact Inventory
+**Completed:**
 
-**Next Phase:** UI Phase 1 - Read-Only Artifact Browser
+- UI Phase 0 - Product Contract And Artifact Inventory
+- UI Phase 1 - Read-Only Artifact Browser
+
+**Next Phase:** UI Phase 2 - Evaluation Dashboard Integration
 
 The completed algorithmic-discovery implementation roadmap closed on
 2026-05-05. Durable discovery contracts now live in the supporting docs listed
@@ -125,7 +128,7 @@ Validation notes:
 
 ### UI Phase 1 - Read-Only Artifact Browser
 
-**Status:** Planned
+**Status:** Complete
 
 Goal: make discovery and evaluation artifacts navigable without changing runs or
 launching commands.

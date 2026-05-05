@@ -10,6 +10,7 @@ Commands
 - ``inventory-lab discover-evaluate <discovery.yaml> --candidate <path|builtin:id>``
 - ``inventory-lab discover-run <discovery.yaml>``
 - ``inventory-lab discover-promote <run-dir> <candidate-node-id>``
+- ``inventory-lab artifact-browser [artifact-root] [--port PORT]``
 - ``inventory-lab dashboard <results-dir> [--port PORT]``
 - ``inventory-lab sweep <sweep.yaml>`` (stub)
 """
@@ -93,6 +94,14 @@ ValidationCommandOpt = Annotated[
 PromotionRiskOpt = Annotated[
     list[str] | None,
     typer.Option("--risk", help="Additional known risk to include in the champion PR draft."),
+]
+ArtifactRootArg = Annotated[
+    Path,
+    typer.Argument(
+        help="Artifact root or run directory to browse.",
+        file_okay=False,
+        dir_okay=True,
+    ),
 ]
 
 
@@ -411,6 +420,26 @@ def discover_promote(
     except Exception as exc:
         console.print(f"[red]Discovery promotion failed:[/red] {exc}")
         raise typer.Exit(code=1) from None
+
+
+# ---------------------------------------------------------------------------
+# artifact-browser
+# ---------------------------------------------------------------------------
+
+
+@app.command("artifact-browser")
+def artifact_browser(
+    artifact_root: ArtifactRootArg = Path("artifacts"),
+    port: Annotated[int, typer.Option("--port", "-p", help="Port for the browser.")] = 8051,
+    debug: Annotated[bool, typer.Option("--debug", help="Run Dash in debug mode.")] = False,
+) -> None:
+    """Launch the read-only discovery and evaluation artifact browser."""
+    _setup_logging()
+    from inventory_lab.researcher_ui.app import create_app
+
+    app_ = create_app(artifact_root)
+    console.print(f"Starting artifact browser on port {port}")
+    app_.run(debug=debug, port=port)
 
 
 # ---------------------------------------------------------------------------

@@ -42,6 +42,7 @@ src/inventory_lab/
 ├── tracking/     # Dual TensorBoard + MLflow experiment tracking
 ├── tuning/       # Ray Tune hyperparameter sweeps (ASHA, PBT)
 ├── dashboard/    # Interactive Dash/Plotly KPI dashboard
+├── researcher_ui/ # Read-only discovery/evaluation artifact browser
 ├── cli.py        # Typer CLI entry point
 └── run.py        # Experiment runner
 ```
@@ -173,6 +174,9 @@ uv run inventory-lab register-policy <mlflow_run_id> --name inventory-lab-policy
 # Launch the interactive KPI dashboard (use the timestamped run folder)
 uv run inventory-lab dashboard artifacts/eval_runs/<experiment_metadata_name>/<timestamp> --port 8050
 
+# Browse discovery and evaluation artifacts without mutating runs
+uv run inventory-lab artifact-browser artifacts --port 8051
+
 # Run a hyperparameter sweep with Ray Tune
 uv run inventory-lab sweep configs/tuning/sweep_ppo.yaml
 ```
@@ -294,9 +298,9 @@ All behavior is driven by composable YAML configs:
   separation, and human-reviewed promotion.
 - **Dashboard:** Interactive Dash/Plotly dashboard with overview, distributions,
   node/SKU drill-down, and trajectory viewer pages.
-- **Researcher UI contract:** Planned cockpit surfaces are constrained to
-  explicit artifacts, seed redaction, audit records, and reuse of the existing
-  Dash/Plotly KPI dashboard.
+- **Researcher UI:** Read-only artifact browser for discovery and evaluation
+  runs, constrained to explicit artifacts, seed redaction, audit records, and
+  reuse of the existing Dash/Plotly KPI dashboard.
 - **Experiment tracking:** Dual TensorBoard (live dashboards) + MLflow (system
   of record) via a composable `Tracker` protocol.
 - **Hyperparameter sweeps:** Ray Tune integration with ASHA and PBT schedulers,

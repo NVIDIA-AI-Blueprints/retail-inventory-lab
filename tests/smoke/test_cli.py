@@ -46,6 +46,7 @@ class TestCLIHelp:
             "discover-evaluate",
             "discover-run",
             "discover-promote",
+            "artifact-browser",
             "dashboard",
             "sweep",
         ):
@@ -90,6 +91,11 @@ class TestCLIHelp:
         result = runner.invoke(app, ["discover-promote", "--help"])
         assert result.exit_code == 0
         assert "candidate" in result.stdout.lower()
+
+    def test_artifact_browser_help(self) -> None:
+        result = runner.invoke(app, ["artifact-browser", "--help"])
+        assert result.exit_code == 0
+        assert "artifact" in result.stdout.lower()
 
     def test_dashboard_help(self) -> None:
         result = runner.invoke(app, ["dashboard", "--help"])

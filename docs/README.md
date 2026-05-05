@@ -41,3 +41,5 @@ workflows live in `algorithmic-discovery/`:
 - `researcher_ui_contract.md` - product contract for read-only artifact
   browsing, dashboard integration, launch previews, agent action cards,
   promotion review, and ops telemetry.
+- `../src/inventory_lab/researcher_ui/` - Phase 1 read-only artifact browser
+  implementation for discovery and dashboard-ready evaluation artifacts.
