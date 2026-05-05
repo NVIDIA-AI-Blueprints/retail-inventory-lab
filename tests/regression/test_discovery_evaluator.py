@@ -196,6 +196,122 @@ def test_path_candidate_repeated_score_is_deterministic(tmp_path: Path) -> None:
     )
 
 
+def test_candidate_artifact_context_allows_candidate_local_writes(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        (context.artifact_dir / "allowed.txt").write_text("ok", encoding="utf-8")
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+    )
+
+    result = run_discover_evaluate(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "artifact_allowed",
+    )
+
+    candidate_artifact_dir = result.run_dir / result.score.candidate_id / "candidate_artifacts"
+    assert result.score.status == "passed"
+    assert result.candidate_record.artifact_paths["run_dir"] == str(result.run_dir)
+    assert candidate_artifact_dir.parent.parent == result.run_dir
+    assert (candidate_artifact_dir / "allowed.txt").read_text(encoding="utf-8") == "ok"
+
+
+def test_candidate_artifact_context_rejects_evaluator_owned_writes(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        run_dir = context.artifact_dir.parent.parent
+        (run_dir / "score.json").write_text("spoofed", encoding="utf-8")
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+    )
+
+    result = run_discover_evaluate(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "artifact_rejected",
+    )
+
+    assert result.score.status == "failed"
+    assert result.score.failure_category == "forbidden_side_effect"
+    assert "outside artifact directory" in (result.score.failure_reason or "")
+
+
+def test_candidate_factory_context_rejects_evaluator_owned_writes(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+
+
+def create_policy(context):
+    run_dir = context.artifact_dir.parent.parent
+    (run_dir / "candidate_record.json").write_text("spoofed", encoding="utf-8")
+    return CandidatePolicy()
+""",
+    )
+
+    result = run_discover_evaluate(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "factory_artifact_rejected",
+    )
+
+    assert result.score.status == "failed"
+    assert result.score.failure_category == "forbidden_side_effect"
+    assert "outside artifact directory" in (result.score.failure_reason or "")
+
+
 def test_static_scan_rejects_hidden_cpu_sync(tmp_path: Path) -> None:
     config = _discovery_config(tmp_path)
     candidate = _candidate_file(

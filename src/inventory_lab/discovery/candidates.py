@@ -335,10 +335,21 @@ def _load_python_candidate(path: Path, context: CandidateContext) -> LoadedCandi
             "import_failed", f"candidate import failed: {type(exc).__name__}: {exc}"
         ) from exc
 
-    policy = _construct_policy(module, context)
-    _validate_candidate_interface(policy)
-    metadata = dict(getattr(module, "CANDIDATE_METADATA", {}) or {})
-    metadata.update({k: v for k, v in _metadata_from_policy(policy).items() if k not in metadata})
+    try:
+        with candidate_runtime_guard(context.artifact_dir):
+            policy = _construct_policy(module, context)
+            _validate_candidate_interface(policy)
+            metadata = dict(getattr(module, "CANDIDATE_METADATA", {}) or {})
+            metadata.update(
+                {k: v for k, v in _metadata_from_policy(policy).items() if k not in metadata}
+            )
+    except CandidateExecutionError:
+        raise
+    except Exception as exc:
+        raise CandidateExecutionError(
+            "import_failed",
+            f"candidate construction failed: {type(exc).__name__}: {exc}",
+        ) from exc
     return LoadedCandidate(
         policy=policy,
         metadata=metadata,

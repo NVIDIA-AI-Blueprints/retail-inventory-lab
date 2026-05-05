@@ -267,6 +267,19 @@ def _promotion_findings(nodes: list[ExperimentTreeNode]) -> list[PromotionFindin
                 message="held-out promotion evidence must include baseline comparisons",
             )
         )
+    elif not any(_has_crn_or_documented_non_crn_baseline(node) for node in promotion_nodes) or any(
+        _has_undocumented_non_crn_baseline(node) for node in promotion_nodes
+    ):
+        findings.append(
+            PromotionFinding(
+                severity="error",
+                category="missing_common_random_numbers",
+                message=(
+                    "held-out promotion baseline comparisons must use CRN or record "
+                    "an explicit non-CRN reason"
+                ),
+            )
+        )
 
     if not any(_improves_baseline(node) for node in promotion_nodes):
         findings.append(
@@ -310,10 +323,37 @@ def _assert_promotion_stage_evidence(
 
 def _improves_baseline(node: ExperimentTreeNode) -> bool:
     for comparison in node.baseline_comparisons:
+        if not _baseline_comparison_has_crn_or_reason(comparison):
+            continue
         delta = comparison.get("delta_mean_total_cost")
         if isinstance(delta, int | float) and float(delta) < 0.0:
             return True
     return False
+
+
+def _has_crn_or_documented_non_crn_baseline(node: ExperimentTreeNode) -> bool:
+    return any(
+        _baseline_comparison_has_crn_or_reason(comparison)
+        for comparison in node.baseline_comparisons
+    )
+
+
+def _has_undocumented_non_crn_baseline(node: ExperimentTreeNode) -> bool:
+    return any(
+        not _baseline_comparison_has_crn_or_reason(comparison)
+        for comparison in node.baseline_comparisons
+    )
+
+
+def _baseline_comparison_has_crn_or_reason(comparison: dict[str, Any]) -> bool:
+    if comparison.get("common_random_numbers") is True:
+        return True
+    reason = comparison.get("reason")
+    return (
+        comparison.get("common_random_numbers") is False
+        and isinstance(reason, str)
+        and bool(reason.strip())
+    )
 
 
 def _algorithm_summary(
@@ -516,7 +556,7 @@ def _source_artifacts(
 def _assert_hidden_promotion_seeds_not_leaked(run_dir: Path, text: str) -> None:
     seed_ids = _promotion_seed_ids(run_dir)
     if not seed_ids:
-        return
+        raise ValueError("cannot verify hidden promotion seed redaction without promotion seed IDs")
     leaked = find_seed_id_leaks(text, seed_ids)
     if leaked:
         raise ValueError(f"promotion package leaked hidden promotion seed IDs: {leaked}")
@@ -525,15 +565,17 @@ def _assert_hidden_promotion_seeds_not_leaked(run_dir: Path, text: str) -> None:
 def _promotion_seed_ids(run_dir: Path) -> list[int]:
     run_summary = run_dir / "run_summary.json"
     if not run_summary.exists():
-        return []
+        raise ValueError("cannot verify hidden promotion seed redaction without run_summary.json")
     raw = json.loads(run_summary.read_text(encoding="utf-8"))
     if not isinstance(raw, dict) or not isinstance(raw.get("discovery_config"), str):
-        return []
+        raise ValueError("cannot verify hidden promotion seed redaction without discovery_config")
     config_path = Path(raw["discovery_config"])
     if not config_path.exists():
         fallback = run_dir / config_path
         if not fallback.exists():
-            return []
+            raise ValueError(
+                "cannot verify hidden promotion seed redaction without discovery config"
+            )
         config_path = fallback
     discovery_config = load_discovery_config(config_path)
     promotion_bundle = load_seed_bundle(discovery_config.seeds.promotion)

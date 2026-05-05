@@ -57,3 +57,24 @@ def test_concurrent_guard_instances_restore_originals_and_restrict_threads(
     assert Path.write_text is originals["write_text"]
     assert Path.write_bytes is originals["write_bytes"]
     assert os.open is originals["os_open"]
+
+
+def test_candidate_artifact_guard_rejects_evaluator_owned_artifacts(tmp_path: Path) -> None:
+    run_dir = tmp_path / "eval"
+    artifact_dir = run_dir / "candidate_abc" / "candidate_artifacts"
+    artifact_dir.mkdir(parents=True)
+    guard = CandidateRuntimeGuard(artifact_dir)
+
+    with guard, guard.candidate_call():
+        (artifact_dir / "allowed.txt").write_text("ok", encoding="utf-8")
+        for name in (
+            "score.json",
+            "candidate_record.json",
+            "resolved_discovery_config.json",
+            "resolved_experiment_config.json",
+        ):
+            with pytest.raises(CandidateExecutionError) as exc_info:
+                (run_dir / name).write_text("spoofed", encoding="utf-8")
+            assert exc_info.value.category == "forbidden_side_effect"
+
+    assert (artifact_dir / "allowed.txt").read_text(encoding="utf-8") == "ok"

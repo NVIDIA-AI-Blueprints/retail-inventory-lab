@@ -159,7 +159,64 @@ def test_promotion_package_writes_review_ready_pr_body(tmp_path: Path) -> None:
     assert "999991" not in pr_body
 
 
-def _phase7_run(tmp_path: Path, *, held_out: bool) -> tuple[Path, str]:
+def test_promotion_package_blocks_non_crn_baseline_without_reason(tmp_path: Path) -> None:
+    run_dir, candidate_id = _phase7_run(
+        tmp_path,
+        held_out=True,
+        common_random_numbers=False,
+    )
+
+    result = build_champion_promotion_package(
+        run_dir,
+        candidate_node_id=candidate_id,
+    )
+
+    assert result.artifact.status == "blocked"
+    assert {finding.category for finding in result.artifact.promotion_findings} >= {
+        "missing_common_random_numbers",
+        "missing_held_out_baseline_improvement",
+    }
+
+
+def test_promotion_package_allows_documented_non_crn_baseline_reason(
+    tmp_path: Path,
+) -> None:
+    run_dir, candidate_id = _phase7_run(
+        tmp_path,
+        held_out=True,
+        common_random_numbers=False,
+        baseline_reason="stress scenario intentionally resamples demand parameters",
+    )
+
+    result = build_champion_promotion_package(
+        run_dir,
+        candidate_node_id=candidate_id,
+    )
+
+    assert result.artifact.status == "needs_human_review"
+    assert not result.artifact.promotion_findings
+
+
+def test_promotion_package_requires_run_summary_for_hidden_seed_redaction(
+    tmp_path: Path,
+) -> None:
+    run_dir, candidate_id = _phase7_run(tmp_path, held_out=True)
+    (run_dir / "run_summary.json").unlink()
+
+    with pytest.raises(ValueError, match=r"without run_summary\.json"):
+        build_champion_promotion_package(
+            run_dir,
+            candidate_node_id=candidate_id,
+        )
+
+
+def _phase7_run(
+    tmp_path: Path,
+    *,
+    held_out: bool,
+    common_random_numbers: bool = True,
+    baseline_reason: str | None = None,
+) -> tuple[Path, str]:
     run_dir = tmp_path / "run"
     candidate_id = "candidate_champion"
     config_path = _discovery_config(tmp_path)
@@ -170,7 +227,13 @@ def _phase7_run(tmp_path: Path, *, held_out: bool) -> tuple[Path, str]:
     )
     record_path = _write_candidate_record(run_dir, candidate_id)
     _write_candidate_store(run_dir, candidate_id, record_path)
-    _write_experiment_tree(run_dir, candidate_id, held_out=held_out)
+    _write_experiment_tree(
+        run_dir,
+        candidate_id,
+        held_out=held_out,
+        common_random_numbers=common_random_numbers,
+        baseline_reason=baseline_reason,
+    )
     return run_dir, candidate_id
 
 
@@ -240,7 +303,14 @@ def _write_candidate_store(run_dir: Path, candidate_id: str, record_path: Path) 
     )
 
 
-def _write_experiment_tree(run_dir: Path, candidate_id: str, *, held_out: bool) -> None:
+def _write_experiment_tree(
+    run_dir: Path,
+    candidate_id: str,
+    *,
+    held_out: bool,
+    common_random_numbers: bool,
+    baseline_reason: str | None,
+) -> None:
     store = ExperimentTreeStore(run_dir, resume=False)
     for node_type in ("viability", "main_run", "ablation", "replication", "aggregation"):
         seed_split = "promotion" if held_out and node_type == "aggregation" else "validation"
@@ -265,7 +335,12 @@ def _write_experiment_tree(run_dir: Path, candidate_id: str, *, held_out: bool) 
                     "fill_rate": 0.99,
                     "service_level": 0.98,
                 },
-                baseline_comparisons=[_baseline()],
+                baseline_comparisons=[
+                    _baseline(
+                        common_random_numbers=common_random_numbers,
+                        reason=baseline_reason,
+                    )
+                ],
                 kpi_guardrails={"fill_rate": {"status": "preserved"}}
                 if seed_split == "promotion"
                 else {},
@@ -276,10 +351,17 @@ def _write_experiment_tree(run_dir: Path, candidate_id: str, *, held_out: bool) 
         )
 
 
-def _baseline() -> dict[str, object]:
-    return {
+def _baseline(
+    *,
+    common_random_numbers: bool,
+    reason: str | None,
+) -> dict[str, object]:
+    baseline: dict[str, object] = {
         "baseline_id": "ss_policy_baseline",
         "delta_mean_total_cost": -5.0,
         "percent_delta_mean_total_cost": -5.0,
-        "common_random_numbers": True,
+        "common_random_numbers": common_random_numbers,
     }
+    if reason is not None:
+        baseline["reason"] = reason
+    return baseline

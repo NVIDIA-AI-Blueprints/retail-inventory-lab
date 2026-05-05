@@ -88,6 +88,8 @@ def run_discover_evaluate(
 
     candidate_id = _candidate_id(candidate)
     candidate_snapshot = _snapshot_candidate(candidate, run_dir)
+    candidate_artifact_dir = _candidate_artifact_dir(run_dir, candidate_id)
+    candidate_artifact_dir.mkdir(parents=True, exist_ok=True)
 
     gates: list[GateResult] = []
     static_scan_result = _run_static_scan(candidate, discovery_config)
@@ -125,7 +127,7 @@ def run_discover_evaluate(
             device=device,
             batch_size=experiment_config.simulator.num_envs,
             episode_horizon=experiment_config.simulator.episode_horizon,
-            artifact_dir=run_dir,
+            artifact_dir=candidate_artifact_dir,
             graph=graph,
             ss_policy=baseline_policy,
             obs_config=obs_config,
@@ -621,7 +623,7 @@ def _run_rollout_gate(
                 candidate=loaded_candidate.policy,
                 context=context,
                 graph=graph,
-                artifact_dir=run_dir,
+                artifact_dir=context.artifact_dir,
                 obs_config=obs_config,
                 representation=candidate_metadata.policy_search_representation,
                 action_format=candidate_metadata.action_format,
@@ -703,7 +705,7 @@ def _run_runtime_hot_path_gate(
             loaded_candidate.policy,
             observation,
             context,
-            run_dir,
+            context.artifact_dir,
             warmup=gate.budget.act_timing_warmup,
             repeats=gate.budget.act_timing_repeats,
             guard_candidate=True,
@@ -1215,6 +1217,10 @@ def _resolve_output_paths(output: Path) -> tuple[Path, Path]:
     if output.suffix == ".json":
         return output.with_suffix(""), output
     return output, output / "score.json"
+
+
+def _candidate_artifact_dir(run_dir: Path, candidate_id: str) -> Path:
+    return run_dir / candidate_id / "candidate_artifacts"
 
 
 def _snapshot_candidate(candidate: str, run_dir: Path) -> Path | None:
