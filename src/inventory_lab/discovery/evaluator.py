@@ -37,11 +37,13 @@ from .models import (
     CandidateBudgets,
     CandidateHashes,
     CandidateLineage,
+    CandidateMetadata,
     CandidateRecord,
     DiscoveryScore,
     FailureCategory,
     GateResult,
 )
+from .representations import decode_candidate_action, validate_decoded_action
 from .runtime_guard import CandidateExecutionError, candidate_runtime_guard, time_limit
 from .static_scan import StaticScanResult, scan_candidate_file
 
@@ -55,6 +57,14 @@ class DiscoveryEvaluateResult:
     run_dir: Path
     score_path: Path
     candidate_record_path: Path
+
+
+@dataclass(frozen=True)
+class TrainableCandidateArtifacts:
+    """Evaluator-owned artifact paths for trainable candidates."""
+
+    training_config_snapshot: Path
+    checkpoint_dir: Path
 
 
 def run_discover_evaluate(
@@ -117,7 +127,19 @@ def run_discover_evaluate(
             obs_config=obs_config,
         )
         loaded_candidate = load_candidate_from_ref(candidate, context)
-        _smoke_candidate_interface(loaded_candidate, context)
+        candidate_metadata = _normalize_candidate_metadata(
+            loaded_candidate,
+            discovery_config,
+            selected_gate,
+        )
+        _validate_candidate_metadata(candidate_metadata, discovery_config)
+        trainable_artifacts = _prepare_trainable_candidate_artifacts(
+            candidate_metadata,
+            run_dir,
+            candidate_id,
+            candidate,
+        )
+        _smoke_candidate_interface(loaded_candidate, context, candidate_metadata, graph)
         prompt_summary = _candidate_visible_prompt_summary(discovery_config, seed_bundle)
         _assert_promotion_seeds_hidden(discovery_config, prompt_summary)
         resolved_config_hash = _hash_json(
@@ -132,19 +154,21 @@ def run_discover_evaluate(
             candidate_id=candidate_id,
             candidate=candidate,
             loaded_candidate=loaded_candidate,
-            discovery_config=discovery_config,
+            candidate_metadata=candidate_metadata,
             selected_gate=selected_gate,
             resolved_config_hash=resolved_config_hash,
             prompt_summary=prompt_summary,
             candidate_snapshot=candidate_snapshot,
             score_path=score_path,
             run_dir=run_dir,
+            trainable_artifacts=trainable_artifacts,
         )
 
         candidate_result, baseline_result, gate_result, peak_memory = _run_rollout_gate(
             selected_gate,
             experiment_config,
             loaded_candidate,
+            candidate_metadata,
             baseline_policy,
             context,
             graph,
@@ -338,10 +362,204 @@ def _run_static_scan(candidate: str, config: DiscoveryConfig) -> StaticScanResul
     return scan_candidate_file(Path(candidate), config.candidate)
 
 
+def _normalize_candidate_metadata(
+    loaded_candidate: LoadedCandidate,
+    discovery_config: DiscoveryConfig,
+    selected_gate: DiscoveryGateConfig,
+) -> CandidateMetadata:
+    raw = dict(loaded_candidate.metadata)
+    raw.setdefault("family", discovery_config.candidate.family)
+    raw.setdefault("representation", "direct_policy")
+    raw.setdefault("policy_search_representation", raw.get("representation", "direct_policy"))
+    raw.setdefault("hypothesis", "candidate policy")
+    raw.setdefault("mdp_declaration", _default_mdp_declaration())
+    raw.setdefault("allowed_imports", discovery_config.candidate.allowed_imports)
+    raw.setdefault("mutation_scope", discovery_config.candidate.mutation_scope)
+    raw.setdefault("device", selected_gate.budget.device)
+    raw.setdefault(
+        "budgets",
+        {
+            "timeout_sec": selected_gate.budget.timeout_sec,
+            "memory_bytes": selected_gate.budget.memory_bytes,
+            "device": selected_gate.budget.device,
+        },
+    )
+    try:
+        return CandidateMetadata(**raw)
+    except ValueError as exc:
+        raise CandidateExecutionError("semantic_drift", str(exc)) from exc
+
+
+def _validate_candidate_metadata(
+    candidate_metadata: CandidateMetadata,
+    discovery_config: DiscoveryConfig,
+) -> None:
+    if candidate_metadata.family != discovery_config.candidate.family:
+        raise CandidateExecutionError(
+            "invalid_interface",
+            "candidate family "
+            f"{candidate_metadata.family!r} does not match discovery config family "
+            f"{discovery_config.candidate.family!r}",
+        )
+
+    configured_imports = set(discovery_config.candidate.allowed_imports)
+    extra_imports = sorted(set(candidate_metadata.allowed_imports) - configured_imports)
+    if extra_imports:
+        raise CandidateExecutionError(
+            "static_check_failed",
+            f"candidate metadata requests imports outside discovery config: {extra_imports}",
+        )
+
+    configured_scope = set(discovery_config.candidate.mutation_scope)
+    extra_scope = sorted(set(candidate_metadata.mutation_scope) - configured_scope)
+    if extra_scope:
+        raise CandidateExecutionError(
+            "semantic_drift",
+            f"candidate metadata requests mutation scope outside discovery config: {extra_scope}",
+        )
+
+    final_metric = candidate_metadata.mdp_declaration.objective_function.final_metric
+    if final_metric != "mean_total_cost":
+        raise CandidateExecutionError(
+            "semantic_drift",
+            f"final evaluation metric must remain mean_total_cost, got {final_metric!r}",
+        )
+    metadata_final_metric = _metadata_extra(candidate_metadata, "final_metric", None)
+    if metadata_final_metric not in {None, "mean_total_cost"}:
+        raise CandidateExecutionError(
+            "semantic_drift",
+            f"candidate metadata cannot set final_metric={metadata_final_metric!r}",
+        )
+
+    reward_shaper_affects_final = bool(
+        _metadata_extra(candidate_metadata, "affects_final_evaluation", False)
+    )
+    if candidate_metadata.family == "reward_shaper" and reward_shaper_affects_final:
+        raise CandidateExecutionError(
+            "semantic_drift",
+            "reward shaping metadata may not affect final evaluation",
+        )
+
+    if candidate_metadata.family == "curriculum":
+        forbidden = [
+            key
+            for key in ("target_evaluation", "target_eval", "evaluation_config", "final_evaluation")
+            if _metadata_extra(candidate_metadata, key, None) is not None
+        ]
+        if forbidden:
+            raise CandidateExecutionError(
+                "semantic_drift",
+                f"curriculum metadata cannot define target evaluation fields: {forbidden}",
+            )
+
+    if candidate_metadata.family == "analyzer":
+        analyzer_mutation_fields = (
+            "mutates_artifacts",
+            "mutates_simulator_outputs",
+            "writes_simulator_outputs",
+        )
+        mutating_flags = [
+            key
+            for key in analyzer_mutation_fields
+            if bool(_metadata_extra(candidate_metadata, key, False))
+        ]
+        if mutating_flags:
+            raise CandidateExecutionError(
+                "forbidden_side_effect",
+                f"analyzer metadata declares mutation of logged outputs: {mutating_flags}",
+            )
+
+    if candidate_metadata.family == "trainable_policy":
+        num_ranks = int(_metadata_extra(candidate_metadata, "num_training_ranks", 1))
+        distributed = bool(_metadata_extra(candidate_metadata, "distributed_training", False))
+        if distributed or num_ranks != 1:
+            raise CandidateExecutionError(
+                "invalid_interface",
+                "trainable candidates are single-rank only until Phase 6",
+            )
+
+
+def _metadata_extra(candidate_metadata: CandidateMetadata, key: str, default: Any) -> Any:
+    if candidate_metadata.model_extra is None:
+        return default
+    return candidate_metadata.model_extra.get(key, default)
+
+
+def _prepare_trainable_candidate_artifacts(
+    candidate_metadata: CandidateMetadata,
+    run_dir: Path,
+    candidate_id: str,
+    candidate: str,
+) -> TrainableCandidateArtifacts | None:
+    if candidate_metadata.family != "trainable_policy":
+        return None
+
+    candidate_dir = run_dir / candidate_id
+    checkpoint_dir = candidate_dir / "checkpoints"
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    snapshot_path = candidate_dir / "training_config_snapshot.json"
+
+    training_payload = candidate_metadata.training_config
+    if training_payload is None and candidate_metadata.training_config_path is not None:
+        training_payload = _load_training_config_payload(
+            Path(candidate_metadata.training_config_path),
+            candidate,
+        )
+    if training_payload is None:
+        training_payload = {}
+    _write_json(snapshot_path, training_payload)
+    return TrainableCandidateArtifacts(
+        training_config_snapshot=snapshot_path,
+        checkpoint_dir=checkpoint_dir,
+    )
+
+
+def _load_training_config_payload(path: Path, candidate: str) -> dict[str, Any]:
+    if not path.exists():
+        raise CandidateExecutionError(
+            "invalid_interface",
+            f"trainable candidate training_config_path does not exist: {path}",
+        )
+    candidate_path = Path(candidate)
+    if candidate_path.exists():
+        try:
+            path.resolve().relative_to(candidate_path.resolve().parent)
+        except ValueError as exc:
+            raise CandidateExecutionError(
+                "forbidden_side_effect",
+                "trainable candidate training_config_path must stay beside the candidate file",
+            ) from exc
+    with path.open(encoding="utf-8") as f:
+        raw = yaml.safe_load(f)
+    if not isinstance(raw, dict):
+        raise CandidateExecutionError(
+            "invalid_interface",
+            f"training config snapshot source must be a YAML mapping: {path}",
+        )
+    return raw
+
+
+def map_training_failure(exc: BaseException) -> FailureCategory:
+    """Map trainable-candidate failures to Phase 1 hard rejection categories."""
+    if isinstance(exc, torch.cuda.OutOfMemoryError | MemoryError):
+        return "memory_budget_exceeded"
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    text = f"{type(exc).__name__}: {exc}".lower()
+    if "nan" in text or "inf" in text:
+        return "nan_or_inf"
+    if "out of memory" in text or "oom" in text or "allocator" in text:
+        return "memory_budget_exceeded"
+    if "timeout" in text or "timed out" in text:
+        return "timeout"
+    return "simulator_invariant_failed"
+
+
 def _run_rollout_gate(
     gate: DiscoveryGateConfig,
     experiment_config: ExperimentConfig,
     loaded_candidate: LoadedCandidate,
+    candidate_metadata: CandidateMetadata,
     baseline_policy: SSPolicy,
     context: CandidateContext,
     graph: Any,
@@ -360,6 +578,8 @@ def _run_rollout_gate(
                 graph=graph,
                 artifact_dir=run_dir,
                 obs_config=obs_config,
+                representation=candidate_metadata.policy_search_representation,
+                action_format=candidate_metadata.action_format,
             )
             adapter.reset_candidate()
             candidate_policy = adapter
@@ -394,7 +614,12 @@ def _run_rollout_gate(
     )
 
 
-def _smoke_candidate_interface(loaded: LoadedCandidate, context: CandidateContext) -> None:
+def _smoke_candidate_interface(
+    loaded: LoadedCandidate,
+    context: CandidateContext,
+    candidate_metadata: CandidateMetadata,
+    graph: Any,
+) -> None:
     if isinstance(loaded.policy, SSPolicy):
         return
     try:
@@ -427,24 +652,24 @@ def _smoke_candidate_interface(loaded: LoadedCandidate, context: CandidateContex
         raise CandidateExecutionError(
             "invalid_interface", f"candidate act() returned {type(action).__name__}, not Tensor"
         )
-    if tuple(action.shape) != (context.batch_size, context.action_dim):
-        raise CandidateExecutionError(
-            "shape_or_device_mismatch",
-            f"candidate smoke action shape {tuple(action.shape)} != "
-            f"({context.batch_size}, {context.action_dim})",
+    try:
+        decoded_action = decode_candidate_action(
+            action,
+            graph,
+            representation=candidate_metadata.policy_search_representation,
+            action_format=candidate_metadata.action_format,
         )
-    if str(action.device) != str(torch.device(context.device)):
-        raise CandidateExecutionError(
-            "shape_or_device_mismatch",
-            f"candidate smoke action device {action.device} != expected {context.device}",
+        validate_decoded_action(
+            decoded_action,
+            batch_size=context.batch_size,
+            action_dim=context.action_dim,
+            device=torch.device(context.device),
         )
-    if not bool(torch.isfinite(action).all().detach().cpu()):
-        raise CandidateExecutionError("nan_or_inf", "candidate smoke action contains NaN/Inf")
-    if not bool((action >= 0).all().detach().cpu()):
-        raise CandidateExecutionError(
-            "shape_or_device_mismatch",
-            "candidate emitted negative action",
+    except ValueError as exc:
+        category: FailureCategory = (
+            "nan_or_inf" if "NaN/Inf" in str(exc) else "shape_or_device_mismatch"
         )
+        raise CandidateExecutionError(category, str(exc)) from exc
 
 
 def _score_metrics(result: MonteCarloResult) -> dict[str, float]:
@@ -501,23 +726,15 @@ def _write_success_artifacts(
     _write_json(candidate_summary_path, candidate_result.summary)
     _write_json(baseline_summary_path, baseline_result.summary)
     _write_json(readiness_path, _ts1_readiness(discovery_config))
-    record.artifact_paths.update(
-        {
-            "resolved_discovery_config": str(discovery_path),
-            "resolved_experiment_config": str(experiment_path),
-            "candidate_summary": str(candidate_summary_path),
-            "baseline_summary": str(baseline_summary_path),
-            "ts1_readiness": str(readiness_path),
-        }
-    )
-    return {
+    paths = {
         "resolved_discovery_config": str(discovery_path),
         "resolved_experiment_config": str(experiment_path),
         "candidate_summary": str(candidate_summary_path),
         "baseline_summary": str(baseline_summary_path),
         "ts1_readiness": str(readiness_path),
-        "seed_bundle": seed_bundle.name,
     }
+    record.artifact_paths.update(paths)
+    return {**record.artifact_paths, "seed_bundle": seed_bundle.name}
 
 
 def _failure_score(
@@ -561,25 +778,33 @@ def _build_candidate_record(
     candidate_id: str,
     candidate: str,
     loaded_candidate: LoadedCandidate,
-    discovery_config: DiscoveryConfig,
+    candidate_metadata: CandidateMetadata,
     selected_gate: DiscoveryGateConfig,
     resolved_config_hash: str,
     prompt_summary: str,
     candidate_snapshot: Path | None,
     score_path: Path,
     run_dir: Path,
+    trainable_artifacts: TrainableCandidateArtifacts | None,
 ) -> CandidateRecord:
     metadata = loaded_candidate.metadata
-    mdp_declaration = metadata.get("mdp_declaration") or _default_mdp_declaration()
     candidate_config_hash = _hash_json(metadata)
     paths = {"score": str(score_path)}
     if candidate_snapshot is not None:
         paths["candidate_snapshot"] = str(candidate_snapshot)
+    training_config_snapshot: str | None = None
+    checkpoint_path: str | None = None
+    if trainable_artifacts is not None:
+        training_config_snapshot = str(trainable_artifacts.training_config_snapshot)
+        checkpoint_path = str(trainable_artifacts.checkpoint_dir)
+        paths["training_config_snapshot"] = training_config_snapshot
+        paths["checkpoint_path"] = checkpoint_path
     return CandidateRecord(
         candidate_id=candidate_id,
-        family=str(metadata.get("family", discovery_config.candidate.family)),
-        representation=str(metadata.get("representation", "direct_policy")),
-        hypothesis=str(metadata.get("hypothesis", "candidate policy")),
+        family=candidate_metadata.family,
+        representation=candidate_metadata.representation,
+        policy_search_representation=candidate_metadata.policy_search_representation,
+        hypothesis=candidate_metadata.hypothesis,
         lineage=CandidateLineage(
             **(metadata.get("lineage") if isinstance(metadata.get("lineage"), dict) else {})
         ),
@@ -588,13 +813,17 @@ def _build_candidate_record(
             candidate_config=candidate_config_hash,
             resolved_config=resolved_config_hash,
         ),
-        mdp_declaration=mdp_declaration,
-        allowed_imports=discovery_config.candidate.allowed_imports,
-        mutation_scope=discovery_config.candidate.mutation_scope,
+        mdp_declaration=candidate_metadata.mdp_declaration.model_dump(mode="json"),
+        allowed_imports=candidate_metadata.allowed_imports,
+        mutation_scope=candidate_metadata.mutation_scope,
         budgets=CandidateBudgets(
-            timeout_sec=selected_gate.budget.timeout_sec,
-            memory_bytes=selected_gate.budget.memory_bytes,
+            timeout_sec=candidate_metadata.budgets.timeout_sec,
+            memory_bytes=candidate_metadata.budgets.memory_bytes,
+            device=candidate_metadata.budgets.device or selected_gate.budget.device,
         ),
+        expected_device=candidate_metadata.device,
+        training_config_snapshot=training_config_snapshot,
+        checkpoint_path=checkpoint_path,
         prompt_summary=prompt_summary,
         artifact_paths={**paths, "run_dir": str(run_dir)},
     )
@@ -628,7 +857,9 @@ def _build_failure_candidate_record(
         budgets=CandidateBudgets(
             timeout_sec=selected_gate.budget.timeout_sec,
             memory_bytes=selected_gate.budget.memory_bytes,
+            device=selected_gate.budget.device,
         ),
+        expected_device=selected_gate.budget.device,
         prompt_summary=_candidate_visible_prompt_summary(discovery_config, None),
         artifact_paths=paths,
     )
@@ -692,7 +923,8 @@ def _ts1_readiness(config: DiscoveryConfig) -> dict[str, Any]:
     return {
         "required": True,
         "baseline_calibration_status": (
-            "limited: warehouse/DC (s,S) parameters use simplified aggregate demand estimates"
+            "accepted_for_phase_2: treated as calibrated by human direction; no "
+            "recalibration performed by discovery evaluator"
         ),
         "observation_feature_policy": (
             "current pipeline observation is total inbound per node/SKU, aggregated across "
@@ -703,7 +935,7 @@ def _ts1_readiness(config: DiscoveryConfig) -> dict[str, Any]:
             "and promotion seeds remain evaluator-owned"
         ),
         "ranking_claim_limit": (
-            "interface and artifact conformance only until TS1 baseline calibration and "
+            "interface and artifact conformance only until candidate-visible "
             "pipeline-observation limitations are resolved or explicitly accepted"
         ),
     }
@@ -786,5 +1018,6 @@ __all__ = [
     "DiscoveryEvaluateResult",
     "load_discovery_config",
     "load_seed_bundle",
+    "map_training_failure",
     "run_discover_evaluate",
 ]

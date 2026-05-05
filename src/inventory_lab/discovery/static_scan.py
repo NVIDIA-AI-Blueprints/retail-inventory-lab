@@ -44,6 +44,8 @@ _IMPLICIT_ALLOWED_MODULES = frozenset(
     {
         "inventory_lab.discovery",
         "inventory_lab.discovery.candidates",
+        "inventory_lab.discovery.interfaces",
+        "inventory_lab.discovery.representations",
     }
 )
 _FORBIDDEN_ATTRS = frozenset({"cpu", "numpy", "item", "tolist"})

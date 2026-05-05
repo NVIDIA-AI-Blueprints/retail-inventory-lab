@@ -5,9 +5,11 @@ description: Close out an approved inventory-lab phase by validating plan accept
 
 # Finish Phase
 
-Follow this workflow after implementation. Stop before merging, advancing
-`PLAN.md`, or starting the next phase unless the user explicitly approves that
-action.
+Follow this workflow after implementation. A user request to finish, complete,
+or close out a phase includes approval to update `PLAN.md` phase bookkeeping
+after acceptance checks pass; it does not approve starting the next phase. Stop
+before merging, creating a PR, or starting the next phase unless the user
+explicitly approves that action.
 
 ## 1. Re-read governing context and identify the target phase
 
@@ -160,20 +162,26 @@ Draft the PR body or closeout report with these sections:
 - **Discovery evidence** - score/artifact/seed/baseline details when applicable.
 - **Risks / follow-ups** - known limitations and any updates to
   `docs/future-work.md`.
-- **Phase boundary** - whether `PLAN.md` should be marked complete, remain in
-  progress, or wait for human approval to advance.
+- **Phase boundary** - the exact `PLAN.md` phase marker update: what phase is
+  complete, what the next phase is, and whether the next phase is waiting for
+  human approval or explicitly approved to start.
 
-Do not push, create a PR, merge, or edit phase bookkeeping unless the user
+Do not push, create a PR, merge, or start the next phase unless the user
 explicitly asked for that action.
 
 ## 8. Phase bookkeeping rules
 
-Only after the human explicitly asks for bookkeeping:
+After acceptance criteria pass, update `PLAN.md` as the phase source of truth
+when the user asks to finish, complete, close out, or perform phase
+bookkeeping:
 
-- To mark a phase complete, update `PLAN.md` status for the current marker and
-  the matching roadmap section.
+- To mark a phase complete, update both the top `Current Phase` marker and the
+  matching roadmap section status.
+- The top `Current Phase` block must name the completed phase, mark it
+  complete, and state the next roadmap phase that is waiting for human approval.
 - To start the next phase, update `PLAN.md` only when the human explicitly
-  approves moving to that phase.
+  approves moving to that phase; then set the top marker and roadmap status for
+  that phase consistently.
 - Keep phase status wording consistent between the top current marker and the
   roadmap section.
 - Do not delete deferred work; record intentional deferrals in

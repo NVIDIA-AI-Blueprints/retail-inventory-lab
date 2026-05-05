@@ -47,8 +47,9 @@ Forbidden without an explicit simulator-modeling phase:
 
 ## Current Scope
 
-Phase 0 is active: Governance And Subsystem Spec. Work only on this phase until
-a human approves moving forward.
+The current phase, phase status, and next-phase gate live in `PLAN.md`. Read
+`PLAN.md` before agent-facing work and work only on the phase marked current
+unless a human explicitly approves moving forward.
 
 The Phase 0 discovery contract lives in
 `docs/algorithmic-discovery/discovery-subsystem.md`. Agent-facing discovery
@@ -68,8 +69,9 @@ finalist or stress gate.
 
 ## Recommended Roles
 
-Roles are ordered by the roadmap. Phase 0 roles are active now; later roles are
-design targets until the relevant phase is approved.
+Roles are ordered by the roadmap. A role is active only when `PLAN.md` marks its
+phase current or a human explicitly approves work in that phase; later roles are
+design targets until approved.
 
 | Role | Phase | Core responsibility | Must not |
 | --- | --- | --- | --- |

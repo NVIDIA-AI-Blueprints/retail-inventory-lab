@@ -2,11 +2,11 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 1 - Deterministic Evaluator
+**Current Phase:** Phase 2 - Interfaces And Mutation Scope
 
 **Status:** Complete
 
-Phase 1 is complete. Work on Phase 2 only after a human explicitly approves
+Phase 2 is complete. Work on Phase 3 only after a human explicitly approves
 moving to the next phase.
 
 ## Purpose
@@ -220,6 +220,8 @@ Goal: build the evaluator that every discovery loop trusts.
   artifacts.
 
 ### Phase 2 - Interfaces And Mutation Scope
+
+**Status:** Complete
 
 Goal: support useful candidate forms without broad or ambiguous mutation.
 

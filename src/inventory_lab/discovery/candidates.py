@@ -6,7 +6,7 @@ import importlib.util
 import types
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 import torch
 from torch import Tensor
@@ -16,21 +16,11 @@ from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.policies.ss_policy import SSPolicy
 from inventory_lab.sim.state import SimState
 
+from .interfaces import DirectPolicyCandidate
+from .representations import CandidateActionFormat, decode_candidate_action
 from .runtime_guard import CandidateExecutionError, candidate_runtime_guard
 
-
-class CandidatePolicy(Protocol):
-    """Direct discovery candidate API.
-
-    The evaluator owns simulator construction, rollout, seeds, scoring, and
-    artifacts. Candidates only produce action tensors from observations.
-    """
-
-    family: str
-
-    def reset(self, *, batch_size: int, device: str) -> None: ...
-
-    def act(self, observation: Tensor, context: CandidateContext) -> Tensor: ...
+CandidatePolicy = DirectPolicyCandidate
 
 
 @dataclass(frozen=True)
@@ -147,12 +137,16 @@ class CandidateRolloutAdapter:
         graph: CompiledGraph,
         artifact_dir: Path,
         obs_config: ObservationConfig,
+        representation: str = "direct_policy",
+        action_format: CandidateActionFormat = "simulator_action",
     ) -> None:
         self.candidate = candidate
         self.context = context
         self.graph = graph
         self.artifact_dir = artifact_dir
         self.obs_config = obs_config
+        self.representation = representation
+        self.action_format = action_format
         self._pipe_buffer: Tensor | None = None
         self._mask_buffer: Tensor | None = None
 
@@ -195,6 +189,15 @@ class CandidateRolloutAdapter:
                 "invalid_interface",
                 f"candidate act() failed: {type(exc).__name__}: {exc}",
             ) from exc
+        try:
+            action = decode_candidate_action(
+                action,
+                self.graph,
+                representation=self.representation,
+                action_format=self.action_format,
+            )
+        except ValueError as exc:
+            raise CandidateExecutionError("shape_or_device_mismatch", str(exc)) from exc
         _validate_action_interface(
             action,
             batch_size,

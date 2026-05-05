@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 FailureCategory = Literal[
     "static_check_failed",
@@ -103,6 +103,83 @@ class CandidateBudgets(BaseModel):
 
     timeout_sec: int
     memory_bytes: int
+    device: str | None = None
+
+
+class MDPElementDeclaration(BaseModel):
+    """One MDP element declaration from candidate metadata."""
+
+    model_config = ConfigDict(extra="allow")
+
+    reads: Any = Field(default_factory=list)
+    changes: list[str] = Field(default_factory=list)
+
+
+class ObjectiveDeclaration(BaseModel):
+    """Objective declaration, including training-only proxy metadata."""
+
+    model_config = ConfigDict(extra="allow")
+
+    training_proxy: Any | None = None
+    final_metric: str = "mean_total_cost"
+    changes: list[str] = Field(default_factory=list)
+
+
+class MDPDeclaration(BaseModel):
+    """Candidate MDP declaration.
+
+    Non-empty ``changes`` entries are modeling proposals, not evaluator
+    candidates, and are rejected by Phase 2 metadata validation.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    state_variables: MDPElementDeclaration = Field(default_factory=MDPElementDeclaration)
+    decision_variables: MDPElementDeclaration = Field(default_factory=MDPElementDeclaration)
+    exogenous_information: MDPElementDeclaration = Field(default_factory=MDPElementDeclaration)
+    transition_function: MDPElementDeclaration = Field(default_factory=MDPElementDeclaration)
+    objective_function: ObjectiveDeclaration = Field(default_factory=ObjectiveDeclaration)
+
+    def changed_elements(self) -> list[str]:
+        changed: list[str] = []
+        for name in (
+            "state_variables",
+            "decision_variables",
+            "exogenous_information",
+            "transition_function",
+        ):
+            element = getattr(self, name)
+            if element.changes:
+                changed.append(name)
+        if self.objective_function.changes:
+            changed.append("objective_function")
+        return changed
+
+
+class CandidateMetadata(BaseModel):
+    """Normalized Phase 2 candidate metadata."""
+
+    model_config = ConfigDict(extra="allow")
+
+    family: str
+    representation: str
+    policy_search_representation: str
+    hypothesis: str
+    mdp_declaration: MDPDeclaration = Field(default_factory=MDPDeclaration)
+    allowed_imports: list[str] = Field(default_factory=list)
+    mutation_scope: list[str] = Field(default_factory=list)
+    device: str
+    budgets: CandidateBudgets
+    action_format: Literal["simulator_action", "raw_representation"] = "simulator_action"
+    training_config: dict[str, Any] | None = None
+    training_config_path: str | None = None
+
+    @model_validator(mode="after")
+    def mdp_changes_are_modeling_proposals(self) -> CandidateMetadata:
+        changed = self.mdp_declaration.changed_elements()
+        if changed:
+            raise ValueError(f"candidate metadata declares MDP changes: {changed}")
+        return self
 
 
 class CandidateRecord(BaseModel):
@@ -114,6 +191,7 @@ class CandidateRecord(BaseModel):
     candidate_id: str
     family: str
     representation: str
+    policy_search_representation: str = "direct_policy"
     hypothesis: str
     lineage: CandidateLineage = Field(default_factory=CandidateLineage)
     hashes: CandidateHashes
@@ -121,6 +199,9 @@ class CandidateRecord(BaseModel):
     allowed_imports: list[str]
     mutation_scope: list[str]
     budgets: CandidateBudgets
+    expected_device: str | None = None
+    training_config_snapshot: str | None = None
+    checkpoint_path: str | None = None
     prompt_summary: str
     artifact_paths: dict[str, str] = Field(default_factory=dict)
 
@@ -130,10 +211,12 @@ __all__ = [
     "CandidateBudgets",
     "CandidateHashes",
     "CandidateLineage",
+    "CandidateMetadata",
     "CandidateRecord",
     "CandidateStatus",
     "DiscoveryScore",
     "FailureCategory",
     "GateResult",
     "GateStatus",
+    "MDPDeclaration",
 ]
