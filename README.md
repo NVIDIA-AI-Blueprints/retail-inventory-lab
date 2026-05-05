@@ -294,6 +294,9 @@ All behavior is driven by composable YAML configs:
   separation, and human-reviewed promotion.
 - **Dashboard:** Interactive Dash/Plotly dashboard with overview, distributions,
   node/SKU drill-down, and trajectory viewer pages.
+- **Researcher UI contract:** Planned cockpit surfaces are constrained to
+  explicit artifacts, seed redaction, audit records, and reuse of the existing
+  Dash/Plotly KPI dashboard.
 - **Experiment tracking:** Dual TensorBoard (live dashboards) + MLflow (system
   of record) via a composable `Tracker` protocol.
 - **Hyperparameter sweeps:** Ray Tune integration with ASHA and PBT schedulers,
@@ -320,6 +323,7 @@ All behavior is driven by composable YAML configs:
 | `docs/mlflow-instructions.md` | Full MLflow guide: tiers, registry, sweeps, fallback |
 | `docs/agents.md` | Agent orchestration scope and boundaries |
 | `docs/algorithmic-discovery/discovery-subsystem.md` | Phase 0 discovery subsystem contract |
+| `docs/researcher_ui_contract.md` | UI Phase 0 product contract and artifact inventory |
 | `docs/overhead-analysis.md` | TS2 memory diagnostic and minibatch-generator fix notes |
 | `configs/networks/COMPILED_GRAPH_SPEC.md` | Compiled graph CSV contract |
 

@@ -2,28 +2,17 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 7 - Human Promotion
+**Current Phase:** UI Phase 0 - Product Contract And Artifact Inventory
 
 **Status:** Complete
 
-**Completed:** Phase 7 - Human Promotion
+**Completed:** UI Phase 0 - Product Contract And Artifact Inventory
 
-**Next Phase:** None listed in the implementation roadmap
+**Next Phase:** UI Phase 1 - Read-Only Artifact Browser
 
-Phase 7 closed after validation on 2026-05-05.
-
-## Maintenance Mode
-
-The implementation roadmap is complete. Future work runs in maintenance mode
-unless a human opens a new phase. The live gates remain the simulator-first
-contract, discovery seed separation, held-out promotion evidence, reproducible
-artifacts, scaled-network coverage for TS1/TS2 wiring changes, GPU hot-path
-discipline, and the documented validation tiers.
-
-TS1 readiness limitations remain tracked in `docs/future-work.md`. Keep those
-limitations visible in evaluator output and promotion artifacts until the
-baseline calibration and candidate-visible observation questions are explicitly
-closed or accepted by human review.
+The completed algorithmic-discovery implementation roadmap closed on
+2026-05-05. Durable discovery contracts now live in the supporting docs listed
+below; `PLAN.md` stays focused on the active forward roadmap.
 
 ## Purpose
 
@@ -31,9 +20,9 @@ closed or accepted by human review.
 task. Detailed contracts, rationale, and reusable workflow guidance belong in
 the referenced docs, not here.
 
-The algorithmic-discovery goal is an offline subsystem that proposes, evaluates,
-retains, and promotes inventory-control algorithms while preserving the
-simulator as the authority on inventory dynamics and business metrics.
+The next forward work is a researcher UI: a research cockpit with an
+artifact-aware agent copilot for discovery, evaluation, promotion, and
+throughput workflows.
 
 ## Required References
 
@@ -42,397 +31,348 @@ Read only the references relevant to the task after this file and
 
 - `docs/math_appendix.md` - formal simulator MDP and tensor contract
 - `docs/training_rules.md` - training boundaries and GPU rollout rules
-- `docs/agents.md` - agent model-routing, optional NIM, and NAT boundaries
-- `docs/algorithmic-discovery/alphaevolve.md` - evaluator-backed candidate search
-- `docs/algorithmic-discovery/ai-research-automation.md` - staged experiments
-- `docs/algorithmic-discovery/barbarians-gate.md` - ADRS risks and governance
-- `docs/algorithmic-discovery/discovery-subsystem.md` - Phase 0 canonical
-  subsystem contract
+- `docs/agents.md` - agent model-routing, optional NIM, NAT boundaries, and
+  audit expectations
+- `docs/algorithmic-discovery/discovery-subsystem.md` - discovery subsystem
+  contract, candidate APIs, evaluator artifacts, seed policy, TS1/TS2 targets,
+  and promotion rules
+- `docs/researcher_ui_contract.md` - UI Phase 0 personas, artifact inventory,
+  surface map, seed redaction, audit schemas, and architecture decision
+- `docs/future-work.md` - deferred validation, modeling, performance, policy
+  tuning, observation, and regularization follow-ups
+- `docs/overhead-analysis.md` - TS2 memory diagnostic and minibatch-generator
+  fix notes
+- `src/inventory_lab/config/discovery.py` - discovery config Pydantic anchor
+  consumed by future UI config preview and validation surfaces
+- `configs/discovery/seeds/` - named search, validation, and hidden promotion
+  seed bundles used by UI redaction and split labeling
+- `scripts/check_discovery_docs.py` - discovery documentation guardrail that
+  remains part of UI Phase 0 docs-only validation
 
-## Discovery Guardrails
+## Live Guardrails
 
-- Discovery optimizes algorithms; the simulator verifies state transitions,
-  stochastic processes, feasibility, cost, reward, and KPIs.
-- MDP-facing candidates must declare affected state variables, decisions,
-  exogenous information, transition function, and objective.
-- Candidate policies must emit simulator-compatible `(B, |F|)` actions over
-  eligible `(edge, SKU)` pairs on the expected device.
-- Policy or observation abstractions may aggregate SKUs, but simulator state,
-  action realization, costs, KPIs, and final evaluation stay SKU-level.
-- Final ranking uses original simulator `mean_total_cost` plus configured KPI
-  decomposition, never shaped training reward alone.
-- Search, validation, and held-out promotion seeds must remain separate.
-- Generated code must not change simulator, graph/config, demand, lead-time,
-  rationing, cost, reward, KPI, or rollout semantics outside an explicit
-  simulator-modeling phase.
-- Rollout hot paths stay GPU-native: no per-env Python loops, hidden host-device
-  transfers, `.cpu()`, `.numpy()`, or `.item()` during rollout generation.
-- LLM-backed discovery uses the routed remote profiles in `docs/agents.md`,
-  with NVIDIA Inference API as the default documented path and optional NIM for
-  private serving. LLM calls stay out of simulator, rollout, and training hot
-  paths.
+- The simulator remains the source of truth for state transitions, stochastic
+  processes, feasibility, costs, rewards, and KPIs.
+- UI, dashboard, and agent layers consume simulator and evaluator artifacts;
+  they do not define ranking semantics or MDP behavior.
+- Search, validation, and held-out promotion evidence must remain visually and
+  programmatically separated so hidden promotion seeds or stress scenarios do
+  not leak into future candidate context.
+- Every chart, recommendation, and action must trace back to explicit configs,
+  manifests, score artifacts, candidate records, seed split labels, hardware,
+  code hashes, commands, and artifact paths.
+- Launch and agent actions must be auditable records with input artifact IDs,
+  model/profile when applicable, permissions, proposed command or config diff,
+  expected outputs, status, and timestamps.
+- UI work must preserve the documented validation tiers, scaled-network
+  coverage expectations for TS1/TS2 wiring changes, and GPU hot-path discipline.
+- TS1 readiness limitations remain tracked in `docs/future-work.md`. Keep those
+  limitations visible in evaluator output, UI summaries, and promotion artifacts
+  until the baseline calibration and candidate-visible observation questions are
+  explicitly closed or accepted by human review.
 
-Default loop:
+## Future Researcher UI Roadmap
 
-```text
-prompt or mutation -> candidate -> evaluator -> artifacts -> selector -> next prompt or mutation
-```
+Assumption: the primary user is a researcher or engineer running discovery,
+evaluation, and promotion workflows. The UI is a research cockpit with an
+artifact-aware agent copilot. Dashboards remain the source of truth for
+simulator and evaluator evidence; the agent helps explain, triage, propose,
+orchestrate, and draft from explicit artifacts. A free-form chatbot is not the
+system of record.
 
-Naming decision: **discovery** is the implementation namespace. AlphaEvolve and
-ADRS are conceptual references; historical pre-discovery namespace names are
-compatibility pointers only unless a human explicitly reintroduces them.
-
-## First Search Target
-
-Keep the subsystem general, but make the first vertical slice a
-`test_structure_1` (TS1) policy-representation search under one simulator
-evaluator:
-
-- `centralized_mlp`: global observation, one policy emits full `(B, |F|)`
-  actions.
-- `decentralized_mlp`: local or role-scoped observations assembled into one
-  `(B, |F|)` action tensor.
-- `gnn_policy`: graph-aware features, message passing, and edge-SKU action
-  decoding.
-
-Use `baseline_structure` only for cheap smoke diagnostics. Use TS1 for the first
-ranking target and TS2 as a scaled finalist or stress gate when relevant.
-
-Default TS1 target:
-
-- Experiment: `configs/experiments/ts1_experiment.yaml`
-- Network: `configs/networks/test_structure_1`
-- Demand/lead-time/cost/policy:
-  `configs/demand/normal_iid_ts1.yaml`,
-  `configs/lead_times/stochastic_ts1.yaml`,
-  `configs/costs/ts1_costs.yaml`, and
-  `configs/policies/ss_policy_ts1.yaml`
-- Simulator/training/evaluation:
-  `configs/simulator/gpu_batched_ts1.yaml`,
-  `configs/training/ppo_small_ts1.yaml`, and
-  `configs/evaluation/monte_carlo.yaml`
-- Current dimensions: `N=18`, `E=25`, `K=40`, `N_ret=12`, `L_max=5`,
-  `|F|=375`, default `obs_dim=3361`, candidate action shape `(B, 375)`.
-
-TS2 finalist or stress-gate target:
-
-- Single-GPU reference: `configs/experiments/ts2_experiment.yaml`
-- 8-GPU gates: `configs/experiments/ts2_multigpu_fast_experiment.yaml` and
-  `configs/experiments/ts2_multigpu_scaleout_experiment.yaml`
-- Current dimensions: `N=82`, `E=150`, `K=400`, `N_ret=60`, `L_max=7`,
-  `|F|=7740`, default `obs_dim=89601`, candidate action shape `(B, 7740)`.
-- Memory budgets must account for the minibatch-generator fix documented in
-  `docs/overhead-analysis.md`.
-
-TS1 readiness preconditions: record the TS1 `(s, S)` baseline calibration status
-and the candidate-visible observation schema before making representation
-ranking claims. If the known TS1 baseline and pipeline-observation limitations
-from `docs/future-work.md` remain open, evaluator output must label them as
-limitations and tests must prove the intended observation/action schema.
-
-## Default Project Shape
-
-- `configs/discovery/` - discovery configs and search spaces
-- `src/inventory_lab/discovery/` - interfaces, evaluator, runner, artifacts
-- `tests/test_discovery_*.py` - focused discovery tests
-- `artifacts/discovery/` - reproducible node records, manifests, journals, logs
-
-Initial CLI shape:
-
-```bash
-uv run inventory-lab discover-evaluate \
-  configs/discovery/baseline.yaml \
-  --candidate path/to/candidate.py \
-  --output artifacts/discovery/eval.json
-```
-
-## Phased Roadmap
-
-### Phase 0 - Governance And Subsystem Spec
+### UI Phase 0 - Product Contract And Artifact Inventory
 
 **Status:** Complete
 
-Goal: align discovery with repo governance and create the canonical subsystem
-spec.
+Goal: define what the UI may read, show, launch, and ask agents to do before any
+interactive workflow is implemented.
+
+Implemented by `docs/researcher_ui_contract.md`.
 
 Key work:
 
-- Add or update `docs/algorithmic-discovery/discovery-subsystem.md`.
-- Capture scope, candidate families, MDP declaration template, allowed mutation
-  surfaces, allowed imports, generated-code execution policy, evaluator
-  contract, score JSON, candidate record schema, artifact schema, seed policy,
-  gate cascade, TS1/TS2 target configs, promotion rules, default paths, and
-  phase-exit checklist.
-- Stub `src/inventory_lab/config/discovery.py` with the `DiscoveryConfig`
-  Pydantic anchor for discovery configs, gate budgets, seed bundles, artifact
-  roots, and candidate import/mutation bounds.
-- Add named Phase 1 seed-bundle configs under `configs/discovery/seeds/`.
-- Update root and docs indexes so the discovery subsystem is visible from the
-  normal documentation path.
-- Keep this file as the canonical current-phase marker and compact roadmap.
+- Define personas and workflows for researchers, reviewers, and operators.
+- Inventory required artifacts from evaluation and discovery runs:
+  `summary.json`, `episodes.parquet`, `node_sku_kpis.parquet`, optional
+  trajectories, manifests, score JSON, candidate records, resolved configs,
+  journals, experiment trees, automated reviews, throughput summaries, champion
+  review packages, and PR drafts.
+- Define read-only versus launch-capable surfaces. Initial UI surfaces should be
+  read-only unless a human explicitly approves command execution.
+- Define seed-split visibility rules for search, validation, and held-out
+  promotion evidence.
+- Define audit-record schemas for UI launches and agent action cards.
+- Decide whether the first implementation extends the existing Dash app or
+  introduces a separate UI shell that embeds the Dash KPI dashboard.
 
 Acceptance:
 
-- `docs/algorithmic-discovery/discovery-subsystem.md` cites all three
-  algorithmic-discovery distillations and states simulator-first boundaries.
-- The spec defines the required Phase 0 sections: scope, candidate families,
-  MDP declaration template, allowed mutation surfaces, allowed imports,
-  candidate execution policy, evaluator contract, score JSON, artifact schema,
-  seed policy, gate cascade, TS1/TS2 target configs, promotion rules, default
-  paths, and phase-exit checklist.
-- Final evaluation is explicitly original simulator `mean_total_cost` plus
-  configured KPI decomposition, never shaped reward alone.
-- TS1 readiness is either resolved or recorded as evaluator limitations:
-  baseline calibration status, observation feature policy, candidate-visible
-  state policy, and acceptance tests for the selected observation/action schema.
-- Compatibility docs for retired/deleted paths are restored or all stale
-  references are removed.
-- `src/inventory_lab/config/discovery.py` defines a `DiscoveryConfig` Pydantic
-  model whose fields and validators trace to `docs/config_schema.md` and the
-  score JSON / candidate record schemas in the spec.
-- `configs/networks/test_structure_1/README.md` pins TS1 dimensions, SKU
-  grouping, region structure, and its role as the discovery first target.
-- Named search, validation, and hidden-promotion seed bundles exist under
-  `configs/discovery/seeds/` and are referenced by the discovery config schema.
-- `README.md`, `docs/README.md`, and `docs/config_schema.md` include the
-  discovery subsystem, config directory, CLI entry point, artifact root, and
-  schema expectations.
-- Documentation closeout checks verify referenced docs exist, retired
-  pre-discovery implementation paths are not new implementation targets,
-  Phase 0 acceptance bullets trace to the spec, intentionally deferred
-  questions are recorded in `docs/future-work.md`, and
-  `scripts/check_discovery_docs.py` passes.
-- `PLAN.md` contains the active phase marker and Phase 0 status.
+- A UI contract doc or section names personas, artifact inputs, trusted data
+  sources, write boundaries, launch permissions, seed redaction rules, and audit
+  records.
+- The contract maps each planned UI surface to the artifact types it consumes.
+- Held-out promotion seed IDs and hidden stress scenarios are excluded from all
+  candidate-visible and agent-visible context by design.
+- The selected UI architecture explains how it reuses or embeds the existing
+  Dash/Plotly dashboard under `src/inventory_lab/dashboard/`.
 
-### Phase 1 - Deterministic Evaluator
+Validation notes:
 
-**Status:** Complete
+- Run documentation checks or targeted searches showing the contract references
+  existing artifact names and docs.
+- No simulator, GPU, or launch validation is required for this phase unless code
+  changes are introduced.
 
-Goal: build the evaluator that every discovery loop trusts.
+### UI Phase 1 - Read-Only Artifact Browser
 
-- Implement candidate loading, deterministic seeds, scoring, safety checks,
-  artifacts, node records, and `discover-evaluate`.
-- Support direct `CandidatePolicy` evaluation first, reusing existing Monte Carlo
-  evaluation and KPI aggregation.
-- Score no-order, base-stock, dynamic threshold, and existing `(s, S)` adapter
-  candidates.
-- Implement Pydantic models and serializers for the spec's score JSON and
-  candidate record, including all hard rejection categories and per-gate timing
-  entries (`gates: [{name, runtime_sec, peak_memory_bytes, status}]`).
-- Implement static scans for forbidden imports and forbidden API usage
-  (`.cpu()`, `.numpy()`, `.item()`, tensor-to-Python helpers, subprocess,
-  network, and out-of-artifact writes) before candidate import.
-- Implement the Phase 1 execution-isolation posture from the spec and map every
-  hard rejection category to static scan, runtime guard, simulator invariant, or
-  post-run artifact validation.
-- Enforce the three seed splits from the spec, and test that promotion seed IDs
-  never appear in `prompt_summary` or other candidate-visible context.
-- Add a common-random-numbers determinism test on at least one shared seed
-  bundle, using the spec's CRN definition.
-- Distinguish bitwise-deterministic evaluator unit tests from
-  production-scale reproducible-within-tolerance TS1/TS2 evaluations.
-- Accept when repeated evaluator tests are deterministic, production reruns stay
-  within the configured tolerance band, invalid candidates fail closed, score and
-  record artifacts conform to the spec, and each run writes reproducible
+**Status:** Planned
+
+Goal: make discovery and evaluation artifacts navigable without changing runs or
+launching commands.
+
+Key work:
+
+- Add a run picker for `artifacts/discovery/<run_id>/` and dashboard-ready
+  evaluation result directories.
+- Show manifests, resolved configs, score JSON, candidate records, gate
+  timelines, failure taxonomy, logs, journals, run summaries, throughput
+  summaries, and artifact paths.
+- Keep failed candidates browsable with failure category, rejection reason,
+  static-check output, timing, memory, and relevant logs.
+- Show seed split labels without revealing hidden promotion seed IDs.
+- Add schema-aware validation and graceful missing-artifact states.
+
+Acceptance:
+
+- A researcher can select a run and inspect all core artifacts without opening
+  raw files manually.
+- Missing or legacy artifacts produce clear warnings rather than broken pages.
+- Search, validation, and promotion artifacts are separated in navigation and
+  visual treatment.
+- The browser is read-only and cannot mutate configs, artifacts, candidates, or
+  simulator state.
+
+Validation notes:
+
+- Add synthetic artifact fixtures covering success, failure, missing-file, and
+  hidden-seed-redaction cases.
+- Exercise the UI loader and route/page tests without requiring a GPU.
+
+### UI Phase 2 - Evaluation Dashboard Integration
+
+**Status:** Planned
+
+Goal: connect candidate and run context to the existing KPI dashboard while
+preserving evaluator authority.
+
+Key work:
+
+- Extend or embed the existing Dash/Plotly dashboard created by
+  `src/inventory_lab/dashboard/app.py`.
+- Preserve existing loading support in `src/inventory_lab/dashboard/data_loader.py`
+  for `summary.json`, `episodes.parquet`, `node_sku_kpis.parquet`, and optional
+  trajectory tensors.
+- Add candidate-vs-baseline context around total cost, cost components, fill
+  rate, service level, inventory turns, working capital, VaR, and CVaR.
+- Link KPI views back to candidate records, score JSON, manifests, resolved
+  configs, seed split labels, hardware, and validation commands.
+- Keep existing dashboard pages for overview, distributions, node/SKU,
+  trajectories, and realizations usable for standalone evaluation artifacts.
+
+Acceptance:
+
+- A selected candidate or baseline evaluation can open KPI views with explicit
+  artifact provenance.
+- Candidate-vs-baseline comparisons prioritize `mean_total_cost` and preserve
+  configured KPI guardrails.
+- Existing dashboard smoke tests continue to pass with legacy evaluation
   artifacts.
+- KPI pages do not infer ranking from UI-only calculations that are absent from
+  evaluator artifacts.
 
-### Phase 2 - Interfaces And Mutation Scope
+Validation notes:
 
-**Status:** Complete
+- Extend dashboard tests with paired candidate/baseline fixtures.
+- Run the focused dashboard smoke tests for changed pages and loaders.
 
-Goal: support useful candidate forms without broad or ambiguous mutation.
+### UI Phase 3 - Discovery Workbench
 
-- Add protocols for direct policy, trainable candidate, reward shaper,
-  curriculum, and analyzer.
-- Add metadata for MDP declaration, allowed imports, mutation scope, device,
-  budgets, hypothesis, and policy-search representation.
-- Validate that MLP and GNN candidates decode to SKU-level simulator actions.
-- Define the trainable-candidate flow: per-candidate training config snapshot
-  under the candidate artifact directory, checkpoint path under
-  `artifacts/discovery/<run_id>/<candidate_id>/`, training-failure mapping to
-  `nan_or_inf`, `timeout`, or `memory_budget_exceeded`, and single-rank
-  training only until Phase 6.
-- Accept when reward shaping cannot affect final evaluation, curricula cannot
-  define target evaluation, and analysis cannot mutate logged simulator outputs.
+**Status:** Planned
 
-### Phase 3 - Discovery Runner MVP
+Goal: support research triage across candidates, representations, lineage, and
+experiment-tree evidence.
 
-**Status:** Complete
+Key work:
 
-Goal: create a resumable candidate loop with pluggable mutation and
-diversity-aware retention.
+- Add a leaderboard sorted by evaluator primary metric, with KPI guardrails,
+  baseline deltas, gate status, runtime, memory, seed split, representation
+  family, and failure category.
+- Add experiment-tree views for viability, tuning, main-run, ablation,
+  replication, and aggregation nodes.
+- Add candidate lineage and mutation history from candidate records and journals.
+- Add candidate-vs-baseline comparison pages with evidence links and
+  representation-family filters for `centralized_mlp`, `decentralized_mlp`,
+  `gnn_policy`, and other supported families.
+- Keep failed and repaired candidates visible for research triage.
 
-- Implement runner, candidate store, selector, prompt context, mutation,
-  lineage, and journal.
-- Seed from clean baselines, simple policies, centralized MLP, decentralized MLP,
-  and GNN templates.
-- Support LLM edits, parameter mutation, template mutation, config search, and
-  repair of promising failures.
-- Accept when at least 100 generated or stub-mutated candidates can run,
-  selection preserves diversity, and all three TS1 policy families load, decode
-  `(B, 375)` actions, run a smoke rollout, and write conformant score artifacts.
-  Representation-ranking claims against `(s, S)` remain deferred until TS1
-  baseline calibration and candidate-visible pipeline observation readiness are
-  closed.
+Acceptance:
 
-### Phase 4 - Staged Experiment Tree
+- A researcher can identify promising, blocked, failed, repaired, and
+  promotion-ready candidates from one workbench.
+- Leaderboards show evaluator status and failure categories, not just numeric
+  scores.
+- Experiment-tree and lineage views link back to immutable artifacts and
+  commands.
+- Representation-ranking claims remain labeled as limited until TS1 readiness
+  questions in `docs/future-work.md` are closed or accepted by human review.
 
-**Status:** Complete
+Validation notes:
 
-Goal: make discovery support claims, not just one-off wins.
+- Use synthetic discovery stores with diverse candidate statuses and families.
+- Add tests for sorting, filtering, failure visibility, lineage links, and TS1
+  limitation labels.
 
-- Persist viability, tuning, main-run, ablation, replication, and aggregation
-  nodes on top of the candidate store.
-- Add typed statuses, budgets, stopping criteria, journals, and automated review
-  checks.
-- Accept when promoted candidates have replication and aggregation evidence, and
-  automated review rejects unsupported or contract-unsafe claims without
-  replacing human approval.
+### UI Phase 4 - Config Composer And Launch Preview
 
-### Phase 5 - Multi-Fidelity Gates
+**Status:** Planned
 
-**Status:** Complete
+Goal: make run setup safer by validating configs and previewing commands before
+execution.
 
-Goal: reject bad candidates cheaply and reserve GPU budget for promising ones.
+Key work:
 
-- Implement static checks, toy invariant rollout, baseline smoke, TS1 ranking,
-  optional TS2 scaled ranking, held-out promotion, and champion bakeoff tiers.
-- Enforce hard failures for invalid interfaces, schema errors, invariant
-  failures, NaNs/Infs, future-randomness leakage, semantic drift, hidden CPU
-  sync, timeouts, memory overrun, and unreproducible artifacts.
-- Add the runtime GPU hot-path gate: candidate `act()` calls are measured with
-  configured CUDA-event timing and synchronization-bounded checks relative to a
-  no-op or `(s, S)` baseline; finalist TS2 stress may add profiler diffs.
-- Accept when at least three tiers are implemented and champion promotion uses
-  held-out seeds and configurable budgets.
+- Add schema-backed editing or generation for discovery configs, target
+  scenarios, candidate family, allowed imports, mutation scope, seed bundles,
+  gate cascade, timeouts, memory budgets, and device budgets.
+- Add dry-run validation that resolves config paths and reports schema errors
+  before launch.
+- Add command previews for `discover-evaluate`, `discover-run`,
+  `discover-promote`, `evaluate`, and dashboard launch workflows.
+- Add queued execution only after read-only browsing and dry-run validation are
+  stable.
+- Record every launch request with config snapshots, user intent, command,
+  environment hints, output path, status, and timestamps.
 
-### Phase 6 - Throughput Scaling
+Acceptance:
 
-**Status:** Complete
+- The UI can produce a validated config snapshot and exact command preview
+  without launching it.
+- Launch-capable controls are permission-gated and auditable.
+- Commands write outputs under configured artifact roots rather than hidden UI
+  paths.
+- Dry-run failures are actionable and do not allocate simulator or GPU resources
+  unless explicitly required by the command.
 
-Goal: improve candidate throughput after single-GPU correctness and profiling.
+Validation notes:
 
-- Measure valid rate, timeout rate, failure categories, diversity, candidates
-  per hour, GPU-hours per valid candidate, runtime, and memory.
-- Add resumable local concurrent evaluation.
-- Add Ray, DDP, or multi-node scheduling only after the single-GPU path is stable
-  and measured.
-- Accept when concurrent evaluation resumes cleanly and distributed runs report
-  GPU visibility verification.
+- Test config validation with valid, missing-file, schema-error, and permission
+  denied cases.
+- Mock queued execution before enabling real command execution.
 
-### Phase 7 - Human Promotion
+### UI Phase 5 - Artifact-Grounded Agent Copilot
 
-**Status:** Complete
+**Status:** Planned
 
-Goal: turn discovered champions into reviewed, test-backed repo changes.
+Goal: add an agent interface that explains and proposes from artifacts without
+becoming the authority for simulator or evaluator truth.
 
-- Generate champion artifacts under
-  `artifacts/discovery/<run_id>/<candidate_id>/`.
-- Promote only through normal branch, tests, validation, and human review.
-- Include algorithm summary, MDP effects, baselines, seed policy, KPI
-  decomposition, runtime/memory, ablations, failure modes, validation commands,
-  and risks in champion PRs.
-- Accept when no candidate merges on search-seed performance alone, champion PRs
-  include held-out evidence, and simulator semantics are preserved unless
-  explicitly reviewed as a modeling change.
+Key work:
 
-## Suggested Implementation Order
+- Bind chat context to a selected run, candidate, config, gate, promotion
+  package, or artifact set.
+- Add action cards for proposed repairs, next experiments, summaries, review
+  drafts, and command/config changes.
+- Require every agent response that recommends action to cite artifact IDs and
+  preview the command or config diff.
+- Log model/profile, endpoint class, permissions, input artifact IDs, requested
+  action, status, and timestamps according to `docs/agents.md`.
+- Redact held-out promotion seed IDs and hidden stress scenarios from
+  agent-visible context.
 
-1. Subsystem spec and default paths.
-2. Direct policy protocol and candidate metadata.
-3. Deterministic evaluator, score JSON, and `discover-evaluate`.
-4. Baseline candidates, artifact store, node records, and journal.
-5. Candidate store, lineage, local runner, mutation backend, and selector.
-6. Multi-fidelity gates, experiment tree, ablation, replication, and aggregation.
-7. Trainable, reward-shaping, curriculum, and analysis candidates.
-8. Single-GPU throughput measurement, controlled parallelism, and promotion
-   workflow.
+Acceptance:
 
-## Promotion Criteria
+- The copilot can summarize a candidate, explain a failure, propose a repair, or
+  draft review material from selected artifacts.
+- Agent output is stored as an auditable artifact and never replaces evaluator
+  metrics or human approval.
+- Agent suggestions that change an MDP element are labeled as modeling
+  proposals requiring explicit human review.
+- The UI works with agent workflows disabled.
 
-The discovery subsystem succeeds only when a champion:
+Validation notes:
 
-1. Improves held-out `mean_total_cost` over the configured `(s, S)` baseline.
-2. Is reproducible from stored code, configs, seeds, node records, journals, and
-   manifests.
-3. Includes scaled-scenario validation when relevant.
-4. Preserves service, tail-risk, and working-capital KPIs.
-5. Has ablations and replication supporting the claimed mechanism.
-6. Can be reviewed as a normal PR without silently redefining simulator
-   semantics.
+- Use mocked model responses and fixture artifacts for deterministic tests.
+- Test redaction, artifact citation requirements, disabled-agent behavior, and
+  action-card audit records.
 
-## Future Researcher UI
+### UI Phase 6 - Promotion Review Room
 
-Assumption: this is a design target for the repo after the roadmap above is
-built. The primary user is a researcher or engineer running discovery,
-evaluation, and promotion workflows.
+**Status:** Planned
 
-The natural UI is a **research cockpit with an artifact-aware agent copilot**.
-Dashboards remain the source of truth for simulator and evaluator evidence; the
-agent helps explain, triage, propose, orchestrate, and draft from explicit
-artifacts. A free-form chatbot should not be the primary system of record.
+Goal: assemble champion evidence for human review without approving or merging
+the candidate.
 
-Core surfaces:
+Key work:
 
-- **Research inbox:** active runs, recent failures, promising candidates,
-  blocked gates, throughput health, and promotion-ready items.
-- **Discovery run browser:** `artifacts/discovery/<run_id>/` navigation by
-  manifest, score JSON, candidate record, logs, journals, resolved configs, and
-  artifact paths.
-- **Candidate leaderboard:** `mean_total_cost` first, followed by KPI
-  guardrails, baseline deltas, gate status, runtime, memory, seed split, and
-  failure category.
-- **Experiment tree:** viability, tuning, main-run, ablation, replication, and
-  aggregation nodes with hypothesis, command, status, metrics, critique,
-  hardware, and artifact links.
-- **KPI evaluation dashboard:** extend or embed the existing Dash/Plotly
-  dashboard over `summary.json`, `episodes.parquet`, `node_sku_kpis.parquet`,
-  and optional trajectories, with candidate-vs-baseline context.
-- **Config composer:** schema-backed editing for discovery configs, target
-  scenario, candidate family, allowed imports, mutation scope, seed bundles,
-  gate cascade, timeouts, memory, and device budgets.
-- **Agent copilot:** contextual chat bound to a selected run, candidate, config,
-  or artifact. It may propose repairs, next experiments, summaries, and review
-  drafts, but every suggested action must cite artifact IDs and preview the
-  command or config change.
-- **Promotion review room:** champion evidence bundle with MDP declaration,
-  baselines, held-out evidence summary, KPI decomposition, ablations,
-  replication, runtime and memory, validation commands, risks, and PR draft
-  material.
-- **Ops and throughput view:** valid rate, timeout rate, failure mix, diversity,
-  candidates per hour, GPU-hours per valid candidate, queue state, memory, and
-  agent-orchestration telemetry.
+- Show champion evidence bundles from `discover-promote`, including
+  `champion_review.json` and `champion_pr.md`.
+- Present MDP declaration, baseline comparisons, held-out evidence summary,
+  KPI decomposition, ablations, replication, runtime, memory, validation
+  commands, risks, and known failure modes.
+- Redact hidden promotion seed IDs while preserving enough evidence for review.
+- Add checklist state for human review readiness without providing merge or
+  approval authority.
+- Link to relevant candidate records, score JSON, manifests, resolved configs,
+  logs, and experiment-tree nodes.
 
-Agent boundaries:
+Acceptance:
 
-- Agents are downstream of simulator and evaluator artifacts.
-- Agents may propose candidates, critique results, orchestrate offline runs,
-  triage failures, summarize artifacts, and draft review material.
-- Agents must not approve promotion, redefine simulator semantics, change MDP
-  elements without explicit modeling review, expose held-out promotion seed IDs,
-  or treat chat judgment as evidence.
-- Agent actions should be auditable records containing input artifact IDs,
-  model/profile, permissions, proposed command or config diff, expected outputs,
-  status, and timestamps.
+- A reviewer can inspect the complete promotion package and trace every claim to
+  artifacts.
+- The room blocks or warns on missing held-out evidence, missing baseline
+  comparisons, missing KPI decomposition, or unresolved TS1 readiness labels.
+- The UI cannot approve, merge, or silently redefine simulator semantics.
+- PR draft material is clearly marked as draft text derived from artifacts.
 
-Suggested UI implementation order:
+Validation notes:
 
-1. Read-only artifact browser: run picker, manifests, score JSON, candidate
-   records, gate timeline, failure taxonomy, and resolved config viewer.
-2. Evaluation integration: link or embed the existing KPI dashboard for selected
-   evaluation artifacts.
-3. Discovery workbench: leaderboard, experiment tree, lineage graph, journal,
-   and candidate-vs-baseline comparison.
-4. Config and launch controls: validated config composer, command preview,
-   dry-run validation, and queued execution.
-5. Agent copilot: artifact-grounded chat, action cards, audit logs, and strict
-   permission boundaries.
-6. Promotion room: champion bundle, human-review checklist, validation evidence,
-   and PR draft generation.
-7. Ops view: throughput metrics, GPU budget monitoring, queue state, and
-   NAT/model telemetry separated from simulator KPIs.
+- Test complete, incomplete, and redacted promotion package fixtures.
+- Verify hidden promotion seed IDs are absent from UI text and agent context.
 
-UI success criteria:
+### UI Phase 7 - Ops And Throughput View
+
+**Status:** Planned
+
+Goal: monitor discovery throughput and orchestration health separately from
+simulator KPI ranking.
+
+Key work:
+
+- Show valid rate, timeout rate, failure mix, diversity, candidates per hour,
+  GPU-hours per valid candidate, queue state, runtime, and memory.
+- Add GPU budget and memory views from evaluator and scheduler artifacts.
+- Add NAT/model telemetry for agent orchestration latency, retries, token use,
+  tool calls, and failures.
+- Keep model/agent telemetry separate from simulator KPIs and policy ranking.
+- Add alerts for stalled queues, high invalid-candidate rate, memory-budget
+  failures, and artifact-write failures.
+
+Acceptance:
+
+- Operators can diagnose throughput bottlenecks without confusing orchestration
+  telemetry for simulator evidence.
+- Throughput metrics link to run summaries, candidate records, gate timings, and
+  hardware metadata.
+- The view distinguishes evaluator failures, scheduler failures, and agent
+  workflow failures.
+- Queue and launch controls obey the Phase 4 permission and audit model.
+
+Validation notes:
+
+- Test throughput summaries with healthy, degraded, and failed-run fixtures.
+- Validate that simulator KPI pages and agent/NAT telemetry remain separate.
+
+## Global UI Success Criteria
 
 1. Every chart, recommendation, and action links back to configs, manifests,
    score artifacts, candidate records, seed split labels, hardware, code hashes,
@@ -441,4 +381,6 @@ UI success criteria:
    promotion details cannot leak into future candidate prompts.
 3. Failed candidates remain browsable and useful for research triage.
 4. The simulator and evaluator remain the ranking authority; UI and agent layers
-   only read, compare, launch, and explain.
+   only read, compare, launch with permission, and explain.
+5. Agent workflows are optional and auditable, and disabling them does not break
+   simulator, training, evaluation, discovery, or dashboard workflows.

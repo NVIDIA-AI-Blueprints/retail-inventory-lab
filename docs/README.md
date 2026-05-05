@@ -12,6 +12,8 @@
 - `simulator_tests.md` - testing layers and simulator acceptance guidance.
 - `training_rules.md` - RL integration, PPO scope, observation/action rules.
 - `agents.md` - downstream agent orchestration scope and boundaries.
+- `researcher_ui_contract.md` - UI Phase 0 contract for the researcher cockpit,
+  artifact inventory, seed redaction, audit records, and dashboard reuse.
 
 ## Operations And Analysis
 
@@ -33,3 +35,9 @@ workflows live in `algorithmic-discovery/`:
 - `algorithmic-discovery/discovery-subsystem.md` - Phase 0 canonical discovery
   subsystem contract, including candidate metadata, evaluator artifacts, seed
   policy, TS1/TS2 targets, and promotion rules.
+
+## Researcher UI
+
+- `researcher_ui_contract.md` - product contract for read-only artifact
+  browsing, dashboard integration, launch previews, agent action cards,
+  promotion review, and ops telemetry.
