@@ -233,7 +233,8 @@ Lanes that find nothing must say so explicitly and may note unmeasured risks.
 
 When emitting the report, prefix BLOCKER findings with `[BLOCKER]` inside the
 heading title but keep the heading severity as HIGH so `/code-fix` parses them
-first. NIT findings are written but not auto-fixed.
+first. NIT findings are also auto-fixed by `/code-fix` when actionable, so
+write them with the same evidence and scope clarity as MEDIUM findings.
 
 Do not report missing roadmap implementation as a finding unless the user asks
 for implementation-readiness review or the changed code claims to satisfy that

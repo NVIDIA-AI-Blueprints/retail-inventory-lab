@@ -1,11 +1,11 @@
 ---
 name: code-fix
-description: Implement HIGH and MEDIUM findings from inventory-lab code-review.md with safeguards for discovery/evaluator work, simulator semantics, GPU hot paths, tests, artifacts, and roadmap alignment. Use when the user asks to fix review findings, run /code-fix parity, or address a generated code review audit.
+description: Implement HIGH, MEDIUM, and NIT findings from inventory-lab code-review.md with safeguards for discovery/evaluator work, simulator semantics, GPU hot paths, tests, artifacts, and roadmap alignment. Use when the user asks to fix review findings, run /code-fix parity, or address a generated code review audit.
 ---
 
 # Code Fix
 
-Read `code-review.md` and implement HIGH and MEDIUM fixes. Do not commit
+Read `code-review.md` and implement HIGH, MEDIUM, and NIT fixes. Do not commit
 changes unless explicitly asked. This workflow is the authoritative body for the
 Claude `/code-fix` command. It can run at any time; `PLAN.md` is roadmap
 context, not an execution gate.
@@ -47,12 +47,14 @@ Read additional docs according to the findings:
 
 ## Step 2. Parse findings and fix eligibility
 
-Parse all HIGH and MEDIUM findings. Treat headings containing `[BLOCKER]` as the
-first HIGH findings to fix. NIT findings are not auto-fixed unless the user
-explicitly asks.
+Parse all HIGH, MEDIUM, and NIT findings. Treat headings containing `[BLOCKER]`
+as the first HIGH findings to fix. NIT findings are auto-fixed by this workflow
+when they are actionable; only skip a NIT when it is a roadmap implementation
+request, a modeling proposal, or otherwise deferred or investigatory under the
+classification rules below.
 
-If there are no HIGH or MEDIUM findings, stop and tell the user: "No issues to
-fix. code-review.md has no HIGH or MEDIUM findings."
+If there are no HIGH, MEDIUM, or NIT findings, stop and tell the user: "No
+issues to fix. code-review.md has no HIGH, MEDIUM, or NIT findings."
 
 Before editing, classify each finding:
 
@@ -118,7 +120,10 @@ Use the following domain checks:
 ## Step 4. Implement fixes
 
 Implement all actionable BLOCKER/HIGH findings first, then actionable MEDIUM
-findings.
+findings, then actionable NIT findings. NIT fixes still go through the same
+domain checks in Step 3, the same safeguards in this step, and the same
+validation in Step 5; their lower severity does not relax simulator,
+discovery, GPU, seed, artifact, or wrapper rules.
 
 For each fix:
 
