@@ -1,0 +1,304 @@
+"""Phase 3 discovery runner MVP tests."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import yaml
+
+from inventory_lab.discovery.evaluator import DiscoveryEvaluateResult
+from inventory_lab.discovery.models import (
+    CandidateBudgets,
+    CandidateHashes,
+    CandidateRecord,
+    DiscoveryScore,
+)
+from inventory_lab.discovery.runner import DiversitySelector, RunnerNode, run_discovery_runner
+
+
+def _write_yaml(path: Path, payload: dict) -> Path:
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _seed_bundle(
+    tmp_path: Path,
+    *,
+    name: str,
+    split: str,
+    visible: bool,
+    seeds: list[int],
+    num_envs: int = 1,
+    episode_horizon: int = 1,
+) -> Path:
+    return _write_yaml(
+        tmp_path / f"{name}.yaml",
+        {
+            "name": name,
+            "split": split,
+            "candidate_visible": visible,
+            "common_random_numbers": True,
+            "deterministic_stream_replay": True,
+            "seed_ids": seeds,
+            "num_envs": num_envs,
+            "episode_horizon": episode_horizon,
+        },
+    )
+
+
+def _discovery_config(
+    tmp_path: Path,
+    *,
+    scenario: str = "baseline_structure",
+    experiment: str = "configs/experiments/baseline_experiment.yaml",
+    action_shape: str = "(B, 37)",
+    device: str = "cpu",
+) -> Path:
+    search = _seed_bundle(
+        tmp_path,
+        name="search_test",
+        split="search",
+        visible=True,
+        seeds=[11],
+    )
+    validation = _seed_bundle(
+        tmp_path,
+        name="validation_test",
+        split="validation",
+        visible=True,
+        seeds=[33],
+    )
+    promotion = _seed_bundle(
+        tmp_path,
+        name="hidden_promotion_test",
+        split="promotion",
+        visible=False,
+        seeds=[999_991, 999_992],
+    )
+    raw = {
+        "name": f"discovery_{scenario}_runner_test",
+        "schema_version": 1,
+        "artifact_root": "artifacts/discovery",
+        "target": {
+            "scenario": scenario,
+            "experiment": experiment,
+            "primary_metric": "mean_total_cost",
+        },
+        "candidate": {
+            "family": "direct_policy",
+            "representations": ["centralized_mlp", "decentralized_mlp", "gnn_policy"],
+            "action_shape": action_shape,
+            "allowed_imports": ["torch"],
+            "mutation_scope": ["candidate_policy", "candidate_config"],
+        },
+        "seeds": {
+            "search": str(search),
+            "validation": str(validation),
+            "promotion": str(promotion),
+            "common_random_numbers": True,
+        },
+        "gates": [
+            {
+                "name": "static_scan",
+                "seed_split": "search",
+                "budget": {
+                    "timeout_sec": 5,
+                    "memory_bytes": -1,
+                    "device": "cpu",
+                },
+            },
+            {
+                "name": "tiny_invariant_rollout",
+                "seed_split": "search",
+                "budget": {
+                    "timeout_sec": 60,
+                    "memory_bytes": -1,
+                    "device": device,
+                    "num_envs": 1,
+                    "episode_horizon": 1,
+                },
+            },
+        ],
+    }
+    return _write_yaml(tmp_path / f"discovery_{scenario}_runner.yaml", raw)
+
+
+class _FakeEvaluator:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def __call__(
+        self,
+        discovery_config_path: Path,
+        *,
+        candidate: str,
+        output: Path,
+        gate_name: str | None = None,
+    ) -> DiscoveryEvaluateResult:
+        del discovery_config_path, gate_name
+        output.mkdir(parents=True, exist_ok=True)
+        sequence = len(self.calls)
+        self.calls.append(candidate)
+        score_path = output / "score.json"
+        record_path = output / "candidate_record.json"
+        score = DiscoveryScore(
+            candidate_id=f"eval_{sequence:04d}",
+            status="passed",
+            metrics={
+                "mean_total_cost": float(sequence),
+                "std_total_cost": 0.0,
+                "fill_rate": 1.0,
+                "service_level": 1.0,
+                "var_95": float(sequence),
+                "cvar_95": float(sequence),
+            },
+            seed_split="search",
+            scenario="baseline_structure",
+            runtime_sec=0.0,
+            peak_memory_bytes=0,
+        )
+        record = CandidateRecord(
+            candidate_id=score.candidate_id,
+            family="direct_policy",
+            representation="stub",
+            policy_search_representation="stub",
+            hypothesis="fake evaluator record",
+            hashes=CandidateHashes(
+                candidate_code=f"code_{sequence}",
+                candidate_config=f"config_{sequence}",
+                resolved_config=f"resolved_{sequence}",
+            ),
+            mdp_declaration={},
+            allowed_imports=["torch"],
+            mutation_scope=["candidate_policy", "candidate_config"],
+            budgets=CandidateBudgets(timeout_sec=5, memory_bytes=-1, device="cpu"),
+            prompt_summary="Scenario baseline_structure; Promotion seed IDs are withheld.",
+            artifact_paths={"score": str(score_path), "run_dir": str(output)},
+        )
+        score_path.write_text(
+            json.dumps(score.model_dump(mode="json"), sort_keys=True),
+            encoding="utf-8",
+        )
+        record_path.write_text(
+            json.dumps(record.model_dump(mode="json"), sort_keys=True),
+            encoding="utf-8",
+        )
+        return DiscoveryEvaluateResult(
+            score=score,
+            candidate_record=record,
+            run_dir=output,
+            score_path=score_path,
+            candidate_record_path=record_path,
+        )
+
+
+def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    evaluator = _FakeEvaluator()
+    run_dir = tmp_path / "runner"
+
+    result = run_discovery_runner(
+        config,
+        output=run_dir,
+        max_candidates=100,
+        gate_name="tiny_invariant_rollout",
+        evaluate_fn=evaluator,
+    )
+
+    assert len([node for node in result.nodes if node.evaluated]) == 100
+    assert len(evaluator.calls) == 100
+    assert result.store_path.exists()
+    assert result.summary_path.exists()
+
+    mutation_kinds = {node.mutation_kind for node in result.nodes}
+    assert {"param_mutation", "template_mutation", "config_search", "repair", "llm_edit"} <= (
+        mutation_kinds
+    )
+    representations = {node.policy_search_representation for node in result.nodes}
+    assert {"centralized_mlp", "decentralized_mlp", "gnn_policy"} <= representations
+
+    journal_events = [
+        json.loads(line)["event_type"]
+        for line in result.journal_path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert journal_events.count("candidate_evaluated") == 100
+    assert "999991" not in json.dumps(result.prompt_context, sort_keys=True)
+    assert "999992" not in json.dumps(result.prompt_context, sort_keys=True)
+
+    resumed = run_discovery_runner(
+        config,
+        output=run_dir,
+        max_candidates=100,
+        gate_name="tiny_invariant_rollout",
+        evaluate_fn=evaluator,
+    )
+
+    assert len([node for node in resumed.nodes if node.evaluated]) == 100
+    assert len(evaluator.calls) == 100
+
+
+def test_diversity_selector_retains_best_per_representation() -> None:
+    nodes = [
+        _node("a", 0, "centralized_mlp", 9.0),
+        _node("b", 1, "centralized_mlp", 3.0),
+        _node("c", 2, "decentralized_mlp", 7.0),
+        _node("d", 3, "gnn_policy", 5.0),
+        _node("e", 4, "gnn_policy", 11.0),
+    ]
+
+    selected = DiversitySelector(retention_limit=3).select(nodes)
+
+    assert {node.diversity_key for node in selected} == {
+        "centralized_mlp",
+        "decentralized_mlp",
+        "gnn_policy",
+    }
+    assert {node.node_id for node in selected} == {"b", "c", "d"}
+
+
+def test_runner_ts1_policy_family_templates_smoke_rollout(tmp_path: Path) -> None:
+    config = _discovery_config(
+        tmp_path,
+        scenario="test_structure_1",
+        experiment="configs/experiments/ts1_experiment.yaml",
+        action_shape="(B, 375)",
+    )
+
+    result = run_discovery_runner(
+        config,
+        output=tmp_path / "ts1_runner",
+        max_candidates=7,
+        gate_name="tiny_invariant_rollout",
+    )
+
+    template_nodes = [node for node in result.nodes if node.source_kind == "template"]
+    assert {node.policy_search_representation for node in template_nodes} == {
+        "centralized_mlp",
+        "decentralized_mlp",
+        "gnn_policy",
+    }
+    assert all(node.status == "passed" for node in template_nodes)
+    for node in template_nodes:
+        assert node.score_path is not None
+        score = json.loads(Path(node.score_path).read_text(encoding="utf-8"))
+        assert score["status"] == "passed"
+        assert score["artifacts"]["ts1_readiness"].endswith("ts1_readiness.json")
+
+
+def _node(node_id: str, sequence: int, representation: str, metric: float) -> RunnerNode:
+    return RunnerNode(
+        node_id=node_id,
+        sequence=sequence,
+        generation=0,
+        candidate_ref=f"builtin:{node_id}",
+        source_kind="builtin",
+        family="direct_policy",
+        representation=representation,
+        policy_search_representation=representation,
+        mutation_kind="seed",
+        diversity_key=representation,
+        hypothesis="selector fixture",
+        status="passed",
+        primary_metric=metric,
+    )

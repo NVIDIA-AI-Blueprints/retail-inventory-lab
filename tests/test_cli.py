@@ -44,6 +44,7 @@ class TestCLIHelp:
             "train",
             "evaluate",
             "discover-evaluate",
+            "discover-run",
             "dashboard",
             "sweep",
         ):
@@ -77,6 +78,11 @@ class TestCLIHelp:
         result = runner.invoke(app, ["discover-evaluate", "--help"])
         assert result.exit_code == 0
         assert "candidate" in result.stdout.lower()
+
+    def test_discover_run_help(self) -> None:
+        result = runner.invoke(app, ["discover-run", "--help"])
+        assert result.exit_code == 0
+        assert "max-candidates" in result.stdout.lower()
 
     def test_dashboard_help(self) -> None:
         result = runner.invoke(app, ["dashboard", "--help"])

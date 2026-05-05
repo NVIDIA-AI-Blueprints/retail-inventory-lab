@@ -8,6 +8,7 @@ Commands
 - ``inventory-lab train <experiment.yaml>``
 - ``inventory-lab evaluate <experiment.yaml> [--checkpoint <path>]``
 - ``inventory-lab discover-evaluate <discovery.yaml> --candidate <path|builtin:id>``
+- ``inventory-lab discover-run <discovery.yaml>``
 - ``inventory-lab dashboard <results-dir> [--port PORT]``
 - ``inventory-lab sweep <sweep.yaml>`` (stub)
 """
@@ -284,6 +285,53 @@ def discover_evaluate(
         raise
     except Exception as exc:
         console.print(f"[red]Discovery evaluation failed:[/red] {exc}")
+        raise typer.Exit(code=1) from None
+
+
+@app.command("discover-run")
+def discover_run(
+    discovery_yaml: DiscoveryArg,
+    output: Annotated[
+        Path,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Discovery runner output directory under artifacts/discovery.",
+            file_okay=False,
+        ),
+    ],
+    max_candidates: Annotated[
+        int,
+        typer.Option("--max-candidates", help="Total evaluated candidates to retain in the run."),
+    ] = 100,
+    gate: Annotated[
+        str | None,
+        typer.Option("--gate", help="Optional evaluator gate name for each candidate."),
+    ] = None,
+    resume: Annotated[
+        bool,
+        typer.Option("--resume/--no-resume", help="Resume an existing runner store if present."),
+    ] = True,
+    verbose: VerboseOpt = False,
+) -> None:
+    """Run the Phase 3 resumable discovery candidate loop."""
+    _setup_logging(verbose)
+    from inventory_lab.run import run_discovery_runner
+
+    try:
+        result = run_discovery_runner(
+            discovery_yaml,
+            output=output,
+            max_candidates=max_candidates,
+            gate=gate,
+            resume=resume,
+        )
+        console.print(
+            "[green]Discovery runner finished:[/green] "
+            f"{len(result.nodes)} stored candidates, summary {result.summary_path}"
+        )
+    except Exception as exc:
+        console.print(f"[red]Discovery runner failed:[/red] {exc}")
         raise typer.Exit(code=1) from None
 
 

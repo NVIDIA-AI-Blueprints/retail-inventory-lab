@@ -945,6 +945,26 @@ def run_discover_evaluate(
     )
 
 
+def run_discovery_runner(
+    discovery_yaml: Path,
+    *,
+    output: str | Path,
+    max_candidates: int = 100,
+    gate: str | None = None,
+    resume: bool = True,
+) -> Any:
+    """Run the Phase 3 resumable discovery candidate loop."""
+    from inventory_lab.discovery.runner import run_discovery_runner as _run
+
+    return _run(
+        discovery_yaml,
+        output=Path(output),
+        max_candidates=max_candidates,
+        gate_name=gate,
+        resume=resume,
+    )
+
+
 # ---------------------------------------------------------------------------
 # register-policy (Phase 4: MLflow Model Registry promotion)
 # ---------------------------------------------------------------------------
@@ -1044,6 +1064,7 @@ def run_sweep(
 __all__ = [
     "run_baseline",
     "run_discover_evaluate",
+    "run_discovery_runner",
     "run_evaluate",
     "run_register_policy",
     "run_sweep",

@@ -2,15 +2,15 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 2 - Interfaces And Mutation Scope
+**Current Phase:** Phase 3 - Discovery Runner MVP
 
 **Status:** Complete
 
-**Completed:** Phase 2 - Interfaces And Mutation Scope
+**Completed:** Phase 3 - Discovery Runner MVP
 
-**Next Phase:** Phase 3 - Discovery Runner MVP
+**Next Phase:** Phase 4 - Staged Experiment Tree
 
-Work on Phase 3 only after a human explicitly approves moving to the next
+Work on Phase 4 only after a human explicitly approves moving to the next
 phase.
 
 ## Purpose
@@ -243,6 +243,8 @@ Goal: support useful candidate forms without broad or ambiguous mutation.
   define target evaluation, and analysis cannot mutate logged simulator outputs.
 
 ### Phase 3 - Discovery Runner MVP
+
+**Status:** Complete
 
 Goal: create a resumable candidate loop with pluggable mutation and
 diversity-aware retention.

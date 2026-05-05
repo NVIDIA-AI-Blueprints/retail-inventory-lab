@@ -11,6 +11,7 @@ from .interfaces import (
 )
 from .models import CandidateRecord, DiscoveryScore
 from .representations import decode_candidate_action
+from .runner import DiscoveryRunnerResult, run_discovery_runner
 
 __all__ = [
     "Analyzer",
@@ -20,10 +21,12 @@ __all__ = [
     "Curriculum",
     "DirectPolicyCandidate",
     "DiscoveryEvaluateResult",
+    "DiscoveryRunnerResult",
     "DiscoveryScore",
     "RewardShaper",
     "TrainableCandidate",
     "decode_candidate_action",
     "map_training_failure",
     "run_discover_evaluate",
+    "run_discovery_runner",
 ]
