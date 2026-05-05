@@ -6,12 +6,15 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 COMMIT_MSG_HOOK = REPO_ROOT / ".githooks" / "commit-msg"
 
 
-def _run_hook(commit_message: Path, agent: str | None) -> None:
+def _run_hook(commit_message: Path, agent: str | None, default_agent: str = "") -> None:
     env = os.environ.copy()
     if agent is None:
         env.pop("INVENTORY_LAB_AGENT", None)
     else:
         env["INVENTORY_LAB_AGENT"] = agent
+    env["GIT_CONFIG_COUNT"] = "1"
+    env["GIT_CONFIG_KEY_0"] = "inventory-lab.agent"
+    env["GIT_CONFIG_VALUE_0"] = default_agent
 
     subprocess.run([str(COMMIT_MSG_HOOK), str(commit_message)], cwd=REPO_ROOT, env=env, check=True)
 
@@ -48,4 +51,27 @@ def test_commit_msg_hook_skips_attribution_when_agent_is_unset(tmp_path: Path) -
 
     content = commit_message.read_text(encoding="utf-8")
     assert "Co-authored-by: Claude <claude@anthropic.com>" not in content
+    assert "Co-authored-by: Codex <noreply@openai.com>" not in content
+
+
+def test_commit_msg_hook_uses_git_config_default_when_env_unset(tmp_path: Path) -> None:
+    commit_message = tmp_path / "COMMIT_EDITMSG"
+    commit_message.write_text("docs: update workflow\n", encoding="utf-8")
+
+    _run_hook(commit_message, None, default_agent="codex")
+    _run_hook(commit_message, None, default_agent="codex")
+
+    content = commit_message.read_text(encoding="utf-8")
+    assert "Co-authored-by: Claude <claude@anthropic.com>" not in content
+    assert content.count("Co-authored-by: Codex <noreply@openai.com>") == 1
+
+
+def test_commit_msg_hook_env_overrides_git_config_default(tmp_path: Path) -> None:
+    commit_message = tmp_path / "COMMIT_EDITMSG"
+    commit_message.write_text("docs: update workflow\n", encoding="utf-8")
+
+    _run_hook(commit_message, "claude", default_agent="codex")
+
+    content = commit_message.read_text(encoding="utf-8")
+    assert content.count("Co-authored-by: Claude <claude@anthropic.com>") == 1
     assert "Co-authored-by: Codex <noreply@openai.com>" not in content

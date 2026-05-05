@@ -5,10 +5,16 @@
 # Uses git interpret-trailers which correctly places the trailer after a
 # blank line separator and is idempotent (won't duplicate an existing trailer).
 #
-# Set INVENTORY_LAB_AGENT=claude or INVENTORY_LAB_AGENT=codex before committing.
-# If unset, no agent co-author trailer is added.
+# Set INVENTORY_LAB_AGENT=claude or INVENTORY_LAB_AGENT=codex before committing
+# to override the repo-local default:
+#
+#   git config inventory-lab.agent codex
+#
+# If both the environment variable and git config are unset, no agent
+# co-author trailer is added.
 
-agent=$(printf '%s' "${INVENTORY_LAB_AGENT:-}" | tr '[:upper:]' '[:lower:]')
+agent=${INVENTORY_LAB_AGENT:-$(git config --get inventory-lab.agent || true)}
+agent=$(printf '%s' "$agent" | tr '[:upper:]' '[:lower:]')
 trailer=""
 
 case "$agent" in
