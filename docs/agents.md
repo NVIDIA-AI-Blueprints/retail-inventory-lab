@@ -109,6 +109,16 @@ Never include the credential value in prompts, manifests, logs, artifacts,
 examples, or generated candidate context; documentation may mention only the
 variable name.
 
+Smoke-test findings from 2026-05-05:
+
+- All three default remote profiles authenticated and returned HTTP 200 through
+  the NVIDIA Inference API using `inf_key`.
+- `openai/openai/gpt-5.5` rejected `temperature: 0`; use provider-default
+  temperature unless the serving contract documents support for other values.
+- `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` may spend small response budgets in
+  `reasoning_content`; smoke probes should allow enough `max_tokens` for final
+  `content`.
+
 Use NeMo Agent Toolkit as the default orchestration wrapper for multi-agent
 workflow composition. NAT workflow `llms` entries should bind to the remote
 model profiles above, and workflow functions/tools should consume explicit
