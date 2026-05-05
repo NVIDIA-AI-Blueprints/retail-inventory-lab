@@ -2,15 +2,15 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 5 - Multi-Fidelity Gates
+**Current Phase:** Phase 6 - Throughput Scaling
 
 **Status:** Complete
 
 **Completed:** Phase 5 - Multi-Fidelity Gates
 
-**Next Phase:** Phase 6 - Throughput Scaling
+**Next Phase:** Phase 7 - Human Promotion
 
-Work on Phase 6 only after a human explicitly approves moving to the next
+Work on Phase 7 only after a human explicitly approves moving to the next
 phase.
 
 ## Purpose
@@ -294,6 +294,8 @@ Goal: reject bad candidates cheaply and reserve GPU budget for promising ones.
   held-out seeds and configurable budgets.
 
 ### Phase 6 - Throughput Scaling
+
+**Status:** Complete
 
 Goal: improve candidate throughput after single-GPU correctness and profiling.
 

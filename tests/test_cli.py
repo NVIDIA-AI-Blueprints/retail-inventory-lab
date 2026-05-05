@@ -83,6 +83,7 @@ class TestCLIHelp:
         result = runner.invoke(app, ["discover-run", "--help"])
         assert result.exit_code == 0
         assert "max-candidates" in result.stdout.lower()
+        assert "max-workers" in result.stdout.lower()
 
     def test_dashboard_help(self) -> None:
         result = runner.invoke(app, ["dashboard", "--help"])

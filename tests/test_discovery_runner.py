@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -201,6 +203,84 @@ class _FakeEvaluator:
         )
 
 
+class _ConcurrentFakeEvaluator:
+    def __init__(self, *, delay_sec: float = 0.02) -> None:
+        self.calls: list[str] = []
+        self.delay_sec = delay_sec
+        self.active = 0
+        self.max_active = 0
+        self.lock = threading.Lock()
+
+    def __call__(
+        self,
+        discovery_config_path: Path,
+        *,
+        candidate: str,
+        output: Path,
+        gate_name: str | None = None,
+    ) -> DiscoveryEvaluateResult:
+        del discovery_config_path, gate_name
+        with self.lock:
+            sequence = len(self.calls)
+            self.calls.append(candidate)
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+        try:
+            time.sleep(self.delay_sec)
+            output.mkdir(parents=True, exist_ok=True)
+            score_path = output / "score.json"
+            record_path = output / "candidate_record.json"
+            failed = sequence == 1
+            score = DiscoveryScore(
+                candidate_id=f"eval_{sequence:04d}",
+                status="failed" if failed else "passed",
+                metrics={} if failed else {"mean_total_cost": float(sequence)},
+                seed_split="search",
+                scenario="baseline_structure",
+                failure_category="timeout" if failed else None,
+                failure_reason="fake timeout" if failed else None,
+                runtime_sec=float(sequence + 1),
+                peak_memory_bytes=(sequence + 1) * 1024,
+            )
+            record = CandidateRecord(
+                candidate_id=score.candidate_id,
+                family="direct_policy",
+                representation="stub",
+                policy_search_representation="stub",
+                hypothesis="concurrent fake evaluator record",
+                hashes=CandidateHashes(
+                    candidate_code=f"code_{sequence}",
+                    candidate_config=f"config_{sequence}",
+                    resolved_config=f"resolved_{sequence}",
+                ),
+                mdp_declaration={},
+                allowed_imports=["torch"],
+                mutation_scope=["candidate_policy", "candidate_config"],
+                budgets=CandidateBudgets(timeout_sec=5, memory_bytes=-1, device="cuda:0"),
+                expected_device="cuda:0",
+                prompt_summary="Scenario baseline_structure; Promotion seed IDs are withheld.",
+                artifact_paths={"score": str(score_path), "run_dir": str(output)},
+            )
+            score_path.write_text(
+                json.dumps(score.model_dump(mode="json"), sort_keys=True),
+                encoding="utf-8",
+            )
+            record_path.write_text(
+                json.dumps(record.model_dump(mode="json"), sort_keys=True),
+                encoding="utf-8",
+            )
+            return DiscoveryEvaluateResult(
+                score=score,
+                candidate_record=record,
+                run_dir=output,
+                score_path=score_path,
+                candidate_record_path=record_path,
+            )
+        finally:
+            with self.lock:
+                self.active -= 1
+
+
 def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> None:
     config = _discovery_config(tmp_path)
     evaluator = _FakeEvaluator()
@@ -244,6 +324,65 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
 
     assert len([node for node in resumed.nodes if node.evaluated]) == 100
     assert len(evaluator.calls) == 100
+
+
+def test_runner_local_concurrency_writes_throughput_and_resumes(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    evaluator = _ConcurrentFakeEvaluator()
+    run_dir = tmp_path / "concurrent_runner"
+
+    result = run_discovery_runner(
+        config,
+        output=run_dir,
+        max_candidates=6,
+        gate_name="tiny_invariant_rollout",
+        max_workers=3,
+        evaluate_fn=evaluator,
+    )
+
+    assert len([node for node in result.nodes if node.evaluated]) == 6
+    assert len(evaluator.calls) == 6
+    assert evaluator.max_active > 1
+    assert result.throughput_path.exists()
+
+    throughput = json.loads(result.throughput_path.read_text(encoding="utf-8"))
+    assert throughput["execution"]["mode"] == "local"
+    assert throughput["execution"]["max_workers"] == 3
+    assert throughput["execution"]["executor_type"] == "thread"
+    assert throughput["evaluated_count"] == 6
+    assert throughput["evaluated_this_run"] == 6
+    assert throughput["passed_count"] == 5
+    assert throughput["failed_count"] == 1
+    assert throughput["valid_rate"] == pytest.approx(5 / 6)
+    assert throughput["timeout_rate"] == pytest.approx(1 / 6)
+    assert throughput["failure_categories"] == {"timeout": 1}
+    assert throughput["diversity"]["unique_keys"] >= 1
+    assert throughput["candidates_per_hour"] > 0
+    assert throughput["gpu_runtime_sec_total"] == pytest.approx(21.0)
+    assert throughput["gpu_hours_per_valid_candidate"] == pytest.approx((21.0 / 3600.0) / 5)
+    assert throughput["runtime"]["candidate_runtime_sec_total"] == pytest.approx(21.0)
+    assert throughput["memory"]["peak_memory_bytes_max"] == 6144
+    assert "cuda_available" in throughput["gpu_visibility"]
+    assert "device_count" in throughput["gpu_visibility"]
+
+    summary = json.loads(result.summary_path.read_text(encoding="utf-8"))
+    assert summary["throughput_summary_path"] == str(result.throughput_path)
+    assert summary["throughput"]["failure_categories"] == {"timeout": 1}
+
+    resumed = run_discovery_runner(
+        config,
+        output=run_dir,
+        max_candidates=6,
+        gate_name="tiny_invariant_rollout",
+        max_workers=3,
+        evaluate_fn=evaluator,
+    )
+
+    assert len([node for node in resumed.nodes if node.evaluated]) == 6
+    assert len(evaluator.calls) == 6
+    resumed_throughput = json.loads(resumed.throughput_path.read_text(encoding="utf-8"))
+    assert resumed_throughput["existing_evaluated"] == 6
+    assert resumed_throughput["evaluated_this_run"] == 0
 
 
 def test_diversity_selector_retains_best_per_representation() -> None:

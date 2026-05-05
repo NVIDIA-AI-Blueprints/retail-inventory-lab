@@ -9,14 +9,23 @@ from __future__ import annotations
 
 import hashlib
 import json
+import multiprocessing as mp
 import time
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    Future,
+    ProcessPoolExecutor,
+    ThreadPoolExecutor,
+    wait,
+)
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+import torch
 from pydantic import BaseModel, ConfigDict, Field
 
 from inventory_lab.config.discovery import DiscoveryConfig
@@ -66,6 +75,9 @@ class RunnerNode(BaseModel):
     candidate_record_path: str | None = None
     run_dir: str | None = None
     prompt_summary: str | None = None
+    runtime_sec: float | None = None
+    peak_memory_bytes: int | None = None
+    expected_device: str | None = None
 
     @property
     def evaluated(self) -> bool:
@@ -101,6 +113,7 @@ class DiscoveryRunnerResult:
     summary_path: Path
     store_path: Path
     journal_path: Path
+    throughput_path: Path
     experiment_tree_path: Path
     automated_review_path: Path
 
@@ -408,18 +421,23 @@ def run_discovery_runner(
     max_candidates: int = 100,
     gate_name: str | None = None,
     resume: bool = True,
+    max_workers: int = 1,
     selector: DiversitySelector | None = None,
     mutation_engine: CandidateMutationEngine | None = None,
     evaluate_fn: EvaluateCandidateFn = run_discover_evaluate,
 ) -> DiscoveryRunnerResult:
-    """Run a resumable Phase 3 candidate loop.
+    """Run a resumable candidate loop with optional local concurrency.
 
     ``max_candidates`` counts evaluated candidates. If a previous store is
     present and ``resume`` is true, already evaluated nodes are retained and only
-    missing work is scheduled.
+    missing work is scheduled. ``max_workers`` controls local evaluator
+    concurrency; it does not change simulator, seed, scoring, or artifact
+    semantics.
     """
     if max_candidates <= 0:
         raise ValueError("max_candidates must be positive")
+    if max_workers <= 0:
+        raise ValueError("max_workers must be positive")
 
     start = time.perf_counter()
     discovery_config = load_discovery_config(discovery_config_path)
@@ -427,6 +445,8 @@ def run_discovery_runner(
     journal = DiscoveryJournal(output / "journal.jsonl")
     active_selector = selector or DiversitySelector()
     active_mutation_engine = mutation_engine or StubMutationEngine()
+    existing_evaluated = store.evaluated_count()
+    gpu_visibility = _gpu_visibility_metadata()
     journal.append(
         "runner_started",
         {
@@ -434,52 +454,24 @@ def run_discovery_runner(
             "max_candidates": max_candidates,
             "gate_name": gate_name,
             "resume": resume,
-            "existing_evaluated": store.evaluated_count(),
+            "max_workers": max_workers,
+            "existing_evaluated": existing_evaluated,
+            "gpu_visibility": gpu_visibility,
         },
     )
 
-    while store.evaluated_count() < max_candidates:
-        pending = store.pending()
-        if pending:
-            node = sorted(pending, key=lambda candidate: candidate.sequence)[0]
-        else:
-            plan = active_mutation_engine.make_candidate(
-                sequence=store.next_sequence(),
-                discovery_config=discovery_config,
-                store=store,
-                selector=active_selector,
-            )
-            node = _node_from_plan(plan)
-            store.upsert(node)
-            journal.append(
-                "candidate_generated",
-                {
-                    "node_id": node.node_id,
-                    "candidate_ref": node.candidate_ref,
-                    "representation": node.representation,
-                    "mutation_kind": node.mutation_kind,
-                    "parent_ids": node.parent_ids,
-                },
-            )
-
-        result = evaluate_fn(
-            discovery_config_path,
-            candidate=node.candidate_ref,
-            output=store.evaluation_dir(node),
-            gate_name=gate_name,
-        )
-        node = _node_with_result(node, result)
-        store.upsert(node)
-        journal.append(
-            "candidate_evaluated",
-            {
-                "node_id": node.node_id,
-                "status": node.status,
-                "primary_metric": node.primary_metric,
-                "failure_category": node.failure_category,
-                "score_path": node.score_path,
-            },
-        )
+    executor_type = _run_local_evaluation_loop(
+        discovery_config_path=discovery_config_path,
+        discovery_config=discovery_config,
+        store=store,
+        journal=journal,
+        max_candidates=max_candidates,
+        gate_name=gate_name,
+        max_workers=max_workers,
+        selector=active_selector,
+        mutation_engine=active_mutation_engine,
+        evaluate_fn=evaluate_fn,
+    )
 
     selected = active_selector.select(store.nodes)
     experiment_tree = build_experiment_tree_from_runner(
@@ -503,6 +495,20 @@ def run_discovery_runner(
         },
     )
     prompt_context = build_prompt_context(discovery_config, store.nodes, selected)
+    runtime_sec = time.perf_counter() - start
+    throughput = _build_throughput_summary(
+        discovery_config=discovery_config,
+        nodes=store.nodes,
+        selected=selected,
+        max_candidates=max_candidates,
+        existing_evaluated=existing_evaluated,
+        max_workers=max_workers,
+        executor_type=executor_type,
+        runtime_sec=runtime_sec,
+        gpu_visibility=gpu_visibility,
+    )
+    throughput_path = output / "throughput_summary.json"
+    _write_json(throughput_path, throughput)
     summary_path = output / "run_summary.json"
     _write_json(
         summary_path,
@@ -519,7 +525,9 @@ def run_discovery_runner(
             "experiment_tree_path": str(experiment_tree.path),
             "automated_review_path": str(automated_review_path),
             "automated_review_status": automated_review.status,
-            "runtime_sec": time.perf_counter() - start,
+            "throughput_summary_path": str(throughput_path),
+            "throughput": throughput,
+            "runtime_sec": runtime_sec,
         },
     )
     journal.append(
@@ -528,6 +536,7 @@ def run_discovery_runner(
             "evaluated_count": store.evaluated_count(),
             "selected_node_ids": [node.node_id for node in selected],
             "summary_path": str(summary_path),
+            "throughput_summary_path": str(throughput_path),
         },
     )
     return DiscoveryRunnerResult(
@@ -538,6 +547,7 @@ def run_discovery_runner(
         summary_path=summary_path,
         store_path=store.path,
         journal_path=journal.path,
+        throughput_path=throughput_path,
         experiment_tree_path=experiment_tree.path,
         automated_review_path=automated_review_path,
     )
@@ -616,6 +626,9 @@ def _node_with_result(node: RunnerNode, result: DiscoveryEvaluateResult) -> Runn
     score = result.score
     metric = score.metrics.get(score.primary_metric)
     status: RunnerNodeStatus = "passed" if score.status == "passed" else "failed"
+    expected_device = (
+        result.candidate_record.expected_device or result.candidate_record.budgets.device
+    )
     return node.model_copy(
         update={
             "status": status,
@@ -627,8 +640,328 @@ def _node_with_result(node: RunnerNode, result: DiscoveryEvaluateResult) -> Runn
             "candidate_record_path": str(result.candidate_record_path),
             "run_dir": str(result.run_dir),
             "prompt_summary": result.candidate_record.prompt_summary,
+            "runtime_sec": score.runtime_sec,
+            "peak_memory_bytes": score.peak_memory_bytes,
+            "expected_device": expected_device,
         }
     )
+
+
+def _run_local_evaluation_loop(
+    *,
+    discovery_config_path: Path,
+    discovery_config: DiscoveryConfig,
+    store: CandidateStore,
+    journal: DiscoveryJournal,
+    max_candidates: int,
+    gate_name: str | None,
+    max_workers: int,
+    selector: DiversitySelector,
+    mutation_engine: CandidateMutationEngine,
+    evaluate_fn: EvaluateCandidateFn,
+) -> str:
+    if max_workers == 1:
+        _run_serial_evaluation_loop(
+            discovery_config_path=discovery_config_path,
+            discovery_config=discovery_config,
+            store=store,
+            journal=journal,
+            max_candidates=max_candidates,
+            gate_name=gate_name,
+            selector=selector,
+            mutation_engine=mutation_engine,
+            evaluate_fn=evaluate_fn,
+        )
+        return "serial"
+
+    use_process_pool = evaluate_fn is run_discover_evaluate
+    executor_type = "process" if use_process_pool else "thread"
+    futures: dict[Future[DiscoveryEvaluateResult], RunnerNode] = {}
+    scheduled_ids: set[str] = set()
+    if use_process_pool:
+        pool_context = ProcessPoolExecutor(
+            max_workers=max_workers,
+            mp_context=mp.get_context("spawn"),
+        )
+    else:
+        pool_context = ThreadPoolExecutor(max_workers=max_workers)
+    with pool_context as pool:
+        while store.evaluated_count() < max_candidates:
+            while (
+                len(futures) < max_workers
+                and store.evaluated_count() + len(futures) < max_candidates
+            ):
+                node = _next_node_for_evaluation(
+                    discovery_config=discovery_config,
+                    store=store,
+                    journal=journal,
+                    selector=selector,
+                    mutation_engine=mutation_engine,
+                    scheduled_ids=scheduled_ids,
+                )
+                scheduled_ids.add(node.node_id)
+                if use_process_pool:
+                    future = pool.submit(
+                        _evaluate_candidate_job,
+                        discovery_config_path,
+                        node.candidate_ref,
+                        store.evaluation_dir(node),
+                        gate_name,
+                    )
+                else:
+                    future = pool.submit(
+                        evaluate_fn,
+                        discovery_config_path,
+                        candidate=node.candidate_ref,
+                        output=store.evaluation_dir(node),
+                        gate_name=gate_name,
+                    )
+                futures[future] = node
+                journal.append(
+                    "candidate_evaluation_started",
+                    {
+                        "node_id": node.node_id,
+                        "candidate_ref": node.candidate_ref,
+                        "evaluation_dir": str(store.evaluation_dir(node)),
+                    },
+                )
+
+            if not futures:
+                break
+            done, _ = wait(futures, return_when=FIRST_COMPLETED)
+            for future in sorted(done, key=lambda item: futures[item].sequence):
+                node = futures.pop(future)
+                scheduled_ids.remove(node.node_id)
+                result = future.result()
+                _record_evaluation_result(store, journal, node, result)
+    return executor_type
+
+
+def _run_serial_evaluation_loop(
+    *,
+    discovery_config_path: Path,
+    discovery_config: DiscoveryConfig,
+    store: CandidateStore,
+    journal: DiscoveryJournal,
+    max_candidates: int,
+    gate_name: str | None,
+    selector: DiversitySelector,
+    mutation_engine: CandidateMutationEngine,
+    evaluate_fn: EvaluateCandidateFn,
+) -> None:
+    scheduled_ids: set[str] = set()
+    while store.evaluated_count() < max_candidates:
+        node = _next_node_for_evaluation(
+            discovery_config=discovery_config,
+            store=store,
+            journal=journal,
+            selector=selector,
+            mutation_engine=mutation_engine,
+            scheduled_ids=scheduled_ids,
+        )
+        journal.append(
+            "candidate_evaluation_started",
+            {
+                "node_id": node.node_id,
+                "candidate_ref": node.candidate_ref,
+                "evaluation_dir": str(store.evaluation_dir(node)),
+            },
+        )
+        result = evaluate_fn(
+            discovery_config_path,
+            candidate=node.candidate_ref,
+            output=store.evaluation_dir(node),
+            gate_name=gate_name,
+        )
+        _record_evaluation_result(store, journal, node, result)
+
+
+def _evaluate_candidate_job(
+    discovery_config_path: Path,
+    candidate: str,
+    output: Path,
+    gate_name: str | None,
+) -> DiscoveryEvaluateResult:
+    return run_discover_evaluate(
+        discovery_config_path,
+        candidate=candidate,
+        output=output,
+        gate_name=gate_name,
+    )
+
+
+def _record_evaluation_result(
+    store: CandidateStore,
+    journal: DiscoveryJournal,
+    node: RunnerNode,
+    result: DiscoveryEvaluateResult,
+) -> None:
+    evaluated_node = _node_with_result(node, result)
+    store.upsert(evaluated_node)
+    journal.append(
+        "candidate_evaluated",
+        {
+            "node_id": evaluated_node.node_id,
+            "status": evaluated_node.status,
+            "primary_metric": evaluated_node.primary_metric,
+            "failure_category": evaluated_node.failure_category,
+            "score_path": evaluated_node.score_path,
+            "runtime_sec": evaluated_node.runtime_sec,
+            "peak_memory_bytes": evaluated_node.peak_memory_bytes,
+        },
+    )
+
+
+def _next_node_for_evaluation(
+    *,
+    discovery_config: DiscoveryConfig,
+    store: CandidateStore,
+    journal: DiscoveryJournal,
+    selector: DiversitySelector,
+    mutation_engine: CandidateMutationEngine,
+    scheduled_ids: set[str],
+) -> RunnerNode:
+    pending = [node for node in store.pending() if node.node_id not in scheduled_ids]
+    if pending:
+        return sorted(pending, key=lambda candidate: candidate.sequence)[0]
+
+    plan = mutation_engine.make_candidate(
+        sequence=store.next_sequence(),
+        discovery_config=discovery_config,
+        store=store,
+        selector=selector,
+    )
+    node = _node_from_plan(plan)
+    store.upsert(node)
+    journal.append(
+        "candidate_generated",
+        {
+            "node_id": node.node_id,
+            "candidate_ref": node.candidate_ref,
+            "representation": node.representation,
+            "mutation_kind": node.mutation_kind,
+            "parent_ids": node.parent_ids,
+        },
+    )
+    return node
+
+
+def _build_throughput_summary(
+    *,
+    discovery_config: DiscoveryConfig,
+    nodes: list[RunnerNode],
+    selected: list[RunnerNode],
+    max_candidates: int,
+    existing_evaluated: int,
+    max_workers: int,
+    executor_type: str,
+    runtime_sec: float,
+    gpu_visibility: dict[str, Any],
+) -> dict[str, Any]:
+    evaluated = [node for node in nodes if node.evaluated]
+    passed = [node for node in evaluated if node.status == "passed"]
+    failed = [node for node in evaluated if node.status == "failed"]
+    failure_counts = Counter(node.failure_category or "unknown" for node in failed)
+    diversity_counts = Counter(node.diversity_key for node in evaluated)
+    runtime_values = [node.runtime_sec for node in evaluated if node.runtime_sec is not None]
+    memory_values = [
+        node.peak_memory_bytes for node in evaluated if node.peak_memory_bytes is not None
+    ]
+    gpu_runtime_sec = sum(
+        node.runtime_sec or 0.0
+        for node in evaluated
+        if _is_cuda_device(node.expected_device)
+    )
+    evaluated_this_run = max(0, len(evaluated) - existing_evaluated)
+    candidates_per_hour = (
+        evaluated_this_run / (runtime_sec / 3600.0) if runtime_sec > 0 else None
+    )
+    gpu_hours_per_valid_candidate = (
+        (gpu_runtime_sec / 3600.0) / len(passed) if passed else None
+    )
+    return {
+        "schema_version": 1,
+        "scenario": discovery_config.target.scenario,
+        "primary_metric": discovery_config.target.primary_metric,
+        "execution": {
+            "mode": "local",
+            "max_workers": max_workers,
+            "executor_type": executor_type,
+            "distributed_scheduler": None,
+            "distributed_gpu_visibility_required": True,
+        },
+        "max_candidates": max_candidates,
+        "existing_evaluated": existing_evaluated,
+        "evaluated_count": len(evaluated),
+        "evaluated_this_run": evaluated_this_run,
+        "passed_count": len(passed),
+        "failed_count": len(failed),
+        "valid_rate": _rate(len(passed), len(evaluated)),
+        "timeout_rate": _rate(failure_counts.get("timeout", 0), len(evaluated)),
+        "failure_categories": dict(sorted(failure_counts.items())),
+        "diversity": {
+            "unique_keys": len(diversity_counts),
+            "by_key": dict(sorted(diversity_counts.items())),
+            "selected_node_ids": [node.node_id for node in selected],
+        },
+        "candidates_per_hour": candidates_per_hour,
+        "gpu_runtime_sec_total": gpu_runtime_sec,
+        "gpu_hours_per_valid_candidate": gpu_hours_per_valid_candidate,
+        "runtime": {
+            "wall_clock_sec": runtime_sec,
+            "candidate_runtime_sec_total": sum(runtime_values),
+            "candidate_runtime_sec_mean": _mean(runtime_values),
+            "candidate_runtime_sec_max": max(runtime_values) if runtime_values else None,
+        },
+        "memory": {
+            "peak_memory_bytes_max": max(memory_values) if memory_values else None,
+            "peak_memory_bytes_mean": _mean(memory_values),
+        },
+        "gpu_visibility": gpu_visibility,
+    }
+
+
+def _gpu_visibility_metadata() -> dict[str, Any]:
+    metadata: dict[str, Any] = {"checked_with": "torch.cuda"}
+    try:
+        available = torch.cuda.is_available()
+        count = torch.cuda.device_count()
+        metadata.update(
+            {
+                "cuda_available": available,
+                "device_count": count,
+                "devices": [
+                    {"index": idx, "name": torch.cuda.get_device_name(idx)}
+                    for idx in range(count)
+                ],
+            }
+        )
+    except Exception as exc:  # pragma: no cover - defensive hardware probe path
+        metadata.update(
+            {
+                "cuda_available": False,
+                "device_count": 0,
+                "devices": [],
+                "error": f"{type(exc).__name__}: {exc}",
+            }
+        )
+    return metadata
+
+
+def _is_cuda_device(device: str | None) -> bool:
+    return device is not None and device.startswith("cuda")
+
+
+def _rate(numerator: int, denominator: int) -> float | None:
+    if denominator <= 0:
+        return None
+    return numerator / denominator
+
+
+def _mean(values: list[float] | list[int]) -> float | None:
+    if not values:
+        return None
+    return float(sum(values) / len(values))
 
 
 def _node_rank_key(node: RunnerNode) -> tuple[int, float, int]:

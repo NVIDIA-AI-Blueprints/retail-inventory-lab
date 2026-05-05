@@ -952,6 +952,7 @@ def run_discovery_runner(
     max_candidates: int = 100,
     gate: str | None = None,
     resume: bool = True,
+    max_workers: int = 1,
 ) -> Any:
     """Run the discovery candidate loop and Phase 4 experiment-tree artifacts."""
     from inventory_lab.discovery.runner import run_discovery_runner as _run
@@ -962,6 +963,7 @@ def run_discovery_runner(
         max_candidates=max_candidates,
         gate_name=gate,
         resume=resume,
+        max_workers=max_workers,
     )
 
 

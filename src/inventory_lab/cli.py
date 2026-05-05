@@ -304,6 +304,10 @@ def discover_run(
         int,
         typer.Option("--max-candidates", help="Total evaluated candidates to retain in the run."),
     ] = 100,
+    max_workers: Annotated[
+        int,
+        typer.Option("--max-workers", help="Local evaluator workers for concurrent candidates."),
+    ] = 1,
     gate: Annotated[
         str | None,
         typer.Option("--gate", help="Optional evaluator gate name for each candidate."),
@@ -325,6 +329,7 @@ def discover_run(
             max_candidates=max_candidates,
             gate=gate,
             resume=resume,
+            max_workers=max_workers,
         )
         console.print(
             "[green]Discovery runner finished:[/green] "

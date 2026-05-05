@@ -191,7 +191,18 @@ uv run inventory-lab discover-evaluate \
   --candidate builtin:no_order \
   --gate tiny_invariant_rollout \
   --output artifacts/discovery/no_order_smoke
+
+# Run a resumable discovery loop with controlled local evaluator concurrency.
+uv run inventory-lab discover-run configs/discovery/baseline.yaml \
+  --output artifacts/discovery/ts1_run \
+  --max-candidates 20 \
+  --max-workers 2 \
+  --resume
 ```
+
+`discover-run` writes `candidate_store.json`, `journal.jsonl`,
+`experiment_tree.json`, `automated_review.json`, `run_summary.json`, and
+`throughput_summary.json` under the chosen output directory.
 
 ## Running Tests
 
