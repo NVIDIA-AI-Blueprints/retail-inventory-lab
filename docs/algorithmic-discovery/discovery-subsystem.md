@@ -20,7 +20,8 @@ The implementation namespace is **discovery**:
 - `tests/test_discovery_*.py` for discovery-focused tests.
 - `artifacts/discovery/` for node records, manifests, candidate snapshots,
   journals, logs, and score artifacts.
-- CLI entry point: `inventory-lab discover-evaluate`.
+- CLI entry points: `inventory-lab discover-evaluate`,
+  `inventory-lab discover-run`, and `inventory-lab discover-promote`.
 
 AlphaEvolve and ADRS are conceptual references. Historical `evolution` names
 are not new implementation paths unless a human explicitly reintroduces them.
@@ -476,6 +477,13 @@ A champion can be proposed for a normal PR only when it has:
 - Ablation and replication evidence supporting the claimed mechanism.
 - Validation commands and known failure modes.
 - Human review. No generated candidate merges on search-seed performance alone.
+
+`inventory-lab discover-promote <run-dir> <candidate-node-id>` builds a Phase 7
+review package from existing candidate-store and experiment-tree artifacts. It
+writes `champion_review.json` and `champion_pr.md` under
+`artifacts/discovery/<run_id>/<candidate_id>/`, blocks packages without held-out
+promotion evidence, and redacts hidden promotion seed IDs. The command does not
+approve, merge, or redefine simulator semantics.
 
 ## Phase 0 Exit Checklist
 

@@ -9,6 +9,7 @@ Commands
 - ``inventory-lab evaluate <experiment.yaml> [--checkpoint <path>]``
 - ``inventory-lab discover-evaluate <discovery.yaml> --candidate <path|builtin:id>``
 - ``inventory-lab discover-run <discovery.yaml>``
+- ``inventory-lab discover-promote <run-dir> <candidate-node-id>``
 - ``inventory-lab dashboard <results-dir> [--port PORT]``
 - ``inventory-lab sweep <sweep.yaml>`` (stub)
 """
@@ -58,6 +59,40 @@ RequiredOutputDirOpt = Annotated[
 ]
 DiscoveryArg = Annotated[
     Path, typer.Argument(help="Path to discovery YAML file.", exists=True, readable=True)
+]
+DiscoveryRunDirArg = Annotated[
+    Path,
+    typer.Argument(
+        help="Discovery run directory containing candidate and experiment-tree artifacts.",
+        exists=True,
+        file_okay=False,
+        dir_okay=True,
+        readable=True,
+    ),
+]
+CandidateNodeArg = Annotated[
+    str,
+    typer.Argument(help="Runner candidate node id to package for human promotion review."),
+]
+PromotionOutputOpt = Annotated[
+    Path | None,
+    typer.Option(
+        "--output",
+        "-o",
+        help="Output directory for champion_review.json and champion_pr.md.",
+        file_okay=False,
+    ),
+]
+ValidationCommandOpt = Annotated[
+    list[str] | None,
+    typer.Option(
+        "--validation-command",
+        help="Additional validation command to include in the champion PR draft.",
+    ),
+]
+PromotionRiskOpt = Annotated[
+    list[str] | None,
+    typer.Option("--risk", help="Additional known risk to include in the champion PR draft."),
 ]
 
 
@@ -337,6 +372,45 @@ def discover_run(
         )
     except Exception as exc:
         console.print(f"[red]Discovery runner failed:[/red] {exc}")
+        raise typer.Exit(code=1) from None
+
+
+@app.command("discover-promote")
+def discover_promote(
+    run_dir: DiscoveryRunDirArg,
+    candidate_node_id: CandidateNodeArg,
+    output: PromotionOutputOpt = None,
+    validation_command: ValidationCommandOpt = None,
+    risk: PromotionRiskOpt = None,
+    verbose: VerboseOpt = False,
+) -> None:
+    """Build Phase 7 champion promotion review artifacts."""
+    _setup_logging(verbose)
+    from inventory_lab.run import run_discovery_promote
+
+    try:
+        result = run_discovery_promote(
+            run_dir,
+            candidate_node_id=candidate_node_id,
+            output=output,
+            validation_commands=validation_command,
+            risks=risk,
+        )
+        if result.artifact.status == "needs_human_review":
+            console.print(
+                "[green]Champion promotion package ready for human review:[/green] "
+                f"{result.pr_body_path}"
+            )
+        else:
+            console.print(
+                "[red]Champion promotion package blocked:[/red] "
+                f"{result.review_artifact_path}"
+            )
+            raise typer.Exit(code=1)
+    except typer.Exit:
+        raise
+    except Exception as exc:
+        console.print(f"[red]Discovery promotion failed:[/red] {exc}")
         raise typer.Exit(code=1) from None
 
 

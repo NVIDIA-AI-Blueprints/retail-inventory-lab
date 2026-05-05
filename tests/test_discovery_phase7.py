@@ -1,0 +1,291 @@
+"""Phase 7 champion promotion package tests."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import yaml
+
+from inventory_lab.discovery.experiment_tree import ExperimentTreeNode, ExperimentTreeStore
+from inventory_lab.discovery.models import CandidateBudgets, CandidateHashes, CandidateRecord
+from inventory_lab.discovery.promotion import build_champion_promotion_package
+from inventory_lab.discovery.runner import CandidateStore, RunnerNode
+
+
+def _write_yaml(path: Path, payload: dict) -> Path:
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _seed_bundle(
+    tmp_path: Path,
+    *,
+    name: str,
+    split: str,
+    visible: bool,
+    seeds: list[int],
+) -> Path:
+    return _write_yaml(
+        tmp_path / f"{name}.yaml",
+        {
+            "name": name,
+            "split": split,
+            "candidate_visible": visible,
+            "common_random_numbers": True,
+            "deterministic_stream_replay": True,
+            "seed_ids": seeds,
+            "num_envs": 1,
+            "episode_horizon": 1,
+        },
+    )
+
+
+def _discovery_config(tmp_path: Path) -> Path:
+    search = _seed_bundle(
+        tmp_path,
+        name="search_test",
+        split="search",
+        visible=True,
+        seeds=[11],
+    )
+    validation = _seed_bundle(
+        tmp_path,
+        name="validation_test",
+        split="validation",
+        visible=True,
+        seeds=[33],
+    )
+    promotion = _seed_bundle(
+        tmp_path,
+        name="hidden_promotion_test",
+        split="promotion",
+        visible=False,
+        seeds=[999_991, 999_992],
+    )
+    return _write_yaml(
+        tmp_path / "discovery_phase7.yaml",
+        {
+            "name": "discovery_phase7_test",
+            "schema_version": 1,
+            "artifact_root": "artifacts/discovery",
+            "target": {
+                "scenario": "baseline_structure",
+                "experiment": "configs/experiments/baseline_experiment.yaml",
+                "primary_metric": "mean_total_cost",
+            },
+            "candidate": {
+                "family": "direct_policy",
+                "representations": ["no_order"],
+                "action_shape": "(B, 37)",
+                "allowed_imports": ["torch"],
+                "mutation_scope": ["candidate_policy", "candidate_config"],
+            },
+            "seeds": {
+                "search": str(search),
+                "validation": str(validation),
+                "promotion": str(promotion),
+                "common_random_numbers": True,
+            },
+            "gates": [
+                {
+                    "name": "static_scan",
+                    "seed_split": "search",
+                    "budget": {
+                        "timeout_sec": 5,
+                        "memory_bytes": -1,
+                        "device": "cpu",
+                    },
+                },
+                {
+                    "name": "held_out_promotion",
+                    "kind": "held_out_promotion",
+                    "seed_split": "promotion",
+                    "budget": {
+                        "timeout_sec": 60,
+                        "memory_bytes": -1,
+                        "device": "cpu",
+                        "num_envs": 1,
+                        "episode_horizon": 1,
+                    },
+                },
+            ],
+        },
+    )
+
+
+def test_promotion_package_requires_held_out_evidence(tmp_path: Path) -> None:
+    run_dir, candidate_id = _phase7_run(tmp_path, held_out=False)
+
+    result = build_champion_promotion_package(
+        run_dir,
+        candidate_node_id=candidate_id,
+    )
+
+    assert result.artifact.status == "blocked"
+    assert result.review_artifact_path.exists()
+    assert result.pr_body_path.exists()
+    categories = {finding.category for finding in result.artifact.promotion_findings}
+    assert "missing_held_out_evidence" in categories
+    assert "999991" not in result.review_artifact_path.read_text(encoding="utf-8")
+    assert "999991" not in result.pr_body_path.read_text(encoding="utf-8")
+
+
+def test_promotion_package_writes_review_ready_pr_body(tmp_path: Path) -> None:
+    run_dir, candidate_id = _phase7_run(tmp_path, held_out=True)
+
+    result = build_champion_promotion_package(
+        run_dir,
+        candidate_node_id=candidate_id,
+        validation_commands=["uv run python -m pytest tests/test_discovery_phase7.py"],
+        risks=["Operator must verify champion artifact paths before opening the PR."],
+    )
+
+    assert result.output_dir == run_dir / candidate_id
+    assert result.artifact.status == "needs_human_review"
+    review = json.loads(result.review_artifact_path.read_text(encoding="utf-8"))
+    assert review["human_review_required"] is True
+    assert review["seed_policy"]["held_out_promotion_evidence_present"] is True
+    assert review["mdp_effects"]["declared_changes"] == []
+
+    pr_body = result.pr_body_path.read_text(encoding="utf-8")
+    for section in (
+        "Algorithm Summary",
+        "MDP Effects",
+        "Evidence And Seed Policy",
+        "Baselines And KPIs",
+        "Runtime And Memory",
+        "Ablations And Replication",
+        "Validation Commands",
+        "Failure Modes And Risks",
+    ):
+        assert section in pr_body
+    assert "delta_mean_total_cost=-5.0" in pr_body
+    assert "Promotion seed IDs: hidden and redacted" in pr_body
+    assert "999991" not in pr_body
+
+
+def _phase7_run(tmp_path: Path, *, held_out: bool) -> tuple[Path, str]:
+    run_dir = tmp_path / "run"
+    candidate_id = "candidate_champion"
+    config_path = _discovery_config(tmp_path)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "run_summary.json").write_text(
+        json.dumps({"discovery_config": str(config_path)}),
+        encoding="utf-8",
+    )
+    record_path = _write_candidate_record(run_dir, candidate_id)
+    _write_candidate_store(run_dir, candidate_id, record_path)
+    _write_experiment_tree(run_dir, candidate_id, held_out=held_out)
+    return run_dir, candidate_id
+
+
+def _write_candidate_record(run_dir: Path, candidate_id: str) -> Path:
+    output = run_dir / "evaluations" / candidate_id
+    output.mkdir(parents=True, exist_ok=True)
+    record = CandidateRecord(
+        candidate_id="eval_champion",
+        family="direct_policy",
+        representation="no_order",
+        policy_search_representation="no_order",
+        hypothesis="phase 7 champion fixture",
+        hashes=CandidateHashes(
+            candidate_code="candidate_hash",
+            candidate_config="config_hash",
+            resolved_config="resolved_hash",
+        ),
+        mdp_declaration={
+            "state_variables": {"reads": ["inventory", "pipeline", "time"], "changes": []},
+            "decision_variables": {"reads": ["actions"], "changes": []},
+            "exogenous_information": {"reads": ["demand", "lead_time"], "changes": []},
+            "transition_function": {"reads": [], "changes": []},
+            "objective_function": {"final_metric": "mean_total_cost", "changes": []},
+        },
+        allowed_imports=["torch"],
+        mutation_scope=["candidate_policy", "candidate_config"],
+        budgets=CandidateBudgets(timeout_sec=5, memory_bytes=-1, device="cpu"),
+        prompt_summary="Promotion seed IDs are withheld.",
+        artifact_paths={"run_dir": str(output)},
+    )
+    path = output / "candidate_record.json"
+    path.write_text(
+        json.dumps(record.model_dump(mode="json"), indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _write_candidate_store(run_dir: Path, candidate_id: str, record_path: Path) -> None:
+    score_path = record_path.parent / "score.json"
+    score_path.write_text("{}", encoding="utf-8")
+    store = CandidateStore(run_dir, resume=False)
+    store.upsert(
+        RunnerNode(
+            node_id=candidate_id,
+            sequence=0,
+            generation=0,
+            candidate_ref="builtin:no_order",
+            source_kind="builtin",
+            family="direct_policy",
+            representation="no_order",
+            policy_search_representation="no_order",
+            mutation_kind="seed",
+            diversity_key="no_order",
+            hypothesis="phase 7 champion fixture",
+            status="passed",
+            primary_metric=95.0,
+            evaluator_candidate_id="eval_champion",
+            score_path=str(score_path),
+            candidate_record_path=str(record_path),
+            run_dir=str(record_path.parent),
+            prompt_summary="Promotion seed IDs are withheld.",
+            runtime_sec=1.0,
+            peak_memory_bytes=1024,
+            expected_device="cpu",
+        )
+    )
+
+
+def _write_experiment_tree(run_dir: Path, candidate_id: str, *, held_out: bool) -> None:
+    store = ExperimentTreeStore(run_dir, resume=False)
+    for node_type in ("viability", "main_run", "ablation", "replication", "aggregation"):
+        seed_split = "promotion" if held_out and node_type == "aggregation" else "validation"
+        store.upsert(
+            ExperimentTreeNode(
+                node_id=f"exp_{node_type}_{candidate_id}",
+                node_type=node_type,
+                status="passed",
+                candidate_node_id=candidate_id,
+                evaluator_candidate_id="eval_champion",
+                candidate_ref="builtin:no_order",
+                hypothesis=f"{node_type} evidence fixture",
+                command=(
+                    "inventory-lab discover-evaluate configs/discovery/baseline.yaml "
+                    "--candidate builtin:no_order"
+                ),
+                gate_name="held_out_promotion" if seed_split == "promotion" else "validation",
+                seed_split=seed_split,
+                scenario="baseline_structure",
+                metrics={
+                    "mean_total_cost": 95.0,
+                    "fill_rate": 0.99,
+                    "service_level": 0.98,
+                },
+                baseline_comparisons=[_baseline()],
+                kpi_guardrails={"fill_rate": {"status": "preserved"}}
+                if seed_split == "promotion"
+                else {},
+                runtime_sec=1.0,
+                peak_memory_bytes=2048,
+                artifact_paths={"score": str(run_dir / "score.json")},
+            )
+        )
+
+
+def _baseline() -> dict[str, object]:
+    return {
+        "baseline_id": "ss_policy_baseline",
+        "delta_mean_total_cost": -5.0,
+        "percent_delta_mean_total_cost": -5.0,
+        "common_random_numbers": True,
+    }

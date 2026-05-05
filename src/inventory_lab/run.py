@@ -967,6 +967,26 @@ def run_discovery_runner(
     )
 
 
+def run_discovery_promote(
+    run_dir: Path,
+    *,
+    candidate_node_id: str,
+    output: str | Path | None = None,
+    validation_commands: list[str] | None = None,
+    risks: list[str] | None = None,
+) -> Any:
+    """Build Phase 7 champion promotion review artifacts."""
+    from inventory_lab.discovery.promotion import build_champion_promotion_package
+
+    return build_champion_promotion_package(
+        Path(run_dir),
+        candidate_node_id=candidate_node_id,
+        output=Path(output) if output is not None else None,
+        validation_commands=validation_commands,
+        risks=risks,
+    )
+
+
 # ---------------------------------------------------------------------------
 # register-policy (Phase 4: MLflow Model Registry promotion)
 # ---------------------------------------------------------------------------
@@ -1066,6 +1086,7 @@ def run_sweep(
 __all__ = [
     "run_baseline",
     "run_discover_evaluate",
+    "run_discovery_promote",
     "run_discovery_runner",
     "run_evaluate",
     "run_register_policy",

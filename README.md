@@ -198,11 +198,18 @@ uv run inventory-lab discover-run configs/discovery/baseline.yaml \
   --max-candidates 20 \
   --max-workers 2 \
   --resume
+
+# Build a human-review promotion package for a champion candidate.
+uv run inventory-lab discover-promote \
+  artifacts/discovery/ts1_run \
+  candidate_node_id
 ```
 
 `discover-run` writes `candidate_store.json`, `journal.jsonl`,
 `experiment_tree.json`, `automated_review.json`, `run_summary.json`, and
-`throughput_summary.json` under the chosen output directory.
+`throughput_summary.json` under the chosen output directory. `discover-promote`
+reads those artifacts and writes `champion_review.json` and `champion_pr.md`
+under `artifacts/discovery/<run_id>/<candidate_id>/`.
 
 ## Running Tests
 

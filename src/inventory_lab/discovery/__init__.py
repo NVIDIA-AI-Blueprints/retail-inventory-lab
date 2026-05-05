@@ -19,6 +19,11 @@ from .interfaces import (
     TrainableCandidate,
 )
 from .models import CandidateRecord, DiscoveryScore
+from .promotion import (
+    ChampionPromotionArtifact,
+    ChampionPromotionResult,
+    build_champion_promotion_package,
+)
 from .representations import decode_candidate_action
 from .runner import DiscoveryRunnerResult, run_discovery_runner
 
@@ -28,6 +33,8 @@ __all__ = [
     "CandidateContext",
     "CandidatePolicy",
     "CandidateRecord",
+    "ChampionPromotionArtifact",
+    "ChampionPromotionResult",
     "Curriculum",
     "DirectPolicyCandidate",
     "DiscoveryEvaluateResult",
@@ -39,6 +46,7 @@ __all__ = [
     "ReviewFinding",
     "RewardShaper",
     "TrainableCandidate",
+    "build_champion_promotion_package",
     "build_experiment_tree_from_runner",
     "decode_candidate_action",
     "map_training_failure",
