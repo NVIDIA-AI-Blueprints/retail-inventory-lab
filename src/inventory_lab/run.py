@@ -923,6 +923,29 @@ def run_evaluate(
 
 
 # ---------------------------------------------------------------------------
+# discover-evaluate
+# ---------------------------------------------------------------------------
+
+
+def run_discover_evaluate(
+    discovery_yaml: Path,
+    *,
+    candidate: str,
+    output: str | Path,
+    gate: str | None = None,
+) -> Any:
+    """Run the Phase 1 deterministic discovery evaluator."""
+    from inventory_lab.discovery.evaluator import run_discover_evaluate as _run
+
+    return _run(
+        discovery_yaml,
+        candidate=candidate,
+        output=Path(output),
+        gate_name=gate,
+    )
+
+
+# ---------------------------------------------------------------------------
 # register-policy (Phase 4: MLflow Model Registry promotion)
 # ---------------------------------------------------------------------------
 
@@ -1020,6 +1043,7 @@ def run_sweep(
 
 __all__ = [
     "run_baseline",
+    "run_discover_evaluate",
     "run_evaluate",
     "run_register_policy",
     "run_sweep",

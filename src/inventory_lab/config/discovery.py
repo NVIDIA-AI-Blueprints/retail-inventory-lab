@@ -1,7 +1,7 @@
 """Discovery configuration models.
 
-Phase 0 only anchors the planned discovery schema. The evaluator, candidate
-loader, and score/candidate-record serializers are implemented in later phases.
+These configs define evaluator behavior, candidate boundaries, seed splits,
+gate budgets, and artifact roots for offline discovery.
 """
 
 from __future__ import annotations

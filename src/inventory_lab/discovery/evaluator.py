@@ -1,0 +1,790 @@
+"""Phase 1 deterministic discovery evaluator."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import shutil
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import torch
+import yaml
+
+from inventory_lab.config.discovery import (
+    DiscoveryConfig,
+    DiscoveryGateConfig,
+    DiscoverySeedBundleConfig,
+)
+from inventory_lab.config.experiment import ExperimentConfig, load_experiment
+from inventory_lab.envs.observations import ObservationConfig
+from inventory_lab.evaluation.monte_carlo import MonteCarloResult, run_monte_carlo_evaluation
+from inventory_lab.policies.ss_policy import SSPolicy
+from inventory_lab.run import _resolve_and_validate
+
+from .candidates import (
+    CandidateContext,
+    CandidateRolloutAdapter,
+    LoadedCandidate,
+    build_candidate_context,
+    load_candidate_from_ref,
+)
+from .models import (
+    BaselineComparison,
+    CandidateBudgets,
+    CandidateHashes,
+    CandidateLineage,
+    CandidateRecord,
+    DiscoveryScore,
+    FailureCategory,
+    GateResult,
+)
+from .runtime_guard import CandidateExecutionError, candidate_runtime_guard, time_limit
+from .static_scan import StaticScanResult, scan_candidate_file
+
+
+@dataclass(frozen=True)
+class DiscoveryEvaluateResult:
+    """Returned by ``run_discover_evaluate``."""
+
+    score: DiscoveryScore
+    candidate_record: CandidateRecord
+    run_dir: Path
+    score_path: Path
+    candidate_record_path: Path
+
+
+def run_discover_evaluate(
+    discovery_config_path: Path,
+    *,
+    candidate: str,
+    output: Path,
+    gate_name: str | None = None,
+) -> DiscoveryEvaluateResult:
+    """Evaluate one discovery candidate and write score/record artifacts."""
+    wall_start = time.perf_counter()
+    discovery_config = load_discovery_config(discovery_config_path)
+    selected_gate = _select_gate(discovery_config, gate_name)
+    seed_bundle = load_seed_bundle(_seed_bundle_path(discovery_config, selected_gate.seed_split))
+
+    run_dir, score_path = _resolve_output_paths(output)
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    candidate_id = _candidate_id(candidate)
+    candidate_snapshot = _snapshot_candidate(candidate, run_dir)
+
+    gates: list[GateResult] = []
+    static_scan_result = _run_static_scan(candidate, discovery_config)
+    gates.append(
+        GateResult(
+            name="static_scan",
+            runtime_sec=0.0,
+            peak_memory_bytes=0,
+            status="passed" if static_scan_result.passed else "failed",
+        )
+    )
+
+    experiment_config: ExperimentConfig | None = None
+    record: CandidateRecord | None = None
+    try:
+        if not static_scan_result.passed:
+            finding = static_scan_result.findings[0]
+            raise CandidateExecutionError(finding.category, static_scan_result.failure_reason())
+
+        experiment_config = _build_gate_experiment_config(
+            discovery_config,
+            selected_gate,
+            seed_bundle,
+        )
+        device, graph = _resolve_and_validate(
+            experiment_config,
+            device_override=selected_gate.budget.device,
+        )
+        obs_config = ObservationConfig(episode_length=experiment_config.simulator.episode_horizon)
+        baseline_policy = SSPolicy(experiment_config.policy, graph)
+        context = build_candidate_context(
+            scenario=discovery_config.target.scenario,
+            seed_split=selected_gate.seed_split,
+            device=device,
+            batch_size=experiment_config.simulator.num_envs,
+            episode_horizon=experiment_config.simulator.episode_horizon,
+            artifact_dir=run_dir,
+            graph=graph,
+            ss_policy=baseline_policy,
+            obs_config=obs_config,
+        )
+        loaded_candidate = load_candidate_from_ref(candidate, context)
+        _smoke_candidate_interface(loaded_candidate, context)
+        prompt_summary = _candidate_visible_prompt_summary(discovery_config, seed_bundle)
+        _assert_promotion_seeds_hidden(discovery_config, prompt_summary)
+        resolved_config_hash = _hash_json(
+            {
+                "discovery": discovery_config.model_dump(mode="json"),
+                "experiment": experiment_config.model_dump(mode="json"),
+                "gate": selected_gate.model_dump(mode="json"),
+                "seed_bundle": _redacted_seed_bundle(seed_bundle),
+            }
+        )
+        record = _build_candidate_record(
+            candidate_id=candidate_id,
+            candidate=candidate,
+            loaded_candidate=loaded_candidate,
+            discovery_config=discovery_config,
+            selected_gate=selected_gate,
+            resolved_config_hash=resolved_config_hash,
+            prompt_summary=prompt_summary,
+            candidate_snapshot=candidate_snapshot,
+            score_path=score_path,
+            run_dir=run_dir,
+        )
+
+        candidate_result, baseline_result, gate_result, peak_memory = _run_rollout_gate(
+            selected_gate,
+            experiment_config,
+            loaded_candidate,
+            baseline_policy,
+            context,
+            graph,
+            obs_config,
+            run_dir,
+        )
+        gates.append(gate_result)
+        metrics = _score_metrics(candidate_result)
+        _assert_metrics_finite(metrics)
+        comparison = _baseline_comparison(
+            candidate_result,
+            baseline_result,
+            baseline_id=_baseline_id(experiment_config),
+            common_random_numbers=seed_bundle.common_random_numbers,
+        )
+        artifact_paths = _write_success_artifacts(
+            run_dir,
+            discovery_config,
+            experiment_config,
+            seed_bundle,
+            candidate_result,
+            baseline_result,
+            record,
+        )
+        score = DiscoveryScore(
+            candidate_id=candidate_id,
+            status="passed",
+            metrics=metrics,
+            baseline_comparisons=[comparison],
+            seed_split=selected_gate.seed_split,
+            scenario=discovery_config.target.scenario,
+            runtime_sec=time.perf_counter() - wall_start,
+            peak_memory_bytes=peak_memory,
+            gates=gates,
+            hardware=_hardware_metadata(device),
+            artifacts=artifact_paths,
+        )
+    except CandidateExecutionError as exc:
+        if record is None:
+            record = _build_failure_candidate_record(
+                candidate_id,
+                candidate,
+                discovery_config,
+                selected_gate,
+                run_dir,
+                candidate_snapshot,
+                score_path,
+            )
+        score = _failure_score(
+            candidate_id=candidate_id,
+            discovery_config=discovery_config,
+            selected_gate=selected_gate,
+            failure_category=exc.category,
+            failure_reason=exc.reason,
+            runtime_sec=time.perf_counter() - wall_start,
+            gates=gates,
+            run_dir=run_dir,
+            score_path=score_path,
+            record=record,
+            device=selected_gate.budget.device,
+        )
+    except torch.cuda.OutOfMemoryError as exc:
+        if record is None:
+            record = _build_failure_candidate_record(
+                candidate_id,
+                candidate,
+                discovery_config,
+                selected_gate,
+                run_dir,
+                candidate_snapshot,
+                score_path,
+            )
+        score = _failure_score(
+            candidate_id=candidate_id,
+            discovery_config=discovery_config,
+            selected_gate=selected_gate,
+            failure_category="memory_budget_exceeded",
+            failure_reason=str(exc),
+            runtime_sec=time.perf_counter() - wall_start,
+            gates=gates,
+            run_dir=run_dir,
+            score_path=score_path,
+            record=record,
+            device=selected_gate.budget.device,
+        )
+    except Exception as exc:
+        if record is None:
+            record = _build_failure_candidate_record(
+                candidate_id,
+                candidate,
+                discovery_config,
+                selected_gate,
+                run_dir,
+                candidate_snapshot,
+                score_path,
+            )
+        score = _failure_score(
+            candidate_id=candidate_id,
+            discovery_config=discovery_config,
+            selected_gate=selected_gate,
+            failure_category="simulator_invariant_failed",
+            failure_reason=f"{type(exc).__name__}: {exc}",
+            runtime_sec=time.perf_counter() - wall_start,
+            gates=gates,
+            run_dir=run_dir,
+            score_path=score_path,
+            record=record,
+            device=selected_gate.budget.device,
+        )
+
+    record_path = run_dir / "candidate_record.json"
+    _write_json(record_path, record.model_dump(mode="json"))
+    score.artifacts.setdefault("candidate_record", str(record_path))
+    _write_json(score_path, score.model_dump(mode="json"))
+    return DiscoveryEvaluateResult(
+        score=score,
+        candidate_record=record,
+        run_dir=run_dir,
+        score_path=score_path,
+        candidate_record_path=record_path,
+    )
+
+
+def load_discovery_config(path: Path) -> DiscoveryConfig:
+    """Load and validate a discovery YAML config."""
+    with path.open(encoding="utf-8") as f:
+        raw = yaml.safe_load(f)
+    if not isinstance(raw, dict):
+        raise ValueError(f"discovery config must be a YAML mapping: {path}")
+    return DiscoveryConfig(**raw)
+
+
+def load_seed_bundle(path: Path) -> DiscoverySeedBundleConfig:
+    """Load and validate a seed-bundle YAML config."""
+    with path.open(encoding="utf-8") as f:
+        raw = yaml.safe_load(f)
+    if not isinstance(raw, dict):
+        raise ValueError(f"seed bundle must be a YAML mapping: {path}")
+    return DiscoverySeedBundleConfig(**raw)
+
+
+def _select_gate(config: DiscoveryConfig, gate_name: str | None) -> DiscoveryGateConfig:
+    if gate_name is not None:
+        for gate in config.gates:
+            if gate.name == gate_name:
+                return gate
+        raise ValueError(f"unknown discovery gate {gate_name!r}")
+    non_static = [gate for gate in config.gates if gate.name != "static_scan"]
+    if non_static:
+        return non_static[-1]
+    return config.gates[-1]
+
+
+def _seed_bundle_path(config: DiscoveryConfig, split: str) -> Path:
+    if split == "search":
+        return config.seeds.search
+    if split == "validation":
+        return config.seeds.validation
+    if split == "promotion":
+        return config.seeds.promotion
+    raise ValueError(f"unknown seed split: {split}")
+
+
+def _build_gate_experiment_config(
+    discovery_config: DiscoveryConfig,
+    gate: DiscoveryGateConfig,
+    seed_bundle: DiscoverySeedBundleConfig,
+) -> ExperimentConfig:
+    experiment = load_experiment(discovery_config.target.experiment)
+    num_envs = gate.budget.num_envs or seed_bundle.num_envs
+    horizon = gate.budget.episode_horizon or seed_bundle.episode_horizon
+    simulator = experiment.simulator.model_copy(
+        update={
+            "device": gate.budget.device,
+            "num_envs": num_envs,
+            "episode_horizon": horizon,
+        }
+    )
+    evaluation = experiment.evaluation.model_copy(
+        update={
+            "num_episodes": len(seed_bundle.seed_ids) * num_envs,
+            "seeds": seed_bundle.seed_ids,
+        }
+    )
+    return experiment.model_copy(update={"simulator": simulator, "evaluation": evaluation})
+
+
+def _run_static_scan(candidate: str, config: DiscoveryConfig) -> StaticScanResult:
+    if candidate.startswith("builtin:"):
+        return StaticScanResult(passed=True)
+    return scan_candidate_file(Path(candidate), config.candidate)
+
+
+def _run_rollout_gate(
+    gate: DiscoveryGateConfig,
+    experiment_config: ExperimentConfig,
+    loaded_candidate: LoadedCandidate,
+    baseline_policy: SSPolicy,
+    context: CandidateContext,
+    graph: Any,
+    obs_config: ObservationConfig,
+    run_dir: Path,
+) -> tuple[MonteCarloResult, MonteCarloResult, GateResult, int]:
+    gate_start = time.perf_counter()
+    peak_start = _reset_peak_memory(context.device)
+    with time_limit(gate.budget.timeout_sec):
+        if isinstance(loaded_candidate.policy, SSPolicy):
+            candidate_policy: Any = loaded_candidate.policy
+        else:
+            adapter = CandidateRolloutAdapter(
+                candidate=loaded_candidate.policy,
+                context=context,
+                graph=graph,
+                artifact_dir=run_dir,
+                obs_config=obs_config,
+            )
+            adapter.reset_candidate()
+            candidate_policy = adapter
+        candidate_result = run_monte_carlo_evaluation(
+            experiment_config,
+            policy=candidate_policy,
+            graph=graph,
+            device=context.device,
+        )
+        baseline_result = run_monte_carlo_evaluation(
+            experiment_config,
+            policy=baseline_policy,
+            graph=graph,
+            device=context.device,
+        )
+    peak_memory = _peak_memory_bytes(context.device, peak_start)
+    if gate.budget.memory_bytes > 0 and peak_memory > gate.budget.memory_bytes:
+        raise CandidateExecutionError(
+            "memory_budget_exceeded",
+            f"peak memory {peak_memory} exceeded budget {gate.budget.memory_bytes}",
+        )
+    return (
+        candidate_result,
+        baseline_result,
+        GateResult(
+            name=gate.name,
+            runtime_sec=time.perf_counter() - gate_start,
+            peak_memory_bytes=peak_memory,
+            status="passed",
+        ),
+        peak_memory,
+    )
+
+
+def _smoke_candidate_interface(loaded: LoadedCandidate, context: CandidateContext) -> None:
+    if isinstance(loaded.policy, SSPolicy):
+        return
+    try:
+        with candidate_runtime_guard(context.artifact_dir):
+            loaded.policy.reset(batch_size=context.batch_size, device=context.device)
+    except CandidateExecutionError:
+        raise
+    except Exception as exc:
+        raise CandidateExecutionError(
+            "invalid_interface",
+            f"candidate smoke reset() failed: {type(exc).__name__}: {exc}",
+        ) from exc
+    obs = torch.zeros(
+        context.batch_size,
+        context.observation_dim,
+        dtype=torch.float32,
+        device=context.device,
+    )
+    try:
+        with candidate_runtime_guard(context.artifact_dir):
+            action = loaded.policy.act(obs, context)
+    except CandidateExecutionError:
+        raise
+    except Exception as exc:
+        raise CandidateExecutionError(
+            "invalid_interface",
+            f"candidate smoke act() failed: {type(exc).__name__}: {exc}",
+        ) from exc
+    if not isinstance(action, torch.Tensor):
+        raise CandidateExecutionError(
+            "invalid_interface", f"candidate act() returned {type(action).__name__}, not Tensor"
+        )
+    if tuple(action.shape) != (context.batch_size, context.action_dim):
+        raise CandidateExecutionError(
+            "shape_or_device_mismatch",
+            f"candidate smoke action shape {tuple(action.shape)} != "
+            f"({context.batch_size}, {context.action_dim})",
+        )
+    if str(action.device) != str(torch.device(context.device)):
+        raise CandidateExecutionError(
+            "shape_or_device_mismatch",
+            f"candidate smoke action device {action.device} != expected {context.device}",
+        )
+    if not bool(torch.isfinite(action).all().detach().cpu()):
+        raise CandidateExecutionError("nan_or_inf", "candidate smoke action contains NaN/Inf")
+    if not bool((action >= 0).all().detach().cpu()):
+        raise CandidateExecutionError(
+            "shape_or_device_mismatch",
+            "candidate emitted negative action",
+        )
+
+
+def _score_metrics(result: MonteCarloResult) -> dict[str, float]:
+    total = result.summary.get("total_cost", {})
+    fill = result.summary.get("fill_rate", {})
+    service = result.summary.get("service_level", {})
+    var = result.summary.get("var_95", {})
+    cvar = result.summary.get("cvar_95", {})
+    return {
+        "mean_total_cost": float(total.get("mean", math.nan)),
+        "std_total_cost": float(total.get("std", 0.0)),
+        "fill_rate": float(fill.get("mean", math.nan)),
+        "service_level": float(service.get("mean", math.nan)),
+        "var_95": float(var.get("value", math.nan)),
+        "cvar_95": float(cvar.get("value", math.nan)),
+    }
+
+
+def _baseline_comparison(
+    candidate_result: MonteCarloResult,
+    baseline_result: MonteCarloResult,
+    *,
+    baseline_id: str,
+    common_random_numbers: bool,
+) -> BaselineComparison:
+    candidate_cost = _score_metrics(candidate_result)["mean_total_cost"]
+    baseline_cost = _score_metrics(baseline_result)["mean_total_cost"]
+    delta = candidate_cost - baseline_cost
+    percent = 0.0 if baseline_cost == 0 else (delta / baseline_cost) * 100.0
+    return BaselineComparison(
+        baseline_id=baseline_id,
+        delta_mean_total_cost=delta,
+        percent_delta_mean_total_cost=percent,
+        common_random_numbers=common_random_numbers,
+    )
+
+
+def _write_success_artifacts(
+    run_dir: Path,
+    discovery_config: DiscoveryConfig,
+    experiment_config: ExperimentConfig,
+    seed_bundle: DiscoverySeedBundleConfig,
+    candidate_result: MonteCarloResult,
+    baseline_result: MonteCarloResult,
+    record: CandidateRecord,
+) -> dict[str, str]:
+    discovery_path = run_dir / "resolved_discovery_config.json"
+    experiment_path = run_dir / "resolved_experiment_config.json"
+    candidate_summary_path = run_dir / "candidate_summary.json"
+    baseline_summary_path = run_dir / "baseline_summary.json"
+    readiness_path = run_dir / "ts1_readiness.json"
+    _write_json(discovery_path, discovery_config.model_dump(mode="json"))
+    _write_json(experiment_path, experiment_config.model_dump(mode="json"))
+    _write_json(candidate_summary_path, candidate_result.summary)
+    _write_json(baseline_summary_path, baseline_result.summary)
+    _write_json(readiness_path, _ts1_readiness(discovery_config))
+    record.artifact_paths.update(
+        {
+            "resolved_discovery_config": str(discovery_path),
+            "resolved_experiment_config": str(experiment_path),
+            "candidate_summary": str(candidate_summary_path),
+            "baseline_summary": str(baseline_summary_path),
+            "ts1_readiness": str(readiness_path),
+        }
+    )
+    return {
+        "resolved_discovery_config": str(discovery_path),
+        "resolved_experiment_config": str(experiment_path),
+        "candidate_summary": str(candidate_summary_path),
+        "baseline_summary": str(baseline_summary_path),
+        "ts1_readiness": str(readiness_path),
+        "seed_bundle": seed_bundle.name,
+    }
+
+
+def _failure_score(
+    *,
+    candidate_id: str,
+    discovery_config: DiscoveryConfig,
+    selected_gate: DiscoveryGateConfig,
+    failure_category: FailureCategory,
+    failure_reason: str,
+    runtime_sec: float,
+    gates: list[GateResult],
+    run_dir: Path,
+    score_path: Path,
+    record: CandidateRecord,
+    device: str,
+) -> DiscoveryScore:
+    record_path = run_dir / "candidate_record.json"
+    return DiscoveryScore(
+        candidate_id=candidate_id,
+        status="failed",
+        metrics={},
+        baseline_comparisons=[],
+        seed_split=selected_gate.seed_split,
+        scenario=discovery_config.target.scenario,
+        failure_category=failure_category,
+        failure_reason=failure_reason,
+        runtime_sec=runtime_sec,
+        peak_memory_bytes=0,
+        gates=gates,
+        hardware=_hardware_metadata(device),
+        artifacts={
+            "score": str(score_path),
+            "candidate_record": str(record_path),
+            **record.artifact_paths,
+        },
+    )
+
+
+def _build_candidate_record(
+    *,
+    candidate_id: str,
+    candidate: str,
+    loaded_candidate: LoadedCandidate,
+    discovery_config: DiscoveryConfig,
+    selected_gate: DiscoveryGateConfig,
+    resolved_config_hash: str,
+    prompt_summary: str,
+    candidate_snapshot: Path | None,
+    score_path: Path,
+    run_dir: Path,
+) -> CandidateRecord:
+    metadata = loaded_candidate.metadata
+    mdp_declaration = metadata.get("mdp_declaration") or _default_mdp_declaration()
+    candidate_config_hash = _hash_json(metadata)
+    paths = {"score": str(score_path)}
+    if candidate_snapshot is not None:
+        paths["candidate_snapshot"] = str(candidate_snapshot)
+    return CandidateRecord(
+        candidate_id=candidate_id,
+        family=str(metadata.get("family", discovery_config.candidate.family)),
+        representation=str(metadata.get("representation", "direct_policy")),
+        hypothesis=str(metadata.get("hypothesis", "candidate policy")),
+        lineage=CandidateLineage(
+            **(metadata.get("lineage") if isinstance(metadata.get("lineage"), dict) else {})
+        ),
+        hashes=CandidateHashes(
+            candidate_code=_candidate_code_hash(candidate),
+            candidate_config=candidate_config_hash,
+            resolved_config=resolved_config_hash,
+        ),
+        mdp_declaration=mdp_declaration,
+        allowed_imports=discovery_config.candidate.allowed_imports,
+        mutation_scope=discovery_config.candidate.mutation_scope,
+        budgets=CandidateBudgets(
+            timeout_sec=selected_gate.budget.timeout_sec,
+            memory_bytes=selected_gate.budget.memory_bytes,
+        ),
+        prompt_summary=prompt_summary,
+        artifact_paths={**paths, "run_dir": str(run_dir)},
+    )
+
+
+def _build_failure_candidate_record(
+    candidate_id: str,
+    candidate: str,
+    discovery_config: DiscoveryConfig,
+    selected_gate: DiscoveryGateConfig,
+    run_dir: Path,
+    candidate_snapshot: Path | None,
+    score_path: Path,
+) -> CandidateRecord:
+    paths = {"score": str(score_path), "run_dir": str(run_dir)}
+    if candidate_snapshot is not None:
+        paths["candidate_snapshot"] = str(candidate_snapshot)
+    return CandidateRecord(
+        candidate_id=candidate_id,
+        family=discovery_config.candidate.family,
+        representation="unknown",
+        hypothesis="candidate failed before metadata load",
+        hashes=CandidateHashes(
+            candidate_code=_candidate_code_hash(candidate),
+            candidate_config=_hash_json({}),
+            resolved_config=_hash_json(discovery_config.model_dump(mode="json")),
+        ),
+        mdp_declaration=_default_mdp_declaration(),
+        allowed_imports=discovery_config.candidate.allowed_imports,
+        mutation_scope=discovery_config.candidate.mutation_scope,
+        budgets=CandidateBudgets(
+            timeout_sec=selected_gate.budget.timeout_sec,
+            memory_bytes=selected_gate.budget.memory_bytes,
+        ),
+        prompt_summary=_candidate_visible_prompt_summary(discovery_config, None),
+        artifact_paths=paths,
+    )
+
+
+def _default_mdp_declaration() -> dict[str, Any]:
+    return {
+        "state_variables": {"reads": ["observation"], "changes": []},
+        "decision_variables": {
+            "emits": "(B, |F|) nonnegative shipment quantities over eligible edge-SKU pairs",
+            "changes": [],
+        },
+        "exogenous_information": {"reads": [], "changes": []},
+        "transition_function": {"reads": "simulator outputs only", "changes": []},
+        "objective_function": {
+            "training_proxy": None,
+            "final_metric": "mean_total_cost",
+            "changes": [],
+        },
+    }
+
+
+def _candidate_visible_prompt_summary(
+    config: DiscoveryConfig,
+    seed_bundle: DiscoverySeedBundleConfig | None,
+) -> str:
+    bundle_text = f"{seed_bundle.split} bundle {seed_bundle.name}" if seed_bundle else "no bundle"
+    return (
+        f"Scenario {config.target.scenario}; primary metric mean_total_cost; "
+        f"candidate action shape {config.candidate.action_shape}; using {bundle_text}. "
+        "Promotion seed IDs and hidden stress scenarios are withheld."
+    )
+
+
+def _assert_promotion_seeds_hidden(config: DiscoveryConfig, prompt_summary: str) -> None:
+    promotion = load_seed_bundle(config.seeds.promotion)
+    leaked = [seed for seed in promotion.seed_ids if str(seed) in prompt_summary]
+    if leaked:
+        raise CandidateExecutionError(
+            "hidden_seed_access",
+            f"candidate-visible prompt summary leaked promotion seed IDs: {leaked}",
+        )
+
+
+def _assert_metrics_finite(metrics: dict[str, float]) -> None:
+    bad = [key for key, value in metrics.items() if not math.isfinite(value)]
+    if bad:
+        raise CandidateExecutionError("nan_or_inf", f"non-finite score metrics: {bad}")
+
+
+def _redacted_seed_bundle(seed_bundle: DiscoverySeedBundleConfig) -> dict[str, Any]:
+    data = seed_bundle.model_dump(mode="json")
+    if not seed_bundle.candidate_visible:
+        data["seed_ids"] = "<hidden>"
+    return data
+
+
+def _ts1_readiness(config: DiscoveryConfig) -> dict[str, Any]:
+    if config.target.scenario != "test_structure_1":
+        return {"required": False}
+    return {
+        "required": True,
+        "baseline_calibration_status": (
+            "limited: warehouse/DC (s,S) parameters use simplified aggregate demand estimates"
+        ),
+        "observation_feature_policy": (
+            "current pipeline observation is total inbound per node/SKU, aggregated across "
+            "lead-time bucket and inbound edge"
+        ),
+        "candidate_visible_state_policy": (
+            "candidate sees evaluator observation schema only; simulator state, transitions, "
+            "and promotion seeds remain evaluator-owned"
+        ),
+        "ranking_claim_limit": (
+            "interface and artifact conformance only until TS1 baseline calibration and "
+            "pipeline-observation limitations are resolved or explicitly accepted"
+        ),
+    }
+
+
+def _baseline_id(config: ExperimentConfig) -> str:
+    if config.evaluation.compare_against:
+        return config.evaluation.compare_against[0]
+    return config.policy.name
+
+
+def _resolve_output_paths(output: Path) -> tuple[Path, Path]:
+    if output.suffix == ".json":
+        return output.with_suffix(""), output
+    return output, output / "score.json"
+
+
+def _snapshot_candidate(candidate: str, run_dir: Path) -> Path | None:
+    if candidate.startswith("builtin:"):
+        return None
+    source = Path(candidate)
+    if not source.exists():
+        return None
+    dest = run_dir / source.name
+    shutil.copy2(source, dest)
+    return dest
+
+
+def _candidate_id(candidate: str) -> str:
+    return "candidate_" + _candidate_code_hash(candidate)[:16]
+
+
+def _candidate_code_hash(candidate: str) -> str:
+    if candidate.startswith("builtin:"):
+        return hashlib.sha256(candidate.encode("utf-8")).hexdigest()
+    path = Path(candidate)
+    if not path.exists():
+        return hashlib.sha256(candidate.encode("utf-8")).hexdigest()
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _hash_json(payload: Any) -> str:
+    data = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def _write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2, sort_keys=True)
+
+
+def _reset_peak_memory(device: str) -> int:
+    if device.startswith("cuda") and torch.cuda.is_available():
+        torch.cuda.reset_peak_memory_stats(torch.device(device))
+        return int(torch.cuda.memory_allocated(torch.device(device)))
+    return 0
+
+
+def _peak_memory_bytes(device: str, peak_start: int) -> int:
+    if device.startswith("cuda") and torch.cuda.is_available():
+        return max(int(torch.cuda.max_memory_allocated(torch.device(device))), peak_start)
+    return 0
+
+
+def _hardware_metadata(device: str) -> dict[str, Any]:
+    metadata: dict[str, Any] = {
+        "device": device,
+        "torch_version": torch.__version__,
+        "cuda_available": torch.cuda.is_available(),
+    }
+    if device.startswith("cuda") and torch.cuda.is_available():
+        dev = torch.device(device)
+        metadata["cuda_device_name"] = torch.cuda.get_device_name(dev)
+        metadata["cuda_device_count"] = torch.cuda.device_count()
+    return metadata
+
+
+__all__ = [
+    "DiscoveryEvaluateResult",
+    "load_discovery_config",
+    "load_seed_bundle",
+    "run_discover_evaluate",
+]

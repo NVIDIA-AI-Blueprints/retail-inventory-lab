@@ -7,6 +7,7 @@ Commands
 - ``inventory-lab baseline <experiment.yaml>`` (alias for evaluate without checkpoint)
 - ``inventory-lab train <experiment.yaml>``
 - ``inventory-lab evaluate <experiment.yaml> [--checkpoint <path>]``
+- ``inventory-lab discover-evaluate <discovery.yaml> --candidate <path|builtin:id>``
 - ``inventory-lab dashboard <results-dir> [--port PORT]``
 - ``inventory-lab sweep <sweep.yaml>`` (stub)
 """
@@ -53,6 +54,9 @@ RequiredOutputDirOpt = Annotated[
         help="Shared checkpoint/log directory visible from every distributed rank.",
         file_okay=False,
     ),
+]
+DiscoveryArg = Annotated[
+    Path, typer.Argument(help="Path to discovery YAML file.", exists=True, readable=True)
 ]
 
 
@@ -223,6 +227,63 @@ def evaluate(
         )
     except Exception as exc:
         console.print(f"[red]Evaluation failed:[/red] {exc}")
+        raise typer.Exit(code=1) from None
+
+
+# ---------------------------------------------------------------------------
+# discover-evaluate
+# ---------------------------------------------------------------------------
+
+
+@app.command("discover-evaluate")
+def discover_evaluate(
+    discovery_yaml: DiscoveryArg,
+    candidate: Annotated[
+        str,
+        typer.Option(
+            "--candidate",
+            "-c",
+            help="Candidate Python file or built-in id such as builtin:no_order.",
+        ),
+    ],
+    output: Annotated[
+        Path,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Output score JSON path or run directory under artifacts/discovery.",
+        ),
+    ],
+    gate: Annotated[
+        str | None,
+        typer.Option("--gate", help="Optional gate name. Defaults to the final non-static gate."),
+    ] = None,
+    verbose: VerboseOpt = False,
+) -> None:
+    """Evaluate a discovery candidate with deterministic Phase 1 gates."""
+    _setup_logging(verbose)
+    from inventory_lab.run import run_discover_evaluate
+
+    try:
+        result = run_discover_evaluate(
+            discovery_yaml,
+            candidate=candidate,
+            output=output,
+            gate=gate,
+        )
+        if result.score.status == "passed":
+            console.print(f"[green]Discovery evaluation passed:[/green] {result.score_path}")
+        else:
+            console.print(
+                "[red]Discovery evaluation failed:[/red] "
+                f"{result.score.failure_category}: {result.score.failure_reason}"
+            )
+            console.print(f"Score written to {result.score_path}")
+            raise typer.Exit(code=1)
+    except typer.Exit:
+        raise
+    except Exception as exc:
+        console.print(f"[red]Discovery evaluation failed:[/red] {exc}")
         raise typer.Exit(code=1) from None
 
 

@@ -177,14 +177,20 @@ uv run inventory-lab dashboard artifacts/eval_runs/<experiment_metadata_name>/<t
 uv run inventory-lab sweep configs/tuning/sweep_ppo.yaml
 ```
 
-Planned (Phase 1): discovery candidate evaluation is specified but not yet
-wired into the Typer CLI:
+Discovery candidate evaluation uses the Phase 1 deterministic evaluator:
 
 ```bash
 uv run inventory-lab discover-evaluate \
   configs/discovery/baseline.yaml \
   --candidate path/to/candidate.py \
   --output artifacts/discovery/eval.json
+
+# Built-in smoke candidates are also available.
+uv run inventory-lab discover-evaluate \
+  configs/discovery/baseline.yaml \
+  --candidate builtin:no_order \
+  --gate tiny_invariant_rollout \
+  --output artifacts/discovery/no_order_smoke
 ```
 
 ## Running Tests

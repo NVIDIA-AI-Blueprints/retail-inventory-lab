@@ -53,5 +53,5 @@ gates:
 
 notes:
   description: >
-    Planned Phase 1 discovery evaluator default. The CLI is not implemented in
-    Phase 0; this file anchors the schema, seed bundles, and TS1 default budget.
+    Phase 1 discovery evaluator default. This file anchors the schema, seed
+    bundles, and TS1 default budget for discover-evaluate runs.

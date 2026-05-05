@@ -329,3 +329,85 @@ The discovery subsystem succeeds only when a champion:
 5. Has ablations and replication supporting the claimed mechanism.
 6. Can be reviewed as a normal PR without silently redefining simulator
    semantics.
+
+## Future Researcher UI
+
+Assumption: this is a design target for the repo after the roadmap above is
+built. The primary user is a researcher or engineer running discovery,
+evaluation, and promotion workflows.
+
+The natural UI is a **research cockpit with an artifact-aware agent copilot**.
+Dashboards remain the source of truth for simulator and evaluator evidence; the
+agent helps explain, triage, propose, orchestrate, and draft from explicit
+artifacts. A free-form chatbot should not be the primary system of record.
+
+Core surfaces:
+
+- **Research inbox:** active runs, recent failures, promising candidates,
+  blocked gates, throughput health, and promotion-ready items.
+- **Discovery run browser:** `artifacts/discovery/<run_id>/` navigation by
+  manifest, score JSON, candidate record, logs, journals, resolved configs, and
+  artifact paths.
+- **Candidate leaderboard:** `mean_total_cost` first, followed by KPI
+  guardrails, baseline deltas, gate status, runtime, memory, seed split, and
+  failure category.
+- **Experiment tree:** viability, tuning, main-run, ablation, replication, and
+  aggregation nodes with hypothesis, command, status, metrics, critique,
+  hardware, and artifact links.
+- **KPI evaluation dashboard:** extend or embed the existing Dash/Plotly
+  dashboard over `summary.json`, `episodes.parquet`, `node_sku_kpis.parquet`,
+  and optional trajectories, with candidate-vs-baseline context.
+- **Config composer:** schema-backed editing for discovery configs, target
+  scenario, candidate family, allowed imports, mutation scope, seed bundles,
+  gate cascade, timeouts, memory, and device budgets.
+- **Agent copilot:** contextual chat bound to a selected run, candidate, config,
+  or artifact. It may propose repairs, next experiments, summaries, and review
+  drafts, but every suggested action must cite artifact IDs and preview the
+  command or config change.
+- **Promotion review room:** champion evidence bundle with MDP declaration,
+  baselines, held-out evidence summary, KPI decomposition, ablations,
+  replication, runtime and memory, validation commands, risks, and PR draft
+  material.
+- **Ops and throughput view:** valid rate, timeout rate, failure mix, diversity,
+  candidates per hour, GPU-hours per valid candidate, queue state, memory, and
+  agent-orchestration telemetry.
+
+Agent boundaries:
+
+- Agents are downstream of simulator and evaluator artifacts.
+- Agents may propose candidates, critique results, orchestrate offline runs,
+  triage failures, summarize artifacts, and draft review material.
+- Agents must not approve promotion, redefine simulator semantics, change MDP
+  elements without explicit modeling review, expose held-out promotion seed IDs,
+  or treat chat judgment as evidence.
+- Agent actions should be auditable records containing input artifact IDs,
+  model/profile, permissions, proposed command or config diff, expected outputs,
+  status, and timestamps.
+
+Suggested UI implementation order:
+
+1. Read-only artifact browser: run picker, manifests, score JSON, candidate
+   records, gate timeline, failure taxonomy, and resolved config viewer.
+2. Evaluation integration: link or embed the existing KPI dashboard for selected
+   evaluation artifacts.
+3. Discovery workbench: leaderboard, experiment tree, lineage graph, journal,
+   and candidate-vs-baseline comparison.
+4. Config and launch controls: validated config composer, command preview,
+   dry-run validation, and queued execution.
+5. Agent copilot: artifact-grounded chat, action cards, audit logs, and strict
+   permission boundaries.
+6. Promotion room: champion bundle, human-review checklist, validation evidence,
+   and PR draft generation.
+7. Ops view: throughput metrics, GPU budget monitoring, queue state, and
+   NAT/model telemetry separated from simulator KPIs.
+
+UI success criteria:
+
+1. Every chart, recommendation, and action links back to configs, manifests,
+   score artifacts, candidate records, seed split labels, hardware, code hashes,
+   commands, and artifact paths.
+2. Search, validation, and promotion evidence are visually separated so hidden
+   promotion details cannot leak into future candidate prompts.
+3. Failed candidates remain browsable and useful for research triage.
+4. The simulator and evaluator remain the ranking authority; UI and agent layers
+   only read, compare, launch, and explain.
