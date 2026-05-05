@@ -2,11 +2,11 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 0 - Governance And Subsystem Spec
+**Current Phase:** Phase 1 - Deterministic Evaluator
 
 **Status:** Complete
 
-Phase 0 is complete. Work on Phase 1 only after a human explicitly approves
+Phase 1 is complete. Work on Phase 2 only after a human explicitly approves
 moving to the next phase.
 
 ## Purpose
@@ -188,6 +188,8 @@ Acceptance:
 - `PLAN.md` contains the active phase marker and Phase 0 status.
 
 ### Phase 1 - Deterministic Evaluator
+
+**Status:** Complete
 
 Goal: build the evaluator that every discovery loop trusts.
 
