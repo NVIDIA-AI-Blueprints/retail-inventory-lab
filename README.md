@@ -218,7 +218,7 @@ uv run python -m pytest -m "not gpu and not slow"  # fast pre-change baseline
 uv run python -m pytest -m smoke                   # end-to-end smoke diagnostics
 uv run python -m pytest -m gpu                     # GPU-marked diagnostics
 uv run python -m pytest -m performance             # throughput-sensitive opt-in checks
-uv run python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py
+uv run python -m pytest tests/performance/test_ts1_structure.py tests/performance/test_ts2_structure.py
                                              # explicit scaled-network gate if full suite is skipped
 uv run python -m pytest -v                         # authoritative closeout gate
 ```

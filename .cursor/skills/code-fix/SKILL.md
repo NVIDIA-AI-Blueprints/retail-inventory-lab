@@ -155,7 +155,7 @@ Then run targeted tests for each touched area:
 
 - Discovery evaluator, candidate loading, score JSON, candidate records,
   artifacts, seed bundles, or `discover-evaluate`: run the relevant
-  `tests/test_discovery_*.py` tests when present, plus affected config and CLI
+  `tests/regression/test_discovery_*.py` tests when present, plus affected config and CLI
   tests. Include tests for invalid candidates failing closed, static scans
   before import, hidden promotion seed non-visibility, CRN behavior, artifact
   schema, baseline comparison, and deterministic reruns when the fix touches
@@ -170,7 +170,7 @@ Then run targeted tests for each touched area:
   behavior changed.
 - Graph compilation, topology CSVs, scenario wiring, masks, dimensions, or
   policy config wiring: run affected graph/config tests and
-  `uv run python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py`
+  `uv run python -m pytest tests/performance/test_ts1_structure.py tests/performance/test_ts2_structure.py`
   when those files exist and a full suite will not be run.
 - GPU hot-path changes: run the targeted CPU-safe test first. If GPU evidence
   matters, verify GPU visibility with `nvidia-smi -L` and

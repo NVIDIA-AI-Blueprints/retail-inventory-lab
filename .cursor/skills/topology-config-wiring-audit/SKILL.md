@@ -25,9 +25,9 @@ Read these before auditing:
 
 If the network is scaled or newly added, also read:
 - `PLAN.md`
-- `tests/test_config.py`
-- `tests/test_ts1_structure.py`
-- `tests/test_ts2_structure.py` when present
+- `tests/unit/test_config.py`
+- `tests/performance/test_ts1_structure.py`
+- `tests/performance/test_ts2_structure.py` when present
 
 ## When To Use
 

@@ -634,6 +634,7 @@ def _run_rollout_gate(
                     graph=graph,
                     device=context.device,
                 )
+            adapter.raise_if_action_invariants_failed()
         baseline_result = run_monte_carlo_evaluation(
             experiment_config,
             policy=baseline_policy,

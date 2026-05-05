@@ -12,6 +12,19 @@
 
 Phase 7 closed after validation on 2026-05-05.
 
+## Maintenance Mode
+
+The implementation roadmap is complete. Future work runs in maintenance mode
+unless a human opens a new phase. The live gates remain the simulator-first
+contract, discovery seed separation, held-out promotion evidence, reproducible
+artifacts, scaled-network coverage for TS1/TS2 wiring changes, GPU hot-path
+discipline, and the documented validation tiers.
+
+TS1 readiness limitations remain tracked in `docs/future-work.md`. Keep those
+limitations visible in evaluator output and promotion artifacts until the
+baseline calibration and candidate-visible observation questions are explicitly
+closed or accepted by human review.
+
 ## Purpose
 
 `PLAN.md` is the compact phase marker and roadmap that agents can load on every

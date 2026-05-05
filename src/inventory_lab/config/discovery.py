@@ -354,6 +354,8 @@ class DiscoveryConfig(BaseModel):
                 and gate.seed_split != "promotion"
             ):
                 raise ValueError(f"{kind} gates must use the hidden promotion seed split")
+            if kind in {"ts1_search_ranking", "ts2_scaled_ranking"} and gate.seed_split != "search":
+                raise ValueError(f"{kind} gates must use the search seed split")
             if kind == "ts1_validation_ranking" and gate.seed_split != "validation":
                 raise ValueError("ts1_validation_ranking gates must use the validation seed split")
         return self

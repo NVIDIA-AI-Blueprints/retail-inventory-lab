@@ -46,10 +46,10 @@ Use this skill when changing:
 - `configs/costs/`
 - `configs/policies/`
 - `src/inventory_lab/sim/`
-- `tests/test_ts1_structure.py`
-- `tests/test_ts2_structure.py`
-- `tests/test_graph_compiler.py`
-- `tests/test_config.py`
+- `tests/performance/test_ts1_structure.py`
+- `tests/performance/test_ts2_structure.py`
+- `tests/unit/test_graph_compiler.py`
+- `tests/unit/test_config.py`
 
 ## Validation Workflow
 
@@ -69,14 +69,14 @@ Use this skill when changing:
 
 3. Run the most specific tests first.
 Default scaled-network checks:
-- `uv run python -m pytest tests/test_graph_compiler.py`
-- `uv run python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py`
+- `uv run python -m pytest tests/unit/test_graph_compiler.py`
+- `uv run python -m pytest tests/performance/test_ts1_structure.py tests/performance/test_ts2_structure.py`
 
 If `uv run python -m pytest -v` passed with the required hardware visible, cite
 that full-suite result instead of rerunning the explicit scaled paths.
 
 4. If graph or experiment wiring changed, include:
-- the relevant `tests/test_config.py` consistency coverage
+- the relevant `tests/unit/test_config.py` consistency coverage
 - at least one explicit scaled rollout-oriented check
 
 5. If the hot path changed, include one throughput-sensitive check.

@@ -403,8 +403,7 @@ def discover_promote(
             )
         else:
             console.print(
-                "[red]Champion promotion package blocked:[/red] "
-                f"{result.review_artifact_path}"
+                f"[red]Champion promotion package blocked:[/red] {result.review_artifact_path}"
             )
             raise typer.Exit(code=1)
     except typer.Exit:

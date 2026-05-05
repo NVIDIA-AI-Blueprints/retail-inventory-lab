@@ -17,7 +17,7 @@ The implementation namespace is **discovery**:
   spaces.
 - `src/inventory_lab/discovery/` for candidate interfaces, loading, evaluator,
   runner, artifact store, selector, and reports.
-- `tests/test_discovery_*.py` for discovery-focused tests.
+- `tests/regression/test_discovery_*.py` for discovery-focused tests.
 - `artifacts/discovery/` for node records, manifests, candidate snapshots,
   journals, logs, and score artifacts.
 - CLI entry points: `inventory-lab discover-evaluate`,

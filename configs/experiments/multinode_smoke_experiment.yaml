@@ -27,6 +27,6 @@ execution:
 
 notes:
   description: >
-    Intended for `tests/test_multinode_smoke.py` under a torchrun c10d launch.
+    Intended for `tests/smoke/test_multinode_smoke.py` under a torchrun c10d launch.
     It uses the baseline graph and a deliberately tiny global environment
     count so the test verifies operations wiring rather than throughput.

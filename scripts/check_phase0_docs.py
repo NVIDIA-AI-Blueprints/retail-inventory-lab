@@ -34,9 +34,9 @@ REQUIRED_TOKENS = {
         "configs/discovery/seeds/",
     ],
     "README.md": [
-        "Planned (Phase 1): discovery candidate evaluation",
         "configs/discovery/",
         "artifacts/discovery",
+        "discover-evaluate",
     ],
     "docs/config_schema.md": [
         "DiscoveryConfig",
@@ -64,7 +64,17 @@ NO_RETIRED_TOKEN_TARGETS = [
     "docs/config_schema.md",
     "src",
     "configs",
+    "tests",
+    "scripts",
+    "docs",
+    ".cursor/skills",
 ]
+
+ALLOWED_RETIRED_TOKEN_FILES = {
+    "scripts/check_phase0_docs.py",
+    "docs/algorithmic-discovery/discovery-subsystem.md",
+    ".cursor/skills/code-review/SKILL.md",
+}
 
 
 def _read_text(path: Path) -> str:
@@ -103,6 +113,8 @@ def main() -> int:
         if not path.exists():
             continue
         for text_file in _iter_text_files(path):
+            if text_file.relative_to(ROOT).as_posix() in ALLOWED_RETIRED_TOKEN_FILES:
+                continue
             text = _read_text(text_file)
             for token in RETIRED_TOKENS:
                 if token in text:

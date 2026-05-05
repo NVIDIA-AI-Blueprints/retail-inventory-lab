@@ -40,7 +40,7 @@ User arguments may override the default. Accept any of:
 - A bare subdirectory name - interpret as that repo path and directly related
   tests, configs, and docs. For example, `discovery` includes
   `src/inventory_lab/discovery/`, `src/inventory_lab/config/discovery.py`,
-  `configs/discovery/`, `tests/test_discovery_*.py`, the CLI entry point, and
+  `configs/discovery/`, `tests/regression/test_discovery_*.py`, the CLI entry point, and
   `docs/algorithmic-discovery/discovery-subsystem.md`.
 
 If arguments are empty, use the full default scope. Record the resolved scope

@@ -1,0 +1,503 @@
+"""Phase 1 discovery evaluator tests."""
+
+from __future__ import annotations
+
+import json
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+import yaml
+
+from inventory_lab.discovery.evaluator import (
+    _assert_promotion_seeds_hidden,
+    load_discovery_config,
+    run_discover_evaluate,
+)
+from inventory_lab.discovery.runtime_guard import CandidateExecutionError
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _write_yaml(path: Path, payload: dict) -> Path:
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _seed_bundle(
+    tmp_path: Path,
+    *,
+    name: str,
+    split: str,
+    visible: bool,
+    seeds: list[int],
+) -> Path:
+    return _write_yaml(
+        tmp_path / f"{name}.yaml",
+        {
+            "name": name,
+            "split": split,
+            "candidate_visible": visible,
+            "common_random_numbers": True,
+            "deterministic_stream_replay": True,
+            "seed_ids": seeds,
+            "num_envs": 2,
+            "episode_horizon": 2,
+        },
+    )
+
+
+def _discovery_config(tmp_path: Path, *, promotion_seeds: list[int] | None = None) -> Path:
+    search = _seed_bundle(
+        tmp_path,
+        name="search_test",
+        split="search",
+        visible=True,
+        seeds=[11, 22],
+    )
+    validation = _seed_bundle(
+        tmp_path,
+        name="validation_test",
+        split="validation",
+        visible=True,
+        seeds=[33, 44],
+    )
+    promotion = _seed_bundle(
+        tmp_path,
+        name="hidden_promotion_test",
+        split="promotion",
+        visible=False,
+        seeds=promotion_seeds or [999_991, 999_992],
+    )
+    raw = {
+        "name": "discovery_baseline_structure_test",
+        "schema_version": 1,
+        "artifact_root": "artifacts/discovery",
+        "target": {
+            "scenario": "baseline_structure",
+            "experiment": "configs/experiments/baseline_experiment.yaml",
+            "primary_metric": "mean_total_cost",
+        },
+        "candidate": {
+            "family": "direct_policy",
+            "representations": ["direct_policy"],
+            "action_shape": "(B, 37)",
+            "allowed_imports": ["torch"],
+            "mutation_scope": ["candidate_policy"],
+        },
+        "seeds": {
+            "search": str(search),
+            "validation": str(validation),
+            "promotion": str(promotion),
+            "common_random_numbers": True,
+        },
+        "gates": [
+            {
+                "name": "static_scan",
+                "seed_split": "search",
+                "budget": {
+                    "timeout_sec": 5,
+                    "memory_bytes": -1,
+                    "device": "cpu",
+                },
+            },
+            {
+                "name": "tiny_invariant_rollout",
+                "seed_split": "search",
+                "budget": {
+                    "timeout_sec": 20,
+                    "memory_bytes": -1,
+                    "device": "cpu",
+                    "num_envs": 2,
+                    "episode_horizon": 2,
+                },
+            },
+        ],
+    }
+    return _write_yaml(tmp_path / "discovery_test.yaml", raw)
+
+
+def _candidate_file(tmp_path: Path, body: str) -> Path:
+    path = tmp_path / "candidate.py"
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+def _zero_candidate(tmp_path: Path) -> Path:
+    return _candidate_file(
+        tmp_path,
+        """
+import torch
+
+CANDIDATE_METADATA = {
+    "representation": "zero_policy",
+    "hypothesis": "zero actions should be reproducible",
+}
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        self.batch_size = batch_size
+        self.device = device
+
+    def act(self, observation, context):
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+    )
+
+
+def test_builtin_no_order_writes_passed_score_and_record(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    result = run_discover_evaluate(
+        config,
+        candidate="builtin:no_order",
+        output=tmp_path / "eval",
+    )
+
+    assert result.score.status == "passed"
+    assert result.score.metrics["mean_total_cost"] >= 0
+    assert result.score.baseline_comparisons[0].common_random_numbers is True
+    assert result.score_path.exists()
+    assert result.candidate_record_path.exists()
+
+    payload = json.loads(result.score_path.read_text(encoding="utf-8"))
+    assert payload["candidate_id"] == result.score.candidate_id
+    assert payload["artifacts"]["candidate_record"].endswith("candidate_record.json")
+
+
+def test_path_candidate_repeated_score_is_deterministic(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    candidate = _zero_candidate(tmp_path)
+
+    first = run_discover_evaluate(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "first",
+    )
+    second = run_discover_evaluate(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "second",
+    )
+
+    assert first.score.status == "passed"
+    assert second.score.status == "passed"
+    assert first.score.metrics == second.score.metrics
+    assert (
+        first.score.baseline_comparisons[0].delta_mean_total_cost
+        == second.score.baseline_comparisons[0].delta_mean_total_cost
+    )
+
+
+def test_static_scan_rejects_hidden_cpu_sync(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        _ = observation.sum().item()
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+    )
+
+    result = run_discover_evaluate(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "sync_reject",
+    )
+
+    assert result.score.status == "failed"
+    assert result.score.failure_category == "hidden_cpu_sync"
+    assert "item" in (result.score.failure_reason or "")
+
+
+def test_shape_mismatch_fails_closed(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim - 1,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+    )
+
+    result = run_discover_evaluate(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "shape_reject",
+    )
+
+    assert result.score.status == "failed"
+    assert result.score.failure_category == "shape_or_device_mismatch"
+
+
+def test_rollout_rejects_nonfinite_action_after_smoke_gate(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        shape = (observation.shape[0], context.action_dim)
+        good = torch.zeros(shape, dtype=torch.float32, device=observation.device)
+        bad = torch.full(shape, torch.nan, dtype=torch.float32, device=observation.device)
+        active = observation.sum(dim=1, keepdim=True) > 0
+        return torch.where(active, bad, good)
+""",
+    )
+
+    result = run_discover_evaluate(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "nonfinite_rollout",
+    )
+
+    assert result.score.status == "failed"
+    assert result.score.failure_category == "nan_or_inf"
+    assert "NaN/Inf" in (result.score.failure_reason or "")
+
+
+def test_rollout_rejects_negative_action_after_smoke_gate(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        shape = (observation.shape[0], context.action_dim)
+        good = torch.zeros(shape, dtype=torch.float32, device=observation.device)
+        bad = torch.full(shape, -1.0, dtype=torch.float32, device=observation.device)
+        active = observation.sum(dim=1, keepdim=True) > 0
+        return torch.where(active, bad, good)
+""",
+    )
+
+    result = run_discover_evaluate(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "negative_rollout",
+    )
+
+    assert result.score.status == "failed"
+    assert result.score.failure_category == "shape_or_device_mismatch"
+    assert "negative values" in (result.score.failure_reason or "")
+
+
+def test_promotion_seed_ids_are_redacted_from_record_prompt(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    result = run_discover_evaluate(
+        config,
+        candidate="builtin:base_stock",
+        output=tmp_path / "redaction",
+    )
+
+    assert result.score.status == "passed"
+    assert "999991" not in result.candidate_record.prompt_summary
+    assert "999992" not in result.candidate_record.prompt_summary
+    assert "Promotion seed IDs" in result.candidate_record.prompt_summary
+
+
+def test_prompt_summary_seed_audit_uses_numeric_tokens(tmp_path: Path) -> None:
+    config = load_discovery_config(_discovery_config(tmp_path, promotion_seeds=[2101]))
+
+    _assert_promotion_seeds_hidden(config, "candidate cost was 12101.5")
+    with pytest.raises(CandidateExecutionError, match="promotion seed IDs"):
+        _assert_promotion_seeds_hidden(config, "candidate saw hidden seed 2101")
+
+
+def test_rejects_visible_promotion_bundle_before_candidate_execution(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    raw = yaml.safe_load(config.read_text(encoding="utf-8"))
+    raw = deepcopy(raw)
+    promotion_path = Path(raw["seeds"]["promotion"])
+    promotion_raw = yaml.safe_load(promotion_path.read_text(encoding="utf-8"))
+    promotion_raw["candidate_visible"] = True
+    bad_promotion = _write_yaml(tmp_path / "bad_promotion.yaml", promotion_raw)
+    raw["seeds"]["promotion"] = str(bad_promotion)
+    bad_config = _write_yaml(tmp_path / "bad_discovery.yaml", raw)
+
+    with pytest.raises(ValueError, match="promotion seed bundle"):
+        run_discover_evaluate(
+            bad_config,
+            candidate="builtin:no_order",
+            output=tmp_path / "bad",
+        )
+
+
+def test_runtime_hot_path_gate_writes_timing_artifact(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    raw = yaml.safe_load(config.read_text(encoding="utf-8"))
+    raw["gates"].append(
+        {
+            "name": "runtime_gpu_hot_path",
+            "kind": "runtime_gpu_hot_path",
+            "seed_split": "search",
+            "budget": {
+                "timeout_sec": 20,
+                "memory_bytes": -1,
+                "device": "cpu",
+                "num_envs": 2,
+                "episode_horizon": 2,
+                "act_timing_warmup": 1,
+                "act_timing_repeats": 2,
+                "max_act_time_ratio": 1000000.0,
+            },
+        }
+    )
+    hot_path_config = _write_yaml(tmp_path / "hot_path_discovery.yaml", raw)
+
+    result = run_discover_evaluate(
+        hot_path_config,
+        candidate=str(_zero_candidate(tmp_path)),
+        output=tmp_path / "hot_path",
+        gate_name="runtime_gpu_hot_path",
+    )
+
+    assert result.score.status == "passed"
+    assert result.score.baseline_comparisons == []
+    assert result.score.metrics["candidate_act_ms"] >= 0.0
+    assert result.score.metrics["baseline_no_order_act_ms"] >= 0.0
+    gate = result.score.gates[-1]
+    assert gate.name == "runtime_gpu_hot_path"
+    assert gate.details["timing_source"] == "perf_counter"
+    assert gate.details["measured_calls"] == 2
+    timing_path = Path(result.score.artifacts["runtime_hot_path_gate"])
+    assert timing_path.exists()
+
+
+def test_held_out_promotion_gate_uses_hidden_seed_split(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path, promotion_seeds=[2101, 2202])
+    raw = yaml.safe_load(config.read_text(encoding="utf-8"))
+    raw["gates"].append(
+        {
+            "name": "held_out_promotion",
+            "kind": "held_out_promotion",
+            "seed_split": "promotion",
+            "budget": {
+                "timeout_sec": 20,
+                "memory_bytes": -1,
+                "device": "cpu",
+                "num_envs": 2,
+                "episode_horizon": 2,
+            },
+        }
+    )
+    promotion_config = _write_yaml(tmp_path / "promotion_discovery.yaml", raw)
+
+    result = run_discover_evaluate(
+        promotion_config,
+        candidate="builtin:no_order",
+        output=tmp_path / "promotion",
+        gate_name="held_out_promotion",
+    )
+
+    assert result.score.status == "passed"
+    assert result.score.seed_split == "promotion"
+    assert result.score.artifacts["seed_bundle"] == "hidden_promotion_test"
+    assert "2101" not in result.candidate_record.prompt_summary
+    assert "2202" not in result.candidate_record.prompt_summary
+
+
+def test_default_gate_selection_does_not_use_hidden_promotion(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path, promotion_seeds=[2101, 2202])
+    raw = yaml.safe_load(config.read_text(encoding="utf-8"))
+    raw["gates"].append(
+        {
+            "name": "held_out_promotion",
+            "kind": "held_out_promotion",
+            "seed_split": "promotion",
+            "budget": {
+                "timeout_sec": 20,
+                "memory_bytes": -1,
+                "device": "cpu",
+                "num_envs": 2,
+                "episode_horizon": 2,
+            },
+        }
+    )
+    promotion_config = _write_yaml(tmp_path / "default_gate_discovery.yaml", raw)
+
+    result = run_discover_evaluate(
+        promotion_config,
+        candidate="builtin:no_order",
+        output=tmp_path / "default_gate",
+    )
+
+    assert result.score.status == "passed"
+    assert result.score.seed_split == "search"
+    assert result.score.gates[-1].name == "tiny_invariant_rollout"
+    assert result.score.artifacts["seed_bundle"] == "search_test"
+
+
+def test_champion_bakeoff_must_use_promotion_seed_split(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    raw = yaml.safe_load(config.read_text(encoding="utf-8"))
+    raw["gates"].append(
+        {
+            "name": "champion_bakeoff",
+            "kind": "champion_bakeoff",
+            "seed_split": "validation",
+            "budget": {
+                "timeout_sec": 20,
+                "memory_bytes": -1,
+                "device": "cpu",
+                "num_envs": 2,
+                "episode_horizon": 2,
+            },
+        }
+    )
+    bad_config = _write_yaml(tmp_path / "bad_champion_discovery.yaml", raw)
+
+    with pytest.raises(ValueError, match="champion_bakeoff gates must use"):
+        load_discovery_config(bad_config)

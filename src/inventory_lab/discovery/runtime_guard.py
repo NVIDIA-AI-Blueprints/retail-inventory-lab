@@ -33,28 +33,37 @@ class CandidateExecutionError(RuntimeError):
 class CandidateRuntimeGuard:
     """Install runtime guard hooks once and activate them around candidate code."""
 
+    _install_lock = threading.RLock()
+    _install_count = 0
+    _thread_local = threading.local()
+    _original_open: Any | None = None
+    _original_socket: Any | None = None
+    _original_popen: Any | None = None
+    _original_path_open: Any | None = None
+    _original_write_text: Any | None = None
+    _original_write_bytes: Any | None = None
+    _original_os_open: Any | None = None
+
     def __init__(self, artifact_dir: Path) -> None:
         self.artifact_root = artifact_dir.resolve()
-        self._local = threading.local()
         self._install_depth = 0
-        self._original_open: Any | None = None
-        self._original_socket: Any | None = None
-        self._original_popen: Any | None = None
-        self._original_path_open: Any | None = None
-        self._original_write_text: Any | None = None
-        self._original_write_bytes: Any | None = None
-        self._original_os_open: Any | None = None
 
     def __enter__(self) -> CandidateRuntimeGuard:
-        if self._install_depth == 0:
-            self._install()
-        self._install_depth += 1
+        with self._install_lock:
+            if type(self)._install_count == 0:
+                type(self)._install()
+            type(self)._install_count += 1
+            self._install_depth += 1
         return self
 
     def __exit__(self, *exc_info: Any) -> None:
-        self._install_depth -= 1
-        if self._install_depth == 0:
-            self._restore()
+        with self._install_lock:
+            if self._install_depth <= 0:
+                raise RuntimeError("candidate runtime guard exited before it was entered")
+            self._install_depth -= 1
+            type(self)._install_count -= 1
+            if type(self)._install_count == 0:
+                type(self)._restore()
 
     @contextlib.contextmanager
     def candidate_call(self) -> Iterator[None]:
@@ -64,66 +73,74 @@ class CandidateRuntimeGuard:
                 yield
             return
 
-        previous = getattr(self._local, "artifact_root", None)
-        self._local.artifact_root = self.artifact_root
+        previous = getattr(type(self)._thread_local, "artifact_root", None)
+        type(self)._thread_local.artifact_root = self.artifact_root
         try:
             yield
         finally:
             if previous is None:
                 with contextlib.suppress(AttributeError):
-                    del self._local.artifact_root
+                    del type(self)._thread_local.artifact_root
             else:
-                self._local.artifact_root = previous
+                type(self)._thread_local.artifact_root = previous
 
-    def _active_artifact_root(self) -> Path | None:
-        return getattr(self._local, "artifact_root", None)
+    @classmethod
+    def _active_artifact_root(cls) -> Path | None:
+        return getattr(cls._thread_local, "artifact_root", None)
 
-    def _install(self) -> None:
-        self._original_open = builtins.open
-        self._original_socket = socket.socket
-        self._original_popen = subprocess.Popen
-        self._original_path_open = Path.open
-        self._original_write_text = Path.write_text
-        self._original_write_bytes = Path.write_bytes
-        self._original_os_open = os.open
+    @classmethod
+    def _install(cls) -> None:
+        cls._original_open = builtins.open
+        cls._original_socket = socket.socket
+        cls._original_popen = subprocess.Popen
+        cls._original_path_open = Path.open
+        cls._original_write_text = Path.write_text
+        cls._original_write_bytes = Path.write_bytes
+        cls._original_os_open = os.open
 
         def guarded_open(file: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
-            artifact_root = self._active_artifact_root()
+            artifact_root = cls._active_artifact_root()
             if artifact_root is not None:
                 _check_write_path(file, mode, artifact_root)
-            return self._original_open(file, mode, *args, **kwargs)
+            assert cls._original_open is not None
+            return cls._original_open(file, mode, *args, **kwargs)
 
         def guarded_socket(*args: Any, **kwargs: Any) -> Any:
-            if self._active_artifact_root() is not None:
+            if cls._active_artifact_root() is not None:
                 raise CandidateExecutionError(
                     "forbidden_side_effect", "candidate attempted socket access"
                 )
-            return self._original_socket(*args, **kwargs)
+            assert cls._original_socket is not None
+            return cls._original_socket(*args, **kwargs)
 
         def guarded_popen(*args: Any, **kwargs: Any) -> Any:
-            if self._active_artifact_root() is not None:
+            if cls._active_artifact_root() is not None:
                 raise CandidateExecutionError(
                     "forbidden_side_effect", "candidate attempted subprocess launch"
                 )
-            return self._original_popen(*args, **kwargs)
+            assert cls._original_popen is not None
+            return cls._original_popen(*args, **kwargs)
 
         def guarded_path_open(path_self: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
-            artifact_root = self._active_artifact_root()
+            artifact_root = cls._active_artifact_root()
             if artifact_root is not None:
                 _check_write_path(path_self, mode, artifact_root)
-            return self._original_path_open(path_self, mode, *args, **kwargs)
+            assert cls._original_path_open is not None
+            return cls._original_path_open(path_self, mode, *args, **kwargs)
 
         def guarded_write_text(path_self: Path, *args: Any, **kwargs: Any) -> int:
-            artifact_root = self._active_artifact_root()
+            artifact_root = cls._active_artifact_root()
             if artifact_root is not None:
                 _check_artifact_path(path_self, artifact_root)
-            return self._original_write_text(path_self, *args, **kwargs)
+            assert cls._original_write_text is not None
+            return cls._original_write_text(path_self, *args, **kwargs)
 
         def guarded_write_bytes(path_self: Path, *args: Any, **kwargs: Any) -> int:
-            artifact_root = self._active_artifact_root()
+            artifact_root = cls._active_artifact_root()
             if artifact_root is not None:
                 _check_artifact_path(path_self, artifact_root)
-            return self._original_write_bytes(path_self, *args, **kwargs)
+            assert cls._original_write_bytes is not None
+            return cls._original_write_bytes(path_self, *args, **kwargs)
 
         def guarded_os_open(
             path: Any,
@@ -132,11 +149,12 @@ class CandidateRuntimeGuard:
             *args: Any,
             **kwargs: Any,
         ) -> int:
-            artifact_root = self._active_artifact_root()
+            artifact_root = cls._active_artifact_root()
             write_flags = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
             if artifact_root is not None and flags & write_flags:
                 _check_artifact_path(Path(path), artifact_root)
-            return self._original_os_open(path, flags, mode, *args, **kwargs)
+            assert cls._original_os_open is not None
+            return cls._original_os_open(path, flags, mode, *args, **kwargs)
 
         builtins.open = guarded_open
         socket.socket = guarded_socket
@@ -146,14 +164,22 @@ class CandidateRuntimeGuard:
         Path.write_bytes = guarded_write_bytes
         os.open = guarded_os_open
 
-    def _restore(self) -> None:
-        builtins.open = self._original_open
-        socket.socket = self._original_socket
-        subprocess.Popen = self._original_popen  # type: ignore[method-assign]
-        Path.open = self._original_path_open
-        Path.write_text = self._original_write_text
-        Path.write_bytes = self._original_write_bytes
-        os.open = self._original_os_open
+    @classmethod
+    def _restore(cls) -> None:
+        builtins.open = cls._original_open
+        socket.socket = cls._original_socket
+        subprocess.Popen = cls._original_popen  # type: ignore[method-assign]
+        Path.open = cls._original_path_open
+        Path.write_text = cls._original_write_text
+        Path.write_bytes = cls._original_write_bytes
+        os.open = cls._original_os_open
+        cls._original_open = None
+        cls._original_socket = None
+        cls._original_popen = None
+        cls._original_path_open = None
+        cls._original_write_text = None
+        cls._original_write_bytes = None
+        cls._original_os_open = None
 
 
 @contextlib.contextmanager

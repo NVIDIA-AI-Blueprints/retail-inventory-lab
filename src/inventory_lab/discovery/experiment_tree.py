@@ -627,6 +627,8 @@ def _stage_hypothesis(node_type: ExperimentNodeType, runner_node: Any) -> str:
 
 def _stage_seed_split(node_type: ExperimentNodeType, gate: DiscoveryGateConfig) -> str:
     if node_type in {"replication", "aggregation"}:
+        if gate.seed_split == "promotion":
+            return "promotion"
         return "validation"
     return gate.seed_split
 

@@ -7,7 +7,7 @@ transition semantics, action semantics, and reward/cost semantics are unchanged.
 ## Validation Scope
 
 CI does not own real multi-node hardware. The checked-in test
-`tests/test_multinode_smoke.py` is therefore marked `multi_node` and skips unless
+`tests/smoke/test_multinode_smoke.py` is therefore marked `multi_node` and skips unless
 `INVENTORY_LAB_MULTINODE=1` is set. It is intended for a real two-node launch
 with one GPU process per node. For local launcher debugging, use the same c10d
 rendezvous on one node with two processes; this validates rendezvous and NCCL
@@ -21,7 +21,7 @@ INVENTORY_LAB_MULTINODE=1 \
 INVENTORY_LAB_MULTINODE_OUTPUT_DIR=/shared/inventory-lab/m8-smoke \
 uv run torchrun --nnodes=1 --nproc_per_node=2 \
   --rdzv-backend=c10d --rdzv-endpoint=127.0.0.1:29500 \
-  -m pytest tests/test_multinode_smoke.py -q
+  -m pytest tests/smoke/test_multinode_smoke.py -q
 ```
 
 ## Single-Node 8-GPU TS1 Training
@@ -72,14 +72,14 @@ INVENTORY_LAB_MULTINODE=1 \
 INVENTORY_LAB_MULTINODE_OUTPUT_DIR=/shared/inventory-lab/m8-smoke \
 uv run torchrun --nnodes=2 --node_rank=0 --nproc_per_node=1 \
   --rdzv-backend=c10d --rdzv-endpoint=<head_node_ip>:29500 \
-  -m pytest tests/test_multinode_smoke.py -q
+  -m pytest tests/smoke/test_multinode_smoke.py -q
 
 # worker node
 INVENTORY_LAB_MULTINODE=1 \
 INVENTORY_LAB_MULTINODE_OUTPUT_DIR=/shared/inventory-lab/m8-smoke \
 uv run torchrun --nnodes=2 --node_rank=1 --nproc_per_node=1 \
   --rdzv-backend=c10d --rdzv-endpoint=<head_node_ip>:29500 \
-  -m pytest tests/test_multinode_smoke.py -q
+  -m pytest tests/smoke/test_multinode_smoke.py -q
 ```
 
 ## Preflight
@@ -196,8 +196,8 @@ Before promoting a multi-node run:
 1. `inventory-lab validate-multinode ... --output-dir <shared>` passes under
    the exact node count and `nproc_per_node` planned for training.
 2. Rank-0 logs include the DDP/NCCL environment snapshot.
-3. `tests/test_multinode_smoke.py` passes on two real nodes.
-4. `uv run python -m pytest tests/test_distributed.py tests/test_ddp_train.py`
+3. `tests/smoke/test_multinode_smoke.py` passes on two real nodes.
+4. `uv run python -m pytest tests/regression/test_distributed.py tests/regression/test_ddp_train.py`
    still passes on the single-node multi-GPU host.
 5. The training output directory contains `checkpoint_*.pt`,
    `resolved_config.json`, TensorBoard events, and `manifest.json`.

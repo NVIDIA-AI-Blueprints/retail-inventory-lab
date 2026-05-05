@@ -868,17 +868,11 @@ def _build_throughput_summary(
         node.peak_memory_bytes for node in evaluated if node.peak_memory_bytes is not None
     ]
     gpu_runtime_sec = sum(
-        node.runtime_sec or 0.0
-        for node in evaluated
-        if _is_cuda_device(node.expected_device)
+        node.runtime_sec or 0.0 for node in evaluated if _is_cuda_device(node.expected_device)
     )
     evaluated_this_run = max(0, len(evaluated) - existing_evaluated)
-    candidates_per_hour = (
-        evaluated_this_run / (runtime_sec / 3600.0) if runtime_sec > 0 else None
-    )
-    gpu_hours_per_valid_candidate = (
-        (gpu_runtime_sec / 3600.0) / len(passed) if passed else None
-    )
+    candidates_per_hour = evaluated_this_run / (runtime_sec / 3600.0) if runtime_sec > 0 else None
+    gpu_hours_per_valid_candidate = (gpu_runtime_sec / 3600.0) / len(passed) if passed else None
     return {
         "schema_version": 1,
         "scenario": discovery_config.target.scenario,
@@ -931,8 +925,7 @@ def _gpu_visibility_metadata() -> dict[str, Any]:
                 "cuda_available": available,
                 "device_count": count,
                 "devices": [
-                    {"index": idx, "name": torch.cuda.get_device_name(idx)}
-                    for idx in range(count)
+                    {"index": idx, "name": torch.cuda.get_device_name(idx)} for idx in range(count)
                 ],
             }
         )

@@ -139,7 +139,7 @@ Use evidence proportional to the change:
   promotion-path tests.
 - Scaled-network gate: when graph compilation, topology CSVs, scenario wiring,
   demand, lead times, costs, or policy config wiring change, run a full suite or
-  explicitly cover `tests/test_ts1_structure.py` and `tests/test_ts2_structure.py`
+  explicitly cover `tests/performance/test_ts1_structure.py` and `tests/performance/test_ts2_structure.py`
   when present.
 - GPU-sensitive claims require real GPU visibility; sandboxed GPU failures are
   not proof that no GPU exists.
@@ -178,7 +178,7 @@ uv run python -m pytest -m "not gpu and not slow"
 uv run python -m pytest -m smoke
 uv run python -m pytest -m gpu
 uv run python -m pytest -m performance
-uv run python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py
+uv run python -m pytest tests/performance/test_ts1_structure.py tests/performance/test_ts2_structure.py
 uv run python -m pytest -v
 uv run python -m ruff check src/ tests/
 ```

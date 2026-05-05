@@ -68,7 +68,7 @@ Run the smallest useful diagnostics first:
   when semantics changed. Include seeded smoke or baseline/KPI sanity when
   rollout, cost, reward, policy, or KPI behavior changed.
 - Graph/topology/scenario changes: affected graph/config tests and
-  `uv run python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py`
+  `uv run python -m pytest tests/performance/test_ts1_structure.py tests/performance/test_ts2_structure.py`
   when those files exist and a broad suite will not be run.
 - GPU hot-path changes: targeted CPU-safe tests first, then GPU-visible smoke or
   performance checks when GPU evidence matters. If sandboxing hides GPU access,

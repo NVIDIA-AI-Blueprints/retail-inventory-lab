@@ -134,6 +134,7 @@ def build_champion_promotion_package(
     nodes = _candidate_nodes(tree_store, candidate_node_id)
     if not nodes:
         raise ValueError(f"candidate {candidate_node_id!r} has no experiment-tree evidence")
+    _assert_promotion_stage_evidence(nodes, candidate_node_id)
 
     automated_review = review_experiment_tree(
         tree_store,
@@ -290,6 +291,23 @@ def _promotion_findings(nodes: list[ExperimentTreeNode]) -> list[PromotionFindin
     return findings
 
 
+def _assert_promotion_stage_evidence(
+    nodes: list[ExperimentTreeNode],
+    candidate_node_id: str,
+) -> None:
+    stage_types = {"replication", "aggregation"}
+    promotion_stage_nodes = [
+        node for node in nodes if node.node_type in stage_types and node.seed_split == "promotion"
+    ]
+    if promotion_stage_nodes:
+        return
+    raise ValueError(
+        f"candidate {candidate_node_id!r} has no promotion-split replication or "
+        "aggregation evidence; run a held_out_promotion or champion_bakeoff gate "
+        "before building a champion promotion package"
+    )
+
+
 def _improves_baseline(node: ExperimentTreeNode) -> bool:
     for comparison in node.baseline_comparisons:
         delta = comparison.get("delta_mean_total_cost")
@@ -349,9 +367,7 @@ def _declared_mdp_changes(declaration: dict[str, Any]) -> list[str]:
 
 
 def _seed_policy(nodes: list[ExperimentTreeNode]) -> dict[str, Any]:
-    evidence_splits = sorted(
-        {node.seed_split for node in nodes if node.seed_split is not None}
-    )
+    evidence_splits = sorted({node.seed_split for node in nodes if node.seed_split is not None})
     return {
         "evidence_seed_splits": evidence_splits,
         "search_and_validation_may_be_candidate_visible": True,
@@ -461,9 +477,7 @@ def _risks(
             "calibration and pipeline-observation readiness unless explicitly accepted."
         )
     risks.extend(
-        finding.message
-        for finding in automated_review.findings
-        if finding.severity == "warning"
+        finding.message for finding in automated_review.findings if finding.severity == "warning"
     )
     risks.extend(finding.message for finding in promotion_findings if finding.severity == "warning")
     if user_risks:

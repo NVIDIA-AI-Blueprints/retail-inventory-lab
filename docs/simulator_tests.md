@@ -22,11 +22,11 @@ Every test should answer one or more of these questions:
 
 Tests should be organized into:
 
-- unit
-- property
-- smoke
-- regression
-- performance
+- `tests/unit/`
+- `tests/property/`
+- `tests/smoke/`
+- `tests/regression/`
+- `tests/performance/`
 
 ## Validation Command Tiers
 
@@ -44,7 +44,7 @@ fail-fast diagnostic.
    `-m smoke`, `-m gpu`, `-m property`, or `-m performance` to isolate failures
    while developing.
 4. **Scaled-network gate:** when topology, graph compilation, or scenario wiring
-   changes, cover `tests/test_ts1_structure.py` and `tests/test_ts2_structure.py`
+   changes, cover `tests/performance/test_ts1_structure.py` and `tests/performance/test_ts2_structure.py`
    if present. A successful full-suite run may be cited as this coverage;
    otherwise run the explicit paths once.
 5. **Universal closeout:** `uv run python -m pytest -v` plus
@@ -236,16 +236,16 @@ Performance tests exist to verify that the simulator remains GPU-native and scal
 
 ### Performance test discovery
 
-Performance tests live co-located with their feature test files (e.g.
-``tests/test_rollout.py::TestLargeScale``,
-``tests/test_ts1_structure.py::TestTS1LargeScale``) and are tagged with
-``@pytest.mark.performance`` plus ``@pytest.mark.slow`` and/or
-``@pytest.mark.gpu`` as appropriate. ``tests/performance/`` is intentionally
-empty; do not run ``pytest tests/performance/``. Select the layer by marker
-instead:
+Performance-heavy modules live under ``tests/performance/`` (e.g.
+``tests/performance/test_rollout.py::TestLargeScale`` and
+``tests/performance/test_ts1_structure.py::TestTS1LargeScale``). Individual
+throughput-sensitive tests remain tagged with ``@pytest.mark.performance`` plus
+``@pytest.mark.slow`` and/or ``@pytest.mark.gpu`` as appropriate. Prefer marker
+selection when you want only the throughput-sensitive subset:
 
 ```
-uv run python -m pytest -m performance      # all throughput-sensitive tests
+uv run python -m pytest tests/performance   # performance-layer modules
+uv run python -m pytest -m performance      # throughput-sensitive tests only
 uv run python -m pytest -m "performance and gpu"
 uv run python -m pytest -m "slow"           # heavy tests regardless of layer
 ```
@@ -330,9 +330,9 @@ When changing core simulator logic, Claude should run or specify running:
 
 When changing graph compilation, topology wiring, or scaled-scenario coverage, Claude should also run or specify running:
 
-1. `uv run python -m pytest tests/test_graph_compiler.py` as the focused compiler
+1. `uv run python -m pytest tests/unit/test_graph_compiler.py` as the focused compiler
    diagnostic.
-2. `uv run python -m pytest tests/test_ts1_structure.py tests/test_ts2_structure.py`
+2. `uv run python -m pytest tests/performance/test_ts1_structure.py tests/performance/test_ts2_structure.py`
    if the full suite is not being run for closeout.
 3. `uv run python -m pytest -m smoke` only as a fail-fast diagnostic after confirming
    the intended scaled-network tests are marked for smoke selection.

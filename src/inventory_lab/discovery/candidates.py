@@ -153,6 +153,8 @@ class CandidateRolloutAdapter:
         self._pipe_buffer: Tensor | None = None
         self._mask_buffer: Tensor | None = None
         self._runtime_guard = CandidateRuntimeGuard(self.artifact_dir)
+        self._actions_finite: Tensor | None = None
+        self._actions_nonnegative: Tensor | None = None
 
     @contextlib.contextmanager
     def runtime_guard(self) -> Iterator[None]:
@@ -161,6 +163,8 @@ class CandidateRolloutAdapter:
             yield
 
     def reset_candidate(self) -> None:
+        self._actions_finite = None
+        self._actions_nonnegative = None
         try:
             with self._runtime_guard.candidate_call():
                 self.candidate.reset(batch_size=self.context.batch_size, device=self.context.device)
@@ -214,7 +218,35 @@ class CandidateRolloutAdapter:
             self.context.action_dim,
             state.inventory.device,
         )
+        self._accumulate_action_invariants(action)
         return action
+
+    def raise_if_action_invariants_failed(self) -> None:
+        """Check deferred action-value invariants once after rollout generation."""
+        if self._actions_finite is not None and not bool(self._actions_finite.detach().cpu()):
+            raise CandidateExecutionError(
+                "nan_or_inf",
+                "candidate action contained NaN/Inf values during rollout",
+            )
+        if self._actions_nonnegative is not None and not bool(
+            self._actions_nonnegative.detach().cpu()
+        ):
+            raise CandidateExecutionError(
+                "shape_or_device_mismatch",
+                "candidate action contained negative values during rollout",
+            )
+
+    def _accumulate_action_invariants(self, action: Tensor) -> None:
+        finite = torch.isfinite(action).all()
+        nonnegative = (action >= 0).all()
+        if self._actions_finite is None:
+            self._actions_finite = finite
+        else:
+            self._actions_finite = self._actions_finite & finite
+        if self._actions_nonnegative is None:
+            self._actions_nonnegative = nonnegative
+        else:
+            self._actions_nonnegative = self._actions_nonnegative & nonnegative
 
 
 def build_candidate_context(

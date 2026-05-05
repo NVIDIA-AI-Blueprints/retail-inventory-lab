@@ -42,7 +42,7 @@ ENV_ARTIFACT_URI = "MLFLOW_ARTIFACT_URI"
 # captures the user's actual override (set on the shell before launching
 # ``inventory-lab train``) and is immune to MLflow's own writes. Tests
 # that need to simulate a user-set override should ``monkeypatch.setattr``
-# these module attributes (see ``tests/test_tracking.py``).
+# these module attributes (see ``tests/regression/test_tracking.py``).
 _INITIAL_TRACKING_URI: str | None = os.environ.get(ENV_TRACKING_URI) or None
 _INITIAL_ARTIFACT_URI: str | None = os.environ.get(ENV_ARTIFACT_URI) or None
 
