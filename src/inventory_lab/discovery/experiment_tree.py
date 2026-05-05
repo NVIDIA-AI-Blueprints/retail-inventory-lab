@@ -565,6 +565,14 @@ def _select_gate(config: DiscoveryConfig, gate_name: str | None) -> DiscoveryGat
                 return gate
         raise ValueError(f"unknown discovery gate {gate_name!r}")
     non_static = [gate for gate in config.gates if gate.name != "static_scan"]
+    search_gates = [gate for gate in non_static if gate.seed_split == "search"]
+    if search_gates:
+        return search_gates[-1]
+    visible_gates = [
+        gate for gate in non_static if gate.seed_split in config.seeds.candidate_visible_splits
+    ]
+    if visible_gates:
+        return visible_gates[-1]
     if non_static:
         return non_static[-1]
     return config.gates[-1]

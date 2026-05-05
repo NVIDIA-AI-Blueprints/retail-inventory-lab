@@ -28,12 +28,14 @@ seeds:
 
 gates:
   - name: static_scan
+    kind: static_scan
     seed_split: search
     budget:
       timeout_sec: 30
       memory_bytes: -1
       device: cpu
   - name: tiny_invariant_rollout
+    kind: toy_invariant_rollout
     seed_split: search
     budget:
       timeout_sec: 120
@@ -41,7 +43,29 @@ gates:
       device: cuda:0
       num_envs: 32
       episode_horizon: 10
+  - name: baseline_smoke
+    kind: baseline_smoke
+    seed_split: search
+    budget:
+      timeout_sec: 180
+      memory_bytes: -1
+      device: cuda:0
+      num_envs: 64
+      episode_horizon: 20
+  - name: runtime_gpu_hot_path
+    kind: runtime_gpu_hot_path
+    seed_split: search
+    budget:
+      timeout_sec: 120
+      memory_bytes: -1
+      device: cuda:0
+      num_envs: 64
+      episode_horizon: 10
+      act_timing_warmup: 3
+      act_timing_repeats: 10
+      max_act_time_ratio: 25.0
   - name: ts1_search_ranking
+    kind: ts1_search_ranking
     seed_split: search
     budget:
       timeout_sec: 600
@@ -50,8 +74,36 @@ gates:
       num_envs: 1024
       episode_horizon: 90
       target_wall_clock_sec: 60
+  - name: ts1_validation_ranking
+    kind: ts1_validation_ranking
+    seed_split: validation
+    budget:
+      timeout_sec: 1200
+      memory_bytes: -1
+      device: cuda:0
+      num_envs: 4096
+      episode_horizon: 90
+  - name: held_out_promotion
+    kind: held_out_promotion
+    seed_split: promotion
+    budget:
+      timeout_sec: 1800
+      memory_bytes: -1
+      device: cuda:0
+      num_envs: 8192
+      episode_horizon: 90
+  - name: champion_bakeoff
+    kind: champion_bakeoff
+    seed_split: promotion
+    budget:
+      timeout_sec: 1800
+      memory_bytes: -1
+      device: cuda:0
+      num_envs: 8192
+      episode_horizon: 90
 
 notes:
   description: >
-    Phase 1 discovery evaluator default. This file anchors the schema, seed
-    bundles, and TS1 default budget for discover-evaluate runs.
+    Phase 5 discovery evaluator default. This file anchors the schema, seed
+    bundles, TS1 ranking budgets, runtime hot-path timing gate, and hidden
+    promotion/champion gates for discover-evaluate runs.

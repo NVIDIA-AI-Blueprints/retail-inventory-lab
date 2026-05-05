@@ -2,15 +2,15 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 4 - Staged Experiment Tree
+**Current Phase:** Phase 5 - Multi-Fidelity Gates
 
 **Status:** Complete
 
-**Completed:** Phase 4 - Staged Experiment Tree
+**Completed:** Phase 5 - Multi-Fidelity Gates
 
-**Next Phase:** Phase 5 - Multi-Fidelity Gates
+**Next Phase:** Phase 6 - Throughput Scaling
 
-Work on Phase 5 only after a human explicitly approves moving to the next
+Work on Phase 6 only after a human explicitly approves moving to the next
 phase.
 
 ## Purpose
@@ -277,6 +277,8 @@ Goal: make discovery support claims, not just one-off wins.
   replacing human approval.
 
 ### Phase 5 - Multi-Fidelity Gates
+
+**Status:** Complete
 
 Goal: reject bad candidates cheaply and reserve GPU budget for promising ones.
 

@@ -41,6 +41,7 @@ class GateResult(BaseModel):
     runtime_sec: float
     peak_memory_bytes: int
     status: GateStatus
+    details: dict[str, Any] = Field(default_factory=dict)
 
 
 class BaselineComparison(BaseModel):

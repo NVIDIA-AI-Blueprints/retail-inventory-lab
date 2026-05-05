@@ -305,3 +305,131 @@ def test_rejects_visible_promotion_bundle_before_candidate_execution(tmp_path: P
             candidate="builtin:no_order",
             output=tmp_path / "bad",
         )
+
+
+def test_runtime_hot_path_gate_writes_timing_artifact(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    raw = yaml.safe_load(config.read_text(encoding="utf-8"))
+    raw["gates"].append(
+        {
+            "name": "runtime_gpu_hot_path",
+            "kind": "runtime_gpu_hot_path",
+            "seed_split": "search",
+            "budget": {
+                "timeout_sec": 20,
+                "memory_bytes": -1,
+                "device": "cpu",
+                "num_envs": 2,
+                "episode_horizon": 2,
+                "act_timing_warmup": 1,
+                "act_timing_repeats": 2,
+                "max_act_time_ratio": 1000000.0,
+            },
+        }
+    )
+    hot_path_config = _write_yaml(tmp_path / "hot_path_discovery.yaml", raw)
+
+    result = run_discover_evaluate(
+        hot_path_config,
+        candidate=str(_zero_candidate(tmp_path)),
+        output=tmp_path / "hot_path",
+        gate_name="runtime_gpu_hot_path",
+    )
+
+    assert result.score.status == "passed"
+    assert result.score.baseline_comparisons == []
+    assert result.score.metrics["candidate_act_ms"] >= 0.0
+    assert result.score.metrics["baseline_no_order_act_ms"] >= 0.0
+    gate = result.score.gates[-1]
+    assert gate.name == "runtime_gpu_hot_path"
+    assert gate.details["timing_source"] == "perf_counter"
+    assert gate.details["measured_calls"] == 2
+    timing_path = Path(result.score.artifacts["runtime_hot_path_gate"])
+    assert timing_path.exists()
+
+
+def test_held_out_promotion_gate_uses_hidden_seed_split(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path, promotion_seeds=[2101, 2202])
+    raw = yaml.safe_load(config.read_text(encoding="utf-8"))
+    raw["gates"].append(
+        {
+            "name": "held_out_promotion",
+            "kind": "held_out_promotion",
+            "seed_split": "promotion",
+            "budget": {
+                "timeout_sec": 20,
+                "memory_bytes": -1,
+                "device": "cpu",
+                "num_envs": 2,
+                "episode_horizon": 2,
+            },
+        }
+    )
+    promotion_config = _write_yaml(tmp_path / "promotion_discovery.yaml", raw)
+
+    result = run_discover_evaluate(
+        promotion_config,
+        candidate="builtin:no_order",
+        output=tmp_path / "promotion",
+        gate_name="held_out_promotion",
+    )
+
+    assert result.score.status == "passed"
+    assert result.score.seed_split == "promotion"
+    assert result.score.artifacts["seed_bundle"] == "hidden_promotion_test"
+    assert "2101" not in result.candidate_record.prompt_summary
+    assert "2202" not in result.candidate_record.prompt_summary
+
+
+def test_default_gate_selection_does_not_use_hidden_promotion(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path, promotion_seeds=[2101, 2202])
+    raw = yaml.safe_load(config.read_text(encoding="utf-8"))
+    raw["gates"].append(
+        {
+            "name": "held_out_promotion",
+            "kind": "held_out_promotion",
+            "seed_split": "promotion",
+            "budget": {
+                "timeout_sec": 20,
+                "memory_bytes": -1,
+                "device": "cpu",
+                "num_envs": 2,
+                "episode_horizon": 2,
+            },
+        }
+    )
+    promotion_config = _write_yaml(tmp_path / "default_gate_discovery.yaml", raw)
+
+    result = run_discover_evaluate(
+        promotion_config,
+        candidate="builtin:no_order",
+        output=tmp_path / "default_gate",
+    )
+
+    assert result.score.status == "passed"
+    assert result.score.seed_split == "search"
+    assert result.score.gates[-1].name == "tiny_invariant_rollout"
+    assert result.score.artifacts["seed_bundle"] == "search_test"
+
+
+def test_champion_bakeoff_must_use_promotion_seed_split(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    raw = yaml.safe_load(config.read_text(encoding="utf-8"))
+    raw["gates"].append(
+        {
+            "name": "champion_bakeoff",
+            "kind": "champion_bakeoff",
+            "seed_split": "validation",
+            "budget": {
+                "timeout_sec": 20,
+                "memory_bytes": -1,
+                "device": "cpu",
+                "num_envs": 2,
+                "episode_horizon": 2,
+            },
+        }
+    )
+    bad_config = _write_yaml(tmp_path / "bad_champion_discovery.yaml", raw)
+
+    with pytest.raises(ValueError, match="champion_bakeoff gates must use"):
+        load_discovery_config(bad_config)

@@ -24,6 +24,17 @@ CandidateFamily = Literal[
 ]
 SeedSplit = Literal["search", "validation", "promotion"]
 CandidateVisibleSplit = Literal["search", "validation"]
+DiscoveryGateKind = Literal[
+    "static_scan",
+    "toy_invariant_rollout",
+    "baseline_smoke",
+    "runtime_gpu_hot_path",
+    "ts1_search_ranking",
+    "ts1_validation_ranking",
+    "ts2_scaled_ranking",
+    "held_out_promotion",
+    "champion_bakeoff",
+]
 
 _ACTION_SHAPE_RE = re.compile(r"^\(B,\s*(?P<num_actions>\d+)\)$")
 _KNOWN_ACTION_DIMS = {
@@ -223,6 +234,9 @@ class DiscoveryGateBudgetConfig(BaseModel):
     num_envs: int | None = None
     episode_horizon: int | None = None
     target_wall_clock_sec: float | None = None
+    act_timing_warmup: int = 3
+    act_timing_repeats: int = 10
+    max_act_time_ratio: float | None = None
 
     @field_validator("timeout_sec")
     @classmethod
@@ -253,6 +267,20 @@ class DiscoveryGateBudgetConfig(BaseModel):
             raise ValueError(f"target_wall_clock_sec must be positive, got {value}")
         return value
 
+    @field_validator("act_timing_warmup", "act_timing_repeats")
+    @classmethod
+    def timing_iterations_positive(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError(f"timing iteration count must be positive, got {value}")
+        return value
+
+    @field_validator("max_act_time_ratio")
+    @classmethod
+    def act_ratio_positive(cls, value: float | None) -> float | None:
+        if value is not None and value <= 0:
+            raise ValueError(f"max_act_time_ratio must be positive, got {value}")
+        return value
+
 
 class DiscoveryGateConfig(BaseModel):
     """One evaluator gate in the discovery cascade."""
@@ -260,6 +288,7 @@ class DiscoveryGateConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str
+    kind: DiscoveryGateKind | None = None
     seed_split: SeedSplit
     budget: DiscoveryGateBudgetConfig
 
@@ -318,7 +347,20 @@ class DiscoveryConfig(BaseModel):
                 f"candidate.action_shape {self.candidate.action_shape!r} does not match "
                 f"scenario {self.target.scenario!r} action dimension {expected_dim}"
             )
+        for gate in self.gates:
+            kind = _gate_kind(gate)
+            if (
+                kind in {"held_out_promotion", "champion_bakeoff"}
+                and gate.seed_split != "promotion"
+            ):
+                raise ValueError(f"{kind} gates must use the hidden promotion seed split")
+            if kind == "ts1_validation_ranking" and gate.seed_split != "validation":
+                raise ValueError("ts1_validation_ranking gates must use the validation seed split")
         return self
+
+
+def _gate_kind(gate: DiscoveryGateConfig) -> str:
+    return gate.kind or gate.name
 
 
 __all__ = [
@@ -328,6 +370,7 @@ __all__ = [
     "DiscoveryConfig",
     "DiscoveryGateBudgetConfig",
     "DiscoveryGateConfig",
+    "DiscoveryGateKind",
     "DiscoverySeedBundleConfig",
     "DiscoverySeedsConfig",
     "DiscoveryTargetConfig",
