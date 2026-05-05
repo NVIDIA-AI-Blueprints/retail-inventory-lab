@@ -506,6 +506,16 @@ def dashboard(
     results_dir: Annotated[
         Path, typer.Argument(help="Path to evaluation results directory.", exists=True)
     ],
+    context_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--context-dir",
+            help="Optional evaluator context directory with score.json and candidate_record.json.",
+            exists=True,
+            file_okay=False,
+            dir_okay=True,
+        ),
+    ] = None,
     port: Annotated[int, typer.Option("--port", "-p", help="Port for the dashboard.")] = 8050,
     debug: Annotated[bool, typer.Option("--debug", help="Run Dash in debug mode.")] = False,
 ) -> None:
@@ -513,7 +523,7 @@ def dashboard(
     _setup_logging()
     from inventory_lab.dashboard.app import create_app
 
-    app_ = create_app(results_dir)
+    app_ = create_app(results_dir, context_dir=context_dir)
     console.print(f"Starting dashboard on port {port}")
     app_.run(debug=debug, port=port)
 

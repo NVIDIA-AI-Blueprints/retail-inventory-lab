@@ -130,6 +130,128 @@ def synthetic_results(tmp_path: Path) -> Path:
 
 
 @pytest.fixture()
+def synthetic_results_with_evaluator_context(synthetic_results: Path) -> Path:
+    """Add optional evaluator provenance artifacts next to dashboard data."""
+    score = {
+        "schema_version": 1,
+        "candidate_id": "candidate_alpha",
+        "status": "passed",
+        "primary_metric": "mean_total_cost",
+        "metrics": {
+            "mean_total_cost": 4875.0,
+            "fill_rate": 0.91,
+            "service_level": 0.88,
+            "var_95": 5600.0,
+            "cvar_95": 5900.0,
+        },
+        "baseline_comparisons": [
+            {
+                "baseline_id": "ss_policy_ts1",
+                "delta_mean_total_cost": -125.0,
+                "percent_delta_mean_total_cost": -2.5,
+                "common_random_numbers": True,
+            }
+        ],
+        "seed_split": "validation",
+        "scenario": "test_structure_1",
+        "failure_category": None,
+        "failure_reason": None,
+        "runtime_sec": 1.5,
+        "peak_memory_bytes": 1024,
+        "gates": [],
+        "hardware": {"device": "cpu", "gpu_visible": False},
+        "artifacts": {"candidate_record": str(synthetic_results / "candidate_record.json")},
+    }
+    candidate_record = {
+        "schema_version": 1,
+        "candidate_id": "candidate_alpha",
+        "family": "direct_policy",
+        "representation": "centralized_mlp",
+        "policy_search_representation": "centralized_mlp",
+        "hypothesis": "synthetic candidate for dashboard context",
+        "lineage": {"parent_ids": [], "mutation_kind": "seed"},
+        "hashes": {
+            "candidate_code": "code_hash",
+            "candidate_config": "config_hash",
+            "resolved_config": "resolved_hash",
+        },
+        "mdp_declaration": {},
+        "allowed_imports": ["torch"],
+        "mutation_scope": ["candidate_policy"],
+        "budgets": {"timeout_sec": 5, "memory_bytes": -1, "device": "cpu"},
+        "prompt_summary": "validation split summary only",
+        "artifact_paths": {},
+    }
+    manifest = {
+        "experiment_name": "test_experiment",
+        "run_type": "evaluation",
+        "code_revision": "abc123",
+        "device": "cpu",
+    }
+    resolved_config = {
+        "experiment": {"name": "test_experiment"},
+        "evaluation": {"metrics": ["total_cost", "fill_rate"]},
+    }
+    candidate_summary = {
+        "total_cost": {"mean": 4875.0, "std": 20.0},
+        "holding_cost": {"mean": 950.0},
+        "lost_sales_cost": {"mean": 1800.0},
+        "fixed_cost": {"mean": 450.0},
+        "variable_cost": {"mean": 780.0},
+        "shipping_cost": {"mean": 895.0},
+        "fill_rate": {"mean": 0.91},
+        "service_level": {"mean": 0.88},
+        "inventory_turns": {"mean": 12.5},
+        "working_capital_proxy": {"mean": 2450.0},
+        "var_95": {"value": 5600.0},
+        "cvar_95": {"value": 5900.0},
+    }
+    baseline_summary = {
+        "total_cost": {"mean": 5000.0, "std": 25.0},
+        "holding_cost": {"mean": 1000.0},
+        "lost_sales_cost": {"mean": 1900.0},
+        "fixed_cost": {"mean": 500.0},
+        "variable_cost": {"mean": 800.0},
+        "shipping_cost": {"mean": 800.0},
+        "fill_rate": {"mean": 0.89},
+        "service_level": {"mean": 0.86},
+        "inventory_turns": {"mean": 12.0},
+        "working_capital_proxy": {"mean": 2500.0},
+        "var_95": {"value": 5750.0},
+        "cvar_95": {"value": 6100.0},
+    }
+    ts1_readiness = {
+        "baseline_calibration_status": "limited",
+        "observation_feature_choice": "current_aggregated_pipeline",
+        "candidate_visible_state_policy": "search_and_validation_only",
+    }
+    champion_review = {
+        "validation_commands": [
+            'uv run python -m pytest -m "not gpu and not slow"',
+            "uv run python -m ruff check src/ tests/",
+        ],
+        "source_artifacts": {
+            "score": str(synthetic_results / "score.json"),
+            "candidate_record": str(synthetic_results / "candidate_record.json"),
+        },
+    }
+
+    for name, payload in (
+        ("score.json", score),
+        ("candidate_record.json", candidate_record),
+        ("manifest.json", manifest),
+        ("resolved_config.json", resolved_config),
+        ("candidate_summary.json", candidate_summary),
+        ("baseline_summary.json", baseline_summary),
+        ("ts1_readiness.json", ts1_readiness),
+        ("champion_review.json", champion_review),
+    ):
+        with open(synthetic_results / name, "w") as f:
+            json.dump(payload, f)
+    return synthetic_results
+
+
+@pytest.fixture()
 def synthetic_results_with_graph(tmp_path: Path) -> Path:
     """Create a synthetic results directory with graph-view metadata."""
     results_dir = tmp_path / "results" / "graph_experiment" / "20260409_120000"
@@ -367,6 +489,7 @@ class TestDataLoader:
         assert not data.has_trajectories
         assert data.node_labels_by_idx[1] == "warehouse_0"
         assert data.node_display_labels_by_idx[1] == "Warehouse 0"
+        assert not data.context.has_context
 
     def test_load_artifacts_with_trajectories(
         self, synthetic_results_with_trajectories: Path
@@ -386,6 +509,72 @@ class TestDataLoader:
         data = load_artifacts(synthetic_results_legacy_node_labels)
         assert data.node_display_labels_by_idx[1] == "Node 1"
         assert data.node_display_labels_by_idx[3] == "Retailer 0"
+
+    def test_load_artifacts_with_evaluator_context(
+        self,
+        synthetic_results_with_evaluator_context: Path,
+    ) -> None:
+        from inventory_lab.dashboard.data_loader import load_artifacts
+
+        data = load_artifacts(synthetic_results_with_evaluator_context)
+
+        assert data.context.has_context
+        assert data.context.candidate_id == "candidate_alpha"
+        assert data.context.candidate_record["representation"] == "centralized_mlp"
+        assert data.context.score["seed_split"] == "validation"
+        assert data.context.mean_total_cost == 4875.0
+        assert data.context.baseline_comparisons[0]["baseline_id"] == "ss_policy_ts1"
+        assert data.context.candidate_summary["total_cost"]["mean"] == 4875.0
+        assert data.context.baseline_summary["total_cost"]["mean"] == 5000.0
+        assert data.context.ts1_readiness["baseline_calibration_status"] == "limited"
+        assert data.context.validation_commands == [
+            'uv run python -m pytest -m "not gpu and not slow"',
+            "uv run python -m ruff check src/ tests/",
+        ]
+        assert "score.json" in data.context.available_files
+        assert data.context.referenced_artifacts["candidate_record"].endswith(
+            "candidate_record.json"
+        )
+
+    def test_load_artifacts_with_separate_evaluator_context_dir(
+        self,
+        tmp_path: Path,
+        synthetic_results: Path,
+    ) -> None:
+        from inventory_lab.dashboard.data_loader import load_artifacts
+
+        context_dir = tmp_path / "context"
+        context_dir.mkdir()
+        with open(context_dir / "score.json", "w") as f:
+            json.dump(
+                {
+                    "candidate_id": "candidate_separate",
+                    "primary_metric": "mean_total_cost",
+                    "metrics": {"mean_total_cost": 4900.0},
+                    "baseline_comparisons": [],
+                },
+                f,
+            )
+
+        data = load_artifacts(synthetic_results, context_dir=context_dir)
+
+        assert data.context.candidate_id == "candidate_separate"
+        assert data.context.available_files["score.json"] == str(context_dir / "score.json")
+
+    def test_malformed_optional_context_warns_without_breaking(
+        self,
+        synthetic_results: Path,
+    ) -> None:
+        from inventory_lab.dashboard.data_loader import load_artifacts
+
+        (synthetic_results / "score.json").write_text("[]", encoding="utf-8")
+
+        data = load_artifacts(synthetic_results)
+
+        assert not data.context.has_context
+        assert data.context.issues == [
+            "score.json must contain a JSON object for dashboard context."
+        ]
 
     def test_cache_set_get(self, synthetic_results: Path) -> None:
         from inventory_lab.dashboard.data_loader import (
@@ -414,6 +603,50 @@ class TestAppCreation:
         app = create_app(synthetic_results)
         assert app is not None
         assert app.layout is not None
+        assert _find_component_by_id(app.layout, "dashboard-context-empty") is not None
+
+    def test_create_app_renders_evaluator_context(
+        self,
+        synthetic_results_with_evaluator_context: Path,
+    ) -> None:
+        from inventory_lab.dashboard.app import create_app
+
+        app = create_app(synthetic_results_with_evaluator_context)
+
+        assert _find_component_by_id(app.layout, "dashboard-context-panel") is not None
+        assert _find_component_by_id(app.layout, "dashboard-primary-metric") is not None
+        assert _find_component_by_id(app.layout, "dashboard-runtime-hardware") is not None
+        assert _find_component_by_id(app.layout, "dashboard-kpi-context") is not None
+        assert _find_component_by_id(app.layout, "dashboard-score-metrics") is not None
+        assert _find_component_by_id(app.layout, "dashboard-baseline-comparisons") is not None
+        assert _find_component_by_id(app.layout, "dashboard-ts1-readiness") is not None
+        assert _find_component_by_id(app.layout, "dashboard-validation-commands") is not None
+        assert _find_component_by_id(app.layout, "dashboard-artifact-provenance") is not None
+
+    def test_create_app_uses_separate_context_dir(
+        self,
+        tmp_path: Path,
+        synthetic_results: Path,
+    ) -> None:
+        from inventory_lab.dashboard.app import create_app
+
+        context_dir = tmp_path / "context"
+        context_dir.mkdir()
+        with open(context_dir / "score.json", "w") as f:
+            json.dump(
+                {
+                    "candidate_id": "candidate_separate",
+                    "primary_metric": "mean_total_cost",
+                    "metrics": {"mean_total_cost": 4900.0},
+                    "baseline_comparisons": [],
+                },
+                f,
+            )
+
+        app = create_app(synthetic_results, context_dir=context_dir)
+
+        assert _find_component_by_id(app.layout, "dashboard-context-panel") is not None
+        assert _find_component_by_id(app.layout, "dashboard-primary-metric") is not None
 
     def test_create_app_invalid_dir(self, tmp_path: Path) -> None:
         from inventory_lab.dashboard.app import create_app
@@ -657,6 +890,11 @@ class TestFigures:
 
         assert format_node_display_name("warehouse_3") == "Warehouse 3"
         assert format_node_display_name("crossdock_12") == "Crossdock 12"
+
+    def test_percent_delta_format_uses_evaluator_percent_points(self) -> None:
+        from inventory_lab.dashboard.app import _format_percent_delta
+
+        assert _format_percent_delta(-2.5) == "-2.50%"
 
 
 class TestEligibilityFiltering:

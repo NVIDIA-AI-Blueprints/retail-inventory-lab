@@ -141,6 +141,7 @@ def _render_run(run: ArtifactRun) -> html.Div:
                 ]
             ),
             html.Div(_render_issues(run.issues), className="mt-3"),
+            _render_dashboard_command(run),
             *_render_failure_taxonomy(run),
             _render_artifact_section(run.artifacts),
             _render_candidate_section(run),
@@ -191,6 +192,25 @@ def _render_failure_taxonomy(run: ArtifactRun) -> list[Any]:
             size="sm",
         ),
     ]
+
+
+def _render_dashboard_command(run: ArtifactRun) -> Any:
+    if not run.dashboard_command:
+        return html.Div()
+    command = " ".join(run.dashboard_command)
+    return dbc.Card(
+        [
+            dbc.CardHeader("KPI Dashboard"),
+            dbc.CardBody(
+                html.Code(
+                    command,
+                    id="artifact-dashboard-command",
+                    className="text-light",
+                )
+            ),
+        ],
+        className="mt-4",
+    )
 
 
 def _render_artifact_section(artifacts: tuple[ArtifactPreview, ...]) -> html.Div:

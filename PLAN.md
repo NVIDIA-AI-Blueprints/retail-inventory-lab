@@ -2,7 +2,7 @@
 
 ## Current Phase
 
-**Current Phase:** UI Phase 1 - Read-Only Artifact Browser
+**Current Phase:** UI Phase 2 - Evaluation Dashboard Integration
 
 **Status:** Complete
 
@@ -10,8 +10,9 @@
 
 - UI Phase 0 - Product Contract And Artifact Inventory
 - UI Phase 1 - Read-Only Artifact Browser
+- UI Phase 2 - Evaluation Dashboard Integration
 
-**Next Phase:** UI Phase 2 - Evaluation Dashboard Integration
+**Next Phase:** UI Phase 3 - Discovery Workbench
 
 The completed algorithmic-discovery implementation roadmap closed on
 2026-05-05. Durable discovery contracts now live in the supporting docs listed
@@ -163,7 +164,7 @@ Validation notes:
 
 ### UI Phase 2 - Evaluation Dashboard Integration
 
-**Status:** Planned
+**Status:** Complete
 
 Goal: connect candidate and run context to the existing KPI dashboard while
 preserving evaluator authority.

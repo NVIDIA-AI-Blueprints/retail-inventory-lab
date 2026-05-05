@@ -101,6 +101,7 @@ class TestCLIHelp:
         result = runner.invoke(app, ["dashboard", "--help"])
         assert result.exit_code == 0
         assert "port" in result.stdout.lower()
+        assert "context-dir" in result.stdout.lower()
 
     def test_sweep_help(self) -> None:
         result = runner.invoke(app, ["sweep", "--help"])

@@ -291,7 +291,37 @@ def test_evaluation_run_dashboard_ready(tmp_path: Path) -> None:
     run = load_evaluation_run(run_dir)
 
     assert run.status_counts == {"dashboard_ready": 1}
+    assert run.dashboard_command == ("uv", "run", "inventory-lab", "dashboard", str(run_dir))
     assert not [issue for issue in run.issues if issue.severity == "warning"]
+
+
+def test_evaluation_run_dashboard_command_includes_context_dir(tmp_path: Path) -> None:
+    run_dir = tmp_path / "eval_runs" / "experiment" / "20260505_120000"
+    _write_json(run_dir / "summary.json", {"experiment_name": "experiment"})
+    pd.DataFrame({"episode_id": [0], "total_cost": [1.0]}).to_parquet(
+        run_dir / "episodes.parquet",
+        index=False,
+    )
+    pd.DataFrame({"episode_id": [0], "node_idx": [0], "sku_idx": [0]}).to_parquet(
+        run_dir / "node_sku_kpis.parquet",
+        index=False,
+    )
+    _write_json(
+        run_dir / "score.json",
+        _score_payload(candidate_id="candidate_001", status="passed", seed_split="validation"),
+    )
+
+    run = load_evaluation_run(run_dir)
+
+    assert run.dashboard_command == (
+        "uv",
+        "run",
+        "inventory-lab",
+        "dashboard",
+        str(run_dir),
+        "--context-dir",
+        str(run_dir),
+    )
 
 
 def test_artifact_browser_app_caches_discovered_runs(tmp_path: Path) -> None:

@@ -107,6 +107,7 @@ class ArtifactRun:
     failure_categories: dict[str, int] = field(default_factory=dict)
     artifacts: tuple[ArtifactPreview, ...] = ()
     candidates: tuple[CandidatePreview, ...] = ()
+    dashboard_command: tuple[str, ...] = ()
     issues: tuple[ArtifactIssue, ...] = ()
 
     @property
@@ -268,6 +269,7 @@ def load_evaluation_run(run_dir: str | Path) -> ArtifactRun:
     summary = _payload_for(artifacts, "summary.json")
     run_id = _evaluation_run_id(path, summary)
     status = "dashboard_ready" if not missing else "incomplete"
+    dashboard_command = _dashboard_command(path) if not missing else ()
 
     return ArtifactRun(
         run_id=run_id,
@@ -275,6 +277,7 @@ def load_evaluation_run(run_dir: str | Path) -> ArtifactRun:
         path=path,
         status_counts={status: 1},
         artifacts=tuple(artifacts),
+        dashboard_command=dashboard_command,
         issues=tuple(issues),
     )
 
@@ -302,6 +305,13 @@ def artifact_payload_for_display(artifact: ArtifactPreview, *, max_chars: int = 
     if isinstance(artifact.content, str):
         return artifact.content[:max_chars]
     return json.dumps(artifact.content, indent=2, sort_keys=True, default=str)[:max_chars]
+
+
+def _dashboard_command(path: Path) -> tuple[str, ...]:
+    command = ["uv", "run", "inventory-lab", "dashboard", str(path)]
+    if (path / "score.json").exists() or (path / "candidate_record.json").exists():
+        command.extend(["--context-dir", str(path)])
+    return tuple(command)
 
 
 def _iter_discovery_run_dirs(root: Path) -> list[Path]:
