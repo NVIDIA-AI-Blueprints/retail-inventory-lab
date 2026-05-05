@@ -95,9 +95,9 @@ simulator semantics, scientific claims, and final promotion.
 - Add replication nodes before believing a result, and aggregation nodes before
   summarizing it.
 - Maintain a concise research journal in artifacts or MLflow, not in chat only.
-- Use `NVIDIA Nemotron 3 Super 120B-A12B BF16` as the target LLM for
+- Use the routed large, small, and coding model profiles in `docs/agents.md` for
   discovery-agent idea generation, critique, review assistance, and write-up
-  drafting when available through the configured service profile.
+  drafting.
 - Keep final write-ups human-reviewed and clearly label AI-generated material.
 
 ## Warning Signs

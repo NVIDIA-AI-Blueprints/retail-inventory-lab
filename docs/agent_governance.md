@@ -48,10 +48,10 @@ Before implementation work:
 3. **GPU-first means GPU-native.** Rollout hot paths stay on CUDA tensors. No
    per-env Python loops, hidden host-device transfers, `.cpu()`, `.numpy()`, or
    `.item()` during rollout generation.
-4. **Agents are downstream of simulation.** Nemotron / NIM / NeMo Agent Toolkit
-   may orchestrate experiments, propose candidates, critique results, and draft
-   promotion artifacts; they must not redefine simulator semantics or replace
-   validation.
+4. **Agents are downstream of simulation.** Remote model profiles, optional NIM
+   serving, and NeMo Agent Toolkit may orchestrate experiments, propose
+   candidates, critique results, and draft promotion artifacts; they must not
+   redefine simulator semantics or replace validation.
 5. **Configuration and manifests define runs.** Topology, demand, lead times,
    costs, baseline params, search spaces, seeds, budgets, model profiles, and
    execution settings come from validated config or artifacts, not hidden logic.
@@ -103,10 +103,11 @@ Forbidden without an explicit simulator-modeling phase:
 
 ## Agent and LLM Rules
 
-- Target discovery-agent LLM: `NVIDIA Nemotron 3 Super 120B-A12B BF16`, served
-  through configurable NVIDIA/NIM profiles.
-- Model names, endpoints, credentials, timeouts, retries, and permissions must
-  come from config or environment variables.
+- Default remote model profiles are defined in `docs/agents.md`; model names,
+  endpoints, credentials, timeouts, retries, and permissions must come from
+  config or environment variables.
+- NVIDIA Inference API is the default documented remote path; optional NIM or
+  other self-hosted serving remains an environment-specific deployment choice.
 - Agent workflows must be disableable without breaking simulator, training, or
   evaluation code.
 - Agent outputs must be traceable to explicit configs, manifests, candidates,
@@ -208,7 +209,7 @@ Read the relevant doc before working in that area:
 - `docs/data_contract.md` - node/SKU mappings and broadcasting
 - `docs/simulator_tests.md` - simulator test layers
 - `docs/training_rules.md` - RL/training boundaries
-- `docs/agents.md` - agent/NIM/NeMo boundaries
+- `docs/agents.md` - agent model-routing, optional NIM, and NAT boundaries
 - `docs/multi_node.md` - multi-node/DDP runbook
 - `configs/networks/COMPILED_GRAPH_SPEC.md` - compiled graph schema
 

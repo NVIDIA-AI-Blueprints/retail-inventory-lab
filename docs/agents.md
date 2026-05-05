@@ -2,8 +2,8 @@
 
 ## Purpose
 
-This document defines how agents, Nemotron-family models, NIM, and NeMo Agent
-Toolkit fit into `inventory-lab`.
+This document defines how agents, remote model routing, NVIDIA Inference API,
+optional NIM serving, and NeMo Agent Toolkit fit into `inventory-lab`.
 
 Agents are supporting systems for offline orchestration, discovery, analysis,
 and reporting. The simulator remains the authority on inventory dynamics, costs,
@@ -90,18 +90,33 @@ loop that substitutes rhetoric for simulator evidence.
 
 ---
 
-## NVIDIA And NAT Usage
+## Remote Model Routing And NAT Usage
 
-Prefer NVIDIA components when they add clear value:
+Use remote model profiles for discovery-agent reasoning, proposal, mutation,
+critique, review, and promotion-drafting steps. Profiles are configuration
+entries, not simulator logic.
 
-- Target discovery LLM: `NVIDIA Nemotron 3 Super 120B-A12B BF16`, served through
-  configurable NVIDIA/NIM profiles.
-- Use Nemotron-family models for reasoning, planning, code review, and
-  experiment analysis when available.
-- Use NIM endpoints for model serving, access control, and deployment
-  consistency.
-- Use NeMo Agent Toolkit as the preferred framework for multi-agent workflow
-  composition when practical.
+Default remote routing:
+
+| Task class | Model | Endpoint |
+| --- | --- | --- |
+| Large-model tasks | `nvidia/nvidia/nemotron-3-super-v3` | `https://inference-api.nvidia.com/v1/chat/completions` |
+| Small-model tasks | `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` | `https://inference-api.nvidia.com/v1/chat/completions` |
+| Coding tasks | `openai/openai/gpt-5.5` | OpenAI-compatible client with `base_url="https://inference-api.nvidia.com"` |
+
+Use `inf_key` as the credential source for NVIDIA Inference API authentication.
+Never include the credential value in prompts, manifests, logs, artifacts,
+examples, or generated candidate context; documentation may mention only the
+variable name.
+
+Use NeMo Agent Toolkit as the default orchestration wrapper for multi-agent
+workflow composition. NAT workflow `llms` entries should bind to the remote
+model profiles above, and workflow functions/tools should consume explicit
+artifacts and configs rather than hidden chat state.
+
+Preserve NIM or other self-hosted serving as an optional alternative for
+environments that need private model serving, access control, or deployment
+isolation. The default documented path is the remote NVIDIA Inference API.
 
 NAT workflows are config-defined orchestration layers around `inventory-lab`
 artifacts. A workflow config should make the agent graph explicit with named
@@ -130,10 +145,11 @@ Apply these patterns:
   orchestration. They must not alter ranking rules, seed separation, simulator
   transitions, or final business-objective evaluation.
 
-Minimum workflow config: purpose/phase, allowed tools and permissions, LLM
-profile, endpoint, timeout, retry, temperature, input/output artifacts,
-telemetry mode, eval dataset/replay cases when applicable, evaluator metrics and
-thresholds when applicable, and a disable/fallback path.
+Minimum workflow config: purpose/phase, allowed tools and permissions, remote
+model profile, endpoint, credential variable name, timeout, retry, temperature,
+input/output artifacts, telemetry mode, eval dataset/replay cases when
+applicable, evaluator metrics and thresholds when applicable, and a
+disable/fallback path.
 
 ---
 
@@ -175,4 +191,3 @@ After editing:
 2. Run a dry-run or mock workflow where practical.
 3. Confirm logs, manifests, and artifacts are produced correctly.
 4. Report changed files, commands, risks, and unresolved assumptions.
-

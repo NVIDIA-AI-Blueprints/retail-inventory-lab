@@ -102,8 +102,9 @@ context, or a finding candidate:
 - `docs/simulator_tests.md` for tests or validation strategy.
 - `docs/training_rules.md` for training, rollout buffers, PPO, trainable
   candidates, reward shaping, curricula, or candidate training recipes.
-- `docs/agents.md` for LLM/NIM/NeMo orchestration, prompt context, held-out seed
-  visibility, discovery roles, or agent-generated artifacts.
+- `docs/agents.md` for LLM routing, NVIDIA Inference API, optional NIM, NeMo
+  Agent Toolkit orchestration, prompt context, held-out seed visibility,
+  discovery roles, or agent-generated artifacts.
 - `docs/future-work.md` when TS1 readiness, baseline calibration, observation
   limits, or known deferred GPU synchronization issues affect the review.
 

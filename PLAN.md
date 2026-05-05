@@ -26,7 +26,7 @@ Read only the references relevant to the task after this file and
 
 - `docs/math_appendix.md` - formal simulator MDP and tensor contract
 - `docs/training_rules.md` - training boundaries and GPU rollout rules
-- `docs/agents.md` - agent/NIM/NeMo boundaries
+- `docs/agents.md` - agent model-routing, optional NIM, and NAT boundaries
 - `docs/algorithmic-discovery/alphaevolve.md` - evaluator-backed evolution
 - `docs/algorithmic-discovery/ai-research-automation.md` - staged experiments
 - `docs/algorithmic-discovery/barbarians-gate.md` - ADRS risks and governance
@@ -51,8 +51,10 @@ Read only the references relevant to the task after this file and
   simulator-modeling phase.
 - Rollout hot paths stay GPU-native: no per-env Python loops, hidden host-device
   transfers, `.cpu()`, `.numpy()`, or `.item()` during rollout generation.
-- Target LLM-backed discovery profile: `NVIDIA Nemotron 3 Super 120B-A12B BF16`
-  through configurable NVIDIA/NIM settings, not hard-coded simulator logic.
+- LLM-backed discovery uses the routed remote profiles in `docs/agents.md`,
+  with NVIDIA Inference API as the default documented path and optional NIM for
+  private serving. LLM calls stay out of simulator, rollout, and training hot
+  paths.
 
 Default loop:
 

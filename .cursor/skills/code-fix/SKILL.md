@@ -39,8 +39,9 @@ Read additional docs according to the findings:
 - `docs/simulator_tests.md` for validation layers.
 - `docs/training_rules.md` for PPO, rollout buffers, trainable candidates,
   reward shaping, curricula, or candidate training recipes.
-- `docs/agents.md` for agent orchestration, prompt context, NIM/NeMo settings,
-  held-out seed visibility, or generated artifacts.
+- `docs/agents.md` for agent orchestration, prompt context, LLM routing,
+  NVIDIA Inference API, optional NIM, NeMo Agent Toolkit settings, held-out seed
+  visibility, or generated artifacts.
 - `docs/future-work.md` when a finding mentions TS1 readiness, known baseline
   calibration limits, observation limits, or deferred GPU synchronization work.
 
