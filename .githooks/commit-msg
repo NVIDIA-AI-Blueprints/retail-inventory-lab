@@ -5,20 +5,21 @@
 # Uses git interpret-trailers which correctly places the trailer after a
 # blank line separator and is idempotent (won't duplicate an existing trailer).
 #
-# Set INVENTORY_LAB_AGENT=claude or INVENTORY_LAB_AGENT=codex before committing
-# to override the repo-local default:
+# Codex is the default agent attribution. Set INVENTORY_LAB_AGENT=claude or
+# INVENTORY_LAB_AGENT=none before committing to override the default, or set a
+# repo-local override:
 #
 #   git config inventory-lab.agent codex
 #
-# If both the environment variable and git config are unset, no agent
-# co-author trailer is added.
+# Supported values: codex, claude, none.
 
 agent=${INVENTORY_LAB_AGENT:-$(git config --get inventory-lab.agent || true)}
+agent=${agent:-codex}
 agent=$(printf '%s' "$agent" | tr '[:upper:]' '[:lower:]')
 trailer=""
 
 case "$agent" in
-    "")
+    ""|none|off|false)
         exit 0
         ;;
     claude)
@@ -33,7 +34,7 @@ case "$agent" in
         fi
         ;;
     *)
-        echo "warning: unknown INVENTORY_LAB_AGENT '$INVENTORY_LAB_AGENT'; expected 'claude' or 'codex'" >&2
+        echo "warning: unknown INVENTORY_LAB_AGENT '$agent'; expected 'codex', 'claude', or 'none'" >&2
         exit 0
         ;;
 esac

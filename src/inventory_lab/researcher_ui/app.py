@@ -148,6 +148,7 @@ def _render_run(run: ArtifactRun) -> html.Div:
             ),
             html.Div(_render_issues(run.issues), className="mt-3"),
             _render_dashboard_command(run),
+            _render_launch_preview_section(run),
             *_render_failure_taxonomy(run),
             _render_discovery_workbench(run),
             _render_artifact_section(run.artifacts),
@@ -218,6 +219,137 @@ def _render_dashboard_command(run: ArtifactRun) -> Any:
         ],
         className="mt-4",
     )
+
+
+def _render_launch_preview_section(run: ArtifactRun) -> Any:
+    if not run.launch_previews:
+        return html.Div()
+    return html.Div(
+        [
+            html.H5("Config Composer And Launch Preview", className="mt-4"),
+            html.Div(
+                [_render_launch_preview(preview) for preview in run.launch_previews],
+                className="d-grid gap-3",
+            ),
+        ],
+        id="config-composer-launch-preview",
+    )
+
+
+def _render_launch_preview(preview: Any) -> Any:
+    status_color = {
+        "passed": "success",
+        "failed": "danger",
+        "not_run": "secondary",
+    }.get(preview.dry_run_status, "secondary")
+    permission_color = {
+        "preview_only": "info",
+        "approved": "success",
+        "denied": "danger",
+    }.get(preview.permission_state, "secondary")
+    children: list[Any] = [
+        dbc.CardHeader(
+            [
+                html.Span(preview.label, className="me-2"),
+                dbc.Badge(preview.command_kind, color="secondary", className="me-2"),
+                dbc.Badge(
+                    f"dry-run: {preview.dry_run_status}",
+                    color=status_color,
+                    className="me-2",
+                ),
+                dbc.Badge(
+                    preview.permission_state.replace("_", " "),
+                    color=permission_color,
+                    className="me-2",
+                ),
+            ]
+        ),
+        dbc.CardBody(
+            [
+                html.Code(" ".join(preview.command_preview), className="text-light"),
+                *_render_launch_preview_issues(preview.issues),
+                _render_launch_preview_metadata(preview),
+            ]
+        ),
+    ]
+    return dbc.Card(children)
+
+
+def _render_launch_preview_metadata(preview: Any) -> Any:
+    rows = [
+        html.Tr([html.Th("Output Root"), html.Td(preview.output_root or "-")]),
+        html.Tr(
+            [
+                html.Th("Expected Outputs"),
+                html.Td(", ".join(preview.expected_outputs) if preview.expected_outputs else "-"),
+            ]
+        ),
+    ]
+    if preview.config_snapshot_sha256:
+        rows.append(
+            html.Tr(
+                [
+                    html.Th("Config Snapshot"),
+                    html.Td(
+                        [
+                            html.Div(preview.config_snapshot_path or "-"),
+                            html.Small(preview.config_snapshot_sha256, className="text-muted"),
+                        ]
+                    ),
+                ]
+            )
+        )
+    summary = None
+    if preview.validation is not None and preview.validation.summary:
+        summary = html.Details(
+            [
+                html.Summary("Validated Config Summary"),
+                html.Pre(
+                    artifact_payload_for_display(
+                        ArtifactPreview(
+                            name="validated_config_summary",
+                            path=preview.validation.config_path,
+                            kind="json",
+                            exists=True,
+                            content=preview.validation.summary,
+                        )
+                    ),
+                    className="bg-dark text-light p-3 mt-2",
+                ),
+            ],
+            className="mt-2",
+        )
+    return html.Div(
+        [
+            dbc.Table(
+                [html.Tbody(rows)],
+                bordered=True,
+                responsive=True,
+                size="sm",
+                className="mt-3 mb-0",
+            ),
+            summary or html.Div(),
+        ]
+    )
+
+
+def _render_launch_preview_issues(issues: tuple[Any, ...]) -> list[Any]:
+    alerts = []
+    color_by_severity = {"info": "info", "warning": "warning", "error": "danger"}
+    for issue in issues:
+        message = issue.message
+        if issue.field:
+            message = f"{message} (field={issue.field})"
+        if issue.path:
+            message = f"{message} ({issue.path})"
+        alerts.append(
+            dbc.Alert(
+                message,
+                color=color_by_severity.get(issue.severity, "secondary"),
+                className="py-2 my-2",
+            )
+        )
+    return alerts
 
 
 def _render_discovery_workbench(run: ArtifactRun) -> Any:

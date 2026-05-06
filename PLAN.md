@@ -2,7 +2,7 @@
 
 ## Current Phase
 
-**Current Phase:** UI Phase 3 - Discovery Workbench
+**Current Phase:** UI Phase 4 - Config Composer And Launch Preview
 
 **Status:** Complete
 
@@ -12,8 +12,9 @@
 - UI Phase 1 - Read-Only Artifact Browser
 - UI Phase 2 - Evaluation Dashboard Integration
 - UI Phase 3 - Discovery Workbench
+- UI Phase 4 - Config Composer And Launch Preview
 
-**Next Phase:** UI Phase 4 - Config Composer And Launch Preview
+**Next Phase:** UI Phase 5 - Artifact-Grounded Agent Copilot
 
 The completed algorithmic-discovery implementation roadmap closed on
 2026-05-05. Durable discovery contracts now live in the supporting docs listed
@@ -239,7 +240,7 @@ Validation notes:
 
 ### UI Phase 4 - Config Composer And Launch Preview
 
-**Status:** Planned
+**Status:** Complete
 
 Goal: make run setup safer by validating configs and previewing commands before
 execution.
