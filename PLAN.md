@@ -2,7 +2,7 @@
 
 ## Current Phase
 
-**Current Phase:** UI Phase 4 - Config Composer And Launch Preview
+**Current Phase:** UI Phase 5 - Artifact-Grounded Agent Copilot
 
 **Status:** Complete
 
@@ -13,8 +13,9 @@
 - UI Phase 2 - Evaluation Dashboard Integration
 - UI Phase 3 - Discovery Workbench
 - UI Phase 4 - Config Composer And Launch Preview
+- UI Phase 5 - Artifact-Grounded Agent Copilot
 
-**Next Phase:** UI Phase 5 - Artifact-Grounded Agent Copilot
+**Next Phase:** UI Phase 6 - Promotion Review Room (waiting for human approval)
 
 The completed algorithmic-discovery implementation roadmap closed on
 2026-05-05. Durable discovery contracts now live in the supporting docs listed
@@ -277,7 +278,7 @@ Validation notes:
 
 ### UI Phase 5 - Artifact-Grounded Agent Copilot
 
-**Status:** Planned
+**Status:** Complete
 
 Goal: add an agent interface that explains and proposes from artifacts without
 becoming the authority for simulator or evaluator truth.

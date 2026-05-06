@@ -9,8 +9,18 @@ from typing import Any
 
 import dash
 import dash_bootstrap_components as dbc
-from dash import Input, Output, callback, dcc, html
+from dash import Input, Output, State, callback, dcc, html
 
+from inventory_lab.researcher_ui.agent_copilot import (
+    AgentActionCard,
+    AgentCopilotContext,
+    AgentCopilotSettings,
+    agent_settings_from_env,
+    build_copilot_context,
+    build_mock_agent_action_cards,
+    build_requested_agent_action_card,
+    write_agent_action_card,
+)
 from inventory_lab.researcher_ui.artifact_browser import (
     ArtifactBrowserState,
     ArtifactIssue,
@@ -30,12 +40,18 @@ from inventory_lab.researcher_ui.artifact_browser import (
 
 _log = logging.getLogger(__name__)
 _cached_state: ArtifactBrowserState | None = None
+_cached_agent_settings: AgentCopilotSettings | None = None
 
 
-def create_app(artifact_root: str | Path = "artifacts") -> dash.Dash:
+def create_app(
+    artifact_root: str | Path = "artifacts",
+    *,
+    agent_settings: AgentCopilotSettings | None = None,
+) -> dash.Dash:
     """Create the read-only researcher UI shell."""
     state = load_browser_state(artifact_root)
     set_cached_state(state)
+    set_cached_agent_settings(agent_settings or agent_settings_from_env())
 
     app = dash.Dash(
         __name__,
@@ -58,6 +74,19 @@ def get_cached_state() -> ArtifactBrowserState:
     if _cached_state is None:
         raise RuntimeError("Artifact browser state not loaded. Call create_app() first.")
     return _cached_state
+
+
+def set_cached_agent_settings(settings: AgentCopilotSettings) -> None:
+    """Cache agent settings for callbacks."""
+    global _cached_agent_settings
+    _cached_agent_settings = settings
+
+
+def get_cached_agent_settings() -> AgentCopilotSettings:
+    """Return cached agent settings."""
+    if _cached_agent_settings is None:
+        return agent_settings_from_env()
+    return _cached_agent_settings
 
 
 def _layout(state: ArtifactBrowserState) -> dbc.Container:
@@ -122,6 +151,61 @@ def update_artifact_run(run_key: str | None) -> Any:
     return _render_selected_run(run_key)
 
 
+@callback(
+    Output("agent-copilot-result", "children"),
+    Input("agent-copilot-generate", "n_clicks"),
+    State("artifact-run-picker", "value"),
+    State("agent-copilot-candidate", "value"),
+    State("agent-copilot-role", "value"),
+    State("agent-copilot-request", "value"),
+    State("agent-copilot-artifacts", "value"),
+    State("agent-copilot-persist", "value"),
+    prevent_initial_call=True,
+)
+def run_agent_copilot(
+    n_clicks: int | None,
+    run_key: str | None,
+    candidate_id: str | None,
+    role: str | None,
+    requested_action: str | None,
+    artifact_names: list[str] | None,
+    persist_values: list[str] | None,
+) -> Any:
+    """Generate one explicit artifact-grounded action card."""
+    if not n_clicks:
+        return html.Div()
+    state = get_cached_state()
+    run = state.get_run(run_key)
+    if run is None:
+        return dbc.Alert("No artifact run is selected.", color="warning", className="mt-3")
+    selected_role = role if role in _AGENT_ROLE_OPTIONS else "triage"
+    settings = get_cached_agent_settings()
+    context = build_copilot_context(
+        run,
+        candidate_id=candidate_id or None,
+        artifact_names=artifact_names,
+        settings=settings,
+    )
+    card = build_requested_agent_action_card(
+        run,
+        context,
+        role=selected_role,  # type: ignore[arg-type]
+        requested_action=requested_action or selected_role.replace("_", " "),
+    )
+    children: list[Any] = [_render_agent_action_card(card)]
+    if persist_values and "persist" in persist_values:
+        audit_root = settings.audit_root or str(run.path / "agent_actions")
+        path = write_agent_action_card(card, audit_root=audit_root)
+        children.append(
+            dbc.Alert(
+                f"Agent action card written to {path}",
+                color="success",
+                className="py-2 my-2",
+            )
+        )
+    return html.Div(children)
+
+
 def _render_selected_run(run_key: str | None) -> Any:
     state = get_cached_state()
     run = state.get_run(run_key)
@@ -149,6 +233,7 @@ def _render_run(run: ArtifactRun) -> html.Div:
             html.Div(_render_issues(run.issues), className="mt-3"),
             _render_dashboard_command(run),
             _render_launch_preview_section(run),
+            _render_agent_copilot_section(run),
             *_render_failure_taxonomy(run),
             _render_discovery_workbench(run),
             _render_artifact_section(run.artifacts),
@@ -273,6 +358,310 @@ def _render_launch_preview(preview: Any) -> Any:
         ),
     ]
     return dbc.Card(children)
+
+
+def _render_agent_copilot_section(run: ArtifactRun) -> Any:
+    context = build_copilot_context(run, settings=get_cached_agent_settings())
+    cards = build_mock_agent_action_cards(run, context)
+    status_color = "success" if context.enabled else "secondary"
+    children: list[Any] = [
+        html.H5("Artifact-Grounded Agent Copilot", className="mt-4"),
+        html.Div(
+            [
+                dbc.Badge(
+                    "enabled" if context.enabled else "disabled",
+                    color=status_color,
+                    className="me-2",
+                ),
+                dbc.Badge(context.permissions.replace("_", " "), color="info", className="me-2"),
+                dbc.Badge(context.endpoint_class.replace("_", " "), color="secondary"),
+            ]
+        ),
+        html.Div(_render_agent_issues(context.issues), className="mt-2"),
+        _render_agent_context_table(context),
+        _render_agent_controls(run, context),
+        html.Div(id="agent-copilot-result", className="mt-3"),
+        _render_agent_artifact_table(context),
+    ]
+    if cards:
+        children.append(html.H6("Action Cards", className="mt-3"))
+        children.append(html.Div([_render_agent_action_card(card) for card in cards]))
+    return html.Div(children, id="artifact-grounded-agent-copilot")
+
+
+_AGENT_ROLE_OPTIONS = {
+    "triage": "Summarize",
+    "repair_proposal": "Repair Proposal",
+    "next_experiment": "Next Experiment",
+    "review_draft": "Review Draft",
+}
+
+
+def _render_agent_controls(run: ArtifactRun, context: AgentCopilotContext) -> Any:
+    candidate_options = [
+        {
+            "label": f"{candidate.candidate_id} ({candidate.status})",
+            "value": candidate.candidate_id,
+        }
+        for candidate in run.candidates
+    ]
+    selected_candidate = context.scope.candidate_id
+    role_options = [
+        {"label": label, "value": value}
+        for value, label in _AGENT_ROLE_OPTIONS.items()
+    ]
+    artifact_options = [
+        {"label": artifact.name, "value": artifact.name}
+        for artifact in run.artifacts
+        if artifact.exists
+    ]
+    default_artifacts = [option["value"] for option in artifact_options[:5]]
+    return dbc.Card(
+        dbc.CardBody(
+            [
+                dbc.Row(
+                    [
+                        dbc.Col(
+                            [
+                                html.Label("Candidate", htmlFor="agent-copilot-candidate"),
+                                dcc.Dropdown(
+                                    id="agent-copilot-candidate",
+                                    options=candidate_options,
+                                    value=selected_candidate,
+                                    clearable=True,
+                                    style={"color": "#111"},
+                                ),
+                            ],
+                            md=5,
+                        ),
+                        dbc.Col(
+                            [
+                                html.Label("Action", htmlFor="agent-copilot-role"),
+                                dcc.Dropdown(
+                                    id="agent-copilot-role",
+                                    options=role_options,
+                                    value="triage",
+                                    clearable=False,
+                                    style={"color": "#111"},
+                                ),
+                            ],
+                            md=3,
+                        ),
+                        dbc.Col(
+                            [
+                                html.Label("Audit", htmlFor="agent-copilot-persist"),
+                                dcc.Checklist(
+                                    id="agent-copilot-persist",
+                                    options=[
+                                        {
+                                            "label": "Write action card",
+                                            "value": "persist",
+                                        }
+                                    ],
+                                    value=[],
+                                ),
+                            ],
+                            md=4,
+                        ),
+                    ],
+                    className="g-3",
+                ),
+                html.Label(
+                    "Request",
+                    htmlFor="agent-copilot-request",
+                    className="mt-3",
+                ),
+                dcc.Textarea(
+                    id="agent-copilot-request",
+                    value="Summarize the selected artifacts and cite evidence.",
+                    style={"width": "100%", "minHeight": "90px"},
+                ),
+                html.Label(
+                    "Artifacts",
+                    htmlFor="agent-copilot-artifacts",
+                    className="mt-3",
+                ),
+                dcc.Checklist(
+                    id="agent-copilot-artifacts",
+                    options=artifact_options,
+                    value=default_artifacts,
+                    className="small",
+                ),
+                dbc.Button(
+                    "Generate Action Card",
+                    id="agent-copilot-generate",
+                    color="primary",
+                    className="mt-3",
+                    disabled=not context.enabled,
+                ),
+            ]
+        ),
+        className="mt-3",
+    )
+
+
+def _render_agent_context_table(context: AgentCopilotContext) -> Any:
+    rows = [
+        html.Tr([html.Th("Run"), html.Td(context.scope.run_id or "-")]),
+        html.Tr([html.Th("Candidate"), html.Td(context.scope.candidate_id or "-")]),
+        html.Tr(
+            [
+                html.Th("Model Profile"),
+                html.Td(context.model_profile or "-"),
+            ]
+        ),
+        html.Tr(
+            [
+                html.Th("Endpoint"),
+                html.Td(context.endpoint_class.replace("_", " ")),
+            ]
+        ),
+        html.Tr(
+            [
+                html.Th("Promotion Seeds Visible"),
+                html.Td(_format_bool(context.seed_redaction["promotion_seed_ids_visible"])),
+            ]
+        ),
+        html.Tr(
+            [
+                html.Th("Hidden Stress Paths Visible"),
+                html.Td(_format_bool(context.seed_redaction["hidden_stress_paths_visible"])),
+            ]
+        ),
+    ]
+    return dbc.Table(
+        [html.Tbody(rows)],
+        bordered=True,
+        responsive=True,
+        size="sm",
+        className="mt-3 mb-0",
+    )
+
+
+def _render_agent_artifact_table(context: AgentCopilotContext) -> Any:
+    if not context.artifacts:
+        return html.Div()
+    rows = [
+        html.Tr(
+            [
+                html.Td(artifact.name),
+                html.Td(artifact.artifact_kind),
+                html.Td(artifact.seed_split or "-"),
+                html.Td(_format_bool(artifact.redacted)),
+                html.Td(artifact.artifact_id),
+            ]
+        )
+        for artifact in context.artifacts
+    ]
+    return dbc.Table(
+        [
+            html.Thead(
+                html.Tr(
+                    [
+                        html.Th("Artifact"),
+                        html.Th("Kind"),
+                        html.Th("Split"),
+                        html.Th("Redacted"),
+                        html.Th("ID"),
+                    ]
+                )
+            ),
+            html.Tbody(rows),
+        ],
+        bordered=True,
+        hover=True,
+        responsive=True,
+        size="sm",
+        className="mt-3",
+    )
+
+
+def _render_agent_action_card(card: AgentActionCard) -> Any:
+    impact_color = "warning" if card.mdp_impact == "modeling_proposal" else "success"
+    children: list[Any] = [
+        dbc.CardHeader(
+            [
+                html.Span(card.requested_action, className="me-2"),
+                dbc.Badge(card.agent_role, color="secondary", className="me-2"),
+                dbc.Badge(card.status, color="info", className="me-2"),
+                dbc.Badge(card.mdp_impact, color=impact_color),
+            ]
+        ),
+        dbc.CardBody(
+            [
+                html.P(card.response_summary, className="mb-2"),
+                _render_agent_card_metadata(card),
+                *_render_agent_issues(card.issues),
+            ]
+        ),
+    ]
+    return dbc.Card(children, className="mt-2")
+
+
+def _render_agent_card_metadata(card: AgentActionCard) -> Any:
+    rows = [
+        html.Tr(
+            [
+                html.Th("Citations"),
+                html.Td(_artifact_path_list(tuple(card.artifact_citations))),
+            ]
+        )
+    ]
+    if card.proposed_command is not None:
+        rows.append(
+            html.Tr(
+                [
+                    html.Th("Command"),
+                    html.Td(html.Code(" ".join(card.proposed_command), className="text-light")),
+                ]
+            )
+        )
+    if card.proposed_config_diff is not None:
+        rows.append(
+            html.Tr(
+                [
+                    html.Th("Config Diff"),
+                    html.Td(
+                        html.Pre(
+                            artifact_payload_for_display(
+                                ArtifactPreview(
+                                    name="agent_config_diff",
+                                    path="",
+                                    kind="json",
+                                    exists=True,
+                                    content=dict(card.proposed_config_diff),
+                                )
+                            ),
+                            className="bg-dark text-light p-3 mb-0",
+                        )
+                    ),
+                ]
+            )
+        )
+    return dbc.Table(
+        [html.Tbody(rows)],
+        bordered=True,
+        responsive=True,
+        size="sm",
+        className="mb-0",
+    )
+
+
+def _render_agent_issues(issues: tuple[Any, ...]) -> list[Any]:
+    alerts = []
+    color_by_severity = {"info": "info", "warning": "warning", "error": "danger"}
+    for issue in issues:
+        message = issue.message
+        if issue.artifact_id:
+            message = f"{message} ({issue.artifact_id})"
+        alerts.append(
+            dbc.Alert(
+                message,
+                color=color_by_severity.get(issue.severity, "secondary"),
+                className="py-2 my-2",
+            )
+        )
+    return alerts
 
 
 def _render_launch_preview_metadata(preview: Any) -> Any:
