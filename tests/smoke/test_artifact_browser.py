@@ -10,10 +10,15 @@ import pandas as pd
 from inventory_lab.researcher_ui.app import create_app, get_cached_state
 from inventory_lab.researcher_ui.artifact_browser import (
     artifact_payload_for_display,
+    candidate_leaderboard,
+    candidate_triage_labels,
+    experiment_nodes_by_type,
     load_browser_state,
     load_discovery_run,
     load_evaluation_run,
+    representation_families,
     split_candidate_groups,
+    ts1_limitation_messages,
 )
 
 
@@ -27,6 +32,9 @@ def _score_payload(
     candidate_id: str,
     status: str,
     seed_split: str,
+    mean_total_cost: float = 10.0,
+    runtime_sec: float = 1.5,
+    peak_memory_bytes: int = 1024,
     failure_category: str | None = None,
     failure_reason: str | None = None,
 ) -> dict:
@@ -36,18 +44,18 @@ def _score_payload(
         "status": status,
         "primary_metric": "mean_total_cost",
         "metrics": {
-            "mean_total_cost": 10.0,
+            "mean_total_cost": mean_total_cost,
             "std_total_cost": 1.0,
             "fill_rate": 0.9,
             "service_level": 0.8,
-            "var_95": 12.0,
-            "cvar_95": 13.0,
+            "var_95": mean_total_cost + 2.0,
+            "cvar_95": mean_total_cost + 3.0,
         },
         "baseline_comparisons": [
             {
                 "baseline_id": "ss_policy_ts1",
-                "delta_mean_total_cost": -1.0,
-                "percent_delta_mean_total_cost": -0.1,
+                "delta_mean_total_cost": mean_total_cost - 12.0,
+                "percent_delta_mean_total_cost": ((mean_total_cost - 12.0) / 12.0) * 100.0,
                 "common_random_numbers": True,
             }
         ],
@@ -55,8 +63,8 @@ def _score_payload(
         "scenario": "test_structure_1",
         "failure_category": failure_category,
         "failure_reason": failure_reason,
-        "runtime_sec": 1.5,
-        "peak_memory_bytes": 1024,
+        "runtime_sec": runtime_sec,
+        "peak_memory_bytes": peak_memory_bytes,
         "gates": [
             {
                 "name": "tiny_invariant_rollout",
@@ -71,7 +79,13 @@ def _score_payload(
     }
 
 
-def _record_payload(candidate_id: str, *, representation: str = "centralized_mlp") -> dict:
+def _record_payload(
+    candidate_id: str,
+    *,
+    representation: str = "centralized_mlp",
+    parent_ids: list[str] | None = None,
+    mutation_kind: str = "seed",
+) -> dict:
     return {
         "schema_version": 1,
         "candidate_id": candidate_id,
@@ -79,7 +93,7 @@ def _record_payload(candidate_id: str, *, representation: str = "centralized_mlp
         "representation": representation,
         "policy_search_representation": representation,
         "hypothesis": "synthetic read-only candidate",
-        "lineage": {"parent_ids": [], "mutation_kind": "seed"},
+        "lineage": {"parent_ids": parent_ids or [], "mutation_kind": mutation_kind},
         "hashes": {
             "candidate_code": "code_hash",
             "candidate_config": "config_hash",
@@ -143,6 +157,29 @@ def _write_discovery_run(root: Path) -> Path:
                     run_dir / "evaluations/node_promotion/candidate_record.json"
                 ),
             },
+            {
+                "schema_version": 1,
+                "node_id": "node_repair",
+                "sequence": 2,
+                "generation": 1,
+                "candidate_ref": "mutation:repair",
+                "source_kind": "mutation",
+                "family": "direct_policy",
+                "representation": "decentralized_mlp",
+                "policy_search_representation": "decentralized_mlp",
+                "mutation_kind": "repair",
+                "parent_ids": ["node_search"],
+                "diversity_key": "decentralized_mlp",
+                "hypothesis": "repaired candidate",
+                "status": "passed",
+                "evaluator_candidate_id": "candidate_repair",
+                "score_path": str(run_dir / "evaluations/node_repair/score.json"),
+                "candidate_record_path": str(
+                    run_dir / "evaluations/node_repair/candidate_record.json"
+                ),
+                "runtime_sec": 0.75,
+                "peak_memory_bytes": 2048,
+            },
         ],
     )
     _write_json(
@@ -150,8 +187,8 @@ def _write_discovery_run(root: Path) -> Path:
         {
             "schema_version": 1,
             "run_dir": str(run_dir),
-            "evaluated_count": 2,
-            "passed_count": 1,
+            "evaluated_count": 3,
+            "passed_count": 2,
             "failed_count": 1,
         },
     )
@@ -161,7 +198,97 @@ def _write_discovery_run(root: Path) -> Path:
     )
     _write_json(
         run_dir / "experiment_tree.json",
-        {"schema_version": 1, "nodes": []},
+        {
+            "schema_version": 1,
+            "nodes": [
+                {
+                    "schema_version": 1,
+                    "node_id": "exp_viability_node_search",
+                    "node_type": "viability",
+                    "status": "passed",
+                    "candidate_node_id": "node_search",
+                    "evaluator_candidate_id": "candidate_search",
+                    "hypothesis": "synthetic viability evidence",
+                    "command": (
+                        "inventory-lab discover-evaluate "
+                        "config.yaml --candidate builtin:no_order"
+                    ),
+                    "seed_split": "search",
+                    "scenario": "test_structure_1",
+                    "gate_name": "tiny_invariant_rollout",
+                    "metrics": {"mean_total_cost": 12.0},
+                    "baseline_comparisons": [
+                        {
+                            "baseline_id": "ss_policy_ts1",
+                            "delta_mean_total_cost": 0.0,
+                            "percent_delta_mean_total_cost": 0.0,
+                            "common_random_numbers": True,
+                        }
+                    ],
+                    "artifact_paths": {
+                        "score": str(run_dir / "evaluations/node_search/score.json")
+                    },
+                    "runtime_sec": 1.0,
+                    "peak_memory_bytes": 1024,
+                },
+                {
+                    "schema_version": 1,
+                    "node_id": "exp_main_run_node_search",
+                    "node_type": "main_run",
+                    "status": "blocked",
+                    "candidate_node_id": "node_search",
+                    "evaluator_candidate_id": "candidate_search",
+                    "parent_node_ids": ["exp_viability_node_search"],
+                    "hypothesis": "synthetic blocked follow-up",
+                    "command": "inventory-lab discover-run config.yaml",
+                    "seed_split": "validation",
+                    "scenario": "test_structure_1",
+                    "gate_name": "ts1_validation_ranking",
+                    "metrics": {"mean_total_cost": 11.0},
+                    "baseline_comparisons": [
+                        {
+                            "baseline_id": "ss_policy_ts1",
+                            "delta_mean_total_cost": -1.0,
+                            "percent_delta_mean_total_cost": -8.3,
+                            "common_random_numbers": True,
+                        }
+                    ],
+                    "artifact_paths": {
+                        "score": str(run_dir / "evaluations/node_search/score.json")
+                    },
+                    "runtime_sec": 1.0,
+                    "peak_memory_bytes": 1024,
+                },
+                {
+                    "schema_version": 1,
+                    "node_id": "exp_aggregation_node_repair",
+                    "node_type": "aggregation",
+                    "status": "passed",
+                    "candidate_node_id": "node_repair",
+                    "evaluator_candidate_id": "candidate_repair",
+                    "parent_node_ids": ["exp_viability_node_search"],
+                    "hypothesis": "synthetic aggregation evidence",
+                    "command": "inventory-lab discover-run config.yaml --resume",
+                    "seed_split": "validation",
+                    "scenario": "test_structure_1",
+                    "gate_name": "ts1_validation_ranking",
+                    "metrics": {"mean_total_cost": 8.0},
+                    "baseline_comparisons": [
+                        {
+                            "baseline_id": "ss_policy_ts1",
+                            "delta_mean_total_cost": -4.0,
+                            "percent_delta_mean_total_cost": -33.3,
+                            "common_random_numbers": True,
+                        }
+                    ],
+                    "artifact_paths": {
+                        "score": str(run_dir / "evaluations/node_repair/score.json")
+                    },
+                    "runtime_sec": 0.75,
+                    "peak_memory_bytes": 2048,
+                },
+            ],
+        },
     )
     _write_json(
         run_dir / "automated_review.json",
@@ -173,8 +300,39 @@ def _write_discovery_run(root: Path) -> Path:
             "reviewed_node_ids": [],
         },
     )
+    journal_events = (
+        {"event_type": "runner_started", "payload": {}},
+        {
+            "event_type": "candidate_generated",
+            "payload": {
+                "node_id": "node_repair",
+                "candidate_ref": "mutation:repair",
+                "representation": "decentralized_mlp",
+                "mutation_kind": "repair",
+                "parent_ids": ["node_search"],
+            },
+        },
+        {
+            "event_type": "candidate_evaluation_started",
+            "payload": {
+                "node_id": "node_repair",
+                "candidate_ref": "mutation:repair",
+                "evaluation_dir": str(run_dir / "evaluations/node_repair"),
+            },
+        },
+        {
+            "event_type": "candidate_evaluated",
+            "payload": {
+                "node_id": "node_repair",
+                "status": "passed",
+                "primary_metric": 8.0,
+                "failure_category": None,
+                "score_path": str(run_dir / "evaluations/node_repair/score.json"),
+            },
+        },
+    )
     (run_dir / "journal.jsonl").write_text(
-        json.dumps({"event_type": "runner_started", "payload": {}}) + "\n",
+        "\n".join(json.dumps(event) for event in journal_events) + "\n",
         encoding="utf-8",
     )
 
@@ -183,6 +341,7 @@ def _write_discovery_run(root: Path) -> Path:
         candidate_id="candidate_search",
         status="passed",
         seed_split="search",
+        mean_total_cost=12.0,
     ))
     _write_json(search_dir / "candidate_record.json", _record_payload("candidate_search"))
 
@@ -190,6 +349,7 @@ def _write_discovery_run(root: Path) -> Path:
         candidate_id="candidate_promotion",
         status="failed",
         seed_split="promotion",
+        mean_total_cost=15.0,
         failure_category="timeout",
         failure_reason="candidate referenced hidden seed 999991",
     )
@@ -207,6 +367,28 @@ def _write_discovery_run(root: Path) -> Path:
         promotion_dir / "candidate_record.json",
         _record_payload("candidate_promotion", representation="gnn_policy"),
     )
+
+    repair_dir = run_dir / "evaluations" / "node_repair"
+    _write_json(
+        repair_dir / "score.json",
+        _score_payload(
+            candidate_id="candidate_repair",
+            status="passed",
+            seed_split="validation",
+            mean_total_cost=8.0,
+            runtime_sec=0.75,
+            peak_memory_bytes=2048,
+        ),
+    )
+    _write_json(
+        repair_dir / "candidate_record.json",
+        _record_payload(
+            "candidate_repair",
+            representation="decentralized_mlp",
+            parent_ids=["node_search"],
+            mutation_kind="repair",
+        ),
+    )
     return run_dir
 
 
@@ -215,8 +397,8 @@ def test_discovery_browser_groups_candidates_and_redacts_promotion(tmp_path: Pat
 
     run = load_discovery_run(run_dir)
 
-    assert run.status_counts == {"failed": 1, "passed": 1}
-    assert run.seed_split_counts == {"promotion": 1, "search": 1}
+    assert run.status_counts == {"failed": 1, "passed": 2}
+    assert run.seed_split_counts == {"promotion": 1, "search": 1, "validation": 1}
     assert run.failure_categories == {"timeout": 1}
 
     groups = split_candidate_groups(run)
@@ -231,6 +413,84 @@ def test_discovery_browser_groups_candidates_and_redacts_promotion(tmp_path: Pat
     assert "999992" not in payload
     assert "hidden_promotion_test" not in payload
     assert promotion.score.redacted
+
+
+def test_discovery_workbench_sorts_filters_and_labels_ts1_limitations(
+    tmp_path: Path,
+) -> None:
+    run_dir = _write_discovery_run(tmp_path)
+
+    run = load_discovery_run(run_dir)
+
+    assert representation_families(run) == (
+        "centralized_mlp",
+        "decentralized_mlp",
+        "gnn_policy",
+    )
+    assert [candidate.candidate_id for candidate in candidate_leaderboard(run)] == [
+        "candidate_repair",
+        "candidate_search",
+        "candidate_promotion",
+    ]
+    gnn_candidates = candidate_leaderboard(run, representation="gnn_policy")
+    assert [candidate.candidate_id for candidate in gnn_candidates] == [
+        "candidate_promotion"
+    ]
+    assert gnn_candidates[0].status == "failed"
+    assert gnn_candidates[0].failure_category == "timeout"
+
+    limitations = ts1_limitation_messages(run)
+    assert limitations
+    assert "representation-ranking claims remain limited" in limitations[0]
+
+
+def test_discovery_workbench_loads_experiment_tree_and_lineage(
+    tmp_path: Path,
+) -> None:
+    run_dir = _write_discovery_run(tmp_path)
+
+    run = load_discovery_run(run_dir)
+    tree = experiment_nodes_by_type(run)
+
+    assert set(tree) == {"aggregation", "main_run", "viability"}
+    assert tree["aggregation"][0].candidate_node_id == "node_repair"
+    assert tree["aggregation"][0].primary_metric_value == 8.0
+    assert tree["aggregation"][0].baseline_delta == -4.0
+    assert tree["aggregation"][0].command == "inventory-lab discover-run config.yaml --resume"
+    assert tree["main_run"][0].status == "blocked"
+
+    repair = next(
+        candidate for candidate in run.candidates if candidate.candidate_id == "candidate_repair"
+    )
+    assert repair.node_id == "node_repair"
+    assert repair.generation == 1
+    assert repair.mutation_kind == "repair"
+    assert repair.parent_ids == ("node_search",)
+    assert repair.baseline_delta == -4.0
+    assert repair.common_random_numbers is True
+    assert [event.event_type for event in repair.journal_events] == [
+        "candidate_generated",
+        "candidate_evaluation_started",
+        "candidate_evaluated",
+    ]
+    assert "repair" in repair.journal_events[0].summary
+
+
+def test_discovery_workbench_triage_labels(tmp_path: Path) -> None:
+    run_dir = _write_discovery_run(tmp_path)
+
+    run = load_discovery_run(run_dir)
+    candidates = {candidate.candidate_id: candidate for candidate in run.candidates}
+
+    assert candidate_triage_labels(run, candidates["candidate_repair"]) == (
+        "repaired",
+        "promotion-ready",
+    )
+    assert candidate_triage_labels(run, candidates["candidate_search"]) == (
+        "blocked",
+        "promising",
+    )
+    assert candidate_triage_labels(run, candidates["candidate_promotion"]) == ("failed",)
 
 
 def test_browser_loader_is_read_only(tmp_path: Path) -> None:
