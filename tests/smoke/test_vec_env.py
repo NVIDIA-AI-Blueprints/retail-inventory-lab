@@ -5,7 +5,7 @@ Covers:
 - reset() returns GPU tensors with correct shapes
 - step() returns GPU tensors with correct shapes
 - Reward matches simulator cost semantics (reward = -total_cost)
-- Info dict contains cost_components and KPIs for done envs
+- Info dict contains cost_components, fixed-shape KPIs, and done_mask
 - Masked auto-reset: done envs are reset, non-done envs are untouched
 - final_obs is provided for auto-reset envs
 - No wrapper-introduced transition logic (wrapper is thin)
@@ -280,7 +280,7 @@ class TestEpisodeLifecycle:
         assert (obs == 0.0).all()
 
     def test_final_obs_in_info(self, env, graph):
-        """Info contains final_obs for auto-reset envs."""
+        """Info contains fixed-shape final_obs rows keyed by done_mask."""
         env.reset(seed=42)
         dev = _dev(graph)
         F = graph.num_actions
@@ -290,24 +290,56 @@ class TestEpisodeLifecycle:
             _obs, _, _terminated, _, info = env.step(action)
 
         assert "final_obs" in info
+        assert "done_mask" in info
         od = obs_dim(graph)
         assert info["final_obs"].shape == (B, od)
         assert info["final_obs"].device == dev
+        assert torch.equal(info["done_mask"], _terminated)
 
-    def test_kpis_for_done_envs(self, env, graph):
-        """Info contains KPI dict for done environments."""
+    def test_kpis_use_fixed_shape_done_mask(self, env, graph):
+        """Info contains full-batch KPI tensors and a done mask."""
+        env.reset(seed=42)
+        dev = _dev(graph)
+        F = graph.num_actions
+
+        action = torch.zeros(B, F, device=dev)
+        _obs, _, terminated, _, info = env.step(action)
+        assert "done_mask" in info
+        assert info["done_mask"].shape == (B,)
+        assert torch.equal(info["done_mask"], terminated)
+        assert "kpis" in info
+        assert info["kpis"]["total_cost"].shape == (B,)
+        assert info["final_obs"].shape == (B, obs_dim(graph))
+
+        for _ in range(T - 1):
+            action = torch.zeros(B, F, device=dev)
+            _obs, _, terminated, _, info = env.step(action)
+
+        assert "kpis" in info
+        kpis = info["kpis"]
+        assert torch.equal(info["done_mask"], terminated)
+        assert "total_cost" in kpis
+        assert "fill_rate" in kpis
+        assert kpis["total_cost"].shape == (B,)
+        assert kpis["fill_rate"].shape == (B,)
+
+    def test_step_avoids_single_arg_torch_where(self, env, graph, monkeypatch):
+        """Regression guard for data-dependent ``torch.where(mask)[0]`` in step()."""
+        original_where = torch.where
+
+        def guarded_where(*args, **kwargs):
+            if len(args) == 1 and not kwargs:
+                raise AssertionError("single-argument torch.where is not allowed in step()")
+            return original_where(*args, **kwargs)
+
+        monkeypatch.setattr(torch, "where", guarded_where)
         env.reset(seed=42)
         dev = _dev(graph)
         F = graph.num_actions
 
         for _ in range(T):
             action = torch.zeros(B, F, device=dev)
-            _obs, _, _terminated, _, info = env.step(action)
-
-        assert "kpis" in info
-        kpis = info["kpis"]
-        assert "total_cost" in kpis
-        assert "fill_rate" in kpis
+            env.step(action)
 
     def test_continuous_stepping_across_resets(self, env, graph):
         """Can step continuously across multiple episodes without error."""

@@ -380,8 +380,11 @@ class StubMutationEngine:
             "policy_search_representation": representation,
             "action_format": action_format,
             "hypothesis": hypothesis,
+            "mdp_declaration": _candidate_mdp_declaration(),
             "allowed_imports": discovery_config.candidate.allowed_imports,
             "mutation_scope": discovery_config.candidate.mutation_scope,
+            "device": _candidate_expected_device(discovery_config),
+            "budgets": _candidate_budget_declaration(discovery_config),
             "lineage": {"parent_ids": parent_ids, "mutation_kind": mutation_kind},
             "candidate_config": {
                 "action_value": action_value,
@@ -982,6 +985,43 @@ def _mutation_hypothesis(mutation_kind: str, representation: str) -> str:
     if mutation_kind == "template_mutation":
         return f"Template mutation for the {representation} policy family."
     return f"Parameter mutation for the {representation} policy family."
+
+
+def _candidate_mdp_declaration() -> dict[str, Any]:
+    return {
+        "state_variables": {"reads": ["observation"], "changes": []},
+        "decision_variables": {
+            "emits": "(B, |F|) nonnegative shipment quantities over eligible edge-SKU pairs",
+            "changes": [],
+        },
+        "exogenous_information": {"reads": [], "changes": []},
+        "transition_function": {"reads": "simulator outputs only", "changes": []},
+        "objective_function": {
+            "training_proxy": None,
+            "final_metric": "mean_total_cost",
+            "changes": [],
+        },
+    }
+
+
+def _candidate_expected_device(discovery_config: DiscoveryConfig) -> str:
+    return _candidate_budget_gate(discovery_config).budget.device
+
+
+def _candidate_budget_declaration(discovery_config: DiscoveryConfig) -> dict[str, Any]:
+    budget = _candidate_budget_gate(discovery_config).budget
+    return {
+        "timeout_sec": budget.timeout_sec,
+        "memory_bytes": budget.memory_bytes,
+        "device": budget.device,
+    }
+
+
+def _candidate_budget_gate(discovery_config: DiscoveryConfig) -> Any:
+    for gate in discovery_config.gates:
+        if (gate.kind or gate.name) != "static_scan":
+            return gate
+    return discovery_config.gates[0]
 
 
 def _render_candidate_source(*, metadata: dict[str, Any], action_value: float) -> str:

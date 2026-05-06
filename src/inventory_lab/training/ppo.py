@@ -617,12 +617,13 @@ class PPOTrainer:
                 self._ep_raw_return[terminated] = 0.0
                 self._ep_length[terminated] = 0
 
-                # Collect simulator KPIs per done env (stay on GPU).
-                # Use done_indices.numel() instead of terminated.sum() to
-                # avoid a host-device sync on the bool reduction.
+                # Collect simulator KPIs per done env using the fixed-shape
+                # done_mask/KPI contract from InventoryVecEnv.
                 if "kpis" in info:
                     kpis = info["kpis"]
-                    n_done = info["done_indices"].numel()
+                    done_mask = info["done_mask"].to(dtype=torch.float32)
+                    n_done = done_mask.sum()
+                    denom = n_done.clamp(min=1.0)
                     summary: dict[str, Tensor | int] = {}
                     for key in (
                         "total_cost",
@@ -631,10 +632,9 @@ class PPOTrainer:
                         "holding_cost",
                     ):
                         if key in kpis:
-                            summary[key] = kpis[key].mean()
-                    if summary:
-                        summary["_n_done"] = n_done
-                        self._completed_kpis.append(summary)
+                            summary[key] = (kpis[key] * done_mask).sum() / denom
+                    summary["_n_done"] = n_done
+                    self._completed_kpis.append(summary)
 
                 obs = next_obs
 
@@ -1046,7 +1046,10 @@ class PPOTrainer:
         stats = torch.zeros(1 + 2 * len(keys), device=self.device)
         if self._completed_kpis:
             for kpi_batch in self._completed_kpis:
-                n_done = int(kpi_batch["_n_done"])
+                raw_n_done = kpi_batch["_n_done"]
+                n_done = int(raw_n_done.item() if isinstance(raw_n_done, Tensor) else raw_n_done)
+                if n_done <= 0:
+                    continue
                 stats[0] += float(n_done)
                 for idx, key in enumerate(keys, start=1):
                     value = kpi_batch.get(key)

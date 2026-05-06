@@ -419,8 +419,7 @@ def _write_discovery_run(root: Path) -> Path:
                     "evaluator_candidate_id": "candidate_search",
                     "hypothesis": "synthetic viability evidence",
                     "command": (
-                        "inventory-lab discover-evaluate "
-                        "config.yaml --candidate builtin:no_order"
+                        "inventory-lab discover-evaluate config.yaml --candidate builtin:no_order"
                     ),
                     "seed_split": "search",
                     "scenario": "test_structure_1",
@@ -546,12 +545,15 @@ def _write_discovery_run(root: Path) -> Path:
     )
 
     search_dir = run_dir / "evaluations" / "node_search"
-    _write_json(search_dir / "score.json", _score_payload(
-        candidate_id="candidate_search",
-        status="passed",
-        seed_split="search",
-        mean_total_cost=12.0,
-    ))
+    _write_json(
+        search_dir / "score.json",
+        _score_payload(
+            candidate_id="candidate_search",
+            status="passed",
+            seed_split="search",
+            mean_total_cost=12.0,
+        ),
+    )
     _write_json(search_dir / "candidate_record.json", _record_payload("candidate_search"))
 
     promotion_score = _score_payload(
@@ -725,9 +727,7 @@ def test_discovery_workbench_sorts_filters_and_labels_ts1_limitations(
         "candidate_promotion",
     ]
     gnn_candidates = candidate_leaderboard(run, representation="gnn_policy")
-    assert [candidate.candidate_id for candidate in gnn_candidates] == [
-        "candidate_promotion"
-    ]
+    assert [candidate.candidate_id for candidate in gnn_candidates] == ["candidate_promotion"]
     assert gnn_candidates[0].status == "failed"
     assert gnn_candidates[0].failure_category == "timeout"
 
@@ -1077,11 +1077,14 @@ def test_browser_loader_is_read_only(tmp_path: Path) -> None:
 
 def test_missing_discovery_artifacts_warn_without_breaking(tmp_path: Path) -> None:
     run_dir = tmp_path / "discovery" / "legacy"
-    _write_json(run_dir / "candidate_001" / "score.json", _score_payload(
-        candidate_id="candidate_001",
-        status="passed",
-        seed_split="search",
-    ))
+    _write_json(
+        run_dir / "candidate_001" / "score.json",
+        _score_payload(
+            candidate_id="candidate_001",
+            status="passed",
+            seed_split="search",
+        ),
+    )
 
     run = load_discovery_run(run_dir)
 

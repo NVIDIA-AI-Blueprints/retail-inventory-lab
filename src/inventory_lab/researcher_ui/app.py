@@ -417,8 +417,7 @@ def _render_agent_controls(run: ArtifactRun, context: AgentCopilotContext) -> An
     ]
     selected_candidate = context.scope.candidate_id
     role_options = [
-        {"label": label, "value": value}
-        for value, label in _AGENT_ROLE_OPTIONS.items()
+        {"label": label, "value": value} for value, label in _AGENT_ROLE_OPTIONS.items()
     ]
     artifact_options = [
         {"label": artifact.name, "value": artifact.name}
@@ -1038,9 +1037,7 @@ def _render_ops_runtime_memory(view: OpsThroughputView) -> Any:
             [
                 html.Th("Candidate Runtime Total"),
                 html.Td(
-                    _format_seconds(
-                        _coerce_float(view.runtime.get("candidate_runtime_sec_total"))
-                    )
+                    _format_seconds(_coerce_float(view.runtime.get("candidate_runtime_sec_total")))
                 ),
             ]
         ),
@@ -1055,7 +1052,9 @@ def _render_ops_runtime_memory(view: OpsThroughputView) -> Any:
         html.Tr(
             [
                 html.Th("Candidate Runtime Max"),
-                html.Td(_format_seconds(_coerce_float(view.runtime.get("candidate_runtime_sec_max")))),
+                html.Td(
+                    _format_seconds(_coerce_float(view.runtime.get("candidate_runtime_sec_max")))
+                ),
             ]
         ),
         html.Tr(
@@ -1265,10 +1264,7 @@ def _render_ops_telemetry_row(record: OpsTelemetryRecord) -> html.Tr:
 def _render_ops_artifact_links(view: OpsThroughputView) -> Any:
     if not view.artifact_links:
         return html.Div()
-    rows = [
-        html.Tr([html.Td(name), html.Td(path)])
-        for name, path in view.artifact_links[:30]
-    ]
+    rows = [html.Tr([html.Td(name), html.Td(path)]) for name, path in view.artifact_links[:30]]
     return html.Div(
         [
             html.H6("Ops Evidence Links", className="mt-3"),
@@ -1429,9 +1425,7 @@ def _render_promotion_checklist(checklist: tuple[PromotionChecklistItem, ...]) -
             html.H6("Review Readiness", className="mt-1"),
             dbc.Table(
                 [
-                    html.Thead(
-                        html.Tr([html.Th("Check"), html.Th("State"), html.Th("Evidence")])
-                    ),
+                    html.Thead(html.Tr([html.Th("Check"), html.Th("State"), html.Th("Evidence")])),
                     html.Tbody(rows),
                 ],
                 bordered=True,
@@ -1620,8 +1614,7 @@ def _render_promotion_kpis(package: PromotionReviewPackage) -> Any:
     if not package.kpi_decomposition:
         return dbc.Alert("No KPI decomposition found.", color="warning", className="py-2")
     rows = [
-        html.Tr([html.Td(name), html.Td(str(value))])
-        for name, value in package.kpi_decomposition
+        html.Tr([html.Td(name), html.Td(str(value))]) for name, value in package.kpi_decomposition
     ]
     return html.Div(
         [
@@ -1643,13 +1636,17 @@ def _render_promotion_runtime(package: PromotionReviewPackage) -> Any:
         html.Tr(
             [
                 html.Th("Total Runtime"),
-                html.Td(_format_seconds(_coerce_float(package.runtime_memory.get("total_runtime_sec")))),
+                html.Td(
+                    _format_seconds(_coerce_float(package.runtime_memory.get("total_runtime_sec")))
+                ),
             ]
         ),
         html.Tr(
             [
                 html.Th("Max Peak Memory"),
-                html.Td(_format_bytes(_coerce_int(package.runtime_memory.get("max_peak_memory_bytes")))),
+                html.Td(
+                    _format_bytes(_coerce_int(package.runtime_memory.get("max_peak_memory_bytes")))
+                ),
             ]
         ),
     ]
@@ -1723,8 +1720,7 @@ def _render_promotion_string_list(
     if not values:
         return html.Div()
     items = [
-        html.Li(html.Code(value, className="text-light") if code else value)
-        for value in values
+        html.Li(html.Code(value, className="text-light") if code else value) for value in values
     ]
     return html.Div([html.H6(title, className="mt-3"), html.Ul(items, className="mb-0")])
 

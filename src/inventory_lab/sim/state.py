@@ -400,21 +400,28 @@ class SimState:
                 f"{self.inventory.shape[0]}"
             )
 
+        def _mask_for(tensor: Tensor) -> Tensor:
+            return mask.reshape((mask.shape[0],) + (1,) * (tensor.ndim - 1))
+
+        def _reset_with_mask(tensor: Tensor, reset_value: Tensor | float | int) -> None:
+            tensor.copy_(torch.where(_mask_for(tensor), reset_value, tensor))
+
         if self._initial_inventory is not None:
-            self.inventory[mask] = self._initial_inventory
+            initial_inventory = self._initial_inventory.unsqueeze(0).expand_as(self.inventory)
+            _reset_with_mask(self.inventory, initial_inventory)
         else:
-            self.inventory[mask] = 0.0
-        self.pipeline[mask] = 0.0
-        self.time_step[mask] = 0
-        self.done[mask] = False
-        self.lost_sales[mask] = 0.0
-        self.demand[mask] = 0.0
-        self.costs[mask] = 0.0
-        self.realized_shipments[mask] = 0.0
-        self.cumulative_cost[mask] = 0.0
-        self.cumulative_costs_by_component[mask] = 0.0
-        self.cumulative_lost_sales[mask] = 0.0
-        self.cumulative_demand[mask] = 0.0
-        self.stockout_steps[mask] = 0
-        self.cumulative_inventory[mask] = 0.0
-        self.inventory_after_arrivals[mask] = 0.0
+            _reset_with_mask(self.inventory, 0.0)
+        _reset_with_mask(self.pipeline, 0.0)
+        _reset_with_mask(self.time_step, 0)
+        _reset_with_mask(self.done, False)
+        _reset_with_mask(self.lost_sales, 0.0)
+        _reset_with_mask(self.demand, 0.0)
+        _reset_with_mask(self.costs, 0.0)
+        _reset_with_mask(self.realized_shipments, 0.0)
+        _reset_with_mask(self.cumulative_cost, 0.0)
+        _reset_with_mask(self.cumulative_costs_by_component, 0.0)
+        _reset_with_mask(self.cumulative_lost_sales, 0.0)
+        _reset_with_mask(self.cumulative_demand, 0.0)
+        _reset_with_mask(self.stockout_steps, 0)
+        _reset_with_mask(self.cumulative_inventory, 0.0)
+        _reset_with_mask(self.inventory_after_arrivals, 0.0)

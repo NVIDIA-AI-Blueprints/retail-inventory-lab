@@ -243,8 +243,8 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         truncated:
             Always False (episodes end via ``terminated``), shape (B,), bool.
         info:
-            Dict with cost decomposition, KPIs for done envs, and
-            ``"final_obs"`` for auto-reset envs.
+            Dict with cost decomposition, fixed-shape KPIs, ``"done_mask"``,
+            and fixed-shape ``"final_obs"`` rows to use where done_mask is true.
         """
         assert not self._needs_reset, "Call reset() before step()"
         assert self._state is not None
@@ -286,10 +286,9 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         info = self._build_info(terminated_mask=terminated)
 
         # --- Masked auto-reset for done environments ---
-        # Build pre-reset observation once and save final-obs rows for
-        # terminated envs. Skip the post-reset rebuild when no envs are
-        # done. Reuses the host sync already paid by _build_info via
-        # `done_indices.numel() > 0` so we are not adding a new sync.
+        # Keep all tensors fixed-shape on device. Consumers use done_mask to
+        # identify rows in final_obs and KPI tensors that correspond to
+        # completed episodes.
         obs = build_obs(
             self._state,
             self._graph,
@@ -297,17 +296,16 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
             pipe_buffer=self._pipe_buffer,
             mask_buffer=self._mask_buffer,
         )
-        info["final_obs"] = obs[terminated].clone()
+        info["final_obs"] = obs.clone()
         self._state.reset(terminated)
-        if "done_indices" in info:
-            reset_obs = build_obs(
-                self._state,
-                self._graph,
-                self._obs_config,
-                pipe_buffer=self._pipe_buffer,
-                mask_buffer=self._mask_buffer,
-            )
-            obs[terminated] = reset_obs[terminated]
+        reset_obs = build_obs(
+            self._state,
+            self._graph,
+            self._obs_config,
+            pipe_buffer=self._pipe_buffer,
+            mask_buffer=self._mask_buffer,
+        )
+        obs.copy_(torch.where(terminated.unsqueeze(1), reset_obs, obs))
         return obs, reward, terminated, truncated, info
 
     # ------------------------------------------------------------------
@@ -317,9 +315,9 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
     def _build_info(self, terminated_mask: Tensor | None = None) -> dict[str, Any]:
         """Build the info dict with cost decomposition and optional KPIs.
 
-        Cost components are always included. KPIs are included only for
-        environments that have terminated (computing KPIs requires a
-        completed episode).
+        Cost components are always included. When a terminated mask is provided,
+        KPI tensors keep their full batch shape and callers use ``done_mask`` to
+        identify completed rows.
         """
         assert self._state is not None
         info: dict[str, Any] = {
@@ -331,15 +329,8 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         }
 
         if terminated_mask is not None:
-            done_indices = torch.where(terminated_mask)[0]
-            # When no envs are done, done_indices is empty and the subset /
-            # KPI ops are zero-cost no-ops — avoids the host-device sync
-            # that .any() would force every step.
-            if done_indices.numel() > 0:
-                sub = self._state.subset(done_indices)
-                kpis = compute_episode_kpis(sub, self._graph, self._cost_module)
-                info["kpis"] = kpis
-                info["done_indices"] = done_indices
+            info["kpis"] = compute_episode_kpis(self._state, self._graph, self._cost_module)
+            info["done_mask"] = terminated_mask
 
         return info
 

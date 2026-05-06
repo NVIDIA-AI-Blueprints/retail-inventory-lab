@@ -64,8 +64,7 @@ def test_commit_msg_hook_separates_default_trailer_from_subject(tmp_path: Path) 
 
     content = commit_message.read_text(encoding="utf-8")
     assert content.startswith(
-        "Merge phase 4 launch preview\n\n"
-        "Co-authored-by: Codex <noreply@openai.com>\n"
+        "Merge phase 4 launch preview\n\nCo-authored-by: Codex <noreply@openai.com>\n"
     )
     assert "Merge phase 4 launch preview\nCo-authored-by:" not in content
     assert content.count("Co-authored-by: Codex <noreply@openai.com>") == 1

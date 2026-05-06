@@ -444,8 +444,7 @@ def artifact_browser(
         typer.Option(
             "--agent-endpoint-class",
             help=(
-                "Agent endpoint class: mock, nvidia_inference_api, nim, "
-                "openai_compatible, or nat."
+                "Agent endpoint class: mock, nvidia_inference_api, nim, openai_compatible, or nat."
             ),
         ),
     ] = "mock",

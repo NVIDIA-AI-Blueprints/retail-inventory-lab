@@ -139,10 +139,7 @@ def _render_dashboard_context(data: DashboardData) -> html.Div:
     ts1_readiness = _render_ts1_readiness(data)
     validation = _render_validation_commands(data)
     artifacts = _render_context_artifacts(data)
-    issues = [
-        dbc.Alert(issue, color="warning", className="py-2 my-2")
-        for issue in context.issues
-    ]
+    issues = [dbc.Alert(issue, color="warning", className="py-2 my-2") for issue in context.issues]
 
     return html.Div(
         dbc.Card(

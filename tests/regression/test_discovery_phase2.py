@@ -128,7 +128,45 @@ def _candidate_file(tmp_path: Path, body: str) -> Path:
     return path
 
 
+def _default_mdp_declaration() -> dict:
+    return {
+        "state_variables": {"reads": ["observation"], "changes": []},
+        "decision_variables": {
+            "emits": "(B, |F|) nonnegative shipment quantities over eligible edge-SKU pairs",
+            "changes": [],
+        },
+        "exogenous_information": {"reads": [], "changes": []},
+        "transition_function": {"reads": "simulator outputs only", "changes": []},
+        "objective_function": {
+            "training_proxy": None,
+            "final_metric": "mean_total_cost",
+            "changes": [],
+        },
+    }
+
+
+def _default_mutation_scope(family: str) -> list[str]:
+    if family in {"reward_shaper", "curriculum"}:
+        return ["candidate_config"]
+    if family == "analyzer":
+        return ["analyzer"]
+    return ["candidate_policy", "candidate_config"]
+
+
+def _with_required_metadata(metadata: dict) -> dict:
+    family = metadata.get("family", "direct_policy")
+    required = {
+        "mdp_declaration": _default_mdp_declaration(),
+        "allowed_imports": ["torch"],
+        "mutation_scope": _default_mutation_scope(family),
+        "device": "cpu",
+        "budgets": {"timeout_sec": 20, "memory_bytes": -1, "device": "cpu"},
+    }
+    return {**required, **metadata}
+
+
 def _zero_candidate_with_metadata(tmp_path: Path, metadata: dict) -> Path:
+    metadata = _with_required_metadata(metadata)
     return _candidate_file(
         tmp_path,
         f"""
@@ -161,18 +199,21 @@ def test_raw_centralized_mlp_candidate_decodes_before_evaluation(tmp_path: Path)
         family="policy_representation",
         representations=["centralized_mlp"],
     )
+    metadata = _with_required_metadata(
+        {
+            "family": "policy_representation",
+            "representation": "centralized_mlp",
+            "policy_search_representation": "centralized_mlp",
+            "action_format": "raw_representation",
+            "hypothesis": "raw MLP logits are evaluator-decoded to simulator actions",
+        }
+    )
     candidate = _candidate_file(
         tmp_path,
-        """
+        f"""
 import torch
 
-CANDIDATE_METADATA = {
-    "family": "policy_representation",
-    "representation": "centralized_mlp",
-    "policy_search_representation": "centralized_mlp",
-    "action_format": "raw_representation",
-    "hypothesis": "raw MLP logits are evaluator-decoded to simulator actions",
-}
+CANDIDATE_METADATA = {metadata!r}
 
 
 class CandidatePolicy:

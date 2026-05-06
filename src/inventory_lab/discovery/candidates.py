@@ -413,11 +413,11 @@ def _validate_action_interface(
 
 
 def _metadata_from_policy(policy: Any) -> dict[str, Any]:
-    return {
-        "family": getattr(policy, "family", "direct_policy"),
-        "representation": getattr(policy, "representation", "direct_policy"),
-        "hypothesis": getattr(policy, "hypothesis", "candidate policy"),
-    }
+    metadata: dict[str, Any] = {}
+    for name in ("family", "representation", "hypothesis"):
+        if hasattr(policy, name):
+            metadata[name] = getattr(policy, name)
+    return metadata
 
 
 def _inventory_position_from_observation(observation: Tensor, context: CandidateContext) -> Tensor:

@@ -165,9 +165,7 @@ class AgentActionCard:
                 list(self.proposed_command) if self.proposed_command is not None else None
             ),
             "proposed_config_diff": (
-                dict(self.proposed_config_diff)
-                if self.proposed_config_diff is not None
-                else None
+                dict(self.proposed_config_diff) if self.proposed_config_diff is not None else None
             ),
             "mdp_impact": self.mdp_impact,
             "status": self.status,
@@ -345,8 +343,7 @@ def build_mock_agent_action_cards(
                 context=context,
                 requested_action="preview_next_experiment",
                 response_summary=(
-                    "Reuse the validated launch preview as the auditable next "
-                    "experiment candidate."
+                    "Reuse the validated launch preview as the auditable next experiment candidate."
                 ),
                 artifact_citations=citations,
                 proposed_command=launch_preview.command_preview,
@@ -355,8 +352,7 @@ def build_mock_agent_action_cards(
         )
 
     if any(
-        artifact.name in {"champion_review.json", "champion_pr.md"}
-        for artifact in run.artifacts
+        artifact.name in {"champion_review.json", "champion_pr.md"} for artifact in run.artifacts
     ):
         cards.append(
             build_agent_action_card(
@@ -682,9 +678,7 @@ def _run_summary(run: ArtifactRun) -> str:
 def _repair_summary(candidate: CandidatePreview) -> str:
     failure = candidate.failure_category or "unknown_failure"
     reason = candidate.failure_reason or "no evaluator failure reason recorded"
-    return _redacted_text(
-        f"Candidate {candidate.candidate_id} failed with {failure}: {reason}."
-    )
+    return _redacted_text(f"Candidate {candidate.candidate_id} failed with {failure}: {reason}.")
 
 
 def _candidate_citations(
@@ -941,11 +935,7 @@ def _redacted_text(value: str) -> str:
 
 def _compact_timestamp(value: str) -> str:
     return (
-        value.replace("-", "")
-        .replace(":", "")
-        .replace(".", "")
-        .replace("+", "Z")
-        .replace("T", "_")
+        value.replace("-", "").replace(":", "").replace(".", "").replace("+", "Z").replace("T", "_")
     )
 
 

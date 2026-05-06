@@ -409,6 +409,21 @@ def _normalize_candidate_metadata(
     selected_gate: DiscoveryGateConfig,
 ) -> CandidateMetadata:
     raw = dict(loaded_candidate.metadata)
+    if loaded_candidate.source_kind == "path":
+        required = (
+            "hypothesis",
+            "mdp_declaration",
+            "allowed_imports",
+            "mutation_scope",
+            "device",
+            "budgets",
+        )
+        missing = [name for name in required if name not in raw]
+        if missing:
+            raise CandidateExecutionError(
+                "invalid_interface",
+                f"candidate metadata missing required fields: {missing}",
+            )
     raw.setdefault("family", discovery_config.candidate.family)
     raw.setdefault("representation", "direct_policy")
     raw.setdefault("policy_search_representation", raw.get("representation", "direct_policy"))

@@ -42,6 +42,11 @@ class CandidateRuntimeGuard:
     _original_path_open: Any | None = None
     _original_write_text: Any | None = None
     _original_write_bytes: Any | None = None
+    _original_mkdir: Any | None = None
+    _original_unlink: Any | None = None
+    _original_rename: Any | None = None
+    _original_replace: Any | None = None
+    _original_rmdir: Any | None = None
     _original_os_open: Any | None = None
 
     def __init__(self, artifact_dir: Path) -> None:
@@ -96,6 +101,11 @@ class CandidateRuntimeGuard:
         cls._original_path_open = Path.open
         cls._original_write_text = Path.write_text
         cls._original_write_bytes = Path.write_bytes
+        cls._original_mkdir = Path.mkdir
+        cls._original_unlink = Path.unlink
+        cls._original_rename = Path.rename
+        cls._original_replace = Path.replace
+        cls._original_rmdir = Path.rmdir
         cls._original_os_open = os.open
 
         def guarded_open(file: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
@@ -142,6 +152,43 @@ class CandidateRuntimeGuard:
             assert cls._original_write_bytes is not None
             return cls._original_write_bytes(path_self, *args, **kwargs)
 
+        def guarded_mkdir(path_self: Path, *args: Any, **kwargs: Any) -> None:
+            artifact_root = cls._active_artifact_root()
+            if artifact_root is not None:
+                _check_artifact_path(path_self, artifact_root)
+            assert cls._original_mkdir is not None
+            return cls._original_mkdir(path_self, *args, **kwargs)
+
+        def guarded_unlink(path_self: Path, *args: Any, **kwargs: Any) -> None:
+            artifact_root = cls._active_artifact_root()
+            if artifact_root is not None:
+                _check_artifact_path(path_self, artifact_root)
+            assert cls._original_unlink is not None
+            return cls._original_unlink(path_self, *args, **kwargs)
+
+        def guarded_rename(path_self: Path, target: Any, *args: Any, **kwargs: Any) -> Path:
+            artifact_root = cls._active_artifact_root()
+            if artifact_root is not None:
+                _check_artifact_path(path_self, artifact_root)
+                _check_artifact_path(Path(target), artifact_root)
+            assert cls._original_rename is not None
+            return cls._original_rename(path_self, target, *args, **kwargs)
+
+        def guarded_replace(path_self: Path, target: Any, *args: Any, **kwargs: Any) -> Path:
+            artifact_root = cls._active_artifact_root()
+            if artifact_root is not None:
+                _check_artifact_path(path_self, artifact_root)
+                _check_artifact_path(Path(target), artifact_root)
+            assert cls._original_replace is not None
+            return cls._original_replace(path_self, target, *args, **kwargs)
+
+        def guarded_rmdir(path_self: Path, *args: Any, **kwargs: Any) -> None:
+            artifact_root = cls._active_artifact_root()
+            if artifact_root is not None:
+                _check_artifact_path(path_self, artifact_root)
+            assert cls._original_rmdir is not None
+            return cls._original_rmdir(path_self, *args, **kwargs)
+
         def guarded_os_open(
             path: Any,
             flags: int,
@@ -162,6 +209,11 @@ class CandidateRuntimeGuard:
         Path.open = guarded_path_open
         Path.write_text = guarded_write_text
         Path.write_bytes = guarded_write_bytes
+        Path.mkdir = guarded_mkdir
+        Path.unlink = guarded_unlink
+        Path.rename = guarded_rename
+        Path.replace = guarded_replace
+        Path.rmdir = guarded_rmdir
         os.open = guarded_os_open
 
     @classmethod
@@ -172,6 +224,11 @@ class CandidateRuntimeGuard:
         Path.open = cls._original_path_open
         Path.write_text = cls._original_write_text
         Path.write_bytes = cls._original_write_bytes
+        Path.mkdir = cls._original_mkdir
+        Path.unlink = cls._original_unlink
+        Path.rename = cls._original_rename
+        Path.replace = cls._original_replace
+        Path.rmdir = cls._original_rmdir
         os.open = cls._original_os_open
         cls._original_open = None
         cls._original_socket = None
@@ -179,6 +236,11 @@ class CandidateRuntimeGuard:
         cls._original_path_open = None
         cls._original_write_text = None
         cls._original_write_bytes = None
+        cls._original_mkdir = None
+        cls._original_unlink = None
+        cls._original_rename = None
+        cls._original_replace = None
+        cls._original_rmdir = None
         cls._original_os_open = None
 
 

@@ -19,6 +19,34 @@ from inventory_lab.discovery.runtime_guard import CandidateExecutionError
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+def _default_mdp_declaration() -> dict:
+    return {
+        "state_variables": {"reads": ["observation"], "changes": []},
+        "decision_variables": {
+            "emits": "(B, |F|) nonnegative shipment quantities over eligible edge-SKU pairs",
+            "changes": [],
+        },
+        "exogenous_information": {"reads": [], "changes": []},
+        "transition_function": {"reads": "simulator outputs only", "changes": []},
+        "objective_function": {
+            "training_proxy": None,
+            "final_metric": "mean_total_cost",
+            "changes": [],
+        },
+    }
+
+
+def _default_candidate_metadata() -> dict:
+    return {
+        "hypothesis": "test candidate preserves simulator semantics",
+        "mdp_declaration": _default_mdp_declaration(),
+        "allowed_imports": ["torch"],
+        "mutation_scope": ["candidate_policy"],
+        "device": "cpu",
+        "budgets": {"timeout_sec": 20, "memory_bytes": -1, "device": "cpu"},
+    }
+
+
 def _write_yaml(path: Path, payload: dict) -> Path:
     path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
     return path
@@ -117,8 +145,17 @@ def _discovery_config(tmp_path: Path, *, promotion_seeds: list[int] | None = Non
     return _write_yaml(tmp_path / "discovery_test.yaml", raw)
 
 
-def _candidate_file(tmp_path: Path, body: str) -> Path:
+def _candidate_file(
+    tmp_path: Path,
+    body: str,
+    *,
+    include_metadata: bool = True,
+    metadata: dict | None = None,
+) -> Path:
     path = tmp_path / "candidate.py"
+    if include_metadata and "CANDIDATE_METADATA" not in body:
+        candidate_metadata = metadata or _default_candidate_metadata()
+        body = f"CANDIDATE_METADATA = {candidate_metadata!r}\n\n{body}"
     path.write_text(body, encoding="utf-8")
     return path
 
@@ -128,11 +165,6 @@ def _zero_candidate(tmp_path: Path) -> Path:
         tmp_path,
         """
 import torch
-
-CANDIDATE_METADATA = {
-    "representation": "zero_policy",
-    "hypothesis": "zero actions should be reproducible",
-}
 
 
 class CandidatePolicy:
@@ -232,6 +264,43 @@ class CandidatePolicy:
     assert result.candidate_record.artifact_paths["run_dir"] == str(result.run_dir)
     assert candidate_artifact_dir.parent.parent == result.run_dir
     assert (candidate_artifact_dir / "allowed.txt").read_text(encoding="utf-8") == "ok"
+
+
+def test_path_candidate_missing_mdp_metadata_fails_closed(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+        include_metadata=False,
+    )
+
+    result = run_discover_evaluate(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "missing_metadata",
+    )
+
+    assert result.score.status == "failed"
+    assert result.score.failure_category == "invalid_interface"
+    assert "candidate metadata missing required fields" in (result.score.failure_reason or "")
+    assert "mdp_declaration" in (result.score.failure_reason or "")
 
 
 def test_candidate_artifact_context_rejects_evaluator_owned_writes(tmp_path: Path) -> None:

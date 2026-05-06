@@ -25,6 +25,11 @@ def test_concurrent_guard_instances_restore_originals_and_restrict_threads(
         "path_open": Path.open,
         "write_text": Path.write_text,
         "write_bytes": Path.write_bytes,
+        "mkdir": Path.mkdir,
+        "unlink": Path.unlink,
+        "rename": Path.rename,
+        "replace": Path.replace,
+        "rmdir": Path.rmdir,
         "os_open": os.open,
     }
     barrier = threading.Barrier(2)
@@ -56,6 +61,11 @@ def test_concurrent_guard_instances_restore_originals_and_restrict_threads(
     assert Path.open is originals["path_open"]
     assert Path.write_text is originals["write_text"]
     assert Path.write_bytes is originals["write_bytes"]
+    assert Path.mkdir is originals["mkdir"]
+    assert Path.unlink is originals["unlink"]
+    assert Path.rename is originals["rename"]
+    assert Path.replace is originals["replace"]
+    assert Path.rmdir is originals["rmdir"]
     assert os.open is originals["os_open"]
 
 
@@ -63,10 +73,24 @@ def test_candidate_artifact_guard_rejects_evaluator_owned_artifacts(tmp_path: Pa
     run_dir = tmp_path / "eval"
     artifact_dir = run_dir / "candidate_abc" / "candidate_artifacts"
     artifact_dir.mkdir(parents=True)
+    evaluator_owned_file = run_dir / "owned.txt"
+    evaluator_owned_file.write_text("owned", encoding="utf-8")
+    evaluator_source_file = run_dir / "source.txt"
+    evaluator_source_file.write_text("source", encoding="utf-8")
     guard = CandidateRuntimeGuard(artifact_dir)
 
     with guard, guard.candidate_call():
         (artifact_dir / "allowed.txt").write_text("ok", encoding="utf-8")
+        nested = artifact_dir / "nested"
+        nested.mkdir()
+        movable = artifact_dir / "movable.txt"
+        movable.write_text("move", encoding="utf-8")
+        moved = movable.rename(artifact_dir / "moved.txt")
+        replacement = artifact_dir / "replacement.txt"
+        replacement.write_text("replace", encoding="utf-8")
+        replacement.replace(moved)
+        moved.unlink()
+        nested.rmdir()
         for name in (
             "score.json",
             "candidate_record.json",
@@ -75,6 +99,16 @@ def test_candidate_artifact_guard_rejects_evaluator_owned_artifacts(tmp_path: Pa
         ):
             with pytest.raises(CandidateExecutionError) as exc_info:
                 (run_dir / name).write_text("spoofed", encoding="utf-8")
+            assert exc_info.value.category == "forbidden_side_effect"
+        for blocked_call in (
+            lambda: (run_dir / "spoof_dir").mkdir(),
+            evaluator_owned_file.unlink,
+            lambda: (artifact_dir / "allowed.txt").rename(run_dir / "stolen.txt"),
+            lambda: evaluator_source_file.replace(artifact_dir / "source.txt"),
+            run_dir.rmdir,
+        ):
+            with pytest.raises(CandidateExecutionError) as exc_info:
+                blocked_call()
             assert exc_info.value.category == "forbidden_side_effect"
 
     assert (artifact_dir / "allowed.txt").read_text(encoding="utf-8") == "ok"

@@ -533,9 +533,7 @@ def candidate_leaderboard(
     candidates = list(run.candidates)
     if representation is not None:
         candidates = [
-            candidate
-            for candidate in candidates
-            if candidate.representation == representation
+            candidate for candidate in candidates if candidate.representation == representation
         ]
     return sorted(
         candidates,
@@ -1211,8 +1209,7 @@ def _ops_alerts(
     failed_launches = [
         record
         for record in launch_records
-        if record.dry_run_status == "failed"
-        or record.execution_status in {"failed", "cancelled"}
+        if record.dry_run_status == "failed" or record.execution_status in {"failed", "cancelled"}
     ]
     if failed_launches:
         alerts.append(
@@ -1406,9 +1403,7 @@ def _promotion_package_from_payload(
         seed_policy=dict(seed_policy) if isinstance(seed_policy, Mapping) else {},
         baseline_comparisons=tuple(_promotion_baseline_comparisons(payload)),
         kpi_decomposition=tuple(
-            sorted(kpi_decomposition.items())
-            if isinstance(kpi_decomposition, Mapping)
-            else ()
+            sorted(kpi_decomposition.items()) if isinstance(kpi_decomposition, Mapping) else ()
         ),
         runtime_memory=dict(runtime_memory) if isinstance(runtime_memory, Mapping) else {},
         evidence=tuple(_dicts(payload.get("evidence"))),
@@ -1425,9 +1420,7 @@ def _promotion_package_from_payload(
             if isinstance(source_artifacts, Mapping)
             else ()
         ),
-        checklist=tuple(
-            _promotion_checklist(payload, review=review, pr_draft=pr_draft)
-        ),
+        checklist=tuple(_promotion_checklist(payload, review=review, pr_draft=pr_draft)),
     )
 
 
@@ -1498,28 +1491,22 @@ def _promotion_checklist(
         PromotionChecklistItem(
             "KPI Decomposition",
             "ready" if has_kpis else "blocked",
-            "KPI decomposition is present"
-            if has_kpis
-            else "missing KPI decomposition",
+            "KPI decomposition is present" if has_kpis else "missing KPI decomposition",
         )
     )
 
     findings = _dicts(payload.get("promotion_findings"))
     error_findings = [finding for finding in findings if finding.get("severity") == "error"]
-    warning_findings = [
-        finding for finding in findings if finding.get("severity") == "warning"
-    ]
+    warning_findings = [finding for finding in findings if finding.get("severity") == "warning"]
     if error_findings:
         status: PromotionReadinessStatus = "blocked"
         message = "; ".join(
-            str(finding.get("category") or "promotion error")
-            for finding in error_findings
+            str(finding.get("category") or "promotion error") for finding in error_findings
         )
     elif warning_findings:
         status = "warning"
         message = "; ".join(
-            str(finding.get("category") or "promotion warning")
-            for finding in warning_findings
+            str(finding.get("category") or "promotion warning") for finding in warning_findings
         )
     else:
         status = "ready"
@@ -1555,9 +1542,10 @@ def _promotion_checklist(
 
 def _held_out_promotion_evidence_present(payload: Mapping[str, Any]) -> bool:
     seed_policy = payload.get("seed_policy")
-    if isinstance(seed_policy, Mapping) and seed_policy.get(
-        "held_out_promotion_evidence_present"
-    ) is True:
+    if (
+        isinstance(seed_policy, Mapping)
+        and seed_policy.get("held_out_promotion_evidence_present") is True
+    ):
         return True
     return any(
         node.get("seed_split") == "promotion" and node.get("status") == "passed"
@@ -1573,9 +1561,7 @@ def _ts1_readiness_check(
     risk_text = " ".join(_strings(payload.get("risks"))).lower()
     if not touches_ts1:
         return "ready", "not a TS1 promotion package"
-    if "ts1" in risk_text and (
-        "baseline calibration" in risk_text or "observation" in risk_text
-    ):
+    if "ts1" in risk_text and ("baseline calibration" in risk_text or "observation" in risk_text):
         return "warning", "TS1 readiness limitation is visible for human review"
     return "warning", "TS1 package is missing the documented readiness limitation label"
 
@@ -1981,17 +1967,13 @@ def _candidate_preview_from_payloads(
         mutation_kind=_str_or_none(
             node_payload.get("mutation_kind")
             or (
-                record_lineage.get("mutation_kind")
-                if isinstance(record_lineage, Mapping)
-                else None
+                record_lineage.get("mutation_kind") if isinstance(record_lineage, Mapping) else None
             )
         ),
         parent_ids=tuple(
             _strings(node_parent_ids if node_parent_ids is not None else record_parent_ids)
         ),
-        hypothesis=_str_or_none(
-            node_payload.get("hypothesis") or record_payload.get("hypothesis")
-        ),
+        hypothesis=_str_or_none(node_payload.get("hypothesis") or record_payload.get("hypothesis")),
         runtime_sec=_float_or_none(
             _first_present(score_payload.get("runtime_sec"), node_payload.get("runtime_sec"))
         ),
@@ -2002,9 +1984,7 @@ def _candidate_preview_from_payloads(
             )
         ),
         baseline_delta=_float_or_none(first_baseline.get("delta_mean_total_cost")),
-        baseline_percent_delta=_float_or_none(
-            first_baseline.get("percent_delta_mean_total_cost")
-        ),
+        baseline_percent_delta=_float_or_none(first_baseline.get("percent_delta_mean_total_cost")),
         common_random_numbers=_bool_or_none(first_baseline.get("common_random_numbers")),
         kpi_metrics=tuple(_kpi_metrics(metrics)),
         journal_events=journal_events,
@@ -2059,8 +2039,7 @@ def _experiment_nodes_for_candidate(
     return [
         node
         for node in run.experiment_nodes
-        if node.candidate_node_id in candidate_keys
-        or node.evaluator_candidate_id in candidate_keys
+        if node.candidate_node_id in candidate_keys or node.evaluator_candidate_id in candidate_keys
     ]
 
 
@@ -2070,10 +2049,7 @@ def _has_passed_aggregation(
 ) -> bool:
     if candidate.status != "passed":
         return False
-    return any(
-        node.node_type == "aggregation" and node.status == "passed"
-        for node in nodes
-    )
+    return any(node.node_type == "aggregation" and node.status == "passed" for node in nodes)
 
 
 def _has_baseline_improvement(
@@ -2203,10 +2179,7 @@ def _journal_event_index(
                 summary=_journal_event_summary(event_type, payload),
             )
         )
-    return {
-        node_id: tuple(events)
-        for node_id, events in sorted(events_by_node.items())
-    }
+    return {node_id: tuple(events) for node_id, events in sorted(events_by_node.items())}
 
 
 def _journal_events_for_node(
