@@ -18,6 +18,12 @@ from typing import Any, Literal
 from pydantic import ValidationError
 
 from inventory_lab.discovery.models import CandidateRecord, DiscoveryScore
+from inventory_lab.researcher_ui.launch_preview import (
+    LaunchPreview,
+    build_dashboard_preview,
+    build_discover_promote_preview,
+    build_discover_run_preview,
+)
 
 ArtifactKind = Literal["json", "jsonl", "text", "binary"]
 RunKind = Literal["discovery", "evaluation"]
@@ -151,6 +157,7 @@ class ArtifactRun:
     candidates: tuple[CandidatePreview, ...] = ()
     experiment_nodes: tuple[ExperimentNodePreview, ...] = ()
     dashboard_command: tuple[str, ...] = ()
+    launch_previews: tuple[LaunchPreview, ...] = ()
     issues: tuple[ArtifactIssue, ...] = ()
 
     @property
@@ -281,6 +288,15 @@ def load_discovery_run(run_dir: str | Path) -> ArtifactRun:
         artifacts=tuple(artifacts),
         candidates=tuple(candidates),
         experiment_nodes=tuple(experiment_nodes),
+        launch_previews=tuple(
+            _discovery_launch_previews(
+                path,
+                artifacts=artifacts,
+                journal_payload=journal_payload,
+                candidates=candidates,
+                experiment_nodes=experiment_nodes,
+            )
+        ),
         issues=tuple(issues),
     )
 
@@ -317,6 +333,11 @@ def load_evaluation_run(run_dir: str | Path) -> ArtifactRun:
     run_id = _evaluation_run_id(path, summary)
     status = "dashboard_ready" if not missing else "incomplete"
     dashboard_command = _dashboard_command(path) if not missing else ()
+    context_dir = (
+        path
+        if (path / "score.json").exists() or (path / "candidate_record.json").exists()
+        else None
+    )
 
     return ArtifactRun(
         run_id=run_id,
@@ -325,6 +346,7 @@ def load_evaluation_run(run_dir: str | Path) -> ArtifactRun:
         status_counts={status: 1},
         artifacts=tuple(artifacts),
         dashboard_command=dashboard_command,
+        launch_previews=(build_dashboard_preview(path, context_dir=context_dir),),
         issues=tuple(issues),
     )
 
@@ -453,6 +475,90 @@ def _dashboard_command(path: Path) -> tuple[str, ...]:
     if (path / "score.json").exists() or (path / "candidate_record.json").exists():
         command.extend(["--context-dir", str(path)])
     return tuple(command)
+
+
+def _discovery_launch_previews(
+    run_dir: Path,
+    *,
+    artifacts: list[ArtifactPreview],
+    journal_payload: Any | None,
+    candidates: list[CandidatePreview],
+    experiment_nodes: list[ExperimentNodePreview],
+) -> list[LaunchPreview]:
+    previews: list[LaunchPreview] = []
+    config_path = _discovery_config_path(artifacts, journal_payload)
+    if config_path is not None:
+        previews.append(
+            build_discover_run_preview(
+                config_path,
+                output=run_dir,
+                resume=True,
+            )
+        )
+
+    promotion_ready = _promotion_ready_node_ids(experiment_nodes)
+    for candidate in candidates:
+        if candidate.node_id is None or candidate.node_id not in promotion_ready:
+            continue
+        previews.append(
+            build_discover_promote_preview(
+                run_dir,
+                candidate_node_id=candidate.node_id,
+            )
+        )
+    return previews
+
+
+def _discovery_config_path(
+    artifacts: list[ArtifactPreview],
+    journal_payload: Any | None,
+) -> str | None:
+    for name in ("run_summary.json", "manifest.json", "resolved_config.json"):
+        payload = _payload_for(artifacts, name)
+        config_path = _config_path_from_mapping(payload)
+        if config_path is not None:
+            return config_path
+
+    if isinstance(journal_payload, list):
+        for row in journal_payload:
+            if not isinstance(row, Mapping):
+                continue
+            payload = row.get("payload")
+            config_path = _config_path_from_mapping(payload)
+            if config_path is not None:
+                return config_path
+    return None
+
+
+def _config_path_from_mapping(payload: Any | None) -> str | None:
+    if not isinstance(payload, Mapping):
+        return None
+    for key in (
+        "discovery_config",
+        "discovery_config_path",
+        "config_path",
+        "config",
+    ):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    nested = payload.get("paths")
+    if isinstance(nested, Mapping):
+        value = nested.get("discovery_config") or nested.get("config_path")
+        if isinstance(value, str) and value.strip():
+            return value
+    return None
+
+
+def _promotion_ready_node_ids(nodes: list[ExperimentNodePreview]) -> set[str]:
+    return {
+        node.candidate_node_id
+        for node in nodes
+        if node.candidate_node_id is not None
+        and node.node_type == "aggregation"
+        and node.status == "passed"
+        and node.seed_split == "promotion"
+    }
 
 
 def _iter_discovery_run_dirs(root: Path) -> list[Path]:
