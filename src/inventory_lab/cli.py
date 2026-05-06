@@ -432,12 +432,59 @@ def artifact_browser(
     artifact_root: ArtifactRootArg = Path("artifacts"),
     port: Annotated[int, typer.Option("--port", "-p", help="Port for the browser.")] = 8051,
     debug: Annotated[bool, typer.Option("--debug", help="Run Dash in debug mode.")] = False,
+    agent_copilot: Annotated[
+        bool,
+        typer.Option(
+            "--agent-copilot/--no-agent-copilot",
+            help="Enable artifact-grounded agent copilot controls.",
+        ),
+    ] = False,
+    agent_endpoint_class: Annotated[
+        str,
+        typer.Option(
+            "--agent-endpoint-class",
+            help=(
+                "Agent endpoint class: mock, nvidia_inference_api, nim, "
+                "openai_compatible, or nat."
+            ),
+        ),
+    ] = "mock",
+    agent_model_profile: Annotated[
+        str | None,
+        typer.Option("--agent-model-profile", help="Agent model/profile name for audit records."),
+    ] = None,
+    agent_audit_root: Annotated[
+        Path | None,
+        typer.Option(
+            "--agent-audit-root",
+            help="Optional root for persisted agent action-card artifacts.",
+            file_okay=False,
+        ),
+    ] = None,
 ) -> None:
     """Launch the read-only discovery and evaluation artifact browser."""
     _setup_logging()
+    from inventory_lab.researcher_ui.agent_copilot import AgentCopilotSettings
     from inventory_lab.researcher_ui.app import create_app
 
-    app_ = create_app(artifact_root)
+    agent_settings = None
+    if agent_copilot:
+        endpoint_class = (
+            agent_endpoint_class
+            if agent_endpoint_class
+            in {"mock", "nvidia_inference_api", "nim", "openai_compatible", "nat"}
+            else "mock"
+        )
+        agent_settings = AgentCopilotSettings(
+            enabled=True,
+            model_profile=agent_model_profile or endpoint_class,
+            endpoint_class=endpoint_class,  # type: ignore[arg-type]
+            permissions="propose_only",
+            audit_root=str(agent_audit_root) if agent_audit_root is not None else None,
+            disabled_reason=None,
+        )
+
+    app_ = create_app(artifact_root, agent_settings=agent_settings)
     console.print(f"Starting artifact browser on port {port}")
     app_.run(debug=debug, port=port)
 
