@@ -9,10 +9,18 @@ import pytest
 import torch
 import yaml
 
-from inventory_lab.discovery.evaluator import map_training_failure, run_discover_evaluate
+from inventory_lab.config.experiment import load_experiment
+from inventory_lab.discovery.candidates import CandidateContext, CandidateRolloutAdapter
+from inventory_lab.discovery.evaluator import (
+    _action_decode_settings,
+    map_training_failure,
+    run_discover_evaluate,
+)
 from inventory_lab.discovery.representations import decode_candidate_action
 from inventory_lab.envs.actions import NonNegativityMethod
+from inventory_lab.envs.observations import ObservationConfig, compute_obs_dim
 from inventory_lab.graph.compiler import compile_graph
+from inventory_lab.sim.state import SimState
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BASELINE_CSV_DIR = REPO_ROOT / "configs" / "networks" / "baseline_structure"
@@ -388,6 +396,8 @@ def test_mlp_and_gnn_representation_decode_to_sku_level_actions() -> None:
         representation="centralized_mlp",
         action_format="raw_representation",
         method=NonNegativityMethod.CLAMP,
+        scale=1.0,
+        round_to_int=False,
     )
     assert mlp_actions.shape == (batch_size, graph.num_actions)
     assert torch.count_nonzero(mlp_actions) == 0
@@ -400,9 +410,79 @@ def test_mlp_and_gnn_representation_decode_to_sku_level_actions() -> None:
         representation="gnn_policy",
         action_format="raw_representation",
         method=NonNegativityMethod.CLAMP,
+        scale=1.0,
+        round_to_int=False,
     )
     assert gnn_actions.shape == (batch_size, graph.num_actions)
     assert torch.all(gnn_actions == 2.0)
+
+
+def test_action_decode_settings_follow_resolved_experiment_config() -> None:
+    experiment = load_experiment(REPO_ROOT / "configs" / "experiments" / "baseline_experiment.yaml")
+    action_config = experiment.training.action.model_copy(
+        update={"method": "clamp", "scale": 7.0, "round_to_int": False}
+    )
+    training_config = experiment.training.model_copy(update={"action": action_config})
+    experiment = experiment.model_copy(update={"training": training_config})
+
+    settings = _action_decode_settings(experiment)
+
+    assert settings.method == NonNegativityMethod.CLAMP
+    assert settings.scale == 7.0
+    assert settings.round_to_int is False
+
+
+def test_candidate_rollout_adapter_uses_configured_action_decode(tmp_path: Path) -> None:
+    graph = compile_graph(BASELINE_CSV_DIR, device="cpu")
+    obs_config = ObservationConfig(episode_length=2)
+    batch_size = 2
+    context = CandidateContext(
+        scenario="baseline_structure",
+        seed_split="search",
+        device="cpu",
+        batch_size=batch_size,
+        observation_dim=compute_obs_dim(graph, obs_config),
+        action_dim=graph.num_actions,
+        num_nodes=graph.num_nodes,
+        num_skus=graph.num_skus,
+        num_retailers=int(graph.retailer_mask.sum().item()),
+        episode_horizon=2,
+        artifact_dir=tmp_path,
+        primary_action_idx=torch.empty(0, 0, 0, dtype=torch.long),
+        max_ship=torch.empty(graph.num_actions),
+        ss_s=torch.empty(0, 0),
+        ss_S=torch.empty(0, 0),
+    )
+
+    class RawZeroCandidate:
+        def reset(self, *, batch_size: int, device: str) -> None:
+            pass
+
+        def act(self, observation: torch.Tensor, context: CandidateContext) -> torch.Tensor:
+            return torch.zeros(
+                observation.shape[0],
+                context.action_dim,
+                dtype=torch.float32,
+                device=observation.device,
+            )
+
+    adapter = CandidateRolloutAdapter(
+        candidate=RawZeroCandidate(),
+        context=context,
+        graph=graph,
+        artifact_dir=tmp_path,
+        obs_config=obs_config,
+        representation="centralized_mlp",
+        action_format="raw_representation",
+        action_method=NonNegativityMethod.CLAMP,
+        action_scale=7.0,
+        action_round_to_int=True,
+    )
+    state = SimState.zeros(batch_size, graph, L_max=1, device="cpu")
+
+    decoded = adapter(state)
+
+    assert torch.count_nonzero(decoded) == 0
 
 
 def test_trainable_candidates_are_single_rank_until_phase_6(tmp_path: Path) -> None:

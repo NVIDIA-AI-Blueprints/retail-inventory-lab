@@ -1,5 +1,20 @@
 ## TODOs
 
+### Researcher UI: Split monolithic app and artifact-browser modules
+- `src/inventory_lab/researcher_ui/app.py` and
+  `src/inventory_lab/researcher_ui/artifact_browser.py` are each large enough
+  that future persona, launch-audit, and artifact-preview work will be harder to
+  review safely.
+- Split `app.py` into focused shell, layout, and callback modules while keeping
+  the public app factory/import surface stable.
+- Split `artifact_browser.py` into loaders, redaction, and preview/summary
+  modules while preserving the documented seed-redaction and persona boundaries
+  from `docs/researcher_ui_contract.md`.
+- Keep the refactor behavior-preserving: no changes to simulator semantics,
+  discovery ranking, seed visibility, launch permissions, or audit schemas.
+- Add smoke coverage around the existing browser/app factory paths before and
+  after the split so the UI contract remains traceable.
+
 ### Distributed validation: Real 2-node M8 acceptance
 - Run the Phase 8 acceptance job on real two-node hardware:
   `uv run torchrun --nnodes=2 --nproc_per_node=<G> --rdzv-backend=c10d

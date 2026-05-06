@@ -21,6 +21,7 @@ from inventory_lab.config.discovery import (
     DiscoverySeedBundleConfig,
 )
 from inventory_lab.config.experiment import ExperimentConfig, load_experiment
+from inventory_lab.envs.actions import NonNegativityMethod
 from inventory_lab.envs.observations import ObservationConfig
 from inventory_lab.evaluation.monte_carlo import MonteCarloResult, run_monte_carlo_evaluation
 from inventory_lab.policies.ss_policy import SSPolicy
@@ -70,6 +71,15 @@ class TrainableCandidateArtifacts:
     checkpoint_dir: Path
 
 
+@dataclass(frozen=True)
+class _ActionDecodeSettings:
+    """Evaluator-owned action decoder settings from the resolved experiment config."""
+
+    method: NonNegativityMethod
+    scale: float
+    round_to_int: bool
+
+
 def run_discover_evaluate(
     discovery_config_path: Path,
     *,
@@ -115,6 +125,7 @@ def run_discover_evaluate(
             selected_gate,
             seed_bundle,
         )
+        action_decode = _action_decode_settings(experiment_config)
         device, graph = _resolve_and_validate(
             experiment_config,
             device_override=selected_gate.budget.device,
@@ -145,7 +156,13 @@ def run_discover_evaluate(
             candidate_id,
             candidate,
         )
-        _smoke_candidate_interface(loaded_candidate, context, candidate_metadata, graph)
+        _smoke_candidate_interface(
+            loaded_candidate,
+            context,
+            candidate_metadata,
+            graph,
+            action_decode,
+        )
         prompt_summary = _candidate_visible_prompt_summary(discovery_config, seed_bundle)
         _assert_promotion_seeds_hidden(discovery_config, prompt_summary)
         resolved_config_hash = _hash_json(
@@ -179,6 +196,7 @@ def run_discover_evaluate(
                 context,
                 graph,
                 run_dir,
+                action_decode,
             )
             gates.append(gate_result)
             comparison_list: list[BaselineComparison] = []
@@ -202,6 +220,7 @@ def run_discover_evaluate(
                 graph,
                 obs_config,
                 run_dir,
+                action_decode,
             )
             gates.append(gate_result)
             metrics = _score_metrics(candidate_result)
@@ -395,6 +414,15 @@ def _build_gate_experiment_config(
         }
     )
     return experiment.model_copy(update={"simulator": simulator, "evaluation": evaluation})
+
+
+def _action_decode_settings(experiment_config: ExperimentConfig) -> _ActionDecodeSettings:
+    action_config = experiment_config.training.action
+    return _ActionDecodeSettings(
+        method=NonNegativityMethod(action_config.method),
+        scale=action_config.scale,
+        round_to_int=action_config.round_to_int,
+    )
 
 
 def _run_static_scan(candidate: str, config: DiscoveryConfig) -> StaticScanResult:
@@ -621,6 +649,7 @@ def _run_rollout_gate(
     graph: Any,
     obs_config: ObservationConfig,
     run_dir: Path,
+    action_decode: _ActionDecodeSettings,
 ) -> tuple[MonteCarloResult, MonteCarloResult, GateResult, int]:
     gate_start = time.perf_counter()
     peak_start = _reset_peak_memory(context.device)
@@ -642,6 +671,9 @@ def _run_rollout_gate(
                 obs_config=obs_config,
                 representation=candidate_metadata.policy_search_representation,
                 action_format=candidate_metadata.action_format,
+                action_method=action_decode.method,
+                action_scale=action_decode.scale,
+                action_round_to_int=action_decode.round_to_int,
             )
             with adapter.runtime_guard():
                 adapter.reset_candidate()
@@ -691,6 +723,7 @@ def _run_runtime_hot_path_gate(
     context: CandidateContext,
     graph: Any,
     run_dir: Path,
+    action_decode: _ActionDecodeSettings,
 ) -> tuple[dict[str, float], GateResult, int]:
     """Measure candidate ``act()`` latency outside simulator rollout semantics."""
     gate_start = time.perf_counter()
@@ -715,6 +748,7 @@ def _run_runtime_hot_path_gate(
             observation,
             context,
             graph,
+            action_decode,
         )
         candidate_ms, timing_source = _measure_act_latency_ms(
             loaded_candidate.policy,
@@ -787,6 +821,7 @@ def _validate_single_act(
     observation: torch.Tensor,
     context: CandidateContext,
     graph: Any,
+    action_decode: _ActionDecodeSettings,
 ) -> None:
     try:
         with candidate_runtime_guard(context.artifact_dir):
@@ -804,6 +839,9 @@ def _validate_single_act(
             graph,
             representation=candidate_metadata.policy_search_representation,
             action_format=candidate_metadata.action_format,
+            method=action_decode.method,
+            scale=action_decode.scale,
+            round_to_int=action_decode.round_to_int,
         )
         validate_decoded_action(
             decoded_action,
@@ -859,6 +897,7 @@ def _smoke_candidate_interface(
     context: CandidateContext,
     candidate_metadata: CandidateMetadata,
     graph: Any,
+    action_decode: _ActionDecodeSettings,
 ) -> None:
     if isinstance(loaded.policy, SSPolicy):
         return
@@ -898,6 +937,9 @@ def _smoke_candidate_interface(
             graph,
             representation=candidate_metadata.policy_search_representation,
             action_format=candidate_metadata.action_format,
+            method=action_decode.method,
+            scale=action_decode.scale,
+            round_to_int=action_decode.round_to_int,
         )
         validate_decoded_action(
             decoded_action,

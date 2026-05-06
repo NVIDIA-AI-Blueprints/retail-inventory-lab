@@ -136,6 +136,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         self._mask_buffer: Tensor | None = None
         self._truncated: Tensor | None = None
         self._needs_reset = True
+        self._steps_since_reset = 0
 
     # ------------------------------------------------------------------
     # Properties
@@ -211,6 +212,7 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
             all_mask = torch.ones(self._num_envs, dtype=torch.bool, device=self._device)
             self._state.reset(all_mask)
 
+        self._steps_since_reset = 0
         self._needs_reset = False
         obs = build_obs(
             self._state,
@@ -243,8 +245,9 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         truncated:
             Always False (episodes end via ``terminated``), shape (B,), bool.
         info:
-            Dict with cost decomposition, fixed-shape KPIs, ``"done_mask"``,
-            and fixed-shape ``"final_obs"`` rows to use where done_mask is true.
+            Dict with cost decomposition and fixed-shape ``"final_obs"`` rows.
+            Episode KPI tensors and ``"done_mask"`` are included only on
+            terminal steps.
         """
         assert not self._needs_reset, "Call reset() before step()"
         assert self._state is not None
@@ -282,8 +285,11 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
         assert self._truncated is not None
         truncated = self._truncated  # pre-allocated, always False
 
-        # Build info before auto-reset (so done envs still have their data)
-        info = self._build_info(terminated_mask=terminated)
+        # Build KPI info only at episode boundaries before auto-reset, so done
+        # envs still have their completed episode data.
+        self._steps_since_reset += 1
+        episode_done = self._steps_since_reset >= self._episode_length
+        info = self._build_info(terminated_mask=terminated if episode_done else None)
 
         # --- Masked auto-reset for done environments ---
         # Keep all tensors fixed-shape on device. Consumers use done_mask to
@@ -306,6 +312,8 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
             mask_buffer=self._mask_buffer,
         )
         obs.copy_(torch.where(terminated.unsqueeze(1), reset_obs, obs))
+        if episode_done:
+            self._steps_since_reset = 0
         return obs, reward, terminated, truncated, info
 
     # ------------------------------------------------------------------
@@ -315,9 +323,9 @@ class InventoryVecEnv(gym.Env):  # type: ignore[type-arg]
     def _build_info(self, terminated_mask: Tensor | None = None) -> dict[str, Any]:
         """Build the info dict with cost decomposition and optional KPIs.
 
-        Cost components are always included. When a terminated mask is provided,
-        KPI tensors keep their full batch shape and callers use ``done_mask`` to
-        identify completed rows.
+        Cost components are always included. When a terminal-step mask is
+        provided, KPI tensors keep their full batch shape and callers use
+        ``done_mask`` to identify completed rows.
         """
         assert self._state is not None
         info: dict[str, Any] = {

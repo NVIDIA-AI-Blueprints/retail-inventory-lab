@@ -19,7 +19,6 @@ _FORBIDDEN_IMPORT_ROOTS = frozenset(
         "http",
         "multiprocessing",
         "os",
-        "pathlib",
         "requests",
         "shutil",
         "socket",
@@ -49,6 +48,28 @@ _IMPLICIT_ALLOWED_MODULES = frozenset(
     }
 )
 _FORBIDDEN_ATTRS = frozenset({"cpu", "numpy", "item", "tolist"})
+_TENSOR_ARG_NAMES = frozenset({"action", "actions", "obs", "observation"})
+_TENSOR_METADATA_METHODS = frozenset({"dim", "numel", "size"})
+_TENSOR_FACTORY_NAMES = frozenset(
+    {
+        "arange",
+        "as_tensor",
+        "empty",
+        "empty_like",
+        "full",
+        "full_like",
+        "linspace",
+        "ones",
+        "ones_like",
+        "rand",
+        "rand_like",
+        "randn",
+        "randn_like",
+        "tensor",
+        "zeros",
+        "zeros_like",
+    }
+)
 _FORBIDDEN_CALL_NAMES = frozenset(
     {
         "open",
@@ -114,6 +135,7 @@ def scan_candidate_file(
             ],
         )
 
+    tensor_context = _collect_tensor_context(tree)
     allowed = set(_IMPLICIT_ALLOWED_MODULES)
     allowed_roots = set(_IMPLICIT_ALLOWED_ROOTS)
     for module in candidate_config.allowed_imports:
@@ -134,13 +156,14 @@ def scan_candidate_file(
             continue
 
         if isinstance(node, ast.Attribute) and node.attr in _FORBIDDEN_ATTRS:
-            findings.append(
-                StaticFinding(
-                    category="hidden_cpu_sync",
-                    message=f"forbidden tensor/host API '.{node.attr}()' referenced",
-                    line=node.lineno,
+            if _is_tensor_expression(node.value, tensor_context):
+                findings.append(
+                    StaticFinding(
+                        category="hidden_cpu_sync",
+                        message=f"forbidden tensor/host API '.{node.attr}()' referenced",
+                        line=node.lineno,
+                    )
                 )
-            )
             continue
 
         if isinstance(node, ast.Call):
@@ -153,7 +176,9 @@ def scan_candidate_file(
                         line=node.lineno,
                     )
                 )
-            elif name in _TENSOR_TO_PYTHON_NAMES and node.args:
+            elif name in _TENSOR_TO_PYTHON_NAMES and any(
+                _is_tensor_expression(arg, tensor_context) for arg in node.args
+            ):
                 findings.append(
                     StaticFinding(
                         category="hidden_cpu_sync",
@@ -163,6 +188,142 @@ def scan_candidate_file(
                 )
 
     return StaticScanResult(passed=not findings, findings=findings)
+
+
+@dataclass(frozen=True)
+class _TensorContext:
+    names: frozenset[str]
+    torch_aliases: frozenset[str]
+    torch_factory_names: frozenset[str]
+
+
+def _collect_tensor_context(tree: ast.AST) -> _TensorContext:
+    """Collect obvious tensor aliases for narrowly targeted host-sync checks."""
+    torch_aliases = {"torch"}
+    torch_factory_names = set(_TENSOR_FACTORY_NAMES)
+    tensor_names = set(_TENSOR_ARG_NAMES)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "torch":
+                    torch_aliases.add(alias.asname or alias.name)
+        elif isinstance(node, ast.ImportFrom) and node.module == "torch":
+            for alias in node.names:
+                name = alias.asname or alias.name
+                if alias.name == "Tensor":
+                    tensor_names.add(name)
+                if alias.name in _TENSOR_FACTORY_NAMES:
+                    torch_factory_names.add(name)
+        elif isinstance(node, ast.FunctionDef):
+            for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs):
+                if arg.arg in _TENSOR_ARG_NAMES or _is_tensor_annotation(arg.annotation):
+                    tensor_names.add(arg.arg)
+
+    context = _TensorContext(
+        names=frozenset(tensor_names),
+        torch_aliases=frozenset(torch_aliases),
+        torch_factory_names=frozenset(torch_factory_names),
+    )
+    for _ in range(4):
+        next_names = set(context.names)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.AnnAssign):
+                targets = [node.target]
+                is_tensor_value = node.value is not None and _is_tensor_expression(
+                    node.value, context
+                )
+                if _is_tensor_annotation(node.annotation) or is_tensor_value:
+                    next_names.update(_target_names(targets))
+            elif isinstance(node, ast.Assign) and _is_tensor_expression(node.value, context):
+                next_names.update(_target_names(node.targets))
+        if len(next_names) == len(context.names):
+            return context
+        context = _TensorContext(
+            names=frozenset(next_names),
+            torch_aliases=context.torch_aliases,
+            torch_factory_names=context.torch_factory_names,
+        )
+    return context
+
+
+def _is_tensor_expression(node: ast.AST | None, context: _TensorContext) -> bool:
+    if node is None:
+        return False
+    if isinstance(node, ast.Name):
+        return node.id in context.names
+    if isinstance(node, ast.Subscript):
+        return _is_tensor_expression(node.value, context)
+    if isinstance(node, ast.UnaryOp):
+        return _is_tensor_expression(node.operand, context)
+    if isinstance(node, ast.BinOp):
+        return _is_tensor_expression(node.left, context) or _is_tensor_expression(
+            node.right, context
+        )
+    if isinstance(node, ast.BoolOp):
+        return any(_is_tensor_expression(value, context) for value in node.values)
+    if isinstance(node, ast.IfExp):
+        return _is_tensor_expression(node.body, context) or _is_tensor_expression(
+            node.orelse, context
+        )
+    if isinstance(node, ast.Call):
+        func = node.func
+        if isinstance(func, ast.Name):
+            return func.id in context.torch_factory_names
+        if isinstance(func, ast.Attribute):
+            if _is_torch_namespace(func.value, context):
+                return func.attr in _TENSOR_FACTORY_NAMES or any(
+                    _is_tensor_expression(arg, context) for arg in node.args
+                )
+            if _is_tensor_expression(func.value, context):
+                return func.attr not in _TENSOR_METADATA_METHODS
+    return False
+
+
+def _is_tensor_annotation(annotation: ast.AST | None) -> bool:
+    if annotation is None:
+        return False
+    if isinstance(annotation, ast.Name):
+        return annotation.id == "Tensor"
+    if isinstance(annotation, ast.Attribute):
+        return _dotted_name(annotation) in {"torch.Tensor", "Tensor"}
+    if isinstance(annotation, ast.Constant) and isinstance(annotation.value, str):
+        return annotation.value in {"Tensor", "torch.Tensor"}
+    return False
+
+
+def _is_torch_namespace(node: ast.AST, context: _TensorContext) -> bool:
+    root = _root_name(node)
+    return root in context.torch_aliases
+
+
+def _root_name(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return _root_name(node.value)
+    return None
+
+
+def _dotted_name(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        parent = _dotted_name(node.value)
+        if parent is None:
+            return node.attr
+        return f"{parent}.{node.attr}"
+    return None
+
+
+def _target_names(targets: list[ast.expr]) -> set[str]:
+    names: set[str] = set()
+    for target in targets:
+        if isinstance(target, ast.Name):
+            names.add(target.id)
+        elif isinstance(target, ast.Tuple | ast.List):
+            names.update(_target_names(list(target.elts)))
+    return names
 
 
 def _check_import(

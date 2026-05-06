@@ -20,9 +20,9 @@ def decode_candidate_action(
     *,
     representation: str,
     action_format: CandidateActionFormat = "simulator_action",
-    method: NonNegativityMethod = NonNegativityMethod.SOFTPLUS,
-    scale: float = 1.0,
-    round_to_int: bool = False,
+    method: NonNegativityMethod,
+    scale: float,
+    round_to_int: bool,
 ) -> Tensor:
     """Decode candidate output to simulator SKU-level action shape ``(B, |F|)``.
 

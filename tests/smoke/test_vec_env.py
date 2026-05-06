@@ -5,7 +5,7 @@ Covers:
 - reset() returns GPU tensors with correct shapes
 - step() returns GPU tensors with correct shapes
 - Reward matches simulator cost semantics (reward = -total_cost)
-- Info dict contains cost_components, fixed-shape KPIs, and done_mask
+- Info dict contains cost_components, terminal-step fixed-shape KPIs, and done_mask
 - Masked auto-reset: done envs are reset, non-done envs are untouched
 - final_obs is provided for auto-reset envs
 - No wrapper-introduced transition logic (wrapper is thin)
@@ -20,6 +20,7 @@ import pytest
 import torch
 import yaml
 
+import inventory_lab.envs.vec_env as vec_env_module
 from inventory_lab.config.cost import CostConfig
 from inventory_lab.config.demand import DemandConfig
 from inventory_lab.config.lead_time import LeadTimeConfig
@@ -297,18 +298,16 @@ class TestEpisodeLifecycle:
         assert torch.equal(info["done_mask"], _terminated)
 
     def test_kpis_use_fixed_shape_done_mask(self, env, graph):
-        """Info contains full-batch KPI tensors and a done mask."""
+        """Terminal-step info contains full-batch KPI tensors and a done mask."""
         env.reset(seed=42)
         dev = _dev(graph)
         F = graph.num_actions
 
         action = torch.zeros(B, F, device=dev)
         _obs, _, terminated, _, info = env.step(action)
-        assert "done_mask" in info
-        assert info["done_mask"].shape == (B,)
-        assert torch.equal(info["done_mask"], terminated)
-        assert "kpis" in info
-        assert info["kpis"]["total_cost"].shape == (B,)
+        assert "done_mask" not in info
+        assert "kpis" not in info
+        assert not terminated.any()
         assert info["final_obs"].shape == (B, obs_dim(graph))
 
         for _ in range(T - 1):
@@ -322,6 +321,36 @@ class TestEpisodeLifecycle:
         assert "fill_rate" in kpis
         assert kpis["total_cost"].shape == (B,)
         assert kpis["fill_rate"].shape == (B,)
+
+    def test_kpis_are_computed_once_per_episode(self, env, graph, monkeypatch):
+        """Avoid recomputing expensive episode KPIs on nonterminal steps."""
+        calls = 0
+        original_compute = vec_env_module.compute_episode_kpis
+
+        def counted_compute(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            return original_compute(*args, **kwargs)
+
+        monkeypatch.setattr(vec_env_module, "compute_episode_kpis", counted_compute)
+        env.reset(seed=42)
+        dev = _dev(graph)
+        F = graph.num_actions
+
+        for step_idx in range(T):
+            action = torch.zeros(B, F, device=dev)
+            _obs, _reward, _terminated, _truncated, info = env.step(action)
+            if step_idx < T - 1:
+                assert "kpis" not in info
+            else:
+                assert "kpis" in info
+
+        assert calls == 1
+
+        action = torch.zeros(B, F, device=dev)
+        _obs, _reward, _terminated, _truncated, info = env.step(action)
+        assert "kpis" not in info
+        assert calls == 1
 
     def test_step_avoids_single_arg_torch_where(self, env, graph, monkeypatch):
         """Regression guard for data-dependent ``torch.where(mask)[0]`` in step()."""

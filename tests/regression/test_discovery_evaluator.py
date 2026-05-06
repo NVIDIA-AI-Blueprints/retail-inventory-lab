@@ -9,12 +9,14 @@ from pathlib import Path
 import pytest
 import yaml
 
+from inventory_lab.config.discovery import DiscoveryCandidateConfig
 from inventory_lab.discovery.evaluator import (
     _assert_promotion_seeds_hidden,
     load_discovery_config,
     run_discover_evaluate,
 )
 from inventory_lab.discovery.runtime_guard import CandidateExecutionError
+from inventory_lab.discovery.static_scan import scan_candidate_file
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -415,6 +417,137 @@ class CandidatePolicy:
     assert result.score.status == "failed"
     assert result.score.failure_category == "hidden_cpu_sync"
     assert "item" in (result.score.failure_reason or "")
+
+
+def test_static_scan_allows_configured_pathlib_import(tmp_path: Path) -> None:
+    candidate = _candidate_file(
+        tmp_path,
+        """
+from pathlib import Path
+
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        self.root = Path(".")
+
+    def act(self, observation, context):
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+    )
+    candidate_config = DiscoveryCandidateConfig(
+        family="direct_policy",
+        representations=["direct_policy"],
+        action_shape="(B, 37)",
+        allowed_imports=["torch", "pathlib"],
+        mutation_scope=["candidate_policy"],
+    )
+
+    result = scan_candidate_file(candidate, candidate_config)
+
+    assert result.passed, result.failure_reason()
+
+
+def test_static_scan_ignores_python_object_scalar_conversions(tmp_path: Path) -> None:
+    candidate = _candidate_file(
+        tmp_path,
+        """
+from dataclasses import dataclass
+
+import torch
+
+
+@dataclass
+class Box:
+    value: int
+
+    def item(self):
+        return self.value
+
+    def tolist(self):
+        return [self.value]
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def __init__(self):
+        self.k = int(3)
+        self.box = Box(5)
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        _ = float(self.k)
+        _ = tuple(observation.shape)
+        _ = self.box.item()
+        _ = self.box.tolist()
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+    )
+    candidate_config = DiscoveryCandidateConfig(
+        family="direct_policy",
+        representations=["direct_policy"],
+        action_shape="(B, 37)",
+        allowed_imports=["torch"],
+        mutation_scope=["candidate_policy"],
+    )
+
+    result = scan_candidate_file(candidate, candidate_config)
+
+    assert result.passed, result.failure_reason()
+
+
+def test_static_scan_still_rejects_tensor_to_python_conversions(tmp_path: Path) -> None:
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        _ = int(observation.sum())
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+    )
+    candidate_config = DiscoveryCandidateConfig(
+        family="direct_policy",
+        representations=["direct_policy"],
+        action_shape="(B, 37)",
+        allowed_imports=["torch"],
+        mutation_scope=["candidate_policy"],
+    )
+
+    result = scan_candidate_file(candidate, candidate_config)
+
+    assert not result.passed
+    assert result.findings[0].category == "hidden_cpu_sync"
+    assert "int" in result.failure_reason()
 
 
 def test_shape_mismatch_fails_closed(tmp_path: Path) -> None:

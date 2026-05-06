@@ -14,6 +14,7 @@ from typing import Any
 import torch
 from torch import Tensor
 
+from inventory_lab.envs.actions import NonNegativityMethod
 from inventory_lab.envs.observations import ObservationConfig, build_obs, compute_obs_dim
 from inventory_lab.graph.types import CompiledGraph
 from inventory_lab.policies.ss_policy import SSPolicy
@@ -142,6 +143,9 @@ class CandidateRolloutAdapter:
         obs_config: ObservationConfig,
         representation: str = "direct_policy",
         action_format: CandidateActionFormat = "simulator_action",
+        action_method: NonNegativityMethod,
+        action_scale: float,
+        action_round_to_int: bool,
     ) -> None:
         self.candidate = candidate
         self.context = context
@@ -150,6 +154,9 @@ class CandidateRolloutAdapter:
         self.obs_config = obs_config
         self.representation = representation
         self.action_format = action_format
+        self.action_method = action_method
+        self.action_scale = action_scale
+        self.action_round_to_int = action_round_to_int
         self._pipe_buffer: Tensor | None = None
         self._mask_buffer: Tensor | None = None
         self._runtime_guard = CandidateRuntimeGuard(self.artifact_dir)
@@ -209,6 +216,9 @@ class CandidateRolloutAdapter:
                 self.graph,
                 representation=self.representation,
                 action_format=self.action_format,
+                method=self.action_method,
+                scale=self.action_scale,
+                round_to_int=self.action_round_to_int,
             )
         except ValueError as exc:
             raise CandidateExecutionError("shape_or_device_mismatch", str(exc)) from exc
