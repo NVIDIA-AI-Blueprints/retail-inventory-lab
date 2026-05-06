@@ -38,6 +38,8 @@ DISCOVERY_JSON_ARTIFACTS = (
     "automated_review.json",
     "run_summary.json",
     "throughput_summary.json",
+    "scheduler_summary.json",
+    "queue_summary.json",
     "champion_review.json",
 )
 DISCOVERY_JSONL_ARTIFACTS = ("journal.jsonl",)
@@ -183,6 +185,88 @@ class PromotionReviewPackage:
 
 
 @dataclass(frozen=True)
+class OpsAlert:
+    """Operational alert derived from orchestration artifacts."""
+
+    severity: IssueSeverity
+    category: str
+    message: str
+    evidence_path: str | None = None
+
+
+@dataclass(frozen=True)
+class OpsTelemetryRecord:
+    """Model, NAT, or agent workflow telemetry from explicit audit artifacts."""
+
+    source_name: str
+    source_path: str
+    status: str
+    model_profile: str | None = None
+    endpoint_class: str | None = None
+    latency_ms: float | None = None
+    retry_count: int | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
+    tool_call_count: int | None = None
+    failure_count: int = 0
+
+
+@dataclass(frozen=True)
+class OpsLaunchRecord:
+    """Launch audit state from explicit ``ui_launch_request`` artifacts."""
+
+    source_name: str
+    source_path: str
+    audit_id: str
+    surface: str | None
+    command_kind: str | None
+    command_preview: tuple[str, ...]
+    permission_state: str
+    dry_run_status: str
+    execution_status: str
+    output_root: str | None = None
+    expected_outputs: tuple[str, ...] = ()
+    started_at: str | None = None
+    completed_at: str | None = None
+
+
+@dataclass(frozen=True)
+class OpsThroughputView:
+    """Read-only Phase 7 ops and throughput summary for one discovery run."""
+
+    throughput_artifact: ArtifactPreview | None
+    run_summary_artifact: ArtifactPreview | None
+    scenario: str | None
+    primary_metric: str | None
+    execution: dict[str, Any]
+    scheduler: dict[str, Any]
+    queue_counts: dict[str, int]
+    evaluated_count: int | None
+    evaluated_this_run: int | None
+    passed_count: int | None
+    failed_count: int | None
+    valid_rate: float | None
+    timeout_rate: float | None
+    failure_categories: dict[str, int]
+    failure_domains: dict[str, int]
+    diversity: dict[str, Any]
+    candidates_per_hour: float | None
+    gpu_runtime_sec_total: float | None
+    gpu_hours_per_valid_candidate: float | None
+    runtime: dict[str, Any]
+    memory: dict[str, Any]
+    gpu_visibility: dict[str, Any]
+    scheduler_artifacts: tuple[ArtifactPreview, ...]
+    gate_timings: tuple[dict[str, Any], ...]
+    hardware: tuple[dict[str, Any], ...]
+    telemetry: tuple[OpsTelemetryRecord, ...]
+    launch_records: tuple[OpsLaunchRecord, ...]
+    artifact_links: tuple[tuple[str, str], ...]
+    alerts: tuple[OpsAlert, ...]
+
+
+@dataclass(frozen=True)
 class ArtifactRun:
     """One browsable run directory."""
 
@@ -298,6 +382,10 @@ def load_discovery_run(run_dir: str | Path) -> ArtifactRun:
 
     for log_path in sorted(path.rglob("*.log"))[:20]:
         artifacts.append(_load_text_artifact(log_path, name=_display_path(log_path, path)))
+    for telemetry_path in _iter_ops_artifact_paths(path):
+        artifacts.append(
+            _load_json_artifact(telemetry_path, name=_display_path(telemetry_path, path))
+        )
 
     candidate_store = _payload_for(artifacts, "candidate_store.json")
     experiment_tree = _payload_for(artifacts, "experiment_tree.json")
@@ -520,6 +608,114 @@ def ts1_limitation_messages(run: ArtifactRun) -> tuple[str, ...]:
     )
 
 
+def ops_throughput_view(run: ArtifactRun) -> OpsThroughputView | None:
+    """Build the read-only Phase 7 ops view from persisted artifacts."""
+    if run.kind != "discovery":
+        return None
+
+    artifacts = list(run.artifacts)
+    throughput_artifact = _artifact_named(artifacts, "throughput_summary.json")
+    run_summary_artifact = _artifact_named(artifacts, "run_summary.json")
+    throughput = (
+        throughput_artifact.content
+        if throughput_artifact is not None and isinstance(throughput_artifact.content, dict)
+        else {}
+    )
+    run_summary = (
+        run_summary_artifact.content
+        if run_summary_artifact is not None and isinstance(run_summary_artifact.content, dict)
+        else {}
+    )
+    candidate_store = _payload_for(artifacts, "candidate_store.json")
+    scheduler_artifacts = tuple(
+        artifact
+        for artifact in (
+            _artifact_named(artifacts, "scheduler_summary.json"),
+            _artifact_named(artifacts, "queue_summary.json"),
+        )
+        if artifact is not None and artifact.exists
+    )
+    scheduler_payloads = tuple(
+        artifact.content
+        for artifact in scheduler_artifacts
+        if isinstance(artifact.content, Mapping)
+    )
+
+    failure_categories = _failure_categories_for_ops(
+        throughput.get("failure_categories"),
+        run.failure_categories,
+        scheduler_payloads=scheduler_payloads,
+    )
+    queue_counts = _queue_counts_for_ops(
+        candidate_store,
+        run.status_counts,
+        scheduler_payloads=scheduler_payloads,
+    )
+    gate_timings = _gate_timings_for_ops(run)
+    hardware = _hardware_for_ops(run)
+    telemetry = _telemetry_records_for_ops(artifacts)
+    launch_records = _launch_records_for_ops(artifacts)
+    artifact_links = _artifact_links_for_ops(
+        throughput_artifact=throughput_artifact,
+        run_summary_artifact=run_summary_artifact,
+        run_summary=run_summary,
+        run=run,
+    )
+    gpu_visibility = _mapping_or_empty(throughput.get("gpu_visibility"))
+    alerts = _ops_alerts(
+        throughput_artifact=throughput_artifact,
+        run_summary_artifact=run_summary_artifact,
+        throughput=throughput,
+        queue_counts=queue_counts,
+        failure_categories=failure_categories,
+        gpu_visibility=gpu_visibility,
+        telemetry=telemetry,
+        launch_records=launch_records,
+    )
+
+    return OpsThroughputView(
+        throughput_artifact=throughput_artifact,
+        run_summary_artifact=run_summary_artifact,
+        scenario=_str_or_none(throughput.get("scenario") or run_summary.get("scenario")),
+        primary_metric=_str_or_none(
+            throughput.get("primary_metric") or run_summary.get("primary_metric")
+        ),
+        execution=_mapping_or_empty(throughput.get("execution")),
+        scheduler=_scheduler_state_for_ops(scheduler_payloads),
+        queue_counts=queue_counts,
+        evaluated_count=_int_or_none(
+            _first_present(throughput.get("evaluated_count"), run_summary.get("evaluated_count"))
+        ),
+        evaluated_this_run=_int_or_none(throughput.get("evaluated_this_run")),
+        passed_count=_int_or_none(
+            _first_present(throughput.get("passed_count"), run_summary.get("passed_count"))
+        ),
+        failed_count=_int_or_none(
+            _first_present(throughput.get("failed_count"), run_summary.get("failed_count"))
+        ),
+        valid_rate=_float_or_none(throughput.get("valid_rate")),
+        timeout_rate=_float_or_none(throughput.get("timeout_rate")),
+        failure_categories=failure_categories,
+        failure_domains=_failure_domains_for_ops(failure_categories),
+        diversity=_mapping_or_empty(throughput.get("diversity")),
+        candidates_per_hour=_float_or_none(throughput.get("candidates_per_hour")),
+        gpu_runtime_sec_total=_float_or_none(throughput.get("gpu_runtime_sec_total")),
+        gpu_hours_per_valid_candidate=_float_or_none(
+            throughput.get("gpu_hours_per_valid_candidate")
+        ),
+        runtime=_mapping_or_empty(throughput.get("runtime")),
+        memory=_mapping_or_empty(throughput.get("memory")),
+        gpu_visibility=gpu_visibility,
+        scheduler_artifacts=scheduler_artifacts,
+        gate_timings=gate_timings,
+        hardware=hardware,
+        telemetry=telemetry,
+        launch_records=launch_records,
+        artifact_links=artifact_links,
+        alerts=alerts,
+    )
+
+
 def artifact_payload_for_display(artifact: ArtifactPreview, *, max_chars: int = 8000) -> str:
     """Format a preview payload for display without reading extra files."""
     if not artifact.exists:
@@ -529,6 +725,541 @@ def artifact_payload_for_display(artifact: ArtifactPreview, *, max_chars: int = 
     if isinstance(artifact.content, str):
         return artifact.content[:max_chars]
     return json.dumps(artifact.content, indent=2, sort_keys=True, default=str)[:max_chars]
+
+
+def _artifact_named(
+    artifacts: list[ArtifactPreview],
+    name: str,
+) -> ArtifactPreview | None:
+    for artifact in artifacts:
+        if artifact.name == name:
+            return artifact
+    return None
+
+
+def _mapping_or_empty(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _failure_categories_for_ops(
+    value: Any,
+    fallback: Mapping[str, int],
+    *,
+    scheduler_payloads: tuple[Mapping[str, Any], ...] = (),
+) -> dict[str, int]:
+    counts: Counter[str] = Counter()
+    if isinstance(value, Mapping):
+        for key, count in value.items():
+            parsed_count = _int_or_none(count)
+            if parsed_count is not None:
+                counts[str(key)] += parsed_count
+    else:
+        counts.update({str(key): int(count) for key, count in fallback.items()})
+    for payload in scheduler_payloads:
+        scheduler_failures = payload.get("failure_categories")
+        if not isinstance(scheduler_failures, Mapping):
+            continue
+        for key, count in scheduler_failures.items():
+            parsed_count = _int_or_none(count)
+            if parsed_count is not None:
+                counts[str(key)] += parsed_count
+    return dict(sorted(counts.items()))
+
+
+def _queue_counts_for_ops(
+    candidate_store: Any | None,
+    fallback: Mapping[str, int],
+    *,
+    scheduler_payloads: tuple[Mapping[str, Any], ...] = (),
+) -> dict[str, int]:
+    counts: Counter[str] = Counter()
+    for payload in scheduler_payloads:
+        for key in ("queue_counts", "status_counts", "queue_state"):
+            raw_counts = payload.get(key)
+            if not isinstance(raw_counts, Mapping):
+                continue
+            for status, count in raw_counts.items():
+                parsed_count = _int_or_none(count)
+                if parsed_count is not None:
+                    counts[str(status)] += parsed_count
+            if counts:
+                return dict(sorted(counts.items()))
+
+    nodes = _candidate_store_index(candidate_store)
+    for node in nodes:
+        status = str(node.get("status") or "unknown")
+        counts[status] += 1
+    if not counts:
+        counts.update({str(key): int(value) for key, value in fallback.items()})
+    return dict(sorted(counts.items()))
+
+
+def _scheduler_state_for_ops(
+    scheduler_payloads: tuple[Mapping[str, Any], ...],
+) -> dict[str, Any]:
+    state: dict[str, Any] = {}
+    for payload in scheduler_payloads:
+        scheduler = payload.get("scheduler")
+        if isinstance(scheduler, Mapping):
+            state.update(dict(scheduler))
+        for key in (
+            "scheduler_type",
+            "scheduler_status",
+            "queue_depth",
+            "active_workers",
+            "failed_workers",
+            "pending_count",
+            "running_count",
+            "completed_count",
+            "failed_count",
+            "last_heartbeat_at",
+        ):
+            if key in payload:
+                state[key] = payload[key]
+    return state
+
+
+def _gate_timings_for_ops(run: ArtifactRun) -> tuple[dict[str, Any], ...]:
+    rows: list[dict[str, Any]] = []
+    for candidate in run.candidates:
+        for gate in candidate.gates:
+            rows.append(
+                {
+                    "candidate_id": candidate.candidate_id,
+                    "node_id": candidate.node_id,
+                    "gate": gate.get("name") or "unknown_gate",
+                    "status": gate.get("status") or "unknown",
+                    "runtime_sec": _float_or_none(gate.get("runtime_sec")),
+                    "peak_memory_bytes": _int_or_none(gate.get("peak_memory_bytes")),
+                    "failure_category": candidate.failure_category,
+                    "score_path": candidate.score.path if candidate.score is not None else None,
+                }
+            )
+    rows.sort(
+        key=lambda row: (
+            row["runtime_sec"] is None,
+            row["runtime_sec"] if row["runtime_sec"] is not None else float("inf"),
+            str(row["candidate_id"]),
+            str(row["gate"]),
+        )
+    )
+    return tuple(rows)
+
+
+def _hardware_for_ops(run: ArtifactRun) -> tuple[dict[str, Any], ...]:
+    rows: list[dict[str, Any]] = []
+    for candidate in run.candidates:
+        score_payload = (
+            candidate.score.content
+            if candidate.score is not None and isinstance(candidate.score.content, Mapping)
+            else {}
+        )
+        hardware = score_payload.get("hardware") if isinstance(score_payload, Mapping) else None
+        if not isinstance(hardware, Mapping):
+            continue
+        rows.append(
+            {
+                "candidate_id": candidate.candidate_id,
+                "node_id": candidate.node_id,
+                "seed_split": candidate.seed_split,
+                "hardware": dict(hardware),
+                "score_path": candidate.score.path if candidate.score is not None else None,
+            }
+        )
+    return tuple(rows)
+
+
+def _telemetry_records_for_ops(
+    artifacts: list[ArtifactPreview],
+) -> tuple[OpsTelemetryRecord, ...]:
+    records: list[OpsTelemetryRecord] = []
+    for artifact in artifacts:
+        if not artifact.exists or not _is_ops_telemetry_artifact_name(artifact.name):
+            continue
+        payload = artifact.content if isinstance(artifact.content, Mapping) else {}
+        records.append(_telemetry_record_from_payload(artifact, payload))
+    records.sort(key=lambda record: (record.source_name, record.source_path))
+    return tuple(records)
+
+
+def _launch_records_for_ops(
+    artifacts: list[ArtifactPreview],
+) -> tuple[OpsLaunchRecord, ...]:
+    records: list[OpsLaunchRecord] = []
+    for artifact in artifacts:
+        if not artifact.exists or not _is_ops_launch_artifact_name(artifact.name):
+            continue
+        payload = artifact.content if isinstance(artifact.content, Mapping) else {}
+        command_preview = payload.get("command_preview")
+        expected_outputs = payload.get("expected_outputs")
+        records.append(
+            OpsLaunchRecord(
+                source_name=artifact.name,
+                source_path=artifact.path,
+                audit_id=str(payload.get("audit_id") or Path(artifact.name).stem),
+                surface=_str_or_none(payload.get("surface")),
+                command_kind=_str_or_none(payload.get("command_kind")),
+                command_preview=tuple(_strings(command_preview)),
+                permission_state=str(payload.get("permission_state") or "unknown"),
+                dry_run_status=str(payload.get("dry_run_status") or "unknown"),
+                execution_status=str(payload.get("execution_status") or "unknown"),
+                output_root=_str_or_none(payload.get("output_root")),
+                expected_outputs=tuple(_strings(expected_outputs)),
+                started_at=_str_or_none(payload.get("started_at")),
+                completed_at=_str_or_none(payload.get("completed_at")),
+            )
+        )
+    records.sort(key=lambda record: (record.audit_id, record.source_path))
+    return tuple(records)
+
+
+def _telemetry_record_from_payload(
+    artifact: ArtifactPreview,
+    payload: Mapping[str, Any],
+) -> OpsTelemetryRecord:
+    telemetry = _first_mapping(
+        payload.get("telemetry"),
+        payload.get("nat_telemetry"),
+        payload.get("model_telemetry"),
+        payload.get("usage"),
+    )
+    usage = _first_mapping(
+        payload.get("usage"),
+        payload.get("token_usage"),
+        telemetry.get("usage"),
+        telemetry.get("token_usage"),
+    )
+    status = str(payload.get("status") or telemetry.get("status") or "unknown")
+    validation_issues = payload.get("validation_issues")
+    failure_count = _failure_count_from_telemetry(status, telemetry, validation_issues)
+    input_tokens = _int_or_none(
+        _first_present(
+            usage.get("input_tokens"),
+            usage.get("prompt_tokens"),
+            telemetry.get("input_tokens"),
+            telemetry.get("prompt_tokens"),
+        )
+    )
+    output_tokens = _int_or_none(
+        _first_present(
+            usage.get("output_tokens"),
+            usage.get("completion_tokens"),
+            telemetry.get("output_tokens"),
+            telemetry.get("completion_tokens"),
+        )
+    )
+    total_tokens = _int_or_none(
+        _first_present(
+            usage.get("total_tokens"),
+            usage.get("tokens_total"),
+            usage.get("total"),
+            telemetry.get("total_tokens"),
+            telemetry.get("tokens_total"),
+        )
+    )
+    if total_tokens is None and (input_tokens is not None or output_tokens is not None):
+        total_tokens = (input_tokens or 0) + (output_tokens or 0)
+
+    return OpsTelemetryRecord(
+        source_name=artifact.name,
+        source_path=artifact.path,
+        status=status,
+        model_profile=_str_or_none(
+            _first_present(
+                payload.get("model_profile"),
+                payload.get("model"),
+                telemetry.get("model_profile"),
+                telemetry.get("model"),
+            )
+        ),
+        endpoint_class=_str_or_none(
+            _first_present(payload.get("endpoint_class"), telemetry.get("endpoint_class"))
+        ),
+        latency_ms=_latency_ms_from_telemetry(payload, telemetry),
+        retry_count=_int_or_none(
+            _first_present(
+                payload.get("retry_count"),
+                payload.get("retries"),
+                telemetry.get("retry_count"),
+                telemetry.get("retries"),
+            )
+        ),
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        total_tokens=total_tokens,
+        tool_call_count=_tool_call_count(payload, telemetry),
+        failure_count=failure_count,
+    )
+
+
+def _first_mapping(*values: Any) -> dict[str, Any]:
+    for value in values:
+        if isinstance(value, Mapping):
+            return dict(value)
+    return {}
+
+
+def _latency_ms_from_telemetry(
+    payload: Mapping[str, Any],
+    telemetry: Mapping[str, Any],
+) -> float | None:
+    latency_ms = _float_or_none(
+        _first_present(
+            payload.get("latency_ms"),
+            payload.get("duration_ms"),
+            telemetry.get("latency_ms"),
+            telemetry.get("duration_ms"),
+        )
+    )
+    if latency_ms is not None:
+        return latency_ms
+    latency_sec = _float_or_none(
+        _first_present(
+            payload.get("latency_sec"),
+            payload.get("duration_sec"),
+            telemetry.get("latency_sec"),
+            telemetry.get("duration_sec"),
+        )
+    )
+    return latency_sec * 1000.0 if latency_sec is not None else None
+
+
+def _tool_call_count(
+    payload: Mapping[str, Any],
+    telemetry: Mapping[str, Any],
+) -> int | None:
+    explicit = _int_or_none(
+        _first_present(
+            payload.get("tool_call_count"),
+            telemetry.get("tool_call_count"),
+            telemetry.get("tool_calls_count"),
+        )
+    )
+    if explicit is not None:
+        return explicit
+    for value in (payload.get("tool_calls"), telemetry.get("tool_calls")):
+        if isinstance(value, list):
+            return len(value)
+    return None
+
+
+def _failure_count_from_telemetry(
+    status: str,
+    telemetry: Mapping[str, Any],
+    validation_issues: Any,
+) -> int:
+    failures = _int_or_none(telemetry.get("failure_count"))
+    if failures is not None:
+        return failures
+    count = 1 if status in {"failed", "error", "blocked"} else 0
+    if isinstance(validation_issues, list):
+        count += sum(
+            1
+            for issue in validation_issues
+            if isinstance(issue, Mapping) and issue.get("severity") == "error"
+        )
+    telemetry_failures = telemetry.get("failures")
+    if isinstance(telemetry_failures, list):
+        count += len(telemetry_failures)
+    return count
+
+
+def _artifact_links_for_ops(
+    *,
+    throughput_artifact: ArtifactPreview | None,
+    run_summary_artifact: ArtifactPreview | None,
+    run_summary: Mapping[str, Any],
+    run: ArtifactRun,
+) -> tuple[tuple[str, str], ...]:
+    links: dict[str, str] = {}
+    if throughput_artifact is not None and throughput_artifact.exists:
+        links["throughput_summary"] = throughput_artifact.path
+    if run_summary_artifact is not None and run_summary_artifact.exists:
+        links["run_summary"] = run_summary_artifact.path
+    for artifact_name in ("scheduler_summary.json", "queue_summary.json"):
+        artifact = _artifact_named(list(run.artifacts), artifact_name)
+        if artifact is not None and artifact.exists:
+            links[artifact_name.removesuffix(".json")] = artifact.path
+    for key in (
+        "candidate_store_path",
+        "experiment_tree_path",
+        "automated_review_path",
+        "throughput_summary_path",
+    ):
+        value = run_summary.get(key)
+        if isinstance(value, str) and value:
+            links[key] = value
+    for candidate in run.candidates:
+        if candidate.score is not None and candidate.score.exists:
+            links[f"{candidate.candidate_id}:score"] = candidate.score.path
+        if candidate.record is not None and candidate.record.exists:
+            links[f"{candidate.candidate_id}:candidate_record"] = candidate.record.path
+    return tuple(sorted(links.items()))
+
+
+def _ops_alerts(
+    *,
+    throughput_artifact: ArtifactPreview | None,
+    run_summary_artifact: ArtifactPreview | None,
+    throughput: Mapping[str, Any],
+    queue_counts: Mapping[str, int],
+    failure_categories: Mapping[str, int],
+    gpu_visibility: Mapping[str, Any],
+    telemetry: tuple[OpsTelemetryRecord, ...],
+    launch_records: tuple[OpsLaunchRecord, ...],
+) -> tuple[OpsAlert, ...]:
+    alerts: list[OpsAlert] = []
+    if throughput_artifact is None or not throughput_artifact.exists:
+        alerts.append(
+            OpsAlert(
+                "warning",
+                "missing_throughput_summary",
+                "throughput_summary.json is missing; ops metrics are incomplete",
+            )
+        )
+    if run_summary_artifact is None or not run_summary_artifact.exists:
+        alerts.append(
+            OpsAlert(
+                "warning",
+                "missing_run_summary",
+                "run_summary.json is missing; run-level links are incomplete",
+            )
+        )
+
+    valid_rate = _float_or_none(throughput.get("valid_rate"))
+    if valid_rate is not None and valid_rate < 0.5:
+        alerts.append(
+            OpsAlert(
+                "warning",
+                "invalid_candidate_rate",
+                f"valid rate is {_rate_label(valid_rate)}, below the 50% ops threshold",
+                throughput_artifact.path if throughput_artifact is not None else None,
+            )
+        )
+
+    timeout_rate = _float_or_none(throughput.get("timeout_rate"))
+    if timeout_rate is not None and timeout_rate >= 0.25:
+        alerts.append(
+            OpsAlert(
+                "warning",
+                "timeout_rate",
+                f"timeout rate is {_rate_label(timeout_rate)}, at or above 25%",
+                throughput_artifact.path if throughput_artifact is not None else None,
+            )
+        )
+
+    active_queue_count = sum(
+        count
+        for status, count in queue_counts.items()
+        if status in {"queued", "pending", "running", "evaluating", "generated"}
+    )
+    evaluated_this_run = _int_or_none(throughput.get("evaluated_this_run"))
+    if active_queue_count > 0 and evaluated_this_run == 0:
+        alerts.append(
+            OpsAlert(
+                "warning",
+                "stalled_queue",
+                "queue has active work but no candidates evaluated in this run",
+                throughput_artifact.path if throughput_artifact is not None else None,
+            )
+        )
+
+    for category, count in failure_categories.items():
+        normalized = category.lower()
+        if "memory" in normalized and count > 0:
+            alerts.append(
+                OpsAlert(
+                    "error",
+                    "memory_budget",
+                    f"{count} memory-budget failure(s) reported",
+                    throughput_artifact.path if throughput_artifact is not None else None,
+                )
+            )
+        if "artifact" in normalized and "write" in normalized and count > 0:
+            alerts.append(
+                OpsAlert(
+                    "error",
+                    "artifact_write",
+                    f"{count} artifact-write failure(s) reported",
+                    throughput_artifact.path if throughput_artifact is not None else None,
+                )
+            )
+
+    if gpu_visibility:
+        cuda_available = gpu_visibility.get("cuda_available")
+        device_count = _int_or_none(gpu_visibility.get("device_count"))
+        if cuda_available is False or device_count == 0:
+            alerts.append(
+                OpsAlert(
+                    "warning",
+                    "gpu_visibility",
+                    "GPU visibility metadata reports no visible CUDA device",
+                    throughput_artifact.path if throughput_artifact is not None else None,
+                )
+            )
+
+    failed_telemetry = [record for record in telemetry if record.failure_count > 0]
+    if failed_telemetry:
+        alerts.append(
+            OpsAlert(
+                "warning",
+                "agent_workflow",
+                f"{len(failed_telemetry)} agent/model telemetry record(s) report failures",
+                failed_telemetry[0].source_path,
+            )
+        )
+    failed_launches = [
+        record
+        for record in launch_records
+        if record.dry_run_status == "failed"
+        or record.execution_status in {"failed", "cancelled"}
+    ]
+    if failed_launches:
+        alerts.append(
+            OpsAlert(
+                "warning",
+                "launch_audit",
+                f"{len(failed_launches)} launch audit record(s) report failed or cancelled work",
+                failed_launches[0].source_path,
+            )
+        )
+    unapproved_running = [
+        record
+        for record in launch_records
+        if record.execution_status == "running" and record.permission_state != "approved"
+    ]
+    if unapproved_running:
+        alerts.append(
+            OpsAlert(
+                "error",
+                "launch_permission",
+                "running launch audit exists without approved permission state",
+                unapproved_running[0].source_path,
+            )
+        )
+    return tuple(alerts)
+
+
+def _failure_domains_for_ops(failure_categories: Mapping[str, int]) -> dict[str, int]:
+    domains: Counter[str] = Counter()
+    for category, count in failure_categories.items():
+        domains[_failure_domain(category)] += count
+    return dict(sorted(domains.items()))
+
+
+def _failure_domain(category: str) -> str:
+    normalized = category.lower()
+    if any(token in normalized for token in ("scheduler", "queue", "worker", "dispatch")):
+        return "scheduler"
+    if any(token in normalized for token in ("agent", "nat", "model", "llm", "tool")):
+        return "agent_workflow"
+    if "artifact" in normalized or "write" in normalized:
+        return "artifact_io"
+    return "evaluator"
+
+
+def _rate_label(value: float) -> str:
+    return f"{value * 100.0:.1f}%"
 
 
 def _dashboard_command(path: Path) -> tuple[str, ...]:
@@ -854,6 +1585,41 @@ def _declared_changes_from_payload(payload: Mapping[str, Any]) -> list[str]:
     if not isinstance(mdp_effects, Mapping):
         return []
     return _strings(mdp_effects.get("declared_changes"))
+
+
+def _iter_ops_artifact_paths(run_dir: Path) -> list[Path]:
+    patterns = (
+        "agent_action_*.json",
+        "agent_telemetry*.json",
+        "model_telemetry*.json",
+        "nat_telemetry*.json",
+        "ui_launch_*.json",
+    )
+    paths: list[Path] = []
+    seen: set[Path] = set()
+    for pattern in patterns:
+        for path in sorted(run_dir.rglob(pattern))[:40]:
+            if path.name in DISCOVERY_JSON_ARTIFACTS or path in seen:
+                continue
+            paths.append(path)
+            seen.add(path)
+    return paths
+
+
+def _is_ops_telemetry_artifact_name(name: str) -> bool:
+    filename = Path(name).name
+    prefixes = (
+        "agent_action_",
+        "agent_telemetry",
+        "model_telemetry",
+        "nat_telemetry",
+    )
+    return filename.endswith(".json") and filename.startswith(prefixes)
+
+
+def _is_ops_launch_artifact_name(name: str) -> bool:
+    filename = Path(name).name
+    return filename.endswith(".json") and filename.startswith("ui_launch_")
 
 
 def _iter_discovery_run_dirs(root: Path) -> list[Path]:
@@ -1644,6 +2410,10 @@ __all__ = [
     "CandidatePreview",
     "ExperimentNodePreview",
     "JournalEventPreview",
+    "OpsAlert",
+    "OpsLaunchRecord",
+    "OpsTelemetryRecord",
+    "OpsThroughputView",
     "artifact_payload_for_display",
     "candidate_leaderboard",
     "candidate_triage_labels",
@@ -1651,6 +2421,7 @@ __all__ = [
     "load_browser_state",
     "load_discovery_run",
     "load_evaluation_run",
+    "ops_throughput_view",
     "redact_for_ui",
     "representation_families",
     "split_candidate_groups",

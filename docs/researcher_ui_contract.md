@@ -38,6 +38,8 @@ for ranking or promotion.
 | `automated_review.json` | Discovery automated review | Review findings, claim checks, missing evidence, and warnings. |
 | `run_summary.json` | Discovery runner | Run-level status, evaluated counts, best candidates, artifact paths, and redaction summaries. |
 | `throughput_summary.json` | Discovery runner | Valid rate, timeout rate, failure mix, candidates/hour, GPU runtime, memory, GPU visibility. |
+| `scheduler_summary.json` / `queue_summary.json` | Discovery scheduler or runner | Queue status counts, worker health, scheduler failures, launch bottlenecks, and scheduler artifact paths. |
+| `agent_telemetry*.json` / `model_telemetry*.json` / `nat_telemetry*.json` | Agent/NAT orchestration | Agent workflow latency, retries, token use, tool calls, failures, and model endpoint metadata. |
 | `champion_review.json` | Promotion package | Human review evidence bundle, MDP declaration, held-out summary, KPI decomposition, risks. |
 | `champion_pr.md` | Promotion package | Draft PR material derived from artifacts. |
 | PR drafts | Promotion package or agent action artifact | Draft text only; never approval authority. |
@@ -92,7 +94,7 @@ aggregate review findings.
 | Config composer and launch preview | Preview first; launch only after explicit approval | Discovery configs, seed bundle configs, resolved configs, candidate records, command previews, dry-run results, launch audit records. |
 | Artifact-grounded agent copilot | Draft/action-card only | Selected artifact IDs, redacted summaries, candidate records, score JSON, manifests, experiment-tree nodes, promotion packages, audit records. |
 | Promotion review room | Read-only review | `champion_review.json`, `champion_pr.md`, `candidate_record.json`, `score.json`, `manifest.json`, `resolved_config.json`, `experiment_tree.json`, validation commands. |
-| Ops and throughput view | Read-only until launch phase | `throughput_summary.json`, `run_summary.json`, gate timings from `score.json`, hardware metadata, NAT/model telemetry audit artifacts. |
+| Ops and throughput view | Read-only until launch phase | `throughput_summary.json`, `run_summary.json`, optional `scheduler_summary.json` / `queue_summary.json`, gate timings from `score.json`, hardware metadata, launch audits, NAT/model telemetry audit artifacts. |
 
 ## Audit Records
 
@@ -145,6 +147,31 @@ Minimum `agent_action_card` fields:
   "status": "draft|accepted|rejected|superseded",
   "created_at": "ISO-8601 UTC",
   "updated_at": "ISO-8601 UTC"
+}
+```
+
+Minimum `agent_telemetry` fields:
+
+```json
+{
+  "schema_version": 1,
+  "telemetry_id": "agent_telemetry_<timestamp_or_uuid>",
+  "action_id": null,
+  "scope": {"run_id": null, "candidate_id": null, "artifact_ids": []},
+  "model_profile": null,
+  "endpoint_class": "nat|nvidia_inference_api|nim|openai_compatible|mock",
+  "permissions": "read_only|propose_only|launch_preview",
+  "status": "passed|failed|cancelled",
+  "created_at": "ISO-8601 UTC",
+  "telemetry": {
+    "latency_ms": null,
+    "retry_count": null,
+    "token_usage": {"input_tokens": null, "output_tokens": null, "total_tokens": null},
+    "tool_call_count": null,
+    "failure_count": 0,
+    "failures": []
+  },
+  "seed_redaction": {"promotion_seed_ids_visible": false, "hidden_stress_paths_visible": false}
 }
 ```
 

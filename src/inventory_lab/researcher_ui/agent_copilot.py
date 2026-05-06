@@ -542,6 +542,75 @@ def write_agent_action_card(card: AgentActionCard, *, audit_root: str | Path) ->
     return target
 
 
+def build_agent_telemetry_record(
+    *,
+    context: AgentCopilotContext,
+    status: str,
+    action_id: str | None = None,
+    telemetry_id: str | None = None,
+    latency_ms: float | None = None,
+    retry_count: int | None = None,
+    input_tokens: int | None = None,
+    output_tokens: int | None = None,
+    total_tokens: int | None = None,
+    tool_call_count: int | None = None,
+    failures: Sequence[Mapping[str, Any]] = (),
+    created_at: str | None = None,
+) -> dict[str, Any]:
+    """Build a serializable NAT/model telemetry audit record.
+
+    The record carries operational metadata only. It intentionally omits prompt
+    text and model responses so hidden promotion seeds cannot be reintroduced
+    through telemetry.
+    """
+    timestamp = created_at or datetime.now(UTC).isoformat()
+    stable_id = telemetry_id or f"agent_telemetry_{_compact_timestamp(timestamp)}"
+    token_total = total_tokens
+    if token_total is None and (input_tokens is not None or output_tokens is not None):
+        token_total = (input_tokens or 0) + (output_tokens or 0)
+    return {
+        "schema_version": 1,
+        "telemetry_id": stable_id,
+        "action_id": action_id,
+        "scope": context.scope.to_record(),
+        "model_profile": context.model_profile,
+        "endpoint_class": context.endpoint_class,
+        "permissions": context.permissions,
+        "status": status,
+        "created_at": timestamp,
+        "telemetry": {
+            "latency_ms": latency_ms,
+            "retry_count": retry_count,
+            "token_usage": {
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "total_tokens": token_total,
+            },
+            "tool_call_count": tool_call_count,
+            "failure_count": len(failures),
+            "failures": [dict(failure) for failure in failures],
+        },
+        "seed_redaction": dict(context.seed_redaction),
+    }
+
+
+def write_agent_telemetry_record(
+    record: Mapping[str, Any],
+    *,
+    audit_root: str | Path,
+) -> Path:
+    """Persist one NAT/model telemetry audit record."""
+    telemetry_id = str(record.get("telemetry_id") or "agent_telemetry")
+    root = Path(audit_root)
+    root.mkdir(parents=True, exist_ok=True)
+    target = root / f"{telemetry_id}.json"
+    target.write_text(
+        json.dumps(dict(record), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    return target
+
+
 def _endpoint_class(value: str | None, enabled: bool) -> EndpointClass:
     if not enabled:
         return "disabled"
@@ -894,9 +963,11 @@ __all__ = [
     "MdpImpact",
     "agent_settings_from_env",
     "build_agent_action_card",
+    "build_agent_telemetry_record",
     "build_copilot_context",
     "build_mock_agent_action_cards",
     "build_requested_agent_action_card",
     "validate_action_card_requirements",
     "write_agent_action_card",
+    "write_agent_telemetry_record",
 ]

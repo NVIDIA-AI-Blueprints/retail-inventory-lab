@@ -16,6 +16,7 @@ from inventory_lab.researcher_ui.artifact_browser import (
     load_browser_state,
     load_discovery_run,
     load_evaluation_run,
+    ops_throughput_view,
     representation_families,
     split_candidate_groups,
     ts1_limitation_messages,
@@ -340,7 +341,69 @@ def _write_discovery_run(root: Path) -> Path:
     )
     _write_json(
         run_dir / "throughput_summary.json",
-        {"schema_version": 1, "failure_categories": {"timeout": 1}},
+        {
+            "schema_version": 1,
+            "scenario": "test_structure_1",
+            "primary_metric": "mean_total_cost",
+            "execution": {
+                "mode": "local",
+                "max_workers": 2,
+                "executor_type": "thread",
+                "distributed_scheduler": None,
+            },
+            "max_candidates": 3,
+            "existing_evaluated": 0,
+            "evaluated_count": 3,
+            "evaluated_this_run": 3,
+            "passed_count": 2,
+            "failed_count": 1,
+            "valid_rate": 2 / 3,
+            "timeout_rate": 1 / 3,
+            "failure_categories": {"timeout": 1},
+            "diversity": {
+                "unique_keys": 3,
+                "by_key": {
+                    "centralized_mlp": 1,
+                    "decentralized_mlp": 1,
+                    "gnn_policy": 1,
+                },
+                "selected_node_ids": ["node_search", "node_repair"],
+            },
+            "candidates_per_hour": 120.0,
+            "gpu_runtime_sec_total": 0.0,
+            "gpu_hours_per_valid_candidate": 0.0,
+            "runtime": {
+                "wall_clock_sec": 90.0,
+                "candidate_runtime_sec_total": 3.25,
+                "candidate_runtime_sec_mean": 1.083,
+                "candidate_runtime_sec_max": 1.5,
+            },
+            "memory": {
+                "peak_memory_bytes_max": 2048,
+                "peak_memory_bytes_mean": 1536,
+            },
+            "gpu_visibility": {
+                "checked_with": "torch.cuda",
+                "cuda_available": True,
+                "device_count": 1,
+                "devices": [{"index": 0, "name": "Synthetic GPU"}],
+            },
+        },
+    )
+    _write_json(
+        run_dir / "scheduler_summary.json",
+        {
+            "schema_version": 1,
+            "scheduler": {
+                "scheduler_type": "local_thread_pool",
+                "scheduler_status": "healthy",
+                "active_workers": 2,
+                "failed_workers": 0,
+                "queue_depth": 0,
+            },
+            "queue_counts": {"passed": 2, "failed": 1},
+            "failure_categories": {},
+        },
     )
     _write_json(
         run_dir / "experiment_tree.json",
@@ -720,6 +783,277 @@ def test_discovery_workbench_triage_labels(tmp_path: Path) -> None:
         "promising",
     )
     assert candidate_triage_labels(run, candidates["candidate_promotion"]) == ("failed",)
+
+
+def test_ops_throughput_view_links_runtime_hardware_and_model_telemetry(
+    tmp_path: Path,
+) -> None:
+    run_dir = _write_discovery_run(tmp_path)
+    throughput = json.loads((run_dir / "throughput_summary.json").read_text(encoding="utf-8"))
+    throughput.update(
+        {
+            "failed_count": 0,
+            "valid_rate": 1.0,
+            "timeout_rate": 0.0,
+            "failure_categories": {},
+        }
+    )
+    _write_json(run_dir / "throughput_summary.json", throughput)
+    _write_json(
+        run_dir / "agent_actions" / "agent_action_latency.json",
+        {
+            "schema_version": 1,
+            "action_id": "agent_action_latency",
+            "status": "draft",
+            "model_profile": "nvidia/nemotron-test",
+            "endpoint_class": "nat",
+            "telemetry": {
+                "latency_ms": 250.0,
+                "retry_count": 1,
+                "token_usage": {
+                    "prompt_tokens": 100,
+                    "completion_tokens": 50,
+                    "total_tokens": 150,
+                },
+                "tool_call_count": 3,
+            },
+        },
+    )
+    _write_json(
+        run_dir / "launch_audits" / "ui_launch_preview.json",
+        {
+            "schema_version": 1,
+            "audit_id": "ui_launch_preview",
+            "surface": "config_composer",
+            "actor": "local_user_or_service_identity",
+            "requested_at": "2026-05-06T00:00:00+00:00",
+            "permission_state": "preview_only",
+            "command_kind": "discover-run",
+            "command_preview": ["uv", "run", "inventory-lab", "discover-run", "config.yaml"],
+            "input_artifact_ids": ["run_summary.json"],
+            "config_snapshot_path": "config.yaml",
+            "config_snapshot_sha256": "abc123",
+            "output_root": str(run_dir),
+            "expected_outputs": ["candidate_store.json", "throughput_summary.json"],
+            "dry_run_status": "passed",
+            "execution_status": "not_started",
+            "code_revision": "test-sha",
+            "environment": {},
+            "started_at": None,
+            "completed_at": None,
+        },
+    )
+
+    run = load_discovery_run(run_dir)
+    view = ops_throughput_view(run)
+
+    assert view is not None
+    assert view.scenario == "test_structure_1"
+    assert view.valid_rate == 1.0
+    assert view.timeout_rate == 0.0
+    assert view.failure_domains == {}
+    assert view.queue_counts == {"failed": 1, "passed": 2}
+    assert any(row["candidate_id"] == "candidate_repair" for row in view.gate_timings)
+    assert view.hardware[0]["hardware"]["device"] == "cpu"
+    assert view.telemetry[0].endpoint_class == "nat"
+    assert view.telemetry[0].latency_ms == 250.0
+    assert view.telemetry[0].retry_count == 1
+    assert view.telemetry[0].total_tokens == 150
+    assert view.telemetry[0].tool_call_count == 3
+    assert len(view.launch_records) == 1
+    assert view.launch_records[0].permission_state == "preview_only"
+    assert view.launch_records[0].execution_status == "not_started"
+    assert view.launch_records[0].expected_outputs == (
+        "candidate_store.json",
+        "throughput_summary.json",
+    )
+    assert view.scheduler["scheduler_status"] == "healthy"
+    assert view.scheduler_artifacts[0].name == "scheduler_summary.json"
+    assert ("throughput_summary", str(run_dir / "throughput_summary.json")) in view.artifact_links
+
+    app = create_app(tmp_path)
+    rendered = str(app.layout)
+    assert "Ops And Throughput View" in rendered
+    assert "not ranking evidence" in rendered
+    assert "NAT And Model Telemetry" in rendered
+    assert "Launch Audits" in rendered
+    assert "Scheduler State" in rendered
+
+
+def test_ops_throughput_view_alerts_degraded_and_failed_run(tmp_path: Path) -> None:
+    run_dir = _write_discovery_run(tmp_path)
+    candidate_store = json.loads((run_dir / "candidate_store.json").read_text(encoding="utf-8"))
+    candidate_store.append(
+        {
+            "schema_version": 1,
+            "node_id": "node_pending",
+            "sequence": 3,
+            "generation": 1,
+            "status": "queued",
+            "candidate_ref": "mutation:pending",
+            "source_kind": "mutation",
+            "family": "direct_policy",
+            "representation": "centralized_mlp",
+            "policy_search_representation": "centralized_mlp",
+            "mutation_kind": "repair",
+            "parent_ids": ["node_search"],
+            "diversity_key": "centralized_mlp",
+            "hypothesis": "queued candidate",
+        }
+    )
+    _write_json(run_dir / "candidate_store.json", candidate_store)
+    _write_json(
+        run_dir / "throughput_summary.json",
+        {
+            "schema_version": 1,
+            "scenario": "test_structure_1",
+            "primary_metric": "mean_total_cost",
+            "execution": {"mode": "local", "max_workers": 1, "executor_type": "thread"},
+            "evaluated_count": 4,
+            "evaluated_this_run": 0,
+            "passed_count": 1,
+            "failed_count": 3,
+            "valid_rate": 0.25,
+            "timeout_rate": 0.5,
+            "failure_categories": {
+                "timeout": 2,
+                "memory_budget_exceeded": 1,
+                "artifact_write_failure": 1,
+            },
+            "diversity": {"unique_keys": 1, "by_key": {"centralized_mlp": 4}},
+            "runtime": {"wall_clock_sec": 120.0},
+            "memory": {"peak_memory_bytes_max": 8_589_934_592},
+            "gpu_visibility": {
+                "checked_with": "torch.cuda",
+                "cuda_available": False,
+                "device_count": 0,
+                "devices": [],
+            },
+        },
+    )
+    _write_json(
+        run_dir / "scheduler_summary.json",
+        {
+            "schema_version": 1,
+            "scheduler": {
+                "scheduler_type": "local_thread_pool",
+                "scheduler_status": "degraded",
+                "active_workers": 1,
+                "failed_workers": 1,
+                "queue_depth": 1,
+            },
+            "queue_counts": {"passed": 1, "failed": 3, "queued": 1},
+            "failure_categories": {"scheduler_worker_failed": 1},
+        },
+    )
+    _write_json(
+        run_dir / "agent_actions" / "agent_action_failed.json",
+        {
+            "schema_version": 1,
+            "action_id": "agent_action_failed",
+            "status": "failed",
+            "endpoint_class": "nat",
+            "validation_issues": [
+                {"severity": "error", "message": "model timeout", "artifact_id": None}
+            ],
+        },
+    )
+    _write_json(
+        run_dir / "launch_audits" / "ui_launch_failed.json",
+        {
+            "schema_version": 1,
+            "audit_id": "ui_launch_failed",
+            "surface": "config_composer",
+            "permission_state": "approved",
+            "command_kind": "discover-run",
+            "command_preview": ["uv", "run", "inventory-lab", "discover-run", "config.yaml"],
+            "dry_run_status": "passed",
+            "execution_status": "failed",
+            "output_root": str(run_dir),
+            "expected_outputs": ["throughput_summary.json"],
+            "started_at": "2026-05-06T00:00:00+00:00",
+            "completed_at": "2026-05-06T00:01:00+00:00",
+        },
+    )
+
+    run = load_discovery_run(run_dir)
+    view = ops_throughput_view(run)
+
+    assert view is not None
+    alert_categories = {alert.category for alert in view.alerts}
+    assert {
+        "invalid_candidate_rate",
+        "timeout_rate",
+        "stalled_queue",
+        "memory_budget",
+        "artifact_write",
+        "gpu_visibility",
+        "agent_workflow",
+        "launch_audit",
+    } <= alert_categories
+    assert view.queue_counts["queued"] == 1
+    assert view.failure_domains["scheduler"] == 1
+    assert view.telemetry[0].failure_count == 2
+    assert view.launch_records[0].execution_status == "failed"
+
+
+def test_ops_throughput_view_flags_running_unapproved_launch(tmp_path: Path) -> None:
+    run_dir = _write_discovery_run(tmp_path)
+    _write_json(
+        run_dir / "launch_audits" / "ui_launch_unapproved_running.json",
+        {
+            "schema_version": 1,
+            "audit_id": "ui_launch_unapproved_running",
+            "surface": "config_composer",
+            "permission_state": "preview_only",
+            "command_kind": "discover-run",
+            "command_preview": ["uv", "run", "inventory-lab", "discover-run", "config.yaml"],
+            "dry_run_status": "passed",
+            "execution_status": "running",
+            "output_root": str(run_dir),
+            "expected_outputs": ["throughput_summary.json"],
+            "started_at": "2026-05-06T00:00:00+00:00",
+            "completed_at": None,
+        },
+    )
+
+    run = load_discovery_run(run_dir)
+    view = ops_throughput_view(run)
+
+    assert view is not None
+    assert {alert.category for alert in view.alerts} >= {"launch_permission"}
+
+
+def test_ops_throughput_view_distinguishes_failure_domains(tmp_path: Path) -> None:
+    run_dir = _write_discovery_run(tmp_path)
+    _write_json(
+        run_dir / "throughput_summary.json",
+        {
+            "schema_version": 1,
+            "evaluated_count": 4,
+            "passed_count": 0,
+            "failed_count": 4,
+            "valid_rate": 0.0,
+            "timeout_rate": 0.0,
+            "failure_categories": {
+                "invariant_failure": 1,
+                "scheduler_dispatch_failed": 1,
+                "agent_workflow_failure": 1,
+                "artifact_write_failure": 1,
+            },
+        },
+    )
+
+    run = load_discovery_run(run_dir)
+    view = ops_throughput_view(run)
+
+    assert view is not None
+    assert view.failure_domains == {
+        "agent_workflow": 1,
+        "artifact_io": 1,
+        "evaluator": 1,
+        "scheduler": 1,
+    }
 
 
 def test_browser_loader_is_read_only(tmp_path: Path) -> None:

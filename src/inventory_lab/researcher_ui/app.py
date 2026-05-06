@@ -29,6 +29,10 @@ from inventory_lab.researcher_ui.artifact_browser import (
     ArtifactRun,
     CandidatePreview,
     ExperimentNodePreview,
+    OpsAlert,
+    OpsLaunchRecord,
+    OpsTelemetryRecord,
+    OpsThroughputView,
     PromotionChecklistItem,
     PromotionReviewPackage,
     artifact_payload_for_display,
@@ -36,6 +40,7 @@ from inventory_lab.researcher_ui.artifact_browser import (
     candidate_triage_labels,
     experiment_nodes_by_type,
     load_browser_state,
+    ops_throughput_view,
     representation_families,
     split_candidate_groups,
     ts1_limitation_messages,
@@ -237,6 +242,7 @@ def _render_run(run: ArtifactRun) -> html.Div:
             _render_dashboard_command(run),
             _render_launch_preview_section(run),
             _render_agent_copilot_section(run),
+            _render_ops_throughput_view(run),
             _render_promotion_review_room(run),
             *_render_failure_taxonomy(run),
             _render_discovery_workbench(run),
@@ -743,6 +749,601 @@ def _render_launch_preview_issues(issues: tuple[Any, ...]) -> list[Any]:
             )
         )
     return alerts
+
+
+def _render_ops_throughput_view(run: ArtifactRun) -> Any:
+    view = ops_throughput_view(run)
+    if view is None:
+        return html.Div()
+    return html.Div(
+        [
+            html.H5("Ops And Throughput View", className="mt-4"),
+            html.Div(
+                [
+                    dbc.Badge("operational telemetry", color="info", className="me-2"),
+                    dbc.Badge("not ranking evidence", color="secondary", className="me-2"),
+                    dbc.Badge(view.scenario or "unknown scenario", color="secondary"),
+                ],
+                className="mb-2",
+            ),
+            _render_ops_alerts(view.alerts),
+            _render_ops_summary(view),
+            _render_ops_queue_table(view),
+            _render_ops_launch_audits(view),
+            _render_ops_scheduler_state(view),
+            _render_ops_failure_tables(view),
+            _render_ops_runtime_memory(view),
+            _render_ops_gpu_visibility(view),
+            _render_ops_gate_timings(view),
+            _render_ops_model_telemetry(view),
+            _render_ops_artifact_links(view),
+        ],
+        id="ops-throughput-view",
+    )
+
+
+def _render_ops_alerts(alerts: tuple[OpsAlert, ...]) -> Any:
+    if not alerts:
+        return dbc.Alert("No ops alerts from loaded artifacts.", color="success", className="py-2")
+    color_by_severity = {"info": "info", "warning": "warning", "error": "danger"}
+    return html.Div(
+        [
+            dbc.Alert(
+                [
+                    html.Strong(alert.category.replace("_", " ")),
+                    html.Span(f": {alert.message}"),
+                    html.Small(
+                        f" ({alert.evidence_path})" if alert.evidence_path else "",
+                        className="text-muted",
+                    ),
+                ],
+                color=color_by_severity.get(alert.severity, "secondary"),
+                className="py-2 my-2",
+            )
+            for alert in alerts
+        ]
+    )
+
+
+def _render_ops_summary(view: OpsThroughputView) -> Any:
+    rows = [
+        html.Tr([html.Th("Execution"), html.Td(_ops_execution_label(view))]),
+        html.Tr([html.Th("Evaluated"), html.Td(_format_optional(view.evaluated_count))]),
+        html.Tr(
+            [
+                html.Th("Evaluated This Run"),
+                html.Td(_format_optional(view.evaluated_this_run)),
+            ]
+        ),
+        html.Tr([html.Th("Passed"), html.Td(_format_optional(view.passed_count))]),
+        html.Tr([html.Th("Failed"), html.Td(_format_optional(view.failed_count))]),
+        html.Tr([html.Th("Valid Rate"), html.Td(_format_rate(view.valid_rate))]),
+        html.Tr([html.Th("Timeout Rate"), html.Td(_format_rate(view.timeout_rate))]),
+        html.Tr(
+            [
+                html.Th("Candidates Per Hour"),
+                html.Td(_format_number(view.candidates_per_hour)),
+            ]
+        ),
+        html.Tr(
+            [
+                html.Th("GPU Hours Per Valid Candidate"),
+                html.Td(_format_number(view.gpu_hours_per_valid_candidate)),
+            ]
+        ),
+        html.Tr([html.Th("Diversity"), html.Td(_ops_diversity_label(view.diversity))]),
+    ]
+    return html.Div(
+        [
+            html.H6("Throughput Summary", className="mt-3"),
+            dbc.Table([html.Tbody(rows)], bordered=True, responsive=True, size="sm"),
+        ]
+    )
+
+
+def _render_ops_queue_table(view: OpsThroughputView) -> Any:
+    if not view.queue_counts:
+        return html.Div()
+    rows = [
+        html.Tr([html.Td(status), html.Td(str(count))])
+        for status, count in sorted(view.queue_counts.items())
+    ]
+    return html.Div(
+        [
+            html.H6("Queue State", className="mt-3"),
+            dbc.Table(
+                [
+                    html.Thead(html.Tr([html.Th("Status"), html.Th("Count")])),
+                    html.Tbody(rows),
+                ],
+                bordered=True,
+                hover=True,
+                responsive=True,
+                size="sm",
+            ),
+        ]
+    )
+
+
+def _render_ops_launch_audits(view: OpsThroughputView) -> Any:
+    if not view.launch_records:
+        return html.Div()
+    rows = [_render_ops_launch_row(record) for record in view.launch_records]
+    return html.Div(
+        [
+            html.H6("Launch Audits", className="mt-3"),
+            dbc.Table(
+                [
+                    html.Thead(
+                        html.Tr(
+                            [
+                                html.Th("Audit"),
+                                html.Th("Command"),
+                                html.Th("Permission"),
+                                html.Th("Dry Run"),
+                                html.Th("Execution"),
+                                html.Th("Output"),
+                                html.Th("Expected Outputs"),
+                            ]
+                        )
+                    ),
+                    html.Tbody(rows),
+                ],
+                bordered=True,
+                hover=True,
+                responsive=True,
+                size="sm",
+            ),
+        ]
+    )
+
+
+def _render_ops_launch_row(record: OpsLaunchRecord) -> html.Tr:
+    command = " ".join(record.command_preview) if record.command_preview else "-"
+    return html.Tr(
+        [
+            html.Td([html.Div(record.audit_id), html.Small(record.source_path)]),
+            html.Td(
+                [
+                    html.Div(record.command_kind or "-"),
+                    html.Code(command, className="text-light"),
+                ]
+            ),
+            html.Td(
+                dbc.Badge(
+                    record.permission_state.replace("_", " "),
+                    color=_launch_permission_color(record.permission_state),
+                )
+            ),
+            html.Td(
+                dbc.Badge(
+                    record.dry_run_status.replace("_", " "),
+                    color=_launch_status_color(record.dry_run_status),
+                )
+            ),
+            html.Td(
+                dbc.Badge(
+                    record.execution_status.replace("_", " "),
+                    color=_launch_status_color(record.execution_status),
+                )
+            ),
+            html.Td(record.output_root or "-"),
+            html.Td(", ".join(record.expected_outputs) if record.expected_outputs else "-"),
+        ]
+    )
+
+
+def _render_ops_scheduler_state(view: OpsThroughputView) -> Any:
+    if not view.scheduler and not view.scheduler_artifacts:
+        return html.Div()
+    rows = [
+        html.Tr([html.Th(str(key)), html.Td(str(value))])
+        for key, value in sorted(view.scheduler.items())
+    ]
+    artifact_rows = [
+        html.Tr([html.Td(artifact.name), html.Td(artifact.path)])
+        for artifact in view.scheduler_artifacts
+    ]
+    children: list[Any] = [html.H6("Scheduler State", className="mt-3")]
+    if rows:
+        children.append(dbc.Table([html.Tbody(rows)], bordered=True, responsive=True, size="sm"))
+    if artifact_rows:
+        children.append(
+            dbc.Table(
+                [
+                    html.Thead(html.Tr([html.Th("Artifact"), html.Th("Path")])),
+                    html.Tbody(artifact_rows),
+                ],
+                bordered=True,
+                hover=True,
+                responsive=True,
+                size="sm",
+            )
+        )
+    return html.Div(children)
+
+
+def _render_ops_failure_tables(view: OpsThroughputView) -> Any:
+    if not view.failure_categories and not view.failure_domains:
+        return html.Div()
+    category_rows = [
+        html.Tr(
+            [
+                html.Td(category),
+                html.Td(_failure_domain_label(category, view.failure_domains)),
+                html.Td(str(count)),
+            ]
+        )
+        for category, count in sorted(view.failure_categories.items())
+    ]
+    domain_rows = [
+        html.Tr([html.Td(domain), html.Td(str(count))])
+        for domain, count in sorted(view.failure_domains.items())
+    ]
+    return html.Div(
+        [
+            html.H6("Failure Mix", className="mt-3"),
+            dbc.Row(
+                [
+                    dbc.Col(
+                        dbc.Table(
+                            [
+                                html.Thead(
+                                    html.Tr(
+                                        [
+                                            html.Th("Category"),
+                                            html.Th("Domain"),
+                                            html.Th("Count"),
+                                        ]
+                                    )
+                                ),
+                                html.Tbody(category_rows),
+                            ],
+                            bordered=True,
+                            hover=True,
+                            responsive=True,
+                            size="sm",
+                        ),
+                        md=8,
+                    ),
+                    dbc.Col(
+                        dbc.Table(
+                            [
+                                html.Thead(html.Tr([html.Th("Domain"), html.Th("Count")])),
+                                html.Tbody(domain_rows),
+                            ],
+                            bordered=True,
+                            hover=True,
+                            responsive=True,
+                            size="sm",
+                        ),
+                        md=4,
+                    ),
+                ],
+                className="g-3",
+            ),
+        ]
+    )
+
+
+def _render_ops_runtime_memory(view: OpsThroughputView) -> Any:
+    rows = [
+        html.Tr(
+            [
+                html.Th("Wall Clock"),
+                html.Td(_format_seconds(_coerce_float(view.runtime.get("wall_clock_sec")))),
+            ]
+        ),
+        html.Tr(
+            [
+                html.Th("Candidate Runtime Total"),
+                html.Td(
+                    _format_seconds(
+                        _coerce_float(view.runtime.get("candidate_runtime_sec_total"))
+                    )
+                ),
+            ]
+        ),
+        html.Tr(
+            [
+                html.Th("Candidate Runtime Mean"),
+                html.Td(
+                    _format_seconds(_coerce_float(view.runtime.get("candidate_runtime_sec_mean")))
+                ),
+            ]
+        ),
+        html.Tr(
+            [
+                html.Th("Candidate Runtime Max"),
+                html.Td(_format_seconds(_coerce_float(view.runtime.get("candidate_runtime_sec_max")))),
+            ]
+        ),
+        html.Tr(
+            [
+                html.Th("Peak Memory Max"),
+                html.Td(_format_bytes(_coerce_int(view.memory.get("peak_memory_bytes_max")))),
+            ]
+        ),
+        html.Tr(
+            [
+                html.Th("Peak Memory Mean"),
+                html.Td(_format_bytes(_coerce_int(view.memory.get("peak_memory_bytes_mean")))),
+            ]
+        ),
+        html.Tr(
+            [
+                html.Th("GPU Runtime Total"),
+                html.Td(_format_seconds(view.gpu_runtime_sec_total)),
+            ]
+        ),
+    ]
+    return html.Div(
+        [
+            html.H6("Runtime And Memory", className="mt-3"),
+            dbc.Table([html.Tbody(rows)], bordered=True, responsive=True, size="sm"),
+        ]
+    )
+
+
+def _render_ops_gpu_visibility(view: OpsThroughputView) -> Any:
+    if not view.gpu_visibility and not view.hardware:
+        return html.Div()
+    visibility_rows = [
+        html.Tr([html.Th(str(key)), html.Td(str(value))])
+        for key, value in sorted(view.gpu_visibility.items())
+        if key != "devices"
+    ]
+    device_rows = []
+    devices = view.gpu_visibility.get("devices")
+    if isinstance(devices, list):
+        for device in devices:
+            if isinstance(device, Mapping):
+                device_rows.append(
+                    html.Tr(
+                        [
+                            html.Td(str(device.get("index") or "-")),
+                            html.Td(str(device.get("name") or "-")),
+                        ]
+                    )
+                )
+    hardware_rows = [
+        html.Tr(
+            [
+                html.Td(row.get("candidate_id") or "-"),
+                html.Td(row.get("seed_split") or "-"),
+                html.Td(
+                    artifact_payload_for_display(
+                        ArtifactPreview(
+                            name="hardware",
+                            path=str(row.get("score_path") or ""),
+                            kind="json",
+                            exists=True,
+                            content=row.get("hardware"),
+                        ),
+                        max_chars=1200,
+                    )
+                ),
+            ]
+        )
+        for row in view.hardware[:8]
+    ]
+    children: list[Any] = [
+        html.H6("GPU Budget And Hardware", className="mt-3"),
+        dbc.Table([html.Tbody(visibility_rows)], bordered=True, responsive=True, size="sm"),
+    ]
+    if device_rows:
+        children.append(
+            dbc.Table(
+                [
+                    html.Thead(html.Tr([html.Th("Index"), html.Th("Device")])),
+                    html.Tbody(device_rows),
+                ],
+                bordered=True,
+                hover=True,
+                responsive=True,
+                size="sm",
+            )
+        )
+    if hardware_rows:
+        children.append(
+            dbc.Table(
+                [
+                    html.Thead(
+                        html.Tr([html.Th("Candidate"), html.Th("Split"), html.Th("Hardware")])
+                    ),
+                    html.Tbody(hardware_rows),
+                ],
+                bordered=True,
+                hover=True,
+                responsive=True,
+                size="sm",
+            )
+        )
+    return html.Div(children)
+
+
+def _render_ops_gate_timings(view: OpsThroughputView) -> Any:
+    if not view.gate_timings:
+        return html.Div()
+    rows = [
+        html.Tr(
+            [
+                html.Td(str(row.get("candidate_id") or "-")),
+                html.Td(str(row.get("gate") or "-")),
+                html.Td(str(row.get("status") or "-")),
+                html.Td(_format_seconds(_coerce_float(row.get("runtime_sec")))),
+                html.Td(_format_bytes(_coerce_int(row.get("peak_memory_bytes")))),
+                html.Td(str(row.get("failure_category") or "-")),
+                html.Td(str(row.get("score_path") or "-")),
+            ]
+        )
+        for row in view.gate_timings[:25]
+    ]
+    return html.Div(
+        [
+            html.H6("Gate Timings", className="mt-3"),
+            dbc.Table(
+                [
+                    html.Thead(
+                        html.Tr(
+                            [
+                                html.Th("Candidate"),
+                                html.Th("Gate"),
+                                html.Th("Status"),
+                                html.Th("Runtime"),
+                                html.Th("Memory"),
+                                html.Th("Failure"),
+                                html.Th("Score"),
+                            ]
+                        )
+                    ),
+                    html.Tbody(rows),
+                ],
+                bordered=True,
+                hover=True,
+                responsive=True,
+                size="sm",
+            ),
+        ]
+    )
+
+
+def _render_ops_model_telemetry(view: OpsThroughputView) -> Any:
+    if not view.telemetry:
+        return html.Div()
+    rows = [_render_ops_telemetry_row(record) for record in view.telemetry]
+    return html.Div(
+        [
+            html.H6("NAT And Model Telemetry", className="mt-3"),
+            dbc.Table(
+                [
+                    html.Thead(
+                        html.Tr(
+                            [
+                                html.Th("Artifact"),
+                                html.Th("Status"),
+                                html.Th("Model"),
+                                html.Th("Endpoint"),
+                                html.Th("Latency"),
+                                html.Th("Retries"),
+                                html.Th("Tokens"),
+                                html.Th("Tool Calls"),
+                                html.Th("Failures"),
+                            ]
+                        )
+                    ),
+                    html.Tbody(rows),
+                ],
+                bordered=True,
+                hover=True,
+                responsive=True,
+                size="sm",
+            ),
+        ]
+    )
+
+
+def _render_ops_telemetry_row(record: OpsTelemetryRecord) -> html.Tr:
+    tokens = record.total_tokens
+    if tokens is None and (record.input_tokens is not None or record.output_tokens is not None):
+        tokens = (record.input_tokens or 0) + (record.output_tokens or 0)
+    return html.Tr(
+        [
+            html.Td(record.source_name),
+            html.Td(record.status),
+            html.Td(record.model_profile or "-"),
+            html.Td(record.endpoint_class or "-"),
+            html.Td(_format_latency_ms(record.latency_ms)),
+            html.Td(_format_optional(record.retry_count)),
+            html.Td(_format_optional(tokens)),
+            html.Td(_format_optional(record.tool_call_count)),
+            html.Td(str(record.failure_count)),
+        ]
+    )
+
+
+def _render_ops_artifact_links(view: OpsThroughputView) -> Any:
+    if not view.artifact_links:
+        return html.Div()
+    rows = [
+        html.Tr([html.Td(name), html.Td(path)])
+        for name, path in view.artifact_links[:30]
+    ]
+    return html.Div(
+        [
+            html.H6("Ops Evidence Links", className="mt-3"),
+            dbc.Table(
+                [
+                    html.Thead(html.Tr([html.Th("Artifact"), html.Th("Path")])),
+                    html.Tbody(rows),
+                ],
+                bordered=True,
+                hover=True,
+                responsive=True,
+                size="sm",
+            ),
+        ]
+    )
+
+
+def _ops_execution_label(view: OpsThroughputView) -> str:
+    if not view.execution:
+        return "-"
+    pieces = [
+        str(view.execution.get("mode") or "unknown"),
+        f"workers={view.execution.get('max_workers') or '-'}",
+        f"executor={view.execution.get('executor_type') or '-'}",
+    ]
+    scheduler = view.execution.get("distributed_scheduler")
+    if scheduler:
+        pieces.append(f"scheduler={scheduler}")
+    return ", ".join(pieces)
+
+
+def _ops_diversity_label(diversity: Mapping[str, Any]) -> str:
+    if not diversity:
+        return "-"
+    unique = diversity.get("unique_keys")
+    by_key = diversity.get("by_key")
+    if isinstance(by_key, Mapping) and by_key:
+        parts = ", ".join(f"{key}: {value}" for key, value in sorted(by_key.items()))
+        return f"{unique or len(by_key)} unique ({parts})"
+    return f"{unique} unique" if unique is not None else "-"
+
+
+def _failure_domain_label(category: str, domains: Mapping[str, int]) -> str:
+    normalized = category.lower()
+    if any(token in normalized for token in ("scheduler", "queue", "worker", "dispatch")):
+        return "scheduler"
+    if any(token in normalized for token in ("agent", "nat", "model", "llm", "tool")):
+        return "agent workflow"
+    if "artifact" in normalized or "write" in normalized:
+        return "artifact I/O"
+    if domains:
+        return "evaluator"
+    return "-"
+
+
+def _launch_permission_color(permission_state: str) -> str:
+    return {
+        "approved": "success",
+        "preview_only": "info",
+        "denied": "danger",
+    }.get(permission_state, "secondary")
+
+
+def _launch_status_color(status: str) -> str:
+    return {
+        "passed": "success",
+        "approved": "success",
+        "running": "warning",
+        "failed": "danger",
+        "cancelled": "danger",
+        "denied": "danger",
+        "not_started": "secondary",
+        "not_run": "secondary",
+        "preview_only": "info",
+    }.get(status, "secondary")
 
 
 def _render_promotion_review_room(run: ArtifactRun) -> Any:
@@ -1637,6 +2238,24 @@ def _artifact_path_list(paths: tuple[str, ...]) -> Any:
         [html.Li(path) for path in paths[:5]],
         className="small text-muted mb-0 ps-3",
     )
+
+
+def _format_rate(value: float | None) -> str:
+    if value is None:
+        return "-"
+    return f"{value * 100.0:.1f}%"
+
+
+def _format_number(value: float | None) -> str:
+    if value is None:
+        return "-"
+    return f"{value:.4g}"
+
+
+def _format_latency_ms(value: float | None) -> str:
+    if value is None:
+        return "-"
+    return f"{value:.1f} ms"
 
 
 def _format_metric(value: float | None) -> str:

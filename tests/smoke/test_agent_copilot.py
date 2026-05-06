@@ -9,10 +9,12 @@ from inventory_lab.researcher_ui.agent_copilot import (
     AgentCopilotSettings,
     agent_settings_from_env,
     build_agent_action_card,
+    build_agent_telemetry_record,
     build_copilot_context,
     build_mock_agent_action_cards,
     build_requested_agent_action_card,
     write_agent_action_card,
+    write_agent_telemetry_record,
 )
 from inventory_lab.researcher_ui.app import create_app, run_agent_copilot
 from inventory_lab.researcher_ui.artifact_browser import load_discovery_run
@@ -277,6 +279,47 @@ def test_agent_action_card_writes_auditable_artifact(tmp_path: Path) -> None:
     assert payload["action_id"] == card.action_id
     assert payload["input_artifact_ids"] == list(context.scope.artifact_ids)
     assert payload["seed_redaction"]["promotion_seed_ids_visible"] is False
+
+
+def test_agent_telemetry_record_writes_ops_safe_metadata(tmp_path: Path) -> None:
+    run = load_discovery_run(_write_discovery_run(tmp_path))
+    context = build_copilot_context(
+        run,
+        candidate_id="candidate_promotion",
+        settings=AgentCopilotSettings(
+            enabled=True,
+            model_profile="nvidia/nemotron-test",
+            endpoint_class="nat",
+            permissions="propose_only",
+            disabled_reason=None,
+        ),
+    )
+
+    record = build_agent_telemetry_record(
+        context=context,
+        action_id="agent_action_test",
+        telemetry_id="agent_telemetry_test",
+        status="passed",
+        latency_ms=123.4,
+        retry_count=2,
+        input_tokens=100,
+        output_tokens=25,
+        tool_call_count=3,
+        failures=(),
+        created_at="2026-05-06T00:00:00+00:00",
+    )
+    path = write_agent_telemetry_record(record, audit_root=tmp_path / "agent_actions")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+
+    assert path.name == "agent_telemetry_test.json"
+    assert payload["model_profile"] == "nvidia/nemotron-test"
+    assert payload["endpoint_class"] == "nat"
+    assert payload["telemetry"]["latency_ms"] == 123.4
+    assert payload["telemetry"]["retry_count"] == 2
+    assert payload["telemetry"]["token_usage"]["total_tokens"] == 125
+    assert payload["telemetry"]["tool_call_count"] == 3
+    assert payload["seed_redaction"]["promotion_seed_ids_visible"] is False
+    assert "999991" not in json.dumps(payload, sort_keys=True)
 
 
 def test_requested_remote_card_uses_configured_endpoint_without_credential_leak(

@@ -2,7 +2,7 @@
 
 ## Current Phase
 
-**Current Phase:** UI Phase 6 - Promotion Review Room
+**Current Phase:** UI Phase 7 - Ops And Throughput View
 
 **Status:** Complete
 
@@ -15,8 +15,9 @@
 - UI Phase 4 - Config Composer And Launch Preview
 - UI Phase 5 - Artifact-Grounded Agent Copilot
 - UI Phase 6 - Promotion Review Room
+- UI Phase 7 - Ops And Throughput View
 
-**Next Phase:** UI Phase 7 - Ops And Throughput View (waiting for human approval)
+**Next Phase:** Not designated; waiting for human approval.
 
 The completed algorithmic-discovery implementation roadmap closed on
 2026-05-05. Durable discovery contracts now live in the supporting docs listed
@@ -349,7 +350,7 @@ Validation notes:
 
 ### UI Phase 7 - Ops And Throughput View
 
-**Status:** Planned
+**Status:** Complete
 
 Goal: monitor discovery throughput and orchestration health separately from
 simulator KPI ranking.
