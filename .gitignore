@@ -9,6 +9,7 @@ build/
 .eggs/
 *.so
 .env
+output_dir/
 
 # Virtual environments
 .venv/
