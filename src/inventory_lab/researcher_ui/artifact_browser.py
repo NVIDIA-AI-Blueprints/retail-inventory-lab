@@ -93,6 +93,48 @@ class CandidatePreview:
     gates: tuple[dict[str, Any], ...] = ()
     baseline_comparisons: tuple[dict[str, Any], ...] = ()
     artifact_paths: tuple[str, ...] = ()
+    node_id: str | None = None
+    generation: int | None = None
+    mutation_kind: str | None = None
+    parent_ids: tuple[str, ...] = ()
+    hypothesis: str | None = None
+    runtime_sec: float | None = None
+    peak_memory_bytes: int | None = None
+    baseline_delta: float | None = None
+    baseline_percent_delta: float | None = None
+    common_random_numbers: bool | None = None
+    kpi_metrics: tuple[tuple[str, float], ...] = ()
+    journal_events: tuple[JournalEventPreview, ...] = ()
+
+
+@dataclass(frozen=True)
+class JournalEventPreview:
+    """Candidate-scoped journal event for lineage and mutation history."""
+
+    event_type: str
+    timestamp: str | None
+    summary: str
+
+
+@dataclass(frozen=True)
+class ExperimentNodePreview:
+    """Read-only experiment-tree node summary for the workbench."""
+
+    node_id: str
+    node_type: str
+    status: str
+    candidate_node_id: str | None
+    evaluator_candidate_id: str | None
+    seed_split: str | None
+    scenario: str | None
+    gate_name: str | None
+    command: str | None
+    primary_metric_value: float | None
+    baseline_delta: float | None
+    runtime_sec: float | None
+    peak_memory_bytes: int | None
+    failure_category: str | None
+    artifact_paths: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -107,6 +149,7 @@ class ArtifactRun:
     failure_categories: dict[str, int] = field(default_factory=dict)
     artifacts: tuple[ArtifactPreview, ...] = ()
     candidates: tuple[CandidatePreview, ...] = ()
+    experiment_nodes: tuple[ExperimentNodePreview, ...] = ()
     dashboard_command: tuple[str, ...] = ()
     issues: tuple[ArtifactIssue, ...] = ()
 
@@ -198,7 +241,10 @@ def load_discovery_run(run_dir: str | Path) -> ArtifactRun:
         artifacts.append(_load_text_artifact(log_path, name=_display_path(log_path, path)))
 
     candidate_store = _payload_for(artifacts, "candidate_store.json")
-    candidates = _load_candidate_previews(path, candidate_store)
+    experiment_tree = _payload_for(artifacts, "experiment_tree.json")
+    journal_payload = _payload_for(artifacts, "journal.jsonl")
+    candidates = _load_candidate_previews(path, candidate_store, journal_payload)
+    experiment_nodes = _load_experiment_nodes(experiment_tree)
 
     if not any(artifact.exists for artifact in artifacts):
         issues.append(
@@ -234,6 +280,7 @@ def load_discovery_run(run_dir: str | Path) -> ArtifactRun:
         failure_categories=dict(sorted(failure_categories.items())),
         artifacts=tuple(artifacts),
         candidates=tuple(candidates),
+        experiment_nodes=tuple(experiment_nodes),
         issues=tuple(issues),
     )
 
@@ -294,6 +341,100 @@ def split_candidate_groups(run: ArtifactRun) -> dict[str, list[CandidatePreview]
         split = candidate.seed_split if candidate.seed_split in groups else "unknown"
         groups[split].append(candidate)
     return groups
+
+
+def representation_families(run: ArtifactRun) -> tuple[str, ...]:
+    """Return representation families present in candidate artifacts."""
+    families = {
+        candidate.representation
+        for candidate in run.candidates
+        if candidate.representation is not None
+    }
+    return tuple(sorted(families))
+
+
+def candidate_leaderboard(
+    run: ArtifactRun,
+    *,
+    representation: str | None = None,
+) -> list[CandidatePreview]:
+    """Return candidates sorted by evaluator primary metric while retaining failures."""
+    candidates = list(run.candidates)
+    if representation is not None:
+        candidates = [
+            candidate
+            for candidate in candidates
+            if candidate.representation == representation
+        ]
+    return sorted(
+        candidates,
+        key=lambda candidate: (
+            candidate.primary_metric_value is None,
+            candidate.primary_metric_value
+            if candidate.primary_metric_value is not None
+            else float("inf"),
+            candidate.candidate_id,
+        ),
+    )
+
+
+def candidate_triage_labels(
+    run: ArtifactRun,
+    candidate: CandidatePreview,
+) -> tuple[str, ...]:
+    """Return display-only workbench labels from evaluator artifacts."""
+    nodes = _experiment_nodes_for_candidate(run, candidate)
+    labels: list[str] = []
+
+    if candidate.status == "failed" or any(node.status == "failed" for node in nodes):
+        labels.append("failed")
+    if candidate.mutation_kind == "repair":
+        labels.append("repaired")
+    if any(node.status == "blocked" for node in nodes):
+        labels.append("blocked")
+    if _has_passed_aggregation(candidate, nodes):
+        labels.append("promotion-ready")
+    elif _has_baseline_improvement(candidate, nodes):
+        labels.append("promising")
+
+    if not labels and candidate.status != "unknown":
+        labels.append(candidate.status)
+    return tuple(labels)
+
+
+def experiment_nodes_by_type(
+    run: ArtifactRun,
+) -> dict[str, list[ExperimentNodePreview]]:
+    """Group experiment-tree nodes by stage for workbench rendering."""
+    groups: dict[str, list[ExperimentNodePreview]] = {}
+    for node in run.experiment_nodes:
+        groups.setdefault(node.node_type, []).append(node)
+    for nodes in groups.values():
+        nodes.sort(
+            key=lambda node: (
+                node.primary_metric_value is None,
+                node.primary_metric_value
+                if node.primary_metric_value is not None
+                else float("inf"),
+                node.node_id,
+            )
+        )
+    return dict(sorted(groups.items()))
+
+
+def ts1_limitation_messages(run: ArtifactRun) -> tuple[str, ...]:
+    """Return TS1 limitation labels required before representation-ranking claims."""
+    touches_ts1 = any(candidate.scenario == "test_structure_1" for candidate in run.candidates)
+    touches_ts1 = touches_ts1 or any(
+        node.scenario == "test_structure_1" for node in run.experiment_nodes
+    )
+    if not touches_ts1:
+        return ()
+    return (
+        "TS1 representation-ranking claims remain limited until the (s, S) "
+        "baseline calibration and candidate-visible observation readiness "
+        "questions are closed or explicitly accepted by human review.",
+    )
 
 
 def artifact_payload_for_display(artifact: ArtifactPreview, *, max_chars: int = 8000) -> str:
@@ -520,11 +661,13 @@ def _load_binary_artifact(path: Path, *, name: str) -> ArtifactPreview:
 def _load_candidate_previews(
     run_dir: Path,
     candidate_store: Any | None,
+    journal_payload: Any | None,
 ) -> list[CandidatePreview]:
     candidates: list[CandidatePreview] = []
     score_paths = sorted(run_dir.rglob("score.json"))
     seen_record_paths: set[Path] = set()
     node_index = _candidate_store_index(candidate_store)
+    journal_index = _journal_event_index(journal_payload)
 
     for score_path in score_paths:
         score_artifact = _load_json_artifact(score_path, name=_display_path(score_path, run_dir))
@@ -566,6 +709,7 @@ def _load_candidate_previews(
                 score_artifact=score_artifact,
                 record_artifact=record_artifact,
                 node=node,
+                journal_events=_journal_events_for_node(journal_index, node),
             )
         )
 
@@ -587,6 +731,7 @@ def _load_candidate_previews(
                 score_artifact=None,
                 record_artifact=record_artifact,
                 node=None,
+                journal_events=(),
             )
         )
 
@@ -601,12 +746,14 @@ def _candidate_preview_from_payloads(
     score_artifact: ArtifactPreview | None,
     record_artifact: ArtifactPreview | None,
     node: Mapping[str, Any] | None,
+    journal_events: tuple[JournalEventPreview, ...],
 ) -> CandidatePreview:
+    node_payload = node or {}
     candidate_id = str(
         score_payload.get("candidate_id")
         or record_payload.get("candidate_id")
-        or (node or {}).get("evaluator_candidate_id")
-        or (node or {}).get("node_id")
+        or node_payload.get("evaluator_candidate_id")
+        or node_payload.get("node_id")
         or "unknown_candidate"
     )
     primary_metric = score_payload.get("primary_metric")
@@ -615,30 +762,151 @@ def _candidate_preview_from_payloads(
     if primary_metric is not None and primary_metric in metrics:
         primary_metric_value = _float_or_none(metrics[primary_metric])
 
-    artifact_paths = _artifact_paths(score_payload) + _artifact_paths(record_payload)
+    baseline_comparisons = tuple(_dicts(score_payload.get("baseline_comparisons")))
+    first_baseline = baseline_comparisons[0] if baseline_comparisons else {}
+    record_lineage = (
+        record_payload.get("lineage") if isinstance(record_payload.get("lineage"), Mapping) else {}
+    )
+    node_parent_ids = node_payload.get("parent_ids")
+    record_parent_ids = (
+        record_lineage.get("parent_ids") if isinstance(record_lineage, Mapping) else ()
+    )
+    artifact_paths = (
+        _artifact_paths(score_payload)
+        + _artifact_paths(record_payload)
+        + _artifact_paths(node_payload)
+    )
     return CandidatePreview(
         candidate_id=candidate_id,
-        status=str(score_payload.get("status") or (node or {}).get("status") or "unknown"),
+        status=str(score_payload.get("status") or node_payload.get("status") or "unknown"),
         seed_split=str(score_payload.get("seed_split") or "unknown"),
         scenario=_str_or_none(score_payload.get("scenario")),
         primary_metric=_str_or_none(primary_metric),
         primary_metric_value=primary_metric_value,
         failure_category=_str_or_none(
-            score_payload.get("failure_category") or (node or {}).get("failure_category")
+            score_payload.get("failure_category") or node_payload.get("failure_category")
         ),
         failure_reason=_str_or_none(
-            score_payload.get("failure_reason") or (node or {}).get("failure_reason")
+            score_payload.get("failure_reason") or node_payload.get("failure_reason")
         ),
         representation=_str_or_none(
-            record_payload.get("representation") or (node or {}).get("representation")
+            record_payload.get("representation") or node_payload.get("representation")
         ),
-        family=_str_or_none(record_payload.get("family") or (node or {}).get("family")),
+        family=_str_or_none(record_payload.get("family") or node_payload.get("family")),
         score=score_artifact,
         record=record_artifact,
         gates=tuple(_dicts(score_payload.get("gates"))),
-        baseline_comparisons=tuple(_dicts(score_payload.get("baseline_comparisons"))),
+        baseline_comparisons=baseline_comparisons,
         artifact_paths=tuple(sorted(set(artifact_paths))),
+        node_id=_str_or_none(node_payload.get("node_id")),
+        generation=_int_or_none(node_payload.get("generation")),
+        mutation_kind=_str_or_none(
+            node_payload.get("mutation_kind")
+            or (
+                record_lineage.get("mutation_kind")
+                if isinstance(record_lineage, Mapping)
+                else None
+            )
+        ),
+        parent_ids=tuple(
+            _strings(node_parent_ids if node_parent_ids is not None else record_parent_ids)
+        ),
+        hypothesis=_str_or_none(
+            node_payload.get("hypothesis") or record_payload.get("hypothesis")
+        ),
+        runtime_sec=_float_or_none(
+            _first_present(score_payload.get("runtime_sec"), node_payload.get("runtime_sec"))
+        ),
+        peak_memory_bytes=_int_or_none(
+            _first_present(
+                score_payload.get("peak_memory_bytes"),
+                node_payload.get("peak_memory_bytes"),
+            )
+        ),
+        baseline_delta=_float_or_none(first_baseline.get("delta_mean_total_cost")),
+        baseline_percent_delta=_float_or_none(
+            first_baseline.get("percent_delta_mean_total_cost")
+        ),
+        common_random_numbers=_bool_or_none(first_baseline.get("common_random_numbers")),
+        kpi_metrics=tuple(_kpi_metrics(metrics)),
+        journal_events=journal_events,
     )
+
+
+def _load_experiment_nodes(experiment_tree: Any | None) -> list[ExperimentNodePreview]:
+    if isinstance(experiment_tree, Mapping):
+        raw_nodes = experiment_tree.get("nodes")
+    else:
+        raw_nodes = experiment_tree
+    if not isinstance(raw_nodes, list):
+        return []
+
+    nodes: list[ExperimentNodePreview] = []
+    for raw in raw_nodes:
+        if not isinstance(raw, Mapping):
+            continue
+        metrics = raw.get("metrics") if isinstance(raw.get("metrics"), Mapping) else {}
+        baseline_comparisons = _dicts(raw.get("baseline_comparisons"))
+        first_baseline = baseline_comparisons[0] if baseline_comparisons else {}
+        nodes.append(
+            ExperimentNodePreview(
+                node_id=str(raw.get("node_id") or "unknown_node"),
+                node_type=str(raw.get("node_type") or "unknown"),
+                status=str(raw.get("status") or "unknown"),
+                candidate_node_id=_str_or_none(raw.get("candidate_node_id")),
+                evaluator_candidate_id=_str_or_none(raw.get("evaluator_candidate_id")),
+                seed_split=_str_or_none(raw.get("seed_split")),
+                scenario=_str_or_none(raw.get("scenario")),
+                gate_name=_str_or_none(raw.get("gate_name")),
+                command=_str_or_none(raw.get("command")),
+                primary_metric_value=_float_or_none(metrics.get("mean_total_cost")),
+                baseline_delta=_float_or_none(first_baseline.get("delta_mean_total_cost")),
+                runtime_sec=_float_or_none(raw.get("runtime_sec")),
+                peak_memory_bytes=_int_or_none(raw.get("peak_memory_bytes")),
+                failure_category=_str_or_none(raw.get("failure_category")),
+                artifact_paths=tuple(sorted(set(_artifact_paths(raw)))),
+            )
+        )
+    nodes.sort(key=lambda node: (node.node_type, node.node_id))
+    return nodes
+
+
+def _experiment_nodes_for_candidate(
+    run: ArtifactRun,
+    candidate: CandidatePreview,
+) -> list[ExperimentNodePreview]:
+    candidate_keys = {candidate.candidate_id}
+    if candidate.node_id is not None:
+        candidate_keys.add(candidate.node_id)
+    return [
+        node
+        for node in run.experiment_nodes
+        if node.candidate_node_id in candidate_keys
+        or node.evaluator_candidate_id in candidate_keys
+    ]
+
+
+def _has_passed_aggregation(
+    candidate: CandidatePreview,
+    nodes: list[ExperimentNodePreview],
+) -> bool:
+    if candidate.status != "passed":
+        return False
+    return any(
+        node.node_type == "aggregation" and node.status == "passed"
+        for node in nodes
+    )
+
+
+def _has_baseline_improvement(
+    candidate: CandidatePreview,
+    nodes: list[ExperimentNodePreview],
+) -> bool:
+    if candidate.status != "passed":
+        return False
+    deltas = [candidate.baseline_delta]
+    deltas.extend(node.baseline_delta for node in nodes)
+    return any(delta is not None and delta < 0 for delta in deltas)
 
 
 def redact_for_ui(value: Any, *, promotion_context: bool = False) -> tuple[Any, bool]:
@@ -736,6 +1004,69 @@ def _node_for_score(
         if candidate_id and str(node.get("evaluator_candidate_id") or "") == candidate_id:
             return node
     return None
+
+
+def _journal_event_index(
+    journal_payload: Any | None,
+) -> dict[str, tuple[JournalEventPreview, ...]]:
+    if not isinstance(journal_payload, list):
+        return {}
+    events_by_node: dict[str, list[JournalEventPreview]] = {}
+    for row in journal_payload:
+        if not isinstance(row, Mapping):
+            continue
+        payload = row.get("payload") if isinstance(row.get("payload"), Mapping) else {}
+        node_id = payload.get("node_id") if isinstance(payload, Mapping) else None
+        if not isinstance(node_id, str) or not node_id:
+            continue
+        event_type = str(row.get("event_type") or "unknown_event")
+        events_by_node.setdefault(node_id, []).append(
+            JournalEventPreview(
+                event_type=event_type,
+                timestamp=_str_or_none(row.get("timestamp")),
+                summary=_journal_event_summary(event_type, payload),
+            )
+        )
+    return {
+        node_id: tuple(events)
+        for node_id, events in sorted(events_by_node.items())
+    }
+
+
+def _journal_events_for_node(
+    journal_index: Mapping[str, tuple[JournalEventPreview, ...]],
+    node: Mapping[str, Any] | None,
+) -> tuple[JournalEventPreview, ...]:
+    if node is None:
+        return ()
+    node_id = node.get("node_id")
+    if not isinstance(node_id, str):
+        return ()
+    return journal_index.get(node_id, ())
+
+
+def _journal_event_summary(event_type: str, payload: Mapping[str, Any]) -> str:
+    if event_type == "candidate_generated":
+        mutation = payload.get("mutation_kind") or "unknown_mutation"
+        representation = payload.get("representation") or "unknown_representation"
+        parents = payload.get("parent_ids")
+        parent_text = ", ".join(_strings(parents)) if isinstance(parents, list) else "-"
+        return f"{mutation}; representation={representation}; parents={parent_text}"
+    if event_type == "candidate_evaluation_started":
+        candidate_ref = payload.get("candidate_ref") or "<candidate>"
+        evaluation_dir = payload.get("evaluation_dir") or "-"
+        return f"candidate={candidate_ref}; evaluation_dir={evaluation_dir}"
+    if event_type == "candidate_evaluated":
+        status = payload.get("status") or "unknown"
+        metric = payload.get("primary_metric")
+        failure = payload.get("failure_category")
+        parts = [f"status={status}"]
+        if metric is not None:
+            parts.append(f"mean_total_cost={metric}")
+        if failure is not None:
+            parts.append(f"failure={failure}")
+        return "; ".join(parts)
+    return ", ".join(f"{key}={value}" for key, value in sorted(payload.items()))
 
 
 def _candidate_record_path(score_path: Path, score_payload: Mapping[str, Any]) -> Path | None:
@@ -842,6 +1173,53 @@ def _float_or_none(value: Any) -> float | None:
         return None
 
 
+def _first_present(*values: Any) -> Any | None:
+    for value in values:
+        if value is not None:
+            return value
+    return None
+
+
+def _int_or_none(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _bool_or_none(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    return None
+
+
+def _strings(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value]
+
+
+def _kpi_metrics(metrics: Mapping[str, Any]) -> list[tuple[str, float]]:
+    kpi_names = (
+        "fill_rate",
+        "service_level",
+        "lost_sales",
+        "inventory_turns",
+        "working_capital",
+        "working_capital_proxy",
+        "var_95",
+        "cvar_95",
+    )
+    values: list[tuple[str, float]] = []
+    for name in kpi_names:
+        if name not in metrics:
+            continue
+        parsed = _float_or_none(metrics[name])
+        if parsed is not None:
+            values.append((name, parsed))
+    return values
+
+
 def _str_or_none(value: Any) -> str | None:
     if value is None:
         return None
@@ -854,10 +1232,17 @@ __all__ = [
     "ArtifactPreview",
     "ArtifactRun",
     "CandidatePreview",
+    "ExperimentNodePreview",
+    "JournalEventPreview",
     "artifact_payload_for_display",
+    "candidate_leaderboard",
+    "candidate_triage_labels",
+    "experiment_nodes_by_type",
     "load_browser_state",
     "load_discovery_run",
     "load_evaluation_run",
     "redact_for_ui",
+    "representation_families",
     "split_candidate_groups",
+    "ts1_limitation_messages",
 ]

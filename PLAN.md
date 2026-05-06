@@ -2,7 +2,7 @@
 
 ## Current Phase
 
-**Current Phase:** UI Phase 2 - Evaluation Dashboard Integration
+**Current Phase:** UI Phase 3 - Discovery Workbench
 
 **Status:** Complete
 
@@ -11,8 +11,9 @@
 - UI Phase 0 - Product Contract And Artifact Inventory
 - UI Phase 1 - Read-Only Artifact Browser
 - UI Phase 2 - Evaluation Dashboard Integration
+- UI Phase 3 - Discovery Workbench
 
-**Next Phase:** UI Phase 3 - Discovery Workbench
+**Next Phase:** UI Phase 4 - Config Composer And Launch Preview
 
 The completed algorithmic-discovery implementation roadmap closed on
 2026-05-05. Durable discovery contracts now live in the supporting docs listed
@@ -201,7 +202,7 @@ Validation notes:
 
 ### UI Phase 3 - Discovery Workbench
 
-**Status:** Planned
+**Status:** Complete
 
 Goal: support research triage across candidates, representations, lineage, and
 experiment-tree evidence.
