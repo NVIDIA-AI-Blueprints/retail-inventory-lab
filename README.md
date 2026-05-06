@@ -1,258 +1,430 @@
 # inventory-lab
 
-GPU-native tensorized simulator for multi-echelon inventory control.
+GPU-native simulator and research workflow for multi-echelon, multi-SKU
+inventory control.
 
-## Overview
+`inventory-lab` is built around one rule: the simulator is the source of truth.
+Policies, Gym wrappers, trainers, evaluators, dashboards, and agents all consume
+simulator outputs. They do not redefine transition order, stochastic processes,
+feasibility, costs, rewards, or KPIs.
 
-This repository builds a batched PyTorch-on-CUDA simulator for multi-echelon,
-multi-SKU inventory networks. It serves as the source of truth for baseline
-policy evaluation, reinforcement learning training, hyperparameter sweeps,
-experiment orchestration, and offline algorithmic discovery.
+The repository supports three research loops:
 
-The project follows the workflow pattern of Isaac Lab — keeping state, stepping,
-observation construction, cost computation, and policy interaction tightly
-coupled to the GPU. The inventory simulator itself is custom PyTorch-on-CUDA;
-Isaac Sim is not a runtime dependency.
+- Train neural-network policies with batched GPU rollouts.
+- Evaluate arbitrary policies and baselines against simulator-owned business
+  metrics.
+- Run offline multi-agent algorithmic discovery, where agents propose or repair
+  candidates and the evaluator promotes only simulator-backed evidence.
 
-## Setup
+## Quick Setup
+
+This project targets Linux x86_64 with an NVIDIA GPU and a visible host driver.
+Python dependencies are managed by `uv`; `uv.lock` is the canonical environment
+lockfile. PyTorch is installed from the CUDA 12.4 wheel index configured in
+`pyproject.toml`.
 
 ```bash
 uv python install 3.11
 uv sync --extra dev
+
+nvidia-smi -L
+uv run python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.device_count())"
 uv run python -c "import inventory_lab; print(inventory_lab.__version__)"
+uv run inventory-lab validate configs/experiments/baseline_experiment.yaml
 ```
 
-`uv.lock` is the canonical environment lockfile. On Linux x86_64, uv installs
-PyTorch from the CUDA 12.4 PyTorch wheel index configured in `pyproject.toml`;
-the NVIDIA driver and GPU visibility still come from the host or container. Add
-optional tooling as needed, for example `uv sync --extra dev --extra jupyter` or
-`uv sync --extra dev --extra analysis`.
+Useful extras:
 
-## Architecture
-
-```
-src/inventory_lab/
-├── config/       # Pydantic models for all config sections
-├── graph/        # CSV-to-tensor graph compiler
-├── sim/          # Batched GPU simulator (state, transition, costs, KPIs, demand, lead times)
-├── policies/     # (s,S) baseline policy and centralized MLP policy
-├── envs/         # Gymnasium-compatible vectorized environment, observations, actions
-├── training/     # PPO training loop and rollout buffer
-├── evaluation/   # Monte Carlo evaluation, KPI reporting, experiment manifests
-├── tracking/     # Dual TensorBoard + MLflow experiment tracking
-├── tuning/       # Ray Tune hyperparameter sweeps (ASHA, PBT)
-├── dashboard/    # Interactive Dash/Plotly KPI dashboard
-├── researcher_ui/ # Read-only discovery/evaluation artifact browser
-├── cli.py        # Typer CLI entry point
-└── run.py        # Experiment runner
+```bash
+uv sync --extra dev --extra jupyter
+uv sync --extra dev --extra analysis
 ```
 
-## Simulator ↔ RL step loop
+Fast validation commands:
 
-The Gymnasium wrapper (`InventoryVecEnv`) is intentionally thin: all transition,
-reward, and stochastic semantics live in `sim/`. The full GPU-resident state
-`SimState` (inventory, pipeline, time, accumulators) never leaves the device —
-the agent only sees a flat observation tensor `o_t` derived from it.
+```bash
+uv run python -m pytest -m "not gpu and not slow"
+uv run python -m pytest -m smoke
+uv run python -m ruff check src/ tests/
+```
 
-**Dimension symbols** (used throughout this section, the simulator code, and
-`docs/math_appendix.md`):
+Use the full suite before claiming closeout evidence:
+
+```bash
+uv run python -m pytest -v
+```
+
+## Simulator-First Architecture
+
+The core simulator lives in `src/inventory_lab/sim/`. It owns the MDP state,
+action realization, stochastic demand and lead times, transition order,
+feasibility, cost decomposition, reward, and KPI semantics.
+
+The Gymnasium-compatible environment in `src/inventory_lab/envs/` is
+intentionally thin. It builds observations from simulator state, decodes policy
+actions into simulator-compatible tensors, calls the simulator transition, and
+returns the standard vectorized environment tuple. It is not a second simulator.
+
+Dimension symbols used throughout the code and docs:
 
 | Symbol | Meaning |
-|--------|---------|
-| `B` | batch size — number of parallel environments stepped together |
-| `T` | episode length (periods) |
-| `N` | number of nodes (suppliers + warehouses + retailers) |
-| `E` | number of directed edges in the network |
-| `K` | number of SKUs |
-| `N_ret` | number of retailer (demand-bearing) nodes |
-| `L_max` | maximum lead time, in periods (pipeline depth) |
-| `\|F\|` | number of eligible *(edge, SKU)* action pairs — the action dimension |
+| --- | --- |
+| `B` | Batch size: parallel environments stepped together |
+| `T` | Episode length in periods |
+| `N` | Number of nodes |
+| `E` | Number of directed edges |
+| `K` | Number of SKUs |
+| `N_ret` | Number of demand-bearing retailer nodes |
+| `L_max` | Maximum lead-time bucket depth |
+| `\|F\|` | Eligible `(edge, SKU)` action pairs, which is the policy action dimension |
 
-Per-step contract (matches Gymnasium's 5-tuple, batched over `B` envs):
-
-1. `o_t = build_obs(SimState_t)` — feature vector returned by `reset()` / previous `step()`.
-2. `a_t ~ policy(o_t)` — continuous shipment quantities, shape `(B, |F|)`.
-3. `env.step(a_t)`:
-   - `decode_actions` enforces non-negativity (softplus / clamp).
-   - `sim.transition.step` runs the canonical **10-step transition** (`docs/math_appendix.md` A.5)
-     in-place on `SimState`: receive arrivals → realize on-hand → controller action →
-     proportional rationing → deduct shipments → age pipeline + insert new shipments at
-     lead-time bucket → sample demand → fulfillment / lost sales → 5-component cost →
-     advance time, set `done`.
-   - Reward is `r_t = -total_cost_t`, shape `(B,)`.
-   - Done envs are auto-reset; `info["final_obs"]` carries their terminal observation
-     and `info["kpis"]` carries episode-level KPIs.
-4. Returns `(o_{t+1}, r_t, terminated, truncated, info)`.
-
-### Architecture diagram
+Every policy that acts in the simulator must emit nonnegative shipment
+quantities with shape `(B, |F|)` over the eligible `(edge, SKU)` pairs.
 
 ```mermaid
 flowchart LR
-    subgraph CPU["CPU / orchestration"]
-        CFG["YAML configs<br/>(network, demand, lead times,<br/>costs, policy, training)"]
-        RUN["run.py / cli.py"]
-        TRACK["Tracker<br/>(TensorBoard + MLflow)"]
+    subgraph CPU["CPU / Orchestration"]
+        CFG["YAML configs<br/>network, demand, lead time,<br/>cost, policy, training, evaluation"]
+        CLI["inventory-lab CLI<br/>run.py"]
+        TRACK["Tracking and artifacts<br/>TensorBoard, MLflow,<br/>JSON, Parquet, checkpoints"]
+        DASH["Dash dashboards<br/>artifact browser"]
+        AGENTS["Offline agents<br/>proposal, critique,<br/>repair, promotion drafting"]
     end
 
-    subgraph GPU["GPU (CUDA tensors, batched over B envs)"]
-        direction LR
-        POLICY["Policy<br/>MLP / (s,S)"]
-        WRAP["InventoryVecEnv<br/>(Gymnasium wrapper)<br/>build_obs · decode_actions"]
-        subgraph SIM["sim/ — source of truth"]
-            STATE[("SimState<br/>inventory (B,N,K)<br/>pipeline (B,E,K,L_max)<br/>time, accumulators")]
-            STEP["transition.step<br/>10-step kernel"]
+    subgraph GPU["GPU Hot Path (CUDA tensors, batched over B)"]
+        POLICY["Policy<br/>(s,S), MLP,<br/>decentralized MLP, GNN,<br/>candidate policy"]
+        ENV["InventoryVecEnv<br/>thin Gym wrapper<br/>build_obs + decode_actions"]
+        subgraph SIM["sim/ source of truth"]
+            STATE[("SimState<br/>inventory (B,N,K)<br/>pipeline (B,E,K,L_max)<br/>time and accumulators")]
+            STEP["transition.step<br/>canonical 10-step transition"]
             DEMAND["DemandSampler"]
             LEAD["LeadTimeModule"]
-            COST["CostModule<br/>(5 components)"]
+            COST["CostModule<br/>5 named components"]
+            KPI["KPI accumulation"]
         end
-        BUF["RolloutBuffer<br/>(o, a, logp, V, r, done)"]
+        BUF["RolloutBuffer<br/>training tensors"]
     end
 
-    CFG --> RUN
-    RUN -->|build| WRAP
-    RUN -->|build| POLICY
-
-    WRAP -- "o_t" --> POLICY
-    POLICY -- "a_t" --> WRAP
-    WRAP -- "actions" --> STEP
+    CFG --> CLI
+    CLI --> ENV
+    CLI --> POLICY
+    ENV -- "observation o_t" --> POLICY
+    POLICY -- "action a_t: (B, |F|)" --> ENV
+    ENV -- "validated simulator action" --> STEP
     STEP <--> STATE
     DEMAND --> STEP
     LEAD --> STEP
     COST --> STEP
-    STEP -- "r_t = -cost_t,<br/>terminated, info" --> WRAP
-    WRAP -- "(o_t, a_t, r_t, o_{t+1}, done)" --> BUF
-
-    BUF -->|PPO update| POLICY
-    BUF -->|metrics| TRACK
-    WRAP -.->|cost_components, KPIs| TRACK
+    STEP --> KPI
+    STEP -- "reward = -total_cost<br/>done, info" --> ENV
+    ENV -- "rollout tensors" --> BUF
+    BUF --> POLICY
+    CLI --> TRACK
+    ENV -. "episode KPIs" .-> TRACK
+    TRACK --> DASH
+    TRACK --> AGENTS
+    AGENTS -. "candidate files/configs only" .-> CLI
 ```
 
-Solid arrows are per-step hot-path tensor flow on GPU; dashed arrows are
-out-of-band logging. Nothing in the hot path crosses the GPU↔CPU boundary
-(no `.cpu()` / `.numpy()` / `.item()` during rollout generation).
+Solid arrows in the GPU subgraph are rollout-time tensor flow. Logging,
+dashboards, and agent workflows are out-of-band and must not introduce
+GPU-to-CPU synchronization inside rollout generation.
 
-## CLI
+For the formal simulator contract, see
+[`docs/math_appendix.md`](docs/math_appendix.md). For training boundaries, see
+[`docs/training_rules.md`](docs/training_rules.md).
 
-All commands are available via the `inventory-lab` console script:
+## Train Neural Policies
+
+The reference training path is centralized PPO with batched GPU rollouts and an
+MLP policy. Discovery work may compare `centralized_mlp`, `decentralized_mlp`,
+and `gnn_policy` representations, but these policies still decode to the same
+simulator action tensor shape `(B, |F|)`.
 
 ```bash
-# Validate an experiment config (catches errors before GPU allocation)
+# Validate config before GPU allocation.
 uv run inventory-lab validate configs/experiments/baseline_experiment.yaml
 
-# Validate multi-node DDP launch prerequisites
-uv run torchrun --standalone --nproc_per_node=G -m inventory_lab.cli validate-multinode \
-  configs/experiments/ts1_experiment.yaml \
-  --output-dir /shared/checkpoint-log-dir
-
-# Run (s,S) baseline Monte Carlo evaluation
-uv run inventory-lab baseline configs/experiments/baseline_experiment.yaml
-
-# Train a centralized MLP policy with PPO
+# Run PPO training.
 uv run inventory-lab train configs/experiments/baseline_experiment.yaml
 
-# Train with single-node DDP across G GPUs
-uv run torchrun --standalone --nproc_per_node=G -m inventory_lab.cli train \
-  configs/experiments/ts1_experiment.yaml
-
-# Resume training from a checkpoint file or run directory
+# Resume from a run directory or checkpoint.
 uv run inventory-lab train configs/experiments/ts1_experiment.yaml \
   --resume-from runs/my_run
 
-# Evaluate a trained checkpoint (writes dashboard artifacts when -o is set)
+# Single-node DDP across G GPUs.
+uv run torchrun --standalone --nproc_per_node=G -m inventory_lab.cli train \
+  configs/experiments/ts1_experiment.yaml
+```
+
+Training outputs include checkpoints, manifests, TensorBoard logs, and MLflow
+runs. Training metrics are useful diagnostics, but policy claims should be based
+on evaluator rollouts and baseline comparisons, not loss curves alone.
+
+## Evaluate Policies
+
+Evaluation uses Monte Carlo rollouts through the simulator. The same evaluator
+path can score the configured `(s, S)` baseline, a local checkpoint, or an
+MLflow-registered policy.
+
+```bash
+# Run the configured (s,S) baseline.
+uv run inventory-lab baseline configs/experiments/baseline_experiment.yaml \
+  --output-dir artifacts/eval_runs
+
+# Evaluate the configured baseline through the generic evaluator.
+uv run inventory-lab evaluate configs/experiments/baseline_experiment.yaml \
+  --output-dir artifacts/eval_runs
+
+# Evaluate a trained checkpoint.
 uv run inventory-lab evaluate configs/experiments/baseline_experiment.yaml \
   --checkpoint runs/my_run/checkpoint_000050.pt \
   --output-dir artifacts/eval_runs
 
-# Evaluate an MLflow-registered policy
+# Evaluate an MLflow model.
 uv run inventory-lab evaluate configs/experiments/baseline_experiment.yaml \
   --model-uri models:/inventory-lab-policy/Staging \
   --output-dir artifacts/eval_runs
-
-# Register a logged policy artifact in the MLflow Model Registry
-uv run inventory-lab register-policy <mlflow_run_id> --name inventory-lab-policy
-
-# Launch the interactive KPI dashboard (use the timestamped run folder)
-uv run inventory-lab dashboard artifacts/eval_runs/<experiment_metadata_name>/<timestamp> --port 8050
-
-# Browse discovery and evaluation artifacts without mutating runs
-uv run inventory-lab artifact-browser artifacts --port 8051
-
-# Run a hyperparameter sweep with Ray Tune
-uv run inventory-lab sweep configs/tuning/sweep_ppo.yaml
 ```
 
-Discovery candidate evaluation uses the Phase 1 deterministic evaluator:
+Evaluation artifacts are written under
+`<output-dir>/<experiment_name>/<timestamp>/` and are dashboard-ready:
+
+- `summary.json`
+- `episodes.parquet`
+- `node_sku_kpis.parquet`
+- optional `trajectories/*.pt`
+- `manifest.json` and resolved config snapshots where supported
+
+Open results:
 
 ```bash
+uv run inventory-lab dashboard artifacts/eval_runs/<experiment_name>/<timestamp> --port 8050
+uv run inventory-lab artifact-browser artifacts --port 8051
+```
+
+## Offline Multi-Agent Discovery
+
+Algorithmic discovery is an offline outer loop around the evaluator:
+
+```text
+prompt or mutation -> candidate -> evaluator -> artifacts -> selector -> next prompt or mutation
+```
+
+Agents may propose candidates, mutate candidate-local code/config, summarize
+failures, critique artifacts, and draft promotion material. They may not change
+simulator semantics, see hidden promotion seeds, approve champions, or run in the
+simulator/training hot path.
+
+```mermaid
+flowchart TB
+    HUMAN["Researcher<br/>sets objective, configs,<br/>budgets, review criteria"]
+    CONFIG["Discovery config<br/>configs/discovery/*.yaml<br/>seed splits, gates, budgets"]
+
+    subgraph AGENT_LOOP["Offline Agent Workflow"]
+        STEWARD["Governance steward<br/>constraints and MDP checks"]
+        PROPOSER["Candidate proposer<br/>prompt or mutation"]
+        CURATOR["Surface curator<br/>allowed imports, mutation scope"]
+        ANALYST["Experiment analyst<br/>compare artifacts, plan repairs"]
+        REVIEWER["Promotion drafter<br/>human-review package"]
+    end
+
+    CAND["Candidate snapshot<br/>policy code/config<br/>CandidatePolicy API"]
+
+    subgraph EVAL["Simulator-Owned Evaluator"]
+        STATIC["Static checks<br/>imports, forbidden symbols,<br/>metadata, MDP declaration"]
+        GATES["Gate cascade<br/>tiny invariant rollout,<br/>baseline smoke, TS1 search,<br/>validation, TS2 stress"]
+        SIM["GPU simulator<br/>source of truth"]
+        SCORE["score.json<br/>candidate_record.json<br/>KPI decomposition"]
+    end
+
+    STORE["Discovery artifacts<br/>candidate_store.json<br/>journal.jsonl<br/>experiment_tree.json<br/>run_summary.json<br/>throughput_summary.json"]
+    PROMO["Promotion package<br/>champion_review.json<br/>champion_pr.md"]
+
+    HUMAN --> CONFIG
+    CONFIG --> STEWARD
+    STEWARD --> PROPOSER
+    PROPOSER --> CURATOR
+    CURATOR --> CAND
+    CAND --> STATIC
+    STATIC --> GATES
+    GATES --> SIM
+    SIM --> SCORE
+    SCORE --> STORE
+    STORE --> ANALYST
+    ANALYST --> PROPOSER
+    STORE --> REVIEWER
+    REVIEWER --> PROMO
+    PROMO --> HUMAN
+```
+
+Runnable discovery commands:
+
+```bash
+# Evaluate one candidate.
 uv run inventory-lab discover-evaluate \
   configs/discovery/baseline.yaml \
   --candidate path/to/candidate.py \
   --output artifacts/discovery/eval.json
 
-# Built-in smoke candidates are also available.
+# Use a built-in smoke candidate and an explicit gate.
 uv run inventory-lab discover-evaluate \
   configs/discovery/baseline.yaml \
   --candidate builtin:no_order \
   --gate tiny_invariant_rollout \
   --output artifacts/discovery/no_order_smoke
 
-# Run a resumable discovery loop with controlled local evaluator concurrency.
+# Run a resumable discovery loop with local evaluator concurrency.
 uv run inventory-lab discover-run configs/discovery/baseline.yaml \
   --output artifacts/discovery/ts1_run \
   --max-candidates 20 \
   --max-workers 2 \
   --resume
 
-# Build a human-review promotion package for a champion candidate.
+# Build a human-review package for a champion candidate.
 uv run inventory-lab discover-promote \
   artifacts/discovery/ts1_run \
   candidate_node_id
 ```
 
-`discover-run` writes `candidate_store.json`, `journal.jsonl`,
-`experiment_tree.json`, `automated_review.json`, `run_summary.json`, and
-`throughput_summary.json` under the chosen output directory. `discover-promote`
-reads those artifacts and writes `champion_review.json` and `champion_pr.md`
-under `artifacts/discovery/<run_id>/<candidate_id>/`.
+Discovery outputs include:
 
-## Running Tests
+- `candidate_store.json`
+- `journal.jsonl`
+- `experiment_tree.json`
+- `automated_review.json`
+- `run_summary.json`
+- `throughput_summary.json`
+- per-candidate `score.json` and `candidate_record.json`
+- promotion `champion_review.json` and `champion_pr.md`
 
-```bash
-uv run python -m pytest -m "not gpu and not slow"  # fast pre-change baseline
-uv run python -m pytest -m smoke                   # end-to-end smoke diagnostics
-uv run python -m pytest -m gpu                     # GPU-marked diagnostics
-uv run python -m pytest -m performance             # throughput-sensitive opt-in checks
-uv run python -m pytest tests/performance/test_ts1_structure.py tests/performance/test_ts2_structure.py
-                                             # explicit scaled-network gate if full suite is skipped
-uv run python -m pytest -v                         # authoritative closeout gate
+The first serious ranking target is TS1 (`test_structure_1`). The
+`baseline_structure` scenario is a cheap smoke diagnostic; TS2 is a scaled
+finalist or stress gate. TS1 representation claims should stay limited until the
+baseline calibration and observation-schema readiness notes in
+[`docs/future-work.md`](docs/future-work.md) are resolved or explicitly accepted
+by human review.
+
+For discovery details, see
+[`docs/algorithmic-discovery/discovery-subsystem.md`](docs/algorithmic-discovery/discovery-subsystem.md)
+and [`docs/agents.md`](docs/agents.md).
+
+## Researcher Workflow
+
+A typical researcher path through the repo:
+
+1. Set up the GPU environment and validate imports.
+
+   ```bash
+   uv sync --extra dev
+   nvidia-smi -L
+   uv run python -c "import torch; print(torch.cuda.is_available())"
+   ```
+
+2. Validate the experiment config.
+
+   ```bash
+   uv run inventory-lab validate configs/experiments/baseline_experiment.yaml
+   ```
+
+3. Establish a baseline.
+
+   ```bash
+   uv run inventory-lab baseline configs/experiments/baseline_experiment.yaml \
+     --output-dir artifacts/eval_runs
+   ```
+
+4. Train or select a policy.
+
+   ```bash
+   uv run inventory-lab train configs/experiments/baseline_experiment.yaml
+   ```
+
+5. Evaluate the policy against simulator-owned KPIs.
+
+   ```bash
+   uv run inventory-lab evaluate configs/experiments/baseline_experiment.yaml \
+     --checkpoint runs/my_run/checkpoint_000050.pt \
+     --output-dir artifacts/eval_runs
+   ```
+
+6. Inspect artifacts and dashboards.
+
+   ```bash
+   uv run inventory-lab dashboard artifacts/eval_runs/<experiment_name>/<timestamp>
+   uv run inventory-lab artifact-browser artifacts
+   ```
+
+7. Run discovery when looking for new policy families, heuristics, training
+   recipes, reward shapers, curricula, or analyzers.
+
+   ```bash
+   uv run inventory-lab discover-run configs/discovery/baseline.yaml \
+     --output artifacts/discovery/ts1_run \
+     --max-candidates 20 \
+     --max-workers 2 \
+     --resume
+   ```
+
+8. Promote only artifact-backed candidates for human review.
+
+   ```bash
+   uv run inventory-lab discover-promote artifacts/discovery/ts1_run candidate_node_id
+   ```
+
+When writing up results, cite the resolved config, code revision, seed split,
+hardware, baseline comparison, KPI decomposition, runtime/memory, and artifact
+paths. Do not use hidden promotion seed IDs in future candidate prompts.
+
+## Repository Map
+
+```text
+src/inventory_lab/
+├── config/        # Pydantic config models
+├── graph/         # CSV-to-tensor graph compiler
+├── sim/           # GPU simulator: state, transition, costs, KPIs, demand, lead times
+├── envs/          # Thin Gymnasium-compatible vectorized environment
+├── policies/      # (s,S), MLP, and candidate-facing policy components
+├── training/      # PPO loop, rollout buffer, checkpoints
+├── evaluation/    # Monte Carlo evaluation, KPI reporting, manifests
+├── discovery/     # Candidate loading, evaluator, runner, artifacts, promotion
+├── tracking/      # TensorBoard + MLflow tracking
+├── tuning/        # Ray Tune sweeps
+├── dashboard/     # Dash/Plotly KPI dashboard
+├── researcher_ui/ # Artifact browser and researcher cockpit surfaces
+├── cli.py         # Typer CLI
+└── run.py         # Execution entry points
 ```
 
-Tests are device-parametrized: core tests run on both CPU and CUDA when
-available. The `device` fixture returns `"cuda:0"` when available, else `"cpu"`.
-Use marker and path subsets for fast diagnosis. Once `uv run python -m pytest -v`
-passes in the same environment with the required GPU visibility, do not rerun
-smoke, GPU, or explicit scaled-network subsets unless you need a fail-fast or
-PR-proof command.
+Config is the reproducible unit of execution:
 
-## Experiment tracking
+| Directory | Purpose |
+| --- | --- |
+| `configs/networks/` | Compiled graph topology and node/edge/SKU metadata |
+| `configs/demand/` | Demand process parameters |
+| `configs/lead_times/` | Lead-time distributions |
+| `configs/costs/` | Holding, shortage, transport, ordering, and spoilage costs |
+| `configs/policies/` | Baseline and policy parameters |
+| `configs/simulator/` | Batch size, horizon, device, execution settings |
+| `configs/training/` | PPO and policy-training settings |
+| `configs/evaluation/` | Monte Carlo evaluation settings |
+| `configs/discovery/` | Candidate search, gates, budgets, seed splits |
+| `configs/tracking/` | TensorBoard and MLflow tracking settings |
+| `configs/tuning/` | Ray Tune sweeps |
+| `configs/experiments/` | Full experiment specifications |
 
-Every shipped experiment logs to **both** TensorBoard (live scalars) and
-MLflow (system of record) by default via `tracking: configs/tracking/mlflow.yaml`.
-Both run side-by-side through `CompositeTracker`; a failure in one
-backend cannot break the other.
+## Tracking And Artifacts
+
+Training logs to TensorBoard and MLflow by default through the repository's
+tracking layer.
 
 ```bash
-# Train (logs to runs/<run_name>/ and mlruns/ by default)
 uv run inventory-lab train configs/experiments/baseline_experiment.yaml
-
-# Live scalars
-uv run tensorboard --logdir runs                  # http://127.0.0.1:6006
-
-# Historical runs, params, artifacts
-uv run mlflow ui --backend-store-uri ./mlruns     # http://127.0.0.1:5000
+uv run tensorboard --logdir runs
+uv run mlflow ui --backend-store-uri ./mlruns
 ```
 
-To point at a durable or team-shared backend, set env vars before launching:
+For team or durable tracking backends:
 
 ```bash
 MLFLOW_TRACKING_URI=http://mlflow.example.internal:5000 \
@@ -260,76 +432,25 @@ MLFLOW_ARTIFACT_URI=s3://inventory-lab-mlflow/artifacts \
 uv run inventory-lab train configs/experiments/baseline_experiment.yaml
 ```
 
-For the full guide — deployment tiers, model registry, sweep parent/child
-runs, and fallback behavior — see [`docs/mlflow-instructions.md`](docs/mlflow-instructions.md).
-
-## Configuration
-
-All behavior is driven by composable YAML configs:
-
-| Directory | Purpose |
-|-----------|---------|
-| `configs/networks/` | Graph topology (compiled CSVs for nodes, edges, SKUs) |
-| `configs/demand/` | Demand process parameters (normal i.i.d.) |
-| `configs/lead_times/` | Lead-time distributions (fixed, stochastic) |
-| `configs/costs/` | Cost structure (holding, shortage, transport, ordering, spoilage) |
-| `configs/policies/` | Baseline (s,S) policy parameters |
-| `configs/simulator/` | Simulator execution settings (batch size, horizon, device) |
-| `configs/training/` | PPO hyperparameters |
-| `configs/evaluation/` | Monte Carlo evaluation settings |
-| `configs/discovery/` | Planned discovery configs, search spaces, seed splits, gate budgets |
-| `configs/tracking/` | TensorBoard and MLflow tracking config |
-| `configs/tuning/` | Ray Tune sweep definitions |
-| `configs/experiments/` | Full experiment specifications |
-
-## Key Capabilities
-
-- **Simulator:** 10-step batched GPU transition kernel with proportional
-  rationing, lost-sales demand model, and 5-component cost decomposition.
-- **Baseline policy:** Configurable (s,S) replenishment policy for simulator
-  validation and benchmarking.
-- **RL training:** Centralized MLP policy trained with PPO via a
-  Gymnasium-compatible vectorized environment.
-- **Evaluation:** Monte Carlo rollouts with aggregate KPIs (fill rate, service
-  level, inventory turns, working capital, VaR, CVaR) and serialized artifacts
-  (`summary.json`, `episodes.parquet`, `node_sku_kpis.parquet`).
-- **Algorithmic discovery:** Planned offline `discovery` subsystem for
-  evaluator-backed candidate search, reproducible score artifacts, seed
-  separation, and human-reviewed promotion.
-- **Dashboard:** Interactive Dash/Plotly dashboard with overview, distributions,
-  node/SKU drill-down, and trajectory viewer pages.
-- **Researcher UI:** Read-only artifact browser for discovery and evaluation
-  runs, constrained to explicit artifacts, seed redaction, audit records, and
-  reuse of the existing Dash/Plotly KPI dashboard.
-- **Experiment tracking:** Dual TensorBoard (live dashboards) + MLflow (system
-  of record) via a composable `Tracker` protocol.
-- **Hyperparameter sweeps:** Ray Tune integration with ASHA and PBT schedulers,
-  YAML-defined search spaces, and per-trial tracking.
-- **Reproducibility:** Experiment manifests recording config snapshots, code
-  revision, seeds, device info, and tracking run IDs.
+For the full MLflow guide, see
+[`docs/mlflow-instructions.md`](docs/mlflow-instructions.md).
 
 ## Documentation
 
 | Document | Purpose |
-|----------|---------|
-| `docs/agent_governance.md` | Canonical governing rules, simulator contract, MDP standard |
-| `CLAUDE.md` / `AGENTS.md` | Thin compatibility stubs that point to canonical governance |
-| `.claude/commands/` | Claude CLI slash-command wrappers that delegate to shared skills |
-| `.cursor/skills/` | Shared workflow skills used across agent surfaces |
-| `.githooks/commit-msg` | Commit attribution hook selected by `INVENTORY_LAB_AGENT=claude` or `codex` |
-| `PLAN.md` | Phased development plan with acceptance criteria |
-| `docs/math_appendix.md` | Formal MDP notation, tensor shapes, transition equations |
-| `docs/config_schema.md` | Config design rules and schema guidance |
-| `docs/data_contract.md` | Data source authority, node/SKU mappings, supplier model |
-| `docs/simulator_tests.md` | Testing strategy and milestone acceptance |
-| `docs/training_rules.md` | RL integration rules and PPO scope |
-| `docs/future-work.md` | Deferred validation, modeling, performance, and tuning follow-ups |
-| `docs/mlflow-instructions.md` | Full MLflow guide: tiers, registry, sweeps, fallback |
-| `docs/agents.md` | Agent orchestration scope and boundaries |
-| `docs/algorithmic-discovery/discovery-subsystem.md` | Phase 0 discovery subsystem contract |
-| `docs/researcher_ui_contract.md` | UI Phase 0 product contract and artifact inventory |
-| `docs/overhead-analysis.md` | TS2 memory diagnostic and minibatch-generator fix notes |
-| `configs/networks/COMPILED_GRAPH_SPEC.md` | Compiled graph CSV contract |
+| --- | --- |
+| [`docs/agent_governance.md`](docs/agent_governance.md) | Canonical repo rules for agents, simulator boundaries, validation, and discovery |
+| [`docs/math_appendix.md`](docs/math_appendix.md) | Formal MDP, tensor shapes, transition order, and cost equations |
+| [`docs/training_rules.md`](docs/training_rules.md) | RL integration, PPO scope, observations/actions, GPU rollout rules |
+| [`docs/agents.md`](docs/agents.md) | Agent orchestration scope, remote model routing, NAT boundaries |
+| [`docs/algorithmic-discovery/discovery-subsystem.md`](docs/algorithmic-discovery/discovery-subsystem.md) | Discovery candidate APIs, evaluator artifacts, seed policy, TS1/TS2 gates, promotion |
+| [`docs/researcher_ui_contract.md`](docs/researcher_ui_contract.md) | Researcher cockpit contract, artifact inventory, seed redaction, UI boundaries |
+| [`docs/config_schema.md`](docs/config_schema.md) | Config schema and modeling-contract guidance |
+| [`docs/data_contract.md`](docs/data_contract.md) | Node/SKU mappings, supplier model, broadcasting rules |
+| [`docs/simulator_tests.md`](docs/simulator_tests.md) | Simulator test layers and acceptance guidance |
+| [`docs/multi_node.md`](docs/multi_node.md) | Multi-node DDP runbook |
+| [`docs/future-work.md`](docs/future-work.md) | Known limitations and deferred validation/modeling/performance work |
+| [`docs/README.md`](docs/README.md) | Documentation index |
 
 ## License
 
