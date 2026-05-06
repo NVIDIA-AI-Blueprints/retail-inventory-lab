@@ -1,0 +1,27 @@
+name: gpu_batched_ts1_multigpu_my_run1_r90_4x_klguard
+device: cuda:0
+dtype: float32
+num_envs: 65536
+# 4x r90 global-batch follow-up: 8192 envs/rank * 8 ranks.
+episode_horizon: 90
+reset_mode: masked_batched_reset
+on_device_metrics: true
+profile_step_timing: true
+strict_determinism: false
+
+initial_inventory_source: policy_S
+
+supplier_model:
+  mode: uncapacitated
+  infinite_stock: true
+
+notes:
+  description: >
+    Multi-GPU TS1 simulator settings for the 4x r90 global-batch follow-up to
+    the my-run-1 optimizer-dynamics reproduction. Under DDP, simulator.num_envs
+    is global and is sharded as num_envs / WORLD_SIZE, so 65536 gives 8192 envs
+    per rank at WORLD_SIZE=8.
+
+    Scenario semantics are unchanged from gpu_batched_ts1: episode_horizon
+    remains 90, initial inventory comes from the baseline (s,S) policy's S
+    levels, and supplier inventory uses the uncapacitated infinite-stock model.

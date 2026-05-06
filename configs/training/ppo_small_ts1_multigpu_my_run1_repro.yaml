@@ -1,0 +1,67 @@
+name: ppo_mlp_small_ts1_multigpu_my_run1_repro
+algorithm: ppo
+
+policy:
+  family: mlp
+  hidden_sizes: [256, 256]
+  activation: relu
+
+optimizer:
+  name: adam
+  lr: 2.0e-4
+  lr_schedule: constant
+  eps: 1.0e-5
+
+training:
+  total_steps: 2654208000
+  rollout_length: 90
+  minibatch_size: 32768
+  update_epochs: 4
+  gamma: 0.997
+  gae_lambda: 0.95
+  clip_ratio: 0.2
+  value_loss_coef: 0.5
+  entropy_coef: 0.005
+  max_grad_norm: 0.5
+  normalize_advantages: true
+  normalize_rewards: true
+  normalize_observations: true
+  log_std_min: -2.0
+  log_std_max: 1.5
+  # target_kl intentionally omitted to match my-run-1.
+
+action:
+  method: softplus
+  scale: 30.0
+  round_to_int: true
+
+runtime:
+  device: cuda:0
+  mixed_precision: true
+  checkpoint_every_updates: 100
+  log_every_updates: 2
+  eval_every_updates: 100
+  eval_episodes: 1000
+  early_stop_patience: 0
+
+notes:
+  description: >
+    8-GPU reproduction of the recovered my-run-1 TS1 PPO optimizer dynamics,
+    with rollout_length set to the episode-aligned TS1 horizon of 90. Pair this
+    with gpu_batched_ts1_multigpu_my_run1_repro.yaml.
+
+    Under DDP, minibatch_size is global and is divided by WORLD_SIZE, so the
+    8-GPU value of 32768 gives 4096 samples per rank while preserving the
+    recovered my-run-1 global minibatch size. With global num_envs=16384 and
+    rollout_length=90, each update consumes 1474560 global env steps.
+    total_steps=2654208000 gives exactly 1800 PPO updates.
+
+    Values preserved or intentionally adjusted here:
+      - global num_envs=16384
+      - rollout_length=90 (episode-aligned TS1 horizon)
+      - global minibatch_size=32768
+      - update_epochs=4
+      - lr=2.0e-4 constant
+      - entropy_coef=0.005
+      - log_std_max=1.5
+      - no target_kl

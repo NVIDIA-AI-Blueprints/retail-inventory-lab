@@ -1,0 +1,61 @@
+name: ppo_mlp_small_ts1_multigpu_my_run1_r90_4x_klguard
+algorithm: ppo
+
+policy:
+  family: mlp
+  hidden_sizes: [256, 256]
+  activation: relu
+
+optimizer:
+  name: adam
+  lr: 2.0e-4
+  lr_schedule: constant
+  eps: 1.0e-5
+
+training:
+  total_steps: 10616832000
+  rollout_length: 90
+  minibatch_size: 131072
+  update_epochs: 4
+  gamma: 0.997
+  gae_lambda: 0.95
+  clip_ratio: 0.2
+  value_loss_coef: 0.5
+  entropy_coef: 0.005
+  max_grad_norm: 0.5
+  normalize_advantages: true
+  normalize_rewards: true
+  normalize_observations: true
+  log_std_min: -2.0
+  log_std_max: 1.5
+  target_kl: 0.08
+
+action:
+  method: softplus
+  scale: 30.0
+  round_to_int: true
+
+runtime:
+  device: cuda:0
+  mixed_precision: true
+  checkpoint_every_updates: 100
+  log_every_updates: 2
+  eval_every_updates: 100
+  eval_episodes: 1000
+  early_stop_patience: 0
+
+notes:
+  description: >
+    4x r90 global-batch follow-up to the recovered my-run-1 TS1 PPO optimizer
+    dynamics. Pair this with
+    gpu_batched_ts1_multigpu_my_run1_r90_4x_klguard.yaml.
+
+    Under DDP, minibatch_size is global and is divided by WORLD_SIZE, so the
+    8-GPU value of 131072 gives 16384 samples per rank. With global
+    num_envs=65536 and rollout_length=90, each update consumes 5898240 global
+    env steps. total_steps=10616832000 gives exactly 1800 PPO updates.
+
+    The 4x scale-up preserves the fast r90 run's 180 gradient steps per PPO
+    update while increasing per-rank rollout and minibatch work. target_kl=0.08
+    guards against the destructive high-KL policy jumps observed in the
+    unguarded r90 global-batch run.
