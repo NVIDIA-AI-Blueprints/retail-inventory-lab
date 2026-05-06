@@ -55,6 +55,22 @@ def test_commit_msg_hook_defaults_to_codex_when_agent_is_unset(tmp_path: Path) -
     assert content.count("Co-authored-by: Codex <noreply@openai.com>") == 1
 
 
+def test_commit_msg_hook_separates_default_trailer_from_subject(tmp_path: Path) -> None:
+    commit_message = tmp_path / "COMMIT_EDITMSG"
+    commit_message.write_text("Merge phase 4 launch preview\n", encoding="utf-8")
+
+    _run_hook(commit_message, None)
+    _run_hook(commit_message, None)
+
+    content = commit_message.read_text(encoding="utf-8")
+    assert content.startswith(
+        "Merge phase 4 launch preview\n\n"
+        "Co-authored-by: Codex <noreply@openai.com>\n"
+    )
+    assert "Merge phase 4 launch preview\nCo-authored-by:" not in content
+    assert content.count("Co-authored-by: Codex <noreply@openai.com>") == 1
+
+
 def test_commit_msg_hook_skips_attribution_when_agent_is_none(tmp_path: Path) -> None:
     commit_message = tmp_path / "COMMIT_EDITMSG"
     commit_message.write_text("docs: update workflow\n", encoding="utf-8")
