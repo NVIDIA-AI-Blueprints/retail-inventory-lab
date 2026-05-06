@@ -28,6 +28,7 @@ from inventory_lab.researcher_ui.launch_preview import (
 ArtifactKind = Literal["json", "jsonl", "text", "binary"]
 RunKind = Literal["discovery", "evaluation"]
 IssueSeverity = Literal["info", "warning", "error"]
+PromotionReadinessStatus = Literal["ready", "warning", "blocked"]
 
 DISCOVERY_JSON_ARTIFACTS = (
     "manifest.json",
@@ -56,6 +57,9 @@ _SKIP_SCAN_DIRS = {
     "tests",
 }
 _PROMOTION_NUMBER_RE = re.compile(r"(?<![0-9A-Za-z._-])\d{4,}(?![0-9A-Za-z._-])")
+_HIDDEN_PROMOTION_TOKEN_RE = re.compile(
+    r"(?i)\S*(?:hidden_promotion|hidden-stress|hidden_stress|promotion_hidden|stress_hidden)\S*"
+)
 
 
 @dataclass(frozen=True)
@@ -144,6 +148,41 @@ class ExperimentNodePreview:
 
 
 @dataclass(frozen=True)
+class PromotionChecklistItem:
+    """Derived human-review readiness item for one promotion package."""
+
+    label: str
+    status: PromotionReadinessStatus
+    message: str
+
+
+@dataclass(frozen=True)
+class PromotionReviewPackage:
+    """Read-only promotion package assembled by ``discover-promote``."""
+
+    candidate_node_id: str
+    evaluator_candidate_id: str | None
+    status: str
+    human_review_required: bool
+    review: ArtifactPreview
+    pr_draft: ArtifactPreview | None
+    mdp_summary: str | None
+    declared_mdp_changes: tuple[str, ...]
+    mdp_declaration: dict[str, Any]
+    seed_policy: dict[str, Any]
+    baseline_comparisons: tuple[dict[str, Any], ...]
+    kpi_decomposition: tuple[tuple[str, Any], ...]
+    runtime_memory: dict[str, Any]
+    evidence: tuple[dict[str, Any], ...]
+    validation_commands: tuple[str, ...]
+    failure_modes: tuple[str, ...]
+    risks: tuple[str, ...]
+    promotion_findings: tuple[dict[str, Any], ...]
+    source_artifacts: tuple[tuple[str, str], ...]
+    checklist: tuple[PromotionChecklistItem, ...]
+
+
+@dataclass(frozen=True)
 class ArtifactRun:
     """One browsable run directory."""
 
@@ -156,6 +195,7 @@ class ArtifactRun:
     artifacts: tuple[ArtifactPreview, ...] = ()
     candidates: tuple[CandidatePreview, ...] = ()
     experiment_nodes: tuple[ExperimentNodePreview, ...] = ()
+    promotion_packages: tuple[PromotionReviewPackage, ...] = ()
     dashboard_command: tuple[str, ...] = ()
     launch_previews: tuple[LaunchPreview, ...] = ()
     issues: tuple[ArtifactIssue, ...] = ()
@@ -238,11 +278,23 @@ def load_discovery_run(run_dir: str | Path) -> ArtifactRun:
     artifacts: list[ArtifactPreview] = []
 
     for name in DISCOVERY_JSON_ARTIFACTS:
-        artifacts.append(_load_json_artifact(path / name, name=name))
+        artifacts.append(
+            _load_json_artifact(
+                path / name,
+                name=name,
+                promotion_context=name == "champion_review.json",
+            )
+        )
     for name in DISCOVERY_JSONL_ARTIFACTS:
         artifacts.append(_load_jsonl_artifact(path / name, name=name))
     for name in DISCOVERY_TEXT_ARTIFACTS:
-        artifacts.append(_load_text_artifact(path / name, name=name))
+        artifacts.append(
+            _load_text_artifact(
+                path / name,
+                name=name,
+                promotion_context=name == "champion_pr.md",
+            )
+        )
 
     for log_path in sorted(path.rglob("*.log"))[:20]:
         artifacts.append(_load_text_artifact(log_path, name=_display_path(log_path, path)))
@@ -252,6 +304,14 @@ def load_discovery_run(run_dir: str | Path) -> ArtifactRun:
     journal_payload = _payload_for(artifacts, "journal.jsonl")
     candidates = _load_candidate_previews(path, candidate_store, journal_payload)
     experiment_nodes = _load_experiment_nodes(experiment_tree)
+    promotion_packages = _load_promotion_packages(path)
+    artifact_paths = {artifact.path for artifact in artifacts}
+    for package in promotion_packages:
+        for artifact in (package.review, package.pr_draft):
+            if artifact is None or not artifact.exists or artifact.path in artifact_paths:
+                continue
+            artifacts.append(artifact)
+            artifact_paths.add(artifact.path)
 
     if not any(artifact.exists for artifact in artifacts):
         issues.append(
@@ -288,6 +348,7 @@ def load_discovery_run(run_dir: str | Path) -> ArtifactRun:
         artifacts=tuple(artifacts),
         candidates=tuple(candidates),
         experiment_nodes=tuple(experiment_nodes),
+        promotion_packages=tuple(promotion_packages),
         launch_previews=tuple(
             _discovery_launch_previews(
                 path,
@@ -561,6 +622,240 @@ def _promotion_ready_node_ids(nodes: list[ExperimentNodePreview]) -> set[str]:
     }
 
 
+def _load_promotion_packages(run_dir: Path) -> list[PromotionReviewPackage]:
+    packages: list[PromotionReviewPackage] = []
+    for review_path in sorted(run_dir.rglob("champion_review.json")):
+        review = _load_json_artifact(
+            review_path,
+            name=_display_path(review_path, run_dir),
+            promotion_context=True,
+        )
+        pr_path = review_path.with_name("champion_pr.md")
+        pr_draft = _load_text_artifact(
+            pr_path,
+            name=_display_path(pr_path, run_dir),
+            promotion_context=True,
+        )
+        payload = review.content if isinstance(review.content, dict) else {}
+        packages.append(
+            _promotion_package_from_payload(
+                payload,
+                review=review,
+                pr_draft=pr_draft,
+            )
+        )
+    packages.sort(key=lambda package: (package.candidate_node_id, package.review.path))
+    return packages
+
+
+def _promotion_package_from_payload(
+    payload: dict[str, Any],
+    *,
+    review: ArtifactPreview,
+    pr_draft: ArtifactPreview | None,
+) -> PromotionReviewPackage:
+    mdp_effects = payload.get("mdp_effects")
+    mdp_mapping = dict(mdp_effects) if isinstance(mdp_effects, Mapping) else {}
+    mdp_declaration = mdp_mapping.get("declaration")
+    seed_policy = payload.get("seed_policy")
+    runtime_memory = payload.get("runtime_memory")
+    source_artifacts = payload.get("source_artifacts")
+    kpi_decomposition = payload.get("kpi_decomposition")
+
+    return PromotionReviewPackage(
+        candidate_node_id=str(payload.get("candidate_node_id") or review.path),
+        evaluator_candidate_id=_str_or_none(payload.get("evaluator_candidate_id")),
+        status=str(payload.get("status") or "unknown"),
+        human_review_required=payload.get("human_review_required") is True,
+        review=review,
+        pr_draft=pr_draft,
+        mdp_summary=_str_or_none(mdp_mapping.get("summary")),
+        declared_mdp_changes=tuple(_strings(mdp_mapping.get("declared_changes"))),
+        mdp_declaration=dict(mdp_declaration) if isinstance(mdp_declaration, Mapping) else {},
+        seed_policy=dict(seed_policy) if isinstance(seed_policy, Mapping) else {},
+        baseline_comparisons=tuple(_promotion_baseline_comparisons(payload)),
+        kpi_decomposition=tuple(
+            sorted(kpi_decomposition.items())
+            if isinstance(kpi_decomposition, Mapping)
+            else ()
+        ),
+        runtime_memory=dict(runtime_memory) if isinstance(runtime_memory, Mapping) else {},
+        evidence=tuple(_dicts(payload.get("evidence"))),
+        validation_commands=tuple(_strings(payload.get("validation_commands"))),
+        failure_modes=tuple(_strings(payload.get("failure_modes"))),
+        risks=tuple(_strings(payload.get("risks"))),
+        promotion_findings=tuple(_dicts(payload.get("promotion_findings"))),
+        source_artifacts=tuple(
+            sorted(
+                (str(key), str(value))
+                for key, value in source_artifacts.items()
+                if isinstance(value, str)
+            )
+            if isinstance(source_artifacts, Mapping)
+            else ()
+        ),
+        checklist=tuple(
+            _promotion_checklist(payload, review=review, pr_draft=pr_draft)
+        ),
+    )
+
+
+def _promotion_baseline_comparisons(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
+    comparisons = _dicts(payload.get("baseline_comparisons"))
+    if comparisons:
+        return comparisons
+    for node in _dicts(payload.get("evidence")):
+        comparisons.extend(_dicts(node.get("baseline_comparisons")))
+    return comparisons
+
+
+def _promotion_checklist(
+    payload: Mapping[str, Any],
+    *,
+    review: ArtifactPreview,
+    pr_draft: ArtifactPreview | None,
+) -> list[PromotionChecklistItem]:
+    items: list[PromotionChecklistItem] = []
+    review_ready = review.exists and isinstance(review.content, dict) and not review.issues
+    items.append(
+        PromotionChecklistItem(
+            "Review Artifact",
+            "ready" if review_ready else "blocked",
+            "champion_review.json is present and parseable"
+            if review_ready
+            else "champion_review.json is missing or could not be parsed",
+        )
+    )
+
+    pr_ready = pr_draft is not None and pr_draft.exists and pr_draft.content not in (None, "")
+    items.append(
+        PromotionChecklistItem(
+            "PR Draft",
+            "ready" if pr_ready else "blocked",
+            "champion_pr.md draft text is present"
+            if pr_ready
+            else "champion_pr.md draft text is missing",
+        )
+    )
+
+    has_held_out = _held_out_promotion_evidence_present(payload)
+    items.append(
+        PromotionChecklistItem(
+            "Held-Out Evidence",
+            "ready" if has_held_out else "blocked",
+            "held-out promotion evidence is present"
+            if has_held_out
+            else "missing passed promotion-split held-out evidence",
+        )
+    )
+
+    has_baselines = bool(_promotion_baseline_comparisons(payload))
+    items.append(
+        PromotionChecklistItem(
+            "Baseline Comparisons",
+            "ready" if has_baselines else "blocked",
+            "baseline comparisons are present"
+            if has_baselines
+            else "missing held-out baseline comparisons",
+        )
+    )
+
+    has_kpis = isinstance(payload.get("kpi_decomposition"), Mapping) and bool(
+        payload.get("kpi_decomposition")
+    )
+    items.append(
+        PromotionChecklistItem(
+            "KPI Decomposition",
+            "ready" if has_kpis else "blocked",
+            "KPI decomposition is present"
+            if has_kpis
+            else "missing KPI decomposition",
+        )
+    )
+
+    findings = _dicts(payload.get("promotion_findings"))
+    error_findings = [finding for finding in findings if finding.get("severity") == "error"]
+    warning_findings = [
+        finding for finding in findings if finding.get("severity") == "warning"
+    ]
+    if error_findings:
+        status: PromotionReadinessStatus = "blocked"
+        message = "; ".join(
+            str(finding.get("category") or "promotion error")
+            for finding in error_findings
+        )
+    elif warning_findings:
+        status = "warning"
+        message = "; ".join(
+            str(finding.get("category") or "promotion warning")
+            for finding in warning_findings
+        )
+    else:
+        status = "ready"
+        message = "no promotion package findings are blocking review"
+    items.append(PromotionChecklistItem("Promotion Findings", status, message))
+
+    ts1_status, ts1_message = _ts1_readiness_check(payload)
+    items.append(PromotionChecklistItem("TS1 Readiness Label", ts1_status, ts1_message))
+
+    human_review = payload.get("human_review_required") is True
+    items.append(
+        PromotionChecklistItem(
+            "Human Review",
+            "ready" if human_review else "blocked",
+            "human review is required before merge or promotion"
+            if human_review
+            else "package does not declare required human review",
+        )
+    )
+
+    declared_changes = _declared_changes_from_payload(payload)
+    items.append(
+        PromotionChecklistItem(
+            "MDP Boundary",
+            "warning" if declared_changes else "ready",
+            "declared MDP changes require explicit modeling review"
+            if declared_changes
+            else "candidate metadata declares no simulator semantic changes",
+        )
+    )
+    return items
+
+
+def _held_out_promotion_evidence_present(payload: Mapping[str, Any]) -> bool:
+    seed_policy = payload.get("seed_policy")
+    if isinstance(seed_policy, Mapping) and seed_policy.get(
+        "held_out_promotion_evidence_present"
+    ) is True:
+        return True
+    return any(
+        node.get("seed_split") == "promotion" and node.get("status") == "passed"
+        for node in _dicts(payload.get("evidence"))
+    )
+
+
+def _ts1_readiness_check(
+    payload: Mapping[str, Any],
+) -> tuple[PromotionReadinessStatus, str]:
+    evidence = _dicts(payload.get("evidence"))
+    touches_ts1 = any(node.get("scenario") == "test_structure_1" for node in evidence)
+    risk_text = " ".join(_strings(payload.get("risks"))).lower()
+    if not touches_ts1:
+        return "ready", "not a TS1 promotion package"
+    if "ts1" in risk_text and (
+        "baseline calibration" in risk_text or "observation" in risk_text
+    ):
+        return "warning", "TS1 readiness limitation is visible for human review"
+    return "warning", "TS1 package is missing the documented readiness limitation label"
+
+
+def _declared_changes_from_payload(payload: Mapping[str, Any]) -> list[str]:
+    mdp_effects = payload.get("mdp_effects")
+    if not isinstance(mdp_effects, Mapping):
+        return []
+    return _strings(mdp_effects.get("declared_changes"))
+
+
 def _iter_discovery_run_dirs(root: Path) -> list[Path]:
     candidates: list[Path] = []
     root_is_container = (root / "discovery").is_dir() or root.name == "discovery"
@@ -624,7 +919,11 @@ def _safe_child_dirs(path: Path) -> list[Path]:
 def _looks_like_discovery_run(path: Path) -> bool:
     if _has_top_level_discovery_marker(path):
         return True
-    return _has_descendant(path, "score.json") or _has_descendant(path, "candidate_record.json")
+    return (
+        _has_descendant(path, "score.json")
+        or _has_descendant(path, "candidate_record.json")
+        or _has_descendant(path, "champion_review.json")
+    )
 
 
 def _has_top_level_discovery_marker(path: Path) -> bool:
@@ -635,6 +934,8 @@ def _has_top_level_discovery_marker(path: Path) -> bool:
         "automated_review.json",
         "run_summary.json",
         "throughput_summary.json",
+        "champion_review.json",
+        "champion_pr.md",
     )
     return any((path / marker).exists() for marker in markers)
 
@@ -722,7 +1023,12 @@ def _load_jsonl_artifact(path: Path, *, name: str) -> ArtifactPreview:
     )
 
 
-def _load_text_artifact(path: Path, *, name: str) -> ArtifactPreview:
+def _load_text_artifact(
+    path: Path,
+    *,
+    name: str,
+    promotion_context: bool = False,
+) -> ArtifactPreview:
     if not path.exists():
         return ArtifactPreview(name=name, path=str(path), kind="text", exists=False)
     try:
@@ -737,7 +1043,7 @@ def _load_text_artifact(path: Path, *, name: str) -> ArtifactPreview:
             exists=True,
             issues=(ArtifactIssue("warning", f"Could not read {name}: {exc}", str(path)),),
         )
-    redacted, changed = redact_for_ui(text)
+    redacted, changed = redact_for_ui(text, promotion_context=promotion_context)
     return ArtifactPreview(
         name=name,
         path=str(path),
@@ -1073,10 +1379,8 @@ def _is_sensitive_promotion_key(key: str) -> bool:
 
 
 def _redact_promotion_string(value: str) -> str:
-    lower = value.lower()
-    if "hidden" in lower and ("promotion" in lower or "stress" in lower):
-        return "<hidden>"
-    return _PROMOTION_NUMBER_RE.sub("<hidden-seed-id>", value)
+    redacted = _HIDDEN_PROMOTION_TOKEN_RE.sub("<hidden>", value)
+    return _PROMOTION_NUMBER_RE.sub("<hidden-seed-id>", redacted)
 
 
 def _payload_for(artifacts: list[ArtifactPreview], name: str) -> Any | None:

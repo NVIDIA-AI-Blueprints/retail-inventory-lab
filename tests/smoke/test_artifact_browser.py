@@ -108,6 +108,152 @@ def _record_payload(
     }
 
 
+def _champion_review_payload(
+    *,
+    candidate_node_id: str = "node_repair",
+    evaluator_candidate_id: str = "candidate_repair",
+    held_out: bool = True,
+    baselines: bool = True,
+    kpis: bool = True,
+    ts1_risk_label: bool = True,
+) -> dict:
+    evidence_split = "promotion" if held_out else "validation"
+    baseline_comparisons = (
+        [
+            {
+                "baseline_id": "ss_policy_ts1",
+                "delta_mean_total_cost": -4.0,
+                "percent_delta_mean_total_cost": -33.3,
+                "common_random_numbers": True,
+            }
+        ]
+        if baselines
+        else []
+    )
+    risks = ["Human review is required before merge or policy promotion."]
+    if ts1_risk_label:
+        risks.append(
+            "TS1 representation-ranking claims remain limited by documented "
+            "baseline calibration and pipeline-observation readiness unless "
+            "explicitly accepted."
+        )
+    return {
+        "schema_version": 1,
+        "status": "needs_human_review" if held_out and baselines else "blocked",
+        "human_review_required": True,
+        "candidate_node_id": candidate_node_id,
+        "evaluator_candidate_id": evaluator_candidate_id,
+        "run_dir": "artifacts/discovery/run-001",
+        "output_dir": f"artifacts/discovery/run-001/{candidate_node_id}",
+        "algorithm_summary": {
+            "candidate_ref": "mutation:repair",
+            "family": "direct_policy",
+            "representation": "decentralized_mlp",
+            "hypothesis": "synthetic champion package",
+        },
+        "mdp_effects": {
+            "summary": "candidate metadata declares no MDP changes",
+            "declared_changes": [],
+            "declaration": {
+                "state_variables": {"reads": ["inventory", "pipeline", "time"], "changes": []},
+                "decision_variables": {"reads": ["actions"], "changes": []},
+                "exogenous_information": {"reads": ["demand", "lead_time"], "changes": []},
+                "transition_function": {"reads": [], "changes": []},
+                "objective_function": {"final_metric": "mean_total_cost", "changes": []},
+            },
+        },
+        "seed_policy": {
+            "evidence_seed_splits": [evidence_split],
+            "promotion_seed_ids_hidden": True,
+            "promotion_seed_ids_redacted_from_package": True,
+            "held_out_promotion_evidence_present": held_out,
+            "hidden_seed_ids": [999991, 999992],
+        },
+        "kpi_decomposition": (
+            {
+                "mean_total_cost": 8.0,
+                "fill_rate": 0.95,
+                "service_level": 0.9,
+            }
+            if kpis
+            else {}
+        ),
+        "baseline_comparisons": baseline_comparisons,
+        "runtime_memory": {
+            "total_runtime_sec": 3.5,
+            "max_peak_memory_bytes": 4096,
+            "by_node": [
+                {
+                    "node_id": "exp_aggregation_node_repair",
+                    "node_type": "aggregation",
+                    "runtime_sec": 3.5,
+                    "peak_memory_bytes": 4096,
+                }
+            ],
+        },
+        "evidence": [
+            {
+                "node_id": "exp_ablation_node_repair",
+                "node_type": "ablation",
+                "status": "passed",
+                "seed_split": "validation",
+                "scenario": "test_structure_1",
+                "metrics": {"mean_total_cost": 9.0},
+                "baseline_comparisons": baseline_comparisons,
+                "artifact_paths": {"score": "evaluations/node_repair/score.json"},
+            },
+            {
+                "node_id": "exp_replication_node_repair",
+                "node_type": "replication",
+                "status": "passed" if held_out else "blocked",
+                "seed_split": evidence_split,
+                "scenario": "test_structure_1",
+                "metrics": {"mean_total_cost": 8.5},
+                "baseline_comparisons": baseline_comparisons,
+                "artifact_paths": {"score": "evaluations/node_repair/score.json"},
+            },
+            {
+                "node_id": "exp_aggregation_node_repair",
+                "node_type": "aggregation",
+                "status": "passed" if held_out else "blocked",
+                "seed_split": evidence_split,
+                "scenario": "test_structure_1",
+                "metrics": {"mean_total_cost": 8.0},
+                "baseline_comparisons": baseline_comparisons,
+                "kpi_guardrails": {"fill_rate": {"status": "preserved"}},
+                "runtime_sec": 3.5,
+                "peak_memory_bytes": 4096,
+                "artifact_paths": {
+                    "score": "artifacts/discovery/run-001/hidden_promotion/999991.pt"
+                },
+            },
+        ],
+        "validation_commands": [
+            'uv run python -m pytest -m "not gpu and not slow"',
+            "uv run python -m ruff check src/ tests/",
+        ],
+        "failure_modes": ["Promotion seed 999991 remains hidden from review text."],
+        "risks": risks,
+        "promotion_findings": (
+            []
+            if held_out and baselines and kpis
+            else [
+                {
+                    "severity": "error",
+                    "category": "missing_held_out_evidence",
+                    "message": "held-out promotion evidence is incomplete",
+                }
+            ]
+        ),
+        "automated_review": {"status": "needs_human_review", "findings": []},
+        "source_artifacts": {
+            "score": "evaluations/node_repair/score.json",
+            "candidate_record": "evaluations/node_repair/candidate_record.json",
+            "hidden_trace": "artifacts/discovery/run-001/hidden_promotion/999991.pt",
+        },
+    }
+
+
 def _write_discovery_run(root: Path) -> Path:
     run_dir = root / "discovery" / "run-001"
     _write_json(
@@ -389,6 +535,22 @@ def _write_discovery_run(root: Path) -> Path:
             mutation_kind="repair",
         ),
     )
+    promotion_package_dir = run_dir / "node_repair"
+    _write_json(
+        promotion_package_dir / "champion_review.json",
+        _champion_review_payload(),
+    )
+    (promotion_package_dir / "champion_pr.md").write_text(
+        "\n".join(
+            [
+                "# Champion Promotion: node_repair",
+                "",
+                "Promotion seed IDs: hidden and redacted.",
+                "Hidden trace path: artifacts/discovery/run-001/hidden_promotion/999991.pt",
+            ]
+        ),
+        encoding="utf-8",
+    )
     return run_dir
 
 
@@ -413,6 +575,73 @@ def test_discovery_browser_groups_candidates_and_redacts_promotion(tmp_path: Pat
     assert "999992" not in payload
     assert "hidden_promotion_test" not in payload
     assert promotion.score.redacted
+
+
+def test_promotion_review_room_loads_complete_package_and_redacts_hidden_seed_details(
+    tmp_path: Path,
+) -> None:
+    run_dir = _write_discovery_run(tmp_path)
+
+    run = load_discovery_run(run_dir)
+
+    assert len(run.promotion_packages) == 1
+    package = run.promotion_packages[0]
+    checklist = {item.label: item.status for item in package.checklist}
+    rendered = json.dumps(
+        {
+            "review": package.review.content,
+            "pr": package.pr_draft.content if package.pr_draft else None,
+            "source_artifacts": package.source_artifacts,
+        },
+        sort_keys=True,
+    )
+
+    assert package.candidate_node_id == "node_repair"
+    assert package.status == "needs_human_review"
+    assert package.human_review_required is True
+    assert checklist["Held-Out Evidence"] == "ready"
+    assert checklist["Baseline Comparisons"] == "ready"
+    assert checklist["KPI Decomposition"] == "ready"
+    assert checklist["TS1 Readiness Label"] == "warning"
+    assert package.baseline_comparisons[0]["baseline_id"] == "ss_policy_ts1"
+    assert ("mean_total_cost", 8.0) in package.kpi_decomposition
+    assert "999991" not in rendered
+    assert "999992" not in rendered
+    assert "hidden_promotion" not in rendered
+    assert package.review.redacted
+    assert package.pr_draft is not None and package.pr_draft.redacted
+
+
+def test_promotion_review_room_flags_incomplete_package(tmp_path: Path) -> None:
+    run_dir = _write_discovery_run(tmp_path)
+    incomplete_dir = run_dir / "node_incomplete"
+    _write_json(
+        incomplete_dir / "champion_review.json",
+        _champion_review_payload(
+            candidate_node_id="node_incomplete",
+            evaluator_candidate_id="candidate_incomplete",
+            held_out=False,
+            baselines=False,
+            kpis=False,
+            ts1_risk_label=False,
+        ),
+    )
+
+    run = load_discovery_run(run_dir)
+    package = next(
+        package
+        for package in run.promotion_packages
+        if package.candidate_node_id == "node_incomplete"
+    )
+    checklist = {item.label: item for item in package.checklist}
+
+    assert checklist["PR Draft"].status == "blocked"
+    assert checklist["Held-Out Evidence"].status == "blocked"
+    assert checklist["Baseline Comparisons"].status == "blocked"
+    assert checklist["KPI Decomposition"].status == "blocked"
+    assert checklist["Promotion Findings"].status == "blocked"
+    assert checklist["TS1 Readiness Label"].status == "warning"
+    assert "missing" in checklist["TS1 Readiness Label"].message
 
 
 def test_discovery_workbench_sorts_filters_and_labels_ts1_limitations(
@@ -593,3 +822,6 @@ def test_artifact_browser_app_caches_discovered_runs(tmp_path: Path) -> None:
     assert app.layout is not None
     assert len(state.runs) == 1
     assert state.runs[0].kind == "discovery"
+    rendered = str(app.layout)
+    assert "Promotion Review Room" in rendered
+    assert "no approval authority" in rendered

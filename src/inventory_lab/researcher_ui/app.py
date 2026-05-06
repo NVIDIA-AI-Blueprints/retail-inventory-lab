@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,8 @@ from inventory_lab.researcher_ui.artifact_browser import (
     ArtifactRun,
     CandidatePreview,
     ExperimentNodePreview,
+    PromotionChecklistItem,
+    PromotionReviewPackage,
     artifact_payload_for_display,
     candidate_leaderboard,
     candidate_triage_labels,
@@ -234,6 +237,7 @@ def _render_run(run: ArtifactRun) -> html.Div:
             _render_dashboard_command(run),
             _render_launch_preview_section(run),
             _render_agent_copilot_section(run),
+            _render_promotion_review_room(run),
             *_render_failure_taxonomy(run),
             _render_discovery_workbench(run),
             _render_artifact_section(run.artifacts),
@@ -739,6 +743,476 @@ def _render_launch_preview_issues(issues: tuple[Any, ...]) -> list[Any]:
             )
         )
     return alerts
+
+
+def _render_promotion_review_room(run: ArtifactRun) -> Any:
+    if run.kind != "discovery" or not run.promotion_packages:
+        return html.Div()
+    return html.Div(
+        [
+            html.H5("Promotion Review Room", className="mt-4"),
+            html.Div(
+                [_render_promotion_package(package) for package in run.promotion_packages],
+                className="d-grid gap-3",
+            ),
+        ],
+        id="promotion-review-room",
+    )
+
+
+def _render_promotion_package(package: PromotionReviewPackage) -> Any:
+    return dbc.Card(
+        [
+            dbc.CardHeader(
+                [
+                    html.Span(package.candidate_node_id, className="me-2"),
+                    dbc.Badge(
+                        package.status.replace("_", " "),
+                        color=_promotion_status_color(package.status),
+                        className="me-2",
+                    ),
+                    dbc.Badge(
+                        "human review required"
+                        if package.human_review_required
+                        else "human review missing",
+                        color="warning" if package.human_review_required else "danger",
+                        className="me-2",
+                    ),
+                    dbc.Badge("no approval authority", color="secondary"),
+                ]
+            ),
+            dbc.CardBody(
+                [
+                    _render_promotion_checklist(package.checklist),
+                    _render_promotion_mdp(package),
+                    _render_promotion_seed_policy(package),
+                    _render_promotion_evidence(package),
+                    _render_promotion_baselines(package),
+                    _render_promotion_kpis(package),
+                    _render_promotion_runtime(package),
+                    _render_promotion_findings(package),
+                    _render_promotion_string_list(
+                        "Validation Commands",
+                        package.validation_commands,
+                        code=True,
+                    ),
+                    _render_promotion_string_list("Failure Modes", package.failure_modes),
+                    _render_promotion_string_list("Risks", package.risks),
+                    _render_promotion_source_artifacts(package),
+                    _render_promotion_pr_draft(package),
+                ]
+            ),
+        ],
+        className="mt-3",
+    )
+
+
+def _render_promotion_checklist(checklist: tuple[PromotionChecklistItem, ...]) -> Any:
+    rows = [
+        html.Tr(
+            [
+                html.Td(item.label),
+                html.Td(
+                    dbc.Badge(
+                        item.status,
+                        color=_promotion_readiness_color(item.status),
+                    )
+                ),
+                html.Td(item.message),
+            ]
+        )
+        for item in checklist
+    ]
+    return html.Div(
+        [
+            html.H6("Review Readiness", className="mt-1"),
+            dbc.Table(
+                [
+                    html.Thead(
+                        html.Tr([html.Th("Check"), html.Th("State"), html.Th("Evidence")])
+                    ),
+                    html.Tbody(rows),
+                ],
+                bordered=True,
+                hover=True,
+                responsive=True,
+                size="sm",
+            ),
+        ]
+    )
+
+
+def _render_promotion_mdp(package: PromotionReviewPackage) -> Any:
+    declaration = (
+        html.Details(
+            [
+                html.Summary("MDP Declaration"),
+                html.Pre(
+                    artifact_payload_for_display(
+                        ArtifactPreview(
+                            name="mdp_declaration",
+                            path=package.review.path,
+                            kind="json",
+                            exists=True,
+                            content=package.mdp_declaration,
+                        )
+                    ),
+                    className="bg-dark text-light p-3 mt-2",
+                ),
+            ],
+            className="mt-2",
+        )
+        if package.mdp_declaration
+        else html.Div()
+    )
+    return html.Div(
+        [
+            html.H6("MDP Effects", className="mt-3"),
+            dbc.Table(
+                [
+                    html.Tbody(
+                        [
+                            html.Tr([html.Th("Summary"), html.Td(package.mdp_summary or "-")]),
+                            html.Tr(
+                                [
+                                    html.Th("Declared Changes"),
+                                    html.Td(
+                                        ", ".join(package.declared_mdp_changes)
+                                        if package.declared_mdp_changes
+                                        else "none"
+                                    ),
+                                ]
+                            ),
+                        ]
+                    )
+                ],
+                bordered=True,
+                responsive=True,
+                size="sm",
+            ),
+            declaration,
+        ]
+    )
+
+
+def _render_promotion_seed_policy(package: PromotionReviewPackage) -> Any:
+    return html.Div(
+        [
+            html.H6("Held-Out Evidence Summary", className="mt-3"),
+            html.Pre(
+                artifact_payload_for_display(
+                    ArtifactPreview(
+                        name="seed_policy",
+                        path=package.review.path,
+                        kind="json",
+                        exists=True,
+                        content=package.seed_policy,
+                    )
+                ),
+                className="bg-dark text-light p-3",
+            ),
+        ]
+    )
+
+
+def _render_promotion_evidence(package: PromotionReviewPackage) -> Any:
+    if not package.evidence:
+        return dbc.Alert("No promotion evidence nodes found.", color="warning", className="py-2")
+    rows = []
+    for node in package.evidence:
+        metrics = node.get("metrics") if isinstance(node.get("metrics"), Mapping) else {}
+        rows.append(
+            html.Tr(
+                [
+                    html.Td(str(node.get("node_type") or "-")),
+                    html.Td(str(node.get("status") or "-")),
+                    html.Td(str(node.get("seed_split") or "-")),
+                    html.Td(str(node.get("gate_name") or "-")),
+                    html.Td(str(node.get("scenario") or "-")),
+                    html.Td(_format_metric(_coerce_float(metrics.get("mean_total_cost")))),
+                    html.Td(_format_delta(_first_baseline_delta(node))),
+                    html.Td(_format_seconds(_coerce_float(node.get("runtime_sec")))),
+                    html.Td(_format_bytes(_coerce_int(node.get("peak_memory_bytes")))),
+                    html.Td(_artifact_path_list(_artifact_paths_from_mapping(node))),
+                ]
+            )
+        )
+    return html.Div(
+        [
+            html.H6("Ablations, Replication, And Aggregation", className="mt-3"),
+            dbc.Table(
+                [
+                    html.Thead(
+                        html.Tr(
+                            [
+                                html.Th("Stage"),
+                                html.Th("Status"),
+                                html.Th("Split"),
+                                html.Th("Gate"),
+                                html.Th("Scenario"),
+                                html.Th("Mean Cost"),
+                                html.Th("Baseline Delta"),
+                                html.Th("Runtime"),
+                                html.Th("Memory"),
+                                html.Th("Artifacts"),
+                            ]
+                        )
+                    ),
+                    html.Tbody(rows),
+                ],
+                bordered=True,
+                hover=True,
+                responsive=True,
+                size="sm",
+            ),
+        ]
+    )
+
+
+def _render_promotion_baselines(package: PromotionReviewPackage) -> Any:
+    if not package.baseline_comparisons:
+        return dbc.Alert(
+            "No baseline comparison artifacts found.",
+            color="warning",
+            className="py-2",
+        )
+    rows = [
+        html.Tr(
+            [
+                html.Td(str(comparison.get("baseline_id") or "-")),
+                html.Td(_format_delta(comparison.get("delta_mean_total_cost"))),
+                html.Td(_format_delta(comparison.get("percent_delta_mean_total_cost"))),
+                html.Td(_format_bool(comparison.get("common_random_numbers"))),
+                html.Td(str(comparison.get("reason") or "-")),
+            ]
+        )
+        for comparison in package.baseline_comparisons
+    ]
+    return html.Div(
+        [
+            html.H6("Baseline Comparisons", className="mt-3"),
+            dbc.Table(
+                [
+                    html.Thead(
+                        html.Tr(
+                            [
+                                html.Th("Baseline"),
+                                html.Th("Mean Cost Delta"),
+                                html.Th("Percent Delta"),
+                                html.Th("CRN"),
+                                html.Th("Reason"),
+                            ]
+                        )
+                    ),
+                    html.Tbody(rows),
+                ],
+                bordered=True,
+                hover=True,
+                responsive=True,
+                size="sm",
+            ),
+        ]
+    )
+
+
+def _render_promotion_kpis(package: PromotionReviewPackage) -> Any:
+    if not package.kpi_decomposition:
+        return dbc.Alert("No KPI decomposition found.", color="warning", className="py-2")
+    rows = [
+        html.Tr([html.Td(name), html.Td(str(value))])
+        for name, value in package.kpi_decomposition
+    ]
+    return html.Div(
+        [
+            html.H6("KPI Decomposition", className="mt-3"),
+            dbc.Table(
+                [html.Thead(html.Tr([html.Th("Metric"), html.Th("Value")])), html.Tbody(rows)],
+                bordered=True,
+                hover=True,
+                responsive=True,
+                size="sm",
+            ),
+        ]
+    )
+
+
+def _render_promotion_runtime(package: PromotionReviewPackage) -> Any:
+    by_node = package.runtime_memory.get("by_node")
+    rows = [
+        html.Tr(
+            [
+                html.Th("Total Runtime"),
+                html.Td(_format_seconds(_coerce_float(package.runtime_memory.get("total_runtime_sec")))),
+            ]
+        ),
+        html.Tr(
+            [
+                html.Th("Max Peak Memory"),
+                html.Td(_format_bytes(_coerce_int(package.runtime_memory.get("max_peak_memory_bytes")))),
+            ]
+        ),
+    ]
+    details = html.Div()
+    if isinstance(by_node, list) and by_node:
+        details = html.Details(
+            [
+                html.Summary("Runtime And Memory By Node"),
+                html.Pre(
+                    artifact_payload_for_display(
+                        ArtifactPreview(
+                            name="runtime_memory_by_node",
+                            path=package.review.path,
+                            kind="json",
+                            exists=True,
+                            content=by_node,
+                        )
+                    ),
+                    className="bg-dark text-light p-3 mt-2",
+                ),
+            ],
+            className="mt-2",
+        )
+    return html.Div(
+        [
+            html.H6("Runtime And Memory", className="mt-3"),
+            dbc.Table([html.Tbody(rows)], bordered=True, responsive=True, size="sm"),
+            details,
+        ]
+    )
+
+
+def _render_promotion_findings(package: PromotionReviewPackage) -> Any:
+    if not package.promotion_findings:
+        return html.Div()
+    rows = [
+        html.Tr(
+            [
+                html.Td(str(finding.get("severity") or "-")),
+                html.Td(str(finding.get("category") or "-")),
+                html.Td(str(finding.get("message") or "-")),
+            ]
+        )
+        for finding in package.promotion_findings
+    ]
+    return html.Div(
+        [
+            html.H6("Promotion Findings", className="mt-3"),
+            dbc.Table(
+                [
+                    html.Thead(
+                        html.Tr([html.Th("Severity"), html.Th("Category"), html.Th("Message")])
+                    ),
+                    html.Tbody(rows),
+                ],
+                bordered=True,
+                hover=True,
+                responsive=True,
+                size="sm",
+            ),
+        ]
+    )
+
+
+def _render_promotion_string_list(
+    title: str,
+    values: tuple[str, ...],
+    *,
+    code: bool = False,
+) -> Any:
+    if not values:
+        return html.Div()
+    items = [
+        html.Li(html.Code(value, className="text-light") if code else value)
+        for value in values
+    ]
+    return html.Div([html.H6(title, className="mt-3"), html.Ul(items, className="mb-0")])
+
+
+def _render_promotion_source_artifacts(package: PromotionReviewPackage) -> Any:
+    rows = [
+        html.Tr([html.Td("champion_review"), html.Td(package.review.path)]),
+    ]
+    if package.pr_draft is not None:
+        rows.append(html.Tr([html.Td("champion_pr"), html.Td(package.pr_draft.path)]))
+    rows.extend(html.Tr([html.Td(name), html.Td(path)]) for name, path in package.source_artifacts)
+    return html.Div(
+        [
+            html.H6("Source Artifacts", className="mt-3"),
+            dbc.Table(
+                [
+                    html.Thead(html.Tr([html.Th("Artifact"), html.Th("Path")])),
+                    html.Tbody(rows),
+                ],
+                bordered=True,
+                hover=True,
+                responsive=True,
+                size="sm",
+            ),
+        ]
+    )
+
+
+def _render_promotion_pr_draft(package: PromotionReviewPackage) -> Any:
+    if package.pr_draft is None or not package.pr_draft.exists:
+        return html.Div()
+    return html.Details(
+        [
+            html.Summary("PR Draft Text"),
+            html.Pre(
+                artifact_payload_for_display(package.pr_draft, max_chars=12000),
+                className="bg-dark text-light p-3 mt-2",
+            ),
+        ],
+        className="mt-3",
+    )
+
+
+def _promotion_status_color(status: str) -> str:
+    return {
+        "needs_human_review": "warning",
+        "blocked": "danger",
+    }.get(status, "secondary")
+
+
+def _promotion_readiness_color(status: str) -> str:
+    return {
+        "ready": "success",
+        "warning": "warning",
+        "blocked": "danger",
+    }.get(status, "secondary")
+
+
+def _first_baseline_delta(node: dict[str, Any]) -> Any:
+    comparisons = node.get("baseline_comparisons")
+    if not isinstance(comparisons, list) or not comparisons:
+        return None
+    first = comparisons[0]
+    if not isinstance(first, Mapping):
+        return None
+    return first.get("delta_mean_total_cost")
+
+
+def _artifact_paths_from_mapping(payload: Mapping[str, Any]) -> tuple[str, ...]:
+    raw_paths = payload.get("artifact_paths")
+    if isinstance(raw_paths, Mapping):
+        return tuple(str(value) for value in raw_paths.values() if isinstance(value, str))
+    if isinstance(raw_paths, list | tuple):
+        return tuple(str(value) for value in raw_paths if isinstance(value, str))
+    return ()
+
+
+def _coerce_float(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _coerce_int(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _render_discovery_workbench(run: ArtifactRun) -> Any:
