@@ -934,8 +934,9 @@ def run_discover_evaluate(
     output: str | Path,
     gate: str | None = None,
     legacy_review_compatibility: bool = False,
+    cascade: bool | None = None,
 ) -> Any:
-    """Run the Phase 1 deterministic discovery evaluator."""
+    """Run the discovery evaluator and configured Phase 7 cascade."""
     from inventory_lab.discovery.evaluator import run_discover_evaluate as _run
 
     return _run(
@@ -944,6 +945,7 @@ def run_discover_evaluate(
         output=Path(output),
         gate_name=gate,
         legacy_review_compatibility=legacy_review_compatibility,
+        cascade=cascade,
     )
 
 

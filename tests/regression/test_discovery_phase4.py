@@ -228,6 +228,7 @@ def test_runner_persists_experiment_tree_and_automated_review(tmp_path: Path) ->
     assert viability_nodes
     assert all(node["status"] == "passed" for node in viability_nodes)
     assert all("mean_total_cost" in node["metrics"] for node in viability_nodes)
+    assert all("--gate tiny_invariant_rollout" in node["command"] for node in viability_nodes)
 
     review = json.loads(result.automated_review_path.read_text(encoding="utf-8"))
     assert review["status"] == "needs_human_review"

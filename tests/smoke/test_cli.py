@@ -12,6 +12,7 @@ Covers:
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -83,6 +84,7 @@ class TestCLIHelp:
         result = runner.invoke(app, ["discover-evaluate", "--help"])
         assert result.exit_code == 0
         assert "candidate" in result.stdout.lower()
+        assert "single-gate" in result.stdout.lower()
 
     def test_discover_baseline_help(self) -> None:
         result = runner.invoke(app, ["discover-baseline", "--help"])
@@ -282,6 +284,40 @@ class TestBaselineCLISmoke:
             assert mock_run.called
             call_args = mock_run.call_args
             assert Path(call_args[0][0]) == EXPERIMENT_YAML
+
+
+class TestDiscoverEvaluateCLI:
+    """Discovery evaluator CLI option forwarding."""
+
+    def test_single_gate_flag_disables_cascade(self, tmp_path: Path) -> None:
+        discovery_yaml = tmp_path / "discovery.yaml"
+        discovery_yaml.write_text("name: placeholder\n", encoding="utf-8")
+        output = tmp_path / "eval"
+        score_path = output / "score.json"
+        with patch("inventory_lab.run.run_discover_evaluate") as mock_run:
+            mock_run.return_value = SimpleNamespace(
+                score=SimpleNamespace(status="passed"),
+                score_path=score_path,
+            )
+            result = runner.invoke(
+                app,
+                [
+                    "discover-evaluate",
+                    str(discovery_yaml),
+                    "--candidate",
+                    "builtin:no_order",
+                    "--output",
+                    str(output),
+                    "--gate",
+                    "tiny_invariant_rollout",
+                    "--single-gate",
+                ],
+            )
+
+        assert result.exit_code == 0
+        assert mock_run.called
+        assert mock_run.call_args.kwargs["gate"] == "tiny_invariant_rollout"
+        assert mock_run.call_args.kwargs["cascade"] is False
 
 
 # ---------------------------------------------------------------------------

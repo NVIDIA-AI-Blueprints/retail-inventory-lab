@@ -153,6 +153,9 @@ class ExperimentTreeNode(BaseModel):
     metrics: dict[str, float] = Field(default_factory=dict)
     baseline_comparisons: list[dict[str, Any]] = Field(default_factory=list)
     kpi_guardrails: dict[str, Any] = Field(default_factory=dict)
+    evaluation_gate_result_ids: list[str] = Field(default_factory=list)
+    pareto_vector: dict[str, float] = Field(default_factory=dict)
+    scoring_summary: dict[str, Any] = Field(default_factory=dict)
     artifact_paths: dict[str, str] = Field(default_factory=dict)
     runtime_sec: float | None = None
     peak_memory_bytes: int | None = None
@@ -398,7 +401,13 @@ def _ensure_stage_chain(
             candidate_ref=runner_node.candidate_ref,
             parent_node_ids=[parent_id],
             hypothesis=_stage_hypothesis(node_type, runner_node),
-            command=_stage_command(discovery_config, discovery_config_path, node_type, runner_node),
+            command=_stage_command(
+                discovery_config,
+                discovery_config_path,
+                node_type,
+                runner_node,
+                gate,
+            ),
             gate_name=gate.name,
             seed_split=_stage_seed_split(node_type, gate),
             scenario=discovery_config.target.scenario,
@@ -420,6 +429,7 @@ def _viability_node(
     artifacts = _runner_artifact_paths(runner_node)
     if getattr(runner_node, "score_path", None) is not None:
         artifacts.setdefault("score", str(runner_node.score_path))
+    gate_payloads = _load_evaluation_gate_payloads(score_payload)
     return ExperimentTreeNode(
         node_id=_tree_node_id(runner_node.node_id, "viability"),
         node_type="viability",
@@ -428,7 +438,13 @@ def _viability_node(
         evaluator_candidate_id=runner_node.evaluator_candidate_id,
         candidate_ref=runner_node.candidate_ref,
         hypothesis=runner_node.hypothesis,
-        command=_stage_command(discovery_config, discovery_config_path, "viability", runner_node),
+        command=_stage_command(
+            discovery_config,
+            discovery_config_path,
+            "viability",
+            runner_node,
+            gate,
+        ),
         gate_name=gate.name,
         seed_split=score_payload.get("seed_split", gate.seed_split),
         scenario=discovery_config.target.scenario,
@@ -436,6 +452,13 @@ def _viability_node(
         stopping_criteria=_stopping_criteria("viability"),
         metrics=_float_metrics(score_payload.get("metrics", {})),
         baseline_comparisons=list(score_payload.get("baseline_comparisons", [])),
+        evaluation_gate_result_ids=[
+            str(payload.get("gate_result_id"))
+            for payload in gate_payloads
+            if isinstance(payload.get("gate_result_id"), str)
+        ],
+        pareto_vector=_pareto_vector_from_gate_payloads(gate_payloads),
+        scoring_summary=_scoring_summary_from_gate_payloads(gate_payloads),
         artifact_paths=artifacts,
         runtime_sec=_optional_float(score_payload.get("runtime_sec")),
         peak_memory_bytes=_optional_int(score_payload.get("peak_memory_bytes")),
@@ -638,14 +661,18 @@ def _stage_command(
     discovery_config_path: Path | None,
     node_type: ExperimentNodeType,
     runner_node: Any,
+    gate: DiscoveryGateConfig,
 ) -> str:
     config_ref = (
         str(discovery_config_path) if discovery_config_path is not None else discovery_config.name
     )
     if node_type == "aggregation":
-        return f"inventory-lab discover-run {config_ref} --resume"
+        return f"inventory-lab discover-run {config_ref} --resume --gate {gate.name}"
     candidate_ref = getattr(runner_node, "candidate_ref", "<candidate>")
-    return f"inventory-lab discover-evaluate {config_ref} --candidate {candidate_ref}"
+    return (
+        f"inventory-lab discover-evaluate {config_ref} --candidate {candidate_ref} "
+        f"--gate {gate.name}"
+    )
 
 
 def _runner_artifact_paths(runner_node: Any) -> dict[str, str]:
@@ -667,6 +694,49 @@ def _load_score_payload(score_path: str | Path | None) -> dict[str, Any]:
     if not isinstance(raw, dict):
         return {}
     return raw
+
+
+def _load_evaluation_gate_payloads(score_payload: dict[str, Any]) -> list[dict[str, Any]]:
+    artifacts = score_payload.get("artifacts", {})
+    if not isinstance(artifacts, dict):
+        return []
+    paths = []
+    for key, value in artifacts.items():
+        if not str(key).startswith("evaluation_gate_result"):
+            continue
+        if isinstance(value, str):
+            paths.append(Path(value))
+    payloads: list[dict[str, Any]] = []
+    seen: set[Path] = set()
+    for path in paths:
+        if path in seen or not path.exists():
+            continue
+        seen.add(path)
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            payloads.append(raw)
+    return payloads
+
+
+def _pareto_vector_from_gate_payloads(payloads: list[dict[str, Any]]) -> dict[str, float]:
+    for payload in reversed(payloads):
+        raw = payload.get("pareto_vector")
+        if isinstance(raw, dict):
+            return _float_metrics(raw)
+    return {}
+
+
+def _scoring_summary_from_gate_payloads(payloads: list[dict[str, Any]]) -> dict[str, Any]:
+    if not payloads:
+        return {}
+    latest = payloads[-1]
+    return {
+        "gate_result_id": latest.get("gate_result_id"),
+        "gate_name": latest.get("gate_name"),
+        "gate_kind": latest.get("gate_kind"),
+        "component_kpis": latest.get("component_kpis", {}),
+        "escalation_decision": latest.get("escalation_decision"),
+    }
 
 
 def _float_metrics(raw: Any) -> dict[str, float]:

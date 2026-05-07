@@ -26,6 +26,49 @@ seeds:
   promotion: configs/discovery/seeds/hidden_promotion_v1.yaml
   common_random_numbers: true
 
+cascade:
+  enabled: true
+  stop_on_failed_gate: true
+  require_non_worse_for_expensive_gates: true
+  expensive_gate_kinds:
+    - ts1_validation_ranking
+    - ts2_scaled_ranking
+    - held_out_promotion
+    - champion_bakeoff
+
+scoring:
+  primary_metric: mean_total_cost
+  pareto_metrics:
+    - mean_total_cost
+    - std_total_cost
+    - fill_rate
+    - service_level
+    - lost_sales
+    - inventory_turns
+    - working_capital
+    - runtime_sec
+    - peak_memory_bytes
+    - var_95
+    - cvar_95
+  lower_is_better:
+    - mean_total_cost
+    - std_total_cost
+    - lost_sales
+    - working_capital
+    - runtime_sec
+    - peak_memory_bytes
+    - var_95
+    - cvar_95
+    - variance_total_cost
+    - complexity
+  higher_is_better:
+    - fill_rate
+    - service_level
+    - inventory_turns
+    - maintainability
+  user_preference_weights: {}
+  max_percent_delta_for_escalation: 0.0
+
 nat:
   mode: disabled
   workflow_config: configs/discovery/nat/discovery_loop.yaml
@@ -113,6 +156,7 @@ gates:
 
 notes:
   description: >
-    Phase 5 discovery evaluator default. This file anchors the schema, seed
-    bundles, TS1 ranking budgets, runtime hot-path timing gate, and hidden
-    promotion/champion gates for discover-evaluate runs.
+    Phase 7 discovery evaluator default. This file anchors the schema, seed
+    bundles, progressive evaluation cascade, Pareto-ready scoring hooks, TS1
+    ranking budgets, runtime hot-path timing gate, and hidden promotion/champion
+    gates for discover-evaluate runs.
