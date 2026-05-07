@@ -22,6 +22,7 @@ from inventory_lab.discovery.models import (
 from inventory_lab.discovery.runner import (
     DiversitySelector,
     RunnerNode,
+    _write_run_summary,
     build_prompt_context,
     run_discovery_runner,
 )
@@ -545,6 +546,20 @@ def test_prompt_context_seed_audit_rejects_actual_seed_token(tmp_path: Path) -> 
 
     with pytest.raises(ValueError, match="promotion seed IDs"):
         build_prompt_context(config, [selected], [selected])
+
+
+def test_run_summary_write_rejects_hidden_promotion_seed_ids(tmp_path: Path) -> None:
+    config = load_discovery_config(_discovery_config(tmp_path, promotion_seeds=[2101]))
+    summary_path = tmp_path / "run_summary.json"
+
+    with pytest.raises(ValueError, match=r"run_summary\.json"):
+        _write_run_summary(
+            summary_path,
+            {"schema_version": 1, "prompt_context": {"leaked_seed": 2101}},
+            discovery_config=config,
+        )
+
+    assert not summary_path.exists()
 
 
 def test_stub_engine_generates_static_scan_clean_candidates(tmp_path: Path) -> None:

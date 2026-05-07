@@ -64,6 +64,7 @@ from .scoring import (
     escalation_decision,
     write_evaluation_gate_result,
 )
+from .seed_visibility import find_seed_id_leaks
 from .static_scan import StaticScanResult, scan_candidate_file
 
 
@@ -1476,7 +1477,10 @@ def _write_success_artifacts(
     baseline_summary_path = run_dir / "baseline_summary.json"
     readiness_path = run_dir / "ts1_readiness.json"
     _write_json(discovery_path, discovery_config.model_dump(mode="json"))
-    _write_json(experiment_path, experiment_config.model_dump(mode="json"))
+    _write_json(
+        experiment_path,
+        _resolved_experiment_artifact_payload(experiment_config, seed_bundle),
+    )
     _write_json(candidate_summary_path, candidate_result.summary)
     _write_json(baseline_summary_path, baseline_result.summary)
     _write_json(readiness_path, _ts1_readiness(discovery_config))
@@ -1505,7 +1509,10 @@ def _write_runtime_gate_artifacts(
     timing_path = run_dir / "runtime_hot_path_gate.json"
     readiness_path = run_dir / "ts1_readiness.json"
     _write_json(discovery_path, discovery_config.model_dump(mode="json"))
-    _write_json(experiment_path, experiment_config.model_dump(mode="json"))
+    _write_json(
+        experiment_path,
+        _resolved_experiment_artifact_payload(experiment_config, seed_bundle),
+    )
     _write_json(
         timing_path,
         {
@@ -1525,6 +1532,23 @@ def _write_runtime_gate_artifacts(
     }
     record.artifact_paths.update(paths)
     return {**record.artifact_paths, "seed_bundle": seed_bundle.name}
+
+
+def _resolved_experiment_artifact_payload(
+    experiment_config: ExperimentConfig,
+    seed_bundle: DiscoverySeedBundleConfig,
+) -> dict[str, Any]:
+    payload = experiment_config.model_dump(mode="json")
+    if seed_bundle.candidate_visible:
+        return payload
+
+    evaluation = dict(payload["evaluation"])
+    evaluation["seeds"] = "<hidden>"
+    payload["evaluation"] = evaluation
+    leaked = find_seed_id_leaks(payload, seed_bundle.seed_ids)
+    if leaked:
+        raise RuntimeError(f"resolved_experiment_config.json would leak hidden seeds: {leaked}")
+    return payload
 
 
 def _failure_score(

@@ -686,7 +686,7 @@ def run_discovery_runner(
         ),
         "runtime_sec": runtime_sec,
     }
-    _write_json(summary_path, summary_payload)
+    _write_run_summary(summary_path, summary_payload, discovery_config=discovery_config)
     from inventory_lab.discovery.analysis import run_discover_analyze
 
     analysis_result = run_discover_analyze(output, nat_executor=nat_executor)
@@ -696,7 +696,7 @@ def run_discovery_runner(
         "solution_database_index_path": str(analysis_result.solution_database.index_path),
         "analysis_report_paths": [str(path) for path in analysis_result.analysis_report_paths],
     }
-    _write_json(summary_path, summary_payload)
+    _write_run_summary(summary_path, summary_payload, discovery_config=discovery_config)
     journal.append(
         "runner_finished",
         {
@@ -1470,6 +1470,19 @@ def _assert_prompt_context_hides_promotion_seeds(
     leaked = find_seed_id_leaks(prompt_context, promotion.seed_ids)
     if leaked:
         raise ValueError(f"prompt context leaked hidden promotion seed IDs: {leaked}")
+
+
+def _write_run_summary(
+    summary_path: Path,
+    summary_payload: dict[str, Any],
+    *,
+    discovery_config: DiscoveryConfig,
+) -> None:
+    promotion = load_seed_bundle(discovery_config.seeds.promotion)
+    leaked = find_seed_id_leaks(summary_payload, promotion.seed_ids)
+    if leaked:
+        raise ValueError(f"run_summary.json would leak hidden promotion seed IDs: {leaked}")
+    _write_json(summary_path, summary_payload)
 
 
 def _write_json(path: Path, payload: Any) -> None:

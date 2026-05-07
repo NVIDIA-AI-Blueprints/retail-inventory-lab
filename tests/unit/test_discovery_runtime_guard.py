@@ -69,6 +69,39 @@ def test_concurrent_guard_instances_restore_originals_and_restrict_threads(
     assert os.open is originals["os_open"]
 
 
+def test_runtime_guard_nested_install_restores_originals(tmp_path: Path) -> None:
+    originals = {
+        "open": builtins.open,
+        "socket": socket.socket,
+        "path_open": Path.open,
+    }
+    outer_dir = tmp_path / "outer"
+    inner_dir = tmp_path / "inner"
+    outer_dir.mkdir()
+    inner_dir.mkdir()
+    outer = CandidateRuntimeGuard(outer_dir)
+    inner = CandidateRuntimeGuard(inner_dir)
+
+    with outer:
+        assert builtins.open is not originals["open"]
+        assert socket.socket is not originals["socket"]
+        with outer.candidate_call(), pytest.raises(CandidateExecutionError):
+            socket.socket()
+        with inner:
+            assert builtins.open is not originals["open"]
+            assert socket.socket is not originals["socket"]
+            with inner.candidate_call(), pytest.raises(CandidateExecutionError):
+                socket.socket()
+        assert builtins.open is not originals["open"]
+        assert socket.socket is not originals["socket"]
+        with outer.candidate_call(), pytest.raises(CandidateExecutionError):
+            socket.socket()
+
+    assert builtins.open is originals["open"]
+    assert socket.socket is originals["socket"]
+    assert Path.open is originals["path_open"]
+
+
 def test_candidate_artifact_guard_rejects_evaluator_owned_artifacts(tmp_path: Path) -> None:
     run_dir = tmp_path / "eval"
     artifact_dir = run_dir / "candidate_abc" / "candidate_artifacts"

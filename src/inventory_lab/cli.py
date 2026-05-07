@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import os
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
@@ -133,6 +134,27 @@ def _setup_logging(verbose: bool = False) -> None:
     )
 
 
+def _exit_with_error(
+    prefix: str,
+    exc: Exception,
+    *,
+    verbose: bool,
+    print_error: bool = True,
+) -> None:
+    if print_error:
+        console.print(f"{prefix} {exc}")
+        if verbose:
+            console.print_exception(show_locals=False)
+    raise typer.Exit(code=1) from None
+
+
+class HumanDecisionChoice(StrEnum):
+    """CLI choice values for explicit human decisions."""
+
+    accepted = "accepted"
+    rejected = "rejected"
+
+
 # ---------------------------------------------------------------------------
 # validate
 # ---------------------------------------------------------------------------
@@ -151,8 +173,7 @@ def validate(
         config = run_validate(experiment_yaml)
         console.print(f"[green]Validation passed:[/green] {config.metadata.name}")
     except Exception as exc:
-        console.print(f"[red]Validation failed:[/red] {exc}")
-        raise typer.Exit(code=1) from None
+        _exit_with_error("[red]Validation failed:[/red]", exc, verbose=verbose)
 
 
 @app.command("validate-multinode")
@@ -175,9 +196,12 @@ def validate_multinode(
                 f"(world_size={result['world_size']}, output_dir={output_dir})"
             )
     except Exception as exc:
-        if rank == 0:
-            console.print(f"[red]Multi-node validation failed:[/red] {exc}")
-        raise typer.Exit(code=1) from None
+        _exit_with_error(
+            "[red]Multi-node validation failed:[/red]",
+            exc,
+            verbose=verbose,
+            print_error=rank == 0,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -203,8 +227,7 @@ def baseline(
             store_trajectories=trajectories,
         )
     except Exception as exc:
-        console.print(f"[red]Baseline failed:[/red] {exc}")
-        raise typer.Exit(code=1) from None
+        _exit_with_error("[red]Baseline failed:[/red]", exc, verbose=verbose)
 
 
 # ---------------------------------------------------------------------------
@@ -235,8 +258,7 @@ def train(
     try:
         run_train(experiment_yaml, output_dir=output_dir, resume_from=resume_from)
     except Exception as exc:
-        console.print(f"[red]Training failed:[/red] {exc}")
-        raise typer.Exit(code=1) from None
+        _exit_with_error("[red]Training failed:[/red]", exc, verbose=verbose)
 
 
 # ---------------------------------------------------------------------------
@@ -287,8 +309,7 @@ def evaluate(
             model_uri=model_uri,
         )
     except Exception as exc:
-        console.print(f"[red]Evaluation failed:[/red] {exc}")
-        raise typer.Exit(code=1) from None
+        _exit_with_error("[red]Evaluation failed:[/red]", exc, verbose=verbose)
 
 
 # ---------------------------------------------------------------------------
@@ -356,8 +377,7 @@ def discover_baseline(
             f"[green]Discovery baseline pack written:[/green] {result.baseline_pack_path}"
         )
     except Exception as exc:
-        console.print(f"[red]Discovery baseline failed:[/red] {exc}")
-        raise typer.Exit(code=1) from None
+        _exit_with_error("[red]Discovery baseline failed:[/red]", exc, verbose=verbose)
 
 
 @app.command("discover-evaluate")
@@ -424,8 +444,7 @@ def discover_evaluate(
     except typer.Exit:
         raise
     except Exception as exc:
-        console.print(f"[red]Discovery evaluation failed:[/red] {exc}")
-        raise typer.Exit(code=1) from None
+        _exit_with_error("[red]Discovery evaluation failed:[/red]", exc, verbose=verbose)
 
 
 @app.command("discover-review")
@@ -483,8 +502,7 @@ def discover_review(
     except typer.Exit:
         raise
     except Exception as exc:
-        console.print(f"[red]Discovery review failed:[/red] {exc}")
-        raise typer.Exit(code=1) from None
+        _exit_with_error("[red]Discovery review failed:[/red]", exc, verbose=verbose)
 
 
 @app.command("discover-suggest")
@@ -537,8 +555,7 @@ def discover_suggest(
             f"{len(result.ideas)} ideas, index {result.index_path}"
         )
     except Exception as exc:
-        console.print(f"[red]Discovery suggest failed:[/red] {exc}")
-        raise typer.Exit(code=1) from None
+        _exit_with_error("[red]Discovery suggest failed:[/red]", exc, verbose=verbose)
 
 
 @app.command("discover-plan-candidates")
@@ -622,8 +639,11 @@ def discover_plan_candidates(
         if result.interactive_selection_path is not None:
             console.print(f"Interactive selection: {result.interactive_selection_path}")
     except Exception as exc:
-        console.print(f"[red]Discovery candidate planning failed:[/red] {exc}")
-        raise typer.Exit(code=1) from None
+        _exit_with_error(
+            "[red]Discovery candidate planning failed:[/red]",
+            exc,
+            verbose=verbose,
+        )
 
 
 def _interactive_idea_ids(run_dir: Path, idea_ids: list[str] | None) -> list[str]:
@@ -692,8 +712,7 @@ def discover_run(
             f"{len(result.nodes)} stored candidates, summary {result.summary_path}"
         )
     except Exception as exc:
-        console.print(f"[red]Discovery runner failed:[/red] {exc}")
-        raise typer.Exit(code=1) from None
+        _exit_with_error("[red]Discovery runner failed:[/red]", exc, verbose=verbose)
 
 
 @app.command("discover-analyze")
@@ -735,8 +754,7 @@ def discover_analyze(
         )
         console.print(f"Solution database: {result.solution_database.database_path}")
     except Exception as exc:
-        console.print(f"[red]Discovery analysis failed:[/red] {exc}")
-        raise typer.Exit(code=1) from None
+        _exit_with_error("[red]Discovery analysis failed:[/red]", exc, verbose=verbose)
 
 
 @app.command("discover-human-decision")
@@ -744,7 +762,7 @@ def discover_human_decision(
     run_dir: DiscoveryRunDirArg,
     candidate_node_id: CandidateNodeArg,
     decision: Annotated[
-        str,
+        HumanDecisionChoice,
         typer.Option("--decision", help="Human decision: accepted or rejected."),
     ],
     reviewer: Annotated[
@@ -765,7 +783,7 @@ def discover_human_decision(
         result = run_discover_human_decision(
             run_dir,
             candidate_id=candidate_node_id,
-            decision=decision,
+            decision=decision.value,
             reviewer=reviewer,
             rationale=rationale,
         )
@@ -774,8 +792,7 @@ def discover_human_decision(
             f"{result.decision_record.candidate_status} at {result.decision_path}"
         )
     except Exception as exc:
-        console.print(f"[red]Human decision failed:[/red] {exc}")
-        raise typer.Exit(code=1) from None
+        _exit_with_error("[red]Human decision failed:[/red]", exc, verbose=verbose)
 
 
 @app.command("discover-promote")
@@ -814,8 +831,7 @@ def discover_promote(
     except typer.Exit:
         raise
     except Exception as exc:
-        console.print(f"[red]Discovery promotion failed:[/red] {exc}")
-        raise typer.Exit(code=1) from None
+        _exit_with_error("[red]Discovery promotion failed:[/red]", exc, verbose=verbose)
 
 
 # ---------------------------------------------------------------------------
@@ -934,8 +950,7 @@ def register_policy(
         )
         console.print(f"  source: {info['source']}")
     except Exception as exc:
-        console.print(f"[red]register-policy failed:[/red] {exc}")
-        raise typer.Exit(code=1) from None
+        _exit_with_error("[red]register-policy failed:[/red]", exc, verbose=verbose)
 
 
 # ---------------------------------------------------------------------------
@@ -1001,11 +1016,9 @@ def sweep(
         if result.best_checkpoint_path:
             console.print(f"Best checkpoint: {result.best_checkpoint_path}")
     except ImportError as exc:
-        console.print(f"[red]Missing dependency:[/red] {exc}")
-        raise typer.Exit(code=1) from None
+        _exit_with_error("[red]Missing dependency:[/red]", exc, verbose=verbose)
     except Exception as exc:
-        console.print(f"[red]Sweep failed:[/red] {exc}")
-        raise typer.Exit(code=1) from None
+        _exit_with_error("[red]Sweep failed:[/red]", exc, verbose=verbose)
 
 
 # ---------------------------------------------------------------------------

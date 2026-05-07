@@ -12,7 +12,7 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 import torch
@@ -1102,10 +1102,15 @@ def run_discover_human_decision(
     """Record an explicit Phase 8 human accept/reject decision."""
     from inventory_lab.discovery.human_interaction import record_human_decision
 
+    if decision not in ("accepted", "rejected"):
+        raise ValueError("decision must be 'accepted' or 'rejected'")
+    validated_decision: Literal["accepted", "rejected"] = (
+        "accepted" if decision == "accepted" else "rejected"
+    )
     return record_human_decision(
         Path(run_dir),
         candidate_id=candidate_id,
-        decision=decision,  # type: ignore[arg-type]
+        decision=validated_decision,
         reviewer=reviewer,
         rationale=rationale,
     )

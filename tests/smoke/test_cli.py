@@ -49,6 +49,8 @@ class TestCLIHelp:
             "discover-suggest",
             "discover-plan-candidates",
             "discover-run",
+            "discover-analyze",
+            "discover-human-decision",
             "discover-promote",
             "artifact-browser",
             "dashboard",
@@ -111,6 +113,36 @@ class TestCLIHelp:
         result = runner.invoke(app, ["discover-promote", "--help"])
         assert result.exit_code == 0
         assert "candidate" in result.stdout.lower()
+
+    def test_discover_analyze_help(self) -> None:
+        result = runner.invoke(app, ["discover-analyze", "--help"])
+        assert result.exit_code == 0
+        assert "all-evaluated" in result.stdout.lower()
+
+    def test_discover_human_decision_help(self) -> None:
+        result = runner.invoke(app, ["discover-human-decision", "--help"])
+        assert result.exit_code == 0
+        assert "decision" in result.stdout.lower()
+        assert "reviewer" in result.stdout.lower()
+
+    def test_discover_human_decision_rejects_invalid_decision(self, tmp_path: Path) -> None:
+        result = runner.invoke(
+            app,
+            [
+                "discover-human-decision",
+                str(tmp_path),
+                "candidate_001",
+                "--decision",
+                "approved",
+                "--reviewer",
+                "reviewer",
+                "--rationale",
+                "reviewed",
+            ],
+        )
+        assert result.exit_code != 0
+        assert "accepted" in result.output
+        assert "rejected" in result.output
 
     def test_artifact_browser_help(self) -> None:
         result = runner.invoke(app, ["artifact-browser", "--help"])

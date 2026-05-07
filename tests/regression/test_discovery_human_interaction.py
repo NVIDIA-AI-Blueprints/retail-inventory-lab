@@ -16,6 +16,7 @@ from inventory_lab.discovery.planning import run_discover_plan_candidates
 from inventory_lab.discovery.solution_db import (
     append_solution_database_records,
     load_solution_database,
+    stable_record_hash,
 )
 from tests.regression.test_discovery_nat_config import MockNatExecutor
 
@@ -70,6 +71,15 @@ def test_record_human_decision_appends_explicit_solution_memory_status(
 
     assert result.decision_path.exists()
     assert result.decision_record.candidate_status == "human_accepted"
+    persisted_decision = json.loads(result.decision_path.read_text(encoding="utf-8"))
+    assert persisted_decision["artifact_paths"]["human_decision"] == str(result.decision_path)
+    assert persisted_decision["decision_hash"] == stable_record_hash(
+        {
+            key: value
+            for key, value in persisted_decision.items()
+            if key != "decision_hash"
+        }
+    )
     records = load_solution_database(run_dir)
     assert [record.candidate_status for record in records] == [
         "promotion_candidate",

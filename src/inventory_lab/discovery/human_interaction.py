@@ -65,6 +65,7 @@ def record_human_decision(
     candidate_status = "human_accepted" if decision == "accepted" else "human_rejected"
     input_artifact_ids = _input_artifact_ids(latest)
     payload: dict[str, Any] = {
+        "schema_version": 1,
         "human_decision_id": human_decision_id,
         "created_at": created_at,
         "candidate_id": candidate_id,
@@ -83,27 +84,16 @@ def record_human_decision(
         "artifact_paths": {},
         "decision_hash": "pending",
     }
+    store = DiscoveryArtifactStore(run_dir)
+    relative_path = Path("human_decisions") / f"{human_decision_id}.json"
+    decision_path = store.path_for(relative_path)
+    payload["artifact_paths"] = {"human_decision": str(decision_path)}
     payload["decision_hash"] = stable_record_hash(
         {key: value for key, value in payload.items() if key != "decision_hash"}
     )
     decision_record = HumanDecisionRecord.model_validate(payload)
-    store = DiscoveryArtifactStore(run_dir)
     decision_path = store.write_json(
-        Path("human_decisions") / f"{human_decision_id}.json",
-        decision_record,
-        hidden_seed_ids=hidden_seed_ids,
-        scan_for_seed_leaks=True,
-    )
-    decision_record = decision_record.model_copy(
-        update={
-            "artifact_paths": {
-                **decision_record.artifact_paths,
-                "human_decision": str(decision_path),
-            }
-        }
-    )
-    store.write_json(
-        Path("human_decisions") / f"{human_decision_id}.json",
+        relative_path,
         decision_record,
         hidden_seed_ids=hidden_seed_ids,
         scan_for_seed_leaks=True,
