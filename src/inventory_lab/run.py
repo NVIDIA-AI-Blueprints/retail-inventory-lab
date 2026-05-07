@@ -1020,10 +1020,11 @@ def run_discover_plan_candidates(
     candidate_budget: int = 4,
     combine: bool = True,
     user_preference_tags: list[str] | None = None,
+    baseline_pack: str | Path | None = None,
     nat_mode: str | None = None,
     nat_workflow_config: str | Path | None = None,
 ) -> Any:
-    """Write local selector and optional combination artifacts for Phase 3."""
+    """Write local selector, combination, prompt, and task-packet artifacts."""
     from inventory_lab.discovery.planning import run_discover_plan_candidates as _run
 
     return _run(
@@ -1034,6 +1035,7 @@ def run_discover_plan_candidates(
         candidate_budget=candidate_budget,
         combine=combine,
         user_preference_tags=user_preference_tags,
+        baseline_pack=Path(baseline_pack) if baseline_pack is not None else None,
         nat_mode=_normalize_nat_mode(nat_mode),
         nat_workflow_config=Path(nat_workflow_config) if nat_workflow_config is not None else None,
     )

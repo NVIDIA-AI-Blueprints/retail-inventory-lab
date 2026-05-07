@@ -314,6 +314,12 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert result.selector_decision_path.exists()
     assert result.combination_plan_path is not None
     assert result.combination_plan_path.exists()
+    assert result.task_packet_path is not None
+    assert result.task_packet_path.exists()
+    assert result.prompt_path is not None
+    assert result.prompt_path.exists()
+    assert result.prompt_metadata_path is not None
+    assert result.prompt_metadata_path.exists()
 
     mutation_kinds = {node.mutation_kind for node in result.nodes}
     assert {"param_mutation", "template_mutation", "config_search", "repair", "llm_edit"} <= (
@@ -334,6 +340,8 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert summary["phase3_artifacts"]["selector_decision_path"] == str(
         result.selector_decision_path
     )
+    assert summary["phase5_artifacts"]["task_packet_path"] == str(result.task_packet_path)
+    assert summary["phase5_artifacts"]["prompt_path"] == str(result.prompt_path)
 
     resumed = run_discovery_runner(
         config,

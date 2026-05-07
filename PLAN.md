@@ -2,19 +2,19 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 4: NAT Optional Layer
+**Current Phase:** Phase 5: Prompt And Task Packet Generation
 
-**Current Status:** Completed. Phase 4 acceptance criteria passed with optional
-NAT workflow configs, thin offline adapters, trace records, permission checks,
-disabled/local fallback behavior, UI copilot trace metadata, no live NAT/network
-requirement, and no simulator/evaluator/rollout semantic changes. Phase 5 is
-waiting for explicit human approval to start.
+**Current Status:** In Progress. Phase 5 has explicit human approval and is
+adding reproducible, seed-redacted prompt and `CodingTaskPacket` artifacts from
+baseline evidence, ideas, selector decisions, governance constraints, and the
+candidate API contract. Phase 4 acceptance remains complete; Phase 6 is waiting
+for Phase 5 closeout.
 
 **Temporary Config Reminder:** `configs/simulator/gpu_batched.yaml` is currently
 set to `device: cpu` for CPU-only validation. Change it back to the GPU target
 before running GPU-backed baseline/discovery experiments.
 
-**Next Phase:** Phase 5: Prompt And Task Packet Generation
+**Next Phase:** Phase 6: Hard Review Gate
 
 **Tracking Rule:** Update the phase table and each phase status as work lands.
 Do not mark a phase complete until its acceptance criteria and validation
@@ -302,7 +302,7 @@ Config changes:
 | Phase 2: Baseline Intake | Completed | `discover-baseline` writes reproducible, NAT-free baseline evidence packs with score, resolved config, command, budget, and seed-redacted artifacts. |
 | Phase 3: Ideas, Selector, Combination | Completed | Local idea, selector, and combination artifacts now flow through standalone commands and resume-aware discovery runner candidate planning. |
 | Phase 4: NAT Optional Layer | Completed | Optional NAT configs, offline adapters, traces, permission checks, and fallback behavior landed without changing simulator/evaluator semantics. |
-| Phase 5: Prompt And Task Packet Generation | Pending | Depends on ideas, selector, and NAT/fallback adapters. |
+| Phase 5: Prompt And Task Packet Generation | In Progress | Prompt and task-packet artifacts are being wired into candidate planning and runner outputs. |
 | Phase 6: Hard Review Gate | Pending | Expands existing static scan/runtime guard into review records. |
 | Phase 7: Evaluation Cascade And Multi-Objective Scoring | Pending | Builds on review records and gate artifacts. |
 | Phase 8: Analysis, Solution Memory, Promotion, Human Interaction | Pending | Final integration and tracking phase. |
@@ -415,7 +415,7 @@ Config changes:
 
 ### Phase 5: Prompt And Task Packet Generation
 
-- Status: Pending.
+- Status: In Progress.
 - Goal: produce reproducible, seed-redacted prompts and `CodingTaskPacket`
   artifacts from baseline evidence, selected ideas, winners/failures, review
   feedback, governance constraints, candidate API, and allowed mutation surface.

@@ -1,0 +1,340 @@
+"""Phase 5 prompt and coding task-packet artifact tests."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+from inventory_lab.discovery.artifacts import (
+    DiscoveryArtifactSeedLeakError,
+    DiscoveryArtifactStore,
+)
+from inventory_lab.discovery.ideas import create_idea_record, write_idea_records
+from inventory_lab.discovery.models import (
+    BaselineComparison,
+    BaselineEvidencePack,
+    CodingTaskPacket,
+    GateResult,
+    IdeaRecord,
+    SelectorDecision,
+)
+from inventory_lab.discovery.selector import EvidenceBackedSelector, write_selector_decision
+from inventory_lab.discovery.task_packets import (
+    TaskPacketBoundaryError,
+    write_task_packet_for_selector_decision,
+)
+from inventory_lab.run import run_discover_plan_candidates
+
+NOW = "2026-05-06T00:00:00+00:00"
+
+
+def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir = tmp_path / "phase5_run"
+    baseline_path = _write_baseline_pack(run_dir)
+    ideas, decision = _write_ideas_and_selector(run_dir)
+
+    first = write_task_packet_for_selector_decision(
+        config,
+        run_dir=run_dir,
+        ideas=ideas,
+        selector_decision=decision,
+        baseline_pack_path=baseline_path,
+        created_at=NOW,
+    )
+    second = write_task_packet_for_selector_decision(
+        config,
+        run_dir=run_dir,
+        ideas=ideas,
+        selector_decision=decision,
+        baseline_pack_path=baseline_path,
+        created_at=NOW,
+    )
+
+    packet = DiscoveryArtifactStore(run_dir).read_json(
+        f"task_packets/{first.task_packet.task_packet_id}.json",
+        CodingTaskPacket,
+    )
+    prompt_metadata = json.loads(first.prompt_metadata_path.read_text(encoding="utf-8"))
+    prompt_markdown = first.prompt_path.read_text(encoding="utf-8")
+
+    assert first.task_packet == second.task_packet
+    assert first.task_packet_path == second.task_packet_path
+    assert packet.task_packet_id == first.task_packet.task_packet_id
+    assert packet.baseline_pack_id == "baseline_pack_001"
+    assert packet.allowed_mutation_surface == ["candidate_policy", "candidate_config"]
+    assert packet.candidate_api_contract["action_shape"] == "(B, 37)"
+    assert packet.candidate_metadata_template["mdp_declaration"]["objective_function"] == {
+        "training_proxy": None,
+        "final_metric": "mean_total_cost",
+        "changes": [],
+    }
+    assert packet.review_gate_requirements["no_hidden_seed_access"] is True
+    assert packet.governance_constraints["no_simulator_semantic_changes"] is True
+    assert packet.evaluation_plan["candidate_visible_gates"][0]["seed_split"] == "search"
+    assert "999991" not in prompt_markdown
+    assert prompt_metadata["prompt_hash"] == packet.prompt_hash
+
+
+def test_plan_candidates_writes_prompt_and_task_packet(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir = tmp_path / "plan_candidates_run"
+    baseline_path = _write_baseline_pack(run_dir)
+    ideas, _decision = _write_ideas_and_selector(run_dir)
+
+    result = run_discover_plan_candidates(
+        config,
+        run_dir=run_dir,
+        idea_ids=[idea.idea_id for idea in ideas],
+        idea_budget=2,
+        candidate_budget=1,
+        combine=True,
+        baseline_pack=baseline_path,
+    )
+
+    assert result.task_packet_bundle is not None
+    assert result.task_packet_bundle.prompt_path.exists()
+    assert result.task_packet_bundle.prompt_metadata_path.exists()
+    assert result.task_packet_bundle.task_packet_path.exists()
+    assert result.task_packet_bundle.task_packet.selector_decision_id == (
+        result.selector_decision.selector_decision_id
+    )
+    assert result.task_packet_bundle.task_packet.ablation_plan_id is not None
+
+
+def test_task_packet_seed_scan_rejects_hidden_seed_in_prompt_context(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir = tmp_path / "leaking_run"
+    idea = _idea("idea_leak", mechanism="accidentally references hidden seed 999991")
+    decision = EvidenceBackedSelector(idea_budget=1).select(
+        ideas=[idea],
+        input_artifact_ids=["idea_leak"],
+        created_at=NOW,
+    )
+
+    with pytest.raises(DiscoveryArtifactSeedLeakError, match="999991"):
+        write_task_packet_for_selector_decision(
+            config,
+            run_dir=run_dir,
+            ideas=[idea],
+            selector_decision=decision,
+            created_at=NOW,
+        )
+
+
+def test_task_packet_rejects_simulator_semantic_mutation_surface(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir = tmp_path / "semantic_drift_run"
+    idea = _idea(
+        "idea_modeling",
+        mutation_surface=["simulator_transition"],
+        mechanism="change simulator transition order",
+    )
+    decision = EvidenceBackedSelector(idea_budget=1).select(
+        ideas=[idea],
+        input_artifact_ids=["idea_modeling"],
+        created_at=NOW,
+    )
+
+    with pytest.raises(TaskPacketBoundaryError, match="disallowed mutation surface"):
+        write_task_packet_for_selector_decision(
+            config,
+            run_dir=run_dir,
+            ideas=[idea],
+            selector_decision=decision,
+            created_at=NOW,
+        )
+
+
+def _idea(
+    idea_id: str,
+    *,
+    mutation_surface: list[str] | None = None,
+    mechanism: str | None = None,
+) -> IdeaRecord:
+    return create_idea_record(
+        idea_id=idea_id,
+        created_at=NOW,
+        source="baseline_pack_001",
+        mechanism=mechanism or f"{idea_id} candidate-local policy mechanism",
+        expected_kpi_impact={"mean_total_cost": "decrease"},
+        novelty_diversity_tag="centralized_mlp",
+        risk="low",
+        mutation_surface=mutation_surface or ["candidate_policy"],
+        prior_evidence_artifact_ids=["baseline_pack_001"],
+        evaluation_cost_estimate={"gate": "search"},
+        ablation_requirements=["single_idea"],
+    )
+
+
+def _write_ideas_and_selector(run_dir: Path) -> tuple[list[IdeaRecord], SelectorDecision]:
+    store = DiscoveryArtifactStore(run_dir)
+    ideas = [
+        _idea("idea_policy"),
+        _idea("idea_config", mutation_surface=["candidate_config"]),
+    ]
+    write_idea_records(store, ideas, hidden_seed_ids=[999_991])
+    decision = EvidenceBackedSelector(idea_budget=2).select(
+        ideas=ideas,
+        input_artifact_ids=["baseline_pack_001", "ideas/index.jsonl"],
+        created_at=NOW,
+    )
+    write_selector_decision(store, decision, hidden_seed_ids=[999_991])
+    return ideas, decision
+
+
+def _write_baseline_pack(run_dir: Path) -> Path:
+    pack = BaselineEvidencePack(
+        baseline_pack_id="baseline_pack_001",
+        created_at=NOW,
+        objective={"primary_metric": "mean_total_cost", "direction": "minimize"},
+        constraints={"mutation_surface": ["candidate_policy", "candidate_config"]},
+        scenario="baseline_structure",
+        scenario_config_snapshot_path="baseline/resolved_config.json",
+        baseline_policy_ref="configs/policies/ss_policy.yaml",
+        baseline_policy_kind="sS",
+        allowed_mutation_surface=["candidate_policy", "candidate_config"],
+        evaluation_budget={"gate": "baseline_smoke", "seed_split": "search"},
+        seed_split_summaries={
+            "search": {"candidate_visible": True, "seed_count": 1},
+            "validation": {"candidate_visible": True, "seed_count": 1},
+            "promotion": {"candidate_visible": False, "seed_count": 2},
+        },
+        metrics={"mean_total_cost": 10.0, "fill_rate": 1.0},
+        component_kpis={"fill_rate": 1.0},
+        baseline_comparisons=[
+            BaselineComparison(
+                baseline_id="ss_policy",
+                delta_mean_total_cost=0.0,
+                percent_delta_mean_total_cost=0.0,
+                common_random_numbers=True,
+            )
+        ],
+        gate_results=[
+            GateResult(
+                name="baseline_smoke",
+                runtime_sec=0.1,
+                peak_memory_bytes=0,
+                status="passed",
+            )
+        ],
+        hardware={"device": "cpu"},
+        commands=[{"name": "discover-baseline"}],
+        artifact_paths={"score": "baseline/score.json"},
+        baseline_policy_hash="hash-baseline",
+        resolved_config_hash="hash-config",
+        score_hash="hash-score",
+        pack_hash="hash-pack",
+    )
+    store = DiscoveryArtifactStore(run_dir)
+    return store.write_json(
+        "baseline/baseline_evidence_pack.json",
+        pack,
+        hidden_seed_ids=[999_991],
+        scan_for_seed_leaks=True,
+    )
+
+
+def _write_yaml(path: Path, payload: dict) -> Path:
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _seed_bundle(
+    tmp_path: Path,
+    *,
+    name: str,
+    split: str,
+    visible: bool,
+    seeds: list[int],
+) -> Path:
+    return _write_yaml(
+        tmp_path / f"{name}.yaml",
+        {
+            "name": name,
+            "split": split,
+            "candidate_visible": visible,
+            "common_random_numbers": True,
+            "deterministic_stream_replay": True,
+            "seed_ids": seeds,
+            "num_envs": 1,
+            "episode_horizon": 1,
+        },
+    )
+
+
+def _discovery_config(tmp_path: Path) -> Path:
+    search = _seed_bundle(
+        tmp_path,
+        name="search_test",
+        split="search",
+        visible=True,
+        seeds=[11],
+    )
+    validation = _seed_bundle(
+        tmp_path,
+        name="validation_test",
+        split="validation",
+        visible=True,
+        seeds=[33],
+    )
+    promotion = _seed_bundle(
+        tmp_path,
+        name="hidden_promotion_test",
+        split="promotion",
+        visible=False,
+        seeds=[999_991, 999_992],
+    )
+    return _write_yaml(
+        tmp_path / "discovery_phase5.yaml",
+        {
+            "name": "discovery_phase5_test",
+            "schema_version": 1,
+            "artifact_root": "artifacts/discovery",
+            "target": {
+                "scenario": "baseline_structure",
+                "experiment": "configs/experiments/baseline_experiment.yaml",
+                "primary_metric": "mean_total_cost",
+            },
+            "candidate": {
+                "family": "direct_policy",
+                "representations": ["centralized_mlp", "decentralized_mlp", "gnn_policy"],
+                "action_shape": "(B, 37)",
+                "allowed_imports": ["torch"],
+                "mutation_scope": ["candidate_policy", "candidate_config"],
+            },
+            "seeds": {
+                "search": str(search),
+                "validation": str(validation),
+                "promotion": str(promotion),
+                "common_random_numbers": True,
+            },
+            "gates": [
+                {
+                    "name": "static_scan",
+                    "kind": "static_scan",
+                    "seed_split": "search",
+                    "budget": {
+                        "timeout_sec": 5,
+                        "memory_bytes": -1,
+                        "device": "cpu",
+                    },
+                },
+                {
+                    "name": "held_out_promotion",
+                    "kind": "held_out_promotion",
+                    "seed_split": "promotion",
+                    "budget": {
+                        "timeout_sec": 20,
+                        "memory_bytes": -1,
+                        "device": "cpu",
+                    },
+                },
+            ],
+        },
+    )

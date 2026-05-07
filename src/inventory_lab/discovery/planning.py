@@ -24,6 +24,7 @@ from .selector import (
     candidate_evidence_from_runner_node,
     write_selector_decision,
 )
+from .task_packets import TaskPacketArtifactBundle, write_task_packet_for_selector_decision
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,7 @@ class DiscoveryPlanCandidatesResult:
     selector_decision_path: Path
     combination_plan: IdeaCombinationPlan | None
     combination_plan_path: Path | None
+    task_packet_bundle: TaskPacketArtifactBundle | None
     nat_result: OptionalNatWorkflowResult | None = None
 
 
@@ -48,6 +50,7 @@ def run_discover_plan_candidates(
     candidate_budget: int = 4,
     combine: bool = True,
     user_preference_tags: list[str] | None = None,
+    baseline_pack: Path | None = None,
     nat_mode: NatMode | None = None,
     nat_workflow_config: Path | None = None,
 ) -> DiscoveryPlanCandidatesResult:
@@ -113,6 +116,13 @@ def run_discover_plan_candidates(
         decision,
         hidden_seed_ids=hidden_seed_ids,
     )
+    task_packet_bundle = write_task_packet_for_selector_decision(
+        discovery_config_path,
+        run_dir=run_dir,
+        selector_decision=decision,
+        ideas=ideas,
+        baseline_pack_path=baseline_pack,
+    )
     return DiscoveryPlanCandidatesResult(
         run_dir=run_dir,
         ideas=ideas,
@@ -120,6 +130,7 @@ def run_discover_plan_candidates(
         selector_decision_path=selector_decision_path,
         combination_plan=combination_plan,
         combination_plan_path=combination_plan_path,
+        task_packet_bundle=task_packet_bundle,
         nat_result=nat_result,
     )
 

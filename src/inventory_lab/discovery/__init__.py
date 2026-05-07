@@ -76,6 +76,12 @@ from .selector import (
     load_latest_selector_decision,
     write_selector_decision,
 )
+from .task_packets import (
+    TaskPacketArtifactBundle,
+    TaskPacketBoundaryError,
+    build_coding_task_packet,
+    write_task_packet_for_selector_decision,
+)
 
 __all__ = [
     "AnalysisReport",
@@ -114,8 +120,11 @@ __all__ = [
     "SelectorCandidateEvidence",
     "SelectorDecision",
     "SolutionDatabaseRecord",
+    "TaskPacketArtifactBundle",
+    "TaskPacketBoundaryError",
     "TrainableCandidate",
     "build_champion_promotion_package",
+    "build_coding_task_packet",
     "build_experiment_tree_from_runner",
     "candidate_evidence_from_runner_node",
     "create_idea_record",
@@ -142,4 +151,5 @@ __all__ = [
     "write_idea_records",
     "write_nat_trace_record",
     "write_selector_decision",
+    "write_task_packet_for_selector_decision",
 ]

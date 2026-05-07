@@ -11,6 +11,7 @@ Commands
 - ``inventory-lab discover-evaluate <discovery.yaml> --candidate <path|builtin:id>``
 - ``inventory-lab discover-suggest <discovery.yaml>``
 - ``inventory-lab discover-plan-candidates <discovery.yaml>``
+  (selector, combinations, prompts, and task packets)
 - ``inventory-lab discover-run <discovery.yaml>``
 - ``inventory-lab discover-promote <run-dir> <candidate-node-id>``
 - ``inventory-lab artifact-browser [artifact-root] [--port PORT]``
@@ -505,11 +506,20 @@ def discover_plan_candidates(
         list[str] | None,
         typer.Option("--user-preference-tag", help="Preference tag for selector ranking."),
     ] = None,
+    baseline_pack: Annotated[
+        Path | None,
+        typer.Option(
+            "--baseline-pack",
+            help="Optional baseline_evidence_pack.json to cite in task packets.",
+            exists=True,
+            readable=True,
+        ),
+    ] = None,
     nat: NatModeOpt = "disabled",
     nat_workflow_config: NatWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Write Phase 3 selector and compatible combination artifacts."""
+    """Write selector, combination, prompt, and task-packet artifacts."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discover_plan_candidates
 
@@ -522,6 +532,7 @@ def discover_plan_candidates(
             candidate_budget=candidate_budget,
             combine=combine,
             user_preference_tags=user_preference_tag,
+            baseline_pack=baseline_pack,
             nat_mode=nat,
             nat_workflow_config=nat_workflow_config,
         )
@@ -531,6 +542,9 @@ def discover_plan_candidates(
         )
         if result.combination_plan_path is not None:
             console.print(f"Combination plan: {result.combination_plan_path}")
+        if result.task_packet_bundle is not None:
+            console.print(f"Prompt: {result.task_packet_bundle.prompt_path}")
+            console.print(f"Task packet: {result.task_packet_bundle.task_packet_path}")
     except Exception as exc:
         console.print(f"[red]Discovery candidate planning failed:[/red] {exc}")
         raise typer.Exit(code=1) from None
