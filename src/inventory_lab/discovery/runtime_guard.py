@@ -13,12 +13,14 @@ import signal
 import socket
 import subprocess
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from types import FrameType
 from typing import Any
 
 from inventory_lab.discovery.models import FailureCategory
+
+_MISSING = object()
 
 
 class CandidateExecutionError(RuntimeError):
@@ -49,8 +51,16 @@ class CandidateRuntimeGuard:
     _original_rmdir: Any | None = None
     _original_os_open: Any | None = None
 
-    def __init__(self, artifact_dir: Path) -> None:
+    def __init__(
+        self,
+        artifact_dir: Path,
+        *,
+        allowed_read_paths: Iterable[Path] = (),
+        allowed_read_roots: Iterable[Path] = (),
+    ) -> None:
         self.artifact_root = artifact_dir.resolve()
+        self.allowed_read_roots = _resolve_unique_paths((self.artifact_root, *allowed_read_roots))
+        self.allowed_read_paths = _resolve_unique_paths(allowed_read_paths)
         self._install_depth = 0
 
     def __enter__(self) -> CandidateRuntimeGuard:
@@ -78,20 +88,31 @@ class CandidateRuntimeGuard:
                 yield
             return
 
-        previous = getattr(type(self)._thread_local, "artifact_root", None)
+        previous_root = getattr(type(self)._thread_local, "artifact_root", _MISSING)
+        previous_read_roots = getattr(type(self)._thread_local, "read_roots", _MISSING)
+        previous_read_paths = getattr(type(self)._thread_local, "read_paths", _MISSING)
         type(self)._thread_local.artifact_root = self.artifact_root
+        type(self)._thread_local.read_roots = self.allowed_read_roots
+        type(self)._thread_local.read_paths = self.allowed_read_paths
         try:
             yield
         finally:
-            if previous is None:
-                with contextlib.suppress(AttributeError):
-                    del type(self)._thread_local.artifact_root
-            else:
-                type(self)._thread_local.artifact_root = previous
+            _restore_thread_local_attr(type(self)._thread_local, "artifact_root", previous_root)
+            _restore_thread_local_attr(type(self)._thread_local, "read_roots", previous_read_roots)
+            _restore_thread_local_attr(type(self)._thread_local, "read_paths", previous_read_paths)
 
     @classmethod
     def _active_artifact_root(cls) -> Path | None:
         return getattr(cls._thread_local, "artifact_root", None)
+
+    @classmethod
+    def _active_path_limits(cls) -> tuple[Path, tuple[Path, ...], tuple[Path, ...]] | None:
+        artifact_root = cls._active_artifact_root()
+        if artifact_root is None:
+            return None
+        read_roots = getattr(cls._thread_local, "read_roots", (artifact_root,))
+        read_paths = getattr(cls._thread_local, "read_paths", ())
+        return artifact_root, read_roots, read_paths
 
     @classmethod
     def _install(cls) -> None:
@@ -109,9 +130,9 @@ class CandidateRuntimeGuard:
         cls._original_os_open = os.open
 
         def guarded_open(file: Any, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
-            artifact_root = cls._active_artifact_root()
-            if artifact_root is not None:
-                _check_write_path(file, mode, artifact_root)
+            path_limits = cls._active_path_limits()
+            if path_limits is not None:
+                _check_candidate_path(file, mode, *path_limits)
             assert cls._original_open is not None
             return cls._original_open(file, mode, *args, **kwargs)
 
@@ -132,9 +153,9 @@ class CandidateRuntimeGuard:
             return cls._original_popen(*args, **kwargs)
 
         def guarded_path_open(path_self: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
-            artifact_root = cls._active_artifact_root()
-            if artifact_root is not None:
-                _check_write_path(path_self, mode, artifact_root)
+            path_limits = cls._active_path_limits()
+            if path_limits is not None:
+                _check_candidate_path(path_self, mode, *path_limits)
             assert cls._original_path_open is not None
             return cls._original_path_open(path_self, mode, *args, **kwargs)
 
@@ -196,10 +217,15 @@ class CandidateRuntimeGuard:
             *args: Any,
             **kwargs: Any,
         ) -> int:
-            artifact_root = cls._active_artifact_root()
+            path_limits = cls._active_path_limits()
             write_flags = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
-            if artifact_root is not None and flags & write_flags:
-                _check_artifact_path(Path(path), artifact_root)
+            if path_limits is not None:
+                artifact_root, read_roots, read_paths = path_limits
+                candidate_path = _candidate_path_from_file(path, "filesystem access")
+                if flags & write_flags:
+                    _check_artifact_path(candidate_path, artifact_root)
+                else:
+                    _check_allowed_read_path(candidate_path, read_roots, read_paths)
             assert cls._original_os_open is not None
             return cls._original_os_open(path, flags, mode, *args, **kwargs)
 
@@ -245,9 +271,18 @@ class CandidateRuntimeGuard:
 
 
 @contextlib.contextmanager
-def candidate_runtime_guard(artifact_dir: Path) -> Iterator[None]:
-    """Block process/network calls and out-of-artifact writes in candidate code."""
-    guard = CandidateRuntimeGuard(artifact_dir)
+def candidate_runtime_guard(
+    artifact_dir: Path,
+    *,
+    allowed_read_paths: Iterable[Path] = (),
+    allowed_read_roots: Iterable[Path] = (),
+) -> Iterator[None]:
+    """Block process/network calls and out-of-bound filesystem access."""
+    guard = CandidateRuntimeGuard(
+        artifact_dir,
+        allowed_read_paths=allowed_read_paths,
+        allowed_read_roots=allowed_read_roots,
+    )
     with guard.candidate_call():
         yield
 
@@ -273,9 +308,60 @@ def time_limit(timeout_sec: int) -> Iterator[None]:
             signal.setitimer(signal.ITIMER_REAL, previous_timer[0], previous_timer[1])
 
 
-def _check_write_path(file: Any, mode: str, artifact_root: Path) -> None:
-    if any(flag in mode for flag in ("w", "a", "x", "+")):
-        _check_artifact_path(Path(file), artifact_root)
+def _restore_thread_local_attr(
+    thread_local: threading.local,
+    name: str,
+    previous: object,
+) -> None:
+    if previous is _MISSING:
+        with contextlib.suppress(AttributeError):
+            delattr(thread_local, name)
+    else:
+        setattr(thread_local, name, previous)
+
+
+def _resolve_unique_paths(paths: Iterable[Path]) -> tuple[Path, ...]:
+    resolved: list[Path] = []
+    seen: set[Path] = set()
+    for path in paths:
+        resolved_path = Path(path).resolve()
+        if resolved_path not in seen:
+            resolved.append(resolved_path)
+            seen.add(resolved_path)
+    return tuple(resolved)
+
+
+def _check_candidate_path(
+    file: Any,
+    mode: str,
+    artifact_root: Path,
+    read_roots: tuple[Path, ...],
+    read_paths: tuple[Path, ...],
+) -> None:
+    path = _candidate_path_from_file(file, "filesystem access")
+    if _mode_allows_write(mode):
+        _check_artifact_path(path, artifact_root)
+        return
+    _check_allowed_read_path(path, read_roots, read_paths)
+
+
+def _mode_allows_write(mode: str) -> bool:
+    return any(flag in mode for flag in ("w", "a", "x", "+"))
+
+
+def _candidate_path_from_file(file: Any, action: str) -> Path:
+    if isinstance(file, int):
+        raise CandidateExecutionError(
+            "forbidden_side_effect",
+            f"candidate attempted {action} through a raw file descriptor",
+        )
+    try:
+        return Path(file)
+    except TypeError as exc:
+        raise CandidateExecutionError(
+            "forbidden_side_effect",
+            f"candidate attempted unsupported {action} target: {type(file).__name__}",
+        ) from exc
 
 
 def _check_artifact_path(path: Path, artifact_root: Path) -> None:
@@ -287,6 +373,26 @@ def _check_artifact_path(path: Path, artifact_root: Path) -> None:
             "forbidden_side_effect",
             f"candidate attempted write outside artifact directory: {resolved}",
         ) from exc
+
+
+def _check_allowed_read_path(
+    path: Path,
+    allowed_roots: tuple[Path, ...],
+    allowed_paths: tuple[Path, ...],
+) -> None:
+    resolved = path.resolve()
+    if resolved in allowed_paths:
+        return
+    for root in allowed_roots:
+        try:
+            resolved.relative_to(root)
+            return
+        except ValueError:
+            continue
+    raise CandidateExecutionError(
+        "hidden_seed_access",
+        f"candidate attempted read outside candidate-visible paths: {resolved}",
+    )
 
 
 __all__ = [

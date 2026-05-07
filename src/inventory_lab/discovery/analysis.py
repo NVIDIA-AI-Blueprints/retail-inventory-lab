@@ -48,6 +48,8 @@ from inventory_lab.discovery.solution_db import (
 )
 
 _HIDDEN_SEED_TOKEN = "[hidden_promotion_seed]"
+_HIDDEN_PATH_TOKEN = "[REDACTED_HIDDEN_PATH]"
+_HIDDEN_PATH_MARKERS = ("hidden_promotion", "hidden_stress")
 _SAFE_PATH_RE = re.compile(r"[^0-9A-Za-z._-]+")
 _STATIC_FAILURE_CATEGORIES = {
     "static_check_failed",
@@ -206,11 +208,11 @@ def _write_analysis_artifacts_for_mock(
             hidden_seed_ids=hidden_seed_ids,
             scan_for_seed_leaks=True,
         )
-        markdown = _redact_hidden_seeds(
+        markdown = _redact_hidden_details(
             _render_markdown_report(report),
             hidden_seed_ids,
         )
-        _assert_no_hidden_seed_leaks(markdown, hidden_seed_ids, artifact_name="report.md")
+        _assert_no_hidden_detail_leaks(markdown, hidden_seed_ids, artifact_name="report.md")
         markdown_report_path = store.path_for(relative_dir / "report.md")
         markdown_report_path.parent.mkdir(parents=True, exist_ok=True)
         markdown_report_path.write_text(markdown, encoding="utf-8")
@@ -439,7 +441,7 @@ def _build_analysis_report(
             credible,
         ),
     }
-    payload = _redact_hidden_seeds(payload, hidden_seed_ids)
+    payload = _redact_hidden_details(payload, hidden_seed_ids)
     payload["analysis_hash"] = _stable_hash(
         {key: value for key, value in payload.items() if key != "analysis_hash"}
     )
@@ -492,7 +494,7 @@ def _build_solution_record(
         "interesting_failure_tags": _interesting_failure_tags(loaded, report),
         "promotion_review_id": _promotion_review_id(loaded),
     }
-    payload = _redact_hidden_seeds(payload, hidden_seed_ids)
+    payload = _redact_hidden_details(payload, hidden_seed_ids)
     payload["record_hash"] = stable_record_hash(
         {k: v for k, v in payload.items() if k != "record_hash"}
     )
@@ -526,6 +528,7 @@ def _write_analysis_summary(
         "failure_category_counts": dict(sorted(failure_counts.items())),
         "candidate_groups": _candidate_groups(candidate_results),
     }
+    payload = _redact_hidden_details(payload, hidden_seed_ids)
     store = DiscoveryArtifactStore(run_dir)
     return store.write_json(
         "analysis_summary.json",
@@ -1136,7 +1139,7 @@ def _stable_hash(payload: Any) -> str:
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
-def _redact_hidden_seeds(value: Any, hidden_seed_ids: Iterable[int]) -> Any:
+def _redact_hidden_details(value: Any, hidden_seed_ids: Iterable[int]) -> Any:
     hidden = sorted(
         {int(seed) for seed in hidden_seed_ids},
         key=lambda seed: len(str(seed)),
@@ -1144,36 +1147,40 @@ def _redact_hidden_seeds(value: Any, hidden_seed_ids: Iterable[int]) -> Any:
     )
     if isinstance(value, Mapping):
         return {
-            _redact_hidden_seeds(key, hidden): _redact_hidden_seeds(nested, hidden)
+            _redact_hidden_details(key, hidden): _redact_hidden_details(nested, hidden)
             for key, nested in value.items()
         }
     if isinstance(value, list):
-        return [_redact_hidden_seeds(item, hidden) for item in value]
+        return [_redact_hidden_details(item, hidden) for item in value]
     if isinstance(value, tuple):
-        return [_redact_hidden_seeds(item, hidden) for item in value]
+        return [_redact_hidden_details(item, hidden) for item in value]
     if isinstance(value, int) and not isinstance(value, bool):
         return _HIDDEN_SEED_TOKEN if value in hidden else value
     if isinstance(value, str):
-        redacted = value
+        protected_seed_token = "\x00hidden_seed_token\x00"
+        redacted = value.replace(_HIDDEN_SEED_TOKEN, protected_seed_token)
         for seed in hidden:
-            redacted = re.sub(
-                rf"(?<![0-9A-Za-z._-]){re.escape(str(seed))}(?![0-9A-Za-z._-])",
-                _HIDDEN_SEED_TOKEN,
-                redacted,
-            )
-        return redacted
+            redacted = redacted.replace(str(seed), protected_seed_token)
+        for marker in _HIDDEN_PATH_MARKERS:
+            redacted = redacted.replace(marker, _HIDDEN_PATH_TOKEN)
+        return redacted.replace(protected_seed_token, _HIDDEN_SEED_TOKEN)
     return value
 
 
-def _assert_no_hidden_seed_leaks(
+def _assert_no_hidden_detail_leaks(
     payload: Any,
     hidden_seed_ids: Iterable[int],
     *,
     artifact_name: str,
 ) -> None:
-    leaked = find_seed_id_leaks(payload, hidden_seed_ids)
-    if leaked:
-        raise ValueError(f"{artifact_name} leaked hidden promotion seed IDs: {leaked}")
+    leaked_seeds = find_seed_id_leaks(payload, hidden_seed_ids)
+    if leaked_seeds:
+        raise ValueError(f"{artifact_name} leaked hidden promotion seed IDs: {leaked_seeds}")
+    rendered = payload if isinstance(payload, str) else json.dumps(payload, default=str)
+    rendered = rendered.replace(_HIDDEN_SEED_TOKEN, "")
+    leaked_markers = [marker for marker in _HIDDEN_PATH_MARKERS if marker in rendered]
+    if leaked_markers:
+        raise ValueError(f"{artifact_name} leaked hidden path markers: {leaked_markers}")
 
 
 __all__ = [

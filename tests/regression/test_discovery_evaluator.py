@@ -15,7 +15,7 @@ from inventory_lab.discovery.evaluator import (
     load_discovery_config,
     run_discover_evaluate,
 )
-from inventory_lab.discovery.runtime_guard import CandidateExecutionError
+from inventory_lab.discovery.runtime_guard import CandidateExecutionError, candidate_runtime_guard
 from inventory_lab.discovery.static_scan import scan_candidate_file
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -340,6 +340,63 @@ class CandidatePolicy:
     assert result.score.status == "failed"
     assert result.score.failure_category == "forbidden_side_effect"
     assert "outside artifact directory" in (result.score.failure_reason or "")
+
+
+def test_candidate_artifact_context_rejects_hidden_seed_read_text(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        hidden_bundle = context.artifact_dir.parent.parent.parent / "hidden_promotion_test.yaml"
+        self.leaked = hidden_bundle.read_text(encoding="utf-8")
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+    )
+
+    result = run_discover_evaluate(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "hidden_read_rejected",
+    )
+
+    assert result.score.status == "failed"
+    assert result.score.failure_category == "hidden_seed_access"
+    assert "outside candidate-visible paths" in (result.score.failure_reason or "")
+
+
+def test_runtime_guard_rejects_evaluator_owned_path_open_reads(tmp_path: Path) -> None:
+    artifact_dir = tmp_path / "run" / "candidate" / "candidate_artifacts"
+    artifact_dir.mkdir(parents=True)
+    allowed = artifact_dir / "allowed.txt"
+    allowed.write_text("ok", encoding="utf-8")
+    evaluator_owned = tmp_path / "run" / "score.json"
+    evaluator_owned.write_text("hidden", encoding="utf-8")
+
+    with candidate_runtime_guard(artifact_dir):
+        assert allowed.read_text(encoding="utf-8") == "ok"
+        with (
+            pytest.raises(CandidateExecutionError) as exc_info,
+            evaluator_owned.open("r", encoding="utf-8") as handle,
+        ):
+            handle.read()
+
+    assert exc_info.value.category == "hidden_seed_access"
+    assert "outside candidate-visible paths" in exc_info.value.reason
 
 
 def test_candidate_factory_context_rejects_evaluator_owned_writes(tmp_path: Path) -> None:

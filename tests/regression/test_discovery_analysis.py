@@ -119,7 +119,10 @@ def test_discover_analyze_redacts_hidden_promotion_seed_ids(tmp_path: Path) -> N
         delta_mean_total_cost=0.0,
         review_status="accepted",
         failure_category="timeout",
-        failure_reason=f"input artifact mentioned hidden seed {HIDDEN_SEEDS[0]}",
+        failure_reason=(
+            f"input artifact mentioned hidden seed {HIDDEN_SEEDS[0]} at "
+            f"hidden_stress/scenario.yaml and hidden_promotion_{HIDDEN_SEEDS[0]}"
+        ),
     )
 
     result = run_discover_analyze(run_dir, nat_executor=MockNatExecutor())
@@ -136,7 +139,10 @@ def test_discover_analyze_redacts_hidden_promotion_seed_ids(tmp_path: Path) -> N
         text = path.read_text(encoding="utf-8")
         combined += text
         assert str(HIDDEN_SEEDS[0]) not in text
+        assert "hidden_stress/scenario.yaml" not in text
+        assert f"hidden_promotion_{HIDDEN_SEEDS[0]}" not in text
     assert "[hidden_promotion_seed]" in combined
+    assert "[REDACTED_HIDDEN_PATH]" in combined
 
 
 def _analysis_run(tmp_path: Path) -> Path:

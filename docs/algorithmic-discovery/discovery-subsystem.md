@@ -122,9 +122,11 @@ Phase 1 uses the minimum enforceable posture:
 - Load candidate code in-process only after an AST import allow-list and
   forbidden-symbol scan passes.
 - Deny `socket`, `subprocess`, multiprocessing launch helpers, network-capable
-  libraries, and filesystem writes outside the candidate artifact directory.
+  libraries, filesystem writes outside the candidate artifact directory, and
+  filesystem reads outside candidate-visible paths.
 - Monkey-patch runtime guards around socket creation, subprocess launch, and
-  filesystem-write APIs while candidate `reset()` and `act()` execute.
+  filesystem read/write APIs while candidate import, construction, `reset()`,
+  and `act()` execute.
 - Run each candidate behind a wall-clock timeout. CPU-only tests may use
   `signal.alarm`; CUDA evaluation should use a worker thread or process wrapper
   that can fail closed without leaving a live candidate in the rollout loop.

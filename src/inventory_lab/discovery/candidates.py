@@ -336,7 +336,7 @@ def _load_python_candidate(path: Path, context: CandidateContext) -> LoadedCandi
         raise CandidateExecutionError("import_failed", f"could not create import spec for {path}")
     module = importlib.util.module_from_spec(spec)
     try:
-        with candidate_runtime_guard(context.artifact_dir):
+        with candidate_runtime_guard(context.artifact_dir, allowed_read_paths=[path]):
             spec.loader.exec_module(module)
     except CandidateExecutionError:
         raise

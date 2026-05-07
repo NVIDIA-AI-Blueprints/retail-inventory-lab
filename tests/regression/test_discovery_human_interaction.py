@@ -74,11 +74,7 @@ def test_record_human_decision_appends_explicit_solution_memory_status(
     persisted_decision = json.loads(result.decision_path.read_text(encoding="utf-8"))
     assert persisted_decision["artifact_paths"]["human_decision"] == str(result.decision_path)
     assert persisted_decision["decision_hash"] == stable_record_hash(
-        {
-            key: value
-            for key, value in persisted_decision.items()
-            if key != "decision_hash"
-        }
+        {key: value for key, value in persisted_decision.items() if key != "decision_hash"}
     )
     records = load_solution_database(run_dir)
     assert [record.candidate_status for record in records] == [
