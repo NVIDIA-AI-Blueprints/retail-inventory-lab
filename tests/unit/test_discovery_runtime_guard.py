@@ -23,6 +23,12 @@ def test_concurrent_guard_instances_restore_originals_and_restrict_threads(
         "socket": socket.socket,
         "popen": subprocess.Popen,
         "path_open": Path.open,
+        "iterdir": Path.iterdir,
+        "glob": Path.glob,
+        "rglob": Path.rglob,
+        "exists": Path.exists,
+        "stat": Path.stat,
+        "lstat": Path.lstat,
         "write_text": Path.write_text,
         "write_bytes": Path.write_bytes,
         "mkdir": Path.mkdir,
@@ -59,6 +65,12 @@ def test_concurrent_guard_instances_restore_originals_and_restrict_threads(
     assert socket.socket is originals["socket"]
     assert subprocess.Popen is originals["popen"]
     assert Path.open is originals["path_open"]
+    assert Path.iterdir is originals["iterdir"]
+    assert Path.glob is originals["glob"]
+    assert Path.rglob is originals["rglob"]
+    assert Path.exists is originals["exists"]
+    assert Path.stat is originals["stat"]
+    assert Path.lstat is originals["lstat"]
     assert Path.write_text is originals["write_text"]
     assert Path.write_bytes is originals["write_bytes"]
     assert Path.mkdir is originals["mkdir"]
@@ -74,6 +86,8 @@ def test_runtime_guard_nested_install_restores_originals(tmp_path: Path) -> None
         "open": builtins.open,
         "socket": socket.socket,
         "path_open": Path.open,
+        "exists": Path.exists,
+        "lstat": Path.lstat,
     }
     outer_dir = tmp_path / "outer"
     inner_dir = tmp_path / "inner"
@@ -100,6 +114,8 @@ def test_runtime_guard_nested_install_restores_originals(tmp_path: Path) -> None
     assert builtins.open is originals["open"]
     assert socket.socket is originals["socket"]
     assert Path.open is originals["path_open"]
+    assert Path.exists is originals["exists"]
+    assert Path.lstat is originals["lstat"]
 
 
 def test_candidate_artifact_guard_rejects_evaluator_owned_artifacts(tmp_path: Path) -> None:
@@ -145,3 +161,42 @@ def test_candidate_artifact_guard_rejects_evaluator_owned_artifacts(tmp_path: Pa
             assert exc_info.value.category == "forbidden_side_effect"
 
     assert (artifact_dir / "allowed.txt").read_text(encoding="utf-8") == "ok"
+
+
+def test_candidate_artifact_guard_rejects_path_metadata_reads(tmp_path: Path) -> None:
+    run_dir = tmp_path / "eval"
+    artifact_dir = run_dir / "candidate_abc" / "candidate_artifacts"
+    artifact_dir.mkdir(parents=True)
+    allowed_file = artifact_dir / "allowed.txt"
+    allowed_file.write_text("ok", encoding="utf-8")
+    nested_dir = artifact_dir / "nested"
+    nested_dir.mkdir()
+    hidden_dir = tmp_path / "hidden"
+    hidden_dir.mkdir()
+    hidden_file = hidden_dir / "hidden_promotion_v1.yaml"
+    hidden_file.write_text("seed_ids: [999991]\n", encoding="utf-8")
+    guard = CandidateRuntimeGuard(artifact_dir)
+
+    with guard, guard.candidate_call():
+        assert allowed_file.exists()
+        assert allowed_file.stat().st_size == 2
+        assert allowed_file.lstat().st_size == 2
+        assert sorted(path.name for path in artifact_dir.iterdir()) == ["allowed.txt", "nested"]
+        assert [path.name for path in artifact_dir.glob("*.txt")] == ["allowed.txt"]
+        assert [path.name for path in artifact_dir.rglob("*.txt")] == ["allowed.txt"]
+
+        blocked_calls = (
+            hidden_file.exists,
+            hidden_file.stat,
+            hidden_file.lstat,
+            lambda: list(hidden_dir.iterdir()),
+            lambda: list(hidden_dir.glob("*.yaml")),
+            lambda: list(hidden_dir.rglob("*.yaml")),
+            lambda: list(artifact_dir.glob("../../hidden/*.yaml")),
+            lambda: list(artifact_dir.rglob("../hidden/*.yaml")),
+        )
+        for blocked_call in blocked_calls:
+            with pytest.raises(CandidateExecutionError) as exc_info:
+                blocked_call()
+            assert exc_info.value.category == "hidden_seed_access"
+            assert "outside candidate-visible paths" in exc_info.value.reason

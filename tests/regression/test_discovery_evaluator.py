@@ -379,6 +379,45 @@ class CandidatePolicy:
     assert "outside candidate-visible paths" in (result.score.failure_reason or "")
 
 
+def test_candidate_artifact_context_rejects_hidden_seed_path_metadata(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        seed_dir = context.artifact_dir.parent.parent.parent
+        self.leaked_names = [path.name for path in seed_dir.iterdir()]
+        hidden_bundle = seed_dir / "hidden_promotion_test.yaml"
+        self.hidden_exists = hidden_bundle.exists()
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+    )
+
+    result = run_discover_evaluate(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "hidden_metadata_rejected",
+    )
+
+    assert result.score.status == "failed"
+    assert result.score.failure_category == "hidden_seed_access"
+    assert "outside candidate-visible paths" in (result.score.failure_reason or "")
+
+
 def test_runtime_guard_rejects_evaluator_owned_path_open_reads(tmp_path: Path) -> None:
     artifact_dir = tmp_path / "run" / "candidate" / "candidate_artifacts"
     artifact_dir.mkdir(parents=True)

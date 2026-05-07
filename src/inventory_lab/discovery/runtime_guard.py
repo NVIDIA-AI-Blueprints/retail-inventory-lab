@@ -42,6 +42,12 @@ class CandidateRuntimeGuard:
     _original_socket: Any | None = None
     _original_popen: Any | None = None
     _original_path_open: Any | None = None
+    _original_iterdir: Any | None = None
+    _original_glob: Any | None = None
+    _original_rglob: Any | None = None
+    _original_exists: Any | None = None
+    _original_stat: Any | None = None
+    _original_lstat: Any | None = None
     _original_write_text: Any | None = None
     _original_write_bytes: Any | None = None
     _original_mkdir: Any | None = None
@@ -120,6 +126,12 @@ class CandidateRuntimeGuard:
         cls._original_socket = socket.socket
         cls._original_popen = subprocess.Popen
         cls._original_path_open = Path.open
+        cls._original_iterdir = Path.iterdir
+        cls._original_glob = Path.glob
+        cls._original_rglob = Path.rglob
+        cls._original_exists = Path.exists
+        cls._original_stat = Path.stat
+        cls._original_lstat = Path.lstat
         cls._original_write_text = Path.write_text
         cls._original_write_bytes = Path.write_bytes
         cls._original_mkdir = Path.mkdir
@@ -158,6 +170,46 @@ class CandidateRuntimeGuard:
                 _check_candidate_path(path_self, mode, *path_limits)
             assert cls._original_path_open is not None
             return cls._original_path_open(path_self, mode, *args, **kwargs)
+
+        def check_read_metadata(path_self: Path) -> None:
+            path_limits = cls._active_path_limits()
+            if path_limits is not None:
+                _, read_roots, read_paths = path_limits
+                _check_allowed_read_path(path_self, read_roots, read_paths)
+
+        def guarded_iterdir(path_self: Path, *args: Any, **kwargs: Any) -> Any:
+            check_read_metadata(path_self)
+            assert cls._original_iterdir is not None
+            return cls._original_iterdir(path_self, *args, **kwargs)
+
+        def guarded_glob(path_self: Path, pattern: str, *args: Any, **kwargs: Any) -> Any:
+            check_read_metadata(path_self)
+            if cls._active_path_limits() is not None:
+                _check_path_metadata_pattern(path_self, pattern)
+            assert cls._original_glob is not None
+            return cls._original_glob(path_self, pattern, *args, **kwargs)
+
+        def guarded_rglob(path_self: Path, pattern: str, *args: Any, **kwargs: Any) -> Any:
+            check_read_metadata(path_self)
+            if cls._active_path_limits() is not None:
+                _check_path_metadata_pattern(path_self, pattern)
+            assert cls._original_rglob is not None
+            return cls._original_rglob(path_self, pattern, *args, **kwargs)
+
+        def guarded_exists(path_self: Path, *args: Any, **kwargs: Any) -> bool:
+            check_read_metadata(path_self)
+            assert cls._original_exists is not None
+            return cls._original_exists(path_self, *args, **kwargs)
+
+        def guarded_stat(path_self: Path, *args: Any, **kwargs: Any) -> Any:
+            check_read_metadata(path_self)
+            assert cls._original_stat is not None
+            return cls._original_stat(path_self, *args, **kwargs)
+
+        def guarded_lstat(path_self: Path, *args: Any, **kwargs: Any) -> Any:
+            check_read_metadata(path_self)
+            assert cls._original_lstat is not None
+            return cls._original_lstat(path_self, *args, **kwargs)
 
         def guarded_write_text(path_self: Path, *args: Any, **kwargs: Any) -> int:
             artifact_root = cls._active_artifact_root()
@@ -233,6 +285,12 @@ class CandidateRuntimeGuard:
         socket.socket = guarded_socket
         subprocess.Popen = guarded_popen  # type: ignore[method-assign]
         Path.open = guarded_path_open
+        Path.iterdir = guarded_iterdir
+        Path.glob = guarded_glob
+        Path.rglob = guarded_rglob
+        Path.exists = guarded_exists
+        Path.stat = guarded_stat
+        Path.lstat = guarded_lstat
         Path.write_text = guarded_write_text
         Path.write_bytes = guarded_write_bytes
         Path.mkdir = guarded_mkdir
@@ -248,6 +306,12 @@ class CandidateRuntimeGuard:
         socket.socket = cls._original_socket
         subprocess.Popen = cls._original_popen  # type: ignore[method-assign]
         Path.open = cls._original_path_open
+        Path.iterdir = cls._original_iterdir
+        Path.glob = cls._original_glob
+        Path.rglob = cls._original_rglob
+        Path.exists = cls._original_exists
+        Path.stat = cls._original_stat
+        Path.lstat = cls._original_lstat
         Path.write_text = cls._original_write_text
         Path.write_bytes = cls._original_write_bytes
         Path.mkdir = cls._original_mkdir
@@ -260,6 +324,12 @@ class CandidateRuntimeGuard:
         cls._original_socket = None
         cls._original_popen = None
         cls._original_path_open = None
+        cls._original_iterdir = None
+        cls._original_glob = None
+        cls._original_rglob = None
+        cls._original_exists = None
+        cls._original_stat = None
+        cls._original_lstat = None
         cls._original_write_text = None
         cls._original_write_bytes = None
         cls._original_mkdir = None
@@ -324,7 +394,7 @@ def _resolve_unique_paths(paths: Iterable[Path]) -> tuple[Path, ...]:
     resolved: list[Path] = []
     seen: set[Path] = set()
     for path in paths:
-        resolved_path = Path(path).resolve()
+        resolved_path = _guard_resolve_path(Path(path))
         if resolved_path not in seen:
             resolved.append(resolved_path)
             seen.add(resolved_path)
@@ -365,7 +435,7 @@ def _candidate_path_from_file(file: Any, action: str) -> Path:
 
 
 def _check_artifact_path(path: Path, artifact_root: Path) -> None:
-    resolved = path.resolve()
+    resolved = _guard_resolve_path(path)
     try:
         resolved.relative_to(artifact_root)
     except ValueError as exc:
@@ -380,7 +450,7 @@ def _check_allowed_read_path(
     allowed_roots: tuple[Path, ...],
     allowed_paths: tuple[Path, ...],
 ) -> None:
-    resolved = path.resolve()
+    resolved = _guard_resolve_path(path)
     if resolved in allowed_paths:
         return
     for root in allowed_roots:
@@ -393,6 +463,19 @@ def _check_allowed_read_path(
         "hidden_seed_access",
         f"candidate attempted read outside candidate-visible paths: {resolved}",
     )
+
+
+def _guard_resolve_path(path: Path) -> Path:
+    return Path(os.path.realpath(os.fspath(path)))
+
+
+def _check_path_metadata_pattern(base_path: Path, pattern: str) -> None:
+    pattern_path = Path(pattern)
+    if pattern_path.is_absolute() or ".." in pattern_path.parts:
+        raise CandidateExecutionError(
+            "hidden_seed_access",
+            f"candidate attempted read outside candidate-visible paths: {base_path / pattern}",
+        )
 
 
 __all__ = [
