@@ -7,6 +7,7 @@ Commands
 - ``inventory-lab baseline <experiment.yaml>`` (alias for evaluate without checkpoint)
 - ``inventory-lab train <experiment.yaml>``
 - ``inventory-lab evaluate <experiment.yaml> [--checkpoint <path>]``
+- ``inventory-lab discover-baseline <discovery.yaml>``
 - ``inventory-lab discover-evaluate <discovery.yaml> --candidate <path|builtin:id>``
 - ``inventory-lab discover-run <discovery.yaml>``
 - ``inventory-lab discover-promote <run-dir> <candidate-node-id>``
@@ -278,6 +279,71 @@ def evaluate(
 # ---------------------------------------------------------------------------
 # discover-evaluate
 # ---------------------------------------------------------------------------
+
+
+@app.command("discover-baseline")
+def discover_baseline(
+    discovery_yaml: DiscoveryArg,
+    output: Annotated[
+        Path,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Output run directory for baseline evidence artifacts.",
+            file_okay=False,
+        ),
+    ],
+    gate: Annotated[
+        str | None,
+        typer.Option(
+            "--gate",
+            help=(
+                "Optional rollout gate name. Defaults to baseline_smoke when configured "
+                "to avoid expensive ranking gates."
+            ),
+        ),
+    ] = None,
+    baseline_policy_ref: Annotated[
+        Path | None,
+        typer.Option(
+            "--baseline-policy-ref",
+            help="Optional baseline policy YAML override; defaults to the experiment policy.",
+            exists=True,
+            readable=True,
+        ),
+    ] = None,
+    verbose: VerboseOpt = False,
+) -> None:
+    """Create a NAT-free discovery baseline evidence pack."""
+    _setup_logging(verbose)
+    from inventory_lab.run import run_discover_baseline
+
+    command_argv = [
+        "inventory-lab",
+        "discover-baseline",
+        str(discovery_yaml),
+        "--output",
+        str(output),
+    ]
+    if gate is not None:
+        command_argv.extend(["--gate", gate])
+    if baseline_policy_ref is not None:
+        command_argv.extend(["--baseline-policy-ref", str(baseline_policy_ref)])
+    try:
+        result = run_discover_baseline(
+            discovery_yaml,
+            output=output,
+            gate=gate,
+            baseline_policy_ref=baseline_policy_ref,
+            command_argv=command_argv,
+        )
+        console.print(
+            "[green]Discovery baseline pack written:[/green] "
+            f"{result.baseline_pack_path}"
+        )
+    except Exception as exc:
+        console.print(f"[red]Discovery baseline failed:[/red] {exc}")
+        raise typer.Exit(code=1) from None
 
 
 @app.command("discover-evaluate")
