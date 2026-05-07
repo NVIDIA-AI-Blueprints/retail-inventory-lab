@@ -13,8 +13,9 @@ The repository supports three research loops:
 - Train neural-network policies with batched GPU rollouts.
 - Evaluate arbitrary policies and baselines against simulator-owned business
   metrics.
-- Run offline multi-agent algorithmic discovery, where agents propose or repair
-  candidates and the evaluator promotes only simulator-backed evidence.
+- Run NAT-orchestrated multi-agent policy discovery, where agents produce
+  schema-valid artifacts and the evaluator promotes only simulator-backed
+  evidence.
 
 ## Quick Setup
 
@@ -203,86 +204,128 @@ uv run inventory-lab dashboard artifacts/eval_runs/<experiment_name>/<timestamp>
 uv run inventory-lab artifact-browser artifacts --port 8051
 ```
 
-## Offline Multi-Agent Discovery
+## Multi-Agent Policy Discovery
 
-Algorithmic discovery is an offline outer loop around the evaluator:
+Algorithmic discovery is an offline policy-search loop around the evaluator:
 
 ```text
 prompt or mutation -> candidate -> evaluator -> artifacts -> selector -> next prompt or mutation
 ```
 
-Agents may propose candidates, mutate candidate-local code/config, summarize
-failures, critique artifacts, and draft promotion material. They may not change
-simulator semantics, see hidden promotion seeds, approve champions, or run in the
-simulator/training hot path.
+NeMo Agent Toolkit (NAT) is the required orchestration layer for discovery-agent
+workflows. Agents may propose ideas, select hypotheses, write prompts, create
+`CodingTaskPacket` artifacts, request local review/evaluation, write analysis
+reports, and draft promotion material. Discovery commands that require
+agent-authored outputs fail closed when live NAT execution, succeeded traces,
+redaction checks, or schema-valid artifacts are missing.
+
+The simulator, rollout, training, evaluator, and baseline paths remain NAT-free.
+Agents may not change simulator semantics, see hidden promotion seed IDs, approve
+champions, or run in simulator/training/evaluator hot paths.
 
 ```mermaid
 flowchart TB
     HUMAN["Researcher<br/>sets objective, configs,<br/>budgets, review criteria"]
-    CONFIG["Discovery config<br/>configs/discovery/*.yaml<br/>seed splits, gates, budgets"]
+    CONFIG["Discovery config<br/>configs/discovery/*.yaml<br/>seed splits, gates, budgets, NAT workflow"]
+    BASE["BaselineEvidencePack<br/>NAT-free baseline evidence"]
 
-    subgraph AGENT_LOOP["Offline Agent Workflow"]
-        STEWARD["Governance steward<br/>constraints and MDP checks"]
-        PROPOSER["Candidate proposer<br/>prompt or mutation"]
-        CURATOR["Surface curator<br/>allowed imports, mutation scope"]
-        ANALYST["Experiment analyst<br/>compare artifacts, plan repairs"]
-        REVIEWER["Promotion drafter<br/>human-review package"]
+    subgraph NAT["NAT Offline Multi-Agent Workflow"]
+        STEWARD["Baseline Steward"]
+        HYP["Hypothesis Agent<br/>IdeaRecord"]
+        SELECT["Selector Agent<br/>SelectorDecision"]
+        PROMPT["Prompt Agent<br/>prompt artifact"]
+        PACKET["Coding Task Packet Agent<br/>CodingTaskPacket"]
+        CODE["External coding agent<br/>or human"]
+        REVIEW["Code Review Agent<br/>ReviewRecord"]
+        ORCH["Evaluation Orchestrator<br/>gate intent"]
+        ANALYSIS["Analysis Agent<br/>AnalysisReport"]
+        PROMO["Promotion Drafter<br/>draft package"]
     end
 
-    CAND["Candidate snapshot<br/>policy code/config<br/>CandidatePolicy API"]
+    CAND["Candidate-local policy code/config<br/>CandidatePolicy API"]
 
     subgraph EVAL["Simulator-Owned Evaluator"]
         STATIC["Static checks<br/>imports, forbidden symbols,<br/>metadata, MDP declaration"]
-        GATES["Gate cascade<br/>tiny invariant rollout,<br/>baseline smoke, TS1 search,<br/>validation, TS2 stress"]
+        GATES["Gate cascade<br/>static, import/API smoke,<br/>tiny invariant, baseline smoke,<br/>search, validation, TS1/TS2 stress"]
         SIM["GPU simulator<br/>source of truth"]
         SCORE["score.json<br/>candidate_record.json<br/>KPI decomposition"]
     end
 
     STORE["Discovery artifacts<br/>candidate_store.json<br/>journal.jsonl<br/>experiment_tree.json<br/>run_summary.json<br/>throughput_summary.json"]
-    PROMO["Promotion package<br/>champion_review.json<br/>champion_pr.md"]
+    MEMORY["Solution memory<br/>analysis reports<br/>solution_database.jsonl"]
+    REVIEWPKG["Promotion package<br/>champion_review.json<br/>champion_pr.md"]
 
     HUMAN --> CONFIG
-    CONFIG --> STEWARD
-    STEWARD --> PROPOSER
-    PROPOSER --> CURATOR
-    CURATOR --> CAND
-    CAND --> STATIC
+    CONFIG --> BASE
+    BASE --> STEWARD
+    STEWARD --> HYP
+    HYP --> SELECT
+    SELECT --> PROMPT
+    PROMPT --> PACKET
+    PACKET --> CODE
+    CODE --> CAND
+    CAND --> REVIEW
+    REVIEW --> ORCH
+    ORCH --> STATIC
     STATIC --> GATES
     GATES --> SIM
     SIM --> SCORE
     SCORE --> STORE
-    STORE --> ANALYST
-    ANALYST --> PROPOSER
-    STORE --> REVIEWER
-    REVIEWER --> PROMO
-    PROMO --> HUMAN
+    STORE --> ANALYSIS
+    ANALYSIS --> MEMORY
+    ANALYSIS --> SELECT
+    MEMORY --> PROMO
+    PROMO --> REVIEWPKG
+    REVIEWPKG --> HUMAN
 ```
 
 Runnable discovery commands:
 
 ```bash
-# Evaluate one candidate.
+# Establish a NAT-free baseline evidence pack for discovery prompts and gates.
+uv run inventory-lab discover-baseline \
+  configs/discovery/baseline.yaml \
+  --output artifacts/discovery/ts1_run
+
+# Ask NAT to produce seed-redacted ideas.
+uv run inventory-lab discover-suggest \
+  configs/discovery/baseline.yaml \
+  --output artifacts/discovery/ts1_run \
+  --baseline-pack artifacts/discovery/ts1_run/baseline/baseline_evidence_pack.json \
+  --nat-workflow-config configs/discovery/nat/suggest.yaml
+
+# Ask NAT to select ideas and write prompt/task-packet artifacts.
+uv run inventory-lab discover-plan-candidates \
+  configs/discovery/baseline.yaml \
+  --run-dir artifacts/discovery/ts1_run \
+  --baseline-pack artifacts/discovery/ts1_run/baseline/baseline_evidence_pack.json \
+  --interactive \
+  --nat-workflow-config configs/discovery/nat/plan_candidates.yaml
+
+# Review one implemented candidate before simulation.
+uv run inventory-lab discover-review \
+  configs/discovery/baseline.yaml \
+  --candidate path/to/candidate.py \
+  --task-packet-id task_packet_id \
+  --output artifacts/discovery/ts1_run/reviews/candidate_review.json
+
+# Evaluate one reviewed candidate through the configured gate cascade.
 uv run inventory-lab discover-evaluate \
   configs/discovery/baseline.yaml \
   --candidate path/to/candidate.py \
-  --output artifacts/discovery/eval.json
+  --output artifacts/discovery/ts1_run/evaluations/candidate_score.json
 
-# Use a built-in smoke candidate and an explicit gate.
-uv run inventory-lab discover-evaluate \
-  configs/discovery/baseline.yaml \
-  --candidate builtin:no_order \
-  --gate tiny_invariant_rollout \
-  --output artifacts/discovery/no_order_smoke
-
-# Run a resumable discovery loop with local evaluator concurrency.
+# Run the configured discovery loop; it invokes NAT planning/analysis from config.
 uv run inventory-lab discover-run configs/discovery/baseline.yaml \
   --output artifacts/discovery/ts1_run \
   --max-candidates 20 \
   --max-workers 2 \
   --resume
 
-# Analyze every retained candidate attempt and append solution memory.
-uv run inventory-lab discover-analyze artifacts/discovery/ts1_run
+# Analyze retained candidates and append solution memory.
+uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
+  --all-evaluated \
+  --nat-workflow-config configs/discovery/nat/analyze.yaml
 
 # Record an explicit human accept/reject decision after review.
 uv run inventory-lab discover-human-decision \
@@ -295,11 +338,19 @@ uv run inventory-lab discover-human-decision \
 # Build a human-review package for a champion candidate.
 uv run inventory-lab discover-promote \
   artifacts/discovery/ts1_run \
-  candidate_node_id
+  candidate_node_id \
+  --nat-workflow-config configs/discovery/nat/promote.yaml
 ```
 
 Discovery outputs include:
 
+- `baseline/baseline_evidence_pack.json`
+- `ideas/*.json` and `ideas/index.jsonl`
+- `selector/*.json`
+- `prompts/*.md` and `prompts/*.json`
+- `task_packets/*.json`
+- `reviews/*.json`
+- `nat/traces/*.jsonl`
 - `candidate_store.json`
 - `journal.jsonl`
 - `experiment_tree.json`
@@ -310,6 +361,7 @@ Discovery outputs include:
 - `solution_database.jsonl` and `solution_database_index.json`
 - `human_decisions/*.json` when explicit human decisions are recorded
 - per-candidate `score.json` and `candidate_record.json`
+- per-gate `gates/*.json` when cascade gate artifacts are emitted
 - per-candidate `analysis_report.json` and `report.md`
 - promotion `champion_review.json` and `champion_pr.md`
 
@@ -321,14 +373,23 @@ baseline calibration and observation-schema readiness notes in
 by human review.
 
 For discovery details, see
-[`docs/algorithmic-discovery/discovery-subsystem.md`](docs/algorithmic-discovery/discovery-subsystem.md)
-and [`docs/agents.md`](docs/agents.md).
+[`docs/algorithmic-discovery/discovery-subsystem.md`](docs/algorithmic-discovery/discovery-subsystem.md),
+[`docs/agents.md`](docs/agents.md), and
+[`docs/multi-agent-architecture.md`](docs/multi-agent-architecture.md).
 
 ## Researcher Workflow
 
 A typical researcher path through the repo:
 
-1. Set up the GPU environment and validate imports.
+1. Read the current phase and governing rules before changing discovery,
+   simulator-facing, or agent-facing code.
+
+   ```bash
+   sed -n '1,120p' PLAN.md
+   sed -n '1,180p' docs/agent_governance.md
+   ```
+
+2. Set up the GPU environment and validate imports.
 
    ```bash
    uv sync --extra dev
@@ -336,26 +397,26 @@ A typical researcher path through the repo:
    uv run python -c "import torch; print(torch.cuda.is_available())"
    ```
 
-2. Validate the experiment config.
+3. Validate the experiment config.
 
    ```bash
    uv run inventory-lab validate configs/experiments/baseline_experiment.yaml
    ```
 
-3. Establish a baseline.
+4. Establish a simulator-owned baseline for training/evaluation work.
 
    ```bash
    uv run inventory-lab baseline configs/experiments/baseline_experiment.yaml \
      --output-dir artifacts/eval_runs
    ```
 
-4. Train or select a policy.
+5. Train or select a policy.
 
    ```bash
    uv run inventory-lab train configs/experiments/baseline_experiment.yaml
    ```
 
-5. Evaluate the policy against simulator-owned KPIs.
+6. Evaluate the policy against simulator-owned KPIs.
 
    ```bash
    uv run inventory-lab evaluate configs/experiments/baseline_experiment.yaml \
@@ -363,15 +424,43 @@ A typical researcher path through the repo:
      --output-dir artifacts/eval_runs
    ```
 
-6. Inspect artifacts and dashboards.
+7. Inspect artifacts and dashboards.
 
    ```bash
    uv run inventory-lab dashboard artifacts/eval_runs/<experiment_name>/<timestamp>
    uv run inventory-lab artifact-browser artifacts
    ```
 
-7. Run discovery when looking for new policy families, heuristics, training
-   recipes, reward shapers, curricula, or analyzers.
+8. For multi-agent policy discovery, write a baseline evidence pack, let NAT
+   produce seed-redacted ideas and task packets, then evaluate only reviewed
+   candidate-local code/config.
+
+   ```bash
+   uv run inventory-lab discover-baseline configs/discovery/baseline.yaml \
+     --output artifacts/discovery/ts1_run
+
+   uv run inventory-lab discover-suggest configs/discovery/baseline.yaml \
+     --output artifacts/discovery/ts1_run \
+     --baseline-pack artifacts/discovery/ts1_run/baseline/baseline_evidence_pack.json
+
+   uv run inventory-lab discover-plan-candidates configs/discovery/baseline.yaml \
+     --run-dir artifacts/discovery/ts1_run \
+     --baseline-pack artifacts/discovery/ts1_run/baseline/baseline_evidence_pack.json \
+     --interactive
+
+   uv run inventory-lab discover-review configs/discovery/baseline.yaml \
+     --candidate path/to/candidate.py \
+     --task-packet-id task_packet_id \
+     --output artifacts/discovery/ts1_run/reviews/candidate_review.json
+
+   uv run inventory-lab discover-evaluate configs/discovery/baseline.yaml \
+     --candidate path/to/candidate.py \
+     --output artifacts/discovery/ts1_run/evaluations/candidate_score.json
+   ```
+
+9. Use the full discovery runner when you want the configured loop to evaluate
+   candidates, write NAT planning artifacts, analyze results, and append
+   solution memory.
 
    ```bash
    uv run inventory-lab discover-run configs/discovery/baseline.yaml \
@@ -381,17 +470,19 @@ A typical researcher path through the repo:
      --resume
    ```
 
-8. Promote only artifact-backed candidates for human review.
+10. Promote only artifact-backed candidates after analysis, solution-memory
+    updates, held-out evidence, baseline comparison, KPI guardrail review,
+    reproducibility checks, ablations, and explicit human review.
 
-   ```bash
-   uv run inventory-lab discover-analyze artifacts/discovery/ts1_run
-   uv run inventory-lab discover-human-decision \
-     artifacts/discovery/ts1_run candidate_node_id \
-     --decision accepted \
-     --reviewer local_reviewer \
-     --rationale "Accepted after reviewing held-out aggregate evidence."
-   uv run inventory-lab discover-promote artifacts/discovery/ts1_run candidate_node_id
-   ```
+    ```bash
+    uv run inventory-lab discover-analyze artifacts/discovery/ts1_run --all-evaluated
+    uv run inventory-lab discover-human-decision \
+      artifacts/discovery/ts1_run candidate_node_id \
+      --decision accepted \
+      --reviewer local_reviewer \
+      --rationale "Accepted after reviewing held-out aggregate evidence."
+    uv run inventory-lab discover-promote artifacts/discovery/ts1_run candidate_node_id
+    ```
 
 When writing up results, cite the resolved config, code revision, seed split,
 hardware, baseline comparison, KPI decomposition, runtime/memory, and artifact
