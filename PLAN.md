@@ -4,11 +4,11 @@
 
 **Current Phase:** Phase 5: Prompt And Task Packet Generation
 
-**Current Status:** In Progress. Phase 5 has explicit human approval and is
-adding reproducible, seed-redacted prompt and `CodingTaskPacket` artifacts from
-baseline evidence, ideas, selector decisions, governance constraints, and the
-candidate API contract. Phase 4 acceptance remains complete; Phase 6 is waiting
-for Phase 5 closeout.
+**Current Status:** Completed. Phase 5 acceptance criteria passed with
+reproducible, seed-redacted prompt artifacts, `CodingTaskPacket` generation,
+candidate-local mutation-surface enforcement, selector/runner/CLI integration,
+and no simulator/evaluator/rollout semantic changes. Phase 6 is waiting for
+explicit human approval to start.
 
 **Temporary Config Reminder:** `configs/simulator/gpu_batched.yaml` is currently
 set to `device: cpu` for CPU-only validation. Change it back to the GPU target
@@ -302,7 +302,7 @@ Config changes:
 | Phase 2: Baseline Intake | Completed | `discover-baseline` writes reproducible, NAT-free baseline evidence packs with score, resolved config, command, budget, and seed-redacted artifacts. |
 | Phase 3: Ideas, Selector, Combination | Completed | Local idea, selector, and combination artifacts now flow through standalone commands and resume-aware discovery runner candidate planning. |
 | Phase 4: NAT Optional Layer | Completed | Optional NAT configs, offline adapters, traces, permission checks, and fallback behavior landed without changing simulator/evaluator semantics. |
-| Phase 5: Prompt And Task Packet Generation | In Progress | Prompt and task-packet artifacts are being wired into candidate planning and runner outputs. |
+| Phase 5: Prompt And Task Packet Generation | Completed | Seed-redacted prompt and task-packet artifacts now flow through candidate planning and runner outputs. |
 | Phase 6: Hard Review Gate | Pending | Expands existing static scan/runtime guard into review records. |
 | Phase 7: Evaluation Cascade And Multi-Objective Scoring | Pending | Builds on review records and gate artifacts. |
 | Phase 8: Analysis, Solution Memory, Promotion, Human Interaction | Pending | Final integration and tracking phase. |
@@ -415,7 +415,7 @@ Config changes:
 
 ### Phase 5: Prompt And Task Packet Generation
 
-- Status: In Progress.
+- Status: Completed.
 - Goal: produce reproducible, seed-redacted prompts and `CodingTaskPacket`
   artifacts from baseline evidence, selected ideas, winners/failures, review
   feedback, governance constraints, candidate API, and allowed mutation surface.
@@ -428,6 +428,17 @@ Config changes:
   scope unless human simulator-modeling approval exists.
 - Validation commands: `uv run python -m pytest tests/regression/test_discovery_task_packets.py`;
   `uv run python -m pytest tests/unit/test_discovery_seed_visibility.py`.
+- Completion evidence: `src/inventory_lab/discovery/prompts.py` and
+  `src/inventory_lab/discovery/task_packets.py` add deterministic
+  candidate-visible prompt and `CodingTaskPacket` generation with artifact
+  hashes, seed-leak scanning, candidate API metadata, governance constraints,
+  evaluation plans, and simulator-semantic mutation-surface rejection;
+  `src/inventory_lab/discovery/planning.py`,
+  `src/inventory_lab/discovery/runner.py`, `src/inventory_lab/cli.py`, and
+  `src/inventory_lab/run.py` wire Phase 5 artifacts into
+  `discover-plan-candidates`, runner summaries, and command output; focused
+  Phase 5 and discovery regression coverage passed along with discovery docs,
+  collect-only, lint, and non-GPU/non-slow closeout validation.
 - Risks: prompt context bloat or hidden leakage; use artifact citations and
   structured summaries instead of raw logs.
 
