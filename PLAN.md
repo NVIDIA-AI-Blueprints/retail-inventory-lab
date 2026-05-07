@@ -2,12 +2,16 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 1: Schema And Artifact Store
+**Current Phase:** Phase 2: Baseline Intake
 
-**Current Status:** Completed. Phase 1 acceptance criteria passed on CPU-only
-validation; Phase 2 is waiting for explicit human approval to start.
+**Current Status:** Completed. Phase 2 acceptance criteria passed on CPU-only
+validation; Phase 3 is waiting for explicit human approval to start.
 
-**Next Phase:** Phase 2: Baseline Intake
+**Temporary Config Reminder:** `configs/simulator/gpu_batched.yaml` is currently
+set to `device: cpu` for CPU-only validation. Change it back to the GPU target
+before running GPU-backed baseline/discovery experiments.
+
+**Next Phase:** Phase 3: Ideas, Selector, Combination
 
 **Tracking Rule:** Update the phase table and each phase status as work lands.
 Do not mark a phase complete until its acceptance criteria and validation
@@ -292,7 +296,7 @@ Config changes:
 | --- | --- | --- |
 | Phase 0: Planning And Architecture Split | Completed | Architecture moved to `docs/multi-agent-architecture.md`; tracking plan updated. |
 | Phase 1: Schema And Artifact Store | Completed | Pydantic record schemas, JSON/JSONL artifact helpers, hidden-seed leak scanning, and compatibility tests landed. |
-| Phase 2: Baseline Intake | Next | Starts after Phase 1 artifacts and compatibility tests pass. |
+| Phase 2: Baseline Intake | Completed | `discover-baseline` writes reproducible, NAT-free baseline evidence packs with score, resolved config, command, budget, and seed-redacted artifacts. |
 | Phase 3: Ideas, Selector, Combination | Pending | Depends on Phase 1 records and Phase 2 baseline packs. |
 | Phase 4: NAT Optional Layer | Pending | Depends on stable local artifact/tool contracts. |
 | Phase 5: Prompt And Task Packet Generation | Pending | Depends on ideas, selector, and NAT/fallback adapters. |
@@ -333,9 +337,14 @@ Config changes:
 
 ### Phase 2: Baseline Intake
 
-- Status: Next.
+- Status: Completed.
 - Goal: implement `discover-baseline` and `BaselineEvidencePack` generation from
   existing evaluator/baseline paths.
+- Completion evidence: `src/inventory_lab/discovery/baseline.py`,
+  `inventory-lab discover-baseline`, `tests/regression/test_discovery_baseline.py`,
+  passing Phase 2 acceptance commands, discovery artifact/evaluator/runner
+  regression coverage, docs check, collection, lint, and CPU-compatible broad
+  regression closeout recorded in the implementation closeout.
 - Files likely to change: `src/inventory_lab/cli.py`, `src/inventory_lab/run.py`,
   new `src/inventory_lab/discovery/baseline.py`,
   `tests/regression/test_discovery_baseline.py`.

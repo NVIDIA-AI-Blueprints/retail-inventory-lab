@@ -1,6 +1,7 @@
 """Offline discovery evaluator interfaces."""
 
 from .artifacts import DiscoveryArtifactStore
+from .baseline import DiscoveryBaselineResult, run_discover_baseline
 from .candidates import CandidateContext, CandidatePolicy
 from .evaluator import DiscoveryEvaluateResult, map_training_failure, run_discover_evaluate
 from .experiment_tree import (
@@ -53,6 +54,7 @@ __all__ = [
     "Curriculum",
     "DirectPolicyCandidate",
     "DiscoveryArtifactStore",
+    "DiscoveryBaselineResult",
     "DiscoveryEvaluateResult",
     "DiscoveryRunnerResult",
     "DiscoveryScore",
@@ -72,6 +74,7 @@ __all__ = [
     "decode_candidate_action",
     "map_training_failure",
     "review_experiment_tree",
+    "run_discover_baseline",
     "run_discover_evaluate",
     "run_discovery_runner",
 ]

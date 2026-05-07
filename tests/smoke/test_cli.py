@@ -43,6 +43,7 @@ class TestCLIHelp:
             "baseline",
             "train",
             "evaluate",
+            "discover-baseline",
             "discover-evaluate",
             "discover-run",
             "discover-promote",
@@ -80,6 +81,11 @@ class TestCLIHelp:
         result = runner.invoke(app, ["discover-evaluate", "--help"])
         assert result.exit_code == 0
         assert "candidate" in result.stdout.lower()
+
+    def test_discover_baseline_help(self) -> None:
+        result = runner.invoke(app, ["discover-baseline", "--help"])
+        assert result.exit_code == 0
+        assert "baseline" in result.stdout.lower()
 
     def test_discover_run_help(self) -> None:
         result = runner.invoke(app, ["discover-run", "--help"])

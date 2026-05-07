@@ -945,6 +945,26 @@ def run_discover_evaluate(
     )
 
 
+def run_discover_baseline(
+    discovery_yaml: Path,
+    *,
+    output: str | Path,
+    gate: str | None = None,
+    baseline_policy_ref: str | Path | None = None,
+    command_argv: list[str] | None = None,
+) -> Any:
+    """Run discovery baseline intake and write a baseline evidence pack."""
+    from inventory_lab.discovery.baseline import run_discover_baseline as _run
+
+    return _run(
+        discovery_yaml,
+        output=Path(output),
+        gate_name=gate,
+        baseline_policy_ref=Path(baseline_policy_ref) if baseline_policy_ref is not None else None,
+        command_argv=command_argv,
+    )
+
+
 def run_discovery_runner(
     discovery_yaml: Path,
     *,
@@ -1085,6 +1105,7 @@ def run_sweep(
 
 __all__ = [
     "run_baseline",
+    "run_discover_baseline",
     "run_discover_evaluate",
     "run_discovery_promote",
     "run_discovery_runner",
