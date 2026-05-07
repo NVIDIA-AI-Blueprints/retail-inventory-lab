@@ -21,8 +21,12 @@ For governing rules, always read `docs/agent_governance.md` first.
 - Agentic discovery is an offline outer loop:
   `prompt or mutation -> candidate -> evaluator -> artifacts -> selector -> next prompt or mutation`.
 - Agents must not run inside simulator, rollout, or training hot paths.
-- Agent workflows must be disableable without breaking simulator, training, or
-  evaluation code.
+- Agent workflows must run through NeMo Agent Toolkit. Discovery commands that
+  require agent-generated outputs must fail closed when live NAT execution is
+  unavailable, misconfigured, or invalid.
+- Non-agent simulator, training, and evaluation workflows must continue to work
+  without NAT. Disabling agents means not running agent workflow commands; it
+  must not mean replacing NAT with native heuristic fallback output.
 - Model names, endpoints, credentials, retries, timeouts, permissions, and
   service profiles must come from config or environment variables.
 - Agent outputs must be traceable to configs, manifests, candidates, metrics,
@@ -121,19 +125,24 @@ Smoke-test findings from 2026-05-05:
   `reasoning_content`; smoke probes should allow enough `max_tokens` for final
   `content`.
 
-Use NeMo Agent Toolkit as the default orchestration wrapper for multi-agent
-workflow composition. NAT workflow `llms` entries should bind to the remote
-model profiles above, and workflow functions/tools should consume explicit
-artifacts and configs rather than hidden chat state.
+Use NeMo Agent Toolkit as the required orchestration layer for multi-agent
+discovery workflows. NAT workflow `llms` entries bind to the remote model
+profiles above, and workflow functions/tools consume explicit artifacts and
+configs rather than hidden chat state.
 
 Preserve NIM or other self-hosted serving as an optional alternative for
 environments that need private model serving, access control, or deployment
 isolation. The default documented path is the remote NVIDIA Inference API.
 
 NAT workflows are config-defined orchestration layers around `inventory-lab`
-artifacts. A workflow config should make the agent graph explicit with named
+artifacts. A workflow config must make the agent graph explicit with named
 `functions`, `llms`, optional `embedders`, `retrievers`, `memory`, `general`,
 and `eval` sections, then bind them through `workflow`.
+
+Discovery CLI commands may load config, validate schemas, enforce seed
+redaction, and invoke the NAT workflow executor. They must not directly generate
+ideas, selector decisions, prompts, task packets, reviews, analyses, or
+promotion drafts as native fallback behavior.
 
 Apply these patterns:
 
@@ -146,22 +155,32 @@ Apply these patterns:
   reports; never translate it into per-environment rollout loops.
 - Pass artifact identifiers, structured summaries, or validated config between
   agents, not implicit chat state.
+- Register every agent-visible capability with the NAT runtime as a named
+  function/tool and bind each workflow step to registered functions by name.
+- Give each function schema-validated inputs and outputs, preferably Pydantic
+  models with `extra="forbid"`.
+- Local Python may implement narrow NAT functions, but agent workflows may call
+  those functions only through the NAT executor.
+- Treat missing functions, invalid outputs, skipped artifacts, failed redaction,
+  or non-`succeeded` traces as workflow failure.
 - Use NAT eval/profiling/telemetry for agent workflow quality: latency, token
   use, tool calls, bottlenecks, and traceability. Simulator KPIs remain the
   authority for policy ranking.
-- Expose NAT workflows through MCP or A2A only as narrow service boundaries with
-  filtered tools, inspected schemas, health checks, and localhost/trusted-network
-  or authenticated reverse-proxy deployment.
+- Do not introduce MCP as the internal tool-calling path unless explicitly
+  designing a service boundary. Expose NAT workflows through MCP or A2A only as
+  narrow service boundaries with filtered tools, inspected schemas, health
+  checks, and localhost/trusted-network or authenticated reverse-proxy
+  deployment.
 - Use performance primitives such as parallel execution, speculative branching,
   priority routing, Dynamo hints, or cache-aware serving only for offline
   orchestration. They must not alter ranking rules, seed separation, simulator
   transitions, or final business-objective evaluation.
 
-Minimum workflow config: purpose/phase, allowed tools and permissions, remote
-model profile, endpoint, credential variable name, timeout, retry, temperature,
-input/output artifacts, telemetry mode, eval dataset/replay cases when
-applicable, evaluator metrics and thresholds when applicable, and a
-disable/fallback path.
+Minimum workflow config: purpose/phase, required agents, registered tools and
+permissions, remote model profile, endpoint, credential variable name, timeout,
+retry, temperature policy, input/output artifacts, telemetry mode, eval
+dataset/replay cases when applicable, evaluator metrics and thresholds when
+applicable, and fail-closed behavior for missing or invalid NAT execution.
 
 ---
 
@@ -178,9 +197,11 @@ Discovery artifacts should also preserve candidate code/config, prompt summary,
 lineage, resolved configs, scenario, hardware, runtime, KPI decomposition,
 baselines, journals, plots/tables when relevant, and validation commands.
 
-Agent workflows must log agent role, model or endpoint, input artifact IDs, key
-decisions, requested commands/actions, success/failure state, and timestamps.
-Opaque actions that cannot be reconstructed later are not acceptable.
+Agent workflows must log agent role, model or endpoint, registered
+function/tool name, input artifact IDs, output artifact IDs, permissions, key
+decisions, requested commands/actions, success/failure state, timestamps, prompt
+hash, response hash, and redaction status. Opaque actions that cannot be
+reconstructed later are not acceptable.
 
 Any recommendation changing simulator, reward, policy, or MDP semantics should
 be written as a proposal with rationale, affected configs/modules, expected KPI
@@ -194,12 +215,13 @@ Before editing:
 
 1. Verify the feature belongs to current agent scope and phase.
 2. Identify whether it touches simulator semantics or only orchestration.
-3. Define explicit inputs, outputs, artifacts, permissions, and disable path.
+3. Define explicit inputs, outputs, artifacts, permissions, registered NAT
+   functions, executor behavior, and fail-closed conditions.
 4. Stop if it requires inference in simulator, rollout, or training hot paths.
 
 After editing:
 
 1. Validate config and service-boundary handling.
-2. Run a dry-run or mock workflow where practical.
+2. Run real NAT execution or a mocked executor workflow where practical.
 3. Confirm logs, manifests, and artifacts are produced correctly.
 4. Report changed files, commands, risks, and unresolved assumptions.

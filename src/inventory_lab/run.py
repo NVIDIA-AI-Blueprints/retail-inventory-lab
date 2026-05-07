@@ -997,6 +997,7 @@ def run_discovery_runner(
     gate: str | None = None,
     resume: bool = True,
     max_workers: int = 1,
+    nat_executor: Any | None = None,
 ) -> Any:
     """Run the discovery candidate loop and Phase 4 experiment-tree artifacts."""
     from inventory_lab.discovery.runner import run_discovery_runner as _run
@@ -1008,6 +1009,7 @@ def run_discovery_runner(
         gate_name=gate,
         resume=resume,
         max_workers=max_workers,
+        nat_executor=nat_executor,
     )
 
 
@@ -1018,10 +1020,10 @@ def run_discover_suggest(
     baseline_pack: str | Path | None = None,
     idea_budget: int = 4,
     user_preference_tags: list[str] | None = None,
-    nat_mode: str | None = None,
     nat_workflow_config: str | Path | None = None,
+    nat_executor: Any | None = None,
 ) -> Any:
-    """Write local fallback idea artifacts for Phase 3 discovery."""
+    """Run mandatory NAT idea discovery and read generated artifacts."""
     from inventory_lab.discovery.ideas import run_discover_suggest as _run
 
     return _run(
@@ -1030,8 +1032,8 @@ def run_discover_suggest(
         baseline_pack=Path(baseline_pack) if baseline_pack is not None else None,
         idea_budget=idea_budget,
         user_preference_tags=user_preference_tags or [],
-        nat_mode=_normalize_nat_mode(nat_mode),
         nat_workflow_config=Path(nat_workflow_config) if nat_workflow_config is not None else None,
+        nat_executor=nat_executor,
     )
 
 
@@ -1046,10 +1048,10 @@ def run_discover_plan_candidates(
     user_preference_tags: list[str] | None = None,
     baseline_pack: str | Path | None = None,
     interactive: bool = False,
-    nat_mode: str | None = None,
     nat_workflow_config: str | Path | None = None,
+    nat_executor: Any | None = None,
 ) -> Any:
-    """Write local selector, combination, prompt, and task-packet artifacts."""
+    """Run mandatory NAT candidate planning and read generated artifacts."""
     from inventory_lab.discovery.planning import run_discover_plan_candidates as _run
 
     return _run(
@@ -1062,8 +1064,8 @@ def run_discover_plan_candidates(
         user_preference_tags=user_preference_tags,
         baseline_pack=Path(baseline_pack) if baseline_pack is not None else None,
         interactive=interactive,
-        nat_mode=_normalize_nat_mode(nat_mode),
         nat_workflow_config=Path(nat_workflow_config) if nat_workflow_config is not None else None,
+        nat_executor=nat_executor,
     )
 
 
@@ -1073,8 +1075,10 @@ def run_discover_analyze(
     candidate_ids: list[str] | None = None,
     all_evaluated: bool = False,
     human_notes: str | None = None,
+    nat_workflow_config: str | Path | None = None,
+    nat_executor: Any | None = None,
 ) -> Any:
-    """Write Phase 8 analysis reports and solution-memory records."""
+    """Run mandatory NAT analysis and read solution-memory records."""
     from inventory_lab.discovery.analysis import run_discover_analyze as _run
 
     return _run(
@@ -1082,6 +1086,8 @@ def run_discover_analyze(
         candidate_ids=candidate_ids,
         all_evaluated=all_evaluated,
         human_notes=human_notes,
+        nat_workflow_config=Path(nat_workflow_config) if nat_workflow_config is not None else None,
+        nat_executor=nat_executor,
     )
 
 
@@ -1105,15 +1111,6 @@ def run_discover_human_decision(
     )
 
 
-def _normalize_nat_mode(value: str | None) -> Any:
-    """Normalize optional NAT mode for discovery command adapters."""
-    if value is None:
-        return None
-    if value not in {"disabled", "auto", "enabled"}:
-        raise ValueError("nat mode must be one of: disabled, auto, enabled")
-    return value
-
-
 def run_discovery_promote(
     run_dir: Path,
     *,
@@ -1121,8 +1118,10 @@ def run_discovery_promote(
     output: str | Path | None = None,
     validation_commands: list[str] | None = None,
     risks: list[str] | None = None,
+    nat_workflow_config: str | Path | None = None,
+    nat_executor: Any | None = None,
 ) -> Any:
-    """Build Phase 7 champion promotion review artifacts."""
+    """Run mandatory NAT champion promotion drafting."""
     from inventory_lab.discovery.promotion import build_champion_promotion_package
 
     return build_champion_promotion_package(
@@ -1131,6 +1130,8 @@ def run_discovery_promote(
         output=Path(output) if output is not None else None,
         validation_commands=validation_commands,
         risks=risks,
+        nat_workflow_config=Path(nat_workflow_config) if nat_workflow_config is not None else None,
+        nat_executor=nat_executor,
     )
 
 

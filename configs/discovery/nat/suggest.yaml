@@ -1,8 +1,8 @@
 schema_version: 1
 name: discovery_nat_suggest
-phase: 4
+phase: 8
 purpose: suggest
-mode: auto
+required_agents: [baseline_steward, hypothesis_agent]
 llms:
   hypothesis_agent:
     model_name: nvidia/nvidia/nemotron-3-super-v3
@@ -15,11 +15,15 @@ functions:
   read_redacted_artifacts:
     description: Read search-visible aggregate artifacts and redact hidden promotion details.
     permissions: [read_artifacts]
+    input_model: NatReadRedactedArtifactsInput
+    output_model: NatRedactedArtifactsOutput
     input_artifact_kinds: [baseline_evidence_pack, discovery_config]
     output_artifact_kinds: [redacted_artifact_summary]
   write_idea_record:
     description: Write seed-redacted IdeaRecord artifacts under the run directory.
     permissions: [write_artifacts, write_ideas, write_trace]
+    input_model: NatWriteIdeaRecordInput
+    output_model: NatWriteIdeaRecordOutput
     input_artifact_kinds: [redacted_artifact_summary]
     output_artifact_kinds: [idea_record, nat_trace]
 workflow:
@@ -41,4 +45,4 @@ input_artifacts: [baseline_evidence_pack, discovery_config]
 output_artifacts: [idea_record, nat_trace]
 trace_dir: nat/traces
 telemetry_mode: metadata_only
-fallback: local
+fail_closed: true

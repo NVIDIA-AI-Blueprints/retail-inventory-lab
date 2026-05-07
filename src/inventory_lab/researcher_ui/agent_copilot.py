@@ -624,14 +624,16 @@ def build_agent_nat_trace_record(
 
     workflow_config = NatWorkflowConfig(
         name="ui_agent_copilot",
-        phase=4,
+        phase=8,
         purpose="analyze",
-        mode="auto",
+        required_agents=[agent_role],
         llms={},
         functions={
             "write_nat_trace": {
                 "description": "Write UI copilot NAT trace metadata.",
                 "permissions": ["read_artifacts", "write_trace"],
+                "input_model": "NatTraceWriteInput",
+                "output_model": "NatTraceWriteOutput",
             }
         },
         workflow={
@@ -651,6 +653,7 @@ def build_agent_nat_trace_record(
         workflow_config,
         workflow_config_path=Path(workflow_config_path),
         agent_role=agent_role,
+        function_name="write_nat_trace",
         input_artifact_ids=list(context.scope.artifact_ids),
         output_artifact_ids=output_artifact_ids,
         proposed_command_or_task=proposed_command_or_task,

@@ -1,8 +1,8 @@
 schema_version: 1
 name: discovery_nat_plan_candidates
-phase: 4
+phase: 8
 purpose: plan_candidates
-mode: auto
+required_agents: [selector_agent, prompt_agent, coding_task_packet_agent]
 llms:
   selector_agent:
     model_name: nvidia/nvidia/nemotron-3-super-v3
@@ -11,17 +11,49 @@ llms:
     credential_env: inf_key
     timeout_sec: 90
     retries: 1
+  prompt_agent:
+    model_name: nvidia/nvidia/nemotron-3-super-v3
+    endpoint_class: nvidia_inference_api
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 90
+    retries: 1
+  coding_task_packet_agent:
+    model_name: nvidia/nvidia/Nemotron-3-Nano-30B-A3B
+    endpoint_class: nvidia_inference_api
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 60
+    retries: 1
 functions:
   read_redacted_artifacts:
     description: Read candidate-visible ideas, selector context, and aggregate score summaries.
     permissions: [read_artifacts]
+    input_model: NatReadRedactedArtifactsInput
+    output_model: NatRedactedArtifactsOutput
     input_artifact_kinds: [idea_record, candidate_score_summary, selector_context]
     output_artifact_kinds: [redacted_artifact_summary]
   select_hypotheses:
     description: Write selector decisions from artifact IDs without changing evaluator rules.
     permissions: [write_artifacts, write_selector_decisions, write_trace]
+    input_model: NatSelectorDecisionInput
+    output_model: NatSelectorDecisionOutput
     input_artifact_kinds: [redacted_artifact_summary]
     output_artifact_kinds: [selector_decision, nat_trace]
+  write_prompt_artifact:
+    description: Write seed-redacted prompt artifacts for selected ideas.
+    permissions: [write_artifacts, write_prompts, write_trace]
+    input_model: NatPromptArtifactInput
+    output_model: NatPromptArtifactOutput
+    input_artifact_kinds: [selector_decision, idea_record, redacted_artifact_summary]
+    output_artifact_kinds: [prompt, nat_trace]
+  write_task_packet:
+    description: Write CodingTaskPacket artifacts from selected ideas and prompts.
+    permissions: [write_artifacts, write_task_packets, write_trace]
+    input_model: NatTaskPacketInput
+    output_model: NatTaskPacketOutput
+    input_artifact_kinds: [selector_decision, prompt]
+    output_artifact_kinds: [coding_task_packet, nat_trace]
 workflow:
   kind: sequential
   steps:
@@ -37,8 +69,20 @@ workflow:
       llm: selector_agent
       input_artifacts: [redacted_artifact_summary]
       output_artifacts: [selector_decision, nat_trace]
+    - name: write_candidate_prompt
+      agent_role: prompt_agent
+      function: write_prompt_artifact
+      llm: prompt_agent
+      input_artifacts: [selector_decision, idea_record, redacted_artifact_summary]
+      output_artifacts: [prompt, nat_trace]
+    - name: write_coding_task_packet
+      agent_role: coding_task_packet_agent
+      function: write_task_packet
+      llm: coding_task_packet_agent
+      input_artifacts: [selector_decision, prompt]
+      output_artifacts: [coding_task_packet, nat_trace]
 input_artifacts: [idea_record, candidate_score_summary]
-output_artifacts: [selector_decision, nat_trace]
+output_artifacts: [selector_decision, prompt, coding_task_packet, nat_trace]
 trace_dir: nat/traces
 telemetry_mode: metadata_only
-fallback: local
+fail_closed: true

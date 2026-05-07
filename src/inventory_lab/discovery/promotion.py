@@ -22,6 +22,11 @@ from inventory_lab.discovery.experiment_tree import (
     review_experiment_tree,
 )
 from inventory_lab.discovery.models import CandidateRecord
+from inventory_lab.discovery.nat_runner import (
+    NatWorkflowExecutionResult,
+    NatWorkflowExecutor,
+    NatWorkflowExecutorProtocol,
+)
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
 from inventory_lab.discovery.seed_visibility import find_seed_id_leaks
 
@@ -109,6 +114,7 @@ class ChampionPromotionResult:
     review_artifact_path: Path
     pr_body_path: Path
     artifact: ChampionPromotionArtifact
+    nat_result: NatWorkflowExecutionResult | None = None
 
 
 def build_champion_promotion_package(
@@ -118,11 +124,60 @@ def build_champion_promotion_package(
     output: Path | None = None,
     validation_commands: list[str] | None = None,
     risks: list[str] | None = None,
+    nat_workflow_config: Path | None = None,
+    nat_executor: NatWorkflowExecutorProtocol | None = None,
 ) -> ChampionPromotionResult:
-    """Write Phase 7 champion review artifacts for one candidate.
+    """Run mandatory NAT promotion drafting and load output artifacts.
 
-    The package is intentionally evidence-only. A successful status means the
+    The NAT-produced package is evidence-only. A successful status means the
     package is ready for human review, not approved for merge.
+    """
+    run_dir = Path(run_dir)
+    output_dir = Path(output) if output is not None else run_dir / candidate_node_id
+    _validate_promotion_inputs(run_dir, candidate_node_id)
+    hidden_seed_ids = _promotion_seed_ids(run_dir)
+    review_artifact_path = output_dir / "champion_review.json"
+    pr_body_path = output_dir / "champion_pr.md"
+    executor = nat_executor or NatWorkflowExecutor()
+    nat_result = executor.run(
+        nat_workflow_config or Path("configs/discovery/nat/promote.yaml"),
+        run_dir=run_dir,
+        input_artifact_ids=_promotion_input_artifact_ids(run_dir, candidate_node_id),
+        output_artifact_ids=[
+            str(review_artifact_path),
+            str(pr_body_path),
+            "nat_trace",
+        ],
+        proposed_command_or_task="discover-promote",
+        hidden_seed_ids=hidden_seed_ids,
+        workflow_input={
+            "candidate_node_id": candidate_node_id,
+            "output_dir": str(output_dir),
+            "validation_commands": validation_commands or [],
+            "risks": risks or [],
+        },
+    )
+    return collect_nat_promotion_result(
+        run_dir,
+        candidate_node_id=candidate_node_id,
+        output_dir=output_dir,
+        nat_result=nat_result,
+    )
+
+
+def _write_champion_promotion_artifacts_for_mock(
+    run_dir: Path,
+    *,
+    candidate_node_id: str,
+    output: Path | None = None,
+    validation_commands: list[str] | None = None,
+    risks: list[str] | None = None,
+) -> ChampionPromotionResult:
+    """Write promotion artifacts from explicit inputs.
+
+    This helper is intended for regression executor mocks. Public discovery
+    commands must use :func:`build_champion_promotion_package`, which fails
+    closed unless a NAT workflow succeeds first.
     """
     run_dir = Path(run_dir)
     tree_store = ExperimentTreeStore(run_dir)
@@ -193,6 +248,73 @@ def build_champion_promotion_package(
         pr_body_path=pr_body_path,
         artifact=artifact,
     )
+
+
+def collect_nat_promotion_result(
+    run_dir: Path,
+    *,
+    candidate_node_id: str,
+    output_dir: Path,
+    nat_result: NatWorkflowExecutionResult,
+) -> ChampionPromotionResult:
+    """Load NAT-produced promotion artifacts into the public result shape."""
+    review_artifact_path = output_dir / "champion_review.json"
+    pr_body_path = output_dir / "champion_pr.md"
+    if not review_artifact_path.exists():
+        raise ValueError(f"NAT promotion omitted review artifact: {review_artifact_path}")
+    if not pr_body_path.exists():
+        raise ValueError(f"NAT promotion omitted PR draft: {pr_body_path}")
+    raw = json.loads(review_artifact_path.read_text(encoding="utf-8"))
+    artifact = ChampionPromotionArtifact.model_validate(raw)
+    if artifact.candidate_node_id != candidate_node_id:
+        raise ValueError(
+            "NAT promotion artifact candidate does not match requested candidate: "
+            f"{artifact.candidate_node_id!r} != {candidate_node_id!r}"
+        )
+    _assert_hidden_promotion_seeds_not_leaked(
+        run_dir,
+        review_artifact_path.read_text(encoding="utf-8")
+        + "\n"
+        + pr_body_path.read_text(encoding="utf-8"),
+    )
+    return ChampionPromotionResult(
+        run_dir=run_dir,
+        output_dir=output_dir,
+        review_artifact_path=review_artifact_path,
+        pr_body_path=pr_body_path,
+        artifact=artifact,
+        nat_result=nat_result,
+    )
+
+
+def _validate_promotion_inputs(run_dir: Path, candidate_node_id: str) -> None:
+    tree_store = ExperimentTreeStore(run_dir)
+    candidate_store = CandidateStore(run_dir)
+    if candidate_store.get(candidate_node_id) is None:
+        raise ValueError(f"unknown candidate node id {candidate_node_id!r}")
+    nodes = _candidate_nodes(tree_store, candidate_node_id)
+    if not nodes:
+        raise ValueError(f"candidate {candidate_node_id!r} has no experiment-tree evidence")
+    _assert_promotion_stage_evidence(nodes, candidate_node_id)
+
+
+def _promotion_input_artifact_ids(run_dir: Path, candidate_node_id: str) -> list[str]:
+    ids = [
+        str(run_dir / "candidate_store.json"),
+        str(run_dir / "experiment_tree.json"),
+        str(run_dir / "run_summary.json"),
+    ]
+    candidate = CandidateStore(run_dir).get(candidate_node_id)
+    if candidate is not None:
+        ids.extend(
+            str(value)
+            for value in (candidate.score_path, candidate.candidate_record_path, candidate.run_dir)
+            if value is not None
+        )
+    analysis_dir = run_dir / "analysis" / candidate_node_id
+    if analysis_dir.exists():
+        ids.extend(str(path) for path in sorted(analysis_dir.glob("*")))
+    return sorted(dict.fromkeys(ids))
 
 
 def _candidate_nodes(
@@ -662,4 +784,5 @@ __all__ = [
     "PromotionFinding",
     "PromotionStatus",
     "build_champion_promotion_package",
+    "collect_nat_promotion_result",
 ]

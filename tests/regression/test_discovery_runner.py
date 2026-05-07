@@ -26,6 +26,7 @@ from inventory_lab.discovery.runner import (
     run_discovery_runner,
 )
 from inventory_lab.discovery.static_scan import scan_candidate_file
+from tests.regression.test_discovery_nat_config import MockNatExecutor
 
 
 def _write_yaml(path: Path, payload: dict) -> Path:
@@ -303,6 +304,7 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
         max_candidates=100,
         gate_name="tiny_invariant_rollout",
         evaluate_fn=evaluator,
+        nat_executor=MockNatExecutor(),
     )
 
     assert len([node for node in result.nodes if node.evaluated]) == 100
@@ -363,6 +365,7 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
         max_candidates=100,
         gate_name="tiny_invariant_rollout",
         evaluate_fn=evaluator,
+        nat_executor=MockNatExecutor(),
     )
 
     assert len([node for node in resumed.nodes if node.evaluated]) == 100
@@ -382,6 +385,7 @@ def test_runner_resume_uses_selector_combination_artifacts_for_new_candidates(
         max_candidates=8,
         gate_name="tiny_invariant_rollout",
         evaluate_fn=evaluator,
+        nat_executor=MockNatExecutor(),
     )
 
     assert first.selector_decision_path is not None
@@ -393,6 +397,7 @@ def test_runner_resume_uses_selector_combination_artifacts_for_new_candidates(
         max_candidates=10,
         gate_name="tiny_invariant_rollout",
         evaluate_fn=evaluator,
+        nat_executor=MockNatExecutor(),
     )
 
     new_nodes = [node for node in resumed.nodes if node.sequence >= 8]
@@ -427,6 +432,7 @@ def test_runner_local_concurrency_writes_throughput_and_resumes(tmp_path: Path) 
         gate_name="tiny_invariant_rollout",
         max_workers=3,
         evaluate_fn=evaluator,
+        nat_executor=MockNatExecutor(),
     )
 
     assert len([node for node in result.nodes if node.evaluated]) == 6
@@ -465,6 +471,7 @@ def test_runner_local_concurrency_writes_throughput_and_resumes(tmp_path: Path) 
         gate_name="tiny_invariant_rollout",
         max_workers=3,
         evaluate_fn=evaluator,
+        nat_executor=MockNatExecutor(),
     )
 
     assert len([node for node in resumed.nodes if node.evaluated]) == 6
@@ -506,6 +513,7 @@ def test_runner_ts1_policy_family_templates_smoke_rollout(tmp_path: Path) -> Non
         output=tmp_path / "ts1_runner",
         max_candidates=7,
         gate_name="tiny_invariant_rollout",
+        nat_executor=MockNatExecutor(),
     )
 
     template_nodes = [node for node in result.nodes if node.source_kind == "template"]
@@ -550,6 +558,7 @@ def test_stub_engine_generates_static_scan_clean_candidates(tmp_path: Path) -> N
         output=tmp_path / "static_scan_runner",
         max_candidates=8,
         gate_name="tiny_invariant_rollout",
+        nat_executor=MockNatExecutor(),
     )
 
     for node in result.nodes:

@@ -27,6 +27,7 @@ from inventory_lab.discovery.task_packets import (
     write_task_packet_for_selector_decision,
 )
 from inventory_lab.run import run_discover_plan_candidates
+from tests.regression.test_discovery_nat_config import MockNatExecutor
 
 NOW = "2026-05-06T00:00:00+00:00"
 
@@ -93,6 +94,7 @@ def test_plan_candidates_writes_prompt_and_task_packet(tmp_path: Path) -> None:
         candidate_budget=1,
         combine=True,
         baseline_pack=baseline_path,
+        nat_executor=MockNatExecutor(),
     )
 
     assert result.task_packet_bundle is not None

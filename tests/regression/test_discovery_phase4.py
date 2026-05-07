@@ -22,6 +22,7 @@ from inventory_lab.discovery.models import (
     DiscoveryScore,
 )
 from inventory_lab.discovery.runner import run_discovery_runner
+from tests.regression.test_discovery_nat_config import MockNatExecutor
 
 
 def _write_yaml(path: Path, payload: dict) -> Path:
@@ -208,6 +209,7 @@ def test_runner_persists_experiment_tree_and_automated_review(tmp_path: Path) ->
         max_candidates=5,
         gate_name="tiny_invariant_rollout",
         evaluate_fn=_FakeEvaluator(),
+        nat_executor=MockNatExecutor(),
     )
 
     assert result.experiment_tree_path.exists()
@@ -262,6 +264,7 @@ def test_runner_tree_uses_promotion_split_for_promotion_stage_nodes(tmp_path: Pa
         max_candidates=3,
         gate_name="held_out_promotion",
         evaluate_fn=_FakeEvaluator(),
+        nat_executor=MockNatExecutor(),
     )
 
     candidate_id = result.selected[0].node_id
@@ -282,6 +285,7 @@ def test_review_rejects_promotion_without_replication_and_aggregation(tmp_path: 
         max_candidates=3,
         gate_name="tiny_invariant_rollout",
         evaluate_fn=_FakeEvaluator(),
+        nat_executor=MockNatExecutor(),
     )
     candidate_id = result.selected[0].node_id
     report = review_experiment_tree(
@@ -307,6 +311,7 @@ def test_review_requires_human_approval_even_after_required_evidence(tmp_path: P
         max_candidates=3,
         gate_name="tiny_invariant_rollout",
         evaluate_fn=_FakeEvaluator(),
+        nat_executor=MockNatExecutor(),
     )
     store = ExperimentTreeStore(result.run_dir)
     candidate_id = result.selected[0].node_id

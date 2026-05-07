@@ -21,6 +21,7 @@ from inventory_lab.discovery.models import (
 )
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
 from inventory_lab.discovery.solution_db import load_solution_database
+from tests.regression.test_discovery_nat_config import MockNatExecutor
 
 NOW = "2026-05-07T00:00:00+00:00"
 HIDDEN_SEEDS = [999_991, 999_992]
@@ -38,7 +39,7 @@ def test_discover_analyze_distinguishes_better_score_from_credible_improvement(
         review_status="accepted",
     )
 
-    result = run_discover_analyze(run_dir)
+    result = run_discover_analyze(run_dir, nat_executor=MockNatExecutor())
 
     assert len(result.candidate_results) == 1
     report = result.candidate_results[0].report
@@ -70,7 +71,7 @@ def test_discover_analyze_records_every_candidate_attempt(tmp_path: Path) -> Non
         candidate_record_path=None,
     )
 
-    result = run_discover_analyze(run_dir)
+    result = run_discover_analyze(run_dir, nat_executor=MockNatExecutor())
 
     assert {item.candidate_id for item in result.candidate_results} == {
         "candidate_evaluated",
@@ -97,7 +98,11 @@ def test_discover_analyze_marks_credible_promotion_candidate_only_with_full_evid
     )
     _write_experiment_evidence(run_dir, "candidate_promotion")
 
-    result = run_discover_analyze(run_dir, candidate_ids=["candidate_promotion"])
+    result = run_discover_analyze(
+        run_dir,
+        candidate_ids=["candidate_promotion"],
+        nat_executor=MockNatExecutor(),
+    )
 
     report = result.candidate_results[0].report
     assert report.candidate_status == "promotion_candidate"
@@ -117,7 +122,7 @@ def test_discover_analyze_redacts_hidden_promotion_seed_ids(tmp_path: Path) -> N
         failure_reason=f"input artifact mentioned hidden seed {HIDDEN_SEEDS[0]}",
     )
 
-    result = run_discover_analyze(run_dir)
+    result = run_discover_analyze(run_dir, nat_executor=MockNatExecutor())
 
     paths = [
         result.summary_path,

@@ -110,13 +110,6 @@ ArtifactRootArg = Annotated[
         dir_okay=True,
     ),
 ]
-NatModeOpt = Annotated[
-    str,
-    typer.Option(
-        "--nat",
-        help="Optional NAT orchestration mode: disabled, auto, or enabled.",
-    ),
-]
 NatWorkflowConfigOpt = Annotated[
     Path | None,
     typer.Option(
@@ -519,17 +512,16 @@ def discover_suggest(
     ] = None,
     idea_budget: Annotated[
         int,
-        typer.Option("--idea-budget", help="Number of local fallback ideas to write."),
+        typer.Option("--idea-budget", help="Maximum number of NAT-generated ideas to accept."),
     ] = 4,
     user_preference_tag: Annotated[
         list[str] | None,
         typer.Option("--user-preference-tag", help="Preference tag to copy into idea records."),
     ] = None,
-    nat: NatModeOpt = "disabled",
     nat_workflow_config: NatWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Write NAT-free Phase 3 idea artifacts."""
+    """Run mandatory NAT idea discovery and write idea artifacts."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discover_suggest
 
@@ -540,7 +532,6 @@ def discover_suggest(
             baseline_pack=baseline_pack,
             idea_budget=idea_budget,
             user_preference_tags=user_preference_tag,
-            nat_mode=nat,
             nat_workflow_config=nat_workflow_config,
         )
         console.print(
@@ -601,11 +592,10 @@ def discover_plan_candidates(
             readable=True,
         ),
     ] = None,
-    nat: NatModeOpt = "disabled",
     nat_workflow_config: NatWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Write selector, combination, prompt, and task-packet artifacts."""
+    """Run mandatory NAT selector, prompt, and task-packet planning."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discover_plan_candidates
 
@@ -621,7 +611,6 @@ def discover_plan_candidates(
             user_preference_tags=user_preference_tag,
             baseline_pack=baseline_pack,
             interactive=interactive,
-            nat_mode=nat,
             nat_workflow_config=nat_workflow_config,
         )
         console.print(
@@ -728,9 +717,10 @@ def discover_analyze(
         str | None,
         typer.Option("--human-note", help="Optional human note copied into analysis reports."),
     ] = None,
+    nat_workflow_config: NatWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Write Phase 8 analysis reports and append solution-memory records."""
+    """Run mandatory NAT analysis and append solution-memory records."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discover_analyze
 
@@ -740,6 +730,7 @@ def discover_analyze(
             candidate_ids=candidate_id,
             all_evaluated=all_evaluated,
             human_notes=human_note,
+            nat_workflow_config=nat_workflow_config,
         )
         console.print(
             "[green]Discovery analysis written:[/green] "
@@ -797,9 +788,10 @@ def discover_promote(
     output: PromotionOutputOpt = None,
     validation_command: ValidationCommandOpt = None,
     risk: PromotionRiskOpt = None,
+    nat_workflow_config: NatWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Build Phase 7 champion promotion review artifacts."""
+    """Run mandatory NAT champion promotion drafting."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discovery_promote
 
@@ -810,6 +802,7 @@ def discover_promote(
             output=output,
             validation_commands=validation_command,
             risks=risk,
+            nat_workflow_config=nat_workflow_config,
         )
         if result.artifact.status == "needs_human_review":
             console.print(

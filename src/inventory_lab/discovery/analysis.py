@@ -20,7 +20,7 @@ from typing import Any, get_args
 import yaml
 from pydantic import ValidationError
 
-from inventory_lab.discovery.artifacts import DiscoveryArtifactStore
+from inventory_lab.discovery.artifacts import DiscoveryArtifactStore, read_json_artifact
 from inventory_lab.discovery.evaluator import load_discovery_config, load_seed_bundle
 from inventory_lab.discovery.experiment_tree import ExperimentTreeNode, ExperimentTreeStore
 from inventory_lab.discovery.models import (
@@ -33,11 +33,17 @@ from inventory_lab.discovery.models import (
     ReviewRecord,
     SolutionDatabaseRecord,
 )
+from inventory_lab.discovery.nat_runner import (
+    NatWorkflowExecutionResult,
+    NatWorkflowExecutor,
+    NatWorkflowExecutorProtocol,
+)
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
 from inventory_lab.discovery.seed_visibility import find_seed_id_leaks
 from inventory_lab.discovery.solution_db import (
     SolutionDatabaseWriteResult,
     append_solution_database_records,
+    load_solution_database,
     stable_record_hash,
 )
 
@@ -84,6 +90,7 @@ class DiscoveryAnalysisResult:
     candidate_results: list[DiscoveryAnalysisCandidateResult]
     summary_path: Path
     solution_database: SolutionDatabaseWriteResult
+    nat_result: NatWorkflowExecutionResult | None = None
 
     @property
     def analysis_report_paths(self) -> list[Path]:
@@ -113,26 +120,69 @@ def run_discover_analyze(
     candidate_ids: Iterable[str] | None = None,
     all_evaluated: bool = False,
     human_notes: str | None = None,
+    nat_workflow_config: Path | None = None,
+    nat_executor: NatWorkflowExecutorProtocol | None = None,
 ) -> DiscoveryAnalysisResult:
-    """Write analysis reports and append solution records for a discovery run.
+    """Run mandatory NAT analysis and load schema-valid output artifacts.
 
     If ``candidate_ids`` is omitted, all candidates in the candidate store are
     included so every attempt receives a solution-memory record. ``all_evaluated``
     narrows that default to evaluated attempts only.
     """
     run_dir = Path(run_dir)
-    candidate_store = CandidateStore(run_dir)
-    if not candidate_store.nodes:
-        raise ValueError(f"candidate store is empty: {candidate_store.path}")
-
-    selected_nodes = _select_nodes(
-        candidate_store.nodes,
+    selected_nodes = _analysis_selection(
+        run_dir,
         candidate_ids=list(candidate_ids or []),
         all_evaluated=all_evaluated,
     )
-    if not selected_nodes:
-        raise ValueError("no candidates matched the requested analysis selection")
+    hidden_seed_ids = _hidden_promotion_seed_ids(run_dir)
+    executor = nat_executor or NatWorkflowExecutor()
+    output_artifact_ids = [
+        "analysis/latest",
+        "analysis_summary.json",
+        "solution_database.jsonl",
+        "solution_database_index.json",
+        "nat_trace",
+    ]
+    nat_result = executor.run(
+        nat_workflow_config or Path("configs/discovery/nat/analyze.yaml"),
+        run_dir=run_dir,
+        input_artifact_ids=_analysis_input_artifact_ids(run_dir, selected_nodes),
+        output_artifact_ids=output_artifact_ids,
+        proposed_command_or_task="discover-analyze",
+        hidden_seed_ids=hidden_seed_ids,
+        workflow_input={
+            "candidate_ids": [node.node_id for node in selected_nodes],
+            "all_evaluated": all_evaluated,
+            "human_notes": human_notes,
+        },
+    )
+    return collect_nat_analysis_result(
+        run_dir,
+        selected_nodes=selected_nodes,
+        nat_result=nat_result,
+    )
 
+
+def _write_analysis_artifacts_for_mock(
+    run_dir: Path,
+    *,
+    candidate_ids: Iterable[str] | None = None,
+    all_evaluated: bool = False,
+    human_notes: str | None = None,
+) -> DiscoveryAnalysisResult:
+    """Write analysis artifacts from explicit inputs.
+
+    This helper is intended for regression executor mocks. Public discovery
+    commands must use :func:`run_discover_analyze`, which fails closed unless a
+    NAT workflow succeeds first.
+    """
+    run_dir = Path(run_dir)
+    selected_nodes = _analysis_selection(
+        run_dir,
+        candidate_ids=list(candidate_ids or []),
+        all_evaluated=all_evaluated,
+    )
     hidden_seed_ids = _hidden_promotion_seed_ids(run_dir)
     store = DiscoveryArtifactStore(run_dir)
     tree_store = (
@@ -200,6 +250,94 @@ def run_discover_analyze(
         summary_path=summary_path,
         solution_database=solution_database,
     )
+
+
+def collect_nat_analysis_result(
+    run_dir: Path,
+    *,
+    selected_nodes: list[RunnerNode],
+    nat_result: NatWorkflowExecutionResult,
+) -> DiscoveryAnalysisResult:
+    """Load NAT-produced analysis artifacts into the public result shape."""
+    run_dir = Path(run_dir)
+    candidate_results: list[DiscoveryAnalysisCandidateResult] = []
+    for node in selected_nodes:
+        relative_dir = Path("analysis") / _safe_path_id(node.node_id)
+        analysis_report_path = run_dir / relative_dir / "analysis_report.json"
+        markdown_report_path = run_dir / relative_dir / "report.md"
+        if not analysis_report_path.exists():
+            raise ValueError(f"NAT analysis omitted report artifact: {analysis_report_path}")
+        if not markdown_report_path.exists():
+            raise ValueError(f"NAT analysis omitted markdown artifact: {markdown_report_path}")
+        report = read_json_artifact(analysis_report_path, AnalysisReport)
+        records = [
+            record
+            for record in load_solution_database(run_dir)
+            if record.candidate_id == node.node_id
+            and report.analysis_report_id in record.analysis_report_ids
+        ]
+        if not records:
+            raise ValueError(f"NAT analysis omitted solution record for {node.node_id}")
+        candidate_results.append(
+            DiscoveryAnalysisCandidateResult(
+                candidate_id=node.node_id,
+                report=report,
+                analysis_report_path=analysis_report_path,
+                markdown_report_path=markdown_report_path,
+                solution_record=records[-1],
+            )
+        )
+
+    summary_path = run_dir / "analysis_summary.json"
+    if not summary_path.exists():
+        raise ValueError("NAT analysis omitted analysis_summary.json")
+    database_path = run_dir / "solution_database.jsonl"
+    index_path = run_dir / "solution_database_index.json"
+    all_records = load_solution_database(run_dir)
+    solution_database = SolutionDatabaseWriteResult(
+        database_path=database_path,
+        index_path=index_path,
+        appended_records=[result.solution_record for result in candidate_results],
+        all_records=all_records,
+    )
+    return DiscoveryAnalysisResult(
+        run_dir=run_dir,
+        candidate_results=candidate_results,
+        summary_path=summary_path,
+        solution_database=solution_database,
+        nat_result=nat_result,
+    )
+
+
+def _analysis_selection(
+    run_dir: Path,
+    *,
+    candidate_ids: list[str],
+    all_evaluated: bool,
+) -> list[RunnerNode]:
+    candidate_store = CandidateStore(run_dir)
+    if not candidate_store.nodes:
+        raise ValueError(f"candidate store is empty: {candidate_store.path}")
+    selected_nodes = _select_nodes(
+        candidate_store.nodes,
+        candidate_ids=candidate_ids,
+        all_evaluated=all_evaluated,
+    )
+    if not selected_nodes:
+        raise ValueError("no candidates matched the requested analysis selection")
+    return selected_nodes
+
+
+def _analysis_input_artifact_ids(run_dir: Path, selected_nodes: list[RunnerNode]) -> list[str]:
+    ids = [str(run_dir / "candidate_store.json"), str(run_dir / "run_summary.json")]
+    experiment_tree = run_dir / "experiment_tree.json"
+    if experiment_tree.exists():
+        ids.append(str(experiment_tree))
+    for node in selected_nodes:
+        for value in (node.score_path, node.candidate_record_path, node.run_dir):
+            if value is not None:
+                ids.append(str(value))
+    return sorted(dict.fromkeys(ids))
 
 
 def _select_nodes(
@@ -1053,5 +1191,6 @@ def _assert_no_hidden_seed_leaks(
 __all__ = [
     "DiscoveryAnalysisCandidateResult",
     "DiscoveryAnalysisResult",
+    "collect_nat_analysis_result",
     "run_discover_analyze",
 ]

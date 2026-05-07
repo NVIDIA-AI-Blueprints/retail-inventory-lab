@@ -6,30 +6,30 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .artifacts import DiscoveryArtifactStore
+from .artifacts import DiscoveryArtifactStore, read_json_artifact
 from .combination import (
-    CombinationConflictError,
     IdeaCombinationPlan,
-    plan_idea_combination,
-    write_combination_plan,
+    load_latest_combination_plan,
 )
 from .evaluator import load_discovery_config, load_seed_bundle
 from .ideas import idea_record_path, load_idea_records
-from .models import IdeaRecord, SelectorDecision
-from .nat_runner import OptionalNatWorkflowResult, prepare_optional_nat_workflow
-from .nat_tools import NatMode
+from .models import CodingTaskPacket, IdeaRecord, SelectorDecision
+from .nat_runner import (
+    NatWorkflowExecutionResult,
+    NatWorkflowExecutor,
+    NatWorkflowExecutorProtocol,
+)
 from .runner import CandidateStore
 from .selector import (
-    EvidenceBackedSelector,
     candidate_evidence_from_runner_node,
-    write_selector_decision,
+    load_latest_selector_decision,
 )
-from .task_packets import TaskPacketArtifactBundle, write_task_packet_for_selector_decision
+from .task_packets import TaskPacketArtifactBundle
 
 
 @dataclass(frozen=True)
 class DiscoveryPlanCandidatesResult:
-    """Returned by ``discover-plan-candidates`` local selector planning."""
+    """Returned by ``discover-plan-candidates`` after mandatory NAT planning."""
 
     run_dir: Path
     ideas: list[IdeaRecord]
@@ -38,8 +38,8 @@ class DiscoveryPlanCandidatesResult:
     combination_plan: IdeaCombinationPlan | None
     combination_plan_path: Path | None
     task_packet_bundle: TaskPacketArtifactBundle | None
+    nat_result: NatWorkflowExecutionResult
     interactive_selection_path: Path | None = None
-    nat_result: OptionalNatWorkflowResult | None = None
 
 
 def run_discover_plan_candidates(
@@ -53,10 +53,10 @@ def run_discover_plan_candidates(
     user_preference_tags: list[str] | None = None,
     baseline_pack: Path | None = None,
     interactive: bool = False,
-    nat_mode: NatMode | None = None,
     nat_workflow_config: Path | None = None,
+    nat_executor: NatWorkflowExecutorProtocol | None = None,
 ) -> DiscoveryPlanCandidatesResult:
-    """Write a selector decision and optional combination plan from run artifacts."""
+    """Run NAT and read selector, prompt, and task-packet artifacts."""
     if idea_budget <= 0 or candidate_budget <= 0:
         raise ValueError("idea_budget and candidate_budget must be positive")
 
@@ -68,66 +68,35 @@ def run_discover_plan_candidates(
     ideas = _selected_ideas(run_dir, idea_ids)
     candidates = _candidate_evidence(run_dir)
     input_artifact_ids = _input_artifact_ids(run_dir, ideas, candidates)
-    nat_result = _maybe_prepare_nat_workflow(
-        discovery_config=discovery_config,
+    executor = nat_executor or NatWorkflowExecutor()
+    nat_result = executor.run(
+        nat_workflow_config or Path("configs/discovery/nat/plan_candidates.yaml"),
         run_dir=run_dir,
-        hidden_seed_ids=hidden_seed_ids,
-        nat_mode=nat_mode,
-        nat_workflow_config=nat_workflow_config,
         input_artifact_ids=input_artifact_ids or [str(discovery_config_path)],
-    )
-    selector = EvidenceBackedSelector(
-        idea_budget=idea_budget,
-        candidate_budget=candidate_budget,
-    )
-    decision = selector.select(
-        ideas=ideas,
-        candidates=candidates,
-        input_artifact_ids=input_artifact_ids,
-        user_preferences=_user_preferences(
-            user_preference_tags=user_preference_tags,
-            interactive=interactive,
-            idea_ids=[idea.idea_id for idea in ideas],
-        ),
-    )
-
-    combination_plan: IdeaCombinationPlan | None = None
-    combination_plan_path: Path | None = None
-    selected = [idea for idea in ideas if idea.idea_id in set(decision.selected_idea_ids)]
-    if combine and len(selected) >= 2:
-        try:
-            combination_plan = plan_idea_combination(
-                selected,
-                allowed_mutation_surface=discovery_config.candidate.mutation_scope,
-                created_at=decision.created_at,
-            )
-            combination_plan_path = write_combination_plan(
-                store,
-                combination_plan,
-                hidden_seed_ids=hidden_seed_ids,
-            )
-            decision = selector.select(
-                ideas=ideas,
-                candidates=candidates,
-                input_artifact_ids=input_artifact_ids,
-                user_preferences=_user_preferences(
-                    user_preference_tags=user_preference_tags,
-                    interactive=interactive,
-                    idea_ids=[idea.idea_id for idea in ideas],
-                ),
-                combination_plan_id=combination_plan.combination_plan_id,
-                ablation_plan=combination_plan.ablation_plan,
-                created_at=decision.created_at,
-            )
-        except CombinationConflictError:
-            combination_plan = None
-            combination_plan_path = None
-
-    selector_decision_path = write_selector_decision(
-        store,
-        decision,
+        output_artifact_ids=[
+            "selector/latest",
+            "prompts/latest",
+            "task_packets/latest",
+            "nat_trace",
+        ],
+        proposed_command_or_task="discover-plan-candidates",
         hidden_seed_ids=hidden_seed_ids,
+        workflow_input={
+            "discovery_config_path": str(discovery_config_path),
+            "idea_ids": [idea.idea_id for idea in ideas],
+            "idea_budget": idea_budget,
+            "candidate_budget": candidate_budget,
+            "combine": combine,
+            "interactive": interactive,
+            "user_preference_tags": user_preference_tags or [],
+            "baseline_pack": str(baseline_pack) if baseline_pack is not None else None,
+        },
     )
+    decision = _require_nat_selector_decision(run_dir)
+    _validate_selected_ideas_exist(ideas, decision)
+    combination_plan = load_latest_combination_plan(run_dir)
+    combination_plan_path = _combination_plan_path(run_dir, combination_plan)
+    selector_decision_path = run_dir / "selector" / f"{decision.selector_decision_id}.json"
     interactive_selection_path = (
         _write_interactive_selection(
             store,
@@ -138,13 +107,7 @@ def run_discover_plan_candidates(
         if interactive
         else None
     )
-    task_packet_bundle = write_task_packet_for_selector_decision(
-        discovery_config_path,
-        run_dir=run_dir,
-        selector_decision=decision,
-        ideas=ideas,
-        baseline_pack_path=baseline_pack,
-    )
+    task_packet_bundle = _load_latest_task_packet_bundle(run_dir)
     return DiscoveryPlanCandidatesResult(
         run_dir=run_dir,
         ideas=ideas,
@@ -194,24 +157,6 @@ def _input_artifact_ids(run_dir: Path, ideas: list[IdeaRecord], candidates: list
     return sorted(dict.fromkeys(ids))
 
 
-def _user_preferences(
-    *,
-    user_preference_tags: list[str] | None,
-    interactive: bool,
-    idea_ids: list[str],
-) -> dict[str, Any]:
-    preferences: dict[str, Any] = {"prefer_tags": user_preference_tags or []}
-    if interactive:
-        preferences.update(
-            {
-                "interactive": True,
-                "interactive_selected_idea_ids": idea_ids,
-                "selection_source": "human_cli",
-            }
-        )
-    return preferences
-
-
 def _write_interactive_selection(
     store: DiscoveryArtifactStore,
     *,
@@ -241,31 +186,49 @@ def _write_interactive_selection(
     )
 
 
-def _maybe_prepare_nat_workflow(
-    *,
-    discovery_config: Any,
+def _require_nat_selector_decision(run_dir: Path) -> SelectorDecision:
+    decision = load_latest_selector_decision(run_dir)
+    if decision is None:
+        raise ValueError("NAT plan workflow succeeded without a SelectorDecision")
+    return decision
+
+
+def _validate_selected_ideas_exist(
+    ideas: list[IdeaRecord],
+    decision: SelectorDecision,
+) -> None:
+    available = {idea.idea_id for idea in ideas}
+    missing = sorted(set(decision.selected_idea_ids) - available)
+    if missing:
+        raise ValueError(f"NAT selector decision references missing idea IDs: {missing}")
+
+
+def _combination_plan_path(
     run_dir: Path,
-    hidden_seed_ids: list[int],
-    nat_mode: NatMode | None,
-    nat_workflow_config: Path | None,
-    input_artifact_ids: list[str],
-) -> OptionalNatWorkflowResult | None:
-    configured_nat = getattr(discovery_config, "nat", None)
-    mode = nat_mode or (configured_nat.mode if configured_nat is not None else "disabled")
-    if mode == "disabled":
+    combination_plan: IdeaCombinationPlan | None,
+) -> Path | None:
+    if combination_plan is None:
         return None
-    workflow_config = (
-        nat_workflow_config
-        or Path("configs/discovery/nat/plan_candidates.yaml")
-    )
-    return prepare_optional_nat_workflow(
-        workflow_config,
-        run_dir=run_dir,
-        input_artifact_ids=input_artifact_ids,
-        proposed_command_or_task="discover-plan-candidates",
-        output_artifact_ids=["selector/latest", "nat_trace"],
-        hidden_seed_ids=hidden_seed_ids,
-        requested_mode=mode,
+    path = run_dir / "combinations" / f"{combination_plan.combination_plan_id}.json"
+    return path if path.exists() else None
+
+
+def _load_latest_task_packet_bundle(run_dir: Path) -> TaskPacketArtifactBundle:
+    task_packet_dir = run_dir / "task_packets"
+    task_packet_paths = sorted(task_packet_dir.glob("task_*.json"))
+    if not task_packet_paths:
+        raise ValueError("NAT plan workflow succeeded without a CodingTaskPacket")
+    task_packet_path = task_packet_paths[-1]
+    task_packet = read_json_artifact(task_packet_path, CodingTaskPacket)
+    prompt_path = run_dir / "prompts" / f"{task_packet.prompt_id}.md"
+    prompt_metadata_path = run_dir / "prompts" / f"{task_packet.prompt_id}.json"
+    if not prompt_path.exists() or not prompt_metadata_path.exists():
+        raise ValueError("NAT plan workflow succeeded without prompt artifacts")
+    return TaskPacketArtifactBundle(
+        task_packet=task_packet,
+        task_packet_path=task_packet_path,
+        prompt_path=prompt_path,
+        prompt_metadata_path=prompt_metadata_path,
     )
 
 

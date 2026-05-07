@@ -1,6 +1,6 @@
 # Multi-Agent Architecture
 
-This document captures the optional NeMo Agent Toolkit (NAT) and multi-agent
+This document captures the mandatory NeMo Agent Toolkit (NAT) and multi-agent
 architecture for offline algorithmic discovery. `PLAN.md` tracks development
 status; this file keeps the diagram, artifact contracts, CLI integration ideas,
 and governance boundaries in one reference.
@@ -14,11 +14,12 @@ Repo anchors:
 
 ## Target NAT Architecture
 
-Add NAT as an optional offline orchestration layer around the existing discovery
-evaluator, runner, artifact browser, and promotion package flow. NAT may propose
-ideas, select hypothesis cards, build prompts, create coding task packets,
-request local review/evaluation, write reports, and draft promotion material. It
-must not run in simulator, rollout, training, or evaluator hot paths.
+Add NAT as the mandatory offline orchestration layer for discovery agent
+workflows around the existing discovery evaluator, runner, artifact browser, and
+promotion package flow. NAT may propose ideas, select hypothesis cards, build
+prompts, create coding task packets, request local review/evaluation, write
+reports, and draft promotion material. It must not run in simulator, rollout,
+training, or evaluator hot paths.
 
 NAT assumptions checked against current NVIDIA docs:
 
@@ -100,17 +101,19 @@ flowchart TD
 
 - Add NAT configs under `configs/discovery/nat/`: `base_models.yaml`,
   `suggest.yaml`, `plan_candidates.yaml`, `analyze.yaml`, `promote.yaml`, and
-  optionally `discovery_loop.yaml`.
-- Add thin optional adapters under `src/inventory_lab/discovery/nat_tools.py`
+  `discovery_loop.yaml`.
+- Add strict NAT adapters under `src/inventory_lab/discovery/nat_tools.py`
   and `src/inventory_lab/discovery/nat_runner.py`; do not import NAT from
   simulator, training, rollout, evaluator hot paths, or baseline policies.
 - Keep Phase 1 storage local: JSON/JSONL under `artifacts/discovery/<run_id>/`.
   No external database, network service, or production NAT deployment is needed.
-- Keep NAT optional: `--nat disabled|auto|enabled`; `disabled` and missing NAT in
-  `auto` use local template/heuristic fallbacks.
+- Discovery agent commands invoke the configured NAT workflow executor and fail
+  closed when live NAT execution, required traces, redaction checks, or output
+  artifact validation fails. There is no `--nat` mode flag and no local/native
+  generation fallback for agent artifacts.
 
 NAT trace/audit records must include `trace_id`, `agent_role`, `model_profile`,
-`endpoint_class`, `workflow_config_path`, `input_artifact_ids`,
+`endpoint_class`, `workflow_config_path`, `function_name`, `input_artifact_ids`,
 `output_artifact_ids`, `proposed_command_or_task`, `permissions`, `status`,
 `timestamp`, `prompt_hash`, `response_hash`, and `redaction_status`. Store raw
 prompts/responses only as separate artifacts after seed-leak scans pass.
@@ -278,11 +281,11 @@ them additively.
 
 ### `inventory-lab discover-suggest`
 
-- Inputs: run directory or baseline pack, idea budget, optional NAT workflow,
-  user preferences, `--nat disabled|auto|enabled`.
-- Outputs: `IdeaRecord` files, `ideas/index.jsonl`, NAT or fallback trace.
-- Failure behavior: `auto` falls back locally if NAT is unavailable; `enabled`
-  fails with telemetry; invalid ideas are stored separately from candidates.
+- Inputs: run directory or baseline pack, idea budget, optional workflow config
+  override, user preferences.
+- Outputs: `IdeaRecord` files, `ideas/index.jsonl`, succeeded NAT traces.
+- Failure behavior: NAT unavailable, missing required tool traces, non-succeeded
+  traces, failed redaction, or schema-invalid ideas exit nonzero.
 
 ### `inventory-lab discover-plan-candidates`
 
@@ -291,8 +294,10 @@ them additively.
   combination flag.
 - Outputs: `SelectorDecision`, combination records, prompt artifacts,
   `CodingTaskPacket` artifacts, ablation plans for combinations.
-- Failure behavior: reject conflicting mutation surfaces and simulator-semantic
-  mutation requests unless an explicit simulator-modeling approval exists.
+- Failure behavior: NAT unavailable, missing required selector/prompt/task
+  traces, non-succeeded traces, failed redaction, or schema-invalid artifacts
+  exit nonzero; local selector, prompt, and task-packet generation is not a
+  fallback path.
 
 ### `inventory-lab discover-review`
 
@@ -306,42 +311,44 @@ them additively.
 ### `inventory-lab discover-run`
 
 - Inputs: existing discovery config, output run directory, candidate budget,
-  worker budget, optional NAT workflow/mode, stop conditions, user preferences.
+  worker budget, mandatory NAT workflow config, stop conditions, user preferences.
 - Outputs: existing runner artifacts plus ideas, selector decisions, prompts,
   task packets, reviews, gate records, analysis reports, solution database, NAT
   traces.
 - Failure behavior: candidate-level failures are stored and do not abort the run
   unless stop conditions require it; expensive gates receive only promising
-  candidates.
+  candidates. Agent-authored artifacts still require succeeded NAT traces and
+  schema-valid outputs.
 
 ### `inventory-lab discover-analyze`
 
-- Inputs: run directory, candidate IDs or `--all-evaluated`, optional NAT
-  workflow.
+- Inputs: run directory, candidate IDs or `--all-evaluated`, mandatory NAT
+  workflow for agent-authored analysis.
 - Outputs: `AnalysisReport` JSON/Markdown per candidate and run-level summaries
   of winners, losers, near misses, review rejects, static failures, timeouts,
   memory failures, reward-hacking attempts, and interesting failures.
-- Failure behavior: missing inputs produce blocked analysis records; reports
-  cannot claim scientific improvement without held-out/reproducibility/ablation
-  evidence.
+- Failure behavior: NAT unavailable, missing analysis traces, non-succeeded
+  traces, failed redaction, missing solution-memory outputs, or schema-invalid
+  reports exit nonzero.
 
 ### `inventory-lab discover-promote`
 
-- Inputs: run directory, candidate node ID, validation commands, risks, optional
-  NAT drafting workflow.
-- Outputs: existing `champion_review.json` and `champion_pr.md`, plus optional
+- Inputs: run directory, candidate node ID, validation commands, risks,
+  mandatory NAT drafting workflow when promotion drafting is requested.
+- Outputs: existing `champion_review.json` and `champion_pr.md`, plus succeeded
   promotion-drafter trace.
 - Failure behavior: blocks without held-out evidence, baseline comparison, KPI
-  guardrail review, artifacts, reproducibility, ablations, and human review.
+  guardrail review, artifacts, reproducibility, ablations, human review, or a
+  succeeded promotion-drafter NAT trace.
 
 Config changes:
 
-- Extend `configs/discovery/baseline.yaml` additively with optional
+- Extend `configs/discovery/baseline.yaml` additively with
   `selector`, `idea_generation`, `prompting`, `task_packets`,
   `solution_database`, `human_interaction`, and `nat` sections.
 - Add `configs/discovery/nat/*.yaml`.
-- Add optional NAT dependency only behind a separate extra after confirming the
-  package/version; default install must keep current discovery commands working.
+- NAT dependency is required for discovery agent commands; simulator, rollout,
+  training, evaluator, and baseline paths remain NAT-free.
 
 ## Security, Governance, And Seed Redaction
 
@@ -381,11 +388,12 @@ offline inventory-control algorithm discovery. The tracking plan lives in
 
 ## Scope
 
-NAT is an optional orchestration layer around the existing discovery evaluator,
-runner, artifact browser, and promotion package flow. NAT may propose ideas,
-select hypothesis cards, build prompts, create coding task packets, request
-local review/evaluation, write reports, and draft promotion material. It must
-not run in simulator, rollout, training, or evaluator hot paths.
+NAT is the mandatory orchestration layer for discovery agent workflows around
+the existing discovery evaluator, runner, artifact browser, and promotion
+package flow. NAT may propose ideas, select hypothesis cards, build prompts,
+create coding task packets, request local review/evaluation, write reports, and
+draft promotion material. It must not run in simulator, rollout, training, or
+evaluator hot paths.
 
 Repo anchors:
 
@@ -494,14 +502,15 @@ flowchart TD
 
 - NAT configs live under `configs/discovery/nat/`: `base_models.yaml`,
   `suggest.yaml`, `plan_candidates.yaml`, `analyze.yaml`, `promote.yaml`, and
-  optionally `discovery_loop.yaml`.
-- Thin optional adapters live under `src/inventory_lab/discovery/nat_tools.py`
+  `discovery_loop.yaml`.
+- Strict NAT adapters live under `src/inventory_lab/discovery/nat_tools.py`
   and `src/inventory_lab/discovery/nat_runner.py`.
 - NAT must not be imported from simulator, training, rollout, evaluator hot
   paths, or baseline policies.
 - Phase 1 storage stays local under `artifacts/discovery/<run_id>/`.
-- NAT mode is explicit: `--nat disabled|auto|enabled`. `disabled` and missing
-  NAT in `auto` use local fallback behavior.
+- Discovery agent commands use the real NAT workflow executor by default. Tests
+  may mock the executor, but mocked success must still write schema-valid
+  artifacts and `status=succeeded` traces for every required workflow step.
 
 ## Trace And Audit
 
@@ -512,6 +521,7 @@ Every NAT trace record must include:
 - `model_profile`
 - `endpoint_class`
 - `workflow_config_path`
+- `function_name`
 - `input_artifact_ids`
 - `output_artifact_ids`
 - `proposed_command_or_task`
@@ -526,4 +536,3 @@ Store raw prompts and model responses only as separate artifacts after seed-leak
 scans pass. Hidden promotion seed IDs, hidden stress paths, and per-seed
 promotion traces must never be written to candidate-visible artifacts, prompt
 artifacts, analysis reports, or NAT traces.
-

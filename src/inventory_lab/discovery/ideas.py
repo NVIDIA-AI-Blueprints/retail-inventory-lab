@@ -17,24 +17,27 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .artifacts import DiscoveryArtifactStore, read_json_artifact
+from .artifacts import DiscoveryArtifactStore
 from .evaluator import load_discovery_config, load_seed_bundle
-from .models import BaselineEvidencePack, IdeaRecord, IdeaStatus
-from .nat_runner import OptionalNatWorkflowResult, prepare_optional_nat_workflow
-from .nat_tools import NatMode
+from .models import IdeaRecord, IdeaStatus
+from .nat_runner import (
+    NatWorkflowExecutionResult,
+    NatWorkflowExecutor,
+    NatWorkflowExecutorProtocol,
+)
 
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9_]+")
 
 
 @dataclass(frozen=True)
 class DiscoverySuggestResult:
-    """Returned by ``discover-suggest`` local fallback idea generation."""
+    """Returned by ``discover-suggest`` after mandatory NAT idea generation."""
 
     run_dir: Path
     ideas: list[IdeaRecord]
     idea_paths: list[Path]
     index_path: Path
-    nat_result: OptionalNatWorkflowResult | None = None
+    nat_result: NatWorkflowExecutionResult
 
 
 def run_discover_suggest(
@@ -44,51 +47,98 @@ def run_discover_suggest(
     baseline_pack: Path | None = None,
     idea_budget: int = 4,
     user_preference_tags: Sequence[str] = (),
-    nat_mode: NatMode | None = None,
     nat_workflow_config: Path | None = None,
+    nat_executor: NatWorkflowExecutorProtocol | None = None,
 ) -> DiscoverySuggestResult:
-    """Write deterministic local ideas from baseline/config evidence.
-
-    This is the NAT-free fallback path. It consumes existing discovery config
-    and optional baseline evidence, then writes seed-redacted idea artifacts.
-    """
+    """Run the configured NAT workflow and read schema-valid idea artifacts."""
     if idea_budget <= 0:
         raise ValueError("idea_budget must be positive")
 
     discovery_config = load_discovery_config(discovery_config_path)
-    baseline = (
-        read_json_artifact(baseline_pack, BaselineEvidencePack)
-        if baseline_pack is not None
-        else None
-    )
     hidden_seed_ids = load_seed_bundle(discovery_config.seeds.promotion).seed_ids
-    store = DiscoveryArtifactStore(output)
-    nat_result = _maybe_prepare_nat_workflow(
+    nat_result = _run_nat_for_suggest(
         discovery_config_path=discovery_config_path,
-        discovery_config=discovery_config,
         output=output,
-        hidden_seed_ids=hidden_seed_ids,
-        nat_mode=nat_mode,
-        nat_workflow_config=nat_workflow_config,
-        input_artifact_ids=[str(discovery_config_path)]
-        + ([str(baseline_pack)] if baseline_pack is not None else []),
-        proposed_command_or_task="discover-suggest",
-    )
-    ideas = _local_idea_records(
-        discovery_config_path=discovery_config_path,
-        discovery_config=discovery_config,
         baseline_pack=baseline_pack,
-        baseline=baseline,
         idea_budget=idea_budget,
         user_preference_tags=user_preference_tags,
+        hidden_seed_ids=hidden_seed_ids,
+        nat_workflow_config=nat_workflow_config,
+        nat_executor=nat_executor,
     )
-    idea_paths = write_idea_records(store, ideas, hidden_seed_ids=hidden_seed_ids)
+    return collect_nat_suggest_result(
+        output=output,
+        nat_result=nat_result,
+        idea_budget=idea_budget,
+    )
+
+
+def collect_nat_suggest_result(
+    *,
+    output: Path,
+    nat_result: NatWorkflowExecutionResult,
+    idea_budget: int,
+) -> DiscoverySuggestResult:
+    """Load and validate schema-bound ideas after a mocked or live NAT run."""
+    store = DiscoveryArtifactStore(output)
+    ideas = load_idea_records(output)
+    if not ideas:
+        raise ValueError("NAT suggest workflow did not produce idea artifacts")
+    if len(ideas) > idea_budget:
+        raise ValueError(
+            f"NAT suggest workflow wrote {len(ideas)} ideas, exceeding budget {idea_budget}"
+        )
+    index_path = store.path_for("ideas/index.jsonl")
+    if not index_path.exists():
+        raise ValueError("NAT suggest workflow did not produce ideas/index.jsonl")
     return DiscoverySuggestResult(
         run_dir=output,
         ideas=ideas,
-        idea_paths=idea_paths,
-        index_path=store.path_for("ideas/index.jsonl"),
+        idea_paths=[store.path_for(idea_record_path(idea)) for idea in ideas],
+        index_path=index_path,
         nat_result=nat_result,
+    )
+
+
+def _build_nat_suggest_input_artifacts(
+    *,
+    discovery_config_path: Path,
+    baseline_pack: Path | None,
+) -> list[str]:
+    return [str(discovery_config_path)] + (
+        [str(baseline_pack)] if baseline_pack is not None else []
+    )
+
+
+def _run_nat_for_suggest(
+    *,
+    discovery_config_path: Path,
+    output: Path,
+    baseline_pack: Path | None,
+    idea_budget: int,
+    user_preference_tags: Sequence[str],
+    hidden_seed_ids: list[int],
+    nat_workflow_config: Path | None,
+    nat_executor: NatWorkflowExecutorProtocol | None,
+) -> NatWorkflowExecutionResult:
+    workflow_config = nat_workflow_config or Path("configs/discovery/nat/suggest.yaml")
+    executor = nat_executor or NatWorkflowExecutor()
+    return executor.run(
+        workflow_config,
+        run_dir=output,
+        input_artifact_ids=_build_nat_suggest_input_artifacts(
+            discovery_config_path=discovery_config_path,
+            baseline_pack=baseline_pack,
+        ),
+        output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+        proposed_command_or_task="discover-suggest",
+        hidden_seed_ids=hidden_seed_ids,
+        workflow_input={
+            "discovery_config_path": str(discovery_config_path),
+            "baseline_pack": str(baseline_pack) if baseline_pack is not None else None,
+            "idea_budget": idea_budget,
+            "user_preference_tags": list(user_preference_tags),
+        },
     )
 
 
@@ -226,137 +276,6 @@ def load_idea_records(root: Path) -> list[IdeaRecord]:
         raw = json.loads(path.read_text(encoding="utf-8"))
         records.append(IdeaRecord.model_validate(raw))
     return records
-
-
-def _maybe_prepare_nat_workflow(
-    *,
-    discovery_config_path: Path,
-    discovery_config: Any,
-    output: Path,
-    hidden_seed_ids: list[int],
-    nat_mode: NatMode | None,
-    nat_workflow_config: Path | None,
-    input_artifact_ids: list[str],
-    proposed_command_or_task: str,
-) -> OptionalNatWorkflowResult | None:
-    configured_nat = getattr(discovery_config, "nat", None)
-    mode = nat_mode or (configured_nat.mode if configured_nat is not None else "disabled")
-    if mode == "disabled":
-        return None
-    workflow_config = (
-        nat_workflow_config
-        or Path("configs/discovery/nat/suggest.yaml")
-    )
-    return prepare_optional_nat_workflow(
-        workflow_config,
-        run_dir=output,
-        input_artifact_ids=input_artifact_ids or [str(discovery_config_path)],
-        proposed_command_or_task=proposed_command_or_task,
-        output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
-        hidden_seed_ids=hidden_seed_ids,
-        requested_mode=mode,
-    )
-
-
-def _local_idea_records(
-    *,
-    discovery_config_path: Path,
-    discovery_config: Any,
-    baseline_pack: Path | None,
-    baseline: BaselineEvidencePack | None,
-    idea_budget: int,
-    user_preference_tags: Sequence[str],
-) -> list[IdeaRecord]:
-    source = baseline.baseline_pack_id if baseline is not None else str(discovery_config_path)
-    prior_evidence = [source]
-    if baseline_pack is not None:
-        prior_evidence.append(str(baseline_pack))
-    baseline_metric = (
-        baseline.metrics.get(discovery_config.target.primary_metric)
-        if baseline is not None
-        else None
-    )
-    specs = _idea_specs(discovery_config)
-    idea_ids = [f"idea_{_slug(spec['tag'])}_{idx:02d}" for idx, spec in enumerate(specs)]
-    ideas: list[IdeaRecord] = []
-    created_at = datetime.now(UTC).isoformat()
-    for idx, spec in enumerate(specs[:idea_budget]):
-        idea_id = idea_ids[idx]
-        ideas.append(
-            create_idea_record(
-                idea_id=idea_id,
-                created_at=created_at,
-                source=source,
-                mechanism=str(spec["mechanism"]),
-                expected_kpi_impact={
-                    discovery_config.target.primary_metric: "decrease",
-                    "baseline_metric": baseline_metric,
-                    "evidence_scope": "baseline/search-visible aggregate artifacts",
-                },
-                novelty_diversity_tag=str(spec["tag"]),
-                risk=str(spec["risk"]),
-                mutation_surface=discovery_config.candidate.mutation_scope,
-                prior_evidence_artifact_ids=prior_evidence,
-                evaluation_cost_estimate={
-                    "first_gate": "search",
-                    "scenario": discovery_config.target.scenario,
-                },
-                compatible_idea_ids=[
-                    other_id for other_id in idea_ids[:idea_budget] if other_id != idea_id
-                ],
-                ablation_requirements=["single_idea"],
-                user_preference_tags=user_preference_tags,
-                selector_notes=(
-                    "Local deterministic fallback idea; simulator semantics and final "
-                    "ranking objective remain evaluator-owned."
-                ),
-            )
-        )
-    return ideas
-
-
-def _idea_specs(discovery_config: Any) -> list[dict[str, str]]:
-    specs = [
-        {
-            "tag": representation,
-            "risk": "medium",
-            "mechanism": (
-                f"Probe a candidate-local {representation} policy representation while "
-                "keeping simulator actions, feasibility, cost, reward, and KPI semantics "
-                "owned by the evaluator."
-            ),
-        }
-        for representation in discovery_config.candidate.representations
-    ]
-    specs.extend(
-        [
-            {
-                "tag": "near_miss_repair",
-                "risk": "low",
-                "mechanism": (
-                    "Use search-visible near-miss evidence to repair candidate-local "
-                    "policy parameters without changing simulator or evaluator semantics."
-                ),
-            },
-            {
-                "tag": "risk_guardrail",
-                "risk": "medium",
-                "mechanism": (
-                    "Favor candidate-local controls expected to preserve fill-rate and "
-                    "service guardrails while reducing mean total cost."
-                ),
-            },
-            {
-                "tag": "interesting_failure_repair",
-                "risk": "medium",
-                "mechanism": (
-                    "Convert interesting failure evidence into a constrained repair idea "
-                    "that remains inside candidate policy/config mutation scope."
-                ),
-            },
-        ]
-    )
-    return specs
 
 
 def _stable_hash(payload: dict[str, Any]) -> str:

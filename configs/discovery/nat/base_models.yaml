@@ -1,8 +1,7 @@
 schema_version: 1
 name: discovery_nat_base_models
-phase: 4
+phase: 8
 purpose: base_models
-mode: disabled
 llms:
   super:
     model_name: nvidia/nvidia/nemotron-3-super-v3
@@ -33,4 +32,4 @@ input_artifacts: []
 output_artifacts: []
 trace_dir: nat/traces
 telemetry_mode: metadata_only
-fallback: local
+fail_closed: true

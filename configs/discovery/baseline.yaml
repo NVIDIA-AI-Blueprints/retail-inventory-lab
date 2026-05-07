@@ -70,9 +70,7 @@ scoring:
   max_percent_delta_for_escalation: 0.0
 
 nat:
-  mode: disabled
   workflow_config: configs/discovery/nat/discovery_loop.yaml
-  fallback: local
   trace_dir: nat/traces
   permissions:
     - read_artifacts

@@ -651,7 +651,7 @@ class SelectorDecision(BaseModel):
 
 
 class NatTraceRecord(BaseModel):
-    """Trace/audit record for one optional NAT orchestration action.
+    """Trace/audit record for one NAT orchestration action.
 
     NAT trace records are operational provenance. They do not define simulator
     truth, candidate scoring, seed policy, or business-objective ranking.
@@ -665,6 +665,7 @@ class NatTraceRecord(BaseModel):
     model_profile: str | None = None
     endpoint_class: NatEndpointClass
     workflow_config_path: str
+    function_name: str
     input_artifact_ids: list[str]
     output_artifact_ids: list[str] = Field(default_factory=list)
     proposed_command_or_task: str
@@ -674,7 +675,6 @@ class NatTraceRecord(BaseModel):
     prompt_hash: str
     response_hash: str
     redaction_status: NatRedactionStatus
-    fallback_reason: str | None = None
     telemetry: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -683,6 +683,7 @@ class NatTraceRecord(BaseModel):
             self.trace_id,
             self.agent_role,
             self.workflow_config_path,
+            self.function_name,
             self.proposed_command_or_task,
             self.timestamp,
             self.prompt_hash,
@@ -693,8 +694,6 @@ class NatTraceRecord(BaseModel):
             raise ValueError("input_artifact_ids must not be empty")
         if not self.permissions:
             raise ValueError("permissions must not be empty")
-        if self.status == "fallback" and not self.fallback_reason:
-            raise ValueError("fallback_reason is required for fallback traces")
         return self
 
 

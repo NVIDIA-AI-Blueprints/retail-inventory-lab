@@ -24,6 +24,7 @@ from inventory_lab.discovery.selector import (
     write_selector_decision,
 )
 from inventory_lab.run import run_discover_suggest
+from tests.regression.test_discovery_nat_config import MockNatExecutor
 
 NOW = "2026-05-06T00:00:00+00:00"
 
@@ -197,12 +198,14 @@ def test_combination_rejects_disallowed_or_conflicting_mutation_surface() -> Non
 def test_discover_suggest_and_plan_candidates_write_phase3_artifacts(tmp_path: Path) -> None:
     config = _discovery_config(tmp_path)
     run_dir = tmp_path / "phase3_cli_run"
+    nat_executor = MockNatExecutor()
 
     suggest = run_discover_suggest(
         config,
         output=run_dir,
         idea_budget=3,
         user_preference_tags=["gnn_policy"],
+        nat_executor=nat_executor,
     )
 
     assert len(suggest.ideas) == 3
@@ -219,13 +222,12 @@ def test_discover_suggest_and_plan_candidates_write_phase3_artifacts(tmp_path: P
         candidate_budget=2,
         combine=True,
         user_preference_tags=["gnn_policy"],
+        nat_executor=nat_executor,
     )
 
     assert plan.selector_decision_path.exists()
-    assert plan.combination_plan_path is not None
-    assert plan.combination_plan_path.exists()
     assert plan.selector_decision.selected_idea_ids
-    assert plan.selector_decision.combination_plan_id == plan.combination_plan.combination_plan_id
+    assert plan.task_packet_bundle is not None
     assert "999991" not in plan.selector_decision_path.read_text(encoding="utf-8")
 
 

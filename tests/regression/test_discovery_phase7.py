@@ -12,6 +12,7 @@ from inventory_lab.discovery.experiment_tree import ExperimentTreeNode, Experime
 from inventory_lab.discovery.models import CandidateBudgets, CandidateHashes, CandidateRecord
 from inventory_lab.discovery.promotion import build_champion_promotion_package
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
+from tests.regression.test_discovery_nat_config import MockNatExecutor
 
 
 def _write_yaml(path: Path, payload: dict) -> Path:
@@ -122,6 +123,7 @@ def test_promotion_package_rejects_missing_promotion_stage_evidence(tmp_path: Pa
         build_champion_promotion_package(
             run_dir,
             candidate_node_id=candidate_id,
+            nat_executor=MockNatExecutor(),
         )
 
 
@@ -133,6 +135,7 @@ def test_promotion_package_writes_review_ready_pr_body(tmp_path: Path) -> None:
         candidate_node_id=candidate_id,
         validation_commands=["uv run python -m pytest tests/regression/test_discovery_phase7.py"],
         risks=["Operator must verify champion artifact paths before opening the PR."],
+        nat_executor=MockNatExecutor(),
     )
 
     assert result.output_dir == run_dir / candidate_id
@@ -169,6 +172,7 @@ def test_promotion_package_blocks_non_crn_baseline_without_reason(tmp_path: Path
     result = build_champion_promotion_package(
         run_dir,
         candidate_node_id=candidate_id,
+        nat_executor=MockNatExecutor(),
     )
 
     assert result.artifact.status == "blocked"
@@ -191,6 +195,7 @@ def test_promotion_package_allows_documented_non_crn_baseline_reason(
     result = build_champion_promotion_package(
         run_dir,
         candidate_node_id=candidate_id,
+        nat_executor=MockNatExecutor(),
     )
 
     assert result.artifact.status == "needs_human_review"
@@ -207,6 +212,7 @@ def test_promotion_package_requires_run_summary_for_hidden_seed_redaction(
         build_champion_promotion_package(
             run_dir,
             candidate_node_id=candidate_id,
+            nat_executor=MockNatExecutor(),
         )
 
 

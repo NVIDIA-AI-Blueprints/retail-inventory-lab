@@ -234,11 +234,12 @@ them additively.
 
 ### `inventory-lab discover-suggest`
 
-- Inputs: run directory or baseline pack, idea budget, optional NAT workflow,
-  user preferences, `--nat disabled|auto|enabled`.
-- Outputs: `IdeaRecord` files, `ideas/index.jsonl`, NAT or fallback trace.
-- Failure behavior: `auto` falls back locally if NAT is unavailable; `enabled`
-  fails with telemetry; invalid ideas are stored separately from candidates.
+- Inputs: run directory or baseline pack, idea budget, optional workflow config
+  override, user preferences.
+- Outputs: `IdeaRecord` files, `ideas/index.jsonl`, succeeded NAT traces.
+- Failure behavior: NAT unavailable, misconfigured, missing required tool
+  traces, non-succeeded traces, failed redaction, or schema-invalid ideas exit
+  nonzero. Local/native idea fallback is not permitted.
 
 ### `inventory-lab discover-plan-candidates`
 
@@ -247,8 +248,10 @@ them additively.
   combination flag.
 - Outputs: `SelectorDecision`, combination records, prompt artifacts,
   `CodingTaskPacket` artifacts, ablation plans for combinations.
-- Failure behavior: reject conflicting mutation surfaces and simulator-semantic
-  mutation requests unless an explicit simulator-modeling approval exists.
+- Failure behavior: NAT unavailable, missing required selector/prompt/task
+  traces, non-succeeded traces, failed redaction, or schema-invalid artifacts
+  exit nonzero; local selector, prompt, and task-packet generation is not a
+  fallback path.
 
 ### `inventory-lab discover-review`
 
@@ -262,42 +265,44 @@ them additively.
 ### `inventory-lab discover-run`
 
 - Inputs: existing discovery config, output run directory, candidate budget,
-  worker budget, optional NAT workflow/mode, stop conditions, user preferences.
+  worker budget, mandatory NAT workflow config, stop conditions, user preferences.
 - Outputs: existing runner artifacts plus ideas, selector decisions, prompts,
   task packets, reviews, gate records, analysis reports, solution database, NAT
   traces.
 - Failure behavior: candidate-level failures are stored and do not abort the run
   unless stop conditions require it; expensive gates receive only promising
-  candidates.
+  candidates. Agent-authored artifacts still require succeeded NAT traces and
+  schema-valid outputs.
 
 ### `inventory-lab discover-analyze`
 
-- Inputs: run directory, candidate IDs or `--all-evaluated`, optional NAT
-  workflow.
+- Inputs: run directory, candidate IDs or `--all-evaluated`, mandatory NAT
+  workflow for agent-authored analysis.
 - Outputs: `AnalysisReport` JSON/Markdown per candidate and run-level summaries
   of winners, losers, near misses, review rejects, static failures, timeouts,
   memory failures, reward-hacking attempts, and interesting failures.
-- Failure behavior: missing inputs produce blocked analysis records; reports
-  cannot claim scientific improvement without held-out/reproducibility/ablation
-  evidence.
+- Failure behavior: NAT unavailable, missing analysis traces, non-succeeded
+  traces, failed redaction, missing solution-memory outputs, or schema-invalid
+  reports exit nonzero.
 
 ### `inventory-lab discover-promote`
 
-- Inputs: run directory, candidate node ID, validation commands, risks, optional
-  NAT drafting workflow.
-- Outputs: existing `champion_review.json` and `champion_pr.md`, plus optional
+- Inputs: run directory, candidate node ID, validation commands, risks,
+  mandatory NAT drafting workflow when promotion drafting is requested.
+- Outputs: existing `champion_review.json` and `champion_pr.md`, plus succeeded
   promotion-drafter trace.
 - Failure behavior: blocks without held-out evidence, baseline comparison, KPI
-  guardrail review, artifacts, reproducibility, ablations, and human review.
+  guardrail review, artifacts, reproducibility, ablations, human review, or a
+  succeeded promotion-drafter NAT trace.
 
 Config changes:
 
-- Extend `configs/discovery/baseline.yaml` additively with optional
+- Extend `configs/discovery/baseline.yaml` additively with
   `selector`, `idea_generation`, `prompting`, `task_packets`,
   `solution_database`, `human_interaction`, and `nat` sections.
 - Add `configs/discovery/nat/*.yaml`.
-- Add optional NAT dependency only behind a separate extra after confirming the
-  package/version; default install must keep current discovery commands working.
+- NAT dependency is required for discovery agent commands; simulator, rollout,
+  training, evaluator, and baseline paths remain NAT-free.
 
 ## 4. Implementation Phases
 
@@ -306,8 +311,8 @@ Config changes:
 | Phase 0: Planning And Architecture Split | Completed | Architecture moved to `docs/multi-agent-architecture.md`; tracking plan updated. |
 | Phase 1: Schema And Artifact Store | Completed | Pydantic record schemas, JSON/JSONL artifact helpers, hidden-seed leak scanning, and compatibility tests landed. |
 | Phase 2: Baseline Intake | Completed | `discover-baseline` writes reproducible, NAT-free baseline evidence packs with score, resolved config, command, budget, and seed-redacted artifacts. |
-| Phase 3: Ideas, Selector, Combination | Completed | Local idea, selector, and combination artifacts now flow through standalone commands and resume-aware discovery runner candidate planning. |
-| Phase 4: NAT Optional Layer | Completed | Optional NAT configs, offline adapters, traces, permission checks, and fallback behavior landed without changing simulator/evaluator semantics. |
+| Phase 3: Ideas, Selector, Combination | Completed | Idea, selector, and combination artifacts flow through standalone commands and resume-aware discovery runner candidate planning. |
+| Phase 4: NAT Layer | Completed | NAT configs, adapters, traces, permission checks, and simulator/evaluator isolation landed without changing simulator/evaluator semantics. |
 | Phase 5: Prompt And Task Packet Generation | Completed | Seed-redacted prompt and task-packet artifacts now flow through candidate planning and runner outputs. |
 | Phase 6: Hard Review Gate | Completed | `discover-review` and `discover-evaluate` now write hard-review records before simulation. |
 | Phase 7: Evaluation Cascade And Multi-Objective Scoring | Completed | Progressive cascade, scoring hooks, structured gate artifacts, CLI/provenance, and validation closeout passed. |
@@ -380,38 +385,35 @@ Config changes:
 - Validation commands: `uv run python -m pytest tests/regression/test_discovery_ideas_selector.py`;
   `uv run python -m pytest tests/regression/test_discovery_runner.py`.
 - Completion evidence: `src/inventory_lab/discovery/ideas.py`,
-  `selector.py`, `combination.py`, and `planning.py` add NAT-free idea,
-  selector, and combination artifacts; `src/inventory_lab/discovery/runner.py`
-  writes Phase 3 artifacts and resumes new candidates with idea, selector,
-  combination, and ablation lineage; `inventory-lab discover-suggest` and
-  `inventory-lab discover-plan-candidates` expose local command paths; Phase 3
-  regression and CLI tests cover hidden-seed scanning, selector evidence
-  contexts, conflict rejection, ablation plans, standalone artifacts, and
-  resume lineage. Closeout validation passed with collect-only, lint, discovery
-  docs, focused discovery/CLI coverage, and non-GPU broad pytest.
+  `selector.py`, `combination.py`, and `planning.py` retain artifact schemas and
+  validation helpers; public idea, selector, prompt, and task-packet command
+  paths now require mandatory NAT execution; runner resume lineage consumes
+  schema-valid NAT artifacts.
 - Risks: selector overfitting to thin evidence; mitigated by transparent,
   artifact-backed rationale and retained diversity, Pareto, near-miss,
   interesting-failure, and user-preference contexts.
 
-### Phase 4: NAT Optional Layer
+### Phase 4: NAT Layer
 
 - Status: Completed.
-- Goal: add NAT workflow configs, function adapters, trace records, and disabled
-  fallback behavior.
+- Goal: add NAT workflow configs, function adapters, trace records, and
+  fail-closed discovery-agent behavior.
 - Files likely to change: `configs/discovery/nat/*.yaml`, new
   `nat_tools.py`, `nat_runner.py`, `src/inventory_lab/researcher_ui/agent_copilot.py`,
-  optional `pyproject.toml` extra, `tests/regression/test_discovery_nat_config.py`.
+  required `pyproject.toml` NAT component entry point,
+  `tests/regression/test_discovery_nat_config.py`.
 - Tests to add: NAT workflow config validation, trace schema, permission checks,
-  NAT disabled/fallback path, no network requirement.
-- Acceptance criteria: simulator, training, evaluator, and existing discovery
-  commands work without NAT installed.
+  fail-closed executor behavior, and mocked executor artifact validation.
+- Acceptance criteria: simulator, training, evaluator, and non-agent discovery
+  commands work without NAT installed; discovery agent commands fail closed
+  without live NAT execution.
 - Validation commands: `uv run python -m pytest tests/regression/test_discovery_nat_config.py`;
   `uv run python -m pytest tests/smoke/test_agent_copilot.py`.
 - Completion evidence: `configs/discovery/nat/*.yaml`,
   `src/inventory_lab/discovery/nat_tools.py`,
-  `src/inventory_lab/discovery/nat_runner.py`, additive `--nat` and
-  `--nat-workflow-config` command options for `discover-suggest` and
-  `discover-plan-candidates`, `NatTraceRecord`, UI copilot NAT trace metadata,
+  `src/inventory_lab/discovery/nat_runner.py`, `--nat-workflow-config` command
+  override for `discover-suggest` and `discover-plan-candidates`,
+  `NatTraceRecord`, UI copilot NAT trace metadata,
   and `tests/regression/test_discovery_nat_config.py`. Phase 4 closeout passed
   with the Phase 4 acceptance tests, CLI/config discovery coverage,
   collect-only, lint, and discovery docs checks; no live NAT package or network

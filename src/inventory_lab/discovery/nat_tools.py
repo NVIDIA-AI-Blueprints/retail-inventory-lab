@@ -1,4 +1,4 @@
-"""Optional NAT workflow config and artifact tools for discovery.
+"""Mandatory NAT workflow config and artifact tools for discovery.
 
 The functions in this module are offline orchestration adapters. They read and
 write discovery artifacts and NAT trace records, but they do not construct a
@@ -10,9 +10,10 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeAlias
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -20,9 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .artifacts import DiscoveryArtifactStore, append_jsonl_artifact
 from .models import NatEndpointClass, NatRedactionStatus, NatTraceRecord, NatTraceStatus
 
-NatMode = Literal["disabled", "auto", "enabled"]
-NatFallbackMode = Literal["local", "disabled"]
-NatTelemetryMode = Literal["metadata_only", "disabled"]
+NatTelemetryMode = Literal["metadata_only"]
 NatWorkflowPurpose = Literal[
     "base_models",
     "suggest",
@@ -44,9 +43,307 @@ NatPermission = Literal[
     "draft_promotion",
     "request_model",
 ]
+NatFunctionModelName: TypeAlias = str
 
 _REDACTED_SEED = "[REDACTED_HIDDEN_PROMOTION_SEED]"
 _REDACTED_PATH = "[REDACTED_HIDDEN_PATH]"
+
+
+class NatArtifactRef(BaseModel):
+    """Explicit artifact reference passed between NAT workflow steps."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    artifact_id: str
+    artifact_kind: str
+    path: str | None = None
+
+
+class NatToolInputBase(BaseModel):
+    """Common schema for inventory-lab NAT tool inputs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    run_dir: str
+    input_artifacts: list[NatArtifactRef] = Field(default_factory=list)
+    output_artifact_ids: list[str] = Field(default_factory=list)
+    hidden_seed_ids_redacted: bool = True
+
+
+class NatReadRedactedArtifactsInput(NatToolInputBase):
+    """Read-only artifact input with hidden seed redaction required."""
+
+    max_chars: int = 1200
+
+
+class NatRedactedArtifactsOutput(BaseModel):
+    """Redacted summaries produced for agent-visible context."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    summaries: list[dict[str, Any]]
+    output_artifact_ids: list[str]
+    redaction_status: NatRedactionStatus
+
+
+class NatWriteIdeaRecordInput(NatToolInputBase):
+    """Structured NAT input for writing idea artifacts."""
+
+    idea_records: list[dict[str, Any]]
+
+
+class NatWriteIdeaRecordOutput(BaseModel):
+    """Structured NAT output after idea artifacts are written."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    idea_ids: list[str]
+    output_artifact_ids: list[str]
+    redaction_status: NatRedactionStatus
+
+
+class NatSelectorDecisionInput(NatToolInputBase):
+    """Structured NAT input for selector decisions and related planning."""
+
+    selector_decision: dict[str, Any]
+    combination_plan: dict[str, Any] | None = None
+
+
+class NatSelectorDecisionOutput(BaseModel):
+    """Structured NAT output after selector artifacts are written."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    selector_decision_id: str
+    output_artifact_ids: list[str]
+    redaction_status: NatRedactionStatus
+
+
+class NatPromptArtifactInput(NatToolInputBase):
+    """Structured NAT input for prompt artifacts."""
+
+    prompt_id: str
+    prompt_markdown: str
+    prompt_metadata: dict[str, Any]
+
+
+class NatPromptArtifactOutput(BaseModel):
+    """Structured NAT output after prompt artifacts are written."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    prompt_id: str
+    output_artifact_ids: list[str]
+    redaction_status: NatRedactionStatus
+
+
+class NatTaskPacketInput(NatToolInputBase):
+    """Structured NAT input for coding task packet artifacts."""
+
+    task_packet: dict[str, Any]
+
+
+class NatTaskPacketOutput(BaseModel):
+    """Structured NAT output after task packets are written."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    task_packet_id: str
+    output_artifact_ids: list[str]
+    redaction_status: NatRedactionStatus
+
+
+class NatReviewRecordInput(NatToolInputBase):
+    """Structured NAT input for code review artifacts."""
+
+    review_record: dict[str, Any]
+
+
+class NatReviewRecordOutput(BaseModel):
+    """Structured NAT output after review artifacts are written."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    review_id: str
+    output_artifact_ids: list[str]
+    redaction_status: NatRedactionStatus
+
+
+class NatEvaluationIntentInput(NatToolInputBase):
+    """Structured NAT input for evaluation command intent artifacts."""
+
+    command_intent: dict[str, Any]
+
+
+class NatEvaluationIntentOutput(BaseModel):
+    """Structured NAT output after evaluation command intent is recorded."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    output_artifact_ids: list[str]
+    redaction_status: NatRedactionStatus
+
+
+class NatAnalysisReportInput(NatToolInputBase):
+    """Structured NAT input for analysis report artifacts."""
+
+    analysis_report: dict[str, Any]
+
+
+class NatAnalysisReportOutput(BaseModel):
+    """Structured NAT output after analysis artifacts are written."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    analysis_report_id: str
+    output_artifact_ids: list[str]
+    redaction_status: NatRedactionStatus
+
+
+class NatPromotionDraftInput(NatToolInputBase):
+    """Structured NAT input for promotion draft artifacts."""
+
+    champion_review: dict[str, Any]
+    champion_pr_markdown: str
+    output_dir: str | None = None
+
+
+class NatPromotionDraftOutput(BaseModel):
+    """Structured NAT output after promotion draft artifacts are written."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    promotion_review_id: str
+    output_artifact_ids: list[str]
+    redaction_status: NatRedactionStatus
+
+
+class NatTraceWriteInput(NatToolInputBase):
+    """Structured NAT input for writing a trace record."""
+
+    trace_record: dict[str, Any]
+
+
+class NatTraceWriteOutput(BaseModel):
+    """Structured NAT output after trace records are written."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    trace_id: str
+    output_artifact_ids: list[str]
+    redaction_status: NatRedactionStatus
+
+
+_NAT_MODEL_REGISTRY: dict[str, type[BaseModel]] = {
+    model.__name__: model
+    for model in (
+        NatReadRedactedArtifactsInput,
+        NatRedactedArtifactsOutput,
+        NatWriteIdeaRecordInput,
+        NatWriteIdeaRecordOutput,
+        NatSelectorDecisionInput,
+        NatSelectorDecisionOutput,
+        NatPromptArtifactInput,
+        NatPromptArtifactOutput,
+        NatTaskPacketInput,
+        NatTaskPacketOutput,
+        NatReviewRecordInput,
+        NatReviewRecordOutput,
+        NatEvaluationIntentInput,
+        NatEvaluationIntentOutput,
+        NatAnalysisReportInput,
+        NatAnalysisReportOutput,
+        NatPromotionDraftInput,
+        NatPromotionDraftOutput,
+        NatTraceWriteInput,
+        NatTraceWriteOutput,
+    )
+}
+
+
+@dataclass(frozen=True)
+class NatRegisteredFunction:
+    """Local declaration for a NAT-registered inventory-lab function/tool."""
+
+    function_name: str
+    input_model: NatFunctionModelName
+    output_model: NatFunctionModelName
+    permissions: tuple[NatPermission, ...]
+
+
+_REGISTERED_NAT_FUNCTIONS: dict[str, NatRegisteredFunction] = {
+    "read_redacted_artifacts": NatRegisteredFunction(
+        "read_redacted_artifacts",
+        "NatReadRedactedArtifactsInput",
+        "NatRedactedArtifactsOutput",
+        ("read_artifacts",),
+    ),
+    "write_idea_record": NatRegisteredFunction(
+        "write_idea_record",
+        "NatWriteIdeaRecordInput",
+        "NatWriteIdeaRecordOutput",
+        ("write_artifacts", "write_ideas", "write_trace"),
+    ),
+    "select_hypotheses": NatRegisteredFunction(
+        "select_hypotheses",
+        "NatSelectorDecisionInput",
+        "NatSelectorDecisionOutput",
+        ("write_artifacts", "write_selector_decisions", "write_trace"),
+    ),
+    "write_prompt_artifact": NatRegisteredFunction(
+        "write_prompt_artifact",
+        "NatPromptArtifactInput",
+        "NatPromptArtifactOutput",
+        ("write_artifacts", "write_prompts", "write_trace"),
+    ),
+    "write_task_packet": NatRegisteredFunction(
+        "write_task_packet",
+        "NatTaskPacketInput",
+        "NatTaskPacketOutput",
+        ("write_artifacts", "write_task_packets", "write_trace"),
+    ),
+    "write_review_record": NatRegisteredFunction(
+        "write_review_record",
+        "NatReviewRecordInput",
+        "NatReviewRecordOutput",
+        ("write_artifacts", "write_reviews", "write_trace"),
+    ),
+    "schedule_evaluation_command": NatRegisteredFunction(
+        "schedule_evaluation_command",
+        "NatEvaluationIntentInput",
+        "NatEvaluationIntentOutput",
+        ("schedule_evaluation", "write_trace"),
+    ),
+    "write_analysis_report": NatRegisteredFunction(
+        "write_analysis_report",
+        "NatAnalysisReportInput",
+        "NatAnalysisReportOutput",
+        ("write_artifacts", "write_trace"),
+    ),
+    "draft_promotion_package": NatRegisteredFunction(
+        "draft_promotion_package",
+        "NatPromotionDraftInput",
+        "NatPromotionDraftOutput",
+        ("write_artifacts", "draft_promotion", "write_trace"),
+    ),
+    "write_nat_trace": NatRegisteredFunction(
+        "write_nat_trace",
+        "NatTraceWriteInput",
+        "NatTraceWriteOutput",
+        ("write_trace",),
+    ),
+}
 
 
 class NatModelProfile(BaseModel):
@@ -117,13 +414,15 @@ class NatFunctionConfig(BaseModel):
 
     description: str
     permissions: list[NatPermission]
+    input_model: NatFunctionModelName
+    output_model: NatFunctionModelName
     input_artifact_kinds: list[str] = Field(default_factory=list)
     output_artifact_kinds: list[str] = Field(default_factory=list)
 
-    @field_validator("description")
+    @field_validator("description", "input_model", "output_model")
     @classmethod
     def description_not_empty(cls, value: str) -> str:
-        return _non_empty(value, "description")
+        return _non_empty(value, "NAT function text field")
 
     @field_validator("permissions")
     @classmethod
@@ -161,19 +460,15 @@ class NatWorkflowGraph(BaseModel):
 
 
 class NatWorkflowConfig(BaseModel):
-    """Validated optional NAT workflow config.
-
-    The config shape is intentionally narrow and local-testable. Live NAT API
-    calls are delegated to later runtime glue and remain optional.
-    """
+    """Validated mandatory NAT workflow config for discovery agent commands."""
 
     model_config = ConfigDict(extra="forbid")
 
     schema_version: Literal[1] = 1
     name: str
-    phase: int = 4
+    phase: int
     purpose: NatWorkflowPurpose
-    mode: NatMode = "auto"
+    required_agents: list[str] = Field(default_factory=list)
     llms: dict[str, NatModelProfile] = Field(default_factory=dict)
     functions: dict[str, NatFunctionConfig] = Field(default_factory=dict)
     workflow: NatWorkflowGraph
@@ -181,7 +476,7 @@ class NatWorkflowConfig(BaseModel):
     output_artifacts: list[str] = Field(default_factory=list)
     trace_dir: Path = Path("nat/traces")
     telemetry_mode: NatTelemetryMode = "metadata_only"
-    fallback: NatFallbackMode = "local"
+    fail_closed: Literal[True] = True
     general: dict[str, Any] = Field(default_factory=dict)
     eval: dict[str, Any] = Field(default_factory=dict)
 
@@ -199,10 +494,8 @@ class NatWorkflowConfig(BaseModel):
 
     @model_validator(mode="after")
     def workflow_references_are_valid(self) -> NatWorkflowConfig:
-        if self.phase != 4:
-            raise ValueError("Phase 4 NAT configs must declare phase: 4")
-        if self.mode == "auto" and self.fallback != "local":
-            raise ValueError("mode auto requires fallback: local")
+        if self.phase <= 0:
+            raise ValueError("NAT workflow phase must be positive")
         if self.purpose == "base_models":
             if self.workflow.steps:
                 raise ValueError("base_models config must not declare workflow steps")
@@ -211,11 +504,18 @@ class NatWorkflowConfig(BaseModel):
             raise ValueError("workflow configs must declare at least one function")
         if not self.workflow.steps:
             raise ValueError("workflow configs must declare at least one workflow step")
+        if not self.required_agents:
+            raise ValueError("workflow configs must declare required_agents")
+        validate_registered_nat_functions(self)
         for step in self.workflow.steps:
             if step.function not in self.functions:
                 raise ValueError(f"workflow step references unknown function: {step.function}")
             if step.llm is not None and step.llm not in self.llms:
                 raise ValueError(f"workflow step references unknown llm: {step.llm}")
+        step_roles = {step.agent_role for step in self.workflow.steps}
+        missing_agents = sorted(set(self.required_agents) - step_roles)
+        if missing_agents:
+            raise ValueError(f"workflow missing required agent role(s): {missing_agents}")
         if not self.input_artifacts:
             raise ValueError("workflow configs must declare input_artifacts")
         if "nat_trace" not in self.output_artifacts:
@@ -243,6 +543,52 @@ def validate_nat_permissions(
     missing = sorted(set(required_permissions) - granted)
     if missing:
         raise ValueError(f"NAT workflow is missing required permission(s): {missing}")
+
+
+def registered_nat_functions() -> dict[str, NatRegisteredFunction]:
+    """Return the inventory-lab NAT function declarations."""
+    return dict(_REGISTERED_NAT_FUNCTIONS)
+
+
+def nat_function_model_registry() -> dict[str, type[BaseModel]]:
+    """Return schema models available to inventory-lab NAT functions."""
+    return dict(_NAT_MODEL_REGISTRY)
+
+
+def validate_registered_nat_functions(config: NatWorkflowConfig) -> None:
+    """Fail if a workflow binds to unregistered or unschematized functions."""
+    for function_name, function_config in config.functions.items():
+        registered = _REGISTERED_NAT_FUNCTIONS.get(function_name)
+        if registered is None:
+            raise ValueError(f"NAT workflow references unregistered function: {function_name}")
+        if function_config.input_model not in _NAT_MODEL_REGISTRY:
+            raise ValueError(
+                f"NAT function {function_name} references unknown input model: "
+                f"{function_config.input_model}"
+            )
+        if function_config.output_model not in _NAT_MODEL_REGISTRY:
+            raise ValueError(
+                f"NAT function {function_name} references unknown output model: "
+                f"{function_config.output_model}"
+            )
+        if function_config.input_model != registered.input_model:
+            raise ValueError(
+                f"NAT function {function_name} input_model must be "
+                f"{registered.input_model}"
+            )
+        if function_config.output_model != registered.output_model:
+            raise ValueError(
+                f"NAT function {function_name} output_model must be "
+                f"{registered.output_model}"
+            )
+        missing_permissions = sorted(
+            set(registered.permissions) - set(function_config.permissions)
+        )
+        if missing_permissions:
+            raise ValueError(
+                f"NAT function {function_name} is missing registered permission(s): "
+                f"{missing_permissions}"
+            )
 
 
 def read_redacted_artifacts(
@@ -281,6 +627,7 @@ def create_nat_trace_record(
     *,
     workflow_config_path: Path,
     agent_role: str,
+    function_name: str | None = None,
     input_artifact_ids: Sequence[str],
     output_artifact_ids: Sequence[str] = (),
     proposed_command_or_task: str,
@@ -292,7 +639,6 @@ def create_nat_trace_record(
     prompt_hash: str | None = None,
     response_hash: str | None = None,
     redaction_status: NatRedactionStatus = "passed",
-    fallback_reason: str | None = None,
     telemetry: Mapping[str, Any] | None = None,
 ) -> NatTraceRecord:
     """Build a schema-validated NAT trace record from explicit inputs."""
@@ -300,8 +646,10 @@ def create_nat_trace_record(
     selected_model = model_profile or _first_model_name(config)
     selected_endpoint = endpoint_class or _first_endpoint_class(config)
     selected_permissions = list(permissions or _all_permissions(config))
+    selected_function = function_name or _first_function_name(config)
     hash_payload = {
         "agent_role": agent_role,
+        "function_name": selected_function,
         "input_artifact_ids": list(input_artifact_ids),
         "output_artifact_ids": list(output_artifact_ids),
         "proposed_command_or_task": proposed_command_or_task,
@@ -316,6 +664,7 @@ def create_nat_trace_record(
         model_profile=selected_model,
         endpoint_class=selected_endpoint,
         workflow_config_path=str(workflow_config_path),
+        function_name=selected_function,
         input_artifact_ids=list(input_artifact_ids),
         output_artifact_ids=list(output_artifact_ids),
         proposed_command_or_task=proposed_command_or_task,
@@ -325,7 +674,6 @@ def create_nat_trace_record(
         prompt_hash=prompt_hash or _stable_hash({"prompt": hash_payload}),
         response_hash=response_hash or _stable_hash({"response": hash_payload}),
         redaction_status=redaction_status,
-        fallback_reason=fallback_reason,
         telemetry=dict(telemetry or {}),
     )
 
@@ -360,9 +708,17 @@ def _first_model_name(config: NatWorkflowConfig) -> str | None:
 
 def _first_endpoint_class(config: NatWorkflowConfig) -> NatEndpointClass:
     if not config.llms:
-        return "disabled"
+        return "nat"
     first_key = sorted(config.llms)[0]
     return config.llms[first_key].endpoint_class
+
+
+def _first_function_name(config: NatWorkflowConfig) -> str:
+    if config.workflow.steps:
+        return config.workflow.steps[0].function
+    if config.functions:
+        return sorted(config.functions)[0]
+    return "nat_runtime"
 
 
 def _all_permissions(config: NatWorkflowConfig) -> list[str]:
@@ -400,20 +756,45 @@ def _non_empty(value: str, field_name: str) -> str:
 
 
 __all__ = [
-    "NatFallbackMode",
+    "NatAnalysisReportInput",
+    "NatAnalysisReportOutput",
+    "NatArtifactRef",
+    "NatEvaluationIntentInput",
+    "NatEvaluationIntentOutput",
     "NatFunctionConfig",
-    "NatMode",
+    "NatFunctionModelName",
     "NatModelProfile",
     "NatPermission",
+    "NatPromotionDraftInput",
+    "NatPromotionDraftOutput",
+    "NatPromptArtifactInput",
+    "NatPromptArtifactOutput",
+    "NatReadRedactedArtifactsInput",
+    "NatRedactedArtifactsOutput",
+    "NatRegisteredFunction",
+    "NatReviewRecordInput",
+    "NatReviewRecordOutput",
+    "NatSelectorDecisionInput",
+    "NatSelectorDecisionOutput",
+    "NatTaskPacketInput",
+    "NatTaskPacketOutput",
     "NatTelemetryMode",
+    "NatToolInputBase",
+    "NatTraceWriteInput",
+    "NatTraceWriteOutput",
     "NatWorkflowConfig",
     "NatWorkflowGraph",
     "NatWorkflowPurpose",
     "NatWorkflowStep",
+    "NatWriteIdeaRecordInput",
+    "NatWriteIdeaRecordOutput",
     "create_nat_trace_record",
     "load_nat_workflow_config",
+    "nat_function_model_registry",
     "nat_trace_log_path",
     "read_redacted_artifacts",
+    "registered_nat_functions",
     "validate_nat_permissions",
+    "validate_registered_nat_functions",
     "write_nat_trace_record",
 ]

@@ -59,9 +59,11 @@ from .models import (
     SolutionDatabaseRecord,
 )
 from .nat_runner import (
-    OptionalNatWorkflowResult,
+    NatWorkflowExecutionError,
+    NatWorkflowExecutionResult,
+    NatWorkflowExecutor,
+    NatWorkflowExecutorProtocol,
     nat_package_available,
-    prepare_optional_nat_workflow,
 )
 from .nat_tools import (
     NatWorkflowConfig,
@@ -135,7 +137,10 @@ __all__ = [
     "IdeaRecord",
     "NatTraceRecord",
     "NatWorkflowConfig",
-    "OptionalNatWorkflowResult",
+    "NatWorkflowExecutionError",
+    "NatWorkflowExecutionResult",
+    "NatWorkflowExecutor",
+    "NatWorkflowExecutorProtocol",
     "ReviewFinding",
     "ReviewRecord",
     "RewardShaper",
@@ -162,7 +167,6 @@ __all__ = [
     "map_training_failure",
     "nat_package_available",
     "plan_idea_combination",
-    "prepare_optional_nat_workflow",
     "read_redacted_artifacts",
     "record_human_decision",
     "review_experiment_tree",

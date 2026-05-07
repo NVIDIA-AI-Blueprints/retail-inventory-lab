@@ -177,7 +177,7 @@ class TestExistingYAMLs:
         assert cfg.seeds.promotion.as_posix().endswith("hidden_promotion_v1.yaml")
         assert cfg.seeds.candidate_visible_splits == ["search", "validation"]
         assert cfg.nat is not None
-        assert cfg.nat.mode == "disabled"
+        assert cfg.nat.workflow_config.as_posix() == "configs/discovery/nat/discovery_loop.yaml"
         assert cfg.gates[0].name == "static_scan"
 
 

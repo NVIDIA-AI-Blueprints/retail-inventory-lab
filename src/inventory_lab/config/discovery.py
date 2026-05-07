@@ -24,8 +24,6 @@ CandidateFamily = Literal[
 ]
 SeedSplit = Literal["search", "validation", "promotion"]
 CandidateVisibleSplit = Literal["search", "validation"]
-DiscoveryNatMode = Literal["disabled", "auto", "enabled"]
-DiscoveryNatFallback = Literal["local", "disabled"]
 DiscoveryGateKind = Literal[
     "static_scan",
     "toy_invariant_rollout",
@@ -408,17 +406,15 @@ class DiscoveryCascadeConfig(BaseModel):
 
 
 class DiscoveryNatConfig(BaseModel):
-    """Optional NAT orchestration settings for discovery commands.
+    """NAT orchestration settings for discovery agent commands.
 
-    This config only selects offline orchestration behavior. It does not define
+    This config only selects offline orchestration inputs. It does not define
     simulator, evaluator, rollout, seed, reward, cost, KPI, or ranking semantics.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    mode: DiscoveryNatMode = "disabled"
     workflow_config: Path | None = None
-    fallback: DiscoveryNatFallback = "local"
     trace_dir: Path = Path("nat/traces")
     permissions: list[str] = Field(default_factory=lambda: ["read_artifacts", "write_trace"])
 
@@ -459,15 +455,6 @@ class DiscoveryNatConfig(BaseModel):
         if value.is_absolute() or ".." in value.parts:
             raise ValueError("nat.trace_dir must be a relative path without traversal")
         return value
-
-    @model_validator(mode="after")
-    def enabled_requires_workflow_and_non_disabled_fallback(self) -> DiscoveryNatConfig:
-        if self.mode == "enabled" and self.workflow_config is None:
-            raise ValueError("nat.workflow_config is required when nat.mode is enabled")
-        if self.mode == "auto" and self.fallback == "disabled":
-            raise ValueError("nat.mode auto requires a local fallback path")
-        return self
-
 
 class DiscoveryConfig(BaseModel):
     """Top-level planned discovery config.
@@ -564,8 +551,6 @@ __all__ = [
     "DiscoveryGateConfig",
     "DiscoveryGateKind",
     "DiscoveryNatConfig",
-    "DiscoveryNatFallback",
-    "DiscoveryNatMode",
     "DiscoveryScoringConfig",
     "DiscoverySeedBundleConfig",
     "DiscoverySeedsConfig",

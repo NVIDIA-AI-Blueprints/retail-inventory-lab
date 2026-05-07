@@ -30,13 +30,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from inventory_lab.config.discovery import DiscoveryConfig
 
-from .artifacts import DiscoveryArtifactStore
 from .combination import (
-    CombinationConflictError,
     IdeaCombinationPlan,
     load_latest_combination_plan,
-    plan_idea_combination,
-    write_combination_plan,
 )
 from .evaluator import (
     DiscoveryEvaluateResult,
@@ -49,17 +45,13 @@ from .experiment_tree import (
     review_experiment_tree,
     write_automated_review_report,
 )
-from .ideas import create_idea_record, load_idea_records, write_idea_records
+from .ideas import load_idea_records
 from .models import IdeaRecord, SelectorDecision
+from .nat_runner import NatWorkflowExecutorProtocol
 from .seed_visibility import find_seed_id_leaks
-from .selector import (
-    EvidenceBackedSelector,
-    candidate_evidence_from_runner_node,
-    load_latest_selector_decision,
-    write_selector_decision,
-)
+from .selector import load_latest_selector_decision
 from .static_scan import scan_candidate_file
-from .task_packets import TaskPacketArtifactBundle, write_task_packet_for_selector_decision
+from .task_packets import TaskPacketArtifactBundle
 
 RunnerNodeStatus = Literal["generated", "passed", "failed"]
 RunnerSourceKind = Literal["builtin", "template", "mutation"]
@@ -542,6 +534,7 @@ def run_discovery_runner(
     selector: DiversitySelector | None = None,
     mutation_engine: CandidateMutationEngine | None = None,
     evaluate_fn: EvaluateCandidateFn = run_discover_evaluate,
+    nat_executor: NatWorkflowExecutorProtocol | None = None,
 ) -> DiscoveryRunnerResult:
     """Run a resumable candidate loop with optional local concurrency.
 
@@ -611,14 +604,13 @@ def run_discovery_runner(
             "review_path": str(automated_review_path),
         },
     )
-    phase3_artifacts = _write_phase3_artifacts(
+    phase3_artifacts = _run_nat_phase3_artifacts(
         discovery_config=discovery_config,
         discovery_config_path=discovery_config_path,
         run_dir=output,
-        nodes=store.nodes,
         selected=selected,
-        store_path=store.path,
         journal=journal,
+        nat_executor=nat_executor,
     )
     prompt_context = build_prompt_context(discovery_config, store.nodes, selected)
     runtime_sec = time.perf_counter() - start
@@ -697,7 +689,7 @@ def run_discovery_runner(
     _write_json(summary_path, summary_payload)
     from inventory_lab.discovery.analysis import run_discover_analyze
 
-    analysis_result = run_discover_analyze(output)
+    analysis_result = run_discover_analyze(output, nat_executor=nat_executor)
     summary_payload["phase8_artifacts"] = {
         "analysis_summary_path": str(analysis_result.summary_path),
         "solution_database_path": str(analysis_result.solution_database.database_path),
@@ -763,125 +755,79 @@ def run_discovery_runner(
     )
 
 
-def _write_phase3_artifacts(
+def _run_nat_phase3_artifacts(
     *,
     discovery_config: DiscoveryConfig,
     discovery_config_path: Path,
     run_dir: Path,
-    nodes: list[RunnerNode],
     selected: list[RunnerNode],
-    store_path: Path,
     journal: DiscoveryJournal,
+    nat_executor: NatWorkflowExecutorProtocol | None,
 ) -> Phase3ArtifactBundle:
-    artifact_store = DiscoveryArtifactStore(run_dir)
-    hidden_seed_ids = load_seed_bundle(discovery_config.seeds.promotion).seed_ids
-    ideas = _ideas_from_selected_nodes(discovery_config, selected)
-    if not ideas:
-        return Phase3ArtifactBundle(
-            ideas=[],
-            idea_paths=[],
-            selector_decision=None,
-            selector_decision_path=None,
-            combination_plan=None,
-            combination_plan_path=None,
-            task_packet_bundle=None,
-        )
+    from .ideas import run_discover_suggest
+    from .planning import run_discover_plan_candidates
 
-    idea_paths = write_idea_records(
-        artifact_store,
-        ideas,
-        hidden_seed_ids=hidden_seed_ids,
-    )
-    candidates = [
-        candidate_evidence_from_runner_node(node)
-        for node in nodes
-        if node.evaluated
-    ]
-    input_artifact_ids = _selector_input_artifact_ids(store_path, idea_paths, candidates)
-    selector = EvidenceBackedSelector()
-    decision = selector.select(
-        ideas=ideas,
-        candidates=candidates,
-        input_artifact_ids=input_artifact_ids,
-    )
-
-    combination_plan: IdeaCombinationPlan | None = None
-    combination_plan_path: Path | None = None
-    selected_ideas = [idea for idea in ideas if idea.idea_id in set(decision.selected_idea_ids)]
-    if len(selected_ideas) >= 2:
-        try:
-            combination_plan = plan_idea_combination(
-                selected_ideas,
-                allowed_mutation_surface=discovery_config.candidate.mutation_scope,
-                created_at=decision.created_at,
-            )
-            combination_plan_path = write_combination_plan(
-                artifact_store,
-                combination_plan,
-                hidden_seed_ids=hidden_seed_ids,
-            )
-            decision = selector.select(
-                ideas=ideas,
-                candidates=candidates,
-                input_artifact_ids=input_artifact_ids,
-                combination_plan_id=combination_plan.combination_plan_id,
-                ablation_plan=combination_plan.ablation_plan,
-                created_at=decision.created_at,
-            )
-            journal.append(
-                "combination_plan_written",
-                {
-                    "combination_plan_id": combination_plan.combination_plan_id,
-                    "idea_ids": combination_plan.idea_ids,
-                    "path": str(combination_plan_path),
-                },
-            )
-        except CombinationConflictError as exc:
-            journal.append(
-                "combination_plan_blocked",
-                {
-                    "selected_idea_ids": [idea.idea_id for idea in selected_ideas],
-                    "reason": str(exc),
-                },
-            )
-
-    selector_decision_path = write_selector_decision(
-        artifact_store,
-        decision,
-        hidden_seed_ids=hidden_seed_ids,
+    idea_budget = max(1, min(4, len(selected) or 4))
+    candidate_budget = max(1, min(4, len(selected) or 1))
+    suggest_result = run_discover_suggest(
+        discovery_config_path,
+        output=run_dir,
+        idea_budget=idea_budget,
+        nat_executor=nat_executor,
     )
     journal.append(
-        "selector_decision_written",
+        "nat_ideas_written",
         {
-            "selector_decision_id": decision.selector_decision_id,
-            "selected_idea_ids": decision.selected_idea_ids,
-            "selected_candidate_ids": decision.selected_candidate_ids,
-            "path": str(selector_decision_path),
+            "idea_count": len(suggest_result.ideas),
+            "trace_path": str(suggest_result.nat_result.trace_path),
+            "idea_paths": [str(path) for path in suggest_result.idea_paths],
         },
     )
-    task_packet_bundle = write_task_packet_for_selector_decision(
+    plan_result = run_discover_plan_candidates(
         discovery_config_path,
         run_dir=run_dir,
-        selector_decision=decision,
-        ideas=ideas,
+        idea_budget=idea_budget,
+        candidate_budget=candidate_budget,
+        combine=True,
+        nat_executor=nat_executor,
     )
     journal.append(
-        "task_packet_written",
+        "nat_selector_decision_written",
         {
-            "task_packet_id": task_packet_bundle.task_packet.task_packet_id,
-            "task_packet_path": str(task_packet_bundle.task_packet_path),
-            "prompt_path": str(task_packet_bundle.prompt_path),
-            "prompt_metadata_path": str(task_packet_bundle.prompt_metadata_path),
+            "selector_decision_id": plan_result.selector_decision.selector_decision_id,
+            "selected_idea_ids": plan_result.selector_decision.selected_idea_ids,
+            "selected_candidate_ids": plan_result.selector_decision.selected_candidate_ids,
+            "path": str(plan_result.selector_decision_path),
+            "trace_path": str(plan_result.nat_result.trace_path),
         },
     )
+    if plan_result.combination_plan is not None:
+        journal.append(
+            "nat_combination_plan_written",
+            {
+                "combination_plan_id": plan_result.combination_plan.combination_plan_id,
+                "idea_ids": plan_result.combination_plan.idea_ids,
+                "path": str(plan_result.combination_plan_path),
+            },
+        )
+    if plan_result.task_packet_bundle is not None:
+        journal.append(
+            "nat_task_packet_written",
+            {
+                "task_packet_id": plan_result.task_packet_bundle.task_packet.task_packet_id,
+                "task_packet_path": str(plan_result.task_packet_bundle.task_packet_path),
+                "prompt_path": str(plan_result.task_packet_bundle.prompt_path),
+                "prompt_metadata_path": str(plan_result.task_packet_bundle.prompt_metadata_path),
+            },
+        )
     return Phase3ArtifactBundle(
-        ideas=ideas,
-        idea_paths=idea_paths,
-        selector_decision=decision,
-        selector_decision_path=selector_decision_path,
-        combination_plan=combination_plan,
-        combination_plan_path=combination_plan_path,
-        task_packet_bundle=task_packet_bundle,
+        ideas=suggest_result.ideas,
+        idea_paths=suggest_result.idea_paths,
+        selector_decision=plan_result.selector_decision,
+        selector_decision_path=plan_result.selector_decision_path,
+        combination_plan=plan_result.combination_plan,
+        combination_plan_path=plan_result.combination_plan_path,
+        task_packet_bundle=plan_result.task_packet_bundle,
     )
 
 
@@ -910,70 +856,6 @@ def _phase8_controls(
             ),
         },
     }
-
-
-def _ideas_from_selected_nodes(
-    discovery_config: DiscoveryConfig,
-    selected: list[RunnerNode],
-) -> list[IdeaRecord]:
-    created_at = datetime.now(UTC).isoformat()
-    selected_nodes = selected[:4]
-    idea_ids = [f"idea_{node.node_id}" for node in selected_nodes]
-    ideas: list[IdeaRecord] = []
-    for node, idea_id in zip(selected_nodes, idea_ids, strict=True):
-        prior_evidence = [
-            value
-            for value in (
-                node.score_path,
-                node.candidate_record_path,
-                node.run_dir,
-            )
-            if value is not None
-        ]
-        ideas.append(
-            create_idea_record(
-                idea_id=idea_id,
-                created_at=created_at,
-                source=node.node_id,
-                mechanism=(
-                    f"Explore the {node.representation} {node.mutation_kind} mechanism "
-                    f"backed by candidate artifact {node.node_id}."
-                ),
-                expected_kpi_impact={
-                    discovery_config.target.primary_metric: "decrease",
-                    "observed_primary_metric": node.primary_metric,
-                    "source_status": node.status,
-                },
-                novelty_diversity_tag=node.diversity_key,
-                risk="low" if node.status == "passed" else "medium",
-                mutation_surface=discovery_config.candidate.mutation_scope,
-                prior_evidence_artifact_ids=prior_evidence,
-                evaluation_cost_estimate={
-                    "gate": "search",
-                    "scenario": discovery_config.target.scenario,
-                },
-                compatible_idea_ids=[
-                    other_id for other_id in idea_ids if other_id != idea_id
-                ],
-                ablation_requirements=["single_idea", "combined"],
-                selector_notes=(
-                    "Generated from runner-retained candidate evidence; no simulator "
-                    "semantics are changed by the idea artifact."
-                ),
-            )
-        )
-    return ideas
-
-
-def _selector_input_artifact_ids(
-    store_path: Path,
-    idea_paths: list[Path],
-    candidates: list[Any],
-) -> list[str]:
-    ids = [str(store_path), *[str(path) for path in idea_paths]]
-    for candidate in candidates:
-        ids.extend(candidate.artifact_ids)
-    return sorted(dict.fromkeys(ids))
 
 
 def _candidate_planning_context_for(
