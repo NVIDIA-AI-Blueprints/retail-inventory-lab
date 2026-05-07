@@ -2,20 +2,22 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 6: Hard Review Gate
+**Current Phase:** Phase 7: Evaluation Cascade And Multi-Objective Scoring
 
-**Current Status:** Completed. Phase 6 acceptance criteria passed with
-first-class `ReviewRecord` artifacts for accepted and rejected candidates,
-standalone `discover-review` command support, hard-review gate integration in
-`discover-evaluate`, conservative simulator/evaluator boundary scanning,
-hidden-seed redaction, and legacy compatibility mode for diagnostic bypass.
-Phase 7 is waiting for explicit human approval to start.
+**Current Status:** Completed. Phase 7 was started by explicit human approval on
+2026-05-07 and completed with progressive gate escalation, Pareto-ready scoring
+hooks, structured executed/skipped `EvaluationGateResult` artifacts,
+seed-redacted cascade summaries, single-gate diagnostic mode, and rerunnable
+gate/cascade intent in experiment-tree commands. Closeout validation passed
+focused discovery diagnostics, docs checks, collect-only, lint, whitespace, and
+the CPU-safe broad pytest tier.
 
 **Temporary Config Reminder:** `configs/simulator/gpu_batched.yaml` is currently
 set to `device: cpu` for CPU-only validation. Change it back to the GPU target
 before running GPU-backed baseline/discovery experiments.
 
-**Next Phase:** Phase 7: Evaluation Cascade And Multi-Objective Scoring
+**Next Phase:** Phase 8: Analysis, Solution Memory, Promotion, Human Interaction
+is waiting for explicit human approval to start.
 
 **Tracking Rule:** Update the phase table and each phase status as work lands.
 Do not mark a phase complete until its acceptance criteria and validation
@@ -305,7 +307,7 @@ Config changes:
 | Phase 4: NAT Optional Layer | Completed | Optional NAT configs, offline adapters, traces, permission checks, and fallback behavior landed without changing simulator/evaluator semantics. |
 | Phase 5: Prompt And Task Packet Generation | Completed | Seed-redacted prompt and task-packet artifacts now flow through candidate planning and runner outputs. |
 | Phase 6: Hard Review Gate | Completed | `discover-review` and `discover-evaluate` now write hard-review records before simulation. |
-| Phase 7: Evaluation Cascade And Multi-Objective Scoring | Pending | Builds on review records and gate artifacts. |
+| Phase 7: Evaluation Cascade And Multi-Objective Scoring | Completed | Progressive cascade, scoring hooks, structured gate artifacts, CLI/provenance, and validation closeout passed. |
 | Phase 8: Analysis, Solution Memory, Promotion, Human Interaction | Pending | Final integration and tracking phase. |
 
 ### Phase 0: Planning And Architecture Split
@@ -471,9 +473,20 @@ Config changes:
 
 ### Phase 7: Evaluation Cascade And Multi-Objective Scoring
 
-- Status: Pending.
+- Status: Completed.
 - Goal: implement progressive escalation and Pareto-ready scoring while keeping
   simulator-owned mean total cost or configured objective primary.
+- Completion evidence: `src/inventory_lab/discovery/evaluator.py` now runs the
+  configured cascade through visible gates, stops on failed or unpromising
+  candidates before expensive gates, and writes root cascade summaries plus
+  per-gate structured artifacts; `src/inventory_lab/discovery/scoring.py` adds
+  evaluator-owned component KPI, Pareto vector, and user preference hooks;
+  `src/inventory_lab/config/discovery.py` and
+  `configs/discovery/baseline.yaml` expose cascade/scoring config;
+  `src/inventory_lab/cli.py`, `src/inventory_lab/run.py`, and
+  `src/inventory_lab/discovery/experiment_tree.py` preserve rerunnable gate
+  intent and single-gate diagnostics; focused regression tests and the CPU-safe
+  broad closeout tier passed.
 - Files likely to change: `evaluator.py`, new `scoring.py`,
   `experiment_tree.py`, `config/discovery.py`, `configs/discovery/baseline.yaml`,
   `tests/regression/test_discovery_evaluator_cascade.py`.

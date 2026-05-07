@@ -57,6 +57,13 @@ from .review import (
     write_review_record,
 )
 from .runtime_guard import CandidateExecutionError, candidate_runtime_guard, time_limit
+from .scoring import (
+    build_evaluation_gate_result,
+    build_skipped_evaluation_gate_result,
+    enrich_score_metrics,
+    escalation_decision,
+    write_evaluation_gate_result,
+)
 from .static_scan import StaticScanResult, scan_candidate_file
 
 
@@ -95,11 +102,22 @@ def run_discover_evaluate(
     output: Path,
     gate_name: str | None = None,
     legacy_review_compatibility: bool = False,
+    cascade: bool | None = None,
 ) -> DiscoveryEvaluateResult:
     """Evaluate one discovery candidate and write score/record artifacts."""
     wall_start = time.perf_counter()
     discovery_config = load_discovery_config(discovery_config_path)
     selected_gate = _select_gate(discovery_config, gate_name)
+    cascade_enabled = discovery_config.cascade.enabled if cascade is None else cascade
+    if cascade_enabled and _should_run_cascade(discovery_config, selected_gate):
+        return _run_discover_evaluate_cascade(
+            discovery_config_path,
+            discovery_config=discovery_config,
+            candidate=candidate,
+            output=output,
+            target_gate=selected_gate,
+            legacy_review_compatibility=legacy_review_compatibility,
+        )
     seed_bundle = load_seed_bundle(_seed_bundle_path(discovery_config, selected_gate.seed_split))
 
     run_dir, score_path = _resolve_output_paths(output)
@@ -299,6 +317,7 @@ def run_discover_evaluate(
             hardware=_hardware_metadata(device),
             artifacts=artifact_paths,
         )
+        score = enrich_score_metrics(score, discovery_config.scoring)
     except CandidateExecutionError as exc:
         review_record, review_path = _write_review_if_needed(
             legacy_review_compatibility=legacy_review_compatibility,
@@ -344,6 +363,7 @@ def run_discover_evaluate(
             record=record,
             device=selected_gate.budget.device,
         )
+        score = enrich_score_metrics(score, discovery_config.scoring)
     except torch.cuda.OutOfMemoryError as exc:
         review_record, review_path = _write_review_if_needed(
             legacy_review_compatibility=legacy_review_compatibility,
@@ -389,6 +409,7 @@ def run_discover_evaluate(
             record=record,
             device=selected_gate.budget.device,
         )
+        score = enrich_score_metrics(score, discovery_config.scoring)
     except Exception as exc:
         review_record, review_path = _write_review_if_needed(
             legacy_review_compatibility=legacy_review_compatibility,
@@ -434,6 +455,7 @@ def run_discover_evaluate(
             record=record,
             device=selected_gate.budget.device,
         )
+        score = enrich_score_metrics(score, discovery_config.scoring)
 
     record_path = run_dir / "candidate_record.json"
     if review_path is not None:
@@ -441,6 +463,20 @@ def run_discover_evaluate(
         score.artifacts.setdefault("review_record", str(review_path))
     _write_json(record_path, record.model_dump(mode="json"))
     score.artifacts.setdefault("candidate_record", str(record_path))
+    gate_artifact_path = _write_selected_gate_artifact(
+        run_dir=run_dir,
+        score=score,
+        record=record,
+        gate=selected_gate,
+        score_path=score_path,
+        record_path=record_path,
+        discovery_config=discovery_config,
+    )
+    score.artifacts.setdefault("evaluation_gate_result", str(gate_artifact_path))
+    score.artifacts.setdefault(
+        f"evaluation_gate_result_{selected_gate.name}",
+        str(gate_artifact_path),
+    )
     _write_json(score_path, score.model_dump(mode="json"))
     return DiscoveryEvaluateResult(
         score=score,
@@ -509,6 +545,256 @@ def load_seed_bundle(path: Path) -> DiscoverySeedBundleConfig:
     if not isinstance(raw, dict):
         raise ValueError(f"seed bundle must be a YAML mapping: {path}")
     return DiscoverySeedBundleConfig(**raw)
+
+
+def _should_run_cascade(config: DiscoveryConfig, target_gate: DiscoveryGateConfig) -> bool:
+    cascade_gates = _cascade_target_gates(config, target_gate)
+    return len(cascade_gates) > 1
+
+
+def _run_discover_evaluate_cascade(
+    discovery_config_path: Path,
+    *,
+    discovery_config: DiscoveryConfig,
+    candidate: str,
+    output: Path,
+    target_gate: DiscoveryGateConfig,
+    legacy_review_compatibility: bool,
+) -> DiscoveryEvaluateResult:
+    """Run configured gates in order until a hard stop or the target gate passes."""
+    cascade_start = time.perf_counter()
+    run_dir, score_path = _resolve_output_paths(output)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    cascade_gates = _cascade_target_gates(discovery_config, target_gate)
+    entries: list[dict[str, Any]] = []
+    skipped_entries: list[dict[str, Any]] = []
+    aggregate_gates: list[GateResult] = []
+    final_result: DiscoveryEvaluateResult | None = None
+    remaining_gates: list[DiscoveryGateConfig] = []
+    stop_reason = "cascade_complete"
+
+    for idx, gate in enumerate(cascade_gates):
+        gate_run_dir = run_dir / "gate_runs" / gate.name
+        result = run_discover_evaluate(
+            discovery_config_path,
+            candidate=candidate,
+            output=gate_run_dir,
+            gate_name=gate.name,
+            legacy_review_compatibility=legacy_review_compatibility,
+            cascade=False,
+        )
+        final_result = result
+        next_gate = cascade_gates[idx + 1] if idx + 1 < len(cascade_gates) else None
+        decision = escalation_decision(
+            result.score,
+            current_gate=gate,
+            next_gate=next_gate,
+            cascade=discovery_config.cascade,
+            scoring=discovery_config.scoring,
+        )
+        gate_artifact_key = f"evaluation_gate_result_{gate.name}"
+        gate_artifact_path = result.score.artifacts.get(
+            gate_artifact_key,
+            result.score.artifacts.get("evaluation_gate_result"),
+        )
+        if gate_artifact_path is not None:
+            _update_gate_artifact_escalation(Path(gate_artifact_path), decision.reason)
+        aggregate_gates.append(_cascade_score_gate(result.score, gate, decision.reason))
+        entries.append(
+            _cascade_entry(
+                result=result,
+                gate=gate,
+                gate_artifact_path=gate_artifact_path,
+                decision=decision.reason,
+            )
+        )
+        if not decision.should_continue:
+            remaining_gates = cascade_gates[idx + 1 :]
+            stop_reason = decision.reason
+            break
+
+    if final_result is None:
+        raise ValueError("cascade has no runnable gates")
+
+    summary_path = run_dir / "cascade_summary.json"
+    candidate_record = final_result.candidate_record.model_copy(
+        update={
+            "artifact_paths": {
+                **final_result.candidate_record.artifact_paths,
+                "run_dir": str(run_dir),
+                "cascade_final_gate_run_dir": str(final_result.run_dir),
+            }
+        }
+    )
+    record_path = run_dir / "candidate_record.json"
+    _write_json(record_path, candidate_record.model_dump(mode="json"))
+    total_runtime = time.perf_counter() - cascade_start
+    skipped_artifacts: dict[str, str] = {}
+    for skipped_gate in remaining_gates:
+        skipped_artifact_paths = {
+            "score": str(score_path),
+            "candidate_record": str(record_path),
+            "cascade_summary": str(summary_path),
+        }
+        skipped_gate_result = build_skipped_evaluation_gate_result(
+            score=final_result.score,
+            candidate_record=candidate_record,
+            gate=skipped_gate,
+            scoring=discovery_config.scoring,
+            artifact_paths=skipped_artifact_paths,
+            escalation_reason=stop_reason,
+        )
+        skipped_path = write_evaluation_gate_result(run_dir, skipped_gate_result)
+        skipped_artifacts[f"evaluation_gate_result_{skipped_gate.name}"] = str(skipped_path)
+        skipped_entries.append(
+            {
+                "gate_name": skipped_gate.name,
+                "gate_kind": _gate_kind(skipped_gate),
+                "seed_split": skipped_gate.seed_split,
+                "status": "skipped",
+                "failure_category": final_result.score.failure_category,
+                "failure_reason": f"cascade stopped before this gate: {stop_reason}",
+                "runtime_sec": 0.0,
+                "peak_memory_bytes": 0,
+                "evaluation_gate_result": str(skipped_path),
+                "escalation_decision": stop_reason,
+            }
+        )
+    cascade_artifacts = {
+        f"evaluation_gate_result_{entry['gate_name']}": entry["evaluation_gate_result"]
+        for entry in entries
+        if entry["evaluation_gate_result"] is not None
+    }
+    cascade_score_artifacts = {
+        f"cascade_gate_score_{entry['gate_name']}": entry["score_path"] for entry in entries
+    }
+    final_score = final_result.score.model_copy(
+        update={
+            "runtime_sec": total_runtime,
+            "peak_memory_bytes": max(
+                [entry["peak_memory_bytes"] for entry in entries if entry["peak_memory_bytes"]]
+                or [final_result.score.peak_memory_bytes]
+            ),
+            "gates": aggregate_gates,
+            "artifacts": {
+                **final_result.score.artifacts,
+                **cascade_artifacts,
+                **skipped_artifacts,
+                **cascade_score_artifacts,
+                "candidate_record": str(record_path),
+                "cascade_summary": str(summary_path),
+                "cascade_final_gate_score": str(final_result.score_path),
+            },
+        }
+    )
+    final_score = enrich_score_metrics(final_score, discovery_config.scoring)
+    _write_json(
+        summary_path,
+        {
+            "schema_version": 1,
+            "candidate_id": final_score.candidate_id,
+            "target_gate": target_gate.name,
+            "status": final_score.status,
+            "primary_metric": final_score.primary_metric,
+            "final_seed_split": final_score.seed_split,
+            "entries": entries,
+            "skipped_entries": skipped_entries,
+        },
+    )
+    _write_json(score_path, final_score.model_dump(mode="json"))
+    return DiscoveryEvaluateResult(
+        score=final_score,
+        candidate_record=candidate_record,
+        run_dir=run_dir,
+        score_path=score_path,
+        candidate_record_path=record_path,
+    )
+
+
+def _cascade_target_gates(
+    config: DiscoveryConfig,
+    target_gate: DiscoveryGateConfig,
+) -> list[DiscoveryGateConfig]:
+    """Return non-static gates up to and including the target gate."""
+    gates: list[DiscoveryGateConfig] = []
+    for gate in config.gates:
+        if _gate_kind(gate) == "static_scan":
+            if gate.name == target_gate.name:
+                break
+            continue
+        gates.append(gate)
+        if gate.name == target_gate.name:
+            break
+    return gates
+
+
+def _cascade_score_gate(
+    score: DiscoveryScore,
+    gate: DiscoveryGateConfig,
+    decision: str,
+) -> GateResult:
+    selected = next((item for item in reversed(score.gates) if item.name == gate.name), None)
+    if selected is None:
+        status = "passed" if score.status == "passed" else "failed"
+        return GateResult(
+            name=gate.name,
+            runtime_sec=score.runtime_sec,
+            peak_memory_bytes=score.peak_memory_bytes,
+            status=status,
+            details={
+                "kind": _gate_kind(gate),
+                "seed_split": gate.seed_split,
+                "cascade_decision": decision,
+                "failure_category": score.failure_category,
+            },
+        )
+    return selected.model_copy(
+        update={
+            "details": {
+                **selected.details,
+                "cascade_decision": decision,
+            }
+        }
+    )
+
+
+def _cascade_entry(
+    *,
+    result: DiscoveryEvaluateResult,
+    gate: DiscoveryGateConfig,
+    gate_artifact_path: str | None,
+    decision: str,
+) -> dict[str, Any]:
+    return {
+        "gate_name": gate.name,
+        "gate_kind": _gate_kind(gate),
+        "seed_split": gate.seed_split,
+        "status": result.score.status,
+        "failure_category": result.score.failure_category,
+        "failure_reason": result.score.failure_reason,
+        "primary_metric_value": result.score.metrics.get(result.score.primary_metric),
+        "percent_delta_mean_total_cost": (
+            result.score.baseline_comparisons[0].percent_delta_mean_total_cost
+            if result.score.baseline_comparisons
+            else None
+        ),
+        "runtime_sec": result.score.runtime_sec,
+        "peak_memory_bytes": result.score.peak_memory_bytes,
+        "score_path": str(result.score_path),
+        "candidate_record_path": str(result.candidate_record_path),
+        "evaluation_gate_result": gate_artifact_path,
+        "escalation_decision": decision,
+    }
+
+
+def _update_gate_artifact_escalation(path: Path, decision: str) -> None:
+    if not path.exists():
+        return
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        return
+    raw["escalation_decision"] = decision
+    path.write_text(json.dumps(raw, indent=2, sort_keys=True), encoding="utf-8")
 
 
 def _select_gate(config: DiscoveryConfig, gate_name: str | None) -> DiscoveryGateConfig:
@@ -1111,13 +1397,21 @@ def _score_metrics(result: MonteCarloResult) -> dict[str, float]:
     total = result.summary.get("total_cost", {})
     fill = result.summary.get("fill_rate", {})
     service = result.summary.get("service_level", {})
+    lost_sales = result.summary.get("lost_sales", {})
+    turns = result.summary.get("inventory_turns", {})
+    working_capital = result.summary.get("working_capital_proxy", {})
     var = result.summary.get("var_95", {})
     cvar = result.summary.get("cvar_95", {})
+    std_total_cost = float(total.get("std", 0.0))
     return {
         "mean_total_cost": float(total.get("mean", math.nan)),
-        "std_total_cost": float(total.get("std", 0.0)),
+        "std_total_cost": std_total_cost,
+        "variance_total_cost": std_total_cost * std_total_cost,
         "fill_rate": float(fill.get("mean", math.nan)),
         "service_level": float(service.get("mean", math.nan)),
+        "lost_sales": float(lost_sales.get("mean", math.nan)),
+        "inventory_turns": float(turns.get("mean", math.nan)),
+        "working_capital": float(working_capital.get("mean", math.nan)),
         "var_95": float(var.get("value", math.nan)),
         "cvar_95": float(cvar.get("value", math.nan)),
     }
@@ -1140,6 +1434,31 @@ def _baseline_comparison(
         percent_delta_mean_total_cost=percent,
         common_random_numbers=common_random_numbers,
     )
+
+
+def _write_selected_gate_artifact(
+    *,
+    run_dir: Path,
+    score: DiscoveryScore,
+    record: CandidateRecord,
+    gate: DiscoveryGateConfig,
+    score_path: Path,
+    record_path: Path,
+    discovery_config: DiscoveryConfig,
+) -> Path:
+    artifact_paths = {
+        **score.artifacts,
+        "score": str(score_path),
+        "candidate_record": str(record_path),
+    }
+    gate_result = build_evaluation_gate_result(
+        score=score,
+        candidate_record=record,
+        gate=gate,
+        scoring=discovery_config.scoring,
+        artifact_paths=artifact_paths,
+    )
+    return write_evaluation_gate_result(run_dir, gate_result)
 
 
 def _write_success_artifacts(

@@ -361,6 +361,13 @@ def _candidate_status_from_runner(node: Any) -> str:
 
 
 def _pareto_vector_from_node(node: Any) -> dict[str, float]:
+    node_vector = getattr(node, "pareto_vector", None)
+    if isinstance(node_vector, dict) and node_vector:
+        return {
+            str(key): float(value)
+            for key, value in node_vector.items()
+            if isinstance(value, int | float)
+        }
     metric = getattr(node, "primary_metric", None)
     runtime = getattr(node, "runtime_sec", None)
     memory = getattr(node, "peak_memory_bytes", None)

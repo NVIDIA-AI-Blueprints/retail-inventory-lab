@@ -38,6 +38,50 @@ DiscoveryGateKind = Literal[
     "champion_bakeoff",
 ]
 
+
+def _default_pareto_metrics() -> list[str]:
+    return [
+        "mean_total_cost",
+        "std_total_cost",
+        "fill_rate",
+        "service_level",
+        "lost_sales",
+        "inventory_turns",
+        "working_capital",
+        "runtime_sec",
+        "peak_memory_bytes",
+        "var_95",
+        "cvar_95",
+    ]
+
+
+def _default_lower_is_better_metrics() -> list[str]:
+    return [
+        "mean_total_cost",
+        "std_total_cost",
+        "lost_sales",
+        "working_capital",
+        "runtime_sec",
+        "peak_memory_bytes",
+        "var_95",
+        "cvar_95",
+        "variance_total_cost",
+        "complexity",
+    ]
+
+
+def _default_higher_is_better_metrics() -> list[str]:
+    return ["fill_rate", "service_level", "inventory_turns", "maintainability"]
+
+
+def _default_expensive_gate_kinds() -> list[DiscoveryGateKind]:
+    return [
+        "ts1_validation_ranking",
+        "ts2_scaled_ranking",
+        "held_out_promotion",
+        "champion_bakeoff",
+    ]
+
 _ACTION_SHAPE_RE = re.compile(r"^\(B,\s*(?P<num_actions>\d+)\)$")
 _KNOWN_ACTION_DIMS = {
     "baseline_structure": 37,
@@ -295,6 +339,74 @@ class DiscoveryGateConfig(BaseModel):
     budget: DiscoveryGateBudgetConfig
 
 
+class DiscoveryScoringConfig(BaseModel):
+    """Phase 7 scoring policy for evaluator-owned artifacts.
+
+    The primary metric remains simulator-owned ``mean_total_cost``. Pareto and
+    user-preference fields are selector/reporting hooks around evaluator
+    evidence; they do not redefine transition, cost, reward, KPI, or final
+    promotion semantics.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    primary_metric: Literal["mean_total_cost"] = "mean_total_cost"
+    pareto_metrics: list[str] = Field(default_factory=_default_pareto_metrics)
+    lower_is_better: list[str] = Field(default_factory=_default_lower_is_better_metrics)
+    higher_is_better: list[str] = Field(default_factory=_default_higher_is_better_metrics)
+    user_preference_weights: dict[str, float] = Field(default_factory=dict)
+    max_percent_delta_for_escalation: float = 0.0
+
+    @field_validator("pareto_metrics", "lower_is_better", "higher_is_better")
+    @classmethod
+    def metric_lists_must_be_non_empty_unique(cls, value: list[str]) -> list[str]:
+        if not value:
+            raise ValueError("scoring metric lists must not be empty")
+        normalized = [item.strip() for item in value]
+        if any(not item for item in normalized):
+            raise ValueError("scoring metric names must not be empty")
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("scoring metric lists must not contain duplicates")
+        return normalized
+
+    @field_validator("user_preference_weights")
+    @classmethod
+    def user_preference_weights_must_be_finite(
+        cls, value: dict[str, float]
+    ) -> dict[str, float]:
+        normalized: dict[str, float] = {}
+        for key, weight in value.items():
+            metric = key.strip()
+            if not metric:
+                raise ValueError("user preference metric names must not be empty")
+            if weight != weight or weight in {float("inf"), float("-inf")}:
+                raise ValueError(f"user preference weight for {metric!r} must be finite")
+            normalized[metric] = float(weight)
+        return normalized
+
+
+class DiscoveryCascadeConfig(BaseModel):
+    """Phase 7 progressive gate escalation settings."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    stop_on_failed_gate: bool = True
+    require_non_worse_for_expensive_gates: bool = True
+    expensive_gate_kinds: list[DiscoveryGateKind] = Field(
+        default_factory=_default_expensive_gate_kinds
+    )
+
+    @field_validator("expensive_gate_kinds")
+    @classmethod
+    def expensive_gate_kinds_unique(
+        cls, value: list[DiscoveryGateKind]
+    ) -> list[DiscoveryGateKind]:
+        if len(set(value)) != len(value):
+            raise ValueError("cascade.expensive_gate_kinds must be unique")
+        return value
+
+
 class DiscoveryNatConfig(BaseModel):
     """Optional NAT orchestration settings for discovery commands.
 
@@ -375,6 +487,8 @@ class DiscoveryConfig(BaseModel):
     candidate: DiscoveryCandidateConfig
     seeds: DiscoverySeedsConfig
     gates: list[DiscoveryGateConfig]
+    cascade: DiscoveryCascadeConfig = Field(default_factory=DiscoveryCascadeConfig)
+    scoring: DiscoveryScoringConfig = Field(default_factory=DiscoveryScoringConfig)
     nat: DiscoveryNatConfig | None = None
     notes: Any | None = None
 
@@ -423,6 +537,16 @@ class DiscoveryConfig(BaseModel):
                 raise ValueError(f"{kind} gates must use the search seed split")
             if kind == "ts1_validation_ranking" and gate.seed_split != "validation":
                 raise ValueError("ts1_validation_ranking gates must use the validation seed split")
+        scoring_metric_sets = [
+            set(self.scoring.lower_is_better),
+            set(self.scoring.higher_is_better),
+        ]
+        overlap = sorted(scoring_metric_sets[0].intersection(scoring_metric_sets[1]))
+        if overlap:
+            raise ValueError(
+                "scoring metrics cannot be both lower and higher is better: "
+                f"{overlap}"
+            )
         return self
 
 
@@ -434,6 +558,7 @@ __all__ = [
     "CandidateFamily",
     "CandidateVisibleSplit",
     "DiscoveryCandidateConfig",
+    "DiscoveryCascadeConfig",
     "DiscoveryConfig",
     "DiscoveryGateBudgetConfig",
     "DiscoveryGateConfig",
@@ -441,6 +566,7 @@ __all__ = [
     "DiscoveryNatConfig",
     "DiscoveryNatFallback",
     "DiscoveryNatMode",
+    "DiscoveryScoringConfig",
     "DiscoverySeedBundleConfig",
     "DiscoverySeedsConfig",
     "DiscoveryTargetConfig",

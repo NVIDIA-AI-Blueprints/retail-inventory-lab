@@ -396,9 +396,16 @@ def discover_evaluate(
             help="Bypass the Phase 6 accepted-review requirement for legacy diagnostics.",
         ),
     ] = False,
+    single_gate: Annotated[
+        bool,
+        typer.Option(
+            "--single-gate",
+            help="Run only the selected gate instead of the configured cascade.",
+        ),
+    ] = False,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Evaluate a discovery candidate with deterministic Phase 1 gates."""
+    """Evaluate a discovery candidate with the configured discovery gate cascade."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discover_evaluate
 
@@ -409,6 +416,7 @@ def discover_evaluate(
             output=output,
             gate=gate,
             legacy_review_compatibility=legacy_review_compatibility,
+            cascade=False if single_gate else None,
         )
         if result.score.status == "passed":
             console.print(f"[green]Discovery evaluation passed:[/green] {result.score_path}")
