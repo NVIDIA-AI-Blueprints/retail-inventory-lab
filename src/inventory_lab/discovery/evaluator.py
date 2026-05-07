@@ -45,10 +45,18 @@ from .models import (
     DiscoveryScore,
     FailureCategory,
     GateResult,
+    ReviewRecord,
+    ReviewRecordStatus,
 )
 from .representations import decode_candidate_action, validate_decoded_action
+from .review import (
+    assert_candidate_does_not_reference_hidden_seeds,
+    assert_candidate_visible_text_has_no_hidden_seeds,
+    build_review_record,
+    review_gate_result,
+    write_review_record,
+)
 from .runtime_guard import CandidateExecutionError, candidate_runtime_guard, time_limit
-from .seed_visibility import find_seed_id_leaks
 from .static_scan import StaticScanResult, scan_candidate_file
 
 
@@ -86,6 +94,7 @@ def run_discover_evaluate(
     candidate: str,
     output: Path,
     gate_name: str | None = None,
+    legacy_review_compatibility: bool = False,
 ) -> DiscoveryEvaluateResult:
     """Evaluate one discovery candidate and write score/record artifacts."""
     wall_start = time.perf_counter()
@@ -115,6 +124,12 @@ def run_discover_evaluate(
 
     experiment_config: ExperimentConfig | None = None
     record: CandidateRecord | None = None
+    review_record: ReviewRecord | None = None
+    review_path: Path | None = None
+    review_start = time.perf_counter()
+    metadata_payload: dict[str, Any] | None = None
+    candidate_metadata: CandidateMetadata | None = None
+    review_task_packet_id = "legacy_direct_evaluate"
     try:
         if not static_scan_result.passed:
             finding = static_scan_result.findings[0]
@@ -144,12 +159,22 @@ def run_discover_evaluate(
             obs_config=obs_config,
         )
         loaded_candidate = load_candidate_from_ref(candidate, context)
+        metadata_payload = dict(loaded_candidate.metadata)
+        task_packet_id = metadata_payload.get("task_packet_id")
+        if isinstance(task_packet_id, str) and task_packet_id.strip():
+            review_task_packet_id = task_packet_id
         candidate_metadata = _normalize_candidate_metadata(
             loaded_candidate,
             discovery_config,
             selected_gate,
         )
         _validate_candidate_metadata(candidate_metadata, discovery_config)
+        if not legacy_review_compatibility:
+            assert_candidate_does_not_reference_hidden_seeds(
+                candidate=candidate,
+                metadata=metadata_payload,
+                discovery_config=discovery_config,
+            )
         trainable_artifacts = _prepare_trainable_candidate_artifacts(
             candidate_metadata,
             run_dir,
@@ -165,6 +190,24 @@ def run_discover_evaluate(
         )
         prompt_summary = _candidate_visible_prompt_summary(discovery_config, seed_bundle)
         _assert_promotion_seeds_hidden(discovery_config, prompt_summary)
+        if not legacy_review_compatibility:
+            review_record = build_review_record(
+                candidate_id=candidate_id,
+                candidate=candidate,
+                task_packet_id=review_task_packet_id,
+                run_dir=run_dir,
+                candidate_snapshot=candidate_snapshot,
+                candidate_artifact_dir=candidate_artifact_dir,
+                status="accepted",
+                static_scan_result=static_scan_result,
+                metadata=metadata_payload,
+                candidate_metadata=candidate_metadata,
+                failure_category=None,
+                failure_reason=None,
+                runtime_sec=time.perf_counter() - review_start,
+            )
+            review_path = write_review_record(run_dir, review_record)
+            gates.append(review_gate_result(review_record, review_path))
         resolved_config_hash = _hash_json(
             {
                 "discovery": discovery_config.model_dump(mode="json"),
@@ -186,6 +229,8 @@ def run_discover_evaluate(
             run_dir=run_dir,
             trainable_artifacts=trainable_artifacts,
         )
+        if review_path is not None:
+            record.artifact_paths["review_record"] = str(review_path)
 
         gate_kind = _gate_kind(selected_gate)
         if gate_kind == "runtime_gpu_hot_path":
@@ -255,6 +300,25 @@ def run_discover_evaluate(
             artifacts=artifact_paths,
         )
     except CandidateExecutionError as exc:
+        review_record, review_path = _write_review_if_needed(
+            legacy_review_compatibility=legacy_review_compatibility,
+            review_record=review_record,
+            review_path=review_path,
+            candidate_id=candidate_id,
+            candidate=candidate,
+            task_packet_id=review_task_packet_id,
+            run_dir=run_dir,
+            candidate_snapshot=candidate_snapshot,
+            candidate_artifact_dir=candidate_artifact_dir,
+            static_scan_result=static_scan_result,
+            metadata=metadata_payload,
+            candidate_metadata=candidate_metadata,
+            failure_category=exc.category,
+            failure_reason=exc.reason,
+            runtime_sec=time.perf_counter() - review_start,
+            gates=gates,
+            status="rejected",
+        )
         if record is None:
             record = _build_failure_candidate_record(
                 candidate_id,
@@ -265,6 +329,8 @@ def run_discover_evaluate(
                 candidate_snapshot,
                 score_path,
             )
+        if review_path is not None:
+            record.artifact_paths["review_record"] = str(review_path)
         score = _failure_score(
             candidate_id=candidate_id,
             discovery_config=discovery_config,
@@ -279,6 +345,25 @@ def run_discover_evaluate(
             device=selected_gate.budget.device,
         )
     except torch.cuda.OutOfMemoryError as exc:
+        review_record, review_path = _write_review_if_needed(
+            legacy_review_compatibility=legacy_review_compatibility,
+            review_record=review_record,
+            review_path=review_path,
+            candidate_id=candidate_id,
+            candidate=candidate,
+            task_packet_id=review_task_packet_id,
+            run_dir=run_dir,
+            candidate_snapshot=candidate_snapshot,
+            candidate_artifact_dir=candidate_artifact_dir,
+            static_scan_result=static_scan_result,
+            metadata=metadata_payload,
+            candidate_metadata=candidate_metadata,
+            failure_category="memory_budget_exceeded",
+            failure_reason=str(exc),
+            runtime_sec=time.perf_counter() - review_start,
+            gates=gates,
+            status="blocked",
+        )
         if record is None:
             record = _build_failure_candidate_record(
                 candidate_id,
@@ -289,6 +374,8 @@ def run_discover_evaluate(
                 candidate_snapshot,
                 score_path,
             )
+        if review_path is not None:
+            record.artifact_paths["review_record"] = str(review_path)
         score = _failure_score(
             candidate_id=candidate_id,
             discovery_config=discovery_config,
@@ -303,6 +390,25 @@ def run_discover_evaluate(
             device=selected_gate.budget.device,
         )
     except Exception as exc:
+        review_record, review_path = _write_review_if_needed(
+            legacy_review_compatibility=legacy_review_compatibility,
+            review_record=review_record,
+            review_path=review_path,
+            candidate_id=candidate_id,
+            candidate=candidate,
+            task_packet_id=review_task_packet_id,
+            run_dir=run_dir,
+            candidate_snapshot=candidate_snapshot,
+            candidate_artifact_dir=candidate_artifact_dir,
+            static_scan_result=static_scan_result,
+            metadata=metadata_payload,
+            candidate_metadata=candidate_metadata,
+            failure_category="simulator_invariant_failed",
+            failure_reason=f"{type(exc).__name__}: {exc}",
+            runtime_sec=time.perf_counter() - review_start,
+            gates=gates,
+            status="blocked",
+        )
         if record is None:
             record = _build_failure_candidate_record(
                 candidate_id,
@@ -313,6 +419,8 @@ def run_discover_evaluate(
                 candidate_snapshot,
                 score_path,
             )
+        if review_path is not None:
+            record.artifact_paths["review_record"] = str(review_path)
         score = _failure_score(
             candidate_id=candidate_id,
             discovery_config=discovery_config,
@@ -328,6 +436,9 @@ def run_discover_evaluate(
         )
 
     record_path = run_dir / "candidate_record.json"
+    if review_path is not None:
+        record.artifact_paths.setdefault("review_record", str(review_path))
+        score.artifacts.setdefault("review_record", str(review_path))
     _write_json(record_path, record.model_dump(mode="json"))
     score.artifacts.setdefault("candidate_record", str(record_path))
     _write_json(score_path, score.model_dump(mode="json"))
@@ -338,6 +449,48 @@ def run_discover_evaluate(
         score_path=score_path,
         candidate_record_path=record_path,
     )
+
+
+def _write_review_if_needed(
+    *,
+    legacy_review_compatibility: bool,
+    review_record: ReviewRecord | None,
+    review_path: Path | None,
+    candidate_id: str,
+    candidate: str,
+    task_packet_id: str,
+    run_dir: Path,
+    candidate_snapshot: Path | None,
+    candidate_artifact_dir: Path,
+    static_scan_result: StaticScanResult,
+    metadata: dict[str, Any] | None,
+    candidate_metadata: CandidateMetadata | None,
+    failure_category: FailureCategory,
+    failure_reason: str,
+    runtime_sec: float,
+    gates: list[GateResult],
+    status: ReviewRecordStatus,
+) -> tuple[ReviewRecord | None, Path | None]:
+    if legacy_review_compatibility or review_record is not None:
+        return review_record, review_path
+    review_record = build_review_record(
+        candidate_id=candidate_id,
+        candidate=candidate,
+        task_packet_id=task_packet_id,
+        run_dir=run_dir,
+        candidate_snapshot=candidate_snapshot,
+        candidate_artifact_dir=candidate_artifact_dir,
+        status=status,
+        static_scan_result=static_scan_result,
+        metadata=metadata,
+        candidate_metadata=candidate_metadata,
+        failure_category=failure_category,
+        failure_reason=failure_reason,
+        runtime_sec=runtime_sec,
+    )
+    review_path = write_review_record(run_dir, review_record)
+    gates.append(review_gate_result(review_record, review_path))
+    return review_record, review_path
 
 
 def load_discovery_config(path: Path) -> DiscoveryConfig:
@@ -1222,13 +1375,7 @@ def _candidate_visible_prompt_summary(
 
 
 def _assert_promotion_seeds_hidden(config: DiscoveryConfig, prompt_summary: str) -> None:
-    promotion = load_seed_bundle(config.seeds.promotion)
-    leaked = find_seed_id_leaks(prompt_summary, promotion.seed_ids)
-    if leaked:
-        raise CandidateExecutionError(
-            "hidden_seed_access",
-            f"candidate-visible prompt summary leaked promotion seed IDs: {leaked}",
-        )
+    assert_candidate_visible_text_has_no_hidden_seeds(config, prompt_summary)
 
 
 def _assert_metrics_finite(metrics: dict[str, float]) -> None:

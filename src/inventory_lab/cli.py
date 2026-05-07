@@ -9,6 +9,7 @@ Commands
 - ``inventory-lab evaluate <experiment.yaml> [--checkpoint <path>]``
 - ``inventory-lab discover-baseline <discovery.yaml>``
 - ``inventory-lab discover-evaluate <discovery.yaml> --candidate <path|builtin:id>``
+- ``inventory-lab discover-review <discovery.yaml> --candidate <path|builtin:id>``
 - ``inventory-lab discover-suggest <discovery.yaml>``
 - ``inventory-lab discover-plan-candidates <discovery.yaml>``
   (selector, combinations, prompts, and task packets)
@@ -388,6 +389,13 @@ def discover_evaluate(
         str | None,
         typer.Option("--gate", help="Optional gate name. Defaults to the final search gate."),
     ] = None,
+    legacy_review_compatibility: Annotated[
+        bool,
+        typer.Option(
+            "--legacy-review-compatibility",
+            help="Bypass the Phase 6 accepted-review requirement for legacy diagnostics.",
+        ),
+    ] = False,
     verbose: VerboseOpt = False,
 ) -> None:
     """Evaluate a discovery candidate with deterministic Phase 1 gates."""
@@ -400,6 +408,7 @@ def discover_evaluate(
             candidate=candidate,
             output=output,
             gate=gate,
+            legacy_review_compatibility=legacy_review_compatibility,
         )
         if result.score.status == "passed":
             console.print(f"[green]Discovery evaluation passed:[/green] {result.score_path}")
@@ -414,6 +423,66 @@ def discover_evaluate(
         raise
     except Exception as exc:
         console.print(f"[red]Discovery evaluation failed:[/red] {exc}")
+        raise typer.Exit(code=1) from None
+
+
+@app.command("discover-review")
+def discover_review(
+    discovery_yaml: DiscoveryArg,
+    candidate: Annotated[
+        str,
+        typer.Option(
+            "--candidate",
+            "-c",
+            help="Candidate Python file or built-in id such as builtin:no_order.",
+        ),
+    ],
+    output: Annotated[
+        Path,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Output review JSON path or run directory under artifacts/discovery.",
+        ),
+    ],
+    gate: Annotated[
+        str | None,
+        typer.Option("--gate", help="Optional gate name. Defaults to the final search gate."),
+    ] = None,
+    task_packet_id: Annotated[
+        str | None,
+        typer.Option(
+            "--task-packet-id",
+            help="Task packet id to store in the review record when candidate metadata lacks one.",
+        ),
+    ] = None,
+    verbose: VerboseOpt = False,
+) -> None:
+    """Write a Phase 6 pre-simulation review record for a discovery candidate."""
+    _setup_logging(verbose)
+    from inventory_lab.run import run_discover_review
+
+    try:
+        result = run_discover_review(
+            discovery_yaml,
+            candidate=candidate,
+            output=output,
+            gate=gate,
+            task_packet_id=task_packet_id,
+        )
+        if result.review_record.review_status == "accepted":
+            console.print(f"[green]Discovery review accepted:[/green] {result.review_path}")
+        else:
+            console.print(
+                "[red]Discovery review rejected:[/red] "
+                f"{result.review_record.failure_categories}"
+            )
+            console.print(f"Review written to {result.review_path}")
+            raise typer.Exit(code=1)
+    except typer.Exit:
+        raise
+    except Exception as exc:
+        console.print(f"[red]Discovery review failed:[/red] {exc}")
         raise typer.Exit(code=1) from None
 
 
