@@ -59,6 +59,7 @@ from .selector import (
     write_selector_decision,
 )
 from .static_scan import scan_candidate_file
+from .task_packets import TaskPacketArtifactBundle, write_task_packet_for_selector_decision
 
 RunnerNodeStatus = Literal["generated", "passed", "failed"]
 RunnerSourceKind = Literal["builtin", "template", "mutation"]
@@ -143,11 +144,14 @@ class DiscoveryRunnerResult:
     idea_paths: list[Path]
     selector_decision_path: Path | None
     combination_plan_path: Path | None
+    task_packet_path: Path | None
+    prompt_path: Path | None
+    prompt_metadata_path: Path | None
 
 
 @dataclass(frozen=True)
 class Phase3ArtifactBundle:
-    """Phase 3 idea, selector, and combination artifacts for one run."""
+    """Phase 3/5 idea, selector, combination, prompt, and task artifacts."""
 
     ideas: list[IdeaRecord]
     idea_paths: list[Path]
@@ -155,6 +159,7 @@ class Phase3ArtifactBundle:
     selector_decision_path: Path | None
     combination_plan: IdeaCombinationPlan | None
     combination_plan_path: Path | None
+    task_packet_bundle: TaskPacketArtifactBundle | None
 
 
 @dataclass(frozen=True)
@@ -605,6 +610,7 @@ def run_discovery_runner(
     )
     phase3_artifacts = _write_phase3_artifacts(
         discovery_config=discovery_config,
+        discovery_config_path=discovery_config_path,
         run_dir=output,
         nodes=store.nodes,
         selected=selected,
@@ -662,6 +668,23 @@ def run_discovery_runner(
                     else None
                 ),
             },
+            "phase5_artifacts": {
+                "task_packet_path": (
+                    str(phase3_artifacts.task_packet_bundle.task_packet_path)
+                    if phase3_artifacts.task_packet_bundle is not None
+                    else None
+                ),
+                "prompt_path": (
+                    str(phase3_artifacts.task_packet_bundle.prompt_path)
+                    if phase3_artifacts.task_packet_bundle is not None
+                    else None
+                ),
+                "prompt_metadata_path": (
+                    str(phase3_artifacts.task_packet_bundle.prompt_metadata_path)
+                    if phase3_artifacts.task_packet_bundle is not None
+                    else None
+                ),
+            },
             "runtime_sec": runtime_sec,
         },
     )
@@ -675,6 +698,11 @@ def run_discovery_runner(
             "selector_decision_path": (
                 str(phase3_artifacts.selector_decision_path)
                 if phase3_artifacts.selector_decision_path is not None
+                else None
+            ),
+            "task_packet_path": (
+                str(phase3_artifacts.task_packet_bundle.task_packet_path)
+                if phase3_artifacts.task_packet_bundle is not None
                 else None
             ),
         },
@@ -693,12 +721,28 @@ def run_discovery_runner(
         idea_paths=phase3_artifacts.idea_paths,
         selector_decision_path=phase3_artifacts.selector_decision_path,
         combination_plan_path=phase3_artifacts.combination_plan_path,
+        task_packet_path=(
+            phase3_artifacts.task_packet_bundle.task_packet_path
+            if phase3_artifacts.task_packet_bundle is not None
+            else None
+        ),
+        prompt_path=(
+            phase3_artifacts.task_packet_bundle.prompt_path
+            if phase3_artifacts.task_packet_bundle is not None
+            else None
+        ),
+        prompt_metadata_path=(
+            phase3_artifacts.task_packet_bundle.prompt_metadata_path
+            if phase3_artifacts.task_packet_bundle is not None
+            else None
+        ),
     )
 
 
 def _write_phase3_artifacts(
     *,
     discovery_config: DiscoveryConfig,
+    discovery_config_path: Path,
     run_dir: Path,
     nodes: list[RunnerNode],
     selected: list[RunnerNode],
@@ -716,6 +760,7 @@ def _write_phase3_artifacts(
             selector_decision_path=None,
             combination_plan=None,
             combination_plan_path=None,
+            task_packet_bundle=None,
         )
 
     idea_paths = write_idea_records(
@@ -790,6 +835,21 @@ def _write_phase3_artifacts(
             "path": str(selector_decision_path),
         },
     )
+    task_packet_bundle = write_task_packet_for_selector_decision(
+        discovery_config_path,
+        run_dir=run_dir,
+        selector_decision=decision,
+        ideas=ideas,
+    )
+    journal.append(
+        "task_packet_written",
+        {
+            "task_packet_id": task_packet_bundle.task_packet.task_packet_id,
+            "task_packet_path": str(task_packet_bundle.task_packet_path),
+            "prompt_path": str(task_packet_bundle.prompt_path),
+            "prompt_metadata_path": str(task_packet_bundle.prompt_metadata_path),
+        },
+    )
     return Phase3ArtifactBundle(
         ideas=ideas,
         idea_paths=idea_paths,
@@ -797,6 +857,7 @@ def _write_phase3_artifacts(
         selector_decision_path=selector_decision_path,
         combination_plan=combination_plan,
         combination_plan_path=combination_plan_path,
+        task_packet_bundle=task_packet_bundle,
     )
 
 
