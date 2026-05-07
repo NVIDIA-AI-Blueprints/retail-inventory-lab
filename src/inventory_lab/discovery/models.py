@@ -1,7 +1,7 @@
-"""Discovery evaluator artifact models.
+"""Discovery artifact models.
 
-These models serialize the Phase 1 score JSON and candidate record artifacts.
-They are evaluator-side provenance only; they do not define simulator
+These models serialize evaluator and NAT-adjacent discovery artifacts. They are
+provenance and orchestration records only; they do not define simulator
 transition, reward, cost, feasibility, or KPI semantics.
 """
 
@@ -28,8 +28,32 @@ FailureCategory = Literal[
     "unreproducible_artifact",
 ]
 
-CandidateStatus = Literal["passed", "failed"]
+DiscoveryScoreStatus = Literal["passed", "failed"]
 GateStatus = Literal["passed", "failed", "skipped"]
+CandidateStatus = Literal[
+    "generated",
+    "review_rejected",
+    "static_failed",
+    "valid_but_worse",
+    "interesting_failure",
+    "search_win",
+    "validation_win",
+    "stress_win",
+    "promotion_candidate",
+    "champion",
+    "human_rejected",
+    "human_accepted",
+]
+IdeaStatus = Literal["proposed", "selected", "rejected", "combined", "implemented", "archived"]
+ReviewRecordStatus = Literal["accepted", "rejected", "blocked", "needs_human_review"]
+GateResultStatus = Literal["passed", "failed", "skipped", "blocked"]
+SolutionStatus = CandidateStatus
+
+
+def _non_empty_text(value: str) -> str:
+    if not value.strip():
+        raise ValueError("text fields must not be empty")
+    return value
 
 
 class GateResult(BaseModel):
@@ -63,7 +87,7 @@ class DiscoveryScore(BaseModel):
 
     schema_version: Literal[1] = 1
     candidate_id: str
-    status: CandidateStatus
+    status: DiscoveryScoreStatus
     primary_metric: Literal["mean_total_cost"] = "mean_total_cost"
     metrics: dict[str, float] = Field(default_factory=dict)
     baseline_comparisons: list[BaselineComparison] = Field(default_factory=list)
@@ -207,17 +231,431 @@ class CandidateRecord(BaseModel):
     artifact_paths: dict[str, str] = Field(default_factory=dict)
 
 
+class BaselineEvidencePack(BaseModel):
+    """Reproducible baseline evidence bundle for later discovery phases."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    baseline_pack_id: str
+    created_at: str
+    objective: dict[str, Any]
+    constraints: dict[str, Any]
+    scenario: str
+    scenario_config_snapshot_path: str
+    baseline_policy_ref: str
+    baseline_policy_kind: str
+    allowed_mutation_surface: list[str]
+    evaluation_budget: dict[str, Any]
+    seed_split_summaries: dict[str, Any]
+    metrics: dict[str, float]
+    component_kpis: dict[str, Any]
+    baseline_comparisons: list[BaselineComparison] = Field(default_factory=list)
+    gate_results: list[GateResult] = Field(default_factory=list)
+    hardware: dict[str, Any] = Field(default_factory=dict)
+    commands: list[dict[str, Any]]
+    artifact_paths: dict[str, str]
+    baseline_policy_hash: str
+    resolved_config_hash: str
+    score_hash: str
+    pack_hash: str
+    trivial_baseline_comparisons: list[BaselineComparison] = Field(default_factory=list)
+    ts1_readiness_checklist: dict[str, Any] | None = None
+    known_limitations: list[str] = Field(default_factory=list)
+    human_notes: str | None = None
+    dashboard_links: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def required_text_is_not_empty(self) -> BaselineEvidencePack:
+        for value in (
+            self.baseline_pack_id,
+            self.created_at,
+            self.scenario,
+            self.scenario_config_snapshot_path,
+            self.baseline_policy_ref,
+            self.baseline_policy_kind,
+            self.baseline_policy_hash,
+            self.resolved_config_hash,
+            self.score_hash,
+            self.pack_hash,
+        ):
+            _non_empty_text(value)
+        return self
+
+
+class IdeaRecord(BaseModel):
+    """One candidate idea retained before implementation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    idea_id: str
+    created_at: str
+    source: str
+    mechanism: str
+    expected_kpi_impact: dict[str, Any]
+    novelty_diversity_tag: str
+    risk: str
+    mutation_surface: list[str]
+    prior_evidence_artifact_ids: list[str] = Field(default_factory=list)
+    evaluation_cost_estimate: dict[str, Any]
+    status: IdeaStatus
+    idea_hash: str
+    parent_idea_ids: list[str] = Field(default_factory=list)
+    compatible_idea_ids: list[str] = Field(default_factory=list)
+    conflicting_idea_ids: list[str] = Field(default_factory=list)
+    ablation_requirements: list[str] = Field(default_factory=list)
+    user_preference_tags: list[str] = Field(default_factory=list)
+    selector_notes: str | None = None
+
+    @model_validator(mode="after")
+    def required_text_is_not_empty(self) -> IdeaRecord:
+        for value in (
+            self.idea_id,
+            self.created_at,
+            self.source,
+            self.mechanism,
+            self.novelty_diversity_tag,
+            self.risk,
+            self.idea_hash,
+        ):
+            _non_empty_text(value)
+        if not self.mutation_surface:
+            raise ValueError("mutation_surface must not be empty")
+        return self
+
+
+class CodingTaskPacket(BaseModel):
+    """Artifact-bound task packet for a coding agent or human implementer."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    task_packet_id: str
+    created_at: str
+    prompt_id: str
+    idea_ids: list[str]
+    selector_decision_id: str
+    baseline_pack_id: str
+    allowed_mutation_surface: list[str]
+    candidate_api_contract: dict[str, Any]
+    candidate_metadata_template: dict[str, Any]
+    expected_outputs: dict[str, Any]
+    artifact_output_dir: str
+    review_gate_requirements: dict[str, Any]
+    evaluation_plan: dict[str, Any]
+    governance_constraints: dict[str, Any]
+    task_packet_hash: str
+    prompt_hash: str
+    input_artifact_hashes: dict[str, str]
+    human_approval_id: str | None = None
+    coding_agent_profile: str | None = None
+    repair_context: dict[str, Any] | None = None
+    ablation_plan_id: str | None = None
+    combination_parent_ids: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def required_text_and_lists_are_valid(self) -> CodingTaskPacket:
+        for value in (
+            self.task_packet_id,
+            self.created_at,
+            self.prompt_id,
+            self.selector_decision_id,
+            self.baseline_pack_id,
+            self.artifact_output_dir,
+            self.task_packet_hash,
+            self.prompt_hash,
+        ):
+            _non_empty_text(value)
+        if not self.idea_ids:
+            raise ValueError("idea_ids must not be empty")
+        if not self.allowed_mutation_surface:
+            raise ValueError("allowed_mutation_surface must not be empty")
+        return self
+
+
+class ReviewRecord(BaseModel):
+    """Pre-simulation review result for one candidate artifact."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    review_id: str
+    created_at: str
+    candidate_id: str
+    task_packet_id: str
+    review_status: ReviewRecordStatus
+    check_results: dict[str, Any]
+    failure_categories: list[FailureCategory] = Field(default_factory=list)
+    candidate_metadata_complete: bool
+    no_simulator_semantic_changes: bool
+    no_evaluator_loopholes: bool
+    no_hidden_seed_access: bool
+    no_hidden_cpu_sync: bool
+    side_effect_boundary_status: str
+    reviewed_artifact_paths: dict[str, str]
+    candidate_code_hash: str
+    candidate_config_hash: str
+    metadata_hash: str
+    review_hash: str
+    review_agent_profile: str | None = None
+    static_findings: list[dict[str, Any]] = Field(default_factory=list)
+    human_notes: str | None = None
+    repair_recommendation: dict[str, Any] | None = None
+    waiver_request_id: str | None = None
+
+    @model_validator(mode="after")
+    def required_text_is_not_empty(self) -> ReviewRecord:
+        for value in (
+            self.review_id,
+            self.created_at,
+            self.candidate_id,
+            self.task_packet_id,
+            self.side_effect_boundary_status,
+            self.candidate_code_hash,
+            self.candidate_config_hash,
+            self.metadata_hash,
+            self.review_hash,
+        ):
+            _non_empty_text(value)
+        return self
+
+
+class EvaluationGateResult(BaseModel):
+    """Structured result for one candidate evaluation gate."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    gate_result_id: str
+    candidate_id: str
+    gate_name: str
+    gate_kind: str
+    status: GateResultStatus
+    seed_split: str
+    scenario: str
+    primary_metric: str
+    metrics: dict[str, float]
+    component_kpis: dict[str, Any]
+    baseline_comparisons: list[BaselineComparison] = Field(default_factory=list)
+    failure_category: FailureCategory | None = None
+    failure_reason: str | None = None
+    runtime_sec: float
+    peak_memory_bytes: int
+    hardware: dict[str, Any] = Field(default_factory=dict)
+    artifact_paths: dict[str, str]
+    gate_config_hash: str
+    resolved_config_hash: str
+    score_hash: str
+    candidate_record_hash: str
+    common_random_numbers: bool | None = None
+    pareto_vector: dict[str, float] | None = None
+    guardrail_results: dict[str, Any] | None = None
+    reproducibility_check: dict[str, Any] | None = None
+    statistical_notes: str | None = None
+    escalation_decision: str | None = None
+
+    @model_validator(mode="after")
+    def required_text_and_numbers_are_valid(self) -> EvaluationGateResult:
+        for value in (
+            self.gate_result_id,
+            self.candidate_id,
+            self.gate_name,
+            self.gate_kind,
+            self.seed_split,
+            self.scenario,
+            self.primary_metric,
+            self.gate_config_hash,
+            self.resolved_config_hash,
+            self.score_hash,
+            self.candidate_record_hash,
+        ):
+            _non_empty_text(value)
+        if self.runtime_sec < 0:
+            raise ValueError("runtime_sec must be non-negative")
+        if self.peak_memory_bytes < 0:
+            raise ValueError("peak_memory_bytes must be non-negative")
+        return self
+
+
+class AnalysisReport(BaseModel):
+    """Evidence-backed analysis artifact for one evaluated candidate."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    analysis_report_id: str
+    created_at: str
+    candidate_id: str
+    hypothesis: str
+    implementation_summary: str
+    mdp_effects_declaration: dict[str, Any]
+    baseline_comparison: dict[str, Any]
+    kpi_movement: dict[str, Any]
+    statistical_reproducibility_notes: str
+    guardrail_status: str
+    runtime_memory: dict[str, Any]
+    failure_modes: list[str] = Field(default_factory=list)
+    mechanism_plausibility: str
+    candidate_status: CandidateStatus
+    credible_scientific_improvement: bool
+    artifact_citations: list[str]
+    analysis_hash: str
+    input_score_hashes: dict[str, str]
+    input_review_hash: str
+    candidate_record_hash: str
+    plots: list[str] = Field(default_factory=list)
+    ablation_summary: dict[str, Any] | None = None
+    review_feedback_summary: dict[str, Any] | None = None
+    human_notes: str | None = None
+    next_experiment_recommendations: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def required_text_and_citations_are_valid(self) -> AnalysisReport:
+        for value in (
+            self.analysis_report_id,
+            self.created_at,
+            self.candidate_id,
+            self.hypothesis,
+            self.implementation_summary,
+            self.statistical_reproducibility_notes,
+            self.guardrail_status,
+            self.mechanism_plausibility,
+            self.analysis_hash,
+            self.input_review_hash,
+            self.candidate_record_hash,
+        ):
+            _non_empty_text(value)
+        if not self.artifact_citations:
+            raise ValueError("artifact_citations must not be empty")
+        return self
+
+
+class SolutionDatabaseRecord(BaseModel):
+    """Append-only memory record for every candidate attempt."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    solution_record_id: str
+    candidate_id: str
+    candidate_status: SolutionStatus
+    family: str
+    representation: str
+    hypothesis: str
+    idea_ids: list[str] = Field(default_factory=list)
+    lineage: dict[str, Any]
+    prompt_ids: list[str] = Field(default_factory=list)
+    task_packet_id: str
+    review_record_ids: list[str] = Field(default_factory=list)
+    evaluation_gate_result_ids: list[str] = Field(default_factory=list)
+    analysis_report_ids: list[str] = Field(default_factory=list)
+    code_config_hashes: dict[str, str]
+    artifact_paths: dict[str, str]
+    seed_redacted_summary: dict[str, Any]
+    created_at: str
+    updated_at: str
+    record_hash: str
+    failure_category: FailureCategory | None = None
+    interesting_failure_tags: list[str] = Field(default_factory=list)
+    pareto_rank: int | None = None
+    diversity_niche: str | None = None
+    promotion_review_id: str | None = None
+    human_decision_id: str | None = None
+
+    @model_validator(mode="after")
+    def required_text_is_not_empty(self) -> SolutionDatabaseRecord:
+        for value in (
+            self.solution_record_id,
+            self.candidate_id,
+            self.family,
+            self.representation,
+            self.hypothesis,
+            self.task_packet_id,
+            self.created_at,
+            self.updated_at,
+            self.record_hash,
+        ):
+            _non_empty_text(value)
+        if self.pareto_rank is not None and self.pareto_rank < 0:
+            raise ValueError("pareto_rank must be non-negative when set")
+        return self
+
+
+class SelectorDecision(BaseModel):
+    """Selector output that records why ideas or candidates were chosen."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    selector_decision_id: str
+    created_at: str
+    input_artifact_ids: list[str]
+    candidate_pool_snapshot_id: str
+    exploration_weight: float
+    exploitation_weight: float
+    selected_idea_ids: list[str] = Field(default_factory=list)
+    selected_candidate_ids: list[str] = Field(default_factory=list)
+    rationale: str
+    diversity_coverage: dict[str, Any]
+    pareto_context: dict[str, Any]
+    near_miss_context: dict[str, Any]
+    interesting_failure_context: dict[str, Any]
+    user_preferences: dict[str, Any]
+    next_actions: list[str]
+    input_pool_hash: str
+    decision_hash: str
+    rejected_alternatives: list[str] = Field(default_factory=list)
+    combination_plan_id: str | None = None
+    ablation_plan: dict[str, Any] | None = None
+    stop_condition_status: str | None = None
+
+    @model_validator(mode="after")
+    def required_text_weights_and_actions_are_valid(self) -> SelectorDecision:
+        for value in (
+            self.selector_decision_id,
+            self.created_at,
+            self.candidate_pool_snapshot_id,
+            self.rationale,
+            self.input_pool_hash,
+            self.decision_hash,
+        ):
+            _non_empty_text(value)
+        if not self.input_artifact_ids:
+            raise ValueError("input_artifact_ids must not be empty")
+        if not self.next_actions:
+            raise ValueError("next_actions must not be empty")
+        if self.exploration_weight < 0 or self.exploitation_weight < 0:
+            raise ValueError("selector weights must be non-negative")
+        if self.exploration_weight == 0 and self.exploitation_weight == 0:
+            raise ValueError("at least one selector weight must be positive")
+        return self
+
+
 __all__ = [
+    "AnalysisReport",
     "BaselineComparison",
+    "BaselineEvidencePack",
     "CandidateBudgets",
     "CandidateHashes",
     "CandidateLineage",
     "CandidateMetadata",
     "CandidateRecord",
     "CandidateStatus",
+    "CodingTaskPacket",
     "DiscoveryScore",
+    "DiscoveryScoreStatus",
+    "EvaluationGateResult",
     "FailureCategory",
     "GateResult",
+    "GateResultStatus",
     "GateStatus",
+    "IdeaRecord",
+    "IdeaStatus",
     "MDPDeclaration",
+    "ReviewRecord",
+    "ReviewRecordStatus",
+    "SelectorDecision",
+    "SolutionDatabaseRecord",
+    "SolutionStatus",
 ]

@@ -4,9 +4,8 @@
 
 **Current Phase:** Phase 1: Schema And Artifact Store
 
-**Current Status:** Ready for implementation. No NAT-upgrade implementation
-phase is complete yet; existing simulator-backed discovery foundations are
-listed below.
+**Current Status:** Completed. Phase 1 acceptance criteria passed on CPU-only
+validation; Phase 2 is waiting for explicit human approval to start.
 
 **Next Phase:** Phase 2: Baseline Intake
 
@@ -33,6 +32,31 @@ placement, and NAT trace/audit details live in
 `docs/multi-agent-architecture.md`. Keep this plan aligned with that document,
 `docs/algorithmic-discovery/discovery-subsystem.md`, and seed split configs under
 `configs/discovery/seeds/`.
+
+### Default Agent LLM Routing
+
+Use these exact `model_name` values in NAT `llms` entries and mirror them in
+trace `model_profile` fields. `super`, `nano`, and `chatgpt` are planning
+aliases only; persisted configs and artifacts store the full model name.
+
+| Alias | `model_name` | Default use |
+| --- | --- | --- |
+| `super` | `nvidia/nvidia/nemotron-3-super-v3` | high-context reasoning, synthesis, selector tradeoffs, analysis, promotion drafting |
+| `nano` | `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` | constrained structured tasks, validation summaries, orchestration bookkeeping |
+| `chatgpt` | `openai/openai/gpt-5.5` | coding tasks, candidate-local implementation, code review |
+
+| Agent | LLM alias | `model_name` | Rationale |
+| --- | --- | --- | --- |
+| Baseline Steward | `nano` | `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` | validates structured baseline evidence and writes redacted summaries |
+| Hypothesis Agent | `super` | `nvidia/nvidia/nemotron-3-super-v3` | proposes mechanism-grounded ideas from artifact evidence |
+| Selector Agent | `super` | `nvidia/nvidia/nemotron-3-super-v3` | balances exploration, exploitation, Pareto context, diversity, and near misses |
+| Prompt Agent | `super` | `nvidia/nvidia/nemotron-3-super-v3` | composes seed-redacted prompts from approved artifact IDs |
+| Coding Task Packet Agent | `nano` | `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` | converts selected ideas into constrained `CodingTaskPacket` artifacts |
+| External Coding Agent | `chatgpt` | `openai/openai/gpt-5.5` | implements candidate-local code/config when automation is enabled |
+| Code Review Agent | `chatgpt` | `openai/openai/gpt-5.5` | reviews code-level changes and repair proposals before local gates |
+| Evaluation Orchestrator | `nano` | `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` | schedules evaluation commands and records gate intent without scoring |
+| Analysis Agent | `super` | `nvidia/nvidia/nemotron-3-super-v3` | drafts evidence-backed candidate analysis and failure interpretation |
+| Promotion Drafter | `super` | `nvidia/nvidia/nemotron-3-super-v3` | drafts promotion packages for human review only |
 
 ## 2. Data Models And Artifacts
 
@@ -267,7 +291,7 @@ Config changes:
 | Phase | Status | Notes |
 | --- | --- | --- |
 | Phase 0: Planning And Architecture Split | Completed | Architecture moved to `docs/multi-agent-architecture.md`; tracking plan updated. |
-| Phase 1: Schema And Artifact Store | Current | First implementation phase for the NAT upgrade. |
+| Phase 1: Schema And Artifact Store | Completed | Pydantic record schemas, JSON/JSONL artifact helpers, hidden-seed leak scanning, and compatibility tests landed. |
 | Phase 2: Baseline Intake | Next | Starts after Phase 1 artifacts and compatibility tests pass. |
 | Phase 3: Ideas, Selector, Combination | Pending | Depends on Phase 1 records and Phase 2 baseline packs. |
 | Phase 4: NAT Optional Layer | Pending | Depends on stable local artifact/tool contracts. |
@@ -286,8 +310,13 @@ Config changes:
 
 ### Phase 1: Schema And Artifact Store
 
-- Status: Current.
+- Status: Completed.
 - Goal: add Pydantic schemas and JSON/JSONL helpers for all new records.
+- Completion evidence: `BaselineEvidencePack`, `IdeaRecord`,
+  `CodingTaskPacket`, `ReviewRecord`, `EvaluationGateResult`,
+  `AnalysisReport`, `SolutionDatabaseRecord`, and `SelectorDecision` schemas;
+  `DiscoveryArtifactStore`; `tests/regression/test_discovery_artifacts.py`;
+  passing focused discovery diagnostics and docs checks recorded in closeout.
 - Files likely to change: `src/inventory_lab/discovery/models.py`, new
   `src/inventory_lab/discovery/artifacts.py`,
   `src/inventory_lab/config/discovery.py`,
