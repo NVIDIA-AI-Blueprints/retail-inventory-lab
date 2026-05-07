@@ -1,5 +1,6 @@
 """Offline discovery evaluator interfaces."""
 
+from .artifacts import DiscoveryArtifactStore
 from .candidates import CandidateContext, CandidatePolicy
 from .evaluator import DiscoveryEvaluateResult, map_training_failure, run_discover_evaluate
 from .experiment_tree import (
@@ -18,7 +19,18 @@ from .interfaces import (
     RewardShaper,
     TrainableCandidate,
 )
-from .models import CandidateRecord, DiscoveryScore
+from .models import (
+    AnalysisReport,
+    BaselineEvidencePack,
+    CandidateRecord,
+    CodingTaskPacket,
+    DiscoveryScore,
+    EvaluationGateResult,
+    IdeaRecord,
+    ReviewRecord,
+    SelectorDecision,
+    SolutionDatabaseRecord,
+)
 from .promotion import (
     ChampionPromotionArtifact,
     ChampionPromotionResult,
@@ -28,23 +40,32 @@ from .representations import decode_candidate_action
 from .runner import DiscoveryRunnerResult, run_discovery_runner
 
 __all__ = [
+    "AnalysisReport",
     "Analyzer",
     "AutomatedReviewReport",
+    "BaselineEvidencePack",
     "CandidateContext",
     "CandidatePolicy",
     "CandidateRecord",
     "ChampionPromotionArtifact",
     "ChampionPromotionResult",
+    "CodingTaskPacket",
     "Curriculum",
     "DirectPolicyCandidate",
+    "DiscoveryArtifactStore",
     "DiscoveryEvaluateResult",
     "DiscoveryRunnerResult",
     "DiscoveryScore",
+    "EvaluationGateResult",
     "ExperimentClaim",
     "ExperimentTreeNode",
     "ExperimentTreeStore",
+    "IdeaRecord",
     "ReviewFinding",
+    "ReviewRecord",
     "RewardShaper",
+    "SelectorDecision",
+    "SolutionDatabaseRecord",
     "TrainableCandidate",
     "build_champion_promotion_package",
     "build_experiment_tree_from_runner",
