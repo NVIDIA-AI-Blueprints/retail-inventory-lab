@@ -16,6 +16,8 @@ from .combination import (
 from .evaluator import load_discovery_config, load_seed_bundle
 from .ideas import idea_record_path, load_idea_records
 from .models import IdeaRecord, SelectorDecision
+from .nat_runner import OptionalNatWorkflowResult, prepare_optional_nat_workflow
+from .nat_tools import NatMode
 from .runner import CandidateStore
 from .selector import (
     EvidenceBackedSelector,
@@ -34,6 +36,7 @@ class DiscoveryPlanCandidatesResult:
     selector_decision_path: Path
     combination_plan: IdeaCombinationPlan | None
     combination_plan_path: Path | None
+    nat_result: OptionalNatWorkflowResult | None = None
 
 
 def run_discover_plan_candidates(
@@ -45,6 +48,8 @@ def run_discover_plan_candidates(
     candidate_budget: int = 4,
     combine: bool = True,
     user_preference_tags: list[str] | None = None,
+    nat_mode: NatMode | None = None,
+    nat_workflow_config: Path | None = None,
 ) -> DiscoveryPlanCandidatesResult:
     """Write a selector decision and optional combination plan from run artifacts."""
     if idea_budget <= 0 or candidate_budget <= 0:
@@ -56,6 +61,14 @@ def run_discover_plan_candidates(
     ideas = _selected_ideas(run_dir, idea_ids)
     candidates = _candidate_evidence(run_dir)
     input_artifact_ids = _input_artifact_ids(run_dir, ideas, candidates)
+    nat_result = _maybe_prepare_nat_workflow(
+        discovery_config=discovery_config,
+        run_dir=run_dir,
+        hidden_seed_ids=hidden_seed_ids,
+        nat_mode=nat_mode,
+        nat_workflow_config=nat_workflow_config,
+        input_artifact_ids=input_artifact_ids or [str(discovery_config_path)],
+    )
     selector = EvidenceBackedSelector(
         idea_budget=idea_budget,
         candidate_budget=candidate_budget,
@@ -107,6 +120,7 @@ def run_discover_plan_candidates(
         selector_decision_path=selector_decision_path,
         combination_plan=combination_plan,
         combination_plan_path=combination_plan_path,
+        nat_result=nat_result,
     )
 
 
@@ -144,6 +158,34 @@ def _input_artifact_ids(run_dir: Path, ideas: list[IdeaRecord], candidates: list
     for candidate in candidates:
         ids.extend(candidate.artifact_ids)
     return sorted(dict.fromkeys(ids))
+
+
+def _maybe_prepare_nat_workflow(
+    *,
+    discovery_config: Any,
+    run_dir: Path,
+    hidden_seed_ids: list[int],
+    nat_mode: NatMode | None,
+    nat_workflow_config: Path | None,
+    input_artifact_ids: list[str],
+) -> OptionalNatWorkflowResult | None:
+    configured_nat = getattr(discovery_config, "nat", None)
+    mode = nat_mode or (configured_nat.mode if configured_nat is not None else "disabled")
+    if mode == "disabled":
+        return None
+    workflow_config = (
+        nat_workflow_config
+        or Path("configs/discovery/nat/plan_candidates.yaml")
+    )
+    return prepare_optional_nat_workflow(
+        workflow_config,
+        run_dir=run_dir,
+        input_artifact_ids=input_artifact_ids,
+        proposed_command_or_task="discover-plan-candidates",
+        output_artifact_ids=["selector/latest", "nat_trace"],
+        hidden_seed_ids=hidden_seed_ids,
+        requested_mode=mode,
+    )
 
 
 __all__ = [

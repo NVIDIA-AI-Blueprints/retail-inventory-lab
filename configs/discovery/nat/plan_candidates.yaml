@@ -1,0 +1,44 @@
+schema_version: 1
+name: discovery_nat_plan_candidates
+phase: 4
+purpose: plan_candidates
+mode: auto
+llms:
+  selector_agent:
+    model_name: nvidia/nvidia/nemotron-3-super-v3
+    endpoint_class: nvidia_inference_api
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 90
+    retries: 1
+functions:
+  read_redacted_artifacts:
+    description: Read candidate-visible ideas, selector context, and aggregate score summaries.
+    permissions: [read_artifacts]
+    input_artifact_kinds: [idea_record, candidate_score_summary, selector_context]
+    output_artifact_kinds: [redacted_artifact_summary]
+  select_hypotheses:
+    description: Write selector decisions from artifact IDs without changing evaluator rules.
+    permissions: [write_artifacts, write_selector_decisions, write_trace]
+    input_artifact_kinds: [redacted_artifact_summary]
+    output_artifact_kinds: [selector_decision, nat_trace]
+workflow:
+  kind: sequential
+  steps:
+    - name: summarize_candidate_pool
+      agent_role: selector_agent
+      function: read_redacted_artifacts
+      llm: selector_agent
+      input_artifacts: [idea_record, candidate_score_summary]
+      output_artifacts: [redacted_artifact_summary]
+    - name: select_candidate_plan
+      agent_role: selector_agent
+      function: select_hypotheses
+      llm: selector_agent
+      input_artifacts: [redacted_artifact_summary]
+      output_artifacts: [selector_decision, nat_trace]
+input_artifacts: [idea_record, candidate_score_summary]
+output_artifacts: [selector_decision, nat_trace]
+trace_dir: nat/traces
+telemetry_mode: metadata_only
+fallback: local

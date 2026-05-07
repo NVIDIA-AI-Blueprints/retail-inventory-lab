@@ -2,18 +2,19 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 3: Ideas, Selector, Combination
+**Current Phase:** Phase 4: NAT Optional Layer
 
-**Current Status:** Completed. Phase 3 acceptance criteria passed with local
-idea artifacts, evidence-backed selector decisions, compatible combination
-plans with ablation lineage, runner resume wiring, CLI coverage, and non-GPU
-closeout validation. Phase 4 is waiting for explicit human approval to start.
+**Current Status:** Completed. Phase 4 acceptance criteria passed with optional
+NAT workflow configs, thin offline adapters, trace records, permission checks,
+disabled/local fallback behavior, UI copilot trace metadata, no live NAT/network
+requirement, and no simulator/evaluator/rollout semantic changes. Phase 5 is
+waiting for explicit human approval to start.
 
 **Temporary Config Reminder:** `configs/simulator/gpu_batched.yaml` is currently
 set to `device: cpu` for CPU-only validation. Change it back to the GPU target
 before running GPU-backed baseline/discovery experiments.
 
-**Next Phase:** Phase 4: NAT Optional Layer
+**Next Phase:** Phase 5: Prompt And Task Packet Generation
 
 **Tracking Rule:** Update the phase table and each phase status as work lands.
 Do not mark a phase complete until its acceptance criteria and validation
@@ -300,7 +301,7 @@ Config changes:
 | Phase 1: Schema And Artifact Store | Completed | Pydantic record schemas, JSON/JSONL artifact helpers, hidden-seed leak scanning, and compatibility tests landed. |
 | Phase 2: Baseline Intake | Completed | `discover-baseline` writes reproducible, NAT-free baseline evidence packs with score, resolved config, command, budget, and seed-redacted artifacts. |
 | Phase 3: Ideas, Selector, Combination | Completed | Local idea, selector, and combination artifacts now flow through standalone commands and resume-aware discovery runner candidate planning. |
-| Phase 4: NAT Optional Layer | Pending | Depends on stable local artifact/tool contracts. |
+| Phase 4: NAT Optional Layer | Completed | Optional NAT configs, offline adapters, traces, permission checks, and fallback behavior landed without changing simulator/evaluator semantics. |
 | Phase 5: Prompt And Task Packet Generation | Pending | Depends on ideas, selector, and NAT/fallback adapters. |
 | Phase 6: Hard Review Gate | Pending | Expands existing static scan/runtime guard into review records. |
 | Phase 7: Evaluation Cascade And Multi-Objective Scoring | Pending | Builds on review records and gate artifacts. |
@@ -388,7 +389,7 @@ Config changes:
 
 ### Phase 4: NAT Optional Layer
 
-- Status: Pending.
+- Status: Completed.
 - Goal: add NAT workflow configs, function adapters, trace records, and disabled
   fallback behavior.
 - Files likely to change: `configs/discovery/nat/*.yaml`, new
@@ -400,6 +401,15 @@ Config changes:
   commands work without NAT installed.
 - Validation commands: `uv run python -m pytest tests/regression/test_discovery_nat_config.py`;
   `uv run python -m pytest tests/smoke/test_agent_copilot.py`.
+- Completion evidence: `configs/discovery/nat/*.yaml`,
+  `src/inventory_lab/discovery/nat_tools.py`,
+  `src/inventory_lab/discovery/nat_runner.py`, additive `--nat` and
+  `--nat-workflow-config` command options for `discover-suggest` and
+  `discover-plan-candidates`, `NatTraceRecord`, UI copilot NAT trace metadata,
+  and `tests/regression/test_discovery_nat_config.py`. Phase 4 closeout passed
+  with the Phase 4 acceptance tests, CLI/config discovery coverage,
+  collect-only, lint, and discovery docs checks; no live NAT package or network
+  call is required.
 - Risks: NAT API drift; isolate it behind thin adapters and test config shape
   without live model calls.
 

@@ -1,0 +1,36 @@
+schema_version: 1
+name: discovery_nat_base_models
+phase: 4
+purpose: base_models
+mode: disabled
+llms:
+  super:
+    model_name: nvidia/nvidia/nemotron-3-super-v3
+    endpoint_class: nvidia_inference_api
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 90
+    retries: 1
+  nano:
+    model_name: nvidia/nvidia/Nemotron-3-Nano-30B-A3B
+    endpoint_class: nvidia_inference_api
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 60
+    retries: 1
+  chatgpt:
+    model_name: openai/openai/gpt-5.5
+    endpoint_class: openai_compatible
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 120
+    retries: 1
+functions: {}
+workflow:
+  kind: model_profiles
+  steps: []
+input_artifacts: []
+output_artifacts: []
+trace_dir: nat/traces
+telemetry_mode: metadata_only
+fallback: local

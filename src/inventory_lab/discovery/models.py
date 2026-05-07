@@ -48,6 +48,15 @@ IdeaStatus = Literal["proposed", "selected", "rejected", "combined", "implemente
 ReviewRecordStatus = Literal["accepted", "rejected", "blocked", "needs_human_review"]
 GateResultStatus = Literal["passed", "failed", "skipped", "blocked"]
 SolutionStatus = CandidateStatus
+NatEndpointClass = Literal[
+    "disabled",
+    "nvidia_inference_api",
+    "nim",
+    "openai_compatible",
+    "nat",
+]
+NatTraceStatus = Literal["disabled", "fallback", "planned", "succeeded", "failed"]
+NatRedactionStatus = Literal["passed", "failed", "not_scanned"]
 
 
 def _non_empty_text(value: str) -> str:
@@ -640,6 +649,54 @@ class SelectorDecision(BaseModel):
         return self
 
 
+class NatTraceRecord(BaseModel):
+    """Trace/audit record for one optional NAT orchestration action.
+
+    NAT trace records are operational provenance. They do not define simulator
+    truth, candidate scoring, seed policy, or business-objective ranking.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    trace_id: str
+    agent_role: str
+    model_profile: str | None = None
+    endpoint_class: NatEndpointClass
+    workflow_config_path: str
+    input_artifact_ids: list[str]
+    output_artifact_ids: list[str] = Field(default_factory=list)
+    proposed_command_or_task: str
+    permissions: list[str]
+    status: NatTraceStatus
+    timestamp: str
+    prompt_hash: str
+    response_hash: str
+    redaction_status: NatRedactionStatus
+    fallback_reason: str | None = None
+    telemetry: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def required_trace_fields_are_valid(self) -> NatTraceRecord:
+        for value in (
+            self.trace_id,
+            self.agent_role,
+            self.workflow_config_path,
+            self.proposed_command_or_task,
+            self.timestamp,
+            self.prompt_hash,
+            self.response_hash,
+        ):
+            _non_empty_text(value)
+        if not self.input_artifact_ids:
+            raise ValueError("input_artifact_ids must not be empty")
+        if not self.permissions:
+            raise ValueError("permissions must not be empty")
+        if self.status == "fallback" and not self.fallback_reason:
+            raise ValueError("fallback_reason is required for fallback traces")
+        return self
+
+
 __all__ = [
     "AnalysisReport",
     "BaselineComparison",
@@ -661,6 +718,10 @@ __all__ = [
     "IdeaRecord",
     "IdeaStatus",
     "MDPDeclaration",
+    "NatEndpointClass",
+    "NatRedactionStatus",
+    "NatTraceRecord",
+    "NatTraceStatus",
     "ReviewRecord",
     "ReviewRecordStatus",
     "SelectorDecision",

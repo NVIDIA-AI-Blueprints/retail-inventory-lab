@@ -1,0 +1,44 @@
+schema_version: 1
+name: discovery_nat_promote
+phase: 4
+purpose: promote
+mode: auto
+llms:
+  promotion_drafter:
+    model_name: nvidia/nvidia/nemotron-3-super-v3
+    endpoint_class: nvidia_inference_api
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 120
+    retries: 1
+functions:
+  read_redacted_artifacts:
+    description: Read promotion package inputs after held-out details are aggregated and redacted.
+    permissions: [read_artifacts]
+    input_artifact_kinds: [champion_review, analysis_report, gate_summary]
+    output_artifact_kinds: [redacted_artifact_summary]
+  draft_promotion_package:
+    description: Draft human-review material without approving or ranking candidates.
+    permissions: [write_artifacts, draft_promotion, write_trace]
+    input_artifact_kinds: [redacted_artifact_summary]
+    output_artifact_kinds: [champion_pr_draft, nat_trace]
+workflow:
+  kind: sequential
+  steps:
+    - name: summarize_promotion_evidence
+      agent_role: promotion_drafter
+      function: read_redacted_artifacts
+      llm: promotion_drafter
+      input_artifacts: [champion_review, analysis_report, gate_summary]
+      output_artifacts: [redacted_artifact_summary]
+    - name: draft_human_review_material
+      agent_role: promotion_drafter
+      function: draft_promotion_package
+      llm: promotion_drafter
+      input_artifacts: [redacted_artifact_summary]
+      output_artifacts: [champion_pr_draft, nat_trace]
+input_artifacts: [champion_review, analysis_report, gate_summary]
+output_artifacts: [champion_pr_draft, nat_trace]
+trace_dir: nat/traces
+telemetry_mode: metadata_only
+fallback: local

@@ -26,6 +26,15 @@ seeds:
   promotion: configs/discovery/seeds/hidden_promotion_v1.yaml
   common_random_numbers: true
 
+nat:
+  mode: disabled
+  workflow_config: configs/discovery/nat/discovery_loop.yaml
+  fallback: local
+  trace_dir: nat/traces
+  permissions:
+    - read_artifacts
+    - write_trace
+
 gates:
   - name: static_scan
     kind: static_scan

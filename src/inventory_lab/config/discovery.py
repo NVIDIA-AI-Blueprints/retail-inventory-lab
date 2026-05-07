@@ -24,6 +24,8 @@ CandidateFamily = Literal[
 ]
 SeedSplit = Literal["search", "validation", "promotion"]
 CandidateVisibleSplit = Literal["search", "validation"]
+DiscoveryNatMode = Literal["disabled", "auto", "enabled"]
+DiscoveryNatFallback = Literal["local", "disabled"]
 DiscoveryGateKind = Literal[
     "static_scan",
     "toy_invariant_rollout",
@@ -293,6 +295,68 @@ class DiscoveryGateConfig(BaseModel):
     budget: DiscoveryGateBudgetConfig
 
 
+class DiscoveryNatConfig(BaseModel):
+    """Optional NAT orchestration settings for discovery commands.
+
+    This config only selects offline orchestration behavior. It does not define
+    simulator, evaluator, rollout, seed, reward, cost, KPI, or ranking semantics.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: DiscoveryNatMode = "disabled"
+    workflow_config: Path | None = None
+    fallback: DiscoveryNatFallback = "local"
+    trace_dir: Path = Path("nat/traces")
+    permissions: list[str] = Field(default_factory=lambda: ["read_artifacts", "write_trace"])
+
+    @field_validator("permissions")
+    @classmethod
+    def permissions_non_empty_explicit(cls, value: list[str]) -> list[str]:
+        if not value:
+            raise ValueError("nat.permissions must not be empty")
+        normalized = [permission.strip() for permission in value]
+        if any(not permission for permission in normalized):
+            raise ValueError("nat.permissions entries must not be empty")
+        forbidden = {
+            "change_simulator",
+            "change_reward",
+            "change_cost",
+            "change_kpi",
+            "read_hidden_promotion_seeds",
+        }
+        found = sorted(forbidden.intersection(normalized))
+        if found:
+            raise ValueError(f"forbidden NAT permission(s): {found}")
+        return normalized
+
+    @field_validator("workflow_config")
+    @classmethod
+    def workflow_config_must_be_safe_when_present(cls, value: Path | None) -> Path | None:
+        if value is None:
+            return value
+        if value.is_absolute() or ".." in value.parts:
+            raise ValueError("nat.workflow_config must be a relative path without traversal")
+        if not value.exists():
+            raise ValueError(f"nat.workflow_config does not exist: {value}")
+        return value
+
+    @field_validator("trace_dir")
+    @classmethod
+    def trace_dir_must_be_relative(cls, value: Path) -> Path:
+        if value.is_absolute() or ".." in value.parts:
+            raise ValueError("nat.trace_dir must be a relative path without traversal")
+        return value
+
+    @model_validator(mode="after")
+    def enabled_requires_workflow_and_non_disabled_fallback(self) -> DiscoveryNatConfig:
+        if self.mode == "enabled" and self.workflow_config is None:
+            raise ValueError("nat.workflow_config is required when nat.mode is enabled")
+        if self.mode == "auto" and self.fallback == "disabled":
+            raise ValueError("nat.mode auto requires a local fallback path")
+        return self
+
+
 class DiscoveryConfig(BaseModel):
     """Top-level planned discovery config.
 
@@ -311,6 +375,7 @@ class DiscoveryConfig(BaseModel):
     candidate: DiscoveryCandidateConfig
     seeds: DiscoverySeedsConfig
     gates: list[DiscoveryGateConfig]
+    nat: DiscoveryNatConfig | None = None
     notes: Any | None = None
 
     @field_validator("gates")
@@ -373,6 +438,9 @@ __all__ = [
     "DiscoveryGateBudgetConfig",
     "DiscoveryGateConfig",
     "DiscoveryGateKind",
+    "DiscoveryNatConfig",
+    "DiscoveryNatFallback",
+    "DiscoveryNatMode",
     "DiscoverySeedBundleConfig",
     "DiscoverySeedsConfig",
     "DiscoveryTargetConfig",

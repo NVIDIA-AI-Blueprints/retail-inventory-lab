@@ -106,6 +106,22 @@ ArtifactRootArg = Annotated[
         dir_okay=True,
     ),
 ]
+NatModeOpt = Annotated[
+    str,
+    typer.Option(
+        "--nat",
+        help="Optional NAT orchestration mode: disabled, auto, or enabled.",
+    ),
+]
+NatWorkflowConfigOpt = Annotated[
+    Path | None,
+    typer.Option(
+        "--nat-workflow-config",
+        help="Optional NAT workflow YAML override.",
+        exists=True,
+        readable=True,
+    ),
+]
 
 
 def _setup_logging(verbose: bool = False) -> None:
@@ -429,6 +445,8 @@ def discover_suggest(
         list[str] | None,
         typer.Option("--user-preference-tag", help="Preference tag to copy into idea records."),
     ] = None,
+    nat: NatModeOpt = "disabled",
+    nat_workflow_config: NatWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
     """Write NAT-free Phase 3 idea artifacts."""
@@ -442,6 +460,8 @@ def discover_suggest(
             baseline_pack=baseline_pack,
             idea_budget=idea_budget,
             user_preference_tags=user_preference_tag,
+            nat_mode=nat,
+            nat_workflow_config=nat_workflow_config,
         )
         console.print(
             "[green]Discovery ideas written:[/green] "
@@ -485,6 +505,8 @@ def discover_plan_candidates(
         list[str] | None,
         typer.Option("--user-preference-tag", help="Preference tag for selector ranking."),
     ] = None,
+    nat: NatModeOpt = "disabled",
+    nat_workflow_config: NatWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
     """Write Phase 3 selector and compatible combination artifacts."""
@@ -500,6 +522,8 @@ def discover_plan_candidates(
             candidate_budget=candidate_budget,
             combine=combine,
             user_preference_tags=user_preference_tag,
+            nat_mode=nat,
+            nat_workflow_config=nat_workflow_config,
         )
         console.print(
             "[green]Discovery candidate plan written:[/green] "

@@ -176,6 +176,8 @@ class TestExistingYAMLs:
         assert cfg.seeds.common_random_numbers is True
         assert cfg.seeds.promotion.as_posix().endswith("hidden_promotion_v1.yaml")
         assert cfg.seeds.candidate_visible_splits == ["search", "validation"]
+        assert cfg.nat is not None
+        assert cfg.nat.mode == "disabled"
         assert cfg.gates[0].name == "static_scan"
 
 

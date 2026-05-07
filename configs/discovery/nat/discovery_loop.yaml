@@ -1,0 +1,62 @@
+schema_version: 1
+name: discovery_nat_loop
+phase: 4
+purpose: discovery_loop
+mode: auto
+llms:
+  steward:
+    model_name: nvidia/nvidia/Nemotron-3-Nano-30B-A3B
+    endpoint_class: nvidia_inference_api
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 60
+    retries: 1
+  selector:
+    model_name: nvidia/nvidia/nemotron-3-super-v3
+    endpoint_class: nvidia_inference_api
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 90
+    retries: 1
+functions:
+  read_redacted_artifacts:
+    description: Read search-visible artifacts and redacted aggregate validation summaries.
+    permissions: [read_artifacts]
+    input_artifact_kinds: [baseline_evidence_pack, idea_record, selector_decision, score]
+    output_artifact_kinds: [redacted_artifact_summary]
+  write_nat_trace:
+    description: Write metadata-only NAT orchestration traces for the offline loop.
+    permissions: [write_trace]
+    input_artifact_kinds: [redacted_artifact_summary]
+    output_artifact_kinds: [nat_trace]
+  schedule_evaluation_command:
+    description: Record evaluator command intent; evaluator remains the scoring authority.
+    permissions: [schedule_evaluation, write_trace]
+    input_artifact_kinds: [selector_decision, candidate_record]
+    output_artifact_kinds: [command_intent, nat_trace]
+workflow:
+  kind: loop
+  steps:
+    - name: gather_loop_context
+      agent_role: baseline_steward
+      function: read_redacted_artifacts
+      llm: steward
+      input_artifacts: [baseline_evidence_pack, idea_record, selector_decision, score]
+      output_artifacts: [redacted_artifact_summary]
+    - name: record_loop_trace
+      agent_role: evaluation_orchestrator
+      function: write_nat_trace
+      llm: steward
+      input_artifacts: [redacted_artifact_summary]
+      output_artifacts: [nat_trace]
+    - name: schedule_candidate_evaluation
+      agent_role: evaluation_orchestrator
+      function: schedule_evaluation_command
+      llm: selector
+      input_artifacts: [selector_decision, candidate_record]
+      output_artifacts: [command_intent, nat_trace]
+input_artifacts: [baseline_evidence_pack, idea_record, selector_decision, score]
+output_artifacts: [command_intent, nat_trace]
+trace_dir: nat/traces
+telemetry_mode: metadata_only
+fallback: local

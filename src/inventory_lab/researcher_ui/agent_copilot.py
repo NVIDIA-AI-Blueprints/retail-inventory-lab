@@ -16,7 +16,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from inventory_lab.researcher_ui.artifact_browser import (
     ArtifactPreview,
@@ -590,6 +590,82 @@ def build_agent_telemetry_record(
     }
 
 
+def build_agent_nat_trace_record(
+    *,
+    context: AgentCopilotContext,
+    workflow_config_path: str | Path,
+    agent_role: str,
+    proposed_command_or_task: str,
+    output_artifact_ids: Sequence[str] = (),
+    status: str = "planned",
+    created_at: str | None = None,
+) -> Any:
+    """Build a discovery NAT trace record from UI copilot context.
+
+    The trace stores operational provenance only. Prompt and response bodies are
+    intentionally excluded so UI audit paths cannot reintroduce hidden seeds.
+    """
+    from inventory_lab.discovery.models import NatEndpointClass, NatTraceStatus
+    from inventory_lab.discovery.nat_tools import NatWorkflowConfig, create_nat_trace_record
+
+    trace_status = cast(
+        NatTraceStatus,
+        status
+        if status in {"disabled", "fallback", "planned", "succeeded", "failed"}
+        else "failed",
+    )
+    trace_endpoint = cast(
+        NatEndpointClass,
+        context.endpoint_class
+        if context.endpoint_class
+        in {"disabled", "nvidia_inference_api", "nim", "openai_compatible", "nat"}
+        else "nat",
+    )
+
+    workflow_config = NatWorkflowConfig(
+        name="ui_agent_copilot",
+        phase=4,
+        purpose="analyze",
+        mode="auto",
+        llms={},
+        functions={
+            "write_nat_trace": {
+                "description": "Write UI copilot NAT trace metadata.",
+                "permissions": ["read_artifacts", "write_trace"],
+            }
+        },
+        workflow={
+            "kind": "sequential",
+            "steps": [
+                {
+                    "name": "write_ui_trace",
+                    "agent_role": agent_role,
+                    "function": "write_nat_trace",
+                }
+            ],
+        },
+        input_artifacts=list(context.scope.artifact_ids),
+        output_artifacts=["nat_trace", *list(output_artifact_ids)],
+    )
+    return create_nat_trace_record(
+        workflow_config,
+        workflow_config_path=Path(workflow_config_path),
+        agent_role=agent_role,
+        input_artifact_ids=list(context.scope.artifact_ids),
+        output_artifact_ids=output_artifact_ids,
+        proposed_command_or_task=proposed_command_or_task,
+        status=trace_status,
+        timestamp=created_at,
+        model_profile=context.model_profile,
+        endpoint_class=trace_endpoint,
+        permissions=[context.permissions, "write_trace"],
+        telemetry={
+            "scope": context.scope.to_record(),
+            "endpoint_class": context.endpoint_class,
+        },
+    )
+
+
 def write_agent_telemetry_record(
     record: Mapping[str, Any],
     *,
@@ -953,6 +1029,7 @@ __all__ = [
     "MdpImpact",
     "agent_settings_from_env",
     "build_agent_action_card",
+    "build_agent_nat_trace_record",
     "build_agent_telemetry_record",
     "build_copilot_context",
     "build_mock_agent_action_cards",

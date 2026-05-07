@@ -20,6 +20,8 @@ from typing import Any
 from .artifacts import DiscoveryArtifactStore, read_json_artifact
 from .evaluator import load_discovery_config, load_seed_bundle
 from .models import BaselineEvidencePack, IdeaRecord, IdeaStatus
+from .nat_runner import OptionalNatWorkflowResult, prepare_optional_nat_workflow
+from .nat_tools import NatMode
 
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9_]+")
 
@@ -32,6 +34,7 @@ class DiscoverySuggestResult:
     ideas: list[IdeaRecord]
     idea_paths: list[Path]
     index_path: Path
+    nat_result: OptionalNatWorkflowResult | None = None
 
 
 def run_discover_suggest(
@@ -41,6 +44,8 @@ def run_discover_suggest(
     baseline_pack: Path | None = None,
     idea_budget: int = 4,
     user_preference_tags: Sequence[str] = (),
+    nat_mode: NatMode | None = None,
+    nat_workflow_config: Path | None = None,
 ) -> DiscoverySuggestResult:
     """Write deterministic local ideas from baseline/config evidence.
 
@@ -58,6 +63,17 @@ def run_discover_suggest(
     )
     hidden_seed_ids = load_seed_bundle(discovery_config.seeds.promotion).seed_ids
     store = DiscoveryArtifactStore(output)
+    nat_result = _maybe_prepare_nat_workflow(
+        discovery_config_path=discovery_config_path,
+        discovery_config=discovery_config,
+        output=output,
+        hidden_seed_ids=hidden_seed_ids,
+        nat_mode=nat_mode,
+        nat_workflow_config=nat_workflow_config,
+        input_artifact_ids=[str(discovery_config_path)]
+        + ([str(baseline_pack)] if baseline_pack is not None else []),
+        proposed_command_or_task="discover-suggest",
+    )
     ideas = _local_idea_records(
         discovery_config_path=discovery_config_path,
         discovery_config=discovery_config,
@@ -72,6 +88,7 @@ def run_discover_suggest(
         ideas=ideas,
         idea_paths=idea_paths,
         index_path=store.path_for("ideas/index.jsonl"),
+        nat_result=nat_result,
     )
 
 
@@ -209,6 +226,36 @@ def load_idea_records(root: Path) -> list[IdeaRecord]:
         raw = json.loads(path.read_text(encoding="utf-8"))
         records.append(IdeaRecord.model_validate(raw))
     return records
+
+
+def _maybe_prepare_nat_workflow(
+    *,
+    discovery_config_path: Path,
+    discovery_config: Any,
+    output: Path,
+    hidden_seed_ids: list[int],
+    nat_mode: NatMode | None,
+    nat_workflow_config: Path | None,
+    input_artifact_ids: list[str],
+    proposed_command_or_task: str,
+) -> OptionalNatWorkflowResult | None:
+    configured_nat = getattr(discovery_config, "nat", None)
+    mode = nat_mode or (configured_nat.mode if configured_nat is not None else "disabled")
+    if mode == "disabled":
+        return None
+    workflow_config = (
+        nat_workflow_config
+        or Path("configs/discovery/nat/suggest.yaml")
+    )
+    return prepare_optional_nat_workflow(
+        workflow_config,
+        run_dir=output,
+        input_artifact_ids=input_artifact_ids or [str(discovery_config_path)],
+        proposed_command_or_task=proposed_command_or_task,
+        output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+        hidden_seed_ids=hidden_seed_ids,
+        requested_mode=mode,
+    )
 
 
 def _local_idea_records(

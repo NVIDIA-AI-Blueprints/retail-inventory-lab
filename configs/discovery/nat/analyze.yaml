@@ -1,0 +1,44 @@
+schema_version: 1
+name: discovery_nat_analyze
+phase: 4
+purpose: analyze
+mode: auto
+llms:
+  analysis_agent:
+    model_name: nvidia/nvidia/nemotron-3-super-v3
+    endpoint_class: nvidia_inference_api
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 90
+    retries: 1
+functions:
+  read_redacted_artifacts:
+    description: Read score, review, and selector artifacts with promotion details redacted.
+    permissions: [read_artifacts]
+    input_artifact_kinds: [score, review_record, selector_decision]
+    output_artifact_kinds: [redacted_artifact_summary]
+  write_analysis_report:
+    description: Draft analysis artifacts that cite simulator-backed evidence only.
+    permissions: [write_artifacts, write_trace]
+    input_artifact_kinds: [redacted_artifact_summary]
+    output_artifact_kinds: [analysis_report, nat_trace]
+workflow:
+  kind: sequential
+  steps:
+    - name: summarize_evidence
+      agent_role: analysis_agent
+      function: read_redacted_artifacts
+      llm: analysis_agent
+      input_artifacts: [score, review_record, selector_decision]
+      output_artifacts: [redacted_artifact_summary]
+    - name: draft_analysis
+      agent_role: analysis_agent
+      function: write_analysis_report
+      llm: analysis_agent
+      input_artifacts: [redacted_artifact_summary]
+      output_artifacts: [analysis_report, nat_trace]
+input_artifacts: [score, review_record, selector_decision]
+output_artifacts: [analysis_report, nat_trace]
+trace_dir: nat/traces
+telemetry_mode: metadata_only
+fallback: local
