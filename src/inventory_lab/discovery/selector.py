@@ -142,8 +142,7 @@ class EvidenceBackedSelector:
             "pareto_context": {
                 "candidate_ids": [candidate.candidate_id for candidate in pareto_candidates],
                 "basis": (
-                    "nondominated lower-is-better pareto_vector values; "
-                    "primary_metric fallback"
+                    "nondominated lower-is-better pareto_vector values; primary_metric fallback"
                 ),
             },
             "near_miss_context": {
@@ -247,8 +246,7 @@ class EvidenceBackedSelector:
             and candidate.candidate_status not in _CHAMPION_STATUSES
         ]
         by_id = {
-            candidate.candidate_id: candidate
-            for candidate in [*explicit, *metric_near_misses]
+            candidate.candidate_id: candidate for candidate in [*explicit, *metric_near_misses]
         }
         return [by_id[key] for key in sorted(by_id)]
 

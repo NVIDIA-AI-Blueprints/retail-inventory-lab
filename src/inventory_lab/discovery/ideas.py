@@ -232,9 +232,7 @@ def write_idea_records(
         )
         paths.append(path)
 
-    index_entries = [
-        idea_index_entry(idea, path) for idea, path in zip(ideas, paths, strict=True)
-    ]
+    index_entries = [idea_index_entry(idea, path) for idea, path in zip(ideas, paths, strict=True)]
     store.write_json(
         "ideas/index.json",
         {"schema_version": 1, "ideas": index_entries},

@@ -289,8 +289,7 @@ def _select_baseline_gate(
     kind = _gate_kind(gate)
     if kind not in _BASELINE_ROLLOUT_GATE_KINDS:
         raise ValueError(
-            "discover-baseline requires a rollout gate, got "
-            f"{gate.name!r} with kind {kind!r}"
+            f"discover-baseline requires a rollout gate, got {gate.name!r} with kind {kind!r}"
         )
     return gate
 

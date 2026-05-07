@@ -123,7 +123,7 @@ class MockNatExecutor:
                     combination_plan_id=combination.combination_plan_id,
                     ablation_plan=combination.ablation_plan,
                     created_at=decision.created_at,
-            )
+                )
             write_selector_decision(store, decision, hidden_seed_ids=hidden)
             discovery_config_path = Path(
                 (workflow_input or {}).get(
@@ -213,8 +213,7 @@ def _write_succeeded_traces(
 
 def test_nat_workflow_configs_validate_registered_functions_and_fail_closed() -> None:
     configs = {
-        path.name: load_nat_workflow_config(path)
-        for path in sorted(NAT_CONFIG_DIR.glob("*.yaml"))
+        path.name: load_nat_workflow_config(path) for path in sorted(NAT_CONFIG_DIR.glob("*.yaml"))
     }
 
     assert set(configs) == {
@@ -268,9 +267,7 @@ def test_nat_trace_record_round_trips_and_seed_scan_fails_closed(tmp_path: Path)
     loaded = store.read_jsonl(nat_trace_log_path(config), NatTraceRecord)
 
     assert path == store.path_for(nat_trace_log_path(config))
-    assert [item.model_dump(mode="json") for item in loaded] == [
-        trace.model_dump(mode="json")
-    ]
+    assert [item.model_dump(mode="json") for item in loaded] == [trace.model_dump(mode="json")]
 
     leaked = trace.model_copy(
         update={"proposed_command_or_task": "do not expose hidden seed 999991"}

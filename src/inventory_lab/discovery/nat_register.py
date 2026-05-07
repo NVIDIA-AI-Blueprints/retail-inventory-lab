@@ -313,8 +313,10 @@ async def register_draft_promotion_package(
     async def _run(payload: NatPromotionDraftInput) -> NatPromotionDraftOutput:
         store = DiscoveryArtifactStore(Path(payload.run_dir))
         review_id = str(payload.champion_review.get("promotion_review_id", "promotion_review"))
-        output_dir = Path(payload.output_dir) if payload.output_dir is not None else (
-            Path(payload.run_dir) / "promotion"
+        output_dir = (
+            Path(payload.output_dir)
+            if payload.output_dir is not None
+            else (Path(payload.run_dir) / "promotion")
         )
         output_dir.mkdir(parents=True, exist_ok=True)
         review_path = output_dir / "champion_review.json"

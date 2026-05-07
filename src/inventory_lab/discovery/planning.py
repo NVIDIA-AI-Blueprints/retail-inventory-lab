@@ -139,11 +139,7 @@ def _candidate_evidence(run_dir: Path) -> list[Any]:
     if not store_path.exists():
         return []
     store = CandidateStore(run_dir, resume=True)
-    return [
-        candidate_evidence_from_runner_node(node)
-        for node in store.nodes
-        if node.evaluated
-    ]
+    return [candidate_evidence_from_runner_node(node) for node in store.nodes if node.evaluated]
 
 
 def _input_artifact_ids(run_dir: Path, ideas: list[IdeaRecord], candidates: list[Any]) -> list[str]:

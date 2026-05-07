@@ -176,9 +176,8 @@ def escalation_decision(
             reason,
         )
     next_kind = next_gate.kind or next_gate.name
-    if (
-        cascade.require_non_worse_for_expensive_gates
-        and next_kind in set(cascade.expensive_gate_kinds)
+    if cascade.require_non_worse_for_expensive_gates and next_kind in set(
+        cascade.expensive_gate_kinds
     ):
         comparison = score.baseline_comparisons[0] if score.baseline_comparisons else None
         if comparison is None:
@@ -211,9 +210,7 @@ def build_evaluation_gate_result(
     }
     gate_result_id = f"gate_{stable_hash(payload)[:16]}"
     common_random_numbers = (
-        score.baseline_comparisons[0].common_random_numbers
-        if score.baseline_comparisons
-        else None
+        score.baseline_comparisons[0].common_random_numbers if score.baseline_comparisons else None
     )
     return EvaluationGateResult(
         gate_result_id=gate_result_id,

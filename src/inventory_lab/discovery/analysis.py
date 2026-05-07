@@ -465,9 +465,7 @@ def _build_solution_record(
         "analysis_report": str(analysis_report_path),
         "analysis_markdown": str(markdown_report_path),
     }
-    solution_record_id = (
-        f"solution_{_safe_path_id(node.node_id)}_{_stable_hash(created_at)[:12]}"
-    )
+    solution_record_id = f"solution_{_safe_path_id(node.node_id)}_{_stable_hash(created_at)[:12]}"
     payload: dict[str, Any] = {
         "solution_record_id": solution_record_id,
         "candidate_id": node.node_id,
@@ -619,8 +617,7 @@ def _credible_scientific_improvement(
     if review is None or review.review_status != "accepted":
         return False
     if not any(
-        node.node_type == "ablation" and node.status == "passed"
-        for node in loaded.experiment_nodes
+        node.node_type == "ablation" and node.status == "passed" for node in loaded.experiment_nodes
     ):
         return False
     if not any(
@@ -691,8 +688,7 @@ def _missing_credible_evidence(loaded: _LoadedCandidateArtifacts) -> list[str]:
     if loaded.review_record is None or loaded.review_record.review_status != "accepted":
         missing.append("no_accepted_review_record")
     if not any(
-        node.node_type == "ablation" and node.status == "passed"
-        for node in loaded.experiment_nodes
+        node.node_type == "ablation" and node.status == "passed" for node in loaded.experiment_nodes
     ):
         missing.append("no_passed_ablation_evidence")
     if not any(
@@ -704,9 +700,7 @@ def _missing_credible_evidence(loaded: _LoadedCandidateArtifacts) -> list[str]:
 
 
 def _artifact_citations(loaded: _LoadedCandidateArtifacts) -> list[str]:
-    citations = [
-        path for path in loaded.artifact_paths.values() if path
-    ]
+    citations = [path for path in loaded.artifact_paths.values() if path]
     citations.extend(gate.gate_result_id for gate in loaded.gate_results)
     citations.extend(node.node_id for node in loaded.experiment_nodes)
     return sorted(dict.fromkeys(citations or [f"candidate_store:{loaded.node.node_id}"]))
@@ -770,9 +764,7 @@ def _guardrail_status(loaded: _LoadedCandidateArtifacts) -> str:
     if score.status == "failed":
         return f"failed:{score.failure_category or 'unknown'}"
     guardrail_results = [
-        gate.guardrail_results
-        for gate in loaded.gate_results
-        if gate.guardrail_results is not None
+        gate.guardrail_results for gate in loaded.gate_results if gate.guardrail_results is not None
     ]
     if not guardrail_results:
         return "passed_or_not_reported"
@@ -937,11 +929,7 @@ def _seed_redacted_summary(loaded: _LoadedCandidateArtifacts) -> dict[str, Any]:
     split_labels = sorted(
         {
             *([loaded.score.seed_split] if loaded.score is not None else []),
-            *[
-                node.seed_split
-                for node in loaded.experiment_nodes
-                if node.seed_split is not None
-            ],
+            *[node.seed_split for node in loaded.experiment_nodes if node.seed_split is not None],
         }
     )
     return {

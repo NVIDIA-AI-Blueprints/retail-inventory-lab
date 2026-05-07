@@ -15,9 +15,9 @@ human-decision artifacts, interactive idea-selection audit artifacts,
 autonomous budget/stop-condition summaries, automatic runner
 analysis/solution-memory output, and focused Phase 8 regression coverage.
 
-**Temporary Config Reminder:** `configs/simulator/gpu_batched.yaml` is currently
-set to `device: cpu` for CPU-only validation. Change it back to the GPU target
-before running GPU-backed baseline/discovery experiments.
+**GPU Config Status:** `configs/simulator/gpu_batched.yaml` is back on
+`device: cuda:0` with the large default batch size. Use explicit overrides or a
+temporary local config for CPU-only validation.
 
 **Next Phase:** None defined. Phase 8 is complete and no subsequent phase has
 been approved.

@@ -223,8 +223,7 @@ def _validate_required_traces(
     ]
     if bad_status:
         raise NatWorkflowExecutionError(
-            "NAT workflow contains non-succeeded or redaction-failed trace(s): "
-            f"{bad_status}"
+            f"NAT workflow contains non-succeeded or redaction-failed trace(s): {bad_status}"
         )
 
     by_step = {

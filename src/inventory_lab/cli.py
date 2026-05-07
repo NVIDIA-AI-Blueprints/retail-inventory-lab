@@ -353,8 +353,7 @@ def discover_baseline(
             command_argv=command_argv,
         )
         console.print(
-            "[green]Discovery baseline pack written:[/green] "
-            f"{result.baseline_pack_path}"
+            f"[green]Discovery baseline pack written:[/green] {result.baseline_pack_path}"
         )
     except Exception as exc:
         console.print(f"[red]Discovery baseline failed:[/red] {exc}")
@@ -477,8 +476,7 @@ def discover_review(
             console.print(f"[green]Discovery review accepted:[/green] {result.review_path}")
         else:
             console.print(
-                "[red]Discovery review rejected:[/red] "
-                f"{result.review_record.failure_categories}"
+                f"[red]Discovery review rejected:[/red] {result.review_record.failure_categories}"
             )
             console.print(f"Review written to {result.review_path}")
             raise typer.Exit(code=1)
@@ -614,8 +612,7 @@ def discover_plan_candidates(
             nat_workflow_config=nat_workflow_config,
         )
         console.print(
-            "[green]Discovery candidate plan written:[/green] "
-            f"{result.selector_decision_path}"
+            f"[green]Discovery candidate plan written:[/green] {result.selector_decision_path}"
         )
         if result.combination_plan_path is not None:
             console.print(f"Combination plan: {result.combination_plan_path}")

@@ -629,62 +629,62 @@ def run_discovery_runner(
     _write_json(throughput_path, throughput)
     summary_path = output / "run_summary.json"
     summary_payload = {
-            "schema_version": 1,
-            "discovery_config": str(discovery_config_path),
-            "run_dir": str(output),
-            "max_candidates": max_candidates,
-            "evaluated_count": store.evaluated_count(),
-            "passed_count": sum(1 for node in store.nodes if node.status == "passed"),
-            "failed_count": sum(1 for node in store.nodes if node.status == "failed"),
-            "selected_node_ids": [node.node_id for node in selected],
-            "prompt_context": prompt_context,
-            "experiment_tree_path": str(experiment_tree.path),
-            "automated_review_path": str(automated_review_path),
-            "automated_review_status": automated_review.status,
-            "throughput_summary_path": str(throughput_path),
-            "throughput": throughput,
-            "phase3_artifacts": {
-                "idea_paths": [str(path) for path in phase3_artifacts.idea_paths],
-                "selected_idea_ids": (
-                    phase3_artifacts.selector_decision.selected_idea_ids
-                    if phase3_artifacts.selector_decision is not None
-                    else []
-                ),
-                "selector_decision_path": (
-                    str(phase3_artifacts.selector_decision_path)
-                    if phase3_artifacts.selector_decision_path is not None
-                    else None
-                ),
-                "combination_plan_path": (
-                    str(phase3_artifacts.combination_plan_path)
-                    if phase3_artifacts.combination_plan_path is not None
-                    else None
-                ),
-            },
-            "phase5_artifacts": {
-                "task_packet_path": (
-                    str(phase3_artifacts.task_packet_bundle.task_packet_path)
-                    if phase3_artifacts.task_packet_bundle is not None
-                    else None
-                ),
-                "prompt_path": (
-                    str(phase3_artifacts.task_packet_bundle.prompt_path)
-                    if phase3_artifacts.task_packet_bundle is not None
-                    else None
-                ),
-                "prompt_metadata_path": (
-                    str(phase3_artifacts.task_packet_bundle.prompt_metadata_path)
-                    if phase3_artifacts.task_packet_bundle is not None
-                    else None
-                ),
-            },
-            "phase8_controls": _phase8_controls(
-                store=store,
-                max_candidates=max_candidates,
-                max_workers=max_workers,
-                selector_decision=phase3_artifacts.selector_decision,
+        "schema_version": 1,
+        "discovery_config": str(discovery_config_path),
+        "run_dir": str(output),
+        "max_candidates": max_candidates,
+        "evaluated_count": store.evaluated_count(),
+        "passed_count": sum(1 for node in store.nodes if node.status == "passed"),
+        "failed_count": sum(1 for node in store.nodes if node.status == "failed"),
+        "selected_node_ids": [node.node_id for node in selected],
+        "prompt_context": prompt_context,
+        "experiment_tree_path": str(experiment_tree.path),
+        "automated_review_path": str(automated_review_path),
+        "automated_review_status": automated_review.status,
+        "throughput_summary_path": str(throughput_path),
+        "throughput": throughput,
+        "phase3_artifacts": {
+            "idea_paths": [str(path) for path in phase3_artifacts.idea_paths],
+            "selected_idea_ids": (
+                phase3_artifacts.selector_decision.selected_idea_ids
+                if phase3_artifacts.selector_decision is not None
+                else []
             ),
-            "runtime_sec": runtime_sec,
+            "selector_decision_path": (
+                str(phase3_artifacts.selector_decision_path)
+                if phase3_artifacts.selector_decision_path is not None
+                else None
+            ),
+            "combination_plan_path": (
+                str(phase3_artifacts.combination_plan_path)
+                if phase3_artifacts.combination_plan_path is not None
+                else None
+            ),
+        },
+        "phase5_artifacts": {
+            "task_packet_path": (
+                str(phase3_artifacts.task_packet_bundle.task_packet_path)
+                if phase3_artifacts.task_packet_bundle is not None
+                else None
+            ),
+            "prompt_path": (
+                str(phase3_artifacts.task_packet_bundle.prompt_path)
+                if phase3_artifacts.task_packet_bundle is not None
+                else None
+            ),
+            "prompt_metadata_path": (
+                str(phase3_artifacts.task_packet_bundle.prompt_metadata_path)
+                if phase3_artifacts.task_packet_bundle is not None
+                else None
+            ),
+        },
+        "phase8_controls": _phase8_controls(
+            store=store,
+            max_candidates=max_candidates,
+            max_workers=max_workers,
+            selector_decision=phase3_artifacts.selector_decision,
+        ),
+        "runtime_sec": runtime_sec,
     }
     _write_json(summary_path, summary_payload)
     from inventory_lab.discovery.analysis import run_discover_analyze
@@ -694,9 +694,7 @@ def run_discovery_runner(
         "analysis_summary_path": str(analysis_result.summary_path),
         "solution_database_path": str(analysis_result.solution_database.database_path),
         "solution_database_index_path": str(analysis_result.solution_database.index_path),
-        "analysis_report_paths": [
-            str(path) for path in analysis_result.analysis_report_paths
-        ],
+        "analysis_report_paths": [str(path) for path in analysis_result.analysis_report_paths],
     }
     _write_json(summary_path, summary_payload)
     journal.append(

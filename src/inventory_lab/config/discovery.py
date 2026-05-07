@@ -80,6 +80,7 @@ def _default_expensive_gate_kinds() -> list[DiscoveryGateKind]:
         "champion_bakeoff",
     ]
 
+
 _ACTION_SHAPE_RE = re.compile(r"^\(B,\s*(?P<num_actions>\d+)\)$")
 _KNOWN_ACTION_DIMS = {
     "baseline_structure": 37,
@@ -369,9 +370,7 @@ class DiscoveryScoringConfig(BaseModel):
 
     @field_validator("user_preference_weights")
     @classmethod
-    def user_preference_weights_must_be_finite(
-        cls, value: dict[str, float]
-    ) -> dict[str, float]:
+    def user_preference_weights_must_be_finite(cls, value: dict[str, float]) -> dict[str, float]:
         normalized: dict[str, float] = {}
         for key, weight in value.items():
             metric = key.strip()
@@ -397,9 +396,7 @@ class DiscoveryCascadeConfig(BaseModel):
 
     @field_validator("expensive_gate_kinds")
     @classmethod
-    def expensive_gate_kinds_unique(
-        cls, value: list[DiscoveryGateKind]
-    ) -> list[DiscoveryGateKind]:
+    def expensive_gate_kinds_unique(cls, value: list[DiscoveryGateKind]) -> list[DiscoveryGateKind]:
         if len(set(value)) != len(value):
             raise ValueError("cascade.expensive_gate_kinds must be unique")
         return value
@@ -455,6 +452,7 @@ class DiscoveryNatConfig(BaseModel):
         if value.is_absolute() or ".." in value.parts:
             raise ValueError("nat.trace_dir must be a relative path without traversal")
         return value
+
 
 class DiscoveryConfig(BaseModel):
     """Top-level planned discovery config.
@@ -531,8 +529,7 @@ class DiscoveryConfig(BaseModel):
         overlap = sorted(scoring_metric_sets[0].intersection(scoring_metric_sets[1]))
         if overlap:
             raise ValueError(
-                "scoring metrics cannot be both lower and higher is better: "
-                f"{overlap}"
+                f"scoring metrics cannot be both lower and higher is better: {overlap}"
             )
         return self
 

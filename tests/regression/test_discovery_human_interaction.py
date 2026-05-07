@@ -52,9 +52,7 @@ def test_interactive_idea_selection_records_explicit_human_choice(tmp_path: Path
     selection = json.loads(result.interactive_selection_path.read_text(encoding="utf-8"))
     assert selection["permission_state"] == "explicit_human_selection"
     assert selection["selected_idea_ids"] == ["idea_keep"]
-    assert str(HIDDEN_SEEDS[0]) not in result.interactive_selection_path.read_text(
-        encoding="utf-8"
-    )
+    assert str(HIDDEN_SEEDS[0]) not in result.interactive_selection_path.read_text(encoding="utf-8")
 
 
 def test_record_human_decision_appends_explicit_solution_memory_status(

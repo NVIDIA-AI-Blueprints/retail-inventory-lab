@@ -67,12 +67,7 @@ def plan_idea_combination(
         raise CombinationConflictError("duplicate idea IDs are not allowed in combinations")
 
     disallowed = sorted(
-        {
-            surface
-            for idea in ideas
-            for surface in idea.mutation_surface
-            if surface not in allowed
-        }
+        {surface for idea in ideas for surface in idea.mutation_surface if surface not in allowed}
     )
     if disallowed:
         raise CombinationConflictError(

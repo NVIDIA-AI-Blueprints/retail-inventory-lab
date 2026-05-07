@@ -350,9 +350,7 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     )
     assert summary["phase5_artifacts"]["task_packet_path"] == str(result.task_packet_path)
     assert summary["phase5_artifacts"]["prompt_path"] == str(result.prompt_path)
-    assert summary["phase8_artifacts"]["analysis_summary_path"] == str(
-        result.analysis_summary_path
-    )
+    assert summary["phase8_artifacts"]["analysis_summary_path"] == str(result.analysis_summary_path)
     assert summary["phase8_artifacts"]["solution_database_path"] == str(
         result.solution_database_path
     )

@@ -208,8 +208,7 @@ def candidate_api_contract(discovery_config: DiscoveryConfig) -> dict[str, Any]:
         ),
         "action_shape": discovery_config.candidate.action_shape,
         "action_semantics": (
-            "requested per-edge per-SKU shipment quantities over the compiled eligible "
-            "action set F"
+            "requested per-edge per-SKU shipment quantities over the compiled eligible action set F"
         ),
         "expected_device": _candidate_expected_device(discovery_config),
         "hot_path_constraints": [
@@ -314,8 +313,7 @@ def prompt_evaluation_plan(discovery_config: DiscoveryConfig) -> dict[str, Any]:
         "withheld_gate_policy": {
             "gate_kinds": sorted(set(withheld_gates)),
             "reason": (
-                "held-out promotion seeds and hidden stress details are not "
-                "candidate-visible"
+                "held-out promotion seeds and hidden stress details are not candidate-visible"
             ),
         },
         "final_ranking": (
@@ -342,9 +340,7 @@ def _baseline_summary(
             "baseline_policy_ref": "configured experiment policy",
             "baseline_policy_kind": "pending",
             "metrics": {},
-            "known_limitations": [
-                "No baseline evidence pack was provided for this task packet."
-            ],
+            "known_limitations": ["No baseline evidence pack was provided for this task packet."],
             "artifact_path": str(baseline_pack_path) if baseline_pack_path is not None else None,
         }
     return {

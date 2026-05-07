@@ -205,8 +205,7 @@ def _validate_candidate_local_boundary(
     config_forbidden = sorted(allowed.intersection(forbidden))
     if config_forbidden:
         raise TaskPacketBoundaryError(
-            "discovery config allows simulator-semantic mutation surface(s): "
-            f"{config_forbidden}"
+            f"discovery config allows simulator-semantic mutation surface(s): {config_forbidden}"
         )
     for idea in ideas:
         idea_surfaces = set(idea.mutation_surface)

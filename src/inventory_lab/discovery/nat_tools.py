@@ -573,17 +573,13 @@ def validate_registered_nat_functions(config: NatWorkflowConfig) -> None:
             )
         if function_config.input_model != registered.input_model:
             raise ValueError(
-                f"NAT function {function_name} input_model must be "
-                f"{registered.input_model}"
+                f"NAT function {function_name} input_model must be {registered.input_model}"
             )
         if function_config.output_model != registered.output_model:
             raise ValueError(
-                f"NAT function {function_name} output_model must be "
-                f"{registered.output_model}"
+                f"NAT function {function_name} output_model must be {registered.output_model}"
             )
-        missing_permissions = sorted(
-            set(registered.permissions) - set(function_config.permissions)
-        )
+        missing_permissions = sorted(set(registered.permissions) - set(function_config.permissions))
         if missing_permissions:
             raise ValueError(
                 f"NAT function {function_name} is missing registered permission(s): "
