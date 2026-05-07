@@ -9,6 +9,8 @@ Commands
 - ``inventory-lab evaluate <experiment.yaml> [--checkpoint <path>]``
 - ``inventory-lab discover-baseline <discovery.yaml>``
 - ``inventory-lab discover-evaluate <discovery.yaml> --candidate <path|builtin:id>``
+- ``inventory-lab discover-suggest <discovery.yaml>``
+- ``inventory-lab discover-plan-candidates <discovery.yaml>``
 - ``inventory-lab discover-run <discovery.yaml>``
 - ``inventory-lab discover-promote <run-dir> <candidate-node-id>``
 - ``inventory-lab artifact-browser [artifact-root] [--port PORT]``
@@ -395,6 +397,118 @@ def discover_evaluate(
         raise
     except Exception as exc:
         console.print(f"[red]Discovery evaluation failed:[/red] {exc}")
+        raise typer.Exit(code=1) from None
+
+
+@app.command("discover-suggest")
+def discover_suggest(
+    discovery_yaml: DiscoveryArg,
+    output: Annotated[
+        Path,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Discovery run directory for idea artifacts.",
+            file_okay=False,
+        ),
+    ],
+    baseline_pack: Annotated[
+        Path | None,
+        typer.Option(
+            "--baseline-pack",
+            help="Optional baseline_evidence_pack.json to cite as idea evidence.",
+            exists=True,
+            readable=True,
+        ),
+    ] = None,
+    idea_budget: Annotated[
+        int,
+        typer.Option("--idea-budget", help="Number of local fallback ideas to write."),
+    ] = 4,
+    user_preference_tag: Annotated[
+        list[str] | None,
+        typer.Option("--user-preference-tag", help="Preference tag to copy into idea records."),
+    ] = None,
+    verbose: VerboseOpt = False,
+) -> None:
+    """Write NAT-free Phase 3 idea artifacts."""
+    _setup_logging(verbose)
+    from inventory_lab.run import run_discover_suggest
+
+    try:
+        result = run_discover_suggest(
+            discovery_yaml,
+            output=output,
+            baseline_pack=baseline_pack,
+            idea_budget=idea_budget,
+            user_preference_tags=user_preference_tag,
+        )
+        console.print(
+            "[green]Discovery ideas written:[/green] "
+            f"{len(result.ideas)} ideas, index {result.index_path}"
+        )
+    except Exception as exc:
+        console.print(f"[red]Discovery suggest failed:[/red] {exc}")
+        raise typer.Exit(code=1) from None
+
+
+@app.command("discover-plan-candidates")
+def discover_plan_candidates(
+    discovery_yaml: DiscoveryArg,
+    run_dir: Annotated[
+        Path,
+        typer.Option(
+            "--run-dir",
+            "-r",
+            help="Discovery run directory containing ideas and optional candidate store.",
+            file_okay=False,
+            exists=True,
+        ),
+    ],
+    idea_id: Annotated[
+        list[str] | None,
+        typer.Option("--idea-id", help="Specific idea ID to include; repeatable."),
+    ] = None,
+    idea_budget: Annotated[
+        int,
+        typer.Option("--idea-budget", help="Maximum selected ideas."),
+    ] = 4,
+    candidate_budget: Annotated[
+        int,
+        typer.Option("--candidate-budget", help="Maximum selected candidate IDs."),
+    ] = 4,
+    combine: Annotated[
+        bool,
+        typer.Option("--combine/--no-combine", help="Write compatible combination plan."),
+    ] = True,
+    user_preference_tag: Annotated[
+        list[str] | None,
+        typer.Option("--user-preference-tag", help="Preference tag for selector ranking."),
+    ] = None,
+    verbose: VerboseOpt = False,
+) -> None:
+    """Write Phase 3 selector and compatible combination artifacts."""
+    _setup_logging(verbose)
+    from inventory_lab.run import run_discover_plan_candidates
+
+    try:
+        result = run_discover_plan_candidates(
+            discovery_yaml,
+            run_dir=run_dir,
+            idea_ids=idea_id,
+            idea_budget=idea_budget,
+            candidate_budget=candidate_budget,
+            combine=combine,
+            user_preference_tags=user_preference_tag,
+        )
+        console.print(
+            "[green]Discovery candidate plan written:[/green] "
+            f"{result.selector_decision_path}"
+        )
+        if result.combination_plan_path is not None:
+            console.print(f"Combination plan: {result.combination_plan_path}")
+    except Exception as exc:
+        console.print(f"[red]Discovery candidate planning failed:[/red] {exc}")
         raise typer.Exit(code=1) from None
 
 

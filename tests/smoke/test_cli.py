@@ -45,6 +45,8 @@ class TestCLIHelp:
             "evaluate",
             "discover-baseline",
             "discover-evaluate",
+            "discover-suggest",
+            "discover-plan-candidates",
             "discover-run",
             "discover-promote",
             "artifact-browser",
@@ -92,6 +94,16 @@ class TestCLIHelp:
         assert result.exit_code == 0
         assert "max-candidates" in result.stdout.lower()
         assert "max-workers" in result.stdout.lower()
+
+    def test_discover_suggest_help(self) -> None:
+        result = runner.invoke(app, ["discover-suggest", "--help"])
+        assert result.exit_code == 0
+        assert "idea-budget" in result.stdout.lower()
+
+    def test_discover_plan_candidates_help(self) -> None:
+        result = runner.invoke(app, ["discover-plan-candidates", "--help"])
+        assert result.exit_code == 0
+        assert "candidate-budget" in result.stdout.lower()
 
     def test_discover_promote_help(self) -> None:
         result = runner.invoke(app, ["discover-promote", "--help"])

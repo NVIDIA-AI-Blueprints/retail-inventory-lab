@@ -1142,6 +1142,10 @@ def _build_candidate_record(
         expected_device=candidate_metadata.device,
         training_config_snapshot=training_config_snapshot,
         checkpoint_path=checkpoint_path,
+        idea_ids=list(_metadata_extra(candidate_metadata, "idea_ids", [])),
+        selector_decision_id=_metadata_extra(candidate_metadata, "selector_decision_id", None),
+        combination_plan_id=_metadata_extra(candidate_metadata, "combination_plan_id", None),
+        ablation_arm_id=_metadata_extra(candidate_metadata, "ablation_arm_id", None),
         prompt_summary=prompt_summary,
         artifact_paths={**paths, "run_dir": str(run_dir)},
     )

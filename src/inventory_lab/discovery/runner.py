@@ -30,6 +30,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from inventory_lab.config.discovery import DiscoveryConfig
 
+from .artifacts import DiscoveryArtifactStore
+from .combination import (
+    CombinationConflictError,
+    IdeaCombinationPlan,
+    load_latest_combination_plan,
+    plan_idea_combination,
+    write_combination_plan,
+)
 from .evaluator import (
     DiscoveryEvaluateResult,
     load_discovery_config,
@@ -41,7 +49,15 @@ from .experiment_tree import (
     review_experiment_tree,
     write_automated_review_report,
 )
+from .ideas import create_idea_record, load_idea_records, write_idea_records
+from .models import IdeaRecord, SelectorDecision
 from .seed_visibility import find_seed_id_leaks
+from .selector import (
+    EvidenceBackedSelector,
+    candidate_evidence_from_runner_node,
+    load_latest_selector_decision,
+    write_selector_decision,
+)
 from .static_scan import scan_candidate_file
 
 RunnerNodeStatus = Literal["generated", "passed", "failed"]
@@ -78,6 +94,10 @@ class RunnerNode(BaseModel):
     runtime_sec: float | None = None
     peak_memory_bytes: int | None = None
     expected_device: str | None = None
+    idea_ids: list[str] = Field(default_factory=list)
+    selector_decision_id: str | None = None
+    combination_plan_id: str | None = None
+    ablation_arm_id: str | None = None
 
     @property
     def evaluated(self) -> bool:
@@ -100,6 +120,10 @@ class CandidatePlan:
     parent_ids: list[str]
     diversity_key: str
     hypothesis: str
+    idea_ids: tuple[str, ...] = ()
+    selector_decision_id: str | None = None
+    combination_plan_id: str | None = None
+    ablation_arm_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -116,6 +140,37 @@ class DiscoveryRunnerResult:
     throughput_path: Path
     experiment_tree_path: Path
     automated_review_path: Path
+    idea_paths: list[Path]
+    selector_decision_path: Path | None
+    combination_plan_path: Path | None
+
+
+@dataclass(frozen=True)
+class Phase3ArtifactBundle:
+    """Phase 3 idea, selector, and combination artifacts for one run."""
+
+    ideas: list[IdeaRecord]
+    idea_paths: list[Path]
+    selector_decision: SelectorDecision | None
+    selector_decision_path: Path | None
+    combination_plan: IdeaCombinationPlan | None
+    combination_plan_path: Path | None
+
+
+@dataclass(frozen=True)
+class CandidatePlanningContext:
+    """Selector and combination lineage available to candidate generation."""
+
+    idea_ids: tuple[str, ...] = ()
+    parent_candidate_ids: tuple[str, ...] = ()
+    selector_decision_id: str | None = None
+    combination_plan_id: str | None = None
+    ablation_arm_id: str | None = None
+    preferred_representation: str | None = None
+
+    @property
+    def has_phase3_lineage(self) -> bool:
+        return bool(self.idea_ids or self.selector_decision_id or self.combination_plan_id)
 
 
 class CandidateMutationEngine(Protocol):
@@ -320,9 +375,25 @@ class StubMutationEngine:
 
         mutation_idx = template_idx - len(_POLICY_TEMPLATE_REPRESENTATIONS)
         representations = discovery_config.candidate.representations or ["direct_policy"]
-        representation = representations[mutation_idx % len(representations)]
-        mutation_kind = _MUTATION_KINDS[mutation_idx % len(_MUTATION_KINDS)]
-        parents = self._parents_for_mutation(store, selector, mutation_kind)
+        planning_context = _candidate_planning_context_for(
+            discovery_config,
+            store.root,
+            mutation_idx,
+        )
+        representation = (
+            planning_context.preferred_representation
+            or representations[mutation_idx % len(representations)]
+        )
+        mutation_kind = _planned_mutation_kind(
+            base_mutation_kind=_MUTATION_KINDS[mutation_idx % len(_MUTATION_KINDS)],
+            planning_context=planning_context,
+        )
+        parents = self._parents_for_mutation(
+            store,
+            selector,
+            mutation_kind,
+            planning_context=planning_context,
+        )
         raw_action_value = -2.0 + 0.05 * (mutation_idx % 80)
         generation = 1 + mutation_idx // max(1, len(representations))
         return self._write_candidate(
@@ -334,7 +405,15 @@ class StubMutationEngine:
             mutation_kind=mutation_kind,
             parent_ids=parents,
             raw_action_value=raw_action_value,
-            hypothesis=_mutation_hypothesis(mutation_kind, representation),
+            hypothesis=_mutation_hypothesis(
+                mutation_kind,
+                representation,
+                planning_context=planning_context,
+            ),
+            idea_ids=list(planning_context.idea_ids),
+            selector_decision_id=planning_context.selector_decision_id,
+            combination_plan_id=planning_context.combination_plan_id,
+            ablation_arm_id=planning_context.ablation_arm_id,
         )
 
     def _parents_for_mutation(
@@ -342,7 +421,11 @@ class StubMutationEngine:
         store: CandidateStore,
         selector: DiversitySelector,
         mutation_kind: str,
+        *,
+        planning_context: CandidatePlanningContext | None = None,
     ) -> list[str]:
+        if planning_context is not None and planning_context.parent_candidate_ids:
+            return list(planning_context.parent_candidate_ids[:2])
         if mutation_kind == "repair":
             failed = [node for node in store.nodes if node.status == "failed"]
             if failed:
@@ -361,6 +444,10 @@ class StubMutationEngine:
         parent_ids: list[str],
         raw_action_value: float,
         hypothesis: str,
+        idea_ids: list[str] | None = None,
+        selector_decision_id: str | None = None,
+        combination_plan_id: str | None = None,
+        ablation_arm_id: str | None = None,
     ) -> CandidatePlan:
         node_id = _node_id(sequence, representation, mutation_kind)
         path = store.candidates_dir / f"{node_id}.py"
@@ -385,11 +472,26 @@ class StubMutationEngine:
             "mutation_scope": discovery_config.candidate.mutation_scope,
             "device": _candidate_expected_device(discovery_config),
             "budgets": _candidate_budget_declaration(discovery_config),
-            "lineage": {"parent_ids": parent_ids, "mutation_kind": mutation_kind},
+            "idea_ids": idea_ids or [],
+            "selector_decision_id": selector_decision_id,
+            "combination_plan_id": combination_plan_id,
+            "ablation_arm_id": ablation_arm_id,
+            "lineage": {
+                "parent_ids": parent_ids,
+                "mutation_kind": mutation_kind,
+                "idea_ids": idea_ids or [],
+                "selector_decision_id": selector_decision_id,
+                "combination_plan_id": combination_plan_id,
+                "ablation_arm_id": ablation_arm_id,
+            },
             "candidate_config": {
                 "action_value": action_value,
                 "action_format": action_format,
                 "mutation_kind": mutation_kind,
+                "idea_ids": idea_ids or [],
+                "selector_decision_id": selector_decision_id,
+                "combination_plan_id": combination_plan_id,
+                "ablation_arm_id": ablation_arm_id,
             },
         }
         path.write_text(
@@ -414,6 +516,10 @@ class StubMutationEngine:
             parent_ids=parent_ids,
             diversity_key=representation,
             hypothesis=hypothesis,
+            idea_ids=tuple(idea_ids or ()),
+            selector_decision_id=selector_decision_id,
+            combination_plan_id=combination_plan_id,
+            ablation_arm_id=ablation_arm_id,
         )
 
 
@@ -497,6 +603,14 @@ def run_discovery_runner(
             "review_path": str(automated_review_path),
         },
     )
+    phase3_artifacts = _write_phase3_artifacts(
+        discovery_config=discovery_config,
+        run_dir=output,
+        nodes=store.nodes,
+        selected=selected,
+        store_path=store.path,
+        journal=journal,
+    )
     prompt_context = build_prompt_context(discovery_config, store.nodes, selected)
     runtime_sec = time.perf_counter() - start
     throughput = _build_throughput_summary(
@@ -530,6 +644,24 @@ def run_discovery_runner(
             "automated_review_status": automated_review.status,
             "throughput_summary_path": str(throughput_path),
             "throughput": throughput,
+            "phase3_artifacts": {
+                "idea_paths": [str(path) for path in phase3_artifacts.idea_paths],
+                "selected_idea_ids": (
+                    phase3_artifacts.selector_decision.selected_idea_ids
+                    if phase3_artifacts.selector_decision is not None
+                    else []
+                ),
+                "selector_decision_path": (
+                    str(phase3_artifacts.selector_decision_path)
+                    if phase3_artifacts.selector_decision_path is not None
+                    else None
+                ),
+                "combination_plan_path": (
+                    str(phase3_artifacts.combination_plan_path)
+                    if phase3_artifacts.combination_plan_path is not None
+                    else None
+                ),
+            },
             "runtime_sec": runtime_sec,
         },
     )
@@ -540,6 +672,11 @@ def run_discovery_runner(
             "selected_node_ids": [node.node_id for node in selected],
             "summary_path": str(summary_path),
             "throughput_summary_path": str(throughput_path),
+            "selector_decision_path": (
+                str(phase3_artifacts.selector_decision_path)
+                if phase3_artifacts.selector_decision_path is not None
+                else None
+            ),
         },
     )
     return DiscoveryRunnerResult(
@@ -553,7 +690,245 @@ def run_discovery_runner(
         throughput_path=throughput_path,
         experiment_tree_path=experiment_tree.path,
         automated_review_path=automated_review_path,
+        idea_paths=phase3_artifacts.idea_paths,
+        selector_decision_path=phase3_artifacts.selector_decision_path,
+        combination_plan_path=phase3_artifacts.combination_plan_path,
     )
+
+
+def _write_phase3_artifacts(
+    *,
+    discovery_config: DiscoveryConfig,
+    run_dir: Path,
+    nodes: list[RunnerNode],
+    selected: list[RunnerNode],
+    store_path: Path,
+    journal: DiscoveryJournal,
+) -> Phase3ArtifactBundle:
+    artifact_store = DiscoveryArtifactStore(run_dir)
+    hidden_seed_ids = load_seed_bundle(discovery_config.seeds.promotion).seed_ids
+    ideas = _ideas_from_selected_nodes(discovery_config, selected)
+    if not ideas:
+        return Phase3ArtifactBundle(
+            ideas=[],
+            idea_paths=[],
+            selector_decision=None,
+            selector_decision_path=None,
+            combination_plan=None,
+            combination_plan_path=None,
+        )
+
+    idea_paths = write_idea_records(
+        artifact_store,
+        ideas,
+        hidden_seed_ids=hidden_seed_ids,
+    )
+    candidates = [
+        candidate_evidence_from_runner_node(node)
+        for node in nodes
+        if node.evaluated
+    ]
+    input_artifact_ids = _selector_input_artifact_ids(store_path, idea_paths, candidates)
+    selector = EvidenceBackedSelector()
+    decision = selector.select(
+        ideas=ideas,
+        candidates=candidates,
+        input_artifact_ids=input_artifact_ids,
+    )
+
+    combination_plan: IdeaCombinationPlan | None = None
+    combination_plan_path: Path | None = None
+    selected_ideas = [idea for idea in ideas if idea.idea_id in set(decision.selected_idea_ids)]
+    if len(selected_ideas) >= 2:
+        try:
+            combination_plan = plan_idea_combination(
+                selected_ideas,
+                allowed_mutation_surface=discovery_config.candidate.mutation_scope,
+                created_at=decision.created_at,
+            )
+            combination_plan_path = write_combination_plan(
+                artifact_store,
+                combination_plan,
+                hidden_seed_ids=hidden_seed_ids,
+            )
+            decision = selector.select(
+                ideas=ideas,
+                candidates=candidates,
+                input_artifact_ids=input_artifact_ids,
+                combination_plan_id=combination_plan.combination_plan_id,
+                ablation_plan=combination_plan.ablation_plan,
+                created_at=decision.created_at,
+            )
+            journal.append(
+                "combination_plan_written",
+                {
+                    "combination_plan_id": combination_plan.combination_plan_id,
+                    "idea_ids": combination_plan.idea_ids,
+                    "path": str(combination_plan_path),
+                },
+            )
+        except CombinationConflictError as exc:
+            journal.append(
+                "combination_plan_blocked",
+                {
+                    "selected_idea_ids": [idea.idea_id for idea in selected_ideas],
+                    "reason": str(exc),
+                },
+            )
+
+    selector_decision_path = write_selector_decision(
+        artifact_store,
+        decision,
+        hidden_seed_ids=hidden_seed_ids,
+    )
+    journal.append(
+        "selector_decision_written",
+        {
+            "selector_decision_id": decision.selector_decision_id,
+            "selected_idea_ids": decision.selected_idea_ids,
+            "selected_candidate_ids": decision.selected_candidate_ids,
+            "path": str(selector_decision_path),
+        },
+    )
+    return Phase3ArtifactBundle(
+        ideas=ideas,
+        idea_paths=idea_paths,
+        selector_decision=decision,
+        selector_decision_path=selector_decision_path,
+        combination_plan=combination_plan,
+        combination_plan_path=combination_plan_path,
+    )
+
+
+def _ideas_from_selected_nodes(
+    discovery_config: DiscoveryConfig,
+    selected: list[RunnerNode],
+) -> list[IdeaRecord]:
+    created_at = datetime.now(UTC).isoformat()
+    selected_nodes = selected[:4]
+    idea_ids = [f"idea_{node.node_id}" for node in selected_nodes]
+    ideas: list[IdeaRecord] = []
+    for node, idea_id in zip(selected_nodes, idea_ids, strict=True):
+        prior_evidence = [
+            value
+            for value in (
+                node.score_path,
+                node.candidate_record_path,
+                node.run_dir,
+            )
+            if value is not None
+        ]
+        ideas.append(
+            create_idea_record(
+                idea_id=idea_id,
+                created_at=created_at,
+                source=node.node_id,
+                mechanism=(
+                    f"Explore the {node.representation} {node.mutation_kind} mechanism "
+                    f"backed by candidate artifact {node.node_id}."
+                ),
+                expected_kpi_impact={
+                    discovery_config.target.primary_metric: "decrease",
+                    "observed_primary_metric": node.primary_metric,
+                    "source_status": node.status,
+                },
+                novelty_diversity_tag=node.diversity_key,
+                risk="low" if node.status == "passed" else "medium",
+                mutation_surface=discovery_config.candidate.mutation_scope,
+                prior_evidence_artifact_ids=prior_evidence,
+                evaluation_cost_estimate={
+                    "gate": "search",
+                    "scenario": discovery_config.target.scenario,
+                },
+                compatible_idea_ids=[
+                    other_id for other_id in idea_ids if other_id != idea_id
+                ],
+                ablation_requirements=["single_idea", "combined"],
+                selector_notes=(
+                    "Generated from runner-retained candidate evidence; no simulator "
+                    "semantics are changed by the idea artifact."
+                ),
+            )
+        )
+    return ideas
+
+
+def _selector_input_artifact_ids(
+    store_path: Path,
+    idea_paths: list[Path],
+    candidates: list[Any],
+) -> list[str]:
+    ids = [str(store_path), *[str(path) for path in idea_paths]]
+    for candidate in candidates:
+        ids.extend(candidate.artifact_ids)
+    return sorted(dict.fromkeys(ids))
+
+
+def _candidate_planning_context_for(
+    discovery_config: DiscoveryConfig,
+    run_dir: Path,
+    mutation_idx: int,
+) -> CandidatePlanningContext:
+    decision = load_latest_selector_decision(run_dir)
+    if decision is None:
+        return CandidatePlanningContext()
+
+    combination_plan = load_latest_combination_plan(run_dir)
+    ideas = {idea.idea_id: idea for idea in load_idea_records(run_dir)}
+    idea_ids = tuple(decision.selected_idea_ids[:1])
+    combination_plan_id: str | None = None
+    ablation_arm_id: str | None = None
+    if combination_plan is not None:
+        arms = [
+            arm
+            for arm in combination_plan.ablation_plan.get("required_arms", [])
+            if arm.get("idea_ids")
+        ]
+        if arms:
+            arm = arms[mutation_idx % len(arms)]
+            idea_ids = tuple(str(idea_id) for idea_id in arm.get("idea_ids", ()))
+            combination_plan_id = combination_plan.combination_plan_id
+            ablation_arm_id = str(arm.get("arm_id"))
+
+    return CandidatePlanningContext(
+        idea_ids=idea_ids,
+        parent_candidate_ids=tuple(decision.selected_candidate_ids[:2]),
+        selector_decision_id=decision.selector_decision_id,
+        combination_plan_id=combination_plan_id,
+        ablation_arm_id=ablation_arm_id,
+        preferred_representation=_preferred_representation_for_ideas(
+            discovery_config,
+            idea_ids,
+            ideas,
+        ),
+    )
+
+
+def _preferred_representation_for_ideas(
+    discovery_config: DiscoveryConfig,
+    idea_ids: tuple[str, ...],
+    ideas: dict[str, IdeaRecord],
+) -> str | None:
+    allowed = set(discovery_config.candidate.representations)
+    for idea_id in idea_ids:
+        idea = ideas.get(idea_id)
+        if idea is not None and idea.novelty_diversity_tag in allowed:
+            return idea.novelty_diversity_tag
+    return None
+
+
+def _planned_mutation_kind(
+    *,
+    base_mutation_kind: str,
+    planning_context: CandidatePlanningContext,
+) -> str:
+    if planning_context.combination_plan_id is None:
+        return base_mutation_kind
+    if planning_context.ablation_arm_id == "combined":
+        return "combination"
+    if planning_context.ablation_arm_id is not None:
+        return "ablation"
+    return base_mutation_kind
 
 
 def build_prompt_context(
@@ -622,6 +997,10 @@ def _node_from_plan(plan: CandidatePlan) -> RunnerNode:
         parent_ids=plan.parent_ids,
         diversity_key=plan.diversity_key,
         hypothesis=plan.hypothesis,
+        idea_ids=list(plan.idea_ids),
+        selector_decision_id=plan.selector_decision_id,
+        combination_plan_id=plan.combination_plan_id,
+        ablation_arm_id=plan.ablation_arm_id,
     )
 
 
@@ -646,6 +1025,10 @@ def _node_with_result(node: RunnerNode, result: DiscoveryEvaluateResult) -> Runn
             "runtime_sec": score.runtime_sec,
             "peak_memory_bytes": score.peak_memory_bytes,
             "expected_device": expected_device,
+            "idea_ids": result.candidate_record.idea_ids,
+            "selector_decision_id": result.candidate_record.selector_decision_id,
+            "combination_plan_id": result.candidate_record.combination_plan_id,
+            "ablation_arm_id": result.candidate_record.ablation_arm_id,
         }
     )
 
@@ -972,7 +1355,24 @@ def _node_id(sequence: int, representation: str, mutation_kind: str) -> str:
     return f"cand_{sequence:04d}_{slug}_{digest}"
 
 
-def _mutation_hypothesis(mutation_kind: str, representation: str) -> str:
+def _mutation_hypothesis(
+    mutation_kind: str,
+    representation: str,
+    *,
+    planning_context: CandidatePlanningContext | None = None,
+) -> str:
+    if planning_context is not None and planning_context.has_phase3_lineage:
+        idea_text = ", ".join(planning_context.idea_ids) or "selected ideas"
+        if planning_context.combination_plan_id is not None:
+            return (
+                f"{mutation_kind.title()} arm {planning_context.ablation_arm_id} for "
+                f"{representation}, derived from {idea_text} under selector decision "
+                f"{planning_context.selector_decision_id}."
+            )
+        return (
+            f"Selector-guided {mutation_kind} for {representation}, derived from "
+            f"{idea_text} under selector decision {planning_context.selector_decision_id}."
+        )
     if mutation_kind == "llm_edit":
         return (
             f"Deterministic local stand-in for an LLM edit of a {representation} candidate; "
@@ -1092,6 +1492,7 @@ __all__ = [
     "DiscoveryJournal",
     "DiscoveryRunnerResult",
     "DiversitySelector",
+    "Phase3ArtifactBundle",
     "RunnerNode",
     "StubMutationEngine",
     "build_experiment_tree_from_runner",

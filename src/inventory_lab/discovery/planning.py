@@ -1,0 +1,152 @@
+"""Standalone Phase 3 candidate-planning artifact workflow."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .artifacts import DiscoveryArtifactStore
+from .combination import (
+    CombinationConflictError,
+    IdeaCombinationPlan,
+    plan_idea_combination,
+    write_combination_plan,
+)
+from .evaluator import load_discovery_config, load_seed_bundle
+from .ideas import idea_record_path, load_idea_records
+from .models import IdeaRecord, SelectorDecision
+from .runner import CandidateStore
+from .selector import (
+    EvidenceBackedSelector,
+    candidate_evidence_from_runner_node,
+    write_selector_decision,
+)
+
+
+@dataclass(frozen=True)
+class DiscoveryPlanCandidatesResult:
+    """Returned by ``discover-plan-candidates`` local selector planning."""
+
+    run_dir: Path
+    ideas: list[IdeaRecord]
+    selector_decision: SelectorDecision
+    selector_decision_path: Path
+    combination_plan: IdeaCombinationPlan | None
+    combination_plan_path: Path | None
+
+
+def run_discover_plan_candidates(
+    discovery_config_path: Path,
+    *,
+    run_dir: Path,
+    idea_ids: list[str] | None = None,
+    idea_budget: int = 4,
+    candidate_budget: int = 4,
+    combine: bool = True,
+    user_preference_tags: list[str] | None = None,
+) -> DiscoveryPlanCandidatesResult:
+    """Write a selector decision and optional combination plan from run artifacts."""
+    if idea_budget <= 0 or candidate_budget <= 0:
+        raise ValueError("idea_budget and candidate_budget must be positive")
+
+    discovery_config = load_discovery_config(discovery_config_path)
+    hidden_seed_ids = load_seed_bundle(discovery_config.seeds.promotion).seed_ids
+    store = DiscoveryArtifactStore(run_dir)
+    ideas = _selected_ideas(run_dir, idea_ids)
+    candidates = _candidate_evidence(run_dir)
+    input_artifact_ids = _input_artifact_ids(run_dir, ideas, candidates)
+    selector = EvidenceBackedSelector(
+        idea_budget=idea_budget,
+        candidate_budget=candidate_budget,
+    )
+    decision = selector.select(
+        ideas=ideas,
+        candidates=candidates,
+        input_artifact_ids=input_artifact_ids,
+        user_preferences={"prefer_tags": user_preference_tags or []},
+    )
+
+    combination_plan: IdeaCombinationPlan | None = None
+    combination_plan_path: Path | None = None
+    selected = [idea for idea in ideas if idea.idea_id in set(decision.selected_idea_ids)]
+    if combine and len(selected) >= 2:
+        try:
+            combination_plan = plan_idea_combination(
+                selected,
+                allowed_mutation_surface=discovery_config.candidate.mutation_scope,
+                created_at=decision.created_at,
+            )
+            combination_plan_path = write_combination_plan(
+                store,
+                combination_plan,
+                hidden_seed_ids=hidden_seed_ids,
+            )
+            decision = selector.select(
+                ideas=ideas,
+                candidates=candidates,
+                input_artifact_ids=input_artifact_ids,
+                user_preferences={"prefer_tags": user_preference_tags or []},
+                combination_plan_id=combination_plan.combination_plan_id,
+                ablation_plan=combination_plan.ablation_plan,
+                created_at=decision.created_at,
+            )
+        except CombinationConflictError:
+            combination_plan = None
+            combination_plan_path = None
+
+    selector_decision_path = write_selector_decision(
+        store,
+        decision,
+        hidden_seed_ids=hidden_seed_ids,
+    )
+    return DiscoveryPlanCandidatesResult(
+        run_dir=run_dir,
+        ideas=ideas,
+        selector_decision=decision,
+        selector_decision_path=selector_decision_path,
+        combination_plan=combination_plan,
+        combination_plan_path=combination_plan_path,
+    )
+
+
+def _selected_ideas(run_dir: Path, idea_ids: list[str] | None) -> list[IdeaRecord]:
+    ideas = load_idea_records(run_dir)
+    if idea_ids:
+        requested = set(idea_ids)
+        ideas = [idea for idea in ideas if idea.idea_id in requested]
+        missing = sorted(requested - {idea.idea_id for idea in ideas})
+        if missing:
+            raise ValueError(f"requested idea IDs were not found: {missing}")
+    if not ideas:
+        raise ValueError(f"no idea artifacts found under {run_dir / 'ideas'}")
+    return ideas
+
+
+def _candidate_evidence(run_dir: Path) -> list[Any]:
+    store_path = run_dir / "candidate_store.json"
+    if not store_path.exists():
+        return []
+    store = CandidateStore(run_dir, resume=True)
+    return [
+        candidate_evidence_from_runner_node(node)
+        for node in store.nodes
+        if node.evaluated
+    ]
+
+
+def _input_artifact_ids(run_dir: Path, ideas: list[IdeaRecord], candidates: list[Any]) -> list[str]:
+    ids: list[str] = []
+    store_path = run_dir / "candidate_store.json"
+    if store_path.exists():
+        ids.append(str(store_path))
+    ids.extend(str(run_dir / idea_record_path(idea)) for idea in ideas)
+    for candidate in candidates:
+        ids.extend(candidate.artifact_ids)
+    return sorted(dict.fromkeys(ids))
+
+
+__all__ = [
+    "DiscoveryPlanCandidatesResult",
+    "run_discover_plan_candidates",
+]
