@@ -2,22 +2,25 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 7: Evaluation Cascade And Multi-Objective Scoring
+**Current Phase:** Phase 8: Analysis, Solution Memory, Promotion, Human Interaction
 
-**Current Status:** Completed. Phase 7 was started by explicit human approval on
-2026-05-07 and completed with progressive gate escalation, Pareto-ready scoring
-hooks, structured executed/skipped `EvaluationGateResult` artifacts,
-seed-redacted cascade summaries, single-gate diagnostic mode, and rerunnable
-gate/cascade intent in experiment-tree commands. Closeout validation passed
-focused discovery diagnostics, docs checks, collect-only, lint, whitespace, and
-the CPU-safe broad pytest tier.
+**Current Status:** Completed. Phase 8 was started by explicit human approval on
+2026-05-07 and closed out after passing analysis, solution-memory,
+human-interaction, runner, documentation, lint, collection, whitespace, and
+CPU-safe broad regression validation. The implementation adds
+`inventory-lab discover-analyze`, candidate-level `AnalysisReport`
+JSON/Markdown output, append-only `solution_database.jsonl`,
+`solution_database_index.json`, hidden promotion seed redaction, explicit
+human-decision artifacts, interactive idea-selection audit artifacts,
+autonomous budget/stop-condition summaries, automatic runner
+analysis/solution-memory output, and focused Phase 8 regression coverage.
 
 **Temporary Config Reminder:** `configs/simulator/gpu_batched.yaml` is currently
 set to `device: cpu` for CPU-only validation. Change it back to the GPU target
 before running GPU-backed baseline/discovery experiments.
 
-**Next Phase:** Phase 8: Analysis, Solution Memory, Promotion, Human Interaction
-is waiting for explicit human approval to start.
+**Next Phase:** None defined. Phase 8 is complete and no subsequent phase has
+been approved.
 
 **Tracking Rule:** Update the phase table and each phase status as work lands.
 Do not mark a phase complete until its acceptance criteria and validation
@@ -308,7 +311,7 @@ Config changes:
 | Phase 5: Prompt And Task Packet Generation | Completed | Seed-redacted prompt and task-packet artifacts now flow through candidate planning and runner outputs. |
 | Phase 6: Hard Review Gate | Completed | `discover-review` and `discover-evaluate` now write hard-review records before simulation. |
 | Phase 7: Evaluation Cascade And Multi-Objective Scoring | Completed | Progressive cascade, scoring hooks, structured gate artifacts, CLI/provenance, and validation closeout passed. |
-| Phase 8: Analysis, Solution Memory, Promotion, Human Interaction | Pending | Final integration and tracking phase. |
+| Phase 8: Analysis, Solution Memory, Promotion, Human Interaction | Completed | Analysis reports, append-only solution memory, human decisions, interactive selection audit artifacts, runner summaries, and closeout validation passed. |
 
 ### Phase 0: Planning And Architecture Split
 
@@ -507,9 +510,22 @@ Config changes:
 
 ### Phase 8: Analysis, Solution Memory, Promotion, Human Interaction
 
-- Status: Pending.
+- Status: Completed.
 - Goal: report every evaluated candidate, store every attempt, and strengthen
   promotion/human interaction.
+- Completion evidence: `src/inventory_lab/discovery/analysis.py` and
+  `solution_db.py` add offline analysis report generation and append-only
+  solution memory; `inventory-lab discover-analyze` writes
+  `analysis_summary.json`, per-candidate reports, `solution_database.jsonl`, and
+  `solution_database_index.json` with hidden promotion seed redaction.
+  `src/inventory_lab/discovery/human_interaction.py` and
+  `inventory-lab discover-human-decision` add explicit accept/reject decision
+  artifacts; `discover-plan-candidates --interactive` records human idea
+  selection; `discover-run` now records Phase 8 analysis and solution-memory
+  artifacts plus autonomous budget/stop-condition summaries. Phase 8 closeout
+  passed focused analysis, human interaction, runner, Phase 7 promotion,
+  selector/task-packet, seed-visibility, artifact, docs, lint, collection,
+  whitespace, and CPU-safe broad regression validation.
 - Files likely to change: new `analysis.py`, `solution_db.py`,
   `promotion.py`, `researcher_ui/agent_copilot.py`, `researcher_ui/app.py`,
   `src/inventory_lab/cli.py`, `tests/regression/test_discovery_analysis.py`,
@@ -525,7 +541,11 @@ Config changes:
   artifacts, reproducibility, ablations, and human review.
 - Validation commands: `uv run python -m pytest tests/regression/test_discovery_analysis.py`;
   `uv run python -m pytest tests/regression/test_discovery_phase7.py`;
-  `uv run python scripts/check_discovery_docs.py`.
+  `uv run python scripts/check_discovery_docs.py`; closeout additionally passed
+  `uv run python -m pytest --collect-only -q`,
+  `uv run python -m ruff check src/ tests/`,
+  `uv run python -m pytest -m "not gpu and not slow"`, and
+  `git diff --check`.
 - Risks: reports overclaiming or hidden user state becoming control logic; store
   evidence tier, missing evidence, user preferences, approvals, and stop
   conditions explicitly.

@@ -1,5 +1,10 @@
 """Offline discovery evaluator interfaces."""
 
+from .analysis import (
+    DiscoveryAnalysisCandidateResult,
+    DiscoveryAnalysisResult,
+    run_discover_analyze,
+)
 from .artifacts import DiscoveryArtifactStore
 from .baseline import DiscoveryBaselineResult, run_discover_baseline
 from .candidates import CandidateContext, CandidatePolicy
@@ -19,6 +24,10 @@ from .experiment_tree import (
     ReviewFinding,
     build_experiment_tree_from_runner,
     review_experiment_tree,
+)
+from .human_interaction import (
+    HumanDecisionResult,
+    record_human_decision,
 )
 from .ideas import (
     DiscoverySuggestResult,
@@ -42,6 +51,7 @@ from .models import (
     CodingTaskPacket,
     DiscoveryScore,
     EvaluationGateResult,
+    HumanDecisionRecord,
     IdeaRecord,
     NatTraceRecord,
     ReviewRecord,
@@ -77,6 +87,12 @@ from .selector import (
     load_latest_selector_decision,
     write_selector_decision,
 )
+from .solution_db import (
+    SolutionDatabaseWriteResult,
+    append_solution_database_records,
+    load_solution_database,
+    write_solution_database_index,
+)
 from .task_packets import (
     TaskPacketArtifactBundle,
     TaskPacketBoundaryError,
@@ -98,6 +114,8 @@ __all__ = [
     "CombinationConflictError",
     "Curriculum",
     "DirectPolicyCandidate",
+    "DiscoveryAnalysisCandidateResult",
+    "DiscoveryAnalysisResult",
     "DiscoveryArtifactStore",
     "DiscoveryBaselineResult",
     "DiscoveryEvaluateResult",
@@ -111,6 +129,8 @@ __all__ = [
     "ExperimentClaim",
     "ExperimentTreeNode",
     "ExperimentTreeStore",
+    "HumanDecisionRecord",
+    "HumanDecisionResult",
     "IdeaCombinationPlan",
     "IdeaRecord",
     "NatTraceRecord",
@@ -122,9 +142,11 @@ __all__ = [
     "SelectorCandidateEvidence",
     "SelectorDecision",
     "SolutionDatabaseRecord",
+    "SolutionDatabaseWriteResult",
     "TaskPacketArtifactBundle",
     "TaskPacketBoundaryError",
     "TrainableCandidate",
+    "append_solution_database_records",
     "build_champion_promotion_package",
     "build_coding_task_packet",
     "build_experiment_tree_from_runner",
@@ -136,12 +158,15 @@ __all__ = [
     "load_latest_combination_plan",
     "load_latest_selector_decision",
     "load_nat_workflow_config",
+    "load_solution_database",
     "map_training_failure",
     "nat_package_available",
     "plan_idea_combination",
     "prepare_optional_nat_workflow",
     "read_redacted_artifacts",
+    "record_human_decision",
     "review_experiment_tree",
+    "run_discover_analyze",
     "run_discover_baseline",
     "run_discover_evaluate",
     "run_discover_plan_candidates",
@@ -154,5 +179,6 @@ __all__ = [
     "write_idea_records",
     "write_nat_trace_record",
     "write_selector_decision",
+    "write_solution_database_index",
     "write_task_packet_for_selector_decision",
 ]

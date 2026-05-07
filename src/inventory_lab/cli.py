@@ -14,6 +14,8 @@ Commands
 - ``inventory-lab discover-plan-candidates <discovery.yaml>``
   (selector, combinations, prompts, and task packets)
 - ``inventory-lab discover-run <discovery.yaml>``
+- ``inventory-lab discover-analyze <run-dir>``
+- ``inventory-lab discover-human-decision <run-dir> <candidate-node-id>``
 - ``inventory-lab discover-promote <run-dir> <candidate-node-id>``
 - ``inventory-lab artifact-browser [artifact-root] [--port PORT]``
 - ``inventory-lab dashboard <results-dir> [--port PORT]``
@@ -579,6 +581,13 @@ def discover_plan_candidates(
         bool,
         typer.Option("--combine/--no-combine", help="Write compatible combination plan."),
     ] = True,
+    interactive: Annotated[
+        bool,
+        typer.Option(
+            "--interactive",
+            help="Prompt for explicit human idea selection before writing the selector decision.",
+        ),
+    ] = False,
     user_preference_tag: Annotated[
         list[str] | None,
         typer.Option("--user-preference-tag", help="Preference tag for selector ranking."),
@@ -601,15 +610,17 @@ def discover_plan_candidates(
     from inventory_lab.run import run_discover_plan_candidates
 
     try:
+        selected_idea_ids = _interactive_idea_ids(run_dir, idea_id) if interactive else idea_id
         result = run_discover_plan_candidates(
             discovery_yaml,
             run_dir=run_dir,
-            idea_ids=idea_id,
+            idea_ids=selected_idea_ids,
             idea_budget=idea_budget,
             candidate_budget=candidate_budget,
             combine=combine,
             user_preference_tags=user_preference_tag,
             baseline_pack=baseline_pack,
+            interactive=interactive,
             nat_mode=nat,
             nat_workflow_config=nat_workflow_config,
         )
@@ -622,9 +633,29 @@ def discover_plan_candidates(
         if result.task_packet_bundle is not None:
             console.print(f"Prompt: {result.task_packet_bundle.prompt_path}")
             console.print(f"Task packet: {result.task_packet_bundle.task_packet_path}")
+        if result.interactive_selection_path is not None:
+            console.print(f"Interactive selection: {result.interactive_selection_path}")
     except Exception as exc:
         console.print(f"[red]Discovery candidate planning failed:[/red] {exc}")
         raise typer.Exit(code=1) from None
+
+
+def _interactive_idea_ids(run_dir: Path, idea_ids: list[str] | None) -> list[str]:
+    if idea_ids:
+        return idea_ids
+    from inventory_lab.discovery.ideas import load_idea_records
+
+    ideas = load_idea_records(run_dir)
+    if not ideas:
+        raise ValueError(f"no idea artifacts found under {run_dir / 'ideas'}")
+    console.print("Available ideas:")
+    for idea in ideas:
+        console.print(f"- {idea.idea_id}: {idea.novelty_diversity_tag}")
+    raw = typer.prompt("Select idea ids, comma-separated")
+    selected = [item.strip() for item in raw.split(",") if item.strip()]
+    if not selected:
+        raise ValueError("interactive selection requires at least one idea id")
+    return selected
 
 
 @app.command("discover-run")
@@ -676,6 +707,86 @@ def discover_run(
         )
     except Exception as exc:
         console.print(f"[red]Discovery runner failed:[/red] {exc}")
+        raise typer.Exit(code=1) from None
+
+
+@app.command("discover-analyze")
+def discover_analyze(
+    run_dir: DiscoveryRunDirArg,
+    candidate_id: Annotated[
+        list[str] | None,
+        typer.Option("--candidate-id", help="Runner candidate node id to analyze; repeatable."),
+    ] = None,
+    all_evaluated: Annotated[
+        bool,
+        typer.Option(
+            "--all-evaluated",
+            help="Analyze only evaluated candidates when no candidate ids are provided.",
+        ),
+    ] = False,
+    human_note: Annotated[
+        str | None,
+        typer.Option("--human-note", help="Optional human note copied into analysis reports."),
+    ] = None,
+    verbose: VerboseOpt = False,
+) -> None:
+    """Write Phase 8 analysis reports and append solution-memory records."""
+    _setup_logging(verbose)
+    from inventory_lab.run import run_discover_analyze
+
+    try:
+        result = run_discover_analyze(
+            run_dir,
+            candidate_ids=candidate_id,
+            all_evaluated=all_evaluated,
+            human_notes=human_note,
+        )
+        console.print(
+            "[green]Discovery analysis written:[/green] "
+            f"{len(result.candidate_results)} reports, summary {result.summary_path}"
+        )
+        console.print(f"Solution database: {result.solution_database.database_path}")
+    except Exception as exc:
+        console.print(f"[red]Discovery analysis failed:[/red] {exc}")
+        raise typer.Exit(code=1) from None
+
+
+@app.command("discover-human-decision")
+def discover_human_decision(
+    run_dir: DiscoveryRunDirArg,
+    candidate_node_id: CandidateNodeArg,
+    decision: Annotated[
+        str,
+        typer.Option("--decision", help="Human decision: accepted or rejected."),
+    ],
+    reviewer: Annotated[
+        str,
+        typer.Option("--reviewer", help="Reviewer identity to store in the decision artifact."),
+    ],
+    rationale: Annotated[
+        str,
+        typer.Option("--rationale", help="Human-readable reason for the decision."),
+    ],
+    verbose: VerboseOpt = False,
+) -> None:
+    """Record an explicit Phase 8 human accept/reject decision."""
+    _setup_logging(verbose)
+    from inventory_lab.run import run_discover_human_decision
+
+    try:
+        result = run_discover_human_decision(
+            run_dir,
+            candidate_id=candidate_node_id,
+            decision=decision,
+            reviewer=reviewer,
+            rationale=rationale,
+        )
+        console.print(
+            "[green]Human decision recorded:[/green] "
+            f"{result.decision_record.candidate_status} at {result.decision_path}"
+        )
+    except Exception as exc:
+        console.print(f"[red]Human decision failed:[/red] {exc}")
         raise typer.Exit(code=1) from None
 
 

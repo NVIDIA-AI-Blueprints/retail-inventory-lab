@@ -147,6 +147,9 @@ class DiscoveryRunnerResult:
     task_packet_path: Path | None
     prompt_path: Path | None
     prompt_metadata_path: Path | None
+    analysis_summary_path: Path | None = None
+    solution_database_path: Path | None = None
+    solution_database_index_path: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -633,9 +636,7 @@ def run_discovery_runner(
     throughput_path = output / "throughput_summary.json"
     _write_json(throughput_path, throughput)
     summary_path = output / "run_summary.json"
-    _write_json(
-        summary_path,
-        {
+    summary_payload = {
             "schema_version": 1,
             "discovery_config": str(discovery_config_path),
             "run_dir": str(output),
@@ -685,9 +686,27 @@ def run_discovery_runner(
                     else None
                 ),
             },
+            "phase8_controls": _phase8_controls(
+                store=store,
+                max_candidates=max_candidates,
+                max_workers=max_workers,
+                selector_decision=phase3_artifacts.selector_decision,
+            ),
             "runtime_sec": runtime_sec,
-        },
-    )
+    }
+    _write_json(summary_path, summary_payload)
+    from inventory_lab.discovery.analysis import run_discover_analyze
+
+    analysis_result = run_discover_analyze(output)
+    summary_payload["phase8_artifacts"] = {
+        "analysis_summary_path": str(analysis_result.summary_path),
+        "solution_database_path": str(analysis_result.solution_database.database_path),
+        "solution_database_index_path": str(analysis_result.solution_database.index_path),
+        "analysis_report_paths": [
+            str(path) for path in analysis_result.analysis_report_paths
+        ],
+    }
+    _write_json(summary_path, summary_payload)
     journal.append(
         "runner_finished",
         {
@@ -705,6 +724,8 @@ def run_discovery_runner(
                 if phase3_artifacts.task_packet_bundle is not None
                 else None
             ),
+            "analysis_summary_path": str(analysis_result.summary_path),
+            "solution_database_path": str(analysis_result.solution_database.database_path),
         },
     )
     return DiscoveryRunnerResult(
@@ -736,6 +757,9 @@ def run_discovery_runner(
             if phase3_artifacts.task_packet_bundle is not None
             else None
         ),
+        analysis_summary_path=analysis_result.summary_path,
+        solution_database_path=analysis_result.solution_database.database_path,
+        solution_database_index_path=analysis_result.solution_database.index_path,
     )
 
 
@@ -859,6 +883,33 @@ def _write_phase3_artifacts(
         combination_plan_path=combination_plan_path,
         task_packet_bundle=task_packet_bundle,
     )
+
+
+def _phase8_controls(
+    *,
+    store: CandidateStore,
+    max_candidates: int,
+    max_workers: int,
+    selector_decision: SelectorDecision | None,
+) -> dict[str, Any]:
+    """Summarize autonomous budgets and stop conditions as explicit artifacts."""
+    evaluated_count = store.evaluated_count()
+    pending_count = len(store.pending())
+    return {
+        "autonomous_budgets": {
+            "max_candidates": max_candidates,
+            "max_workers": max_workers,
+        },
+        "stop_conditions": {
+            "max_candidates_reached": evaluated_count >= max_candidates,
+            "pending_candidates": pending_count,
+            "selector_stop_condition_status": (
+                selector_decision.stop_condition_status
+                if selector_decision is not None
+                else "not_run"
+            ),
+        },
+    }
 
 
 def _ideas_from_selected_nodes(

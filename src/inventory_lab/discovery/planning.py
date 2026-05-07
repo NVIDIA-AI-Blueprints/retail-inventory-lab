@@ -38,6 +38,7 @@ class DiscoveryPlanCandidatesResult:
     combination_plan: IdeaCombinationPlan | None
     combination_plan_path: Path | None
     task_packet_bundle: TaskPacketArtifactBundle | None
+    interactive_selection_path: Path | None = None
     nat_result: OptionalNatWorkflowResult | None = None
 
 
@@ -51,6 +52,7 @@ def run_discover_plan_candidates(
     combine: bool = True,
     user_preference_tags: list[str] | None = None,
     baseline_pack: Path | None = None,
+    interactive: bool = False,
     nat_mode: NatMode | None = None,
     nat_workflow_config: Path | None = None,
 ) -> DiscoveryPlanCandidatesResult:
@@ -61,6 +63,8 @@ def run_discover_plan_candidates(
     discovery_config = load_discovery_config(discovery_config_path)
     hidden_seed_ids = load_seed_bundle(discovery_config.seeds.promotion).seed_ids
     store = DiscoveryArtifactStore(run_dir)
+    if interactive and not idea_ids:
+        raise ValueError("interactive planning requires explicit idea_ids")
     ideas = _selected_ideas(run_dir, idea_ids)
     candidates = _candidate_evidence(run_dir)
     input_artifact_ids = _input_artifact_ids(run_dir, ideas, candidates)
@@ -80,7 +84,11 @@ def run_discover_plan_candidates(
         ideas=ideas,
         candidates=candidates,
         input_artifact_ids=input_artifact_ids,
-        user_preferences={"prefer_tags": user_preference_tags or []},
+        user_preferences=_user_preferences(
+            user_preference_tags=user_preference_tags,
+            interactive=interactive,
+            idea_ids=[idea.idea_id for idea in ideas],
+        ),
     )
 
     combination_plan: IdeaCombinationPlan | None = None
@@ -102,7 +110,11 @@ def run_discover_plan_candidates(
                 ideas=ideas,
                 candidates=candidates,
                 input_artifact_ids=input_artifact_ids,
-                user_preferences={"prefer_tags": user_preference_tags or []},
+                user_preferences=_user_preferences(
+                    user_preference_tags=user_preference_tags,
+                    interactive=interactive,
+                    idea_ids=[idea.idea_id for idea in ideas],
+                ),
                 combination_plan_id=combination_plan.combination_plan_id,
                 ablation_plan=combination_plan.ablation_plan,
                 created_at=decision.created_at,
@@ -115,6 +127,16 @@ def run_discover_plan_candidates(
         store,
         decision,
         hidden_seed_ids=hidden_seed_ids,
+    )
+    interactive_selection_path = (
+        _write_interactive_selection(
+            store,
+            decision=decision,
+            idea_ids=[idea.idea_id for idea in ideas],
+            hidden_seed_ids=hidden_seed_ids,
+        )
+        if interactive
+        else None
     )
     task_packet_bundle = write_task_packet_for_selector_decision(
         discovery_config_path,
@@ -131,6 +153,7 @@ def run_discover_plan_candidates(
         combination_plan=combination_plan,
         combination_plan_path=combination_plan_path,
         task_packet_bundle=task_packet_bundle,
+        interactive_selection_path=interactive_selection_path,
         nat_result=nat_result,
     )
 
@@ -169,6 +192,53 @@ def _input_artifact_ids(run_dir: Path, ideas: list[IdeaRecord], candidates: list
     for candidate in candidates:
         ids.extend(candidate.artifact_ids)
     return sorted(dict.fromkeys(ids))
+
+
+def _user_preferences(
+    *,
+    user_preference_tags: list[str] | None,
+    interactive: bool,
+    idea_ids: list[str],
+) -> dict[str, Any]:
+    preferences: dict[str, Any] = {"prefer_tags": user_preference_tags or []}
+    if interactive:
+        preferences.update(
+            {
+                "interactive": True,
+                "interactive_selected_idea_ids": idea_ids,
+                "selection_source": "human_cli",
+            }
+        )
+    return preferences
+
+
+def _write_interactive_selection(
+    store: DiscoveryArtifactStore,
+    *,
+    decision: SelectorDecision,
+    idea_ids: list[str],
+    hidden_seed_ids: list[int],
+) -> Path:
+    relative_path = (
+        Path("human_interaction")
+        / f"interactive_idea_selection_{decision.selector_decision_id}.json"
+    )
+    return store.write_json(
+        relative_path,
+        {
+            "schema_version": 1,
+            "selection_id": f"interactive_idea_selection_{decision.selector_decision_id}",
+            "selector_decision_id": decision.selector_decision_id,
+            "selected_idea_ids": idea_ids,
+            "permission_state": "explicit_human_selection",
+            "seed_redaction": {
+                "promotion_seed_ids_visible": False,
+                "hidden_stress_paths_visible": False,
+            },
+        },
+        hidden_seed_ids=hidden_seed_ids,
+        scan_for_seed_leaks=True,
+    )
 
 
 def _maybe_prepare_nat_workflow(

@@ -21,7 +21,8 @@ The implementation namespace is **discovery**:
 - `artifacts/discovery/` for node records, manifests, candidate snapshots,
   journals, logs, and score artifacts.
 - CLI entry points: `inventory-lab discover-evaluate`,
-  `inventory-lab discover-run`, and `inventory-lab discover-promote`.
+  `inventory-lab discover-run`, `inventory-lab discover-analyze`,
+  `inventory-lab discover-human-decision`, and `inventory-lab discover-promote`.
 
 AlphaEvolve and ADRS are conceptual references. Historical pre-discovery
 namespace names are not new implementation paths unless a human explicitly
@@ -467,6 +468,23 @@ TS2 discovery gates must cite memory-budget expectations and the
 budgets.
 
 ## Promotion Rules
+
+`inventory-lab discover-analyze <run-dir>` writes Phase 8 candidate analysis
+artifacts from existing evaluator, review, experiment-tree, and runner records.
+It creates `analysis/<candidate_id>/analysis_report.json`,
+`analysis/<candidate_id>/report.md`, `analysis_summary.json`, append-only
+`solution_database.jsonl`, and `solution_database_index.json`. The command may
+distinguish a better score from credible scientific improvement, but it cannot
+promote, approve, or redefine simulator semantics. Hidden promotion seed IDs
+and hidden stress details remain redacted.
+
+`inventory-lab discover-human-decision <run-dir> <candidate-node-id>` records an
+explicit human accept/reject decision after artifact review. It writes
+`human_decisions/<decision_id>.json` and appends a `human_accepted` or
+`human_rejected` solution database record. The decision is provenance only: it
+does not approve simulator-modeling changes or bypass held-out evidence,
+baseline, KPI guardrail, reproducibility, ablation, or promotion-review
+requirements.
 
 A champion can be proposed for a normal PR only when it has:
 

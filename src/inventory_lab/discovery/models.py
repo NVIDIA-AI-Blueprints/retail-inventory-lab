@@ -57,6 +57,7 @@ NatEndpointClass = Literal[
 ]
 NatTraceStatus = Literal["disabled", "fallback", "planned", "succeeded", "failed"]
 NatRedactionStatus = Literal["passed", "failed", "not_scanned"]
+HumanDecision = Literal["accepted", "rejected"]
 
 
 def _non_empty_text(value: str) -> str:
@@ -697,6 +698,52 @@ class NatTraceRecord(BaseModel):
         return self
 
 
+class HumanDecisionRecord(BaseModel):
+    """Explicit human accept/reject artifact for a retained candidate.
+
+    The record is review provenance only. It does not approve simulator-modeling
+    changes, merge code, or redefine promotion evidence requirements.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    human_decision_id: str
+    created_at: str
+    candidate_id: str
+    decision: HumanDecision
+    candidate_status: Literal["human_accepted", "human_rejected"]
+    reviewer: str
+    rationale: str
+    input_artifact_ids: list[str]
+    promotion_review_id: str | None = None
+    analysis_report_ids: list[str] = Field(default_factory=list)
+    solution_record_ids: list[str] = Field(default_factory=list)
+    seed_redaction: dict[str, bool]
+    artifact_paths: dict[str, str] = Field(default_factory=dict)
+    decision_hash: str
+
+    @model_validator(mode="after")
+    def required_decision_fields_are_valid(self) -> HumanDecisionRecord:
+        for value in (
+            self.human_decision_id,
+            self.created_at,
+            self.candidate_id,
+            self.reviewer,
+            self.rationale,
+            self.decision_hash,
+        ):
+            _non_empty_text(value)
+        if not self.input_artifact_ids:
+            raise ValueError("input_artifact_ids must not be empty")
+        expected_status = "human_accepted" if self.decision == "accepted" else "human_rejected"
+        if self.candidate_status != expected_status:
+            raise ValueError(
+                f"candidate_status must be {expected_status!r} for decision {self.decision!r}"
+            )
+        return self
+
+
 __all__ = [
     "AnalysisReport",
     "BaselineComparison",
@@ -715,6 +762,8 @@ __all__ = [
     "GateResult",
     "GateResultStatus",
     "GateStatus",
+    "HumanDecision",
+    "HumanDecisionRecord",
     "IdeaRecord",
     "IdeaStatus",
     "MDPDeclaration",

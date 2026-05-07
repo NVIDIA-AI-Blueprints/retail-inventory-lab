@@ -1,0 +1,503 @@
+"""Phase 8 analysis report and solution-memory tests."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import yaml
+
+from inventory_lab.discovery.analysis import run_discover_analyze
+from inventory_lab.discovery.experiment_tree import ExperimentTreeNode, ExperimentTreeStore
+from inventory_lab.discovery.models import (
+    BaselineComparison,
+    CandidateBudgets,
+    CandidateHashes,
+    CandidateRecord,
+    DiscoveryScore,
+    EvaluationGateResult,
+    GateResult,
+    ReviewRecord,
+)
+from inventory_lab.discovery.runner import CandidateStore, RunnerNode
+from inventory_lab.discovery.solution_db import load_solution_database
+
+NOW = "2026-05-07T00:00:00+00:00"
+HIDDEN_SEEDS = [999_991, 999_992]
+
+
+def test_discover_analyze_distinguishes_better_score_from_credible_improvement(
+    tmp_path: Path,
+) -> None:
+    run_dir = _analysis_run(tmp_path)
+    _write_candidate_attempt(
+        run_dir,
+        "candidate_search_win",
+        seed_split="search",
+        delta_mean_total_cost=-5.0,
+        review_status="accepted",
+    )
+
+    result = run_discover_analyze(run_dir)
+
+    assert len(result.candidate_results) == 1
+    report = result.candidate_results[0].report
+    assert report.candidate_status == "search_win"
+    assert report.baseline_comparison["better_than_baseline"] is True
+    assert report.credible_scientific_improvement is False
+
+    records = load_solution_database(run_dir)
+    assert len(records) == 1
+    assert records[0].candidate_status == "search_win"
+    assert "better_score_without_promotion_evidence" in records[0].interesting_failure_tags
+    assert result.summary_path.exists()
+
+
+def test_discover_analyze_records_every_candidate_attempt(tmp_path: Path) -> None:
+    run_dir = _analysis_run(tmp_path)
+    _write_candidate_attempt(
+        run_dir,
+        "candidate_evaluated",
+        seed_split="search",
+        delta_mean_total_cost=2.0,
+        review_status="accepted",
+    )
+    _write_candidate_node(
+        run_dir,
+        "candidate_generated",
+        status="generated",
+        score_path=None,
+        candidate_record_path=None,
+    )
+
+    result = run_discover_analyze(run_dir)
+
+    assert {item.candidate_id for item in result.candidate_results} == {
+        "candidate_evaluated",
+        "candidate_generated",
+    }
+    records = load_solution_database(run_dir)
+    assert {record.candidate_status for record in records} == {
+        "valid_but_worse",
+        "generated",
+    }
+    assert all(record.analysis_report_ids for record in records)
+
+
+def test_discover_analyze_marks_credible_promotion_candidate_only_with_full_evidence(
+    tmp_path: Path,
+) -> None:
+    run_dir = _analysis_run(tmp_path)
+    _write_candidate_attempt(
+        run_dir,
+        "candidate_promotion",
+        seed_split="promotion",
+        delta_mean_total_cost=-6.0,
+        review_status="accepted",
+    )
+    _write_experiment_evidence(run_dir, "candidate_promotion")
+
+    result = run_discover_analyze(run_dir, candidate_ids=["candidate_promotion"])
+
+    report = result.candidate_results[0].report
+    assert report.candidate_status == "promotion_candidate"
+    assert report.credible_scientific_improvement is True
+    assert report.failure_modes == []
+
+
+def test_discover_analyze_redacts_hidden_promotion_seed_ids(tmp_path: Path) -> None:
+    run_dir = _analysis_run(tmp_path)
+    _write_candidate_attempt(
+        run_dir,
+        "candidate_seed_leak_input",
+        seed_split="search",
+        delta_mean_total_cost=0.0,
+        review_status="accepted",
+        failure_category="timeout",
+        failure_reason=f"input artifact mentioned hidden seed {HIDDEN_SEEDS[0]}",
+    )
+
+    result = run_discover_analyze(run_dir)
+
+    paths = [
+        result.summary_path,
+        result.solution_database.database_path,
+        result.solution_database.index_path,
+        *result.analysis_report_paths,
+        *result.markdown_report_paths,
+    ]
+    combined = ""
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        combined += text
+        assert str(HIDDEN_SEEDS[0]) not in text
+    assert "[hidden_promotion_seed]" in combined
+
+
+def _analysis_run(tmp_path: Path) -> Path:
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    config_path = _discovery_config(tmp_path)
+    (run_dir / "run_summary.json").write_text(
+        json.dumps({"schema_version": 1, "discovery_config": str(config_path)}),
+        encoding="utf-8",
+    )
+    return run_dir
+
+
+def _discovery_config(tmp_path: Path) -> Path:
+    search = _seed_bundle(tmp_path, "search_test", "search", True, [11])
+    validation = _seed_bundle(tmp_path, "validation_test", "validation", True, [33])
+    promotion = _seed_bundle(
+        tmp_path,
+        "hidden_promotion_test",
+        "promotion",
+        False,
+        HIDDEN_SEEDS,
+    )
+    return _write_yaml(
+        tmp_path / "discovery_analysis.yaml",
+        {
+            "name": "discovery_analysis_test",
+            "schema_version": 1,
+            "artifact_root": "artifacts/discovery",
+            "target": {
+                "scenario": "baseline_structure",
+                "experiment": "configs/experiments/baseline_experiment.yaml",
+                "primary_metric": "mean_total_cost",
+            },
+            "candidate": {
+                "family": "direct_policy",
+                "representations": ["no_order"],
+                "action_shape": "(B, 37)",
+                "allowed_imports": ["torch"],
+                "mutation_scope": ["candidate_policy", "candidate_config"],
+            },
+            "seeds": {
+                "search": str(search),
+                "validation": str(validation),
+                "promotion": str(promotion),
+                "common_random_numbers": True,
+            },
+            "gates": [
+                {
+                    "name": "search",
+                    "kind": "ts1_search",
+                    "seed_split": "search",
+                    "budget": {"timeout_sec": 5, "memory_bytes": -1, "device": "cpu"},
+                },
+                {
+                    "name": "held_out_promotion",
+                    "kind": "held_out_promotion",
+                    "seed_split": "promotion",
+                    "budget": {"timeout_sec": 5, "memory_bytes": -1, "device": "cpu"},
+                },
+            ],
+        },
+    )
+
+
+def _seed_bundle(
+    tmp_path: Path,
+    name: str,
+    split: str,
+    visible: bool,
+    seeds: list[int],
+) -> Path:
+    return _write_yaml(
+        tmp_path / f"{name}.yaml",
+        {
+            "name": name,
+            "split": split,
+            "candidate_visible": visible,
+            "common_random_numbers": True,
+            "deterministic_stream_replay": True,
+            "seed_ids": seeds,
+            "num_envs": 1,
+            "episode_horizon": 1,
+        },
+    )
+
+
+def _write_candidate_attempt(
+    run_dir: Path,
+    candidate_id: str,
+    *,
+    seed_split: str,
+    delta_mean_total_cost: float,
+    review_status: str,
+    failure_category: str | None = None,
+    failure_reason: str | None = None,
+) -> None:
+    output = run_dir / "evaluations" / candidate_id
+    output.mkdir(parents=True, exist_ok=True)
+    record_path = _write_candidate_record(output, candidate_id)
+    review_path = _write_review_record(output, candidate_id, review_status=review_status)
+    gate_path = _write_gate_result(
+        output,
+        candidate_id,
+        seed_split=seed_split,
+        delta_mean_total_cost=delta_mean_total_cost,
+        failure_category=failure_category,
+        failure_reason=failure_reason,
+    )
+    score_path = _write_score(
+        output,
+        candidate_id,
+        seed_split=seed_split,
+        delta_mean_total_cost=delta_mean_total_cost,
+        review_path=review_path,
+        record_path=record_path,
+        gate_path=gate_path,
+        failure_category=failure_category,
+        failure_reason=failure_reason,
+    )
+    _write_candidate_node(
+        run_dir,
+        candidate_id,
+        status="failed" if failure_category else "passed",
+        score_path=score_path,
+        candidate_record_path=record_path,
+    )
+
+
+def _write_candidate_record(output: Path, candidate_id: str) -> Path:
+    record = CandidateRecord(
+        candidate_id=f"eval_{candidate_id}",
+        family="direct_policy",
+        representation="no_order",
+        policy_search_representation="direct_policy",
+        hypothesis=f"{candidate_id} hypothesis",
+        hashes=CandidateHashes(
+            candidate_code=f"code_hash_{candidate_id}",
+            candidate_config=f"config_hash_{candidate_id}",
+            resolved_config=f"resolved_hash_{candidate_id}",
+        ),
+        mdp_declaration={
+            "state_variables": {"reads": ["inventory"], "changes": []},
+            "decision_variables": {"reads": [], "changes": []},
+            "exogenous_information": {"reads": [], "changes": []},
+            "transition_function": {"reads": [], "changes": []},
+            "objective_function": {"final_metric": "mean_total_cost", "changes": []},
+        },
+        allowed_imports=["torch"],
+        mutation_scope=["candidate_policy", "candidate_config"],
+        budgets=CandidateBudgets(timeout_sec=5, memory_bytes=-1, device="cpu"),
+        prompt_summary="Promotion seed IDs are withheld.",
+        artifact_paths={"run_dir": str(output)},
+    )
+    path = output / "candidate_record.json"
+    path.write_text(
+        json.dumps(record.model_dump(mode="json"), indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _write_review_record(output: Path, candidate_id: str, *, review_status: str) -> Path:
+    review = ReviewRecord(
+        review_id=f"review_{candidate_id}",
+        created_at=NOW,
+        candidate_id=f"eval_{candidate_id}",
+        task_packet_id=f"task_{candidate_id}",
+        review_status=review_status,
+        check_results={"static_scan": review_status},
+        failure_categories=[] if review_status == "accepted" else ["static_check_failed"],
+        candidate_metadata_complete=True,
+        no_simulator_semantic_changes=True,
+        no_evaluator_loopholes=True,
+        no_hidden_seed_access=True,
+        no_hidden_cpu_sync=True,
+        side_effect_boundary_status="candidate_artifact_dir_only",
+        reviewed_artifact_paths={"candidate_record": str(output / "candidate_record.json")},
+        candidate_code_hash=f"code_hash_{candidate_id}",
+        candidate_config_hash=f"config_hash_{candidate_id}",
+        metadata_hash=f"metadata_hash_{candidate_id}",
+        review_hash=f"review_hash_{candidate_id}",
+    )
+    path = output / "review_record.json"
+    path.write_text(
+        json.dumps(review.model_dump(mode="json"), indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _write_gate_result(
+    output: Path,
+    candidate_id: str,
+    *,
+    seed_split: str,
+    delta_mean_total_cost: float,
+    failure_category: str | None,
+    failure_reason: str | None,
+) -> Path:
+    gate = EvaluationGateResult(
+        gate_result_id=f"gate_{candidate_id}",
+        candidate_id=f"eval_{candidate_id}",
+        gate_name="held_out_promotion" if seed_split == "promotion" else "search",
+        gate_kind="held_out_promotion" if seed_split == "promotion" else "ts1_search",
+        status="failed" if failure_category else "passed",
+        seed_split=seed_split,
+        scenario="baseline_structure",
+        primary_metric="mean_total_cost",
+        metrics={"mean_total_cost": 95.0},
+        component_kpis={"fill_rate": 0.99},
+        baseline_comparisons=[
+            BaselineComparison(
+                baseline_id="ss_policy_baseline",
+                delta_mean_total_cost=delta_mean_total_cost,
+                percent_delta_mean_total_cost=delta_mean_total_cost,
+                common_random_numbers=True,
+            )
+        ],
+        failure_category=failure_category,
+        failure_reason=failure_reason,
+        runtime_sec=1.0,
+        peak_memory_bytes=1024,
+        hardware={"device": "cpu"},
+        artifact_paths={"score": str(output / "score.json")},
+        gate_config_hash=f"gate_config_hash_{candidate_id}",
+        resolved_config_hash=f"resolved_hash_{candidate_id}",
+        score_hash=f"score_hash_{candidate_id}",
+        candidate_record_hash=f"record_hash_{candidate_id}",
+        common_random_numbers=True,
+    )
+    path = output / "gates" / f"{gate.gate_name}.json"
+    path.parent.mkdir()
+    path.write_text(
+        json.dumps(gate.model_dump(mode="json"), indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _write_score(
+    output: Path,
+    candidate_id: str,
+    *,
+    seed_split: str,
+    delta_mean_total_cost: float,
+    review_path: Path,
+    record_path: Path,
+    gate_path: Path,
+    failure_category: str | None,
+    failure_reason: str | None,
+) -> Path:
+    score = DiscoveryScore(
+        candidate_id=f"eval_{candidate_id}",
+        status="failed" if failure_category else "passed",
+        metrics={"mean_total_cost": 95.0, "fill_rate": 0.99},
+        baseline_comparisons=[
+            BaselineComparison(
+                baseline_id="ss_policy_baseline",
+                delta_mean_total_cost=delta_mean_total_cost,
+                percent_delta_mean_total_cost=delta_mean_total_cost,
+                common_random_numbers=True,
+            )
+        ],
+        seed_split=seed_split,
+        scenario="baseline_structure",
+        failure_category=failure_category,
+        failure_reason=failure_reason,
+        runtime_sec=1.0,
+        peak_memory_bytes=2048,
+        gates=[
+            GateResult(
+                name="held_out_promotion" if seed_split == "promotion" else "search",
+                runtime_sec=1.0,
+                peak_memory_bytes=2048,
+                status="failed" if failure_category else "passed",
+            )
+        ],
+        hardware={"device": "cpu"},
+        artifacts={
+            "score": str(output / "score.json"),
+            "candidate_record": str(record_path),
+            "review_record": str(review_path),
+            "evaluation_gate_result_search": str(gate_path),
+        },
+    )
+    path = output / "score.json"
+    path.write_text(
+        json.dumps(score.model_dump(mode="json"), indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _write_candidate_node(
+    run_dir: Path,
+    candidate_id: str,
+    *,
+    status: str,
+    score_path: Path | None,
+    candidate_record_path: Path | None,
+) -> None:
+    store = CandidateStore(run_dir)
+    store.upsert(
+        RunnerNode(
+            node_id=candidate_id,
+            sequence=len(store.nodes),
+            generation=0,
+            candidate_ref="builtin:no_order",
+            source_kind="builtin",
+            family="direct_policy",
+            representation="no_order",
+            policy_search_representation="direct_policy",
+            mutation_kind="seed",
+            diversity_key="direct_policy:no_order",
+            hypothesis=f"{candidate_id} hypothesis",
+            status=status,
+            primary_metric=95.0 if score_path is not None else None,
+            failure_category="timeout" if status == "failed" else None,
+            evaluator_candidate_id=f"eval_{candidate_id}" if score_path is not None else None,
+            score_path=str(score_path) if score_path is not None else None,
+            candidate_record_path=(
+                str(candidate_record_path) if candidate_record_path is not None else None
+            ),
+            run_dir=str(score_path.parent) if score_path is not None else None,
+            prompt_summary="Promotion seed IDs are withheld.",
+            runtime_sec=1.0 if score_path is not None else None,
+            peak_memory_bytes=2048 if score_path is not None else None,
+            expected_device="cpu",
+        )
+    )
+
+
+def _write_experiment_evidence(run_dir: Path, candidate_id: str) -> None:
+    store = ExperimentTreeStore(run_dir, resume=False)
+    for node_type, seed_split in (
+        ("ablation", "validation"),
+        ("replication", "promotion"),
+        ("aggregation", "promotion"),
+    ):
+        store.upsert(
+            ExperimentTreeNode(
+                node_id=f"exp_{node_type}_{candidate_id}",
+                node_type=node_type,
+                status="passed",
+                candidate_node_id=candidate_id,
+                evaluator_candidate_id=f"eval_{candidate_id}",
+                candidate_ref="builtin:no_order",
+                hypothesis=f"{node_type} evidence",
+                gate_name="held_out_promotion" if seed_split == "promotion" else "validation",
+                seed_split=seed_split,
+                scenario="baseline_structure",
+                metrics={"mean_total_cost": 95.0},
+                baseline_comparisons=[
+                    {
+                        "baseline_id": "ss_policy_baseline",
+                        "delta_mean_total_cost": -6.0,
+                        "percent_delta_mean_total_cost": -6.0,
+                        "common_random_numbers": True,
+                    }
+                ],
+                kpi_guardrails={"fill_rate": {"status": "preserved"}},
+            )
+        )
+
+
+def _write_yaml(path: Path, payload: dict) -> Path:
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    return path

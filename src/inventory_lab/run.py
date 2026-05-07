@@ -1045,6 +1045,7 @@ def run_discover_plan_candidates(
     combine: bool = True,
     user_preference_tags: list[str] | None = None,
     baseline_pack: str | Path | None = None,
+    interactive: bool = False,
     nat_mode: str | None = None,
     nat_workflow_config: str | Path | None = None,
 ) -> Any:
@@ -1060,8 +1061,47 @@ def run_discover_plan_candidates(
         combine=combine,
         user_preference_tags=user_preference_tags,
         baseline_pack=Path(baseline_pack) if baseline_pack is not None else None,
+        interactive=interactive,
         nat_mode=_normalize_nat_mode(nat_mode),
         nat_workflow_config=Path(nat_workflow_config) if nat_workflow_config is not None else None,
+    )
+
+
+def run_discover_analyze(
+    run_dir: Path,
+    *,
+    candidate_ids: list[str] | None = None,
+    all_evaluated: bool = False,
+    human_notes: str | None = None,
+) -> Any:
+    """Write Phase 8 analysis reports and solution-memory records."""
+    from inventory_lab.discovery.analysis import run_discover_analyze as _run
+
+    return _run(
+        Path(run_dir),
+        candidate_ids=candidate_ids,
+        all_evaluated=all_evaluated,
+        human_notes=human_notes,
+    )
+
+
+def run_discover_human_decision(
+    run_dir: Path,
+    *,
+    candidate_id: str,
+    decision: str,
+    reviewer: str,
+    rationale: str,
+) -> Any:
+    """Record an explicit Phase 8 human accept/reject decision."""
+    from inventory_lab.discovery.human_interaction import record_human_decision
+
+    return record_human_decision(
+        Path(run_dir),
+        candidate_id=candidate_id,
+        decision=decision,  # type: ignore[arg-type]
+        reviewer=reviewer,
+        rationale=rationale,
     )
 
 
@@ -1192,8 +1232,10 @@ def run_sweep(
 
 __all__ = [
     "run_baseline",
+    "run_discover_analyze",
     "run_discover_baseline",
     "run_discover_evaluate",
+    "run_discover_human_decision",
     "run_discover_plan_candidates",
     "run_discover_review",
     "run_discover_suggest",

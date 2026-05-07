@@ -281,6 +281,17 @@ uv run inventory-lab discover-run configs/discovery/baseline.yaml \
   --max-workers 2 \
   --resume
 
+# Analyze every retained candidate attempt and append solution memory.
+uv run inventory-lab discover-analyze artifacts/discovery/ts1_run
+
+# Record an explicit human accept/reject decision after review.
+uv run inventory-lab discover-human-decision \
+  artifacts/discovery/ts1_run \
+  candidate_node_id \
+  --decision accepted \
+  --reviewer local_reviewer \
+  --rationale "Accepted after reviewing held-out aggregate evidence."
+
 # Build a human-review package for a champion candidate.
 uv run inventory-lab discover-promote \
   artifacts/discovery/ts1_run \
@@ -295,7 +306,11 @@ Discovery outputs include:
 - `automated_review.json`
 - `run_summary.json`
 - `throughput_summary.json`
+- `analysis_summary.json`
+- `solution_database.jsonl` and `solution_database_index.json`
+- `human_decisions/*.json` when explicit human decisions are recorded
 - per-candidate `score.json` and `candidate_record.json`
+- per-candidate `analysis_report.json` and `report.md`
 - promotion `champion_review.json` and `champion_pr.md`
 
 The first serious ranking target is TS1 (`test_structure_1`). The
@@ -369,6 +384,12 @@ A typical researcher path through the repo:
 8. Promote only artifact-backed candidates for human review.
 
    ```bash
+   uv run inventory-lab discover-analyze artifacts/discovery/ts1_run
+   uv run inventory-lab discover-human-decision \
+     artifacts/discovery/ts1_run candidate_node_id \
+     --decision accepted \
+     --reviewer local_reviewer \
+     --rationale "Accepted after reviewing held-out aggregate evidence."
    uv run inventory-lab discover-promote artifacts/discovery/ts1_run candidate_node_id
    ```
 

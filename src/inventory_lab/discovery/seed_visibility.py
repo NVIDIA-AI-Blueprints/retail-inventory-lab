@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-_INT_TOKEN_RE = re.compile(r"(?<![0-9A-Za-z._-])\d+(?![0-9A-Za-z._-])")
+_INT_TOKEN_RE = re.compile(r"(?<![0-9A-Za-z._-])\d+(?![0-9A-Za-z_-]|\.\d)")
 
 
 def find_seed_id_leaks(value: Any, seed_ids: Iterable[int]) -> list[int]:
