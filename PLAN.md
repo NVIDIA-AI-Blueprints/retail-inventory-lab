@@ -2,19 +2,20 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 5: Prompt And Task Packet Generation
+**Current Phase:** Phase 6: Hard Review Gate
 
-**Current Status:** Completed. Phase 5 acceptance criteria passed with
-reproducible, seed-redacted prompt artifacts, `CodingTaskPacket` generation,
-candidate-local mutation-surface enforcement, selector/runner/CLI integration,
-and no simulator/evaluator/rollout semantic changes. Phase 6 is waiting for
-explicit human approval to start.
+**Current Status:** Completed. Phase 6 acceptance criteria passed with
+first-class `ReviewRecord` artifacts for accepted and rejected candidates,
+standalone `discover-review` command support, hard-review gate integration in
+`discover-evaluate`, conservative simulator/evaluator boundary scanning,
+hidden-seed redaction, and legacy compatibility mode for diagnostic bypass.
+Phase 7 is waiting for explicit human approval to start.
 
 **Temporary Config Reminder:** `configs/simulator/gpu_batched.yaml` is currently
 set to `device: cpu` for CPU-only validation. Change it back to the GPU target
 before running GPU-backed baseline/discovery experiments.
 
-**Next Phase:** Phase 6: Hard Review Gate
+**Next Phase:** Phase 7: Evaluation Cascade And Multi-Objective Scoring
 
 **Tracking Rule:** Update the phase table and each phase status as work lands.
 Do not mark a phase complete until its acceptance criteria and validation
@@ -303,7 +304,7 @@ Config changes:
 | Phase 3: Ideas, Selector, Combination | Completed | Local idea, selector, and combination artifacts now flow through standalone commands and resume-aware discovery runner candidate planning. |
 | Phase 4: NAT Optional Layer | Completed | Optional NAT configs, offline adapters, traces, permission checks, and fallback behavior landed without changing simulator/evaluator semantics. |
 | Phase 5: Prompt And Task Packet Generation | Completed | Seed-redacted prompt and task-packet artifacts now flow through candidate planning and runner outputs. |
-| Phase 6: Hard Review Gate | Pending | Expands existing static scan/runtime guard into review records. |
+| Phase 6: Hard Review Gate | Completed | `discover-review` and `discover-evaluate` now write hard-review records before simulation. |
 | Phase 7: Evaluation Cascade And Multi-Objective Scoring | Pending | Builds on review records and gate artifacts. |
 | Phase 8: Analysis, Solution Memory, Promotion, Human Interaction | Pending | Final integration and tracking phase. |
 
@@ -444,9 +445,15 @@ Config changes:
 
 ### Phase 6: Hard Review Gate
 
-- Status: Pending.
+- Status: Completed.
 - Goal: make review a first-class pre-simulation artifact and expand hard
   rejection coverage.
+- Completion evidence: `src/inventory_lab/discovery/review.py`,
+  `inventory-lab discover-review`, evaluator hard-review gate integration,
+  expanded `src/inventory_lab/discovery/static_scan.py` checks, and
+  `tests/regression/test_discovery_review.py`; passing focused Phase 6 tests,
+  evaluator/runtime guard regression tests, discovery docs check, collect-only,
+  lint, and non-GPU/non-slow closeout validation.
 - Files likely to change: new `review.py`, `static_scan.py`,
   `runtime_guard.py`, `evaluator.py`, `tests/regression/test_discovery_review.py`.
 - Tests to add: syntax, import allow-list, interface conformance,

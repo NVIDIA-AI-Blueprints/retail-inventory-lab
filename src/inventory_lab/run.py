@@ -933,6 +933,7 @@ def run_discover_evaluate(
     candidate: str,
     output: str | Path,
     gate: str | None = None,
+    legacy_review_compatibility: bool = False,
 ) -> Any:
     """Run the Phase 1 deterministic discovery evaluator."""
     from inventory_lab.discovery.evaluator import run_discover_evaluate as _run
@@ -942,6 +943,27 @@ def run_discover_evaluate(
         candidate=candidate,
         output=Path(output),
         gate_name=gate,
+        legacy_review_compatibility=legacy_review_compatibility,
+    )
+
+
+def run_discover_review(
+    discovery_yaml: Path,
+    *,
+    candidate: str,
+    output: str | Path,
+    gate: str | None = None,
+    task_packet_id: str | None = None,
+) -> Any:
+    """Run the Phase 6 pre-simulation discovery review gate."""
+    from inventory_lab.discovery.review import run_discover_review as _run
+
+    return _run(
+        discovery_yaml,
+        candidate=candidate,
+        output=Path(output),
+        gate_name=gate,
+        task_packet_id=task_packet_id,
     )
 
 
@@ -1171,6 +1193,7 @@ __all__ = [
     "run_discover_baseline",
     "run_discover_evaluate",
     "run_discover_plan_candidates",
+    "run_discover_review",
     "run_discover_suggest",
     "run_discovery_promote",
     "run_discovery_runner",

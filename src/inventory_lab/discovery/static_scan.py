@@ -47,6 +47,25 @@ _IMPLICIT_ALLOWED_MODULES = frozenset(
         "inventory_lab.discovery.representations",
     }
 )
+_FORBIDDEN_INVENTORY_LAB_MODULE_PREFIXES = frozenset(
+    {
+        "inventory_lab.config",
+        "inventory_lab.discovery.artifacts",
+        "inventory_lab.discovery.baseline",
+        "inventory_lab.discovery.evaluator",
+        "inventory_lab.discovery.promotion",
+        "inventory_lab.discovery.runner",
+        "inventory_lab.discovery.runtime_guard",
+        "inventory_lab.discovery.seed_visibility",
+        "inventory_lab.discovery.static_scan",
+        "inventory_lab.envs",
+        "inventory_lab.evaluation",
+        "inventory_lab.graph",
+        "inventory_lab.policies",
+        "inventory_lab.run",
+        "inventory_lab.sim",
+    }
+)
 _FORBIDDEN_ATTRS = frozenset({"cpu", "numpy", "item", "tolist"})
 _TENSOR_ARG_NAMES = frozenset({"action", "actions", "obs", "observation"})
 _TENSOR_METADATA_METHODS = frozenset({"dim", "numel", "size"})
@@ -186,6 +205,18 @@ def scan_candidate_file(
                         line=node.lineno,
                     )
                 )
+            continue
+
+        if isinstance(node, ast.If | ast.While | ast.Assert) and _is_tensor_expression(
+            node.test, tensor_context
+        ):
+            findings.append(
+                StaticFinding(
+                    category="hidden_cpu_sync",
+                    message="tensor value used as a Python truth value",
+                    line=node.lineno,
+                )
+            )
 
     return StaticScanResult(passed=not findings, findings=findings)
 
@@ -262,6 +293,10 @@ def _is_tensor_expression(node: ast.AST | None, context: _TensorContext) -> bool
         )
     if isinstance(node, ast.BoolOp):
         return any(_is_tensor_expression(value, context) for value in node.values)
+    if isinstance(node, ast.Compare):
+        return _is_tensor_expression(node.left, context) or any(
+            _is_tensor_expression(comparator, context) for comparator in node.comparators
+        )
     if isinstance(node, ast.IfExp):
         return _is_tensor_expression(node.body, context) or _is_tensor_expression(
             node.orelse, context
@@ -335,6 +370,15 @@ def _check_import(
 ) -> None:
     if not module:
         return
+    if _is_forbidden_inventory_lab_module(module):
+        findings.append(
+            StaticFinding(
+                category="semantic_drift",
+                message=f"candidate import '{module}' crosses simulator/evaluator boundary",
+                line=line,
+            )
+        )
+        return
     root = module.split(".", 1)[0]
     if root in _FORBIDDEN_IMPORT_ROOTS:
         findings.append(
@@ -353,6 +397,13 @@ def _check_import(
             message=f"import '{module}' is not in candidate allowed_imports",
             line=line,
         )
+    )
+
+
+def _is_forbidden_inventory_lab_module(module: str) -> bool:
+    return any(
+        module == prefix or module.startswith(f"{prefix}.")
+        for prefix in _FORBIDDEN_INVENTORY_LAB_MODULE_PREFIXES
     )
 
 

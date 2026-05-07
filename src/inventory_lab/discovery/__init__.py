@@ -68,6 +68,7 @@ from .promotion import (
     build_champion_promotion_package,
 )
 from .representations import decode_candidate_action
+from .review import DiscoveryReviewResult, run_discover_review
 from .runner import DiscoveryRunnerResult, run_discovery_runner
 from .selector import (
     EvidenceBackedSelector,
@@ -101,6 +102,7 @@ __all__ = [
     "DiscoveryBaselineResult",
     "DiscoveryEvaluateResult",
     "DiscoveryPlanCandidatesResult",
+    "DiscoveryReviewResult",
     "DiscoveryRunnerResult",
     "DiscoveryScore",
     "DiscoverySuggestResult",
@@ -143,6 +145,7 @@ __all__ = [
     "run_discover_baseline",
     "run_discover_evaluate",
     "run_discover_plan_candidates",
+    "run_discover_review",
     "run_discover_suggest",
     "run_discovery_runner",
     "validate_nat_permissions",

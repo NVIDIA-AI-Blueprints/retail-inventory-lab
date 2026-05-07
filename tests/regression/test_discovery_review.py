@@ -1,0 +1,247 @@
+"""Phase 6 discovery hard-review gate tests."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from inventory_lab.config.discovery import DiscoveryCandidateConfig
+from inventory_lab.discovery.evaluator import run_discover_evaluate
+from inventory_lab.discovery.review import run_discover_review
+from inventory_lab.discovery.static_scan import scan_candidate_file
+from tests.regression.test_discovery_evaluator import (
+    _candidate_file,
+    _discovery_config,
+    _zero_candidate,
+)
+
+
+def test_discover_review_accepts_candidate_without_simulation(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    candidate = _zero_candidate(tmp_path)
+
+    result = run_discover_review(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "review_run",
+        task_packet_id="task_packet_test",
+    )
+
+    assert result.review_record.review_status == "accepted"
+    assert result.review_record.task_packet_id == "task_packet_test"
+    assert result.review_record.candidate_metadata_complete is True
+    assert result.review_record.no_simulator_semantic_changes is True
+    assert result.review_record.no_evaluator_loopholes is True
+    assert result.review_record.no_hidden_seed_access is True
+    assert result.review_record.no_hidden_cpu_sync is True
+    assert result.review_path.exists()
+    assert not (result.run_dir / "score.json").exists()
+
+
+def test_discover_review_rejects_hidden_cpu_sync(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        if observation.sum() > 0:
+            return torch.ones(
+                observation.shape[0],
+                context.action_dim,
+                dtype=torch.float32,
+                device=observation.device,
+            )
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+    )
+
+    result = run_discover_review(config, candidate=str(candidate), output=tmp_path / "reject")
+
+    assert result.review_record.review_status == "rejected"
+    assert result.review_record.failure_categories == ["hidden_cpu_sync"]
+    assert result.review_record.no_hidden_cpu_sync is False
+    assert result.review_record.check_results["static_scan"]["status"] == "failed"
+
+
+def test_discover_review_rejects_hidden_seed_without_leaking_id(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+# Forbidden candidate-visible hidden promotion seed: 999991
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+    )
+
+    result = run_discover_review(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "hidden_seed_review",
+    )
+
+    payload = result.review_path.read_text(encoding="utf-8")
+    assert result.review_record.review_status == "rejected"
+    assert result.review_record.failure_categories == ["hidden_seed_access"]
+    assert result.review_record.no_hidden_seed_access is False
+    assert "999991" not in payload
+
+
+def test_discover_evaluate_writes_rejected_review_before_simulation(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim + 1,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+    )
+
+    result = run_discover_evaluate(config, candidate=str(candidate), output=tmp_path / "eval")
+
+    review_path = Path(result.score.artifacts["review_record"])
+    review_payload = json.loads(review_path.read_text(encoding="utf-8"))
+    assert result.score.status == "failed"
+    assert result.score.failure_category == "shape_or_device_mismatch"
+    assert result.score.gates[-1].name == "hard_review"
+    assert review_payload["review_status"] == "rejected"
+    assert review_payload["failure_categories"] == ["shape_or_device_mismatch"]
+    assert "candidate_summary" not in result.score.artifacts
+    assert "baseline_summary" not in result.score.artifacts
+
+
+def test_discover_evaluate_legacy_review_compatibility_skips_review_gate(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path)
+    candidate = _zero_candidate(tmp_path)
+
+    result = run_discover_evaluate(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "legacy",
+        legacy_review_compatibility=True,
+    )
+
+    assert result.score.status == "passed"
+    assert "review_record" not in result.score.artifacts
+    assert "hard_review" not in [gate.name for gate in result.score.gates]
+
+
+def test_static_scan_rejects_tensor_truthiness_and_simulator_imports(
+    tmp_path: Path,
+) -> None:
+    truthy_dir = tmp_path / "truthy"
+    sim_import_dir = tmp_path / "sim_import"
+    truthy_dir.mkdir()
+    sim_import_dir.mkdir()
+    truthy_candidate = _candidate_file(
+        truthy_dir,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        if observation:
+            return torch.ones(
+                observation.shape[0],
+                context.action_dim,
+                dtype=torch.float32,
+                device=observation.device,
+            )
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+    )
+    sim_import_candidate = _candidate_file(
+        sim_import_dir,
+        """
+from inventory_lab.sim.transition import step
+
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        del step
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+    )
+    candidate_config = DiscoveryCandidateConfig(
+        family="direct_policy",
+        representations=["direct_policy"],
+        action_shape="(B, 37)",
+        allowed_imports=["torch", "inventory_lab.sim.transition"],
+        mutation_scope=["candidate_policy"],
+    )
+
+    truthy_result = scan_candidate_file(truthy_candidate, candidate_config)
+    sim_import_result = scan_candidate_file(sim_import_candidate, candidate_config)
+
+    assert not truthy_result.passed
+    assert truthy_result.findings[0].category == "hidden_cpu_sync"
+    assert not sim_import_result.passed
+    assert sim_import_result.findings[0].category == "semantic_drift"
