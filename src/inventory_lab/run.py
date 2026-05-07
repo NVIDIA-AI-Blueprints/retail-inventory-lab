@@ -987,6 +987,50 @@ def run_discovery_runner(
     )
 
 
+def run_discover_suggest(
+    discovery_yaml: Path,
+    *,
+    output: str | Path,
+    baseline_pack: str | Path | None = None,
+    idea_budget: int = 4,
+    user_preference_tags: list[str] | None = None,
+) -> Any:
+    """Write local fallback idea artifacts for Phase 3 discovery."""
+    from inventory_lab.discovery.ideas import run_discover_suggest as _run
+
+    return _run(
+        discovery_yaml,
+        output=Path(output),
+        baseline_pack=Path(baseline_pack) if baseline_pack is not None else None,
+        idea_budget=idea_budget,
+        user_preference_tags=user_preference_tags or [],
+    )
+
+
+def run_discover_plan_candidates(
+    discovery_yaml: Path,
+    *,
+    run_dir: str | Path,
+    idea_ids: list[str] | None = None,
+    idea_budget: int = 4,
+    candidate_budget: int = 4,
+    combine: bool = True,
+    user_preference_tags: list[str] | None = None,
+) -> Any:
+    """Write local selector and optional combination artifacts for Phase 3."""
+    from inventory_lab.discovery.planning import run_discover_plan_candidates as _run
+
+    return _run(
+        discovery_yaml,
+        run_dir=Path(run_dir),
+        idea_ids=idea_ids,
+        idea_budget=idea_budget,
+        candidate_budget=candidate_budget,
+        combine=combine,
+        user_preference_tags=user_preference_tags,
+    )
+
+
 def run_discovery_promote(
     run_dir: Path,
     *,
@@ -1107,6 +1151,8 @@ __all__ = [
     "run_baseline",
     "run_discover_baseline",
     "run_discover_evaluate",
+    "run_discover_plan_candidates",
+    "run_discover_suggest",
     "run_discovery_promote",
     "run_discovery_runner",
     "run_evaluate",

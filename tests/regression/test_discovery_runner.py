@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import threading
 import time
@@ -14,6 +15,7 @@ from inventory_lab.discovery.evaluator import DiscoveryEvaluateResult, load_disc
 from inventory_lab.discovery.models import (
     CandidateBudgets,
     CandidateHashes,
+    CandidateLineage,
     CandidateRecord,
     DiscoveryScore,
 )
@@ -150,6 +152,8 @@ class _FakeEvaluator:
         output.mkdir(parents=True, exist_ok=True)
         sequence = len(self.calls)
         self.calls.append(candidate)
+        metadata = _candidate_metadata(candidate)
+        lineage = metadata.get("lineage") if isinstance(metadata.get("lineage"), dict) else {}
         score_path = output / "score.json"
         record_path = output / "candidate_record.json"
         score = DiscoveryScore(
@@ -171,9 +175,12 @@ class _FakeEvaluator:
         record = CandidateRecord(
             candidate_id=score.candidate_id,
             family="direct_policy",
-            representation="stub",
-            policy_search_representation="stub",
-            hypothesis="fake evaluator record",
+            representation=str(metadata.get("representation", "stub")),
+            policy_search_representation=str(
+                metadata.get("policy_search_representation", metadata.get("representation", "stub"))
+            ),
+            hypothesis=str(metadata.get("hypothesis", "fake evaluator record")),
+            lineage=CandidateLineage(**lineage),
             hashes=CandidateHashes(
                 candidate_code=f"code_{sequence}",
                 candidate_config=f"config_{sequence}",
@@ -183,6 +190,10 @@ class _FakeEvaluator:
             allowed_imports=["torch"],
             mutation_scope=["candidate_policy", "candidate_config"],
             budgets=CandidateBudgets(timeout_sec=5, memory_bytes=-1, device="cpu"),
+            idea_ids=list(metadata.get("idea_ids", [])),
+            selector_decision_id=metadata.get("selector_decision_id"),
+            combination_plan_id=metadata.get("combination_plan_id"),
+            ablation_arm_id=metadata.get("ablation_arm_id"),
             prompt_summary="Scenario baseline_structure; Promotion seed IDs are withheld.",
             artifact_paths={"score": str(score_path), "run_dir": str(output)},
         )
@@ -298,6 +309,11 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert len(evaluator.calls) == 100
     assert result.store_path.exists()
     assert result.summary_path.exists()
+    assert result.idea_paths
+    assert result.selector_decision_path is not None
+    assert result.selector_decision_path.exists()
+    assert result.combination_plan_path is not None
+    assert result.combination_plan_path.exists()
 
     mutation_kinds = {node.mutation_kind for node in result.nodes}
     assert {"param_mutation", "template_mutation", "config_search", "repair", "llm_edit"} <= (
@@ -313,6 +329,11 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert journal_events.count("candidate_evaluated") == 100
     assert "999991" not in json.dumps(result.prompt_context, sort_keys=True)
     assert "999992" not in json.dumps(result.prompt_context, sort_keys=True)
+    summary = json.loads(result.summary_path.read_text(encoding="utf-8"))
+    assert summary["phase3_artifacts"]["selected_idea_ids"]
+    assert summary["phase3_artifacts"]["selector_decision_path"] == str(
+        result.selector_decision_path
+    )
 
     resumed = run_discovery_runner(
         config,
@@ -324,6 +345,52 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
 
     assert len([node for node in resumed.nodes if node.evaluated]) == 100
     assert len(evaluator.calls) == 100
+
+
+def test_runner_resume_uses_selector_combination_artifacts_for_new_candidates(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path)
+    evaluator = _FakeEvaluator()
+    run_dir = tmp_path / "phase3_resume_runner"
+
+    first = run_discovery_runner(
+        config,
+        output=run_dir,
+        max_candidates=8,
+        gate_name="tiny_invariant_rollout",
+        evaluate_fn=evaluator,
+    )
+
+    assert first.selector_decision_path is not None
+    assert first.combination_plan_path is not None
+
+    resumed = run_discovery_runner(
+        config,
+        output=run_dir,
+        max_candidates=10,
+        gate_name="tiny_invariant_rollout",
+        evaluate_fn=evaluator,
+    )
+
+    new_nodes = [node for node in resumed.nodes if node.sequence >= 8]
+    assert len(new_nodes) == 2
+    assert all(node.idea_ids for node in new_nodes)
+    assert all(node.selector_decision_id is not None for node in new_nodes)
+    assert all(node.combination_plan_id is not None for node in new_nodes)
+    assert all(node.ablation_arm_id is not None for node in new_nodes)
+    assert {node.mutation_kind for node in new_nodes} <= {"ablation", "combination"}
+
+    for node in new_nodes:
+        assert node.candidate_record_path is not None
+        record = CandidateRecord.model_validate(
+            json.loads(Path(node.candidate_record_path).read_text(encoding="utf-8"))
+        )
+        assert record.idea_ids == node.idea_ids
+        assert record.selector_decision_id == node.selector_decision_id
+        assert record.combination_plan_id == node.combination_plan_id
+        assert record.ablation_arm_id == node.ablation_arm_id
+        assert record.lineage.idea_ids == node.idea_ids
 
 
 def test_runner_local_concurrency_writes_throughput_and_resumes(tmp_path: Path) -> None:
@@ -486,3 +553,21 @@ def _node(node_id: str, sequence: int, representation: str, metric: float) -> Ru
         status="passed",
         primary_metric=metric,
     )
+
+
+def _candidate_metadata(candidate: str) -> dict:
+    path = Path(candidate)
+    if not path.exists():
+        return {}
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        if any(
+            isinstance(target, ast.Name) and target.id == "CANDIDATE_METADATA"
+            for target in node.targets
+        ):
+            value = ast.literal_eval(node.value)
+            if isinstance(value, dict):
+                return value
+    return {}

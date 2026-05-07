@@ -109,6 +109,10 @@ class CandidateLineage(BaseModel):
 
     parent_ids: list[str] = Field(default_factory=list)
     mutation_kind: str = "seed"
+    idea_ids: list[str] = Field(default_factory=list)
+    selector_decision_id: str | None = None
+    combination_plan_id: str | None = None
+    ablation_arm_id: str | None = None
 
 
 class CandidateHashes(BaseModel):
@@ -227,6 +231,10 @@ class CandidateRecord(BaseModel):
     expected_device: str | None = None
     training_config_snapshot: str | None = None
     checkpoint_path: str | None = None
+    idea_ids: list[str] = Field(default_factory=list)
+    selector_decision_id: str | None = None
+    combination_plan_id: str | None = None
+    ablation_arm_id: str | None = None
     prompt_summary: str
     artifact_paths: dict[str, str] = Field(default_factory=dict)
 

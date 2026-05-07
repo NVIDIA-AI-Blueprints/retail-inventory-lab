@@ -2,16 +2,18 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 2: Baseline Intake
+**Current Phase:** Phase 3: Ideas, Selector, Combination
 
-**Current Status:** Completed. Phase 2 acceptance criteria passed on CPU-only
-validation; Phase 3 is waiting for explicit human approval to start.
+**Current Status:** Completed. Phase 3 acceptance criteria passed with local
+idea artifacts, evidence-backed selector decisions, compatible combination
+plans with ablation lineage, runner resume wiring, CLI coverage, and non-GPU
+closeout validation. Phase 4 is waiting for explicit human approval to start.
 
 **Temporary Config Reminder:** `configs/simulator/gpu_batched.yaml` is currently
 set to `device: cpu` for CPU-only validation. Change it back to the GPU target
 before running GPU-backed baseline/discovery experiments.
 
-**Next Phase:** Phase 3: Ideas, Selector, Combination
+**Next Phase:** Phase 4: NAT Optional Layer
 
 **Tracking Rule:** Update the phase table and each phase status as work lands.
 Do not mark a phase complete until its acceptance criteria and validation
@@ -297,7 +299,7 @@ Config changes:
 | Phase 0: Planning And Architecture Split | Completed | Architecture moved to `docs/multi-agent-architecture.md`; tracking plan updated. |
 | Phase 1: Schema And Artifact Store | Completed | Pydantic record schemas, JSON/JSONL artifact helpers, hidden-seed leak scanning, and compatibility tests landed. |
 | Phase 2: Baseline Intake | Completed | `discover-baseline` writes reproducible, NAT-free baseline evidence packs with score, resolved config, command, budget, and seed-redacted artifacts. |
-| Phase 3: Ideas, Selector, Combination | Pending | Depends on Phase 1 records and Phase 2 baseline packs. |
+| Phase 3: Ideas, Selector, Combination | Completed | Local idea, selector, and combination artifacts now flow through standalone commands and resume-aware discovery runner candidate planning. |
 | Phase 4: NAT Optional Layer | Pending | Depends on stable local artifact/tool contracts. |
 | Phase 5: Prompt And Task Packet Generation | Pending | Depends on ideas, selector, and NAT/fallback adapters. |
 | Phase 6: Hard Review Gate | Pending | Expands existing static scan/runtime guard into review records. |
@@ -358,7 +360,7 @@ Config changes:
 
 ### Phase 3: Ideas, Selector, Combination
 
-- Status: Pending.
+- Status: Completed.
 - Goal: store ideas separately, add non-greedy selector decisions, and support
   compatible idea combinations with lineage and ablation plans.
 - Files likely to change: new `ideas.py`, `selector.py`, `combination.py`,
@@ -370,8 +372,19 @@ Config changes:
   diversity niches, near misses, interesting failures, and user preferences.
 - Validation commands: `uv run python -m pytest tests/regression/test_discovery_ideas_selector.py`;
   `uv run python -m pytest tests/regression/test_discovery_runner.py`.
-- Risks: selector overfitting to thin evidence; keep first scoring transparent
-  and artifact-backed.
+- Completion evidence: `src/inventory_lab/discovery/ideas.py`,
+  `selector.py`, `combination.py`, and `planning.py` add NAT-free idea,
+  selector, and combination artifacts; `src/inventory_lab/discovery/runner.py`
+  writes Phase 3 artifacts and resumes new candidates with idea, selector,
+  combination, and ablation lineage; `inventory-lab discover-suggest` and
+  `inventory-lab discover-plan-candidates` expose local command paths; Phase 3
+  regression and CLI tests cover hidden-seed scanning, selector evidence
+  contexts, conflict rejection, ablation plans, standalone artifacts, and
+  resume lineage. Closeout validation passed with collect-only, lint, discovery
+  docs, focused discovery/CLI coverage, and non-GPU broad pytest.
+- Risks: selector overfitting to thin evidence; mitigated by transparent,
+  artifact-backed rationale and retained diversity, Pareto, near-miss,
+  interesting-failure, and user-preference contexts.
 
 ### Phase 4: NAT Optional Layer
 
