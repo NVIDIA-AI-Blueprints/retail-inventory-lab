@@ -1,14 +1,8 @@
-# Plan: Automated Discovery With Human-Gated Promotion
-
-This plan is the compact execution index for agents. Detailed contracts remain
-in the referenced docs and code; do not duplicate those specs here.
+# Plan: OpenCode Candidate Harness as Narrow NAT Functions
 
 ## Current Phase
 
-**Current Phase: Phase 6 - Scale, Reproducibility, And Operations Hardening `[x]`**
-
-Phase 6 - Scale, Reproducibility, And Operations Hardening is complete as of
-2026-05-12. No later roadmap phase is approved to start.
+**Current Phase: Phase 0 - Plan and docs alignment**
 
 Status convention:
 
@@ -18,602 +12,279 @@ Status convention:
 
 When completing a phase:
 
-1. Change its checkbox to `[x]`.
-2. Add a short completion note under that phase.
-3. Keep the top **Current Phase** marker on the completed phase and name the
-   next incomplete phase that is waiting for human approval.
-4. Record validation commands run and known gaps.
-
-Do not start a later implementation phase unless all earlier phases are marked
-complete, or a human explicitly approves the phase jump.
-
-## Agent Execution Rules
-
-- Read `docs/agent_governance.md` first, then this file, then the docs listed
-  under the active phase.
-- Work only on the current phase. Keep changes scoped to that phase's objective.
-- The simulator remains the source of truth for transitions, stochastic
-  processes, feasibility, costs, rewards, KPIs, and final ranking.
-- Agents and NAT workflows may propose, plan, critique, diagnose, repair, and
-  draft, but must not run inside simulator, rollout, training, or evaluator hot
-  paths.
-- Candidate code/config changes stay candidate-local unless a human opens an
-  explicit simulator-modeling phase with MDP impact review.
-- Keep search, validation, and hidden promotion seed splits separate. Hidden
-  promotion seed IDs, hidden stress paths, and per-seed promotion traces must
-  never appear in prompts, task packets, candidate-visible summaries, solution
-  memory, reports, NAT traces, or candidate artifacts.
-- Automation may recommend promotion readiness and draft review material, but it
-  must not create `HumanDecisionRecord` artifacts, mark candidates as
-  `champion` or `human_accepted`, synthesize human decisions, approve PRs,
-  merge code, or change simulator/evaluator semantics.
+1. Mark the phase `[x]`.
+2. Add a short completion note.
+3. Move **Current Phase** to the next incomplete phase.
+4. Record validation commands and known gaps.
 
 ## Objective
 
-Build an unattended Discovery Mode that cycles through idea generation,
-candidate planning, candidate-local implementation or mutation, static/review
-gates, evaluation, scientific diagnosis, repair, selection, and solution-memory
-updates.
+Implement an automated candidate-code harness using **OpenCode** for
+candidate-local implementation and repair. NAT orchestrates the workflow through
+narrow registered functions; OpenCode performs coding only inside a controlled
+candidate workspace; the repo harness validates outputs and runs tests.
 
-Final promotion remains human gated.
+The evaluator remains the only authority for simulator rollout, baseline
+comparison, scoring, and promotion evidence. Final promotion remains
+human-gated.
 
-```text
-human intent
--> research program manager
--> automated discovery loop
--> candidate workbench
--> simulator judge
--> scientific diagnosis
--> solution memory
--> promotion package
--> human promotion decision
--> next research cycle
+Reference anchors for this roadmap include `src/inventory_lab/config/discovery.py`,
+`configs/discovery/seeds/`, and `scripts/check_discovery_docs.py`.
+
+## Coding Model
+
+OpenCode should be configured to use:
+
+```yaml
+coding_agent_profile: openai/openai/gpt-5.5
 ```
 
-## Phase 0 - Documentation And Architecture Alignment `[x]`
+## Architecture
 
-Objective: make the roadmap, phase boundaries, and guardrails clear enough for
-each agent to load before executing one phase.
+```mermaid
+flowchart LR
+  natPlan["NAT plan_candidates"] --> taskPacket["CodingTaskPacket"]
+  taskPacket --> natImplement["NAT implement_candidate"]
+  natImplement --> jobManifest["OpenCode job manifest"]
+  jobManifest --> harness["Repo OpenCode harness"]
+  harness --> workspace["Controlled candidate workspace"]
+  workspace --> candidate["candidate.py and metadata"]
+  candidate --> review["discover-review"]
+  review --> evaluator["discover-evaluate"]
+  evaluator --> score["score and candidate_record"]
+  score --> laterNat["NAT analyze or promote later"]
+```
 
-In scope:
+NAT is the orchestration boundary. It may read redacted artifacts, write job
+manifests, record traces, and record harness results through registered
+functions. It must not execute arbitrary shell commands or synthesize native
+fallback outputs when live NAT execution is unavailable.
 
-- Align this plan with `docs/agent_governance.md`.
-- Keep Discovery Mode vs Promotion Mode and human-gated promotion rules explicit.
-- Point agents to the canonical discovery, multi-agent, simulator, config, and
-  seed-redaction contracts.
-- Keep seed-bundle ownership explicit through `configs/discovery/seeds/`.
+OpenCode is the coding boundary. It may edit candidate-local files inside the
+controlled workspace only. It must not edit simulator, evaluator, graph/config,
+demand, lead-time, supplier, rollout, cost, reward, KPI, seed, or promotion
+logic.
 
-Out of scope:
+The repo harness is the validation boundary. It prepares the workspace, invokes
+OpenCode with a fixed config/env-driven command, collects and validates outputs,
+then invokes existing review and evaluator paths.
 
-- Implementing automation behavior.
-- Marking existing code paths complete without evidence.
+## Non-Negotiable Constraints
 
-Primary references:
+- Simulator semantics remain the source of truth.
+- Candidate-facing changes must preserve the MDP declaration rules in
+  `docs/agent_governance.md` and
+  `docs/algorithmic-discovery/discovery-subsystem.md`.
+- Hidden promotion seeds and hidden stress scenarios must never enter OpenCode
+  prompts, job manifests, traces, logs, candidate files, or candidate-visible
+  paths.
+- OpenCode must run with a controlled working directory, constrained
+  environment, explicit timeout, and explicit output allowlist.
+- The harness must fail closed on missing NAT, missing OpenCode, missing
+  artifacts, invalid traces, failed redaction, invalid candidate metadata,
+  forbidden imports, hidden seed leaks, path traversal, symlinks, or edits
+  outside the candidate workspace.
+- Live OpenCode/NAT failures are integration gaps, not permission to fall back
+  to heuristic candidate generation.
+- Final promotion remains human-gated and based on evaluator artifacts only.
 
-- `docs/agent_governance.md`
-- `docs/algorithmic-discovery/discovery-subsystem.md`
-- `docs/multi-agent-architecture.md`
-- `docs/math_appendix.md`
-- `docs/config_schema.md`
-- `docs/agents.md`
-- `configs/discovery/seeds/`
+## Phases
 
-Acceptance:
+### [~] Phase 0 - Plan and docs alignment
 
-- `PLAN.md` is concise, phase-oriented, and has no dangling or incomplete
-  sections.
-- Current-phase workflow and phase-completion rules are explicit.
-- Later phases are small enough for separate agents to execute with bounded
-  context.
-- Seed-bundle references trace to `configs/discovery/seeds/`.
+Write the roadmap into `PLAN.md` and align the documentation around the
+OpenCode/NAT boundary before implementation begins.
 
-Validation:
+Planned work:
 
-- Docs-only review of `PLAN.md`.
-- `uv run python scripts/check_discovery_docs.py`
-- No code tests required unless implementation files are changed.
+- Document that `PLAN.md` is the current phase source for this harness.
+- Update `docs/agents.md` to describe OpenCode as the coding agent profile used
+  through a repo-owned harness, not as a simulator or evaluator authority.
+- Update `docs/algorithmic-discovery/discovery-subsystem.md` with the candidate
+  workspace and artifact handoff contract.
+- Record that `openai/openai/gpt-5.5` is the default
+  `coding_agent_profile`.
 
-Completion note 2026-05-12:
+Completion note:
 
-- Reworked `PLAN.md` into a compact phase-oriented execution index and kept the
-  Phase 0 guardrails aligned with `docs/agent_governance.md`.
-- Preserved explicit Discovery Mode, Promotion Mode, human-gated promotion,
-  seed-redaction, and simulator-source-of-truth boundaries.
-- Pointed agents to canonical discovery, multi-agent, simulator, config, agent,
-  and seed-bundle references.
-- Included the existing code-review skill update that flags stale roadmap phase
-  numbers as review findings.
-- Validation passed:
-  `uv run python scripts/check_discovery_docs.py`;
-  `uv run python -m pytest tests/regression/test_agent_governance_docs.py`;
-  `uv run python -m ruff check src/ tests/`;
-  `uv run python -m pytest --collect-only -q`.
-- Known gaps: no code behavior changed, so no simulator, GPU, evaluator, or
-  discovery runtime tests were required for Phase 0 closeout.
+- Pending. `PLAN.md` has been drafted; docs alignment remains to be done.
 
-## Phase 1 - Automation Policy And Run Contract `[x]`
+Validation commands:
 
-Objective: define the config and CLI contract for unattended discovery without
-starting promotion automation.
+- Not run yet. This phase is documentation-only.
 
-In scope:
+Known gaps:
 
-- Add or align an explicit discovery automation policy with fields for enablement,
-  automation level, candidate/wall-clock/GPU budgets, batch size, planning
-  interval, failure-rate stops, repeated-failure stops, no-improvement stops, and
-  fail-closed promotion permissions.
-- Extend `discover-run` help/config loading additively for adaptive runs.
-- Preserve existing `discover-evaluate`, `discover-run`, and `discover-promote`
-  compatibility.
-- Ensure promotion permissions default to false:
-  `allow_hidden_promotion_gates`, `allow_pr_creation`,
-  `allow_champion_status`, and `allow_human_decision_synthesis`.
+- No OpenCode harness implementation exists yet.
+- No live NAT/OpenCode smoke has been run.
 
-Out of scope:
+### [ ] Phase 1 - Artifact contracts
 
-- Full adaptive search behavior.
-- Agent-authored candidate code changes.
-- Any simulator/evaluator semantic changes.
+Define strict artifact schemas for the OpenCode implementation boundary.
 
-Primary references:
+Planned work:
 
-- `src/inventory_lab/config/discovery.py`
-- `src/inventory_lab/cli.py`
-- `configs/discovery/`
-- `tests/unit/test_config.py`
-- `tests/smoke/test_cli.py`
-- `docs/multi-agent-architecture.md`
+- Add Pydantic models for `OpenCodeJobManifest`, `OpenCodeRunRecord`, and
+  candidate workspace output summaries.
+- Tie every record to `task_packet_id`, `prompt_hash`, input artifact hashes,
+  `coding_agent_profile`, run directory, workspace path, timeout, command
+  template hash, redaction status, and output hashes.
+- Define required outputs: candidate module, candidate metadata, run log,
+  file-hash manifest, OpenCode session/output reference, and validation intent.
+- Preserve the existing `CodingTaskPacket` contract and extend only where a
+  strict artifact field is genuinely needed.
 
-Acceptance:
+Validation commands:
 
-- Automation config validates and rejects unsafe promotion permissions by default.
-- CLI previews/help expose the new run controls.
-- Existing discovery configs and tests continue to work or are migrated with
-  explicit notes.
-
-Validation:
-
-- `uv run python -m pytest tests/unit/test_config.py tests/smoke/test_cli.py`
+- `uv run python -m pytest tests/regression/test_discovery_task_packets.py -v`
+- `uv run python -m pytest tests/regression/test_discovery_nat_config.py -v`
 - `uv run python -m ruff check src/ tests/`
 
-Completion note 2026-05-12:
+Known gaps:
 
-- Added `DiscoveryAutomationConfig` with explicit enablement, automation level,
-  candidate/wall-clock/GPU budgets, batch size, planning interval, stop
-  conditions, and fail-closed promotion permissions.
-- Extended `discover-run`, runner wrappers, runner summary artifacts, and launch
-  previews additively while preserving `discover-evaluate`, `discover-run`, and
-  `discover-promote` compatibility.
-- Kept promotion permissions false by default and rejected unsafe promotion
-  permission settings in config validation.
-- Updated `configs/discovery/baseline.yaml`, config docs, and multi-agent CLI
-  integration notes to document the Phase 1 run contract.
-- No simulator, evaluator scoring, rollout, reward, cost, KPI, graph, seed, or
-  final-ranking semantics changed.
-- Validation passed:
-  `uv run python -m pytest tests/unit/test_config.py tests/smoke/test_cli.py`;
-  `uv run python -m pytest tests/unit/test_config.py tests/smoke/test_cli.py tests/smoke/test_launch_preview.py tests/regression/test_discovery_runner.py`;
-  `uv run python scripts/check_discovery_docs.py`;
-  `uv run python -m pytest --collect-only -q`;
-  `uv run python -m ruff check src/ tests/`;
-  `uv run python -m pytest -m "not gpu and not slow"`.
-- Known gaps: Phase 1 intentionally does not implement full adaptive search,
-  agent-authored candidate code changes, or promotion automation. Phase 2
-  remains gated on explicit human approval.
+- Live OpenCode is not required for this phase.
 
-## Phase 2 - Deterministic Search Controller `[x]`
+### [ ] Phase 2 - Controlled workspace and OpenCode harness
 
-Objective: make `discover-run` a true adaptive loop controlled by deterministic
+Implement the repo-owned local harness that invokes OpenCode inside a controlled
+candidate workspace.
+
+Planned work:
+
+- Add `src/inventory_lab/discovery/opencode_harness.py`.
+- Create a minimal workspace from a task packet, prompt artifact, scaffold
+  files, and candidate metadata template.
+- Invoke OpenCode with a fixed command shape such as:
+
+  ```bash
+  opencode run --model openai/openai/gpt-5.5 --dir <workspace> --format json <prompt>
+  ```
+
+- Source model, executable path, timeout, env allowlist, and credential variable
+  names from config/environment.
+- Do not use OpenCode dangerous permission bypass flags.
+- Use an isolated OpenCode config/home location where practical.
+- Validate produced files against an allowlist and hash every accepted output.
+- Copy only accepted candidate files into the discovery artifact store for
+  review/evaluation.
+- Reject path traversal, symlinks, missing outputs, hidden seed leaks, invalid
+  metadata, nonzero exits without a candidate artifact, forbidden imports, and
+  post-run source-tree side effects.
+
+Validation commands:
+
+- `uv run python -m pytest tests/unit/test_discovery_runtime_guard.py -v`
+- Add and run focused harness unit tests.
+- `uv run python -m ruff check src/ tests/`
+
+Known gaps:
+
+- The evaluator still provides in-process candidate isolation; stronger OS-level
+  candidate execution remains a separate simulator/evaluator isolation project.
+
+### [ ] Phase 3 - NAT registration and implement-candidate workflow
+
+Register narrow NAT functions and workflow config for OpenCode implementation
 orchestration.
 
-In scope:
+Planned work:
 
-- Cycle through plan, generate/mutate, review, evaluate, diagnose, update memory,
-  and select next batch.
-- Deterministic code owns budget accounting, acquisition scoring, gate
-  escalation, repair routing, seed visibility, stop conditions, and promotion
-  blocking.
-- Add search operators and acquisition scoring without relying only on
-  sequence-driven template mutation.
-- Keep expensive gates reserved for promising candidates.
+- Extend `src/inventory_lab/discovery/nat_tools.py` with strict input/output
+  schemas and registered declarations for preparing an OpenCode job manifest and
+  recording an OpenCode harness result.
+- Extend `src/inventory_lab/discovery/nat_register.py` with runtime function
+  registrations that read/write only explicit artifacts.
+- Add `configs/discovery/nat/implement_candidate.yaml` with `fail_closed: true`,
+  declared inputs/outputs, required trace records, and the OpenCode model
+  profile.
+- Extend `src/inventory_lab/discovery/nat_runner.py` validation so missing job
+  manifests, run records, candidate outputs, failed traces, or failed redaction
+  fail closed.
+- Keep NAT permissions narrow and preserve existing forbidden permissions around
+  simulator, reward, cost, KPI, and hidden seed access.
 
-Out of scope:
+Validation commands:
 
-- NAT fallback behavior for required agent-authored artifacts.
-- Promotion package generation.
-- Hidden promotion seed exposure.
-
-Primary references:
-
-- `src/inventory_lab/discovery/runner.py`
-- `src/inventory_lab/discovery/selector.py`
-- `src/inventory_lab/discovery/scoring.py`
-- `src/inventory_lab/discovery/experiment_tree.py`
-- `src/inventory_lab/discovery/seed_visibility.py`
-- `tests/regression/test_discovery_runner.py`
-- `tests/regression/test_discovery_ideas_selector.py`
-
-Acceptance:
-
-- Adaptive batches honor configured budgets and stop conditions.
-- Candidate-level failures are stored without aborting the run unless stop
-  conditions require it.
-- Search, validation, and promotion seed visibility rules are enforced in runner
-  artifacts.
-
-Validation:
-
-- `uv run python -m pytest tests/regression/test_discovery_runner.py tests/regression/test_discovery_ideas_selector.py tests/unit/test_discovery_seed_visibility.py`
+- `uv run python -m pytest tests/regression/test_discovery_nat_config.py -v`
+- Add and run focused NAT workflow validation tests.
 - `uv run python -m ruff check src/ tests/`
 
-Completion note 2026-05-12:
+Known gaps:
 
-- Added deterministic `discover-run` controller artifacts for batch planning,
-  acquisition scoring, repair routing, stop decisions, explicit gate decisions,
-  and automated promotion blocking.
-- Stored candidate-level evaluator exceptions as failed runner nodes and
-  journal outcomes without aborting unless configured stop conditions require
-  it.
-- Preserved evaluator ownership of simulator construction, reset, rollout,
-  scoring, baselines, seed assignment, gate cascade, and artifacts. No
-  simulator transition, reward, cost, KPI, graph, demand, lead-time, seed, or
-  final-ranking semantics changed.
-- Kept hidden promotion seed IDs redacted from runner summaries, prompt context,
-  controller artifacts, and stored runner exception reasons. Explicit
-  human-requested promotion gate runs remain compatible; the controller does
-  not autonomously select hidden promotion gates.
-- Updated discovery/controller docs and runner tests for controller artifacts,
-  stop conditions, exception capture, seed redaction, and promotion-gate
-  boundaries.
-- Validation passed:
-  `uv run python -m pytest tests/regression/test_discovery_runner.py tests/regression/test_discovery_ideas_selector.py tests/unit/test_discovery_seed_visibility.py`;
-  `uv run python scripts/check_discovery_docs.py`;
-  `uv run python -m pytest --collect-only -q`;
-  `uv run python -m ruff check src/ tests/`;
-  `uv run python -m pytest -m "not gpu and not slow"`.
-- Known gaps: Phase 2 intentionally does not implement Phase 3 agent tasking,
-  live NAT-authored candidate workbench behavior, promotion package generation,
-  autonomous human-decision synthesis, PR approval, merge automation, or
-  simulator-modeling changes. Phase 3 remains gated on explicit human approval.
+- Live NAT execution should be smoke-tested separately when credentials and NAT
+  runtime are available.
 
-## Phase 3 - Agent Tasking And Candidate Workbench `[x]`
+### [ ] Phase 4 - CLI orchestration and evaluator handoff
 
-Objective: make agent/NAT-supported tasking produce traceable, candidate-local
-work while remaining outside simulator and evaluator hot paths.
+Add a repo command that uses NAT plus the local harness to implement one
+candidate and then hand it to existing validation paths.
 
-In scope:
+Planned work:
 
-- Idea records, selector decisions, prompt artifacts, coding task packets, and
-  candidate-local snapshots.
-- Static scans, import/mutation boundaries, runtime guards, metadata validation,
-  and review records before simulation.
-- Fail closed when live NAT execution, succeeded traces, redaction checks, or
-  schema-valid artifacts are missing for agent-authored outputs.
+- Add `inventory-lab discover-implement-candidate <discovery.yaml> --run-dir
+  <run_dir> --task-packet <id-or-path>`.
+- Add a matching programmatic API in `src/inventory_lab/run.py`.
+- Command sequence:
+  1. Validate discovery config and task packet.
+  2. Run the NAT implement workflow to produce a job manifest and trace.
+  3. Execute the local OpenCode harness from the NAT-authored manifest.
+  4. Run `discover-review` against the accepted candidate artifact.
+  5. Run `discover-evaluate` only when review passes or an explicitly configured
+     compatibility path allows it.
+- Store review/evaluator commands and outcomes as artifacts.
+- Keep simulator rollout, baseline comparison, scoring, promotion status, and
+  champion decisions inside existing repo validation paths.
+- Support a fake OpenCode executable or adapter in tests so CI does not require
+  live model access.
 
-Out of scope:
+Validation commands:
 
-- Agent calls inside simulator, rollout, training, or evaluator hot paths.
-- Candidate edits to simulator, graph/config schema, demand, lead-time, supplier,
-  rationing, cost, reward, KPI, rollout, or transition semantics.
-
-Primary references:
-
-- `src/inventory_lab/discovery/nat_runner.py`
-- `src/inventory_lab/discovery/nat_tools.py`
-- `src/inventory_lab/discovery/ideas.py`
-- `src/inventory_lab/discovery/planning.py`
-- `src/inventory_lab/discovery/task_packets.py`
-- `src/inventory_lab/discovery/review.py`
-- `src/inventory_lab/discovery/static_scan.py`
-- `src/inventory_lab/discovery/runtime_guard.py`
-- `tests/regression/test_discovery_nat_config.py`
-- `tests/regression/test_discovery_task_packets.py`
-- `tests/regression/test_discovery_review.py`
-
-Acceptance:
-
-- Agent-authored artifacts have schema-valid outputs and succeeded traces.
-- Review/static gates block unsafe candidates before simulation.
-- Candidate-visible context excludes hidden promotion seeds and evaluator
-  internals.
-
-Validation:
-
-- `uv run python -m pytest tests/regression/test_discovery_nat_config.py tests/regression/test_discovery_task_packets.py tests/regression/test_discovery_review.py tests/unit/test_discovery_runtime_guard.py`
+- Add and run CLI regression tests with a fake OpenCode executable.
+- `uv run python -m pytest tests/regression/test_discovery_review.py -v`
+- `uv run python -m pytest tests/regression/test_discovery_evaluator.py -v`
 - `uv run python -m ruff check src/ tests/`
 
-Completion note 2026-05-12:
+Known gaps:
 
-- Completed fail-closed NAT trace provenance checks for succeeded traces,
-  declared output IDs, schema-valid artifacts, and function-scoped trace
-  permissions.
-- Completed candidate-local task-packet provenance by embedding required
-  metadata fields in task packets and validating review/evaluator candidates
-  against task packet IDs, selector decisions, idea IDs, hashes, mutation
-  surfaces, and hidden seed redaction before simulation.
-- Completed Phase 3 runner summary alignment by recording task-packet and prompt
-  outputs under `phase3_artifacts` while retaining the previous compatibility
-  alias.
-- Validation passed: `uv sync --extra dev`;
-  `uv run python -c "import inventory_lab; print(inventory_lab.__version__)"`;
-  `uv run python -m pytest tests/regression/test_discovery_nat_config.py tests/regression/test_discovery_task_packets.py tests/regression/test_discovery_review.py tests/unit/test_discovery_runtime_guard.py`;
-  `uv run python -m pytest tests/regression/test_discovery_runner.py::test_runner_generates_100_stub_candidates_and_resumes`;
-  `uv run python -m pytest --collect-only -q`;
-  `uv run python scripts/check_discovery_docs.py`;
-  `uv run python -m ruff check src/ tests/`;
-  `uv run python -m pytest -m "not gpu and not slow"`.
-- Known gaps: Phase 3 intentionally does not implement Phase 4 structured
-  scientific diagnosis/repair routing, Phase 5 promotion decisions, simulator
-  modeling changes, or agent/NAT calls inside simulator, rollout, training, or
-  evaluator hot paths. Phase 4 remains gated on explicit human approval.
+- Live OpenCode execution depends on local OpenCode installation and provider
+  credentials.
 
-## Phase 4 - Evaluation, Scientific Diagnosis, And Repair `[x]`
+### [ ] Phase 5 - Validation and rollout readiness
 
-Objective: make every evaluated candidate produce structured evidence and a
-diagnosis that drives targeted repair or selection.
+Validate the harness at fake-runtime, mocked-NAT, and live-integration levels.
 
-In scope:
+Planned work:
 
-- Structured diagnosis for each evaluated candidate.
-- Distinguish `better_score` from `credible_scientific_improvement`.
-- Categorize failures, near misses, reward-hacking attempts, interesting
-  failures, and KPI tradeoffs.
-- Route targeted repair packets before generating unrelated new candidates.
-- Update solution memory with redacted, reproducible evidence.
+- Add unit tests for workspace creation, env filtering, command assembly,
+  output allowlists, hidden seed redaction, failure categories, and run-record
+  hashing.
+- Add regression tests for NAT config validation, mocked NAT executor output
+  checks, CLI happy path with fake OpenCode, failure paths, and evaluator
+  handoff.
+- Run focused discovery/NAT validation first.
+- Run broad non-GPU validation before completion.
+- Record live NAT/OpenCode smoke status separately from simulator evidence.
 
-Out of scope:
+Validation commands:
 
-- Final promotion decisions.
-- Ranking by shaped rewards or proxy metrics for final claims.
-- Exposing held-out promotion seed IDs or per-seed traces.
-
-Primary references:
-
-- `src/inventory_lab/discovery/evaluator.py`
-- `src/inventory_lab/discovery/analysis.py`
-- `src/inventory_lab/discovery/solution_db.py`
-- `src/inventory_lab/discovery/artifacts.py`
-- `src/inventory_lab/discovery/baseline.py`
-- `tests/regression/test_discovery_evaluator.py`
-- `tests/regression/test_discovery_analysis.py`
-- `tests/regression/test_discovery_baseline.py`
-
-Acceptance:
-
-- Every evaluated candidate has score artifacts, gate status, failure category or
-  pass evidence, and diagnosis.
-- Solution memory records are append-only, redacted, and reproducible.
-- Baseline and trivial-policy comparisons anchor improvement claims.
-
-Validation:
-
-- `uv run python -m pytest tests/regression/test_discovery_evaluator.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_baseline.py tests/regression/test_discovery_artifacts.py`
+- `uv run python -m pytest tests/regression/test_discovery_nat_config.py tests/regression/test_discovery_task_packets.py tests/regression/test_discovery_review.py tests/regression/test_discovery_evaluator.py tests/unit/test_discovery_runtime_guard.py -v`
 - `uv run python -m ruff check src/ tests/`
-
-Startup note 2026-05-12:
-
-- Human approval to begin Phase 4 was given with the request to run
-  `start-phase` and begin Phase 4.
-- Pre-edit verification passed: `uv sync --extra dev`;
-  `uv run python -c "import inventory_lab; print(inventory_lab.__version__)"`;
-  `uv run python -m pytest --collect-only`;
-  `uv run python -m ruff check src/ tests/`;
-  `git config core.hooksPath .githooks`.
-- Pre-edit Phase 4 baseline passed:
-  `uv run python -m pytest tests/regression/test_discovery_evaluator.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_baseline.py tests/regression/test_discovery_artifacts.py`.
-- Phase 5 remains gated on explicit human approval.
-
-Completion note 2026-05-12:
-
-- Added evaluator-owned diagnosis artifacts for every evaluated candidate,
-  including gate status, failure category or pass evidence, baseline anchors,
-  repair route, preserved metric context, and an explicit
-  `simulator_semantics_changed: false` statement.
-- Added trivial no-order baseline evidence to evaluator and baseline evidence
-  packs, while keeping final claims anchored to original `mean_total_cost`,
-  configured KPI decomposition, and configured baseline comparisons.
-- Extended analysis and solution memory with structured scientific diagnosis,
-  repair recommendations, append-only diagnosis summaries, and redacted index
-  entries that distinguish `better_score` from
-  `credible_scientific_improvement`.
-- Updated experiment-tree review and promotion-package fixtures so promotion
-  evidence is rejected unless aggregation evidence includes a trivial-policy
-  baseline comparison.
-- Kept simulator, rollout, reward, cost, KPI, graph, seed, action, and final
-  ranking semantics unchanged. Agents remain outside simulator, rollout,
-  training, and evaluator hot paths.
-- Validation passed:
-  `uv run python -m pytest tests/regression/test_discovery_evaluator.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_baseline.py tests/regression/test_discovery_artifacts.py`;
-  `uv run python -m pytest tests/regression/test_discovery_evaluator.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_baseline.py tests/regression/test_discovery_artifacts.py tests/regression/test_discovery_phase4.py`;
-  `uv run python -m pytest tests/regression/test_discovery_runner.py`;
-  `uv run python -m pytest tests/regression/test_discovery_phase5.py::test_promotion_package_writes_review_ready_pr_body tests/regression/test_discovery_phase5.py::test_promotion_package_blocks_non_crn_baseline_without_reason tests/regression/test_discovery_phase5.py::test_promotion_package_allows_documented_non_crn_baseline_reason`;
-  `uv run python -m pytest --collect-only -q`;
-  `uv run python -m ruff check src/ tests/`;
-  `uv run python scripts/check_discovery_docs.py`;
-  `uv run python -m pytest -m "not gpu and not slow"`.
-- Known gaps: Phase 4 intentionally does not create promotion packages,
-  synthesize human decisions, mark champions, approve PRs, merge code, expose
-  hidden promotion seed IDs, or implement simulator-modeling changes. Phase 5
-  remains gated on explicit human approval.
-
-## Phase 5 - Promotion Package And Human Gate `[x]`
-
-Objective: prepare promotion-readiness material while preserving explicit human
-approval as the only promotion mechanism.
-
-In scope:
-
-- Promotion package drafting with held-out evidence, baseline comparison,
-  trivial-policy comparison, reproducibility notes, ablation plan, KPI guardrail
-  review, risks, and validation commands.
-- Blocks for missing evidence, hidden-seed leaks, failed redaction, failed review,
-  missing ablations, or missing human decision.
-- Human decision recording only through explicit human interaction paths.
-
-Out of scope:
-
-- Automation-created `HumanDecisionRecord` artifacts.
-- Automated `champion` or `human_accepted` status.
-- Automated PR approval, merge, or simulator/evaluator semantic changes.
-
-Primary references:
-
-- `src/inventory_lab/discovery/promotion.py`
-- `src/inventory_lab/discovery/human_interaction.py`
-- `src/inventory_lab/discovery/models.py`
-- `src/inventory_lab/researcher_ui/artifact_browser.py`
-- `tests/regression/test_discovery_human_interaction.py`
-- `tests/smoke/test_artifact_browser.py`
-
-Acceptance:
-
-- Promotion package generation is allowed only when evidence and redaction gates
-  pass.
-- Human decisions require explicit human-provided records.
-- Automation cannot mark candidates as champion or human accepted.
-
-Validation:
-
-- `uv run python -m pytest tests/regression/test_discovery_human_interaction.py tests/smoke/test_artifact_browser.py`
-- `uv run python -m ruff check src/ tests/`
-
-Startup note 2026-05-12:
-
-- Human approval to begin Phase 5 was given with the request to run
-  `start-phase` and implement all Phase 5 tasks.
-- Pre-edit verification passed: `uv sync --extra dev`;
-  `uv run python -c "import inventory_lab; print(inventory_lab.__version__)"`;
-  `uv run python -m pytest --collect-only`;
-  `uv run python -m ruff check src/ tests/`;
-  `git config core.hooksPath .githooks`.
-- Pre-edit Phase 5 baseline passed:
-  `uv run python -m pytest tests/regression/test_discovery_human_interaction.py tests/smoke/test_artifact_browser.py`.
-- Phase 6 remains gated on explicit human approval.
-
-Completion note 2026-05-12:
-
-- Added review-only promotion package authority fields, deterministic post-NAT
-  gate reconciliation, configured-baseline and trivial-policy comparison
-  checks, and fail-closed handling for NAT status that tries to bypass gates.
-- Required explicit human-decision provenance fields and blocked accepted human
-  decisions unless the candidate is a promotion candidate with an existing
-  promotion review reference.
-- Updated the artifact browser promotion review room to surface trivial-policy
-  evidence and explicit human-decision readiness without exposing hidden
-  promotion seed details.
-- Removed stale future-phase labels from Discovery Mode promotion and human
-  interaction surfaces and renamed the promotion package regression suite to
-  `tests/regression/test_discovery_phase5.py`.
-- No simulator, evaluator scoring, rollout, reward, cost, KPI, graph, seed, or
-  final-ranking semantics changed.
-- Validation passed:
-  `uv run python -m pytest tests/regression/test_discovery_phase5.py tests/regression/test_discovery_human_interaction.py tests/smoke/test_artifact_browser.py`;
-  `uv run python -m pytest tests/regression/test_discovery_nat_config.py tests/smoke/test_cli.py tests/unit/test_config.py`;
-  `uv run python -m pytest --collect-only -q`;
-  `uv run python -m ruff check src/ tests/`;
-  `uv run python scripts/check_discovery_docs.py`;
-  `git diff --check`;
-  `uv run python -m pytest -m "not gpu and not slow"`;
-  `uv run python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.device_count()); print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'no cuda')"`;
-  `uv run python -m pytest --collect-only -q -m gpu`;
-  `uv run python -m pytest -m gpu`.
-- GPU visibility note: `nvidia-smi -L` could not communicate with NVML in this
-  environment, but PyTorch reported CUDA available with 8 devices and
-  `NVIDIA H100 80GB HBM3` for device 0. GPU-marked pytest result was
-  22 passed, 1 skipped, 1553 deselected.
-- Known gaps: Phase 5 intentionally does not synthesize human decisions, mark
-  champions, approve PRs, merge code, expose hidden promotion seed IDs, or
-  implement simulator-modeling changes. Phase 6 remains gated on explicit human
-  approval.
-
-## Phase 6 - Scale, Reproducibility, And Operations Hardening `[x]`
-
-Objective: harden unattended discovery for scaled scenarios and reproducible
-operations.
-
-In scope:
-
-- TS1 ranking as the first discovery target and TS2 as the scaled finalist or
-  stress gate.
-- Artifact manifests sufficient to rerun without chat history.
-- GPU-native rollout checks for simulator-facing and candidate-facing paths.
-- Operational docs for unattended runs, resumes, failure triage, and promotion
-  review handoff.
-
-Out of scope:
-
-- New simulator semantics without an explicit simulator-modeling phase.
-- Multi-node candidate training unless separately approved and governed by
-  `docs/multi_node.md`.
-
-Primary references:
-
-- `tests/performance/test_ts1_structure.py`
-- `tests/performance/test_ts2_structure.py`
-- `tests/performance/test_rollout.py`
-- `docs/simulator_tests.md`
-- `docs/training_rules.md`
-- `docs/multi_node.md`
-- `docs/researcher_ui_contract.md`
-
-Acceptance:
-
-- TS1/TS2 gates are wired and documented for discovery decisions.
-- Reproducibility artifacts include resolved configs, seeds, hardware, metrics,
-  failures, candidates, prompts, traces, and reports.
-- GPU-sensitive behavior avoids hidden synchronization and CPU fallbacks in
-  rollout hot paths.
-
-Validation:
-
-- `uv run python -m pytest tests/performance/test_ts1_structure.py tests/performance/test_ts2_structure.py tests/performance/test_rollout.py`
 - `uv run python -m pytest -m "not gpu and not slow"`
-- `uv run python -m ruff check src/ tests/`
 
-Startup note 2026-05-12:
+Known gaps:
 
-- Human approval to begin Phase 6 was given with the request to run
-  `start-phase` and implement all Phase 6 tasks.
-- Pre-edit verification passed: `uv sync --extra dev`;
-  `uv run python -c "import inventory_lab; print(inventory_lab.__version__)"`;
-  `uv run python -m pytest --collect-only`;
-  `uv run python -m ruff check src/ tests/`;
-  `git config core.hooksPath .githooks`.
-- Pre-edit Phase 6 scaled/performance baseline passed:
-  `uv run python -m pytest tests/performance/test_ts1_structure.py tests/performance/test_ts2_structure.py tests/performance/test_rollout.py`.
-- No later roadmap phase is approved to start.
+- GPU-sensitive simulator claims still require real GPU-visible execution when
+  relevant.
+- Live NAT/OpenCode smoke should report unavailable credentials/runtime as a gap,
+  not as a successful fallback.
 
-Completion note 2026-05-12:
+## Acceptance Criteria
 
-- TS2 finalist stress wiring was added to the default TS1 discovery config as
-  `ts2_scaled_stress`, with a gate-level `test_structure_2` target and explicit
-  evaluator support for per-gate experiment resolution. The evaluator default
-  remains TS1 search ranking when `--gate` is omitted.
-- Evaluator and runner runs now write `manifest.json` plus
-  `discovery_gate_catalog.json`, covering resolved configs, seed summaries,
-  hardware, metrics, failures, candidates, prompts, traces, reports, rerun
-  commands, gate roles, and GPU hot-path contract metadata without exposing
-  hidden promotion seed IDs.
-- Operational runbook added: `docs/discovery_operations.md`; related discovery,
-  config-schema, agent, and researcher-UI docs updated.
-- Focused discovery regression validation passed:
-  `uv run python -m pytest tests/unit/test_config.py::TestDiscoveryConfig tests/regression/test_discovery_evaluator.py tests/regression/test_discovery_evaluator_cascade.py tests/regression/test_discovery_runner.py tests/regression/test_discovery_baseline.py tests/regression/test_discovery_task_packets.py tests/regression/test_discovery_phase5.py`
-  (`102 passed`).
-- CLI/UI smoke validation passed:
-  `uv run python -m pytest tests/smoke/test_cli.py tests/smoke/test_artifact_browser.py`
-  (`56 passed`).
-- Required Phase 6 validation passed:
-  `uv run python -m pytest tests/performance/test_ts1_structure.py tests/performance/test_ts2_structure.py tests/performance/test_rollout.py`
-  (`153 passed in 30.70s`);
-  `uv run python -m pytest -m "not gpu and not slow"`
-  (`1507 passed, 73 deselected in 87.96s`);
-  `uv run python -m ruff check src/ tests/` (`All checks passed`).
-- Finish-phase closeout validation passed:
-  `uv run python -m pytest --collect-only -q` (`1580 tests collected`);
-  `uv run python scripts/check_discovery_docs.py`
-  (`Discovery doc checks passed`);
-  `uv run python -m pytest -m gpu`
-  (`22 passed, 1 skipped, 1557 deselected in 101.28s`).
-- GPU visibility note: `nvidia-smi -L` could not communicate with NVML in this
-  environment, but PyTorch reported CUDA available with 8 devices and
-  `NVIDIA H100 80GB HBM3` for device 0.
+- `PLAN.md` is populated and only Phase 0 is marked in progress until docs are
+  aligned.
+- The eventual harness can run a fake OpenCode implementation end to end and
+  produce review/evaluator artifacts.
+- Live OpenCode execution is config/env driven, traceable, and fail-closed.
+- NAT/OpenCode cannot become the authority for simulator semantics, KPI scoring,
+  baselines, promotion, or hidden-seed decisions.
+- Candidate promotion remains human-gated and based on evaluator artifacts only.
