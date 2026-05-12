@@ -993,10 +993,11 @@ def run_discovery_runner(
     discovery_yaml: Path,
     *,
     output: str | Path,
-    max_candidates: int = 100,
+    max_candidates: int | None = None,
     gate: str | None = None,
     resume: bool = True,
     max_workers: int = 1,
+    automation_overrides: dict[str, Any] | None = None,
     nat_executor: Any | None = None,
 ) -> Any:
     """Run the discovery candidate loop and Phase 4 experiment-tree artifacts."""
@@ -1009,6 +1010,7 @@ def run_discovery_runner(
         gate_name=gate,
         resume=resume,
         max_workers=max_workers,
+        automation_overrides=automation_overrides,
         nat_executor=nat_executor,
     )
 

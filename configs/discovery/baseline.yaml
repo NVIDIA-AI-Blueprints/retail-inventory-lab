@@ -69,6 +69,22 @@ scoring:
   user_preference_weights: {}
   max_percent_delta_for_escalation: 0.0
 
+automation:
+  enabled: false
+  automation_level: manual
+  candidate_budget: 100
+  wall_clock_budget_sec: null
+  gpu_hour_budget: null
+  batch_size: 1
+  planning_interval: 1
+  max_failure_rate: null
+  max_repeated_failures: null
+  max_no_improvement_batches: null
+  allow_hidden_promotion_gates: false
+  allow_pr_creation: false
+  allow_champion_status: false
+  allow_human_decision_synthesis: false
+
 nat:
   workflow_config: configs/discovery/nat/discovery_loop.yaml
   trace_dir: nat/traces
@@ -154,7 +170,7 @@ gates:
 
 notes:
   description: >
-    Phase 7 discovery evaluator default. This file anchors the schema, seed
-    bundles, progressive evaluation cascade, Pareto-ready scoring hooks, TS1
-    ranking budgets, runtime hot-path timing gate, and hidden promotion/champion
-    gates for discover-evaluate runs.
+    Discovery evaluator default. This file anchors the schema, seed bundles,
+    progressive evaluation cascade, Pareto-ready scoring hooks, automation run
+    controls, TS1 ranking budgets, runtime hot-path timing gate, and hidden
+    promotion/champion gates for discover-evaluate runs.

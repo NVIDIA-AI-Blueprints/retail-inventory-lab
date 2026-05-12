@@ -28,7 +28,7 @@ from typing import Any, Literal, Protocol
 import torch
 from pydantic import BaseModel, ConfigDict, Field
 
-from inventory_lab.config.discovery import DiscoveryConfig
+from inventory_lab.config.discovery import DiscoveryAutomationConfig, DiscoveryConfig
 
 from .combination import (
     IdeaCombinationPlan,
@@ -523,14 +523,32 @@ class StubMutationEngine:
         )
 
 
+def _resolve_automation_policy(
+    discovery_config: DiscoveryConfig,
+    *,
+    max_candidates: int | None,
+    automation_overrides: dict[str, Any] | None,
+) -> DiscoveryAutomationConfig:
+    """Merge YAML automation policy with additive CLI/runtime overrides."""
+    raw = discovery_config.automation.model_dump(mode="python")
+    updates = {
+        key: value for key, value in (automation_overrides or {}).items() if value is not None
+    }
+    if max_candidates is not None:
+        updates["candidate_budget"] = max_candidates
+    raw.update(updates)
+    return DiscoveryAutomationConfig(**raw)
+
+
 def run_discovery_runner(
     discovery_config_path: Path,
     *,
     output: Path,
-    max_candidates: int = 100,
+    max_candidates: int | None = None,
     gate_name: str | None = None,
     resume: bool = True,
     max_workers: int = 1,
+    automation_overrides: dict[str, Any] | None = None,
     selector: DiversitySelector | None = None,
     mutation_engine: CandidateMutationEngine | None = None,
     evaluate_fn: EvaluateCandidateFn = run_discover_evaluate,
@@ -538,19 +556,23 @@ def run_discovery_runner(
 ) -> DiscoveryRunnerResult:
     """Run a resumable candidate loop with optional local concurrency.
 
-    ``max_candidates`` counts evaluated candidates. If a previous store is
-    present and ``resume`` is true, already evaluated nodes are retained and only
-    missing work is scheduled. ``max_workers`` controls local evaluator
-    concurrency; it does not change simulator, seed, scoring, or artifact
-    semantics.
+    The resolved automation policy's ``candidate_budget`` counts evaluated
+    candidates. If a previous store is present and ``resume`` is true, already
+    evaluated nodes are retained and only missing work is scheduled.
+    ``max_workers`` controls local evaluator concurrency; it does not change
+    simulator, seed, scoring, or artifact semantics.
     """
-    if max_candidates <= 0:
-        raise ValueError("max_candidates must be positive")
     if max_workers <= 0:
         raise ValueError("max_workers must be positive")
 
     start = time.perf_counter()
     discovery_config = load_discovery_config(discovery_config_path)
+    automation_policy = _resolve_automation_policy(
+        discovery_config,
+        max_candidates=max_candidates,
+        automation_overrides=automation_overrides,
+    )
+    candidate_budget = automation_policy.candidate_budget
     store = CandidateStore(output, resume=resume)
     journal = DiscoveryJournal(output / "journal.jsonl")
     active_selector = selector or DiversitySelector()
@@ -561,7 +583,8 @@ def run_discovery_runner(
         "runner_started",
         {
             "discovery_config": str(discovery_config_path),
-            "max_candidates": max_candidates,
+            "max_candidates": candidate_budget,
+            "automation_policy": automation_policy.model_dump(mode="json"),
             "gate_name": gate_name,
             "resume": resume,
             "max_workers": max_workers,
@@ -575,7 +598,7 @@ def run_discovery_runner(
         discovery_config=discovery_config,
         store=store,
         journal=journal,
-        max_candidates=max_candidates,
+        max_candidates=candidate_budget,
         gate_name=gate_name,
         max_workers=max_workers,
         selector=active_selector,
@@ -618,7 +641,8 @@ def run_discovery_runner(
         discovery_config=discovery_config,
         nodes=store.nodes,
         selected=selected,
-        max_candidates=max_candidates,
+        max_candidates=candidate_budget,
+        automation_policy=automation_policy,
         existing_evaluated=existing_evaluated,
         max_workers=max_workers,
         executor_type=executor_type,
@@ -628,11 +652,18 @@ def run_discovery_runner(
     throughput_path = output / "throughput_summary.json"
     _write_json(throughput_path, throughput)
     summary_path = output / "run_summary.json"
+    automation_controls = _automation_controls(
+        store=store,
+        automation_policy=automation_policy,
+        max_workers=max_workers,
+        selector_decision=phase3_artifacts.selector_decision,
+    )
     summary_payload = {
         "schema_version": 1,
         "discovery_config": str(discovery_config_path),
         "run_dir": str(output),
-        "max_candidates": max_candidates,
+        "max_candidates": candidate_budget,
+        "automation_policy": automation_policy.model_dump(mode="json"),
         "evaluated_count": store.evaluated_count(),
         "passed_count": sum(1 for node in store.nodes if node.status == "passed"),
         "failed_count": sum(1 for node in store.nodes if node.status == "failed"),
@@ -678,12 +709,8 @@ def run_discovery_runner(
                 else None
             ),
         },
-        "phase8_controls": _phase8_controls(
-            store=store,
-            max_candidates=max_candidates,
-            max_workers=max_workers,
-            selector_decision=phase3_artifacts.selector_decision,
-        ),
+        "automation_controls": automation_controls,
+        "phase8_controls": automation_controls,
         "runtime_sec": runtime_sec,
     }
     _write_run_summary(summary_path, summary_payload, discovery_config=discovery_config)
@@ -829,6 +856,53 @@ def _run_nat_phase3_artifacts(
     )
 
 
+def _automation_controls(
+    *,
+    store: CandidateStore,
+    automation_policy: DiscoveryAutomationConfig,
+    max_workers: int,
+    selector_decision: SelectorDecision | None,
+) -> dict[str, Any]:
+    """Summarize autonomous budgets and stop conditions as explicit artifacts."""
+    evaluated_count = store.evaluated_count()
+    pending_count = len(store.pending())
+    promotion_permissions = {
+        "allow_hidden_promotion_gates": automation_policy.allow_hidden_promotion_gates,
+        "allow_pr_creation": automation_policy.allow_pr_creation,
+        "allow_champion_status": automation_policy.allow_champion_status,
+        "allow_human_decision_synthesis": automation_policy.allow_human_decision_synthesis,
+    }
+    return {
+        "enabled": automation_policy.enabled,
+        "automation_level": automation_policy.automation_level,
+        "automation_budgets": {
+            "candidate_budget": automation_policy.candidate_budget,
+            "wall_clock_budget_sec": automation_policy.wall_clock_budget_sec,
+            "gpu_hour_budget": automation_policy.gpu_hour_budget,
+            "batch_size": automation_policy.batch_size,
+            "planning_interval": automation_policy.planning_interval,
+            "max_workers": max_workers,
+        },
+        "autonomous_budgets": {
+            "max_candidates": automation_policy.candidate_budget,
+            "max_workers": max_workers,
+        },
+        "stop_conditions": {
+            "max_candidates_reached": evaluated_count >= automation_policy.candidate_budget,
+            "pending_candidates": pending_count,
+            "max_failure_rate": automation_policy.max_failure_rate,
+            "max_repeated_failures": automation_policy.max_repeated_failures,
+            "max_no_improvement_batches": automation_policy.max_no_improvement_batches,
+            "selector_stop_condition_status": (
+                selector_decision.stop_condition_status
+                if selector_decision is not None
+                else "not_run"
+            ),
+        },
+        "promotion_permissions": promotion_permissions,
+    }
+
+
 def _phase8_controls(
     *,
     store: CandidateStore,
@@ -836,24 +910,13 @@ def _phase8_controls(
     max_workers: int,
     selector_decision: SelectorDecision | None,
 ) -> dict[str, Any]:
-    """Summarize autonomous budgets and stop conditions as explicit artifacts."""
-    evaluated_count = store.evaluated_count()
-    pending_count = len(store.pending())
-    return {
-        "autonomous_budgets": {
-            "max_candidates": max_candidates,
-            "max_workers": max_workers,
-        },
-        "stop_conditions": {
-            "max_candidates_reached": evaluated_count >= max_candidates,
-            "pending_candidates": pending_count,
-            "selector_stop_condition_status": (
-                selector_decision.stop_condition_status
-                if selector_decision is not None
-                else "not_run"
-            ),
-        },
-    }
+    """Compatibility wrapper for Phase 8-era control summaries."""
+    return _automation_controls(
+        store=store,
+        automation_policy=DiscoveryAutomationConfig(candidate_budget=max_candidates),
+        max_workers=max_workers,
+        selector_decision=selector_decision,
+    )
 
 
 def _candidate_planning_context_for(
@@ -1230,6 +1293,7 @@ def _build_throughput_summary(
     nodes: list[RunnerNode],
     selected: list[RunnerNode],
     max_candidates: int,
+    automation_policy: DiscoveryAutomationConfig,
     existing_evaluated: int,
     max_workers: int,
     executor_type: str,
@@ -1263,6 +1327,7 @@ def _build_throughput_summary(
             "distributed_gpu_visibility_required": True,
         },
         "max_candidates": max_candidates,
+        "automation_policy": automation_policy.model_dump(mode="json"),
         "existing_evaluated": existing_evaluated,
         "evaluated_count": len(evaluated),
         "evaluated_this_run": evaluated_this_run,

@@ -217,6 +217,14 @@ def build_discover_run_preview(
     *,
     output: str | Path,
     max_candidates: int = 100,
+    automation_level: str | None = None,
+    wall_clock_budget_sec: float | None = None,
+    gpu_hour_budget: float | None = None,
+    batch_size: int | None = None,
+    planning_interval: int | None = None,
+    max_failure_rate: float | None = None,
+    max_repeated_failures: int | None = None,
+    max_no_improvement_batches: int | None = None,
     max_workers: int = 1,
     gate: str | None = None,
     resume: bool = True,
@@ -237,6 +245,19 @@ def build_discover_run_preview(
         str(max_workers),
         "--resume" if resume else "--no-resume",
     ]
+    optional_args = {
+        "--automation-level": automation_level,
+        "--wall-clock-budget-sec": wall_clock_budget_sec,
+        "--gpu-hour-budget": gpu_hour_budget,
+        "--batch-size": batch_size,
+        "--planning-interval": planning_interval,
+        "--max-failure-rate": max_failure_rate,
+        "--max-repeated-failures": max_repeated_failures,
+        "--max-no-improvement-batches": max_no_improvement_batches,
+    }
+    for flag, value in optional_args.items():
+        if value is not None:
+            command.extend([flag, str(value)])
     if gate:
         command.extend(["--gate", gate])
 
@@ -245,6 +266,34 @@ def build_discover_run_preview(
         issues.append(LaunchPreviewIssue("error", "max_candidates must be positive."))
     if max_workers <= 0:
         issues.append(LaunchPreviewIssue("error", "max_workers must be positive."))
+    if automation_level is not None and automation_level not in {"manual", "assisted", "adaptive"}:
+        issues.append(
+            LaunchPreviewIssue(
+                "error",
+                "automation_level must be manual, assisted, or adaptive.",
+            )
+        )
+    if wall_clock_budget_sec is not None and wall_clock_budget_sec <= 0:
+        issues.append(LaunchPreviewIssue("error", "wall_clock_budget_sec must be positive."))
+    if gpu_hour_budget is not None and gpu_hour_budget <= 0:
+        issues.append(LaunchPreviewIssue("error", "gpu_hour_budget must be positive."))
+    if batch_size is not None and batch_size <= 0:
+        issues.append(LaunchPreviewIssue("error", "batch_size must be positive."))
+    if planning_interval is not None and planning_interval <= 0:
+        issues.append(LaunchPreviewIssue("error", "planning_interval must be positive."))
+    if max_failure_rate is not None and not 0.0 <= max_failure_rate <= 1.0:
+        issues.append(
+            LaunchPreviewIssue(
+                "error",
+                "max_failure_rate must be between 0 and 1 inclusive.",
+            )
+        )
+    if max_repeated_failures is not None and max_repeated_failures <= 0:
+        issues.append(LaunchPreviewIssue("error", "max_repeated_failures must be positive."))
+    if max_no_improvement_batches is not None and max_no_improvement_batches <= 0:
+        issues.append(
+            LaunchPreviewIssue("error", "max_no_improvement_batches must be positive.")
+        )
     _validate_discovery_output_path(validation, output, issues)
     return _launch_preview(
         command_kind="discover-run",

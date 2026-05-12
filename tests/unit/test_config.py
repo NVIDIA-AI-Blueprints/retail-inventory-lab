@@ -19,6 +19,7 @@ from pydantic import ValidationError
 from inventory_lab.config import (
     CostConfig,
     DemandConfig,
+    DiscoveryAutomationConfig,
     DiscoveryConfig,
     DiscoverySeedBundleConfig,
     EvaluationConfig,
@@ -176,6 +177,14 @@ class TestExistingYAMLs:
         assert cfg.seeds.common_random_numbers is True
         assert cfg.seeds.promotion.as_posix().endswith("hidden_promotion_v1.yaml")
         assert cfg.seeds.candidate_visible_splits == ["search", "validation"]
+        assert cfg.automation.enabled is False
+        assert cfg.automation.automation_level == "manual"
+        assert cfg.automation.candidate_budget == 100
+        assert cfg.automation.batch_size == 1
+        assert cfg.automation.allow_hidden_promotion_gates is False
+        assert cfg.automation.allow_pr_creation is False
+        assert cfg.automation.allow_champion_status is False
+        assert cfg.automation.allow_human_decision_synthesis is False
         assert cfg.nat is not None
         assert cfg.nat.workflow_config.as_posix() == "configs/discovery/nat/discovery_loop.yaml"
         assert cfg.gates[0].name == "static_scan"
@@ -231,6 +240,60 @@ class TestDiscoveryConfig:
         raw = self._baseline_raw()
         raw["artifact_root"] = "artifacts/discovery/../../outside"
         with pytest.raises(ValidationError, match="artifact_root"):
+            DiscoveryConfig(**raw)
+
+    def test_discovery_automation_defaults_fail_closed_when_omitted(self) -> None:
+        raw = self._baseline_raw()
+        raw.pop("automation")
+        cfg = DiscoveryConfig(**raw)
+        assert cfg.automation == DiscoveryAutomationConfig()
+        assert cfg.automation.enabled is False
+        assert cfg.automation.candidate_budget == 100
+
+    @pytest.mark.parametrize(
+        "field",
+        [
+            "allow_hidden_promotion_gates",
+            "allow_pr_creation",
+            "allow_champion_status",
+            "allow_human_decision_synthesis",
+        ],
+    )
+    def test_discovery_automation_rejects_promotion_permissions(self, field: str) -> None:
+        raw = self._baseline_raw()
+        raw["automation"][field] = True
+        with pytest.raises(ValidationError, match=field):
+            DiscoveryConfig(**raw)
+
+    @pytest.mark.parametrize("field", ["candidate_budget", "batch_size", "planning_interval"])
+    def test_discovery_automation_rejects_nonpositive_int_controls(self, field: str) -> None:
+        raw = self._baseline_raw()
+        raw["automation"][field] = 0
+        with pytest.raises(ValidationError, match="automation integer controls"):
+            DiscoveryConfig(**raw)
+
+    @pytest.mark.parametrize("field", ["wall_clock_budget_sec", "gpu_hour_budget"])
+    def test_discovery_automation_rejects_nonpositive_optional_budgets(self, field: str) -> None:
+        raw = self._baseline_raw()
+        raw["automation"][field] = 0
+        with pytest.raises(ValidationError, match="automation budget"):
+            DiscoveryConfig(**raw)
+
+    @pytest.mark.parametrize("value", [-0.01, 1.01])
+    def test_discovery_automation_rejects_failure_rate_outside_unit_interval(
+        self,
+        value: float,
+    ) -> None:
+        raw = self._baseline_raw()
+        raw["automation"]["max_failure_rate"] = value
+        with pytest.raises(ValidationError, match="max_failure_rate"):
+            DiscoveryConfig(**raw)
+
+    @pytest.mark.parametrize("field", ["max_repeated_failures", "max_no_improvement_batches"])
+    def test_discovery_automation_rejects_nonpositive_stop_counts(self, field: str) -> None:
+        raw = self._baseline_raw()
+        raw["automation"][field] = 0
+        with pytest.raises(ValidationError, match="automation stop counts"):
             DiscoveryConfig(**raw)
 
     def test_discovery_rejects_visible_promotion_seed_bundle(self, tmp_path: Path) -> None:

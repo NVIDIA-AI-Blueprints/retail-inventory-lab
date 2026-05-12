@@ -677,9 +677,66 @@ def discover_run(
         ),
     ],
     max_candidates: Annotated[
-        int,
-        typer.Option("--max-candidates", help="Total evaluated candidates to retain in the run."),
-    ] = 100,
+        int | None,
+        typer.Option(
+            "--max-candidates",
+            "--candidate-budget",
+            help=(
+                "Override automation.candidate_budget; total evaluated candidates "
+                "to retain in the run."
+            ),
+        ),
+    ] = None,
+    automation_level: Annotated[
+        str | None,
+        typer.Option(
+            "--automation-level",
+            help="Override automation.automation_level: manual, assisted, or adaptive.",
+        ),
+    ] = None,
+    wall_clock_budget_sec: Annotated[
+        float | None,
+        typer.Option(
+            "--wall-clock-budget-sec",
+            help="Override automation.wall_clock_budget_sec.",
+        ),
+    ] = None,
+    gpu_hour_budget: Annotated[
+        float | None,
+        typer.Option("--gpu-hour-budget", help="Override automation.gpu_hour_budget."),
+    ] = None,
+    batch_size: Annotated[
+        int | None,
+        typer.Option("--batch-size", help="Override automation.batch_size."),
+    ] = None,
+    planning_interval: Annotated[
+        int | None,
+        typer.Option(
+            "--planning-interval",
+            help="Override automation.planning_interval.",
+        ),
+    ] = None,
+    max_failure_rate: Annotated[
+        float | None,
+        typer.Option(
+            "--max-failure-rate",
+            help="Override automation.max_failure_rate stop condition.",
+        ),
+    ] = None,
+    max_repeated_failures: Annotated[
+        int | None,
+        typer.Option(
+            "--max-repeated-failures",
+            help="Override automation.max_repeated_failures stop condition.",
+        ),
+    ] = None,
+    max_no_improvement_batches: Annotated[
+        int | None,
+        typer.Option(
+            "--max-no-improvement-batches",
+            help="Override automation.max_no_improvement_batches stop condition.",
+        ),
+    ] = None,
     max_workers: Annotated[
         int,
         typer.Option("--max-workers", help="Local evaluator workers for concurrent candidates."),
@@ -699,6 +756,20 @@ def discover_run(
     from inventory_lab.run import run_discovery_runner
 
     try:
+        automation_overrides = {
+            key: value
+            for key, value in {
+                "automation_level": automation_level,
+                "wall_clock_budget_sec": wall_clock_budget_sec,
+                "gpu_hour_budget": gpu_hour_budget,
+                "batch_size": batch_size,
+                "planning_interval": planning_interval,
+                "max_failure_rate": max_failure_rate,
+                "max_repeated_failures": max_repeated_failures,
+                "max_no_improvement_batches": max_no_improvement_batches,
+            }.items()
+            if value is not None
+        }
         result = run_discovery_runner(
             discovery_yaml,
             output=output,
@@ -706,6 +777,7 @@ def discover_run(
             gate=gate,
             resume=resume,
             max_workers=max_workers,
+            automation_overrides=automation_overrides or None,
         )
         console.print(
             "[green]Discovery runner finished:[/green] "

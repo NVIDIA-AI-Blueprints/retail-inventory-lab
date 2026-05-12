@@ -68,6 +68,7 @@ def _discovery_config(
     action_shape: str = "(B, 37)",
     device: str = "cpu",
     promotion_seeds: list[int] | None = None,
+    automation: dict | None = None,
 ) -> Path:
     search = _seed_bundle(
         tmp_path,
@@ -135,6 +136,8 @@ def _discovery_config(
             },
         ],
     }
+    if automation is not None:
+        raw["automation"] = automation
     return _write_yaml(tmp_path / f"discovery_{scenario}_runner.yaml", raw)
 
 
@@ -369,6 +372,49 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
 
     assert len([node for node in resumed.nodes if node.evaluated]) == 100
     assert len(evaluator.calls) == 100
+
+
+def test_runner_uses_configured_automation_policy_budget(tmp_path: Path) -> None:
+    config = _discovery_config(
+        tmp_path,
+        automation={
+            "enabled": True,
+            "automation_level": "assisted",
+            "candidate_budget": 3,
+            "batch_size": 2,
+            "planning_interval": 2,
+            "max_failure_rate": 0.5,
+            "max_repeated_failures": 3,
+            "max_no_improvement_batches": 4,
+        },
+    )
+    evaluator = _FakeEvaluator()
+    run_dir = tmp_path / "automation_policy_runner"
+
+    result = run_discovery_runner(
+        config,
+        output=run_dir,
+        gate_name="tiny_invariant_rollout",
+        evaluate_fn=evaluator,
+        nat_executor=MockNatExecutor(),
+    )
+
+    assert len([node for node in result.nodes if node.evaluated]) == 3
+    assert len(evaluator.calls) == 3
+    summary = json.loads(result.summary_path.read_text(encoding="utf-8"))
+    assert summary["max_candidates"] == 3
+    assert summary["automation_policy"]["candidate_budget"] == 3
+    assert summary["automation_policy"]["automation_level"] == "assisted"
+    assert summary["automation_controls"]["automation_budgets"]["candidate_budget"] == 3
+    assert summary["automation_controls"]["automation_budgets"]["batch_size"] == 2
+    assert summary["automation_controls"]["stop_conditions"]["max_failure_rate"] == 0.5
+    assert summary["automation_controls"]["promotion_permissions"] == {
+        "allow_hidden_promotion_gates": False,
+        "allow_pr_creation": False,
+        "allow_champion_status": False,
+        "allow_human_decision_synthesis": False,
+    }
+    assert summary["phase8_controls"] == summary["automation_controls"]
 
 
 def test_runner_resume_uses_selector_combination_artifacts_for_new_candidates(

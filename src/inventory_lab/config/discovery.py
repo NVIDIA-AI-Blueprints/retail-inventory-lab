@@ -35,6 +35,14 @@ DiscoveryGateKind = Literal[
     "held_out_promotion",
     "champion_bakeoff",
 ]
+AutomationLevel = Literal["manual", "assisted", "adaptive"]
+
+_PROMOTION_PERMISSION_FIELDS = (
+    "allow_hidden_promotion_gates",
+    "allow_pr_creation",
+    "allow_champion_status",
+    "allow_human_decision_synthesis",
+)
 
 
 def _default_pareto_metrics() -> list[str]:
@@ -402,6 +410,72 @@ class DiscoveryCascadeConfig(BaseModel):
         return value
 
 
+class DiscoveryAutomationConfig(BaseModel):
+    """Unattended discovery run controls.
+
+    These fields bound offline orchestration only. They do not grant promotion
+    authority or redefine simulator, evaluator, rollout, seed, reward, cost,
+    KPI, or ranking semantics.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    automation_level: AutomationLevel = "manual"
+    candidate_budget: int = 100
+    wall_clock_budget_sec: float | None = None
+    gpu_hour_budget: float | None = None
+    batch_size: int = 1
+    planning_interval: int = 1
+    max_failure_rate: float | None = None
+    max_repeated_failures: int | None = None
+    max_no_improvement_batches: int | None = None
+    allow_hidden_promotion_gates: bool = False
+    allow_pr_creation: bool = False
+    allow_champion_status: bool = False
+    allow_human_decision_synthesis: bool = False
+
+    @field_validator("candidate_budget", "batch_size", "planning_interval")
+    @classmethod
+    def positive_int_controls(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError(f"automation integer controls must be positive, got {value}")
+        return value
+
+    @field_validator("wall_clock_budget_sec", "gpu_hour_budget")
+    @classmethod
+    def positive_optional_float(cls, value: float | None) -> float | None:
+        if value is not None and value <= 0:
+            raise ValueError(f"automation budget must be positive when set, got {value}")
+        return value
+
+    @field_validator("max_failure_rate")
+    @classmethod
+    def failure_rate_in_unit_interval(cls, value: float | None) -> float | None:
+        if value is not None and not 0.0 <= value <= 1.0:
+            raise ValueError("max_failure_rate must be between 0 and 1 inclusive")
+        return value
+
+    @field_validator("max_repeated_failures", "max_no_improvement_batches")
+    @classmethod
+    def positive_optional_stop_count(cls, value: int | None) -> int | None:
+        if value is not None and value <= 0:
+            raise ValueError(f"automation stop counts must be positive when set, got {value}")
+        return value
+
+    @model_validator(mode="after")
+    def promotion_permissions_fail_closed(self) -> DiscoveryAutomationConfig:
+        enabled_permissions = [
+            field for field in _PROMOTION_PERMISSION_FIELDS if bool(getattr(self, field))
+        ]
+        if enabled_permissions:
+            raise ValueError(
+                "automation promotion permissions must stay false in Phase 1: "
+                f"{enabled_permissions}"
+            )
+        return self
+
+
 class DiscoveryNatConfig(BaseModel):
     """NAT orchestration settings for discovery agent commands.
 
@@ -474,6 +548,7 @@ class DiscoveryConfig(BaseModel):
     gates: list[DiscoveryGateConfig]
     cascade: DiscoveryCascadeConfig = Field(default_factory=DiscoveryCascadeConfig)
     scoring: DiscoveryScoringConfig = Field(default_factory=DiscoveryScoringConfig)
+    automation: DiscoveryAutomationConfig = Field(default_factory=DiscoveryAutomationConfig)
     nat: DiscoveryNatConfig | None = None
     notes: Any | None = None
 
@@ -539,8 +614,10 @@ def _gate_kind(gate: DiscoveryGateConfig) -> str:
 
 
 __all__ = [
+    "AutomationLevel",
     "CandidateFamily",
     "CandidateVisibleSplit",
+    "DiscoveryAutomationConfig",
     "DiscoveryCandidateConfig",
     "DiscoveryCascadeConfig",
     "DiscoveryConfig",

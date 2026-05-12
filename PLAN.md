@@ -5,9 +5,9 @@ in the referenced docs and code; do not duplicate those specs here.
 
 ## Current Phase
 
-**Current Phase: Phase 0 - Documentation and architecture alignment `[x]`**
+**Current Phase: Phase 1 - Automation Policy And Run Contract `[x]`**
 
-Phase 0 is complete. Phase 1 - Automation Policy And Run Contract is the next
+Phase 1 is complete. Phase 2 - Deterministic Search Controller is the next
 roadmap phase and is waiting for explicit human approval before implementation
 starts.
 
@@ -132,7 +132,7 @@ Completion note 2026-05-12:
 - Known gaps: no code behavior changed, so no simulator, GPU, evaluator, or
   discovery runtime tests were required for Phase 0 closeout.
 
-## Phase 1 - Automation Policy And Run Contract `[ ]`
+## Phase 1 - Automation Policy And Run Contract `[x]`
 
 Objective: define the config and CLI contract for unattended discovery without
 starting promotion automation.
@@ -176,6 +176,31 @@ Validation:
 
 - `uv run python -m pytest tests/unit/test_config.py tests/smoke/test_cli.py`
 - `uv run python -m ruff check src/ tests/`
+
+Completion note 2026-05-12:
+
+- Added `DiscoveryAutomationConfig` with explicit enablement, automation level,
+  candidate/wall-clock/GPU budgets, batch size, planning interval, stop
+  conditions, and fail-closed promotion permissions.
+- Extended `discover-run`, runner wrappers, runner summary artifacts, and launch
+  previews additively while preserving `discover-evaluate`, `discover-run`, and
+  `discover-promote` compatibility.
+- Kept promotion permissions false by default and rejected unsafe promotion
+  permission settings in config validation.
+- Updated `configs/discovery/baseline.yaml`, config docs, and multi-agent CLI
+  integration notes to document the Phase 1 run contract.
+- No simulator, evaluator scoring, rollout, reward, cost, KPI, graph, seed, or
+  final-ranking semantics changed.
+- Validation passed:
+  `uv run python -m pytest tests/unit/test_config.py tests/smoke/test_cli.py`;
+  `uv run python -m pytest tests/unit/test_config.py tests/smoke/test_cli.py tests/smoke/test_launch_preview.py tests/regression/test_discovery_runner.py`;
+  `uv run python scripts/check_discovery_docs.py`;
+  `uv run python -m pytest --collect-only -q`;
+  `uv run python -m ruff check src/ tests/`;
+  `uv run python -m pytest -m "not gpu and not slow"`.
+- Known gaps: Phase 1 intentionally does not implement full adaptive search,
+  agent-authored candidate code changes, or promotion automation. Phase 2
+  remains gated on explicit human approval.
 
 ## Phase 2 - Deterministic Search Controller `[ ]`
 

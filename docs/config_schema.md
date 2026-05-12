@@ -610,8 +610,9 @@ reward, KPI, graph, demand, or lead-time semantics.
 The Pydantic anchor is `src/inventory_lab/config/discovery.py`:
 `DiscoveryConfig` validates the top-level discovery run, target experiment,
 candidate family/import/mutation bounds, seed-split references, gate budgets,
-and artifact root. Phase 1 score JSON and candidate-record serializers must
-remain compatible with `docs/algorithmic-discovery/discovery-subsystem.md`.
+automation run controls, and artifact root. Score JSON and candidate-record
+serializers must remain compatible with
+`docs/algorithmic-discovery/discovery-subsystem.md`.
 The same module defines `DiscoverySeedBundleConfig` for named seed bundles,
 including split name, seed IDs, candidate visibility, common-random-number
 support, deterministic replay support, env count, and horizon.
@@ -627,6 +628,9 @@ support, deterministic replay support, env count, and horizon.
 - search, validation, and promotion seed split names
 - common-random-number policy
 - gate cascade and per-gate budgets
+- automation enablement, level, budgets, batch size, planning cadence, and stop
+  conditions
+- fail-closed promotion permissions, all false by default
 - timeout, memory, and device requirements
 - artifact root and retention policy
 
@@ -656,6 +660,22 @@ seeds:
   validation: configs/discovery/seeds/validation_v1.yaml
   promotion: configs/discovery/seeds/hidden_promotion_v1.yaml
   common_random_numbers: true
+
+automation:
+  enabled: false
+  automation_level: manual
+  candidate_budget: 100
+  wall_clock_budget_sec: null
+  gpu_hour_budget: null
+  batch_size: 1
+  planning_interval: 1
+  max_failure_rate: null
+  max_repeated_failures: null
+  max_no_improvement_batches: null
+  allow_hidden_promotion_gates: false
+  allow_pr_creation: false
+  allow_champion_status: false
+  allow_human_decision_synthesis: false
 
 gates:
   - name: static_scan
@@ -687,6 +707,11 @@ gates:
 - `target.experiment` and all referenced configs must exist.
 - `primary_metric` must be `mean_total_cost` unless a human approves a modeling
   phase change.
+- Automation budgets and stop counts must be positive when set; failure-rate
+  stops must be between 0 and 1 inclusive.
+- Promotion automation permissions must remain false in Phase 1:
+  `allow_hidden_promotion_gates`, `allow_pr_creation`,
+  `allow_champion_status`, and `allow_human_decision_synthesis`.
 - Promotion seed IDs and hidden stress configs must not be candidate-visible.
 - Candidate action shape must match the target scenario's `|F|`.
 - Allowed imports and mutation scope must be explicit.

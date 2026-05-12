@@ -13,8 +13,10 @@ Usage::
 from .cost import AccountingConfig, CostConfig, ShippingCostConfig, VariableOrderCostConfig
 from .demand import DemandConfig, DemandSamplingConfig, DemandSkuParams, TargetNodeDemandParams
 from .discovery import (
+    AutomationLevel,
     CandidateFamily,
     CandidateVisibleSplit,
+    DiscoveryAutomationConfig,
     DiscoveryCandidateConfig,
     DiscoveryConfig,
     DiscoveryGateBudgetConfig,
@@ -48,12 +50,14 @@ from .tuning import SchedulerConfig, SearchDimension, TuningConfig
 __all__ = [
     "AccountingConfig",
     "AggregationConfig",
+    "AutomationLevel",
     "CandidateFamily",
     "CandidateVisibleSplit",
     "CostConfig",
     "DemandConfig",
     "DemandSamplingConfig",
     "DemandSkuParams",
+    "DiscoveryAutomationConfig",
     "DiscoveryCandidateConfig",
     "DiscoveryConfig",
     "DiscoveryGateBudgetConfig",

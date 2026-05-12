@@ -23,6 +23,7 @@ from inventory_lab.config.experiment import ExperimentConfig
 
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
 EXPERIMENT_YAML = CONFIGS_DIR / "experiments" / "baseline_experiment.yaml"
+DISCOVERY_YAML = CONFIGS_DIR / "discovery" / "baseline.yaml"
 
 runner = CliRunner()
 
@@ -94,9 +95,18 @@ class TestCLIHelp:
         assert "baseline" in result.stdout.lower()
 
     def test_discover_run_help(self) -> None:
-        result = runner.invoke(app, ["discover-run", "--help"])
+        result = runner.invoke(app, ["discover-run", "--help"], env={"COLUMNS": "200"})
         assert result.exit_code == 0
         assert "max-candidates" in result.stdout.lower()
+        assert "candidate-budget" in result.stdout.lower()
+        assert "automation-level" in result.stdout.lower()
+        assert "wall-clock-budget-sec" in result.stdout.lower()
+        assert "gpu-hour-budget" in result.stdout.lower()
+        assert "batch-size" in result.stdout.lower()
+        assert "planning-interval" in result.stdout.lower()
+        assert "max-failure-rate" in result.stdout.lower()
+        assert "max-repeated-failures" in result.stdout.lower()
+        assert "max-no-improvement-batches" in result.stdout.lower()
         assert "max-workers" in result.stdout.lower()
 
     def test_discover_suggest_help(self) -> None:
@@ -158,6 +168,70 @@ class TestCLIHelp:
     def test_sweep_help(self) -> None:
         result = runner.invoke(app, ["sweep", "--help"])
         assert result.exit_code == 0
+
+
+# ---------------------------------------------------------------------------
+# discover-run command
+# ---------------------------------------------------------------------------
+
+
+class TestDiscoverRunCommand:
+    """discover-run forwards additive automation controls to the runner."""
+
+    def test_discover_run_passes_automation_overrides(self, tmp_path: Path) -> None:
+        with patch("inventory_lab.run.run_discovery_runner") as mock_run:
+            mock_run.return_value = SimpleNamespace(
+                nodes=[],
+                summary_path=tmp_path / "run_summary.json",
+            )
+            result = runner.invoke(
+                app,
+                [
+                    "discover-run",
+                    str(DISCOVERY_YAML),
+                    "--output",
+                    str(tmp_path / "run"),
+                    "--candidate-budget",
+                    "7",
+                    "--automation-level",
+                    "adaptive",
+                    "--wall-clock-budget-sec",
+                    "12.5",
+                    "--gpu-hour-budget",
+                    "1.5",
+                    "--batch-size",
+                    "3",
+                    "--planning-interval",
+                    "2",
+                    "--max-failure-rate",
+                    "0.25",
+                    "--max-repeated-failures",
+                    "4",
+                    "--max-no-improvement-batches",
+                    "5",
+                    "--max-workers",
+                    "2",
+                    "--no-resume",
+                ],
+            )
+
+        assert result.exit_code == 0
+        assert mock_run.called
+        assert Path(mock_run.call_args.args[0]) == DISCOVERY_YAML
+        assert mock_run.call_args.kwargs["output"] == tmp_path / "run"
+        assert mock_run.call_args.kwargs["max_candidates"] == 7
+        assert mock_run.call_args.kwargs["max_workers"] == 2
+        assert mock_run.call_args.kwargs["resume"] is False
+        assert mock_run.call_args.kwargs["automation_overrides"] == {
+            "automation_level": "adaptive",
+            "wall_clock_budget_sec": 12.5,
+            "gpu_hour_budget": 1.5,
+            "batch_size": 3,
+            "planning_interval": 2,
+            "max_failure_rate": 0.25,
+            "max_repeated_failures": 4,
+            "max_no_improvement_batches": 5,
+        }
 
 
 # ---------------------------------------------------------------------------

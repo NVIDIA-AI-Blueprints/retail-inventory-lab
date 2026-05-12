@@ -329,8 +329,11 @@ them additively.
 
 ### `inventory-lab discover-run`
 
-- Inputs: existing discovery config, output run directory, candidate budget,
-  worker budget, mandatory NAT workflow config, stop conditions, user preferences.
+- Inputs: existing discovery config, output run directory, automation policy
+  (`enabled`, `automation_level`, candidate/wall-clock/GPU budgets, batch size,
+  planning interval, and stop conditions), worker budget, mandatory NAT workflow
+  config, user preferences. Promotion permissions remain fail-closed and false
+  by default.
 - Outputs: existing runner artifacts plus ideas, selector decisions, prompts,
   task packets, reviews, gate records, analysis reports, solution database, NAT
   traces.
