@@ -12,7 +12,9 @@ import yaml
 from inventory_lab.config.discovery import DiscoveryCandidateConfig
 from inventory_lab.discovery.evaluator import (
     _assert_promotion_seeds_hidden,
+    _build_gate_experiment_config,
     load_discovery_config,
+    load_seed_bundle,
     run_discover_evaluate,
 )
 from inventory_lab.discovery.runtime_guard import CandidateExecutionError, candidate_runtime_guard
@@ -185,6 +187,18 @@ class CandidatePolicy:
         )
 """,
     )
+
+
+def test_gate_experiment_config_inherits_omitted_rollout_budget(tmp_path: Path) -> None:
+    config = load_discovery_config(_discovery_config(tmp_path))
+    seed_bundle = load_seed_bundle(config.seeds.search)
+
+    experiment = _build_gate_experiment_config(config, config.gates[0], seed_bundle)
+
+    assert config.gates[0].budget.num_envs is None
+    assert config.gates[0].budget.episode_horizon is None
+    assert experiment.simulator.num_envs == seed_bundle.num_envs
+    assert experiment.simulator.episode_horizon == seed_bundle.episode_horizon
 
 
 def test_builtin_no_order_writes_passed_score_and_record(tmp_path: Path) -> None:

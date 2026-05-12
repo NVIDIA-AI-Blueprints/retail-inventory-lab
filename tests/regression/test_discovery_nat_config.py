@@ -21,6 +21,7 @@ from inventory_lab.discovery.ideas import (
     write_idea_records,
 )
 from inventory_lab.discovery.models import NatTraceRecord
+from inventory_lab.discovery.nat_register import _read_redacted_artifacts_for_payload
 from inventory_lab.discovery.nat_runner import (
     NatWorkflowExecutionError,
     NatWorkflowExecutionResult,
@@ -28,6 +29,8 @@ from inventory_lab.discovery.nat_runner import (
     collect_validated_nat_result,
 )
 from inventory_lab.discovery.nat_tools import (
+    NAT_HIDDEN_SEED_IDS_ENV,
+    NatReadRedactedArtifactsInput,
     create_nat_trace_record,
     load_nat_workflow_config,
     nat_trace_log_path,
@@ -378,3 +381,31 @@ def test_read_redacted_artifacts_hides_hidden_seed_and_paths(tmp_path: Path) -> 
     assert "999991" not in rendered
     assert "hidden_promotion" not in rendered
     assert "hidden_stress" not in rendered
+
+
+def test_registered_read_redacted_artifacts_uses_trusted_hidden_seed_context(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = DiscoveryArtifactStore(tmp_path)
+    artifact_path = "summaries/promotion_summary.json"
+    store.write_json(
+        artifact_path,
+        {"seed": 2101, "note": "promotion evidence for seed 2101"},
+    )
+    monkeypatch.setenv(NAT_HIDDEN_SEED_IDS_ENV, json.dumps([2101]))
+
+    payload = NatReadRedactedArtifactsInput(
+        run_dir=str(tmp_path),
+        input_artifacts=[
+            {
+                "artifact_id": artifact_path,
+                "artifact_kind": "score",
+            }
+        ],
+    )
+    summaries = _read_redacted_artifacts_for_payload(payload)
+    rendered = json.dumps(summaries, sort_keys=True)
+
+    assert summaries[0]["redacted"] is True
+    assert "2101" not in rendered

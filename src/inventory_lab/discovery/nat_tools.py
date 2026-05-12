@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -47,6 +48,7 @@ NatFunctionModelName: TypeAlias = str
 
 _REDACTED_SEED = "[REDACTED_HIDDEN_PROMOTION_SEED]"
 _REDACTED_PATH = "[REDACTED_HIDDEN_PATH]"
+NAT_HIDDEN_SEED_IDS_ENV = "INVENTORY_LAB_NAT_HIDDEN_SEED_IDS"
 
 
 class NatArtifactRef(BaseModel):
@@ -618,6 +620,31 @@ def read_redacted_artifacts(
     return summaries
 
 
+def resolve_hidden_seed_ids_for_nat_payload(
+    run_dir: Path,
+    input_artifacts: Sequence[NatArtifactRef] = (),
+) -> list[int]:
+    """Resolve hidden promotion seeds from trusted NAT/runtime context.
+
+    The IDs are used only for local redaction and seed-leak scans. They are not
+    sourced from agent-authored text and are not returned to the NAT workflow.
+    """
+    env_seeds = _hidden_seed_ids_from_env()
+    if env_seeds is not None:
+        return env_seeds
+
+    summary_seeds = _hidden_seed_ids_from_run_summary(run_dir)
+    if summary_seeds:
+        return summary_seeds
+
+    resolved_config = run_dir / "resolved_discovery_config.json"
+    resolved_seeds = _hidden_seed_ids_from_discovery_config_file(resolved_config)
+    if resolved_seeds:
+        return resolved_seeds
+
+    return _hidden_seed_ids_from_input_artifacts(run_dir, input_artifacts)
+
+
 def create_nat_trace_record(
     config: NatWorkflowConfig,
     *,
@@ -744,6 +771,104 @@ def _redact_hidden_text(value: str, seed_tokens: Sequence[str]) -> str:
     return redacted
 
 
+def _hidden_seed_ids_from_env() -> list[int] | None:
+    raw = os.environ.get(NAT_HIDDEN_SEED_IDS_ENV)
+    if raw is None:
+        return None
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{NAT_HIDDEN_SEED_IDS_ENV} must be a JSON list") from exc
+    if not isinstance(payload, list):
+        raise ValueError(f"{NAT_HIDDEN_SEED_IDS_ENV} must be a JSON list")
+    return _coerce_seed_ids(payload, NAT_HIDDEN_SEED_IDS_ENV)
+
+
+def _hidden_seed_ids_from_run_summary(run_dir: Path) -> list[int]:
+    summary = _load_json_mapping(run_dir / "run_summary.json")
+    if summary is None:
+        return []
+    for key in ("discovery_config", "resolved_discovery_config"):
+        config_path = summary.get(key)
+        if isinstance(config_path, str):
+            seeds = _hidden_seed_ids_from_discovery_config_file(Path(config_path))
+            if seeds:
+                return seeds
+    return []
+
+
+def _hidden_seed_ids_from_input_artifacts(
+    run_dir: Path,
+    input_artifacts: Sequence[NatArtifactRef],
+) -> list[int]:
+    for artifact in input_artifacts:
+        if artifact.artifact_kind != "discovery_config":
+            continue
+        raw_path = artifact.path or artifact.artifact_id
+        for path in _candidate_artifact_paths(run_dir, raw_path):
+            seeds = _hidden_seed_ids_from_discovery_config_file(path)
+            if seeds:
+                return seeds
+    return []
+
+
+def _candidate_artifact_paths(run_dir: Path, raw_path: str) -> list[Path]:
+    path = Path(raw_path)
+    if path.is_absolute():
+        return [path]
+    candidates = [path, run_dir / path]
+    return [candidate for candidate in candidates if candidate.exists()]
+
+
+def _hidden_seed_ids_from_discovery_config_file(config_path: Path) -> list[int]:
+    if not config_path.exists():
+        return []
+    raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, Mapping):
+        return []
+    seeds = raw.get("seeds")
+    if not isinstance(seeds, Mapping):
+        return []
+    promotion_path = seeds.get("promotion")
+    if not isinstance(promotion_path, str):
+        return []
+    promotion = Path(promotion_path)
+    promotion_candidates = [promotion]
+    if not promotion.is_absolute():
+        promotion_candidates.append(config_path.parent / promotion)
+    for candidate in promotion_candidates:
+        seed_ids = _hidden_seed_ids_from_seed_bundle(candidate)
+        if seed_ids:
+            return seed_ids
+    return []
+
+
+def _hidden_seed_ids_from_seed_bundle(path: Path) -> list[int]:
+    if not path.exists():
+        return []
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, Mapping):
+        return []
+    seed_ids = raw.get("seed_ids")
+    if not isinstance(seed_ids, list):
+        return []
+    return _coerce_seed_ids(seed_ids, str(path))
+
+
+def _load_json_mapping(path: Path) -> Mapping[str, Any] | None:
+    if not path.exists():
+        return None
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    return raw if isinstance(raw, Mapping) else None
+
+
+def _coerce_seed_ids(seed_ids: Sequence[Any], source: str) -> list[int]:
+    try:
+        return [int(seed_id) for seed_id in seed_ids]
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"hidden seed IDs from {source} must be integers") from exc
+
+
 def _non_empty(value: str, field_name: str) -> str:
     cleaned = value.strip()
     if not cleaned:
@@ -752,6 +877,7 @@ def _non_empty(value: str, field_name: str) -> str:
 
 
 __all__ = [
+    "NAT_HIDDEN_SEED_IDS_ENV",
     "NatAnalysisReportInput",
     "NatAnalysisReportOutput",
     "NatArtifactRef",
@@ -790,6 +916,7 @@ __all__ = [
     "nat_trace_log_path",
     "read_redacted_artifacts",
     "registered_nat_functions",
+    "resolve_hidden_seed_ids_for_nat_payload",
     "validate_nat_permissions",
     "validate_registered_nat_functions",
     "write_nat_trace_record",

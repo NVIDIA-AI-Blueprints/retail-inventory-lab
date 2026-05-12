@@ -220,6 +220,9 @@ promote.”
   `scripts/check_discovery_docs.py` if references change.
 - Acceptance criteria: docs describe the simplified story, artifacts, modes,
   and non-negotiable boundaries without weakening existing rules.
+- Acceptance criteria: `PLAN.md` explicitly traces discovery seed-bundle
+  contracts through `configs/discovery/seeds/` alongside the discovery
+  subsystem spec and docs guardrail.
 - Validation commands: `uv run python scripts/check_discovery_docs.py`;
   `uv run python -m pytest tests/regression/test_agent_governance_docs.py`.
 - Risks: governance drift. Mitigation: keep `docs/agent_governance.md` dense

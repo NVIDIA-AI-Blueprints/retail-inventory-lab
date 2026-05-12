@@ -14,6 +14,7 @@ from typing import Any, Protocol
 from .artifacts import DiscoveryArtifactStore, read_json_artifact
 from .models import CodingTaskPacket, NatTraceRecord
 from .nat_tools import (
+    NAT_HIDDEN_SEED_IDS_ENV,
     NatWorkflowConfig,
     load_nat_workflow_config,
     nat_trace_log_path,
@@ -109,13 +110,14 @@ class NatWorkflowExecutor:
         env = dict(os.environ)
         if self.env:
             env.update(self.env)
-        env.update(
-            {
-                "INVENTORY_LAB_DISCOVERY_RUN_DIR": str(run_dir),
-                "INVENTORY_LAB_NAT_INPUT": json.dumps(payload, sort_keys=True),
-                "INVENTORY_LAB_NAT_OUTPUT_ARTIFACT_IDS": json.dumps(output_artifact_ids),
-            }
-        )
+        nat_env = {
+            "INVENTORY_LAB_DISCOVERY_RUN_DIR": str(run_dir),
+            "INVENTORY_LAB_NAT_INPUT": json.dumps(payload, sort_keys=True),
+            "INVENTORY_LAB_NAT_OUTPUT_ARTIFACT_IDS": json.dumps(output_artifact_ids),
+        }
+        if hidden_seed_ids is not None:
+            nat_env[NAT_HIDDEN_SEED_IDS_ENV] = json.dumps(hidden_seed_ids)
+        env.update(nat_env)
         command = [
             self.nat_command,
             "run",

@@ -286,6 +286,20 @@ class TestDiscoveryConfig:
         cfg = DiscoveryConfig(**raw)
         assert cfg.gates[0].budget.memory_bytes == memory_bytes
 
+    @pytest.mark.parametrize("field", ["num_envs", "episode_horizon"])
+    def test_discovery_gate_budget_rejects_zero_rollout_override(self, field: str) -> None:
+        raw = self._baseline_raw()
+        raw["gates"][0]["budget"][field] = 0
+        with pytest.raises(ValidationError, match="budget value must be positive when set"):
+            DiscoveryConfig(**raw)
+
+    @pytest.mark.parametrize("field", ["num_envs", "episode_horizon"])
+    def test_discovery_gate_budget_allows_omitted_rollout_override(self, field: str) -> None:
+        raw = self._baseline_raw()
+        raw["gates"][0]["budget"].pop(field, None)
+        cfg = DiscoveryConfig(**raw)
+        assert getattr(cfg.gates[0].budget, field) is None
+
     @pytest.mark.parametrize("device", ["cpu", "cuda", "cuda:0", " cuda:2 "])
     def test_discovery_gate_budget_accepts_known_devices(self, device: str) -> None:
         raw = self._baseline_raw()

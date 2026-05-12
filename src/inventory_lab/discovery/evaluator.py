@@ -838,8 +838,12 @@ def _build_gate_experiment_config(
     seed_bundle: DiscoverySeedBundleConfig,
 ) -> ExperimentConfig:
     experiment = load_experiment(discovery_config.target.experiment)
-    num_envs = gate.budget.num_envs or seed_bundle.num_envs
-    horizon = gate.budget.episode_horizon or seed_bundle.episode_horizon
+    num_envs = gate.budget.num_envs if gate.budget.num_envs is not None else seed_bundle.num_envs
+    horizon = (
+        gate.budget.episode_horizon
+        if gate.budget.episode_horizon is not None
+        else seed_bundle.episode_horizon
+    )
     simulator = experiment.simulator.model_copy(
         update={
             "device": gate.budget.device,

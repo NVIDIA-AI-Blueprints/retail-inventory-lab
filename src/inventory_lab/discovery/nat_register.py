@@ -44,11 +44,13 @@ from .nat_tools import (
     NatSelectorDecisionOutput,
     NatTaskPacketInput,
     NatTaskPacketOutput,
+    NatToolInputBase,
     NatTraceWriteInput,
     NatTraceWriteOutput,
     NatWriteIdeaRecordInput,
     NatWriteIdeaRecordOutput,
     read_redacted_artifacts,
+    resolve_hidden_seed_ids_for_nat_payload,
 )
 from .selector import write_selector_decision
 
@@ -102,19 +104,32 @@ class WriteNatTraceConfig(_StrictFunctionConfig, name="write_nat_trace"):
     """Write a NatTraceRecord artifact supplied by a NAT workflow."""
 
 
+def _hidden_seed_ids_for_payload(payload: NatToolInputBase) -> list[int]:
+    return resolve_hidden_seed_ids_for_nat_payload(
+        Path(payload.run_dir),
+        payload.input_artifacts,
+    )
+
+
+def _read_redacted_artifacts_for_payload(
+    payload: NatReadRedactedArtifactsInput,
+) -> list[dict[str, Any]]:
+    store = DiscoveryArtifactStore(Path(payload.run_dir))
+    return read_redacted_artifacts(
+        store,
+        [artifact.path or artifact.artifact_id for artifact in payload.input_artifacts],
+        hidden_seed_ids=_hidden_seed_ids_for_payload(payload),
+        max_chars=payload.max_chars,
+    )
+
+
 @register_function(config_type=ReadRedactedArtifactsConfig)
 async def register_read_redacted_artifacts(
     _config: ReadRedactedArtifactsConfig,
     _builder: Builder,
 ) -> Any:
     async def _run(payload: NatReadRedactedArtifactsInput) -> NatRedactedArtifactsOutput:
-        store = DiscoveryArtifactStore(Path(payload.run_dir))
-        summaries = read_redacted_artifacts(
-            store,
-            [artifact.path or artifact.artifact_id for artifact in payload.input_artifacts],
-            hidden_seed_ids=[],
-            max_chars=payload.max_chars,
-        )
+        summaries = _read_redacted_artifacts_for_payload(payload)
         return NatRedactedArtifactsOutput(
             summaries=summaries,
             output_artifact_ids=payload.output_artifact_ids,
@@ -135,8 +150,9 @@ async def register_write_idea_record(
 ) -> Any:
     async def _run(payload: NatWriteIdeaRecordInput) -> NatWriteIdeaRecordOutput:
         store = DiscoveryArtifactStore(Path(payload.run_dir))
+        hidden_seed_ids = _hidden_seed_ids_for_payload(payload)
         ideas = [IdeaRecord.model_validate(record) for record in payload.idea_records]
-        write_idea_records(store, ideas, hidden_seed_ids=[])
+        write_idea_records(store, ideas, hidden_seed_ids=hidden_seed_ids)
         return NatWriteIdeaRecordOutput(
             idea_ids=[idea.idea_id for idea in ideas],
             output_artifact_ids=payload.output_artifact_ids,
@@ -157,8 +173,9 @@ async def register_select_hypotheses(
 ) -> Any:
     async def _run(payload: NatSelectorDecisionInput) -> NatSelectorDecisionOutput:
         store = DiscoveryArtifactStore(Path(payload.run_dir))
+        hidden_seed_ids = _hidden_seed_ids_for_payload(payload)
         decision = SelectorDecision.model_validate(payload.selector_decision)
-        write_selector_decision(store, decision, hidden_seed_ids=[])
+        write_selector_decision(store, decision, hidden_seed_ids=hidden_seed_ids)
         return NatSelectorDecisionOutput(
             selector_decision_id=decision.selector_decision_id,
             output_artifact_ids=payload.output_artifact_ids,
@@ -213,10 +230,12 @@ async def register_write_task_packet(
 ) -> Any:
     async def _run(payload: NatTaskPacketInput) -> NatTaskPacketOutput:
         store = DiscoveryArtifactStore(Path(payload.run_dir))
+        hidden_seed_ids = _hidden_seed_ids_for_payload(payload)
         task_packet = CodingTaskPacket.model_validate(payload.task_packet)
         store.write_json(
             Path("task_packets") / f"{task_packet.task_packet_id}.json",
             task_packet,
+            hidden_seed_ids=hidden_seed_ids,
             scan_for_seed_leaks=True,
         )
         return NatTaskPacketOutput(

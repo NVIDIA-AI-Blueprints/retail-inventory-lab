@@ -300,9 +300,9 @@ class DiscoveryGateBudgetConfig(BaseModel):
 
     @field_validator("num_envs", "episode_horizon")
     @classmethod
-    def non_negative_optional_int(cls, value: int | None) -> int | None:
-        if value is not None and value < 0:
-            raise ValueError(f"budget value must be non-negative, got {value}")
+    def positive_optional_int(cls, value: int | None) -> int | None:
+        if value is not None and value <= 0:
+            raise ValueError(f"budget value must be positive when set, got {value}")
         return value
 
     @field_validator("target_wall_clock_sec")
