@@ -149,6 +149,20 @@ gates:
       device: cuda:0
       num_envs: 4096
       episode_horizon: 90
+  - name: ts2_scaled_stress
+    kind: ts2_scaled_ranking
+    seed_split: search
+    target:
+      scenario: test_structure_2
+      experiment: configs/experiments/ts2_smoke_experiment.yaml
+      primary_metric: mean_total_cost
+    budget:
+      timeout_sec: 900
+      memory_bytes: -1
+      device: cuda:0
+      num_envs: 64
+      episode_horizon: 10
+      target_wall_clock_sec: 120
   - name: held_out_promotion
     kind: held_out_promotion
     seed_split: promotion

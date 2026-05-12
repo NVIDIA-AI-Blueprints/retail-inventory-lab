@@ -28,12 +28,13 @@ for ranking or promotion.
 | `episodes.parquet` | Evaluation reporting | Per-episode costs, fill rate, service level, tail-risk and distribution views. |
 | `node_sku_kpis.parquet` | Evaluation reporting | Node/SKU drill-down and service diagnostics. |
 | `trajectories/*.pt` | Optional evaluation trajectory export | Read-only inventory, demand, lost-sales, cost, and action trajectories. |
-| `manifest.json` | Evaluation manifest | Config snapshot, code revision, device, seeds, runtime environment, tracking pointers. |
+| `manifest.json` | Evaluation or discovery manifest | Config snapshot, code revision or candidate hashes, seed summaries, hardware, runtime environment, rerun commands, prompts/traces/reports, and artifact links. |
 | `resolved_config.json` | Run snapshot | Exact config used for train/evaluate/discovery execution. |
 | `score.json` | Discovery evaluator | Candidate status, primary metric, KPI guardrails, baseline comparisons, gates, failure category, runtime, memory, hardware, artifact links. |
 | `candidate_record.json` | Discovery evaluator | Family, representation, hypothesis, lineage, hashes, MDP declaration, allowed imports, mutation scope, budgets, prompt summary, artifact paths. |
 | `candidate_store.json` | Discovery runner | Candidate inventory, node status, score path, record path, lineage and run directory links. |
 | `journal.jsonl` | Discovery runner | Append-only run decisions, evaluator outcomes, repairs, resumes, and orchestration events. |
+| `discovery_gate_catalog.json` | Discovery evaluator/runner | TS1/TS2 gate order, gate-level targets, budgets, seed split visibility, and decision role. |
 | `experiment_tree.json` | Discovery experiment tree | Viability, tuning, main-run, ablation, replication, and aggregation evidence nodes. |
 | `automated_review.json` | Discovery automated review | Review findings, claim checks, missing evidence, and warnings. |
 | `run_summary.json` | Discovery runner | Run-level status, evaluated counts, best candidates, artifact paths, and redaction summaries. |

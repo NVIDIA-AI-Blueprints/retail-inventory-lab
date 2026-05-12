@@ -867,6 +867,54 @@ def test_runtime_hot_path_gate_writes_timing_artifact(tmp_path: Path) -> None:
     assert timing_path.exists()
 
 
+def test_discover_evaluate_writes_phase6_reproducibility_manifest(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+
+    result = run_discover_evaluate(
+        config,
+        candidate="builtin:no_order",
+        output=tmp_path / "manifest_run",
+    )
+
+    manifest_path = Path(result.score.artifacts["manifest"])
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["artifact_type"] == "discovery_evaluation_manifest"
+    assert manifest["scope"] == "discover-evaluate"
+    assert manifest["candidate"]["hashes"]["resolved_config"]
+    assert manifest["configs"]["resolved_discovery_config"].endswith(
+        "resolved_discovery_config.json"
+    )
+    assert manifest["configs"]["resolved_experiment_config"].endswith(
+        "resolved_experiment_config.json"
+    )
+    assert manifest["seeds"]["selected_gate_bundle"]["seed_ids"] == [11, 22]
+    assert manifest["seeds"]["splits"]["promotion"]["seed_ids"] == "<hidden>"
+    assert manifest["hardware"]["cuda_available"] in {True, False}
+    assert manifest["metrics"]["mean_total_cost"] >= 0.0
+    review_path = Path(manifest["prompts_traces_reports"]["review_record"])
+    assert review_path.parent.name == "reviews"
+    assert review_path.name.startswith("review_")
+    assert manifest["governance_contract"]["ts1_first_ranking_target"] is True
+    assert "uv" in manifest["rerun"]["argv"]
+    assert "999991" not in json.dumps(manifest, sort_keys=True)
+    assert "999992" not in json.dumps(manifest, sort_keys=True)
+
+
+def test_gate_target_override_resolves_ts2_experiment_without_changing_ts1_default() -> None:
+    config = load_discovery_config(REPO_ROOT / "configs" / "discovery" / "baseline.yaml")
+    default_gate = next(gate for gate in config.gates if gate.name == "ts1_search_ranking")
+    ts2_gate = next(gate for gate in config.gates if gate.name == "ts2_scaled_stress")
+
+    default_bundle = load_seed_bundle(config.seeds.search)
+    default_experiment = _build_gate_experiment_config(config, default_gate, default_bundle)
+    ts2_experiment = _build_gate_experiment_config(config, ts2_gate, default_bundle)
+
+    assert default_experiment.network == REPO_ROOT / "configs" / "networks" / "test_structure_1"
+    assert ts2_experiment.network == REPO_ROOT / "configs" / "networks" / "test_structure_2"
+    assert ts2_experiment.simulator.num_envs == 64
+    assert ts2_experiment.simulator.episode_horizon == 10
+
+
 def test_held_out_promotion_gate_uses_hidden_seed_split(tmp_path: Path) -> None:
     config = _discovery_config(tmp_path, promotion_seeds=[2101, 2202])
     raw = yaml.safe_load(config.read_text(encoding="utf-8"))

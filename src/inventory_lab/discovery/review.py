@@ -72,6 +72,7 @@ def run_discover_review(
         _candidate_artifact_dir,
         _candidate_id,
         _candidate_visible_prompt_summary,
+        _gate_scenario,
         _normalize_candidate_metadata,
         _run_static_scan,
         _seed_bundle_path,
@@ -122,7 +123,7 @@ def run_discover_review(
         obs_config = ObservationConfig(episode_length=experiment_config.simulator.episode_horizon)
         baseline_policy = SSPolicy(experiment_config.policy, graph)
         context = build_candidate_context(
-            scenario=discovery_config.target.scenario,
+            scenario=_gate_scenario(discovery_config, selected_gate),
             seed_split=selected_gate.seed_split,
             device=device,
             batch_size=experiment_config.simulator.num_envs,
@@ -168,7 +169,11 @@ def run_discover_review(
             graph,
             action_decode,
         )
-        prompt_summary = _candidate_visible_prompt_summary(discovery_config, seed_bundle)
+        prompt_summary = _candidate_visible_prompt_summary(
+            discovery_config,
+            seed_bundle,
+            gate=selected_gate,
+        )
         assert_candidate_visible_text_has_no_hidden_seeds(discovery_config, prompt_summary)
     except CandidateExecutionError as exc:
         status = "rejected"

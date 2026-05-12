@@ -46,6 +46,7 @@ from .evaluator import (
     load_seed_bundle,
 )
 from .models import BaselineComparison, BaselineEvidencePack, DiscoveryScore, GateResult
+from .reproducibility import gate_target
 from .runtime_guard import time_limit
 
 
@@ -98,8 +99,9 @@ def run_discover_baseline(
         selected_gate,
         seed_bundle,
     )
+    selected_target = gate_target(discovery_config, selected_gate)
     baseline_policy_path = _resolve_baseline_policy_ref(
-        discovery_config.target.experiment,
+        Path(str(selected_target["experiment"])),
         baseline_policy_ref,
     )
     if baseline_policy_ref is not None:
@@ -202,7 +204,7 @@ def run_discover_baseline(
         metrics=metrics,
         baseline_comparisons=[baseline_comparison],
         seed_split=selected_gate.seed_split,
-        scenario=discovery_config.target.scenario,
+        scenario=str(selected_target["scenario"]),
         runtime_sec=time.perf_counter() - wall_start,
         peak_memory_bytes=peak_memory,
         gates=[gate_result],
@@ -226,7 +228,7 @@ def run_discover_baseline(
             "source": "discovery.target.primary_metric",
         },
         "constraints": _baseline_constraints(discovery_config),
-        "scenario": discovery_config.target.scenario,
+        "scenario": str(selected_target["scenario"]),
         "scenario_config_snapshot_path": str(resolved_experiment_path),
         "baseline_policy_ref": str(baseline_policy_path),
         "baseline_policy_kind": experiment_config.policy.family,
@@ -248,8 +250,8 @@ def run_discover_baseline(
         "score_hash": score_hash,
         "pack_hash": "pending",
         "trivial_baseline_comparisons": [trivial_comparison.model_dump(mode="json")],
-        "ts1_readiness_checklist": _ts1_readiness(discovery_config),
-        "known_limitations": _known_limitations(discovery_config),
+        "ts1_readiness_checklist": _ts1_readiness(discovery_config, selected_gate),
+        "known_limitations": _known_limitations(discovery_config, selected_gate),
         "human_notes": None,
         "dashboard_links": [],
     }
@@ -394,8 +396,14 @@ def _baseline_constraints(config: DiscoveryConfig) -> dict[str, Any]:
     }
 
 
-def _known_limitations(config: DiscoveryConfig) -> list[str]:
-    if config.target.scenario != "test_structure_1":
+def _known_limitations(
+    config: DiscoveryConfig,
+    gate: DiscoveryGateConfig | None = None,
+) -> list[str]:
+    scenario = (
+        str(gate_target(config, gate)["scenario"]) if gate is not None else config.target.scenario
+    )
+    if scenario != "test_structure_1":
         return []
     return [
         "TS1 ranking claims remain limited by documented baseline calibration and "
@@ -456,9 +464,10 @@ def _baseline_pack_id(
     gate: DiscoveryGateConfig,
     score_hash: str,
 ) -> str:
+    target = gate_target(config, gate)
     digest = _hash_json(
         {
-            "scenario": config.target.scenario,
+            "scenario": target["scenario"],
             "gate": gate.name,
             "score_hash": score_hash,
         }

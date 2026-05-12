@@ -695,6 +695,7 @@ gates:
       num_envs: 32
       episode_horizon: 10
   - name: ts1_search_ranking
+    kind: ts1_search_ranking
     seed_split: search
     budget:
       timeout_sec: 600
@@ -702,6 +703,20 @@ gates:
       device: cuda:0
       num_envs: 1024
       episode_horizon: 90
+  - name: ts2_scaled_stress
+    kind: ts2_scaled_ranking
+    seed_split: search
+    target:
+      scenario: test_structure_2
+      experiment: configs/experiments/ts2_smoke_experiment.yaml
+      primary_metric: mean_total_cost
+    budget:
+      timeout_sec: 900
+      memory_bytes: -1
+      device: cuda:0
+      num_envs: 64
+      episode_horizon: 10
+      target_wall_clock_sec: 120
 ```
 
 ### Validation rules
@@ -719,6 +734,9 @@ gates:
   evaluator, rollout, seed, score, KPI, or promotion semantics.
 - Promotion seed IDs and hidden stress configs must not be candidate-visible.
 - Candidate action shape must match the target scenario's `|F|`.
+- `ts2_scaled_ranking` gates on a TS1 discovery config must declare a gate-level
+  `target` with `scenario: test_structure_2`; the evaluator uses that target
+  only for the selected gate and leaves the top-level TS1 ranking target intact.
 - Allowed imports and mutation scope must be explicit.
 - Artifact roots must stay under `artifacts/discovery/` unless explicitly
   configured for a trusted external store.

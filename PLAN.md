@@ -5,11 +5,10 @@ in the referenced docs and code; do not duplicate those specs here.
 
 ## Current Phase
 
-**Current Phase: Phase 5 - Promotion Package And Human Gate `[x]`**
+**Current Phase: Phase 6 - Scale, Reproducibility, And Operations Hardening `[x]`**
 
-Phase 5 - Promotion Package And Human Gate is complete as of 2026-05-12.
-Phase 6 - Scale, Reproducibility, And Operations Hardening remains waiting for
-explicit human approval before implementation starts.
+Phase 6 - Scale, Reproducibility, And Operations Hardening is complete as of
+2026-05-12. No later roadmap phase is approved to start.
 
 Status convention:
 
@@ -527,7 +526,7 @@ Completion note 2026-05-12:
   implement simulator-modeling changes. Phase 6 remains gated on explicit human
   approval.
 
-## Phase 6 - Scale, Reproducibility, And Operations Hardening `[ ]`
+## Phase 6 - Scale, Reproducibility, And Operations Hardening `[x]`
 
 Objective: harden unattended discovery for scaled scenarios and reproducible
 operations.
@@ -570,3 +569,51 @@ Validation:
 - `uv run python -m pytest tests/performance/test_ts1_structure.py tests/performance/test_ts2_structure.py tests/performance/test_rollout.py`
 - `uv run python -m pytest -m "not gpu and not slow"`
 - `uv run python -m ruff check src/ tests/`
+
+Startup note 2026-05-12:
+
+- Human approval to begin Phase 6 was given with the request to run
+  `start-phase` and implement all Phase 6 tasks.
+- Pre-edit verification passed: `uv sync --extra dev`;
+  `uv run python -c "import inventory_lab; print(inventory_lab.__version__)"`;
+  `uv run python -m pytest --collect-only`;
+  `uv run python -m ruff check src/ tests/`;
+  `git config core.hooksPath .githooks`.
+- Pre-edit Phase 6 scaled/performance baseline passed:
+  `uv run python -m pytest tests/performance/test_ts1_structure.py tests/performance/test_ts2_structure.py tests/performance/test_rollout.py`.
+- No later roadmap phase is approved to start.
+
+Completion note 2026-05-12:
+
+- TS2 finalist stress wiring was added to the default TS1 discovery config as
+  `ts2_scaled_stress`, with a gate-level `test_structure_2` target and explicit
+  evaluator support for per-gate experiment resolution. The evaluator default
+  remains TS1 search ranking when `--gate` is omitted.
+- Evaluator and runner runs now write `manifest.json` plus
+  `discovery_gate_catalog.json`, covering resolved configs, seed summaries,
+  hardware, metrics, failures, candidates, prompts, traces, reports, rerun
+  commands, gate roles, and GPU hot-path contract metadata without exposing
+  hidden promotion seed IDs.
+- Operational runbook added: `docs/discovery_operations.md`; related discovery,
+  config-schema, agent, and researcher-UI docs updated.
+- Focused discovery regression validation passed:
+  `uv run python -m pytest tests/unit/test_config.py::TestDiscoveryConfig tests/regression/test_discovery_evaluator.py tests/regression/test_discovery_evaluator_cascade.py tests/regression/test_discovery_runner.py tests/regression/test_discovery_baseline.py tests/regression/test_discovery_task_packets.py tests/regression/test_discovery_phase5.py`
+  (`102 passed`).
+- CLI/UI smoke validation passed:
+  `uv run python -m pytest tests/smoke/test_cli.py tests/smoke/test_artifact_browser.py`
+  (`56 passed`).
+- Required Phase 6 validation passed:
+  `uv run python -m pytest tests/performance/test_ts1_structure.py tests/performance/test_ts2_structure.py tests/performance/test_rollout.py`
+  (`153 passed in 30.70s`);
+  `uv run python -m pytest -m "not gpu and not slow"`
+  (`1507 passed, 73 deselected in 87.96s`);
+  `uv run python -m ruff check src/ tests/` (`All checks passed`).
+- Finish-phase closeout validation passed:
+  `uv run python -m pytest --collect-only -q` (`1580 tests collected`);
+  `uv run python scripts/check_discovery_docs.py`
+  (`Discovery doc checks passed`);
+  `uv run python -m pytest -m gpu`
+  (`22 passed, 1 skipped, 1557 deselected in 101.28s`).
+- GPU visibility note: `nvidia-smi -L` could not communicate with NVML in this
+  environment, but PyTorch reported CUDA available with 8 devices and
+  `NVIDIA H100 80GB HBM3` for device 0.

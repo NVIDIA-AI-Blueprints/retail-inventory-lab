@@ -52,8 +52,9 @@ candidate artifact directory and write checkpoints under
 `artifacts/discovery/<run_id>/<candidate_id>/checkpoints/`. Training failures map
 to existing hard rejection categories: NaN/Inf loss or metrics to `nan_or_inf`,
 budget exhaustion to `timeout`, and allocator or configured-memory failures to
-`memory_budget_exceeded`. Candidate training is single-rank only until Phase 6
-explicitly enables distributed candidate throughput. The path inherits
+`memory_budget_exceeded`. Candidate training remains single-rank unless
+multi-node candidate training is explicitly approved and governed by
+`docs/multi_node.md`. The path inherits
 `docs/training_rules.md`; training recipes may not redefine simulator
 transition, reward, demand, lead-time, or KPI semantics.
 
@@ -395,6 +396,11 @@ At least three tiers must exist before Phase 5 acceptance. Phase 1 only needs a
 deterministic subset, but its score and artifact schema must be compatible with
 this cascade.
 
+When a TS1 discovery config includes a TS2 gate, the TS2 gate must declare its
+own gate-level target so `test_structure_2` resolves through TS2 configs instead
+of reusing the TS1 experiment. Omitting `--gate` defaults to TS1 search ranking;
+operators request TS2 explicitly for finalist stress evidence.
+
 ## First Target: TS1
 
 TS1 is the first serious ranking scenario. `baseline_structure` is only a cheap
@@ -491,6 +497,11 @@ Pinned TS2 dimensions:
 TS2 discovery gates must cite memory-budget expectations and the
 `docs/overhead-analysis.md` minibatch-generator diagnostic when configuring DDP
 budgets.
+
+The default TS1 discovery config wires this as `ts2_scaled_stress`, with
+`target.scenario: test_structure_2` and a single-GPU TS2 smoke experiment. Larger
+multi-GPU TS2 gates should use the documented fast or scaleout experiment files
+and remain governed by `docs/multi_node.md`.
 
 ## Promotion Rules
 
