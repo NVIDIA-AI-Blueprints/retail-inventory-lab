@@ -1,4 +1,4 @@
-"""Phase 3 discovery runner MVP tests."""
+"""Discovery runner tests."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from inventory_lab.discovery.runner import (
     DiversitySelector,
     RunnerNode,
     _write_run_summary,
+    _write_runner_manifest,
     build_prompt_context,
     run_discovery_runner,
 )
@@ -399,21 +400,26 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert summary["gate_catalog_path"] == str(result.gate_catalog_path)
     assert summary["search_controller_path"] == str(result.search_controller_path)
     assert summary["search_controller"]["mode"] == "deterministic_search_controller"
-    assert summary["phase3_artifacts"]["selected_idea_ids"]
-    assert summary["phase3_artifacts"]["selector_decision_path"] == str(
+    assert summary["planning_artifacts"]["selected_idea_ids"]
+    assert summary["planning_artifacts"]["selector_decision_path"] == str(
         result.selector_decision_path
     )
-    assert summary["phase3_artifacts"]["task_packet_path"] == str(result.task_packet_path)
-    assert summary["phase3_artifacts"]["prompt_path"] == str(result.prompt_path)
-    assert summary["phase5_artifacts"]["task_packet_path"] == str(result.task_packet_path)
-    assert summary["phase4_artifacts"]["analysis_summary_path"] == str(result.analysis_summary_path)
-    assert summary["phase4_artifacts"]["solution_database_path"] == str(
+    assert summary["task_packet_artifacts"]["task_packet_path"] == str(result.task_packet_path)
+    assert summary["task_packet_artifacts"]["prompt_path"] == str(result.prompt_path)
+    assert summary["analysis_artifacts"]["analysis_summary_path"] == str(
+        result.analysis_summary_path
+    )
+    assert summary["analysis_artifacts"]["solution_database_path"] == str(
         result.solution_database_path
     )
-    assert summary["phase8_artifacts"] == summary["phase4_artifacts"]
-    assert summary["phase4_controls"]["autonomous_budgets"]["max_candidates"] == 100
-    assert summary["phase4_controls"]["stop_conditions"]["max_candidates_reached"] is True
-    assert summary["phase8_controls"] == summary["phase4_controls"]
+    assert summary["automation_controls"]["autonomous_budgets"]["max_candidates"] == 100
+    assert summary["automation_controls"]["stop_conditions"]["max_candidates_reached"] is True
+    assert "phase3_artifacts" not in summary
+    assert "phase4_artifacts" not in summary
+    assert "phase4_controls" not in summary
+    assert "phase5_artifacts" not in summary
+    assert "phase8_artifacts" not in summary
+    assert "phase8_controls" not in summary
     manifest = json.loads(result.manifest_path.read_text(encoding="utf-8"))
     assert manifest["artifact_type"] == "discovery_runner_manifest"
     assert manifest["seeds"]["promotion"]["seed_ids"] == "<hidden>"
@@ -434,6 +440,52 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
 
     assert len([node for node in resumed.nodes if node.evaluated]) == 100
     assert len(evaluator.calls) == 100
+
+
+def test_runner_manifest_accepts_legacy_summary_artifact_keys(tmp_path: Path) -> None:
+    config_path = _discovery_config(tmp_path)
+    discovery_config = load_discovery_config(config_path)
+    run_dir = tmp_path / "run"
+    manifest_path = run_dir / "manifest.json"
+    selector_path = run_dir / "selector_decision.json"
+    task_packet_path = run_dir / "task_packet.json"
+    analysis_path = run_dir / "analysis_summary.json"
+
+    _write_runner_manifest(
+        manifest_path=manifest_path,
+        discovery_config_path=config_path,
+        discovery_config=discovery_config,
+        run_dir=run_dir,
+        summary_payload={
+            "automation_controls": {},
+            "runtime_sec": 0.0,
+            "throughput": {},
+            "phase3_artifacts": {
+                "idea_paths": [str(run_dir / "ideas.json")],
+                "selector_decision_path": str(selector_path),
+                "combination_plan_path": None,
+            },
+            "phase5_artifacts": {
+                "task_packet_path": str(task_packet_path),
+                "prompt_path": str(run_dir / "prompt.md"),
+                "prompt_metadata_path": str(run_dir / "prompt_metadata.json"),
+            },
+            "phase4_artifacts": {
+                "analysis_summary_path": str(analysis_path),
+                "analysis_report_paths": [str(run_dir / "report.md")],
+            },
+        },
+        nodes=[],
+        selected=[],
+        prompt_context={},
+        artifact_paths={},
+    )
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    reports = manifest["prompts_traces_reports"]
+    assert reports["selector_decision_path"] == str(selector_path)
+    assert reports["task_packet_path"] == str(task_packet_path)
+    assert reports["analysis_summary_path"] == str(analysis_path)
 
 
 def test_runner_search_controller_stops_on_failure_rate_and_redacts_seeds(
@@ -527,9 +579,7 @@ def test_runner_records_explicit_hidden_promotion_gate_requests(tmp_path: Path) 
     assert gate_decision["requested_gate"] == "held_out_promotion"
     assert gate_decision["promotion_gate"] is True
     assert gate_decision["promotion_allowed"] is False
-    assert (
-        controller["promotion_blocking"]["automated_promotion_gates_blocked"] is True
-    )
+    assert controller["promotion_blocking"]["automated_promotion_gates_blocked"] is True
 
 
 def test_runner_uses_configured_automation_policy_budget(tmp_path: Path) -> None:
@@ -572,8 +622,8 @@ def test_runner_uses_configured_automation_policy_budget(tmp_path: Path) -> None
         "allow_champion_status": False,
         "allow_human_decision_synthesis": False,
     }
-    assert summary["phase4_controls"] == summary["automation_controls"]
-    assert summary["phase8_controls"] == summary["phase4_controls"]
+    assert "phase4_controls" not in summary
+    assert "phase8_controls" not in summary
 
 
 def test_runner_resume_uses_selector_combination_artifacts_for_new_candidates(
@@ -581,7 +631,7 @@ def test_runner_resume_uses_selector_combination_artifacts_for_new_candidates(
 ) -> None:
     config = _discovery_config(tmp_path)
     evaluator = _FakeEvaluator()
-    run_dir = tmp_path / "phase3_resume_runner"
+    run_dir = tmp_path / "planning_resume_runner"
 
     first = run_discovery_runner(
         config,

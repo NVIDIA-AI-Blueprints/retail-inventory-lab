@@ -1,4 +1,4 @@
-"""Phase 3 prompt and coding task-packet artifact tests."""
+"""Prompt and coding task-packet artifact tests."""
 
 from __future__ import annotations
 
@@ -75,10 +75,7 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     }
     assert packet.candidate_metadata_template["task_packet_id"] == packet.task_packet_id
     assert packet.candidate_metadata_template["idea_ids"] == packet.idea_ids
-    assert (
-        packet.candidate_metadata_template["selector_decision_id"]
-        == packet.selector_decision_id
-    )
+    assert packet.candidate_metadata_template["selector_decision_id"] == packet.selector_decision_id
     assert packet.candidate_metadata_template["artifact_output_dir"] == (
         f"candidates/{packet.task_packet_id}"
     )

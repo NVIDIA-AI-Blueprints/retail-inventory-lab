@@ -390,9 +390,7 @@ def _check_results(
     hidden_cpu_sync_status = "failed" if failure_category == "hidden_cpu_sync" else "passed"
     task_packet_status = "not_found"
     if task_packet_path is not None:
-        task_packet_status = (
-            "failed" if failure_category == "unreproducible_artifact" else "passed"
-        )
+        task_packet_status = "failed" if failure_category == "unreproducible_artifact" else "passed"
     results: dict[str, Any] = {
         "review_status": status,
         "runtime_sec": runtime_sec,

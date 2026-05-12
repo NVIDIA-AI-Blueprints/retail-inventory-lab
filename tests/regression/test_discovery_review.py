@@ -1,4 +1,4 @@
-"""Phase 3 discovery hard-review gate tests."""
+"""Discovery hard-review gate tests."""
 
 from __future__ import annotations
 
@@ -168,9 +168,7 @@ def test_discover_evaluate_rejects_task_packet_provenance_before_simulation(
     assert result.score.failure_category == "unreproducible_artifact"
     assert result.score.gates[-1].name == "hard_review"
     assert review_payload["check_results"]["task_packet_provenance"]["status"] == "failed"
-    assert review_payload["reviewed_artifact_paths"]["task_packet"] == str(
-        bundle.task_packet_path
-    )
+    assert review_payload["reviewed_artifact_paths"]["task_packet"] == str(bundle.task_packet_path)
     assert "candidate_summary" not in result.score.artifacts
     assert "baseline_summary" not in result.score.artifacts
 

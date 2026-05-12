@@ -1,4 +1,4 @@
-"""Compatible idea-combination planning for Phase 3 discovery."""
+"""Compatible idea-combination planning for discovery."""
 
 from __future__ import annotations
 

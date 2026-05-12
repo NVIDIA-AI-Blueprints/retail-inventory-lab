@@ -669,9 +669,7 @@ def create_nat_trace_record(
     selected_model = model_profile or _first_model_name(config)
     selected_endpoint = endpoint_class or _first_endpoint_class(config)
     selected_function = function_name or _first_function_name(config)
-    selected_permissions = list(
-        permissions or _permissions_for_function(config, selected_function)
-    )
+    selected_permissions = list(permissions or _permissions_for_function(config, selected_function))
     hash_payload = {
         "agent_role": agent_role,
         "function_name": selected_function,

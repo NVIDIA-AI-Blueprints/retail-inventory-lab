@@ -1,4 +1,4 @@
-"""Standalone Phase 3 candidate-planning artifact workflow."""
+"""Standalone candidate-planning artifact workflow."""
 
 from __future__ import annotations
 

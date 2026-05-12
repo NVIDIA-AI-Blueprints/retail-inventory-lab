@@ -291,9 +291,7 @@ def build_discover_run_preview(
     if max_repeated_failures is not None and max_repeated_failures <= 0:
         issues.append(LaunchPreviewIssue("error", "max_repeated_failures must be positive."))
     if max_no_improvement_batches is not None and max_no_improvement_batches <= 0:
-        issues.append(
-            LaunchPreviewIssue("error", "max_no_improvement_batches must be positive.")
-        )
+        issues.append(LaunchPreviewIssue("error", "max_no_improvement_batches must be positive."))
     _validate_discovery_output_path(validation, output, issues)
     return _launch_preview(
         command_kind="discover-run",

@@ -1,4 +1,4 @@
-"""Phase 3 coding task-packet generation.
+"""Coding task-packet generation.
 
 Task packets are downstream orchestration artifacts for human or coding-agent
 implementation. They constrain candidate-local work and preserve reproducible
@@ -37,7 +37,7 @@ class TaskPacketBoundaryError(ValueError):
 
 @dataclass(frozen=True)
 class TaskPacketArtifactBundle:
-    """Paths and models written for one Phase 3 task packet."""
+    """Paths and models written for one coding task packet."""
 
     task_packet: CodingTaskPacket
     task_packet_path: Path

@@ -1,4 +1,4 @@
-"""Evidence-backed selector decisions for Phase 3 discovery."""
+"""Evidence-backed selector decisions for discovery planning."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ _RISK_PENALTY = {"low": 0.0, "medium": 0.15, "high": 0.35}
 
 
 class SelectorCandidateEvidence(BaseModel):
-    """Candidate evidence visible to the Phase 3 selector."""
+    """Candidate evidence visible to the selector."""
 
     model_config = ConfigDict(extra="forbid")
 

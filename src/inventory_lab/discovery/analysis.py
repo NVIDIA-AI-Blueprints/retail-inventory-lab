@@ -677,9 +677,7 @@ def _baseline_comparison_summary(score: DiscoveryScore | None) -> dict[str, Any]
     configured_source = configured or comparisons
     best = min(configured_source, key=lambda item: float(item["delta_mean_total_cost"]))
     best_trivial = (
-        min(trivial, key=lambda item: float(item["delta_mean_total_cost"]))
-        if trivial
-        else None
+        min(trivial, key=lambda item: float(item["delta_mean_total_cost"])) if trivial else None
     )
     better_than_baseline = bool(configured and float(best["delta_mean_total_cost"]) < 0)
     better_than_trivial = (
@@ -720,8 +718,7 @@ def _better_than_baseline(score: DiscoveryScore) -> bool:
 
 def _has_trivial_baseline_anchor(score: DiscoveryScore) -> bool:
     return any(
-        _is_trivial_baseline_id(comparison.baseline_id)
-        for comparison in score.baseline_comparisons
+        _is_trivial_baseline_id(comparison.baseline_id) for comparison in score.baseline_comparisons
     )
 
 
@@ -954,8 +951,7 @@ def _diagnosis_rationale(category: str, baseline: dict[str, Any]) -> str:
         return "Held-out, baseline, trivial-policy, ablation, and replication evidence are present."
     if category == "better_score_missing_trivial_anchor":
         return (
-            "Configured-baseline improvement is present but trivial-policy comparison "
-            "is missing."
+            "Configured-baseline improvement is present but trivial-policy comparison is missing."
         )
     if category == "preliminary_better_score":
         return "Candidate improved a configured baseline but lacks full promotion evidence."

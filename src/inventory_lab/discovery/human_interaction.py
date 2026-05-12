@@ -165,9 +165,7 @@ def _validate_decision_prerequisites(
             "a promotion_candidate"
         )
     if latest.promotion_review_id is None:
-        raise ValueError(
-            "accepted human decisions require a promotion review artifact reference"
-        )
+        raise ValueError("accepted human decisions require a promotion review artifact reference")
 
 
 def _latest_solution_record(

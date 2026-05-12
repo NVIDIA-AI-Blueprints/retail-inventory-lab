@@ -911,9 +911,7 @@ def _select_gate(config: DiscoveryConfig, gate_name: str | None) -> DiscoveryGat
         raise ValueError(f"unknown discovery gate {gate_name!r}")
     non_static = [gate for gate in config.gates if gate.name != "static_scan"]
     search_gates = [gate for gate in non_static if gate.seed_split == "search"]
-    ts1_search_gates = [
-        gate for gate in search_gates if _gate_kind(gate) == "ts1_search_ranking"
-    ]
+    ts1_search_gates = [gate for gate in search_gates if _gate_kind(gate) == "ts1_search_ranking"]
     if ts1_search_gates:
         return ts1_search_gates[-1]
     if search_gates:
@@ -2154,10 +2152,14 @@ def _candidate_visible_prompt_summary(
         bundle_text = f"{seed_bundle.split} bundle {seed_bundle.name}"
     else:
         bundle_text = f"{seed_bundle.split} bundle <hidden>"
-    target = gate_target(config, gate) if gate is not None else {
-        "scenario": config.target.scenario,
-        "experiment": str(config.target.experiment),
-    }
+    target = (
+        gate_target(config, gate)
+        if gate is not None
+        else {
+            "scenario": config.target.scenario,
+            "experiment": str(config.target.experiment),
+        }
+    )
     action_shape = (
         gate_action_shape(config, gate) if gate is not None else config.candidate.action_shape
     )

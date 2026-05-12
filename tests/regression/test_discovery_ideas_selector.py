@@ -1,4 +1,4 @@
-"""Phase 3 idea, selector, and combination artifact tests."""
+"""Idea, selector, and combination artifact tests."""
 
 from __future__ import annotations
 
@@ -195,9 +195,9 @@ def test_combination_rejects_disallowed_or_conflicting_mutation_surface() -> Non
         )
 
 
-def test_discover_suggest_and_plan_candidates_write_phase3_artifacts(tmp_path: Path) -> None:
+def test_discover_suggest_and_plan_candidates_write_planning_artifacts(tmp_path: Path) -> None:
     config = _discovery_config(tmp_path)
-    run_dir = tmp_path / "phase3_cli_run"
+    run_dir = tmp_path / "planning_cli_run"
     nat_executor = MockNatExecutor()
 
     suggest = run_discover_suggest(
@@ -309,9 +309,9 @@ def _discovery_config(tmp_path: Path) -> Path:
         seeds=[999_991, 999_992],
     )
     return _write_yaml(
-        tmp_path / "discovery_phase3.yaml",
+        tmp_path / "discovery_planning.yaml",
         {
-            "name": "discovery_phase3_test",
+            "name": "discovery_planning_test",
             "schema_version": 1,
             "artifact_root": "artifacts/discovery",
             "target": {

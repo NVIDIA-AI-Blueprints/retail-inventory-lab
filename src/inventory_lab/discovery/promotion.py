@@ -88,9 +88,7 @@ class ChampionPromotionArtifact(BaseModel):
     status: PromotionStatus
     human_review_required: Literal[True] = True
     human_decision_required: Literal[True] = True
-    approval_authority: Literal["explicit_human_decision_only"] = (
-        "explicit_human_decision_only"
-    )
+    approval_authority: Literal["explicit_human_decision_only"] = "explicit_human_decision_only"
     automation_approval_allowed: Literal[False] = False
     candidate_node_id: str
     evaluator_candidate_id: str | None = None
@@ -115,9 +113,7 @@ class ChampionPromotionArtifact(BaseModel):
         if self.status == "needs_human_review" and any(
             finding.severity == "error" for finding in self.promotion_findings
         ):
-            raise ValueError(
-                "needs_human_review packages cannot contain error promotion findings"
-            )
+            raise ValueError("needs_human_review packages cannot contain error promotion findings")
         return self
 
 
@@ -369,9 +365,7 @@ def _assert_nat_package_matches_deterministic_gates(
         )
     artifact_review_status = artifact.automated_review.get("status")
     if automated_review.status == "rejected" and artifact_review_status != "rejected":
-        raise ValueError(
-            "NAT promotion artifact omitted rejected automated review status"
-        )
+        raise ValueError("NAT promotion artifact omitted rejected automated review status")
 
 
 def _promotion_input_artifact_ids(run_dir: Path, candidate_node_id: str) -> list[str]:
@@ -544,15 +538,13 @@ def _assert_promotion_stage_evidence(
 
 def _has_configured_baseline_comparison(node: ExperimentTreeNode) -> bool:
     return any(
-        not _is_trivial_baseline_comparison(comparison)
-        for comparison in node.baseline_comparisons
+        not _is_trivial_baseline_comparison(comparison) for comparison in node.baseline_comparisons
     )
 
 
 def _has_trivial_baseline_comparison(node: ExperimentTreeNode) -> bool:
     return any(
-        _is_trivial_baseline_comparison(comparison)
-        for comparison in node.baseline_comparisons
+        _is_trivial_baseline_comparison(comparison) for comparison in node.baseline_comparisons
     )
 
 

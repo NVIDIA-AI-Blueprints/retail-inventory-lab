@@ -1,4 +1,4 @@
-"""Phase 3 discovery runner MVP.
+"""Discovery runner orchestration.
 
 The runner owns offline orchestration artifacts only. It delegates simulator
 construction, rollout, scoring, baselines, seed handling, and evaluator artifact
@@ -66,7 +66,7 @@ RunnerSourceKind = Literal["builtin", "template", "mutation"]
 
 
 class RunnerNode(BaseModel):
-    """One candidate node retained by the Phase 3 candidate store."""
+    """One candidate node retained by the discovery candidate store."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -156,8 +156,8 @@ class DiscoveryRunnerResult:
 
 
 @dataclass(frozen=True)
-class Phase3ArtifactBundle:
-    """Phase 3 idea, selector, combination, prompt, and task artifacts."""
+class PlanningArtifactBundle:
+    """Idea, selector, combination, prompt, and task artifacts."""
 
     ideas: list[IdeaRecord]
     idea_paths: list[Path]
@@ -180,7 +180,7 @@ class CandidatePlanningContext:
     preferred_representation: str | None = None
 
     @property
-    def has_phase3_lineage(self) -> bool:
+    def has_planning_lineage(self) -> bool:
         return bool(self.idea_ids or self.selector_decision_id or self.combination_plan_id)
 
 
@@ -436,9 +436,9 @@ class DeterministicSearchController:
             gate_decision=self.gate_decision(store),
             stop_decision=stop_decision,
         )
-        if not self.batch_plans or self.batch_plans[-1].model_dump(
+        if not self.batch_plans or self.batch_plans[-1].model_dump(mode="json") != plan.model_dump(
             mode="json"
-        ) != plan.model_dump(mode="json"):
+        ):
             self.batch_plans.append(plan)
         return plan
 
@@ -473,8 +473,7 @@ class DeterministicSearchController:
         gate_decision: SearchGateDecision,
     ) -> RunnerNode:
         scored = [
-            (self._pending_acquisition_score(node, store), node.sequence, node)
-            for node in pending
+            (self._pending_acquisition_score(node, store), node.sequence, node) for node in pending
         ]
         score, _, node = sorted(scored, key=lambda item: (-item[0], item[1]))[0]
         self.record_candidate_decision(
@@ -656,9 +655,8 @@ class DeterministicSearchController:
         }
 
 
-
 class CandidateStore:
-    """Small JSON-backed candidate store for resumable Phase 3 runs."""
+    """Small JSON-backed candidate store for resumable discovery runs."""
 
     def __init__(self, root: Path, *, resume: bool = True) -> None:
         self.root = root
@@ -1092,7 +1090,7 @@ def run_discovery_runner(
             "review_path": str(automated_review_path),
         },
     )
-    phase3_artifacts = _run_nat_phase3_artifacts(
+    planning_artifacts = _run_agent_planning_artifacts(
         discovery_config=discovery_config,
         discovery_config_path=discovery_config_path,
         run_dir=output,
@@ -1136,9 +1134,26 @@ def run_discovery_runner(
         store=store,
         automation_policy=automation_policy,
         max_workers=max_workers,
-        selector_decision=phase3_artifacts.selector_decision,
+        selector_decision=planning_artifacts.selector_decision,
         search_controller_summary=search_controller_summary,
     )
+    task_packet_artifacts = {
+        "task_packet_path": (
+            str(planning_artifacts.task_packet_bundle.task_packet_path)
+            if planning_artifacts.task_packet_bundle is not None
+            else None
+        ),
+        "prompt_path": (
+            str(planning_artifacts.task_packet_bundle.prompt_path)
+            if planning_artifacts.task_packet_bundle is not None
+            else None
+        ),
+        "prompt_metadata_path": (
+            str(planning_artifacts.task_packet_bundle.prompt_metadata_path)
+            if planning_artifacts.task_packet_bundle is not None
+            else None
+        ),
+    }
     summary_payload = {
         "schema_version": 1,
         "discovery_config": str(discovery_config_path),
@@ -1158,73 +1173,39 @@ def run_discovery_runner(
         "search_controller": search_controller_summary,
         "throughput_summary_path": str(throughput_path),
         "throughput": throughput,
-        "phase3_artifacts": {
-            "idea_paths": [str(path) for path in phase3_artifacts.idea_paths],
+        "planning_artifacts": {
+            "idea_paths": [str(path) for path in planning_artifacts.idea_paths],
             "selected_idea_ids": (
-                phase3_artifacts.selector_decision.selected_idea_ids
-                if phase3_artifacts.selector_decision is not None
+                planning_artifacts.selector_decision.selected_idea_ids
+                if planning_artifacts.selector_decision is not None
                 else []
             ),
             "selector_decision_path": (
-                str(phase3_artifacts.selector_decision_path)
-                if phase3_artifacts.selector_decision_path is not None
+                str(planning_artifacts.selector_decision_path)
+                if planning_artifacts.selector_decision_path is not None
                 else None
             ),
             "combination_plan_path": (
-                str(phase3_artifacts.combination_plan_path)
-                if phase3_artifacts.combination_plan_path is not None
-                else None
-            ),
-            "task_packet_path": (
-                str(phase3_artifacts.task_packet_bundle.task_packet_path)
-                if phase3_artifacts.task_packet_bundle is not None
-                else None
-            ),
-            "prompt_path": (
-                str(phase3_artifacts.task_packet_bundle.prompt_path)
-                if phase3_artifacts.task_packet_bundle is not None
-                else None
-            ),
-            "prompt_metadata_path": (
-                str(phase3_artifacts.task_packet_bundle.prompt_metadata_path)
-                if phase3_artifacts.task_packet_bundle is not None
+                str(planning_artifacts.combination_plan_path)
+                if planning_artifacts.combination_plan_path is not None
                 else None
             ),
         },
-        "phase5_artifacts": {
-            "task_packet_path": (
-                str(phase3_artifacts.task_packet_bundle.task_packet_path)
-                if phase3_artifacts.task_packet_bundle is not None
-                else None
-            ),
-            "prompt_path": (
-                str(phase3_artifacts.task_packet_bundle.prompt_path)
-                if phase3_artifacts.task_packet_bundle is not None
-                else None
-            ),
-            "prompt_metadata_path": (
-                str(phase3_artifacts.task_packet_bundle.prompt_metadata_path)
-                if phase3_artifacts.task_packet_bundle is not None
-                else None
-            ),
-        },
+        "task_packet_artifacts": task_packet_artifacts,
         "automation_controls": automation_controls,
-        "phase4_controls": automation_controls,
-        "phase8_controls": automation_controls,
         "runtime_sec": runtime_sec,
     }
     _write_run_summary(summary_path, summary_payload, discovery_config=discovery_config)
     from inventory_lab.discovery.analysis import run_discover_analyze
 
     analysis_result = run_discover_analyze(output, nat_executor=nat_executor)
-    phase4_artifacts = {
+    analysis_artifacts = {
         "analysis_summary_path": str(analysis_result.summary_path),
         "solution_database_path": str(analysis_result.solution_database.database_path),
         "solution_database_index_path": str(analysis_result.solution_database.index_path),
         "analysis_report_paths": [str(path) for path in analysis_result.analysis_report_paths],
     }
-    summary_payload["phase4_artifacts"] = phase4_artifacts
-    summary_payload["phase8_artifacts"] = phase4_artifacts
+    summary_payload["analysis_artifacts"] = analysis_artifacts
     manifest_path = output / "manifest.json"
     summary_payload["manifest_path"] = str(manifest_path)
     _write_runner_manifest(
@@ -1261,13 +1242,13 @@ def run_discovery_runner(
             "search_controller_path": str(search_controller_path),
             "throughput_summary_path": str(throughput_path),
             "selector_decision_path": (
-                str(phase3_artifacts.selector_decision_path)
-                if phase3_artifacts.selector_decision_path is not None
+                str(planning_artifacts.selector_decision_path)
+                if planning_artifacts.selector_decision_path is not None
                 else None
             ),
             "task_packet_path": (
-                str(phase3_artifacts.task_packet_bundle.task_packet_path)
-                if phase3_artifacts.task_packet_bundle is not None
+                str(planning_artifacts.task_packet_bundle.task_packet_path)
+                if planning_artifacts.task_packet_bundle is not None
                 else None
             ),
             "analysis_summary_path": str(analysis_result.summary_path),
@@ -1286,22 +1267,22 @@ def run_discovery_runner(
         throughput_path=throughput_path,
         experiment_tree_path=experiment_tree.path,
         automated_review_path=automated_review_path,
-        idea_paths=phase3_artifacts.idea_paths,
-        selector_decision_path=phase3_artifacts.selector_decision_path,
-        combination_plan_path=phase3_artifacts.combination_plan_path,
+        idea_paths=planning_artifacts.idea_paths,
+        selector_decision_path=planning_artifacts.selector_decision_path,
+        combination_plan_path=planning_artifacts.combination_plan_path,
         task_packet_path=(
-            phase3_artifacts.task_packet_bundle.task_packet_path
-            if phase3_artifacts.task_packet_bundle is not None
+            planning_artifacts.task_packet_bundle.task_packet_path
+            if planning_artifacts.task_packet_bundle is not None
             else None
         ),
         prompt_path=(
-            phase3_artifacts.task_packet_bundle.prompt_path
-            if phase3_artifacts.task_packet_bundle is not None
+            planning_artifacts.task_packet_bundle.prompt_path
+            if planning_artifacts.task_packet_bundle is not None
             else None
         ),
         prompt_metadata_path=(
-            phase3_artifacts.task_packet_bundle.prompt_metadata_path
-            if phase3_artifacts.task_packet_bundle is not None
+            planning_artifacts.task_packet_bundle.prompt_metadata_path
+            if planning_artifacts.task_packet_bundle is not None
             else None
         ),
         analysis_summary_path=analysis_result.summary_path,
@@ -1312,7 +1293,7 @@ def run_discovery_runner(
     )
 
 
-def _run_nat_phase3_artifacts(
+def _run_agent_planning_artifacts(
     *,
     discovery_config: DiscoveryConfig,
     discovery_config_path: Path,
@@ -1320,7 +1301,7 @@ def _run_nat_phase3_artifacts(
     selected: list[RunnerNode],
     journal: DiscoveryJournal,
     nat_executor: NatWorkflowExecutorProtocol | None,
-) -> Phase3ArtifactBundle:
+) -> PlanningArtifactBundle:
     from .ideas import run_discover_suggest
     from .planning import run_discover_plan_candidates
 
@@ -1377,7 +1358,7 @@ def _run_nat_phase3_artifacts(
                 "prompt_metadata_path": str(plan_result.task_packet_bundle.prompt_metadata_path),
             },
         )
-    return Phase3ArtifactBundle(
+    return PlanningArtifactBundle(
         ideas=suggest_result.ideas,
         idea_paths=suggest_result.idea_paths,
         selector_decision=plan_result.selector_decision,
@@ -1445,23 +1426,6 @@ def _automation_controls(
         "promotion_permissions": promotion_permissions,
         "search_controller": search_controller_summary,
     }
-
-
-def _phase8_controls(
-    *,
-    store: CandidateStore,
-    max_candidates: int,
-    max_workers: int,
-    selector_decision: SelectorDecision | None,
-) -> dict[str, Any]:
-    """Compatibility wrapper for legacy control summaries."""
-    return _automation_controls(
-        store=store,
-        automation_policy=DiscoveryAutomationConfig(candidate_budget=max_candidates),
-        max_workers=max_workers,
-        selector_decision=selector_decision,
-        search_controller_summary=None,
-    )
 
 
 def _candidate_planning_context_for(
@@ -2258,7 +2222,7 @@ def _mutation_hypothesis(
     *,
     planning_context: CandidatePlanningContext | None = None,
 ) -> str:
-    if planning_context is not None and planning_context.has_phase3_lineage:
+    if planning_context is not None and planning_context.has_planning_lineage:
         idea_text = ", ".join(planning_context.idea_ids) or "selected ideas"
         if planning_context.combination_plan_id is not None:
             return (
@@ -2361,7 +2325,7 @@ def _ts1_readiness_limit(discovery_config: DiscoveryConfig) -> str | None:
     if discovery_config.target.scenario != "test_structure_1":
         return None
     return (
-        "Phase 3 TS1 results are interface and artifact conformance checks only until "
+        "Discovery TS1 results are interface and artifact conformance checks only until "
         "the TS1 (s, S) baseline calibration and candidate-visible pipeline observation "
         "readiness items are closed or explicitly accepted by human review."
     )
@@ -2388,6 +2352,19 @@ def _write_run_summary(
     if leaked:
         raise ValueError(f"run_summary.json would leak hidden promotion seed IDs: {leaked}")
     _write_json(summary_path, summary_payload)
+
+
+def _artifact_section(
+    summary_payload: dict[str, Any],
+    current_key: str,
+    *legacy_keys: str,
+) -> dict[str, Any]:
+    """Return a current artifact section with legacy read compatibility."""
+    for key in (current_key, *legacy_keys):
+        value = summary_payload.get(key)
+        if isinstance(value, dict):
+            return value
+    return {}
 
 
 def _write_runner_manifest(
@@ -2434,8 +2411,23 @@ def _write_runner_manifest(
                 "run_dir": node.run_dir,
             }
         )
-    phase3_artifacts = summary_payload.get("phase3_artifacts", {})
-    phase4_artifacts = summary_payload.get("phase4_artifacts", {})
+    planning_artifacts = _artifact_section(
+        summary_payload,
+        "planning_artifacts",
+        "phase3_artifacts",
+    )
+    task_packet_artifacts = _artifact_section(
+        summary_payload,
+        "task_packet_artifacts",
+        "phase5_artifacts",
+        "phase3_artifacts",
+    )
+    analysis_artifacts = _artifact_section(
+        summary_payload,
+        "analysis_artifacts",
+        "phase4_artifacts",
+        "phase8_artifacts",
+    )
     payload = {
         "schema_version": 1,
         "artifact_type": "discovery_runner_manifest",
@@ -2491,14 +2483,14 @@ def _write_runner_manifest(
         "candidates": candidate_records,
         "prompt_context": prompt_context,
         "prompts_traces_reports": {
-            "idea_paths": phase3_artifacts.get("idea_paths", []),
-            "selector_decision_path": phase3_artifacts.get("selector_decision_path"),
-            "combination_plan_path": phase3_artifacts.get("combination_plan_path"),
-            "task_packet_path": phase3_artifacts.get("task_packet_path"),
-            "prompt_path": phase3_artifacts.get("prompt_path"),
-            "prompt_metadata_path": phase3_artifacts.get("prompt_metadata_path"),
-            "analysis_summary_path": phase4_artifacts.get("analysis_summary_path"),
-            "analysis_report_paths": phase4_artifacts.get("analysis_report_paths", []),
+            "idea_paths": planning_artifacts.get("idea_paths", []),
+            "selector_decision_path": planning_artifacts.get("selector_decision_path"),
+            "combination_plan_path": planning_artifacts.get("combination_plan_path"),
+            "task_packet_path": task_packet_artifacts.get("task_packet_path"),
+            "prompt_path": task_packet_artifacts.get("prompt_path"),
+            "prompt_metadata_path": task_packet_artifacts.get("prompt_metadata_path"),
+            "analysis_summary_path": analysis_artifacts.get("analysis_summary_path"),
+            "analysis_report_paths": analysis_artifacts.get("analysis_report_paths", []),
         },
         "artifacts": artifact_paths,
         "rerun": {
@@ -2531,13 +2523,11 @@ def _write_runner_manifest(
         ],
         "governance_contract": {
             "simulator_semantics_changed": False,
-            "primary_metric_preserved": discovery_config.target.primary_metric
-            == "mean_total_cost",
+            "primary_metric_preserved": discovery_config.target.primary_metric == "mean_total_cost",
             "hidden_promotion_seed_ids_visible": False,
             "ts1_first_ranking_target": True,
             "ts2_finalist_stress_gate": any(
-                (gate.kind or gate.name) == "ts2_scaled_ranking"
-                for gate in discovery_config.gates
+                (gate.kind or gate.name) == "ts2_scaled_ranking" for gate in discovery_config.gates
             ),
             "promotion_permissions_fail_closed": all(
                 not bool(getattr(discovery_config.automation, field))
@@ -2614,7 +2604,7 @@ __all__ = [
     "DiscoveryJournal",
     "DiscoveryRunnerResult",
     "DiversitySelector",
-    "Phase3ArtifactBundle",
+    "PlanningArtifactBundle",
     "RunnerNode",
     "SearchBatchPlan",
     "SearchCandidateDecision",
