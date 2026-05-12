@@ -28,11 +28,13 @@ from inventory_lab.run import _resolve_and_validate
 from .candidates import build_candidate_context, load_candidate_from_ref
 from .models import (
     CandidateMetadata,
+    CodingTaskPacket,
     FailureCategory,
     GateResult,
     ReviewRecord,
     ReviewRecordStatus,
 )
+from .prompts import stable_hash
 from .runtime_guard import CandidateExecutionError
 from .seed_visibility import find_seed_id_leaks
 from .static_scan import StaticFinding, StaticScanResult
@@ -45,6 +47,14 @@ class DiscoveryReviewResult:
     review_record: ReviewRecord
     run_dir: Path
     review_path: Path
+
+
+@dataclass(frozen=True)
+class TaskPacketProvenanceArtifact:
+    """Resolved task-packet artifact used to validate workbench candidate lineage."""
+
+    task_packet: CodingTaskPacket
+    path: Path
 
 
 def run_discover_review(
@@ -89,6 +99,7 @@ def run_discover_review(
     metadata_payload: dict[str, Any] | None = None
     candidate_metadata: CandidateMetadata | None = None
     resolved_task_packet_id = task_packet_id
+    task_packet_artifact: TaskPacketProvenanceArtifact | None = None
     failure_category: FailureCategory | None = None
     failure_reason: str | None = None
     status: ReviewRecordStatus = "accepted"
@@ -132,6 +143,19 @@ def run_discover_review(
             selected_gate,
         )
         _validate_candidate_metadata(candidate_metadata, discovery_config)
+        task_packet_artifact = load_task_packet_provenance_artifact(
+            resolved_task_packet_id,
+            run_dir=run_dir,
+            candidate=candidate,
+        )
+        if task_packet_artifact is not None:
+            resolved_task_packet_id = task_packet_artifact.task_packet.task_packet_id
+            validate_task_packet_provenance_artifact(
+                task_packet_artifact.task_packet,
+                metadata=metadata_payload,
+                candidate_metadata=candidate_metadata,
+                discovery_config=discovery_config,
+            )
         assert_candidate_does_not_reference_hidden_seeds(
             candidate=candidate,
             metadata=metadata_payload,
@@ -173,6 +197,7 @@ def run_discover_review(
         failure_category=failure_category,
         failure_reason=failure_reason,
         runtime_sec=time.perf_counter() - wall_start,
+        task_packet_path=task_packet_artifact.path if task_packet_artifact is not None else None,
     )
     review_path = write_review_record(run_dir, review_record, path=review_output_path)
     return DiscoveryReviewResult(
@@ -197,6 +222,7 @@ def build_review_record(
     failure_category: FailureCategory | None,
     failure_reason: str | None,
     runtime_sec: float,
+    task_packet_path: Path | None = None,
 ) -> ReviewRecord:
     """Build a deterministic-shape review record for accepted or rejected code."""
     failure_categories = [failure_category] if failure_category is not None else []
@@ -208,6 +234,7 @@ def build_review_record(
         failure_category=failure_category,
         failure_reason=sanitized_reason,
         runtime_sec=runtime_sec,
+        task_packet_path=task_packet_path,
     )
     metadata_complete = candidate_metadata is not None
     no_simulator_semantics = failure_category != "semantic_drift"
@@ -226,6 +253,8 @@ def build_review_record(
         artifact_paths["candidate_source"] = str(Path(candidate))
     if candidate_snapshot is not None:
         artifact_paths["candidate_snapshot"] = str(candidate_snapshot)
+    if task_packet_path is not None:
+        artifact_paths["task_packet"] = str(task_packet_path)
 
     metadata_payload = metadata or {}
     normalized_metadata = (
@@ -344,6 +373,7 @@ def _check_results(
     failure_category: FailureCategory | None,
     failure_reason: str | None,
     runtime_sec: float,
+    task_packet_path: Path | None,
 ) -> dict[str, Any]:
     metadata_status = "passed" if candidate_metadata is not None else "failed"
     interface_status = "passed" if status == "accepted" else "not_run"
@@ -353,6 +383,11 @@ def _check_results(
     side_effect_status = "failed" if failure_category == "forbidden_side_effect" else "passed"
     simulator_semantics_status = "failed" if failure_category == "semantic_drift" else "passed"
     hidden_cpu_sync_status = "failed" if failure_category == "hidden_cpu_sync" else "passed"
+    task_packet_status = "not_found"
+    if task_packet_path is not None:
+        task_packet_status = (
+            "failed" if failure_category == "unreproducible_artifact" else "passed"
+        )
     results: dict[str, Any] = {
         "review_status": status,
         "runtime_sec": runtime_sec,
@@ -367,6 +402,7 @@ def _check_results(
         "hidden_seed_access": {"status": hidden_seed_status},
         "hidden_cpu_sync": {"status": hidden_cpu_sync_status},
         "side_effect_boundary": {"status": side_effect_status},
+        "task_packet_provenance": {"status": task_packet_status},
     }
     if failure_category is not None:
         results["failure"] = {
@@ -402,6 +438,140 @@ def _metadata_task_packet_id(metadata: dict[str, Any] | None) -> str | None:
     return None
 
 
+def load_task_packet_provenance_artifact(
+    task_packet_id: str | None,
+    *,
+    run_dir: Path,
+    candidate: str,
+) -> TaskPacketProvenanceArtifact | None:
+    """Load a referenced task packet from the evaluator run or candidate workbench."""
+    if task_packet_id is None or task_packet_id == "legacy_direct_evaluate":
+        return None
+
+    for path in _task_packet_candidate_paths(task_packet_id, run_dir=run_dir, candidate=candidate):
+        if not path.exists():
+            continue
+        from .artifacts import read_json_artifact
+
+        try:
+            task_packet = read_json_artifact(path, CodingTaskPacket)
+        except Exception as exc:
+            raise CandidateExecutionError(
+                "unreproducible_artifact",
+                f"task packet artifact is not schema-valid: {type(exc).__name__}",
+            ) from exc
+        if task_packet.task_packet_id != task_packet_id:
+            raise CandidateExecutionError(
+                "unreproducible_artifact",
+                "task packet artifact ID does not match candidate metadata",
+            )
+        return TaskPacketProvenanceArtifact(task_packet=task_packet, path=path)
+    return None
+
+
+def _task_packet_candidate_paths(
+    task_packet_id: str,
+    *,
+    run_dir: Path,
+    candidate: str,
+) -> list[Path]:
+    roots = [run_dir]
+    if not candidate.startswith("builtin:"):
+        candidate_path = Path(candidate)
+        roots.extend(_candidate_workbench_roots(candidate_path))
+
+    paths: list[Path] = []
+    seen: set[Path] = set()
+    for root in roots:
+        path = root / "task_packets" / f"{task_packet_id}.json"
+        resolved = path.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            paths.append(path)
+    return paths
+
+
+def _candidate_workbench_roots(candidate_path: Path) -> list[Path]:
+    roots: list[Path] = []
+    parents = [candidate_path.parent, *candidate_path.parents]
+    for parent in parents:
+        if parent.name == "candidates":
+            roots.append(parent.parent)
+        if parent.parent.name == "candidates":
+            roots.append(parent.parent.parent)
+    return roots
+
+
+def validate_task_packet_provenance_artifact(
+    task_packet: CodingTaskPacket,
+    *,
+    metadata: dict[str, Any],
+    candidate_metadata: CandidateMetadata,
+    discovery_config: DiscoveryConfig,
+) -> None:
+    """Validate candidate metadata against a resolved task-packet artifact."""
+    _validate_task_packet_hash(task_packet)
+
+    hidden_seeds = _load_promotion_seed_bundle(discovery_config).seed_ids
+    if find_seed_id_leaks(task_packet.model_dump(mode="json"), hidden_seeds):
+        raise CandidateExecutionError(
+            "hidden_seed_access",
+            "task packet artifact references hidden promotion seed IDs",
+        )
+
+    required_fields = ("task_packet_id", "idea_ids", "selector_decision_id")
+    missing = [field for field in required_fields if field not in metadata]
+    if missing:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            f"candidate metadata missing task-packet provenance field(s): {missing}",
+        )
+
+    if metadata["task_packet_id"] != task_packet.task_packet_id:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "candidate metadata task_packet_id does not match task packet artifact",
+        )
+    if metadata["selector_decision_id"] != task_packet.selector_decision_id:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "candidate metadata selector_decision_id does not match task packet artifact",
+        )
+
+    idea_ids = metadata["idea_ids"]
+    if not isinstance(idea_ids, list) or any(not isinstance(item, str) for item in idea_ids):
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "candidate metadata idea_ids must be a list of task-packet idea IDs",
+        )
+    if sorted(idea_ids) != sorted(task_packet.idea_ids):
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "candidate metadata idea_ids do not match task packet artifact",
+        )
+
+    extra_scope = sorted(
+        set(candidate_metadata.mutation_scope) - set(task_packet.allowed_mutation_surface)
+    )
+    if extra_scope:
+        raise CandidateExecutionError(
+            "semantic_drift",
+            f"candidate metadata requests mutation scope outside task packet: {extra_scope}",
+        )
+
+
+def _validate_task_packet_hash(task_packet: CodingTaskPacket) -> None:
+    payload = task_packet.model_dump(mode="json")
+    expected_hash = payload["task_packet_hash"]
+    payload["task_packet_hash"] = "pending"
+    payload.pop("schema_version", None)
+    if stable_hash(payload) != expected_hash:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "task packet artifact hash does not match its payload",
+        )
+
+
 def _review_id(candidate_id: str, task_packet_id: str) -> str:
     digest = hashlib.sha256(f"{candidate_id}:{task_packet_id}".encode()).hexdigest()
     return f"review_{digest[:16]}"
@@ -423,10 +593,13 @@ def _hash_json(payload: Any) -> str:
 
 __all__ = [
     "DiscoveryReviewResult",
+    "TaskPacketProvenanceArtifact",
     "assert_candidate_does_not_reference_hidden_seeds",
     "assert_candidate_visible_text_has_no_hidden_seeds",
     "build_review_record",
+    "load_task_packet_provenance_artifact",
     "review_gate_result",
     "run_discover_review",
+    "validate_task_packet_provenance_artifact",
     "write_review_record",
 ]

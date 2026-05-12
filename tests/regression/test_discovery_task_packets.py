@@ -1,4 +1,4 @@
-"""Phase 5 prompt and coding task-packet artifact tests."""
+"""Phase 3 prompt and coding task-packet artifact tests."""
 
 from __future__ import annotations
 
@@ -73,6 +73,16 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
         "final_metric": "mean_total_cost",
         "changes": [],
     }
+    assert packet.candidate_metadata_template["task_packet_id"] == packet.task_packet_id
+    assert packet.candidate_metadata_template["idea_ids"] == packet.idea_ids
+    assert (
+        packet.candidate_metadata_template["selector_decision_id"]
+        == packet.selector_decision_id
+    )
+    assert packet.candidate_metadata_template["artifact_output_dir"] == (
+        f"candidates/{packet.task_packet_id}"
+    )
+    assert "task_packet_id" in packet.expected_outputs["required_metadata_fields"]
     assert packet.review_gate_requirements["no_hidden_seed_access"] is True
     assert packet.governance_constraints["no_simulator_semantic_changes"] is True
     assert packet.evaluation_plan["candidate_visible_gates"][0]["seed_split"] == "search"

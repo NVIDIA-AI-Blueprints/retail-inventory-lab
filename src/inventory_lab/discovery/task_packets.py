@@ -1,4 +1,4 @@
-"""Phase 5 coding task-packet generation.
+"""Phase 3 coding task-packet generation.
 
 Task packets are downstream orchestration artifacts for human or coding-agent
 implementation. They constrain candidate-local work and preserve reproducible
@@ -37,7 +37,7 @@ class TaskPacketBoundaryError(ValueError):
 
 @dataclass(frozen=True)
 class TaskPacketArtifactBundle:
-    """Paths and models written for one Phase 5 task packet."""
+    """Paths and models written for one Phase 3 task packet."""
 
     task_packet: CodingTaskPacket
     task_packet_path: Path
@@ -146,6 +146,15 @@ def build_coding_task_packet(
         }
     )
     task_packet_id = f"task_{id_hash[:12]}"
+    candidate_metadata = candidate_metadata_template(discovery_config, ideas)
+    candidate_metadata.update(
+        {
+            "task_packet_id": task_packet_id,
+            "idea_ids": [idea.idea_id for idea in ideas],
+            "selector_decision_id": selector_decision.selector_decision_id,
+            "artifact_output_dir": f"candidates/{task_packet_id}",
+        }
+    )
     payload: dict[str, Any] = {
         "task_packet_id": task_packet_id,
         "created_at": created,
@@ -155,7 +164,7 @@ def build_coding_task_packet(
         "baseline_pack_id": baseline_pack_id,
         "allowed_mutation_surface": list(discovery_config.candidate.mutation_scope),
         "candidate_api_contract": candidate_api_contract(discovery_config),
-        "candidate_metadata_template": candidate_metadata_template(discovery_config, ideas),
+        "candidate_metadata_template": candidate_metadata,
         "expected_outputs": _expected_outputs(task_packet_id),
         "artifact_output_dir": f"candidates/{task_packet_id}",
         "review_gate_requirements": _review_gate_requirements(),
@@ -289,6 +298,9 @@ def _expected_outputs(task_packet_id: str) -> dict[str, Any]:
         "candidate_config": f"candidates/{task_packet_id}/candidate_config.json",
         "candidate_metadata": "CANDIDATE_METADATA in candidate.py",
         "required_metadata_fields": [
+            "task_packet_id",
+            "idea_ids",
+            "selector_decision_id",
             "family",
             "representation",
             "policy_search_representation",

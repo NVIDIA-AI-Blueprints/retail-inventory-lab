@@ -668,8 +668,10 @@ def create_nat_trace_record(
     created_at = timestamp or datetime.now(UTC).isoformat()
     selected_model = model_profile or _first_model_name(config)
     selected_endpoint = endpoint_class or _first_endpoint_class(config)
-    selected_permissions = list(permissions or _all_permissions(config))
     selected_function = function_name or _first_function_name(config)
+    selected_permissions = list(
+        permissions or _permissions_for_function(config, selected_function)
+    )
     hash_payload = {
         "agent_role": agent_role,
         "function_name": selected_function,
@@ -751,6 +753,13 @@ def _all_permissions(config: NatWorkflowConfig) -> list[str]:
     if not granted:
         granted.update({"read_artifacts", "write_trace"})
     return sorted(granted)
+
+
+def _permissions_for_function(config: NatWorkflowConfig, function_name: str) -> list[str]:
+    function_config = config.functions.get(function_name)
+    if function_config is not None:
+        return list(function_config.permissions)
+    return _all_permissions(config)
 
 
 def _stable_hash(payload: Mapping[str, Any]) -> str:

@@ -166,7 +166,7 @@ def collect_validated_nat_result(
             f"NAT workflow {config.name} did not write required trace log: {trace_path}"
         )
     traces = store.read_jsonl(nat_trace_log_path(config), NatTraceRecord)
-    _validate_required_traces(config, traces)
+    _validate_required_traces(config, traces, output_artifact_ids=output_artifact_ids)
     _validate_output_artifacts(
         run_dir,
         purpose=config.purpose,
@@ -215,6 +215,8 @@ def _validate_workflow_inputs(
 def _validate_required_traces(
     config: NatWorkflowConfig,
     traces: list[NatTraceRecord],
+    *,
+    output_artifact_ids: list[str],
 ) -> None:
     if not traces:
         raise NatWorkflowExecutionError(f"NAT workflow {config.name} produced no traces")
@@ -226,6 +228,26 @@ def _validate_required_traces(
     if bad_status:
         raise NatWorkflowExecutionError(
             f"NAT workflow contains non-succeeded or redaction-failed trace(s): {bad_status}"
+        )
+
+    unknown_functions = sorted(
+        {trace.function_name for trace in traces if trace.function_name not in config.functions}
+    )
+    if unknown_functions:
+        raise NatWorkflowExecutionError(
+            f"NAT workflow trace(s) referenced undeclared function(s): {unknown_functions}"
+        )
+    undeclared_permissions = {
+        trace.trace_id: sorted(
+            set(trace.permissions) - set(config.functions[trace.function_name].permissions)
+        )
+        for trace in traces
+        if sorted(set(trace.permissions) - set(config.functions[trace.function_name].permissions))
+    }
+    if undeclared_permissions:
+        raise NatWorkflowExecutionError(
+            "NAT workflow trace(s) referenced undeclared permission(s) for function(s): "
+            f"{undeclared_permissions}"
         )
 
     by_step = {
@@ -246,6 +268,18 @@ def _validate_required_traces(
     if missing_outputs:
         raise NatWorkflowExecutionError(
             f"NAT workflow trace(s) omitted output artifact IDs: {missing_outputs}"
+        )
+    required_trace_outputs = {
+        artifact_id for artifact_id in output_artifact_ids if artifact_id != "nat_trace"
+    }
+    produced_trace_outputs = {
+        artifact_id for trace in traces for artifact_id in trace.output_artifact_ids
+    }
+    missing_required_outputs = sorted(required_trace_outputs - produced_trace_outputs)
+    if missing_required_outputs:
+        raise NatWorkflowExecutionError(
+            "NAT workflow trace(s) did not declare required output artifact ID(s): "
+            f"{missing_required_outputs}"
         )
 
 

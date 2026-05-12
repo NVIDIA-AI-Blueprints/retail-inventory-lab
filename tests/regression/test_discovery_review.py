@@ -1,4 +1,4 @@
-"""Phase 6 discovery hard-review gate tests."""
+"""Phase 3 discovery hard-review gate tests."""
 
 from __future__ import annotations
 
@@ -8,11 +8,19 @@ from pathlib import Path
 from inventory_lab.config.discovery import DiscoveryCandidateConfig
 from inventory_lab.discovery.evaluator import run_discover_evaluate
 from inventory_lab.discovery.review import run_discover_review
+from inventory_lab.discovery.selector import EvidenceBackedSelector
 from inventory_lab.discovery.static_scan import scan_candidate_file
+from inventory_lab.discovery.task_packets import write_task_packet_for_selector_decision
 from tests.regression.test_discovery_evaluator import (
     _candidate_file,
+    _default_candidate_metadata,
     _discovery_config,
     _zero_candidate,
+)
+from tests.regression.test_discovery_task_packets import (
+    NOW,
+    _idea,
+    _write_baseline_pack,
 )
 
 
@@ -36,6 +44,135 @@ def test_discover_review_accepts_candidate_without_simulation(tmp_path: Path) ->
     assert result.review_record.no_hidden_cpu_sync is True
     assert result.review_path.exists()
     assert not (result.run_dir / "score.json").exists()
+
+
+def test_discover_review_links_workbench_candidate_to_task_packet(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path)
+    workbench_dir = tmp_path / "workbench"
+    baseline_path = _write_baseline_pack(workbench_dir)
+    ideas, decision = _single_policy_idea_selection()
+    bundle = write_task_packet_for_selector_decision(
+        config,
+        run_dir=workbench_dir,
+        ideas=ideas,
+        selector_decision=decision,
+        baseline_pack_path=baseline_path,
+        created_at=NOW,
+    )
+    candidate_dir = workbench_dir / "candidates" / bundle.task_packet.task_packet_id
+    candidate_dir.mkdir(parents=True)
+    metadata = _default_candidate_metadata()
+    metadata.update(
+        {
+            "task_packet_id": bundle.task_packet.task_packet_id,
+            "idea_ids": list(bundle.task_packet.idea_ids),
+            "selector_decision_id": bundle.task_packet.selector_decision_id,
+            "artifact_output_dir": bundle.task_packet.artifact_output_dir,
+        }
+    )
+    candidate = _candidate_file(candidate_dir, _zero_candidate_body(), metadata=metadata)
+
+    result = run_discover_review(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "workbench_review",
+    )
+
+    assert result.review_record.review_status == "accepted"
+    assert result.review_record.task_packet_id == bundle.task_packet.task_packet_id
+    assert result.review_record.check_results["task_packet_provenance"]["status"] == "passed"
+    assert result.review_record.reviewed_artifact_paths["task_packet"] == str(
+        bundle.task_packet_path
+    )
+
+
+def test_discover_review_rejects_task_packet_provenance_mismatch(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path)
+    workbench_dir = tmp_path / "workbench"
+    baseline_path = _write_baseline_pack(workbench_dir)
+    ideas, decision = _single_policy_idea_selection()
+    bundle = write_task_packet_for_selector_decision(
+        config,
+        run_dir=workbench_dir,
+        ideas=ideas,
+        selector_decision=decision,
+        baseline_pack_path=baseline_path,
+        created_at=NOW,
+    )
+    candidate_dir = workbench_dir / "candidates" / bundle.task_packet.task_packet_id
+    candidate_dir.mkdir(parents=True)
+    metadata = _default_candidate_metadata()
+    metadata.update(
+        {
+            "task_packet_id": bundle.task_packet.task_packet_id,
+            "idea_ids": ["different_idea"],
+            "selector_decision_id": bundle.task_packet.selector_decision_id,
+        }
+    )
+    candidate = _candidate_file(candidate_dir, _zero_candidate_body(), metadata=metadata)
+
+    result = run_discover_review(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "workbench_reject",
+    )
+
+    assert result.review_record.review_status == "rejected"
+    assert result.review_record.failure_categories == ["unreproducible_artifact"]
+    assert result.review_record.check_results["task_packet_provenance"]["status"] == "failed"
+    assert result.review_record.reviewed_artifact_paths["task_packet"] == str(
+        bundle.task_packet_path
+    )
+
+
+def test_discover_evaluate_rejects_task_packet_provenance_before_simulation(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path)
+    workbench_dir = tmp_path / "workbench"
+    baseline_path = _write_baseline_pack(workbench_dir)
+    ideas, decision = _single_policy_idea_selection()
+    bundle = write_task_packet_for_selector_decision(
+        config,
+        run_dir=workbench_dir,
+        ideas=ideas,
+        selector_decision=decision,
+        baseline_pack_path=baseline_path,
+        created_at=NOW,
+    )
+    candidate_dir = workbench_dir / "candidates" / bundle.task_packet.task_packet_id
+    candidate_dir.mkdir(parents=True)
+    metadata = _default_candidate_metadata()
+    metadata.update(
+        {
+            "task_packet_id": bundle.task_packet.task_packet_id,
+            "idea_ids": ["different_idea"],
+            "selector_decision_id": bundle.task_packet.selector_decision_id,
+        }
+    )
+    candidate = _candidate_file(candidate_dir, _zero_candidate_body(), metadata=metadata)
+
+    result = run_discover_evaluate(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "eval_workbench_reject",
+    )
+
+    review_path = Path(result.score.artifacts["review_record"])
+    review_payload = json.loads(review_path.read_text(encoding="utf-8"))
+    assert result.score.status == "failed"
+    assert result.score.failure_category == "unreproducible_artifact"
+    assert result.score.gates[-1].name == "hard_review"
+    assert review_payload["check_results"]["task_packet_provenance"]["status"] == "failed"
+    assert review_payload["reviewed_artifact_paths"]["task_packet"] == str(
+        bundle.task_packet_path
+    )
+    assert "candidate_summary" not in result.score.artifacts
+    assert "baseline_summary" not in result.score.artifacts
 
 
 def test_discover_review_rejects_hidden_cpu_sync(tmp_path: Path) -> None:
@@ -245,3 +382,35 @@ class CandidatePolicy:
     assert truthy_result.findings[0].category == "hidden_cpu_sync"
     assert not sim_import_result.passed
     assert sim_import_result.findings[0].category == "semantic_drift"
+
+
+def _zero_candidate_body() -> str:
+    return """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        self.batch_size = batch_size
+        self.device = device
+
+    def act(self, observation, context):
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+"""
+
+
+def _single_policy_idea_selection():
+    ideas = [_idea("idea_policy")]
+    decision = EvidenceBackedSelector(idea_budget=1).select(
+        ideas=ideas,
+        input_artifact_ids=["baseline_pack_001", "ideas/index.jsonl"],
+        created_at=NOW,
+    )
+    return ideas, decision

@@ -320,6 +320,67 @@ def test_collect_validated_nat_result_rejects_planned_fallback_or_failed_traces(
         )
 
 
+def test_collect_validated_nat_result_requires_declared_trace_outputs(
+    tmp_path: Path,
+) -> None:
+    config = load_nat_workflow_config(NAT_CONFIG_DIR / "suggest.yaml")
+    _write_succeeded_traces(
+        NAT_CONFIG_DIR / "suggest.yaml",
+        run_dir=tmp_path,
+        input_artifact_ids=["baseline/baseline_evidence_pack.json"],
+        output_artifact_ids=["nat_trace"],
+        proposed_command_or_task="discover-suggest",
+        hidden_seed_ids=[],
+    )
+
+    with pytest.raises(NatWorkflowExecutionError, match="required output artifact ID"):
+        collect_validated_nat_result(
+            config,
+            workflow_config_path=NAT_CONFIG_DIR / "suggest.yaml",
+            run_dir=tmp_path,
+            output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+            hidden_seed_ids=[],
+        )
+
+
+def test_collect_validated_nat_result_rejects_undeclared_trace_permissions(
+    tmp_path: Path,
+) -> None:
+    config = load_nat_workflow_config(NAT_CONFIG_DIR / "suggest.yaml")
+    store = DiscoveryArtifactStore(tmp_path)
+    for step in config.workflow.steps:
+        function_config = config.functions[step.function]
+        profile = config.llms.get(step.llm or "")
+        permissions = list(function_config.permissions)
+        if step.function == "write_idea_record":
+            permissions.append("draft_promotion")
+        trace = create_nat_trace_record(
+            config,
+            workflow_config_path=NAT_CONFIG_DIR / "suggest.yaml",
+            agent_role=step.agent_role,
+            function_name=step.function,
+            input_artifact_ids=["baseline/baseline_evidence_pack.json"],
+            output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+            proposed_command_or_task="discover-suggest",
+            status="succeeded",
+            timestamp="2026-05-06T00:00:00+00:00",
+            model_profile=profile.model_name if profile is not None else None,
+            endpoint_class=profile.endpoint_class if profile is not None else "nat",
+            permissions=permissions,
+            redaction_status="passed",
+        )
+        write_nat_trace_record(store, config, trace)
+
+    with pytest.raises(NatWorkflowExecutionError, match="undeclared permission"):
+        collect_validated_nat_result(
+            config,
+            workflow_config_path=NAT_CONFIG_DIR / "suggest.yaml",
+            run_dir=tmp_path,
+            output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+            hidden_seed_ids=[],
+        )
+
+
 def test_discover_suggest_and_plan_candidates_require_executor_artifacts(
     tmp_path: Path,
 ) -> None:

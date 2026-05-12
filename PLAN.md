@@ -5,10 +5,10 @@ in the referenced docs and code; do not duplicate those specs here.
 
 ## Current Phase
 
-**Current Phase: Phase 2 - Deterministic Search Controller `[x]`**
+**Current Phase: Phase 3 - Agent Tasking And Candidate Workbench `[x]`**
 
-Phase 2 is complete. Phase 3 - Agent Tasking And Candidate Workbench is the
-next roadmap phase and is waiting for explicit human approval before
+Phase 3 is complete. Phase 4 - Evaluation, Scientific Diagnosis, And Repair is
+the next roadmap phase and is waiting for explicit human approval before
 implementation starts.
 
 Status convention:
@@ -277,7 +277,7 @@ Completion note 2026-05-12:
   autonomous human-decision synthesis, PR approval, merge automation, or
   simulator-modeling changes. Phase 3 remains gated on explicit human approval.
 
-## Phase 3 - Agent Tasking And Candidate Workbench `[ ]`
+## Phase 3 - Agent Tasking And Candidate Workbench `[x]`
 
 Objective: make agent/NAT-supported tasking produce traceable, candidate-local
 work while remaining outside simulator and evaluator hot paths.
@@ -322,6 +322,31 @@ Validation:
 
 - `uv run python -m pytest tests/regression/test_discovery_nat_config.py tests/regression/test_discovery_task_packets.py tests/regression/test_discovery_review.py tests/unit/test_discovery_runtime_guard.py`
 - `uv run python -m ruff check src/ tests/`
+
+Completion note 2026-05-12:
+
+- Completed fail-closed NAT trace provenance checks for succeeded traces,
+  declared output IDs, schema-valid artifacts, and function-scoped trace
+  permissions.
+- Completed candidate-local task-packet provenance by embedding required
+  metadata fields in task packets and validating review/evaluator candidates
+  against task packet IDs, selector decisions, idea IDs, hashes, mutation
+  surfaces, and hidden seed redaction before simulation.
+- Completed Phase 3 runner summary alignment by recording task-packet and prompt
+  outputs under `phase3_artifacts` while retaining the previous compatibility
+  alias.
+- Validation passed: `uv sync --extra dev`;
+  `uv run python -c "import inventory_lab; print(inventory_lab.__version__)"`;
+  `uv run python -m pytest tests/regression/test_discovery_nat_config.py tests/regression/test_discovery_task_packets.py tests/regression/test_discovery_review.py tests/unit/test_discovery_runtime_guard.py`;
+  `uv run python -m pytest tests/regression/test_discovery_runner.py::test_runner_generates_100_stub_candidates_and_resumes`;
+  `uv run python -m pytest --collect-only -q`;
+  `uv run python scripts/check_discovery_docs.py`;
+  `uv run python -m ruff check src/ tests/`;
+  `uv run python -m pytest -m "not gpu and not slow"`.
+- Known gaps: Phase 3 intentionally does not implement Phase 4 structured
+  scientific diagnosis/repair routing, Phase 5 promotion decisions, simulator
+  modeling changes, or agent/NAT calls inside simulator, rollout, training, or
+  evaluator hot paths. Phase 4 remains gated on explicit human approval.
 
 ## Phase 4 - Evaluation, Scientific Diagnosis, And Repair `[ ]`
 

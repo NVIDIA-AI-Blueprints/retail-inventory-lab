@@ -256,7 +256,7 @@ def candidate_metadata_template(
 
 
 def governance_constraints(discovery_config: DiscoveryConfig) -> dict[str, Any]:
-    """Return candidate-visible governance constraints for Phase 5 artifacts."""
+    """Return candidate-visible governance constraints for Phase 3 artifacts."""
     return {
         "simulator_source_of_truth": True,
         "no_simulator_semantic_changes": True,

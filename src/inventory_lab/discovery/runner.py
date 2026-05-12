@@ -148,7 +148,7 @@ class DiscoveryRunnerResult:
 
 @dataclass(frozen=True)
 class Phase3ArtifactBundle:
-    """Phase 3/5 idea, selector, combination, prompt, and task artifacts."""
+    """Phase 3 idea, selector, combination, prompt, and task artifacts."""
 
     ideas: list[IdeaRecord]
     idea_paths: list[Path]
@@ -1161,6 +1161,21 @@ def run_discovery_runner(
             "combination_plan_path": (
                 str(phase3_artifacts.combination_plan_path)
                 if phase3_artifacts.combination_plan_path is not None
+                else None
+            ),
+            "task_packet_path": (
+                str(phase3_artifacts.task_packet_bundle.task_packet_path)
+                if phase3_artifacts.task_packet_bundle is not None
+                else None
+            ),
+            "prompt_path": (
+                str(phase3_artifacts.task_packet_bundle.prompt_path)
+                if phase3_artifacts.task_packet_bundle is not None
+                else None
+            ),
+            "prompt_metadata_path": (
+                str(phase3_artifacts.task_packet_bundle.prompt_metadata_path)
+                if phase3_artifacts.task_packet_bundle is not None
                 else None
             ),
         },

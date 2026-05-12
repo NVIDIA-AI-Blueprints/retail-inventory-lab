@@ -50,10 +50,13 @@ from .models import (
 )
 from .representations import decode_candidate_action, validate_decoded_action
 from .review import (
+    TaskPacketProvenanceArtifact,
     assert_candidate_does_not_reference_hidden_seeds,
     assert_candidate_visible_text_has_no_hidden_seeds,
     build_review_record,
+    load_task_packet_provenance_artifact,
     review_gate_result,
+    validate_task_packet_provenance_artifact,
     write_review_record,
 )
 from .runtime_guard import CandidateExecutionError, candidate_runtime_guard, time_limit
@@ -149,6 +152,7 @@ def run_discover_evaluate(
     metadata_payload: dict[str, Any] | None = None
     candidate_metadata: CandidateMetadata | None = None
     review_task_packet_id = "legacy_direct_evaluate"
+    task_packet_artifact: TaskPacketProvenanceArtifact | None = None
     try:
         if not static_scan_result.passed:
             finding = static_scan_result.findings[0]
@@ -189,6 +193,18 @@ def run_discover_evaluate(
         )
         _validate_candidate_metadata(candidate_metadata, discovery_config)
         if not legacy_review_compatibility:
+            task_packet_artifact = load_task_packet_provenance_artifact(
+                review_task_packet_id,
+                run_dir=run_dir,
+                candidate=candidate,
+            )
+            if task_packet_artifact is not None:
+                validate_task_packet_provenance_artifact(
+                    task_packet_artifact.task_packet,
+                    metadata=metadata_payload,
+                    candidate_metadata=candidate_metadata,
+                    discovery_config=discovery_config,
+                )
             assert_candidate_does_not_reference_hidden_seeds(
                 candidate=candidate,
                 metadata=metadata_payload,
@@ -224,6 +240,9 @@ def run_discover_evaluate(
                 failure_category=None,
                 failure_reason=None,
                 runtime_sec=time.perf_counter() - review_start,
+                task_packet_path=(
+                    task_packet_artifact.path if task_packet_artifact is not None else None
+                ),
             )
             review_path = write_review_record(run_dir, review_record)
             gates.append(review_gate_result(review_record, review_path))
@@ -336,6 +355,9 @@ def run_discover_evaluate(
             failure_category=exc.category,
             failure_reason=exc.reason,
             runtime_sec=time.perf_counter() - review_start,
+            task_packet_path=(
+                task_packet_artifact.path if task_packet_artifact is not None else None
+            ),
             gates=gates,
             status="rejected",
         )
@@ -382,6 +404,9 @@ def run_discover_evaluate(
             failure_category="memory_budget_exceeded",
             failure_reason=str(exc),
             runtime_sec=time.perf_counter() - review_start,
+            task_packet_path=(
+                task_packet_artifact.path if task_packet_artifact is not None else None
+            ),
             gates=gates,
             status="blocked",
         )
@@ -428,6 +453,9 @@ def run_discover_evaluate(
             failure_category="simulator_invariant_failed",
             failure_reason=f"{type(exc).__name__}: {exc}",
             runtime_sec=time.perf_counter() - review_start,
+            task_packet_path=(
+                task_packet_artifact.path if task_packet_artifact is not None else None
+            ),
             gates=gates,
             status="blocked",
         )
@@ -505,6 +533,7 @@ def _write_review_if_needed(
     failure_category: FailureCategory,
     failure_reason: str,
     runtime_sec: float,
+    task_packet_path: Path | None,
     gates: list[GateResult],
     status: ReviewRecordStatus,
 ) -> tuple[ReviewRecord | None, Path | None]:
@@ -524,6 +553,7 @@ def _write_review_if_needed(
         failure_category=failure_category,
         failure_reason=failure_reason,
         runtime_sec=runtime_sec,
+        task_packet_path=task_packet_path,
     )
     review_path = write_review_record(run_dir, review_record)
     gates.append(review_gate_result(review_record, review_path))
