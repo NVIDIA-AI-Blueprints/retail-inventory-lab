@@ -1,4 +1,4 @@
-"""Phase 8 candidate analysis and solution-memory generation.
+"""Phase 4 candidate analysis and solution-memory generation.
 
 Analysis reads immutable discovery artifacts and writes reports plus solution
 database records. It does not construct simulators, run rollouts, alter
@@ -71,6 +71,7 @@ _INTERESTING_FAILURE_CATEGORIES = {
 }
 _FAILURE_CATEGORIES = set(get_args(FailureCategory))
 _CANDIDATE_STATUSES = set(get_args(CandidateStatus))
+_TRIVIAL_BASELINE_MARKERS = ("trivial", "no_order", "no-order")
 
 
 @dataclass(frozen=True)
@@ -412,6 +413,13 @@ def _build_analysis_report(
     credible = _credible_scientific_improvement(loaded, status)
     failure_modes = _failure_modes(loaded, credible=credible)
     artifact_citations = _artifact_citations(loaded)
+    diagnosis = _scientific_diagnosis(
+        loaded,
+        status=status,
+        credible=credible,
+        baseline=baseline,
+    )
+    repair_recommendation = _repair_recommendation(loaded, diagnosis)
     payload: dict[str, Any] = {
         "analysis_report_id": f"analysis_{_safe_path_id(node.node_id)}",
         "created_at": created_at,
@@ -425,6 +433,7 @@ def _build_analysis_report(
         "guardrail_status": _guardrail_status(loaded),
         "runtime_memory": _runtime_memory(loaded),
         "failure_modes": failure_modes,
+        "scientific_diagnosis": diagnosis,
         "mechanism_plausibility": _mechanism_plausibility(loaded, credible),
         "candidate_status": status,
         "credible_scientific_improvement": credible,
@@ -440,6 +449,7 @@ def _build_analysis_report(
             status,
             credible,
         ),
+        "repair_recommendation": repair_recommendation,
     }
     payload = _redact_hidden_details(payload, hidden_seed_ids)
     payload["analysis_hash"] = _stable_hash(
@@ -487,11 +497,13 @@ def _build_solution_record(
         "code_config_hashes": _code_config_hashes(record, review),
         "artifact_paths": artifact_paths,
         "seed_redacted_summary": _seed_redacted_summary(loaded),
+        "diagnosis_summary": _solution_diagnosis_summary(report),
         "created_at": created_at,
         "updated_at": created_at,
         "record_hash": "pending",
         "failure_category": _failure_category(score, node),
         "interesting_failure_tags": _interesting_failure_tags(loaded, report),
+        "repair_recommendation": report.repair_recommendation,
         "promotion_review_id": _promotion_review_id(loaded),
     }
     payload = _redact_hidden_details(payload, hidden_seed_ids)
@@ -617,6 +629,8 @@ def _credible_scientific_improvement(
     review = loaded.review_record
     if score is None or not _better_than_baseline(score):
         return False
+    if not _has_trivial_baseline_anchor(score):
+        return False
     if review is None or review.review_status != "accepted":
         return False
     if not any(
@@ -643,21 +657,77 @@ def _baseline_comparison_summary(score: DiscoveryScore | None) -> dict[str, Any]
         return {
             "status": "missing",
             "better_than_baseline": False,
+            "better_than_trivial_policy": False,
+            "improvement_claim_anchor": "missing_baseline_comparisons",
             "comparisons": [],
+            "configured_baseline_comparisons": [],
+            "trivial_policy_comparisons": [],
         }
     comparisons = [comparison.model_dump(mode="json") for comparison in score.baseline_comparisons]
-    best = min(comparisons, key=lambda item: float(item["delta_mean_total_cost"]))
+    configured = [
+        comparison
+        for comparison in comparisons
+        if not _is_trivial_baseline_id(str(comparison["baseline_id"]))
+    ]
+    trivial = [
+        comparison
+        for comparison in comparisons
+        if _is_trivial_baseline_id(str(comparison["baseline_id"]))
+    ]
+    configured_source = configured or comparisons
+    best = min(configured_source, key=lambda item: float(item["delta_mean_total_cost"]))
+    best_trivial = (
+        min(trivial, key=lambda item: float(item["delta_mean_total_cost"]))
+        if trivial
+        else None
+    )
+    better_than_baseline = bool(configured and float(best["delta_mean_total_cost"]) < 0)
+    better_than_trivial = (
+        best_trivial is not None and float(best_trivial["delta_mean_total_cost"]) < 0
+    )
     return {
         "status": "present",
-        "better_than_baseline": float(best["delta_mean_total_cost"]) < 0,
+        "better_than_baseline": better_than_baseline,
+        "better_than_trivial_policy": better_than_trivial,
+        "improvement_claim_anchor": (
+            "configured_and_trivial"
+            if better_than_baseline and better_than_trivial
+            else "configured_only"
+            if better_than_baseline
+            else "trivial_only"
+            if better_than_trivial
+            else "not_improved"
+        ),
         "best_delta_mean_total_cost": best["delta_mean_total_cost"],
         "best_percent_delta_mean_total_cost": best["percent_delta_mean_total_cost"],
+        "best_trivial_delta_mean_total_cost": (
+            best_trivial["delta_mean_total_cost"] if best_trivial is not None else None
+        ),
+        "configured_baseline_comparisons": configured,
+        "trivial_policy_comparisons": trivial,
         "comparisons": comparisons,
     }
 
 
 def _better_than_baseline(score: DiscoveryScore) -> bool:
-    return any(comparison.delta_mean_total_cost < 0 for comparison in score.baseline_comparisons)
+    configured = [
+        comparison
+        for comparison in score.baseline_comparisons
+        if not _is_trivial_baseline_id(comparison.baseline_id)
+    ]
+    return any(comparison.delta_mean_total_cost < 0 for comparison in configured)
+
+
+def _has_trivial_baseline_anchor(score: DiscoveryScore) -> bool:
+    return any(
+        _is_trivial_baseline_id(comparison.baseline_id)
+        for comparison in score.baseline_comparisons
+    )
+
+
+def _is_trivial_baseline_id(baseline_id: str) -> bool:
+    normalized = baseline_id.lower()
+    return any(marker in normalized for marker in _TRIVIAL_BASELINE_MARKERS)
 
 
 def _has_stress_evidence(loaded: _LoadedCandidateArtifacts) -> bool:
@@ -690,6 +760,8 @@ def _missing_credible_evidence(loaded: _LoadedCandidateArtifacts) -> list[str]:
         missing.append("no_held_out_promotion_evidence")
     if loaded.review_record is None or loaded.review_record.review_status != "accepted":
         missing.append("no_accepted_review_record")
+    if loaded.score is None or not _has_trivial_baseline_anchor(loaded.score):
+        missing.append("no_trivial_policy_baseline_comparison")
     if not any(
         node.node_type == "ablation" and node.status == "passed" for node in loaded.experiment_nodes
     ):
@@ -785,6 +857,195 @@ def _runtime_memory(loaded: _LoadedCandidateArtifacts) -> dict[str, Any]:
             score.peak_memory_bytes if score is not None else node.peak_memory_bytes
         ),
         "hardware": score.hardware if score is not None else {},
+    }
+
+
+def _scientific_diagnosis(
+    loaded: _LoadedCandidateArtifacts,
+    *,
+    status: CandidateStatus,
+    credible: bool,
+    baseline: dict[str, Any],
+) -> dict[str, Any]:
+    score = loaded.score
+    category = _diagnosis_category(loaded, status, credible, baseline)
+    repair_route = _repair_route_for_category(category, status)
+    return {
+        "schema_version": 1,
+        "category": category,
+        "candidate_status": status,
+        "evidence_tier": score.seed_split if score is not None else "not_evaluated",
+        "gate_status": score.status if score is not None else "missing_score",
+        "failure_category": _failure_category(score, loaded.node),
+        "primary_metric": score.primary_metric if score is not None else "mean_total_cost",
+        "primary_metric_value": (
+            score.metrics.get(score.primary_metric) if score is not None else None
+        ),
+        "baseline_anchor": baseline.get("improvement_claim_anchor"),
+        "has_configured_baseline": bool(baseline.get("configured_baseline_comparisons")),
+        "has_trivial_policy_baseline": bool(baseline.get("trivial_policy_comparisons")),
+        "better_than_configured_baseline": bool(baseline.get("better_than_baseline")),
+        "better_than_trivial_policy": bool(baseline.get("better_than_trivial_policy")),
+        "credible_scientific_improvement": credible,
+        "reward_hacking_or_semantic_risk": _reward_hacking_or_semantic_risk(loaded),
+        "kpi_tradeoff_flags": _kpi_tradeoff_flags(score),
+        "repair_route": repair_route,
+        "repair_priority": _repair_priority(category, loaded),
+        "rationale": _diagnosis_rationale(category, baseline),
+    }
+
+
+def _diagnosis_category(
+    loaded: _LoadedCandidateArtifacts,
+    status: CandidateStatus,
+    credible: bool,
+    baseline: dict[str, Any],
+) -> str:
+    if credible:
+        return "credible_scientific_improvement"
+    category = _failure_category(loaded.score, loaded.node)
+    if status in {"review_rejected", "static_failed"}:
+        return "pre_simulation_rejection"
+    if category in {"semantic_drift", "future_randomness_leakage", "hidden_seed_access"}:
+        return "reward_hacking_or_semantic_violation"
+    if status == "interesting_failure":
+        return "interesting_failure"
+    if status in {"search_win", "validation_win", "stress_win", "promotion_candidate"}:
+        if not baseline.get("trivial_policy_comparisons"):
+            return "better_score_missing_trivial_anchor"
+        return "preliminary_better_score"
+    if status == "valid_but_worse":
+        return "valid_but_worse"
+    return "not_evaluated_or_blocked"
+
+
+def _repair_route_for_category(category: str, status: CandidateStatus) -> str:
+    if category == "credible_scientific_improvement":
+        return "human_review_promotion_package"
+    if category in {
+        "pre_simulation_rejection",
+        "interesting_failure",
+        "reward_hacking_or_semantic_violation",
+    }:
+        return "targeted_repair_before_new_candidate"
+    if category in {"preliminary_better_score", "better_score_missing_trivial_anchor"}:
+        return "add_missing_evidence_before_claim"
+    if status == "valid_but_worse":
+        return "retain_negative_evidence"
+    return "evaluate_or_record_blocker"
+
+
+def _repair_priority(category: str, loaded: _LoadedCandidateArtifacts) -> str:
+    if category == "credible_scientific_improvement":
+        return "none"
+    if category == "reward_hacking_or_semantic_violation":
+        return "blocked"
+    if category in {"pre_simulation_rejection", "interesting_failure"}:
+        return "high" if loaded.node.mutation_kind != "repair" else "medium"
+    if category in {"preliminary_better_score", "better_score_missing_trivial_anchor"}:
+        return "medium"
+    if category == "valid_but_worse":
+        return "low"
+    return "medium"
+
+
+def _diagnosis_rationale(category: str, baseline: dict[str, Any]) -> str:
+    if category == "credible_scientific_improvement":
+        return "Held-out, baseline, trivial-policy, ablation, and replication evidence are present."
+    if category == "better_score_missing_trivial_anchor":
+        return (
+            "Configured-baseline improvement is present but trivial-policy comparison "
+            "is missing."
+        )
+    if category == "preliminary_better_score":
+        return "Candidate improved a configured baseline but lacks full promotion evidence."
+    if category == "valid_but_worse":
+        return "Candidate passed gates but did not improve the configured baseline."
+    if category == "reward_hacking_or_semantic_violation":
+        return "Failure category indicates simulator-contract, seed, or semantic-boundary risk."
+    if category == "pre_simulation_rejection":
+        return "Review or static gates rejected the candidate before simulation."
+    if category == "interesting_failure":
+        return "Failure is retained for targeted repair or selector context."
+    return f"Evidence anchor is {baseline.get('improvement_claim_anchor', 'unknown')}."
+
+
+def _reward_hacking_or_semantic_risk(loaded: _LoadedCandidateArtifacts) -> bool:
+    category = _failure_category(loaded.score, loaded.node)
+    return category in {"semantic_drift", "future_randomness_leakage", "hidden_seed_access"}
+
+
+def _kpi_tradeoff_flags(score: DiscoveryScore | None) -> dict[str, bool]:
+    if score is None:
+        return {}
+    metrics = score.metrics
+    return {
+        "fill_rate_below_one": float(metrics.get("fill_rate", 1.0)) < 1.0,
+        "service_level_below_one": float(metrics.get("service_level", 1.0)) < 1.0,
+        "lost_sales_positive": float(metrics.get("lost_sales", 0.0)) > 0.0,
+        "working_capital_reported": "working_capital" in metrics,
+        "risk_metrics_reported": "var_95" in metrics and "cvar_95" in metrics,
+    }
+
+
+def _repair_recommendation(
+    loaded: _LoadedCandidateArtifacts,
+    diagnosis: dict[str, Any],
+) -> dict[str, Any] | None:
+    route = diagnosis.get("repair_route")
+    if route not in {
+        "targeted_repair_before_new_candidate",
+        "add_missing_evidence_before_claim",
+        "evaluate_or_record_blocker",
+    }:
+        return None
+    record = loaded.candidate_record
+    review = loaded.review_record
+    _, task_packet_id = _prompt_and_task_packet_ids(record, review)
+    recommended_actions = {
+        "targeted_repair_before_new_candidate": [
+            "create repair task packet from current failure category",
+            "keep mutation scope candidate-local",
+            "rerun review/static gates before simulation",
+        ],
+        "add_missing_evidence_before_claim": [
+            "add trivial-policy comparison if absent",
+            "run ablation and replication evidence before promotion claims",
+            "keep final claim on simulator mean_total_cost and configured KPIs",
+        ],
+        "evaluate_or_record_blocker": [
+            "run discover-evaluate or record the blocking artifact reason",
+        ],
+    }[str(route)]
+    return {
+        "schema_version": 1,
+        "route": route,
+        "priority": diagnosis.get("repair_priority"),
+        "target_candidate_id": loaded.node.node_id,
+        "task_packet_id": task_packet_id,
+        "parent_ids": [loaded.node.node_id],
+        "failure_category": diagnosis.get("failure_category"),
+        "candidate_local_only": True,
+        "forbidden_changes": [
+            "simulator",
+            "graph_or_config_schema",
+            "demand_or_lead_time_process",
+            "cost_reward_kpi_semantics",
+            "rollout_or_transition_semantics",
+        ],
+        "recommended_actions": recommended_actions,
+    }
+
+
+def _solution_diagnosis_summary(report: AnalysisReport) -> dict[str, Any]:
+    diagnosis = report.scientific_diagnosis
+    return {
+        "analysis_report_id": report.analysis_report_id,
+        "category": diagnosis.get("category"),
+        "repair_route": diagnosis.get("repair_route"),
+        "repair_priority": diagnosis.get("repair_priority"),
+        "credible_scientific_improvement": report.credible_scientific_improvement,
+        "baseline_anchor": diagnosis.get("baseline_anchor"),
     }
 
 
@@ -967,6 +1228,8 @@ def _interesting_failure_tags(
         and not report.credible_scientific_improvement
     ):
         tags.append("better_score_without_promotion_evidence")
+    if report.scientific_diagnosis.get("category") == "better_score_missing_trivial_anchor":
+        tags.append("missing_trivial_policy_anchor")
     if category in {"semantic_drift", "future_randomness_leakage", "hidden_seed_access"}:
         tags.append("semantic_or_seed_policy_violation")
     return sorted(dict.fromkeys(tags))

@@ -1,4 +1,4 @@
-"""Append-only Phase 8 solution memory helpers.
+"""Append-only Phase 4 solution memory helpers.
 
 The solution database is an artifact ledger. It stores candidate attempt
 summaries derived from evaluator, review, analysis, and promotion artifacts; it
@@ -105,6 +105,8 @@ def write_solution_database_index(
                 "candidate_status": record.candidate_status,
                 "updated_at": record.updated_at,
                 "analysis_report_ids": record.analysis_report_ids,
+                "diagnosis_summary": record.diagnosis_summary,
+                "repair_recommendation": record.repair_recommendation,
                 "promotion_review_id": record.promotion_review_id,
                 "human_decision_id": record.human_decision_id,
             }

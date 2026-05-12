@@ -212,12 +212,26 @@ def test_builtin_no_order_writes_passed_score_and_record(tmp_path: Path) -> None
     assert result.score.status == "passed"
     assert result.score.metrics["mean_total_cost"] >= 0
     assert result.score.baseline_comparisons[0].common_random_numbers is True
+    assert [comparison.baseline_id for comparison in result.score.baseline_comparisons] == [
+        "ss_baseline_paper",
+        "trivial_no_order",
+    ]
     assert result.score_path.exists()
     assert result.candidate_record_path.exists()
 
     payload = json.loads(result.score_path.read_text(encoding="utf-8"))
     assert payload["candidate_id"] == result.score.candidate_id
     assert payload["artifacts"]["candidate_record"].endswith("candidate_record.json")
+    assert payload["artifacts"]["trivial_no_order_summary"].endswith(
+        "trivial_no_order_summary.json"
+    )
+    diagnosis = json.loads(
+        Path(payload["artifacts"]["evaluation_diagnosis"]).read_text(encoding="utf-8")
+    )
+    assert diagnosis["status"] == "passed"
+    assert diagnosis["pass_evidence"]["score_passed"] is True
+    assert diagnosis["baseline_anchor"]["has_configured_baseline"] is True
+    assert diagnosis["baseline_anchor"]["has_trivial_policy_baseline"] is True
 
 
 def test_path_candidate_repeated_score_is_deterministic(tmp_path: Path) -> None:
@@ -241,6 +255,10 @@ def test_path_candidate_repeated_score_is_deterministic(tmp_path: Path) -> None:
     assert (
         first.score.baseline_comparisons[0].delta_mean_total_cost
         == second.score.baseline_comparisons[0].delta_mean_total_cost
+    )
+    assert (
+        first.score.baseline_comparisons[1].delta_mean_total_cost
+        == second.score.baseline_comparisons[1].delta_mean_total_cost
     )
 
 
@@ -692,6 +710,11 @@ class CandidatePolicy:
 
     assert result.score.status == "failed"
     assert result.score.failure_category == "shape_or_device_mismatch"
+    diagnosis = json.loads(
+        Path(result.score.artifacts["evaluation_diagnosis"]).read_text(encoding="utf-8")
+    )
+    assert diagnosis["failure_category"] == "shape_or_device_mismatch"
+    assert diagnosis["repair_route"] == "repair_before_simulation"
 
 
 def test_rollout_rejects_nonfinite_action_after_smoke_gate(tmp_path: Path) -> None:

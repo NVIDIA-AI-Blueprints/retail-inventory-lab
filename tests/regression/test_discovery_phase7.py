@@ -345,7 +345,8 @@ def _write_experiment_tree(
                     _baseline(
                         common_random_numbers=common_random_numbers,
                         reason=baseline_reason,
-                    )
+                    ),
+                    _trivial_baseline(),
                 ],
                 kpi_guardrails={"fill_rate": {"status": "preserved"}}
                 if seed_split == "promotion"
@@ -371,3 +372,12 @@ def _baseline(
     if reason is not None:
         baseline["reason"] = reason
     return baseline
+
+
+def _trivial_baseline() -> dict[str, object]:
+    return {
+        "baseline_id": "trivial_no_order",
+        "delta_mean_total_cost": 0.0,
+        "percent_delta_mean_total_cost": 0.0,
+        "common_random_numbers": True,
+    }

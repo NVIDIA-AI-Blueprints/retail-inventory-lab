@@ -144,6 +144,12 @@ def test_discover_baseline_writes_reproducible_redacted_pack(tmp_path: Path) -> 
     assert pack.metrics["mean_total_cost"] == score.metrics["mean_total_cost"]
     assert pack.baseline_comparisons[0].baseline_id == "ss_baseline_paper"
     assert pack.baseline_comparisons[0].delta_mean_total_cost == 0.0
+    assert pack.trivial_baseline_comparisons[0].baseline_id == "trivial_no_order"
+    assert (
+        pack.trivial_baseline_comparisons[0].reason
+        == "configured baseline compared against trivial no-order policy"
+    )
+    assert "trivial_no_order_summary" in pack.artifact_paths
     assert pack.gate_results[0].status == "passed"
     assert pack.commands[0]["name"] == "discover-baseline"
     assert pack.commands[0]["nat"] == "disabled"

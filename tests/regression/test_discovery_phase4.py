@@ -324,12 +324,8 @@ def test_review_requires_human_approval_even_after_required_evidence(tmp_path: P
                     "status": "passed",
                     "metrics": {"mean_total_cost": 1.0},
                     "baseline_comparisons": [
-                        {
-                            "baseline_id": "ss_policy_baseline",
-                            "delta_mean_total_cost": -1.0,
-                            "percent_delta_mean_total_cost": -10.0,
-                            "common_random_numbers": True,
-                        }
+                        _baseline(),
+                        _trivial_baseline(),
                     ],
                 }
             )
@@ -381,6 +377,24 @@ def test_review_rejects_search_seed_aggregation_evidence(tmp_path: Path) -> None
     assert "invalid_promotion_seed_split" in categories
 
 
+def test_review_rejects_promotion_without_trivial_baseline_anchor(tmp_path: Path) -> None:
+    store = ExperimentTreeStore(tmp_path)
+    candidate_id = "candidate_missing_trivial"
+    for node_type in ("viability", "main_run", "ablation", "replication", "aggregation"):
+        store.upsert(
+            _passed_tree_node(
+                candidate_id,
+                node_type=node_type,
+                baseline_comparisons=[_baseline()],
+            )
+        )
+
+    report = review_experiment_tree(store, promotion_candidate_ids=[candidate_id])
+
+    categories = {finding.category for finding in report.findings}
+    assert "missing_trivial_baseline_comparison" in categories
+
+
 def test_review_rejects_contract_unsafe_and_unsupported_claims(tmp_path: Path) -> None:
     store = ExperimentTreeStore(tmp_path)
     node = ExperimentTreeNode(
@@ -422,6 +436,15 @@ def _baseline() -> dict[str, object]:
     }
 
 
+def _trivial_baseline() -> dict[str, object]:
+    return {
+        "baseline_id": "trivial_no_order",
+        "delta_mean_total_cost": -2.0,
+        "percent_delta_mean_total_cost": -20.0,
+        "common_random_numbers": True,
+    }
+
+
 def _passed_tree_node(
     candidate_id: str,
     *,
@@ -438,7 +461,7 @@ def _passed_tree_node(
         hypothesis=f"{node_type} fixture",
         seed_split=seed_split,
         metrics={"mean_total_cost": 1.0} if metrics is None else metrics,
-        baseline_comparisons=[_baseline()]
+        baseline_comparisons=[_baseline(), _trivial_baseline()]
         if baseline_comparisons is None
         else baseline_comparisons,
     )

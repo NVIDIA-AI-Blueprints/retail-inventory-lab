@@ -32,6 +32,7 @@ from .candidates import (
     CandidateRolloutAdapter,
     LoadedCandidate,
     NoOrderCandidate,
+    NoOrderRolloutPolicy,
     build_candidate_context,
     load_candidate_from_ref,
 )
@@ -293,7 +294,13 @@ def run_discover_evaluate(
                 metrics,
             )
         else:
-            candidate_result, baseline_result, gate_result, peak_memory = _run_rollout_gate(
+            (
+                candidate_result,
+                baseline_result,
+                trivial_result,
+                gate_result,
+                peak_memory,
+            ) = _run_rollout_gate(
                 selected_gate,
                 experiment_config,
                 loaded_candidate,
@@ -314,7 +321,13 @@ def run_discover_evaluate(
                 baseline_id=_baseline_id(experiment_config),
                 common_random_numbers=seed_bundle.common_random_numbers,
             )
-            comparison_list = [comparison]
+            trivial_comparison = _baseline_comparison(
+                candidate_result,
+                trivial_result,
+                baseline_id=_trivial_baseline_id(),
+                common_random_numbers=seed_bundle.common_random_numbers,
+            )
+            comparison_list = [comparison, trivial_comparison]
             artifact_paths = _write_success_artifacts(
                 run_dir,
                 discovery_config,
@@ -322,6 +335,7 @@ def run_discover_evaluate(
                 seed_bundle,
                 candidate_result,
                 baseline_result,
+                trivial_result,
                 record,
             )
         score = DiscoveryScore(
@@ -506,6 +520,12 @@ def run_discover_evaluate(
         f"evaluation_gate_result_{selected_gate.name}",
         str(gate_artifact_path),
     )
+    diagnosis_path = _write_evaluation_diagnosis(
+        run_dir=run_dir,
+        score=score,
+        gate=selected_gate,
+    )
+    score.artifacts.setdefault("evaluation_diagnosis", str(diagnosis_path))
     _write_json(score_path, score.model_dump(mode="json"))
     return DiscoveryEvaluateResult(
         score=score,
@@ -719,6 +739,19 @@ def _run_discover_evaluate_cascade(
         }
     )
     final_score = enrich_score_metrics(final_score, discovery_config.scoring)
+    diagnosis_path = _write_evaluation_diagnosis(
+        run_dir=run_dir,
+        score=final_score,
+        gate=target_gate,
+    )
+    final_score = final_score.model_copy(
+        update={
+            "artifacts": {
+                **final_score.artifacts,
+                "evaluation_diagnosis": str(diagnosis_path),
+            }
+        }
+    )
     _write_json(
         summary_path,
         {
@@ -1124,7 +1157,7 @@ def _run_rollout_gate(
     obs_config: ObservationConfig,
     run_dir: Path,
     action_decode: _ActionDecodeSettings,
-) -> tuple[MonteCarloResult, MonteCarloResult, GateResult, int]:
+) -> tuple[MonteCarloResult, MonteCarloResult, MonteCarloResult, GateResult, int]:
     gate_start = time.perf_counter()
     peak_start = _reset_peak_memory(context.device)
     with time_limit(gate.budget.timeout_sec):
@@ -1164,6 +1197,12 @@ def _run_rollout_gate(
             graph=graph,
             device=context.device,
         )
+        trivial_result = run_monte_carlo_evaluation(
+            experiment_config,
+            policy=NoOrderRolloutPolicy(graph.num_actions),
+            graph=graph,
+            device=context.device,
+        )
     peak_memory = _peak_memory_bytes(context.device, peak_start)
     if gate.budget.memory_bytes > 0 and peak_memory > gate.budget.memory_bytes:
         raise CandidateExecutionError(
@@ -1173,6 +1212,7 @@ def _run_rollout_gate(
     return (
         candidate_result,
         baseline_result,
+        trivial_result,
         GateResult(
             name=gate.name,
             runtime_sec=time.perf_counter() - gate_start,
@@ -1184,6 +1224,7 @@ def _run_rollout_gate(
                 "num_envs": experiment_config.simulator.num_envs,
                 "episode_horizon": experiment_config.simulator.episode_horizon,
                 "baseline": _baseline_id(experiment_config),
+                "trivial_baseline": _trivial_baseline_id(),
             },
         ),
         peak_memory,
@@ -1471,6 +1512,93 @@ def _baseline_comparison(
     )
 
 
+def _trivial_baseline_id() -> str:
+    return "trivial_no_order"
+
+
+def _write_evaluation_diagnosis(
+    *,
+    run_dir: Path,
+    score: DiscoveryScore,
+    gate: DiscoveryGateConfig,
+) -> Path:
+    comparisons = [comparison.model_dump(mode="json") for comparison in score.baseline_comparisons]
+    configured = [
+        comparison
+        for comparison in comparisons
+        if not _is_trivial_baseline_id(str(comparison["baseline_id"]))
+    ]
+    trivial = [
+        comparison
+        for comparison in comparisons
+        if _is_trivial_baseline_id(str(comparison["baseline_id"]))
+    ]
+    gate_statuses = [
+        {
+            "name": gate_result.name,
+            "status": gate_result.status,
+            "failure_category": gate_result.details.get("failure_category"),
+        }
+        for gate_result in score.gates
+    ]
+    payload = {
+        "schema_version": 1,
+        "candidate_id": score.candidate_id,
+        "gate_name": gate.name,
+        "gate_kind": _gate_kind(gate),
+        "status": score.status,
+        "seed_split": score.seed_split,
+        "scenario": score.scenario,
+        "primary_metric": score.primary_metric,
+        "primary_metric_value": score.metrics.get(score.primary_metric),
+        "gate_statuses": gate_statuses,
+        "failure_category": score.failure_category,
+        "failure_reason": score.failure_reason,
+        "pass_evidence": {
+            "score_passed": score.status == "passed",
+            "all_executed_gates_passed": all(
+                gate_result.status == "passed" for gate_result in score.gates
+            ),
+            "mean_total_cost_present": score.primary_metric in score.metrics,
+        },
+        "baseline_anchor": {
+            "configured_baseline_ids": [
+                str(comparison["baseline_id"]) for comparison in configured
+            ],
+            "trivial_policy_baseline_ids": [
+                str(comparison["baseline_id"]) for comparison in trivial
+            ],
+            "has_configured_baseline": bool(configured),
+            "has_trivial_policy_baseline": bool(trivial),
+        },
+        "repair_route": _evaluation_repair_route(score, has_trivial_baseline=bool(trivial)),
+        "simulator_semantics_changed": False,
+        "final_metric_preserved": score.primary_metric == "mean_total_cost",
+    }
+    path = run_dir / "evaluation_diagnosis.json"
+    _write_json(path, payload)
+    return path
+
+
+def _evaluation_repair_route(
+    score: DiscoveryScore,
+    *,
+    has_trivial_baseline: bool,
+) -> str:
+    if score.status == "failed":
+        return "repair_before_simulation" if score.failure_category else "record_failure"
+    if not has_trivial_baseline and score.baseline_comparisons:
+        return "add_trivial_baseline_comparison"
+    if any(comparison.delta_mean_total_cost < 0 for comparison in score.baseline_comparisons):
+        return "analyze_for_ablation_replication_or_promotion"
+    return "retain_negative_evidence"
+
+
+def _is_trivial_baseline_id(baseline_id: str) -> bool:
+    normalized = baseline_id.lower()
+    return "trivial" in normalized or "no_order" in normalized or "no-order" in normalized
+
+
 def _write_selected_gate_artifact(
     *,
     run_dir: Path,
@@ -1503,12 +1631,14 @@ def _write_success_artifacts(
     seed_bundle: DiscoverySeedBundleConfig,
     candidate_result: MonteCarloResult,
     baseline_result: MonteCarloResult,
+    trivial_result: MonteCarloResult,
     record: CandidateRecord,
 ) -> dict[str, str]:
     discovery_path = run_dir / "resolved_discovery_config.json"
     experiment_path = run_dir / "resolved_experiment_config.json"
     candidate_summary_path = run_dir / "candidate_summary.json"
     baseline_summary_path = run_dir / "baseline_summary.json"
+    trivial_summary_path = run_dir / "trivial_no_order_summary.json"
     readiness_path = run_dir / "ts1_readiness.json"
     _write_json(discovery_path, discovery_config.model_dump(mode="json"))
     _write_json(
@@ -1517,12 +1647,14 @@ def _write_success_artifacts(
     )
     _write_json(candidate_summary_path, candidate_result.summary)
     _write_json(baseline_summary_path, baseline_result.summary)
+    _write_json(trivial_summary_path, trivial_result.summary)
     _write_json(readiness_path, _ts1_readiness(discovery_config))
     paths = {
         "resolved_discovery_config": str(discovery_path),
         "resolved_experiment_config": str(experiment_path),
         "candidate_summary": str(candidate_summary_path),
         "baseline_summary": str(baseline_summary_path),
+        "trivial_no_order_summary": str(trivial_summary_path),
         "ts1_readiness": str(readiness_path),
     }
     record.artifact_paths.update(paths)

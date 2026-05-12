@@ -568,6 +568,18 @@ def _review_candidate_promotion(
                     message="promotion evidence must include baseline comparison artifacts",
                 )
             )
+        if not any(_has_trivial_baseline_comparison(node) for node in aggregate_nodes):
+            findings.append(
+                ReviewFinding(
+                    severity="error",
+                    category="missing_trivial_baseline_comparison",
+                    candidate_node_id=candidate_node_id,
+                    message=(
+                        "promotion evidence must include comparison against a trivial "
+                        "policy such as no-order"
+                    ),
+                )
+            )
         if not any("mean_total_cost" in node.metrics for node in aggregate_nodes):
             findings.append(
                 ReviewFinding(
@@ -579,6 +591,14 @@ def _review_candidate_promotion(
             )
 
     return findings
+
+
+def _has_trivial_baseline_comparison(node: ExperimentTreeNode) -> bool:
+    for comparison in node.baseline_comparisons:
+        baseline_id = str(comparison.get("baseline_id", "")).lower()
+        if "trivial" in baseline_id or "no_order" in baseline_id or "no-order" in baseline_id:
+            return True
+    return False
 
 
 def _select_gate(config: DiscoveryConfig, gate_name: str | None) -> DiscoveryGateConfig:

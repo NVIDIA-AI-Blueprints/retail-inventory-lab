@@ -5,11 +5,11 @@ in the referenced docs and code; do not duplicate those specs here.
 
 ## Current Phase
 
-**Current Phase: Phase 3 - Agent Tasking And Candidate Workbench `[x]`**
+**Current Phase: Phase 4 - Evaluation, Scientific Diagnosis, And Repair `[x]`**
 
-Phase 3 is complete. Phase 4 - Evaluation, Scientific Diagnosis, And Repair is
-the next roadmap phase and is waiting for explicit human approval before
-implementation starts.
+Phase 4 - Evaluation, Scientific Diagnosis, And Repair is complete. Phase 5 -
+Promotion Package And Human Gate remains waiting for explicit human approval
+before implementation starts.
 
 Status convention:
 
@@ -348,7 +348,7 @@ Completion note 2026-05-12:
   modeling changes, or agent/NAT calls inside simulator, rollout, training, or
   evaluator hot paths. Phase 4 remains gated on explicit human approval.
 
-## Phase 4 - Evaluation, Scientific Diagnosis, And Repair `[ ]`
+## Phase 4 - Evaluation, Scientific Diagnosis, And Repair `[x]`
 
 Objective: make every evaluated candidate produce structured evidence and a
 diagnosis that drives targeted repair or selection.
@@ -390,6 +390,52 @@ Validation:
 
 - `uv run python -m pytest tests/regression/test_discovery_evaluator.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_baseline.py tests/regression/test_discovery_artifacts.py`
 - `uv run python -m ruff check src/ tests/`
+
+Startup note 2026-05-12:
+
+- Human approval to begin Phase 4 was given with the request to run
+  `start-phase` and begin Phase 4.
+- Pre-edit verification passed: `uv sync --extra dev`;
+  `uv run python -c "import inventory_lab; print(inventory_lab.__version__)"`;
+  `uv run python -m pytest --collect-only`;
+  `uv run python -m ruff check src/ tests/`;
+  `git config core.hooksPath .githooks`.
+- Pre-edit Phase 4 baseline passed:
+  `uv run python -m pytest tests/regression/test_discovery_evaluator.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_baseline.py tests/regression/test_discovery_artifacts.py`.
+- Phase 5 remains gated on explicit human approval.
+
+Completion note 2026-05-12:
+
+- Added evaluator-owned diagnosis artifacts for every evaluated candidate,
+  including gate status, failure category or pass evidence, baseline anchors,
+  repair route, preserved metric context, and an explicit
+  `simulator_semantics_changed: false` statement.
+- Added trivial no-order baseline evidence to evaluator and baseline evidence
+  packs, while keeping final claims anchored to original `mean_total_cost`,
+  configured KPI decomposition, and configured baseline comparisons.
+- Extended analysis and solution memory with structured scientific diagnosis,
+  repair recommendations, append-only diagnosis summaries, and redacted index
+  entries that distinguish `better_score` from
+  `credible_scientific_improvement`.
+- Updated experiment-tree review and promotion-package fixtures so promotion
+  evidence is rejected unless aggregation evidence includes a trivial-policy
+  baseline comparison.
+- Kept simulator, rollout, reward, cost, KPI, graph, seed, action, and final
+  ranking semantics unchanged. Agents remain outside simulator, rollout,
+  training, and evaluator hot paths.
+- Validation passed:
+  `uv run python -m pytest tests/regression/test_discovery_evaluator.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_baseline.py tests/regression/test_discovery_artifacts.py`;
+  `uv run python -m pytest tests/regression/test_discovery_evaluator.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_baseline.py tests/regression/test_discovery_artifacts.py tests/regression/test_discovery_phase4.py`;
+  `uv run python -m pytest tests/regression/test_discovery_runner.py`;
+  `uv run python -m pytest tests/regression/test_discovery_phase7.py::test_promotion_package_writes_review_ready_pr_body tests/regression/test_discovery_phase7.py::test_promotion_package_blocks_non_crn_baseline_without_reason tests/regression/test_discovery_phase7.py::test_promotion_package_allows_documented_non_crn_baseline_reason`;
+  `uv run python -m pytest --collect-only -q`;
+  `uv run python -m ruff check src/ tests/`;
+  `uv run python scripts/check_discovery_docs.py`;
+  `uv run python -m pytest -m "not gpu and not slow"`.
+- Known gaps: Phase 4 intentionally does not create promotion packages,
+  synthesize human decisions, mark champions, approve PRs, merge code, expose
+  hidden promotion seed IDs, or implement simulator-modeling changes. Phase 5
+  remains gated on explicit human approval.
 
 ## Phase 5 - Promotion Package And Human Gate `[ ]`
 

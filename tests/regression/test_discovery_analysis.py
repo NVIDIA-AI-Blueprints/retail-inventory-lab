@@ -1,4 +1,4 @@
-"""Phase 8 analysis report and solution-memory tests."""
+"""Phase 4 analysis report and solution-memory tests."""
 
 from __future__ import annotations
 
@@ -45,12 +45,19 @@ def test_discover_analyze_distinguishes_better_score_from_credible_improvement(
     report = result.candidate_results[0].report
     assert report.candidate_status == "search_win"
     assert report.baseline_comparison["better_than_baseline"] is True
+    assert report.baseline_comparison["better_than_trivial_policy"] is True
+    assert report.scientific_diagnosis["category"] == "preliminary_better_score"
     assert report.credible_scientific_improvement is False
 
     records = load_solution_database(run_dir)
     assert len(records) == 1
     assert records[0].candidate_status == "search_win"
+    assert records[0].diagnosis_summary["category"] == "preliminary_better_score"
     assert "better_score_without_promotion_evidence" in records[0].interesting_failure_tags
+    index = json.loads(result.solution_database.index_path.read_text(encoding="utf-8"))
+    latest = index["latest_records"]["candidate_search_win"]
+    assert latest["diagnosis_summary"]["category"] == "preliminary_better_score"
+    assert latest["repair_recommendation"]["route"] == "add_missing_evidence_before_claim"
     assert result.summary_path.exists()
 
 
@@ -107,7 +114,36 @@ def test_discover_analyze_marks_credible_promotion_candidate_only_with_full_evid
     report = result.candidate_results[0].report
     assert report.candidate_status == "promotion_candidate"
     assert report.credible_scientific_improvement is True
+    assert report.scientific_diagnosis["category"] == "credible_scientific_improvement"
+    assert report.scientific_diagnosis["baseline_anchor"] == "configured_and_trivial"
     assert report.failure_modes == []
+
+
+def test_discover_analyze_requires_trivial_anchor_for_credible_improvement(
+    tmp_path: Path,
+) -> None:
+    run_dir = _analysis_run(tmp_path)
+    _write_candidate_attempt(
+        run_dir,
+        "candidate_missing_trivial",
+        seed_split="promotion",
+        delta_mean_total_cost=-6.0,
+        review_status="accepted",
+        include_trivial_baseline=False,
+    )
+    _write_experiment_evidence(run_dir, "candidate_missing_trivial")
+
+    result = run_discover_analyze(
+        run_dir,
+        candidate_ids=["candidate_missing_trivial"],
+        nat_executor=MockNatExecutor(),
+    )
+
+    report = result.candidate_results[0].report
+    assert report.credible_scientific_improvement is False
+    assert report.scientific_diagnosis["category"] == "better_score_missing_trivial_anchor"
+    records = load_solution_database(run_dir)
+    assert "missing_trivial_policy_anchor" in records[0].interesting_failure_tags
 
 
 def test_discover_analyze_redacts_hidden_promotion_seed_ids(tmp_path: Path) -> None:
@@ -239,6 +275,7 @@ def _write_candidate_attempt(
     review_status: str,
     failure_category: str | None = None,
     failure_reason: str | None = None,
+    include_trivial_baseline: bool = True,
 ) -> None:
     output = run_dir / "evaluations" / candidate_id
     output.mkdir(parents=True, exist_ok=True)
@@ -251,6 +288,7 @@ def _write_candidate_attempt(
         delta_mean_total_cost=delta_mean_total_cost,
         failure_category=failure_category,
         failure_reason=failure_reason,
+        include_trivial_baseline=include_trivial_baseline,
     )
     score_path = _write_score(
         output,
@@ -262,6 +300,7 @@ def _write_candidate_attempt(
         gate_path=gate_path,
         failure_category=failure_category,
         failure_reason=failure_reason,
+        include_trivial_baseline=include_trivial_baseline,
     )
     _write_candidate_node(
         run_dir,
@@ -342,7 +381,12 @@ def _write_gate_result(
     delta_mean_total_cost: float,
     failure_category: str | None,
     failure_reason: str | None,
+    include_trivial_baseline: bool,
 ) -> Path:
+    baseline_comparisons = _baseline_comparisons(
+        delta_mean_total_cost,
+        include_trivial_baseline=include_trivial_baseline,
+    )
     gate = EvaluationGateResult(
         gate_result_id=f"gate_{candidate_id}",
         candidate_id=f"eval_{candidate_id}",
@@ -354,14 +398,7 @@ def _write_gate_result(
         primary_metric="mean_total_cost",
         metrics={"mean_total_cost": 95.0},
         component_kpis={"fill_rate": 0.99},
-        baseline_comparisons=[
-            BaselineComparison(
-                baseline_id="ss_policy_baseline",
-                delta_mean_total_cost=delta_mean_total_cost,
-                percent_delta_mean_total_cost=delta_mean_total_cost,
-                common_random_numbers=True,
-            )
-        ],
+        baseline_comparisons=baseline_comparisons,
         failure_category=failure_category,
         failure_reason=failure_reason,
         runtime_sec=1.0,
@@ -394,19 +431,17 @@ def _write_score(
     gate_path: Path,
     failure_category: str | None,
     failure_reason: str | None,
+    include_trivial_baseline: bool,
 ) -> Path:
+    baseline_comparisons = _baseline_comparisons(
+        delta_mean_total_cost,
+        include_trivial_baseline=include_trivial_baseline,
+    )
     score = DiscoveryScore(
         candidate_id=f"eval_{candidate_id}",
         status="failed" if failure_category else "passed",
         metrics={"mean_total_cost": 95.0, "fill_rate": 0.99},
-        baseline_comparisons=[
-            BaselineComparison(
-                baseline_id="ss_policy_baseline",
-                delta_mean_total_cost=delta_mean_total_cost,
-                percent_delta_mean_total_cost=delta_mean_total_cost,
-                common_random_numbers=True,
-            )
-        ],
+        baseline_comparisons=baseline_comparisons,
         seed_split=seed_split,
         scenario="baseline_structure",
         failure_category=failure_category,
@@ -435,6 +470,31 @@ def _write_score(
         encoding="utf-8",
     )
     return path
+
+
+def _baseline_comparisons(
+    delta_mean_total_cost: float,
+    *,
+    include_trivial_baseline: bool,
+) -> list[BaselineComparison]:
+    comparisons = [
+        BaselineComparison(
+            baseline_id="ss_policy_baseline",
+            delta_mean_total_cost=delta_mean_total_cost,
+            percent_delta_mean_total_cost=delta_mean_total_cost,
+            common_random_numbers=True,
+        )
+    ]
+    if include_trivial_baseline:
+        comparisons.append(
+            BaselineComparison(
+                baseline_id="trivial_no_order",
+                delta_mean_total_cost=delta_mean_total_cost - 1.0,
+                percent_delta_mean_total_cost=delta_mean_total_cost - 1.0,
+                common_random_numbers=True,
+            )
+        )
+    return comparisons
 
 
 def _write_candidate_node(
@@ -502,7 +562,13 @@ def _write_experiment_evidence(run_dir: Path, candidate_id: str) -> None:
                         "delta_mean_total_cost": -6.0,
                         "percent_delta_mean_total_cost": -6.0,
                         "common_random_numbers": True,
-                    }
+                    },
+                    {
+                        "baseline_id": "trivial_no_order",
+                        "delta_mean_total_cost": -7.0,
+                        "percent_delta_mean_total_cost": -7.0,
+                        "common_random_numbers": True,
+                    },
                 ],
                 kpi_guardrails={"fill_rate": {"status": "preserved"}},
             )

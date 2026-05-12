@@ -83,6 +83,21 @@ class NoOrderCandidate:
         )
 
 
+class NoOrderRolloutPolicy:
+    """Callable zero-order rollout policy for evaluator-owned trivial baselines."""
+
+    def __init__(self, action_dim: int) -> None:
+        self.action_dim = int(action_dim)
+
+    def __call__(self, state: SimState) -> Tensor:
+        return torch.zeros(
+            state.inventory.shape[0],
+            self.action_dim,
+            dtype=torch.float32,
+            device=state.inventory.device,
+        )
+
+
 class BaseStockCandidate:
     """Simple observation-only base-stock heuristic over primary inbound edges."""
 
@@ -492,6 +507,7 @@ __all__ = [
     "DynamicThresholdCandidate",
     "LoadedCandidate",
     "NoOrderCandidate",
+    "NoOrderRolloutPolicy",
     "build_candidate_context",
     "load_candidate_from_ref",
 ]

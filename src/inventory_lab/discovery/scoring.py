@@ -1,4 +1,4 @@
-"""Phase 7 evaluator-owned scoring and gate artifact helpers.
+"""Phase 4 evaluator-owned scoring and gate artifact helpers.
 
 The helpers in this module consume score artifacts produced by the evaluator.
 They do not define simulator transitions, rewards, costs, feasibility, demand,
@@ -40,7 +40,7 @@ def enrich_score_metrics(
     score: DiscoveryScore,
     scoring: DiscoveryScoringConfig,
 ) -> DiscoveryScore:
-    """Add Phase 7 derived scoring metrics without changing the primary metric."""
+    """Add Phase 4 derived scoring metrics without changing the primary metric."""
     metrics = dict(score.metrics)
     std_total_cost = metrics.get("std_total_cost")
     if std_total_cost is not None and math.isfinite(std_total_cost):
@@ -102,7 +102,7 @@ def build_pareto_vector(
 
 
 def build_component_kpis(score: DiscoveryScore) -> dict[str, Any]:
-    """Return Phase 7 component KPI coverage from score and runtime metadata."""
+    """Return Phase 4 component KPI coverage from score and runtime metadata."""
     metrics = score.metrics
 
     def metric_payload(
@@ -197,7 +197,7 @@ def build_evaluation_gate_result(
     artifact_paths: dict[str, str],
     escalation_reason: str | None = None,
 ) -> EvaluationGateResult:
-    """Create a structured Phase 7 gate result from one score artifact."""
+    """Create a structured Phase 4 gate result from one score artifact."""
     gate_result = _score_gate_result(score, gate)
     status = _gate_status(score, gate_result)
     gate_config_hash = stable_hash(gate.model_dump(mode="json"))
@@ -316,7 +316,7 @@ def write_evaluation_gate_result(
     run_dir: Path,
     gate_result: EvaluationGateResult,
 ) -> Path:
-    """Persist a Phase 7 gate artifact under ``run_dir/gates``."""
+    """Persist a Phase 4 gate artifact under ``run_dir/gates``."""
     path = run_dir / "gates" / f"{gate_result.gate_name}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(

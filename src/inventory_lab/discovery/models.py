@@ -514,6 +514,7 @@ class AnalysisReport(BaseModel):
     guardrail_status: str
     runtime_memory: dict[str, Any]
     failure_modes: list[str] = Field(default_factory=list)
+    scientific_diagnosis: dict[str, Any] = Field(default_factory=dict)
     mechanism_plausibility: str
     candidate_status: CandidateStatus
     credible_scientific_improvement: bool
@@ -527,6 +528,7 @@ class AnalysisReport(BaseModel):
     review_feedback_summary: dict[str, Any] | None = None
     human_notes: str | None = None
     next_experiment_recommendations: list[str] = Field(default_factory=list)
+    repair_recommendation: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def required_text_and_citations_are_valid(self) -> AnalysisReport:
@@ -571,11 +573,13 @@ class SolutionDatabaseRecord(BaseModel):
     code_config_hashes: dict[str, str]
     artifact_paths: dict[str, str]
     seed_redacted_summary: dict[str, Any]
+    diagnosis_summary: dict[str, Any] = Field(default_factory=dict)
     created_at: str
     updated_at: str
     record_hash: str
     failure_category: FailureCategory | None = None
     interesting_failure_tags: list[str] = Field(default_factory=list)
+    repair_recommendation: dict[str, Any] | None = None
     pareto_rank: int | None = None
     diversity_niche: str | None = None
     promotion_review_id: str | None = None

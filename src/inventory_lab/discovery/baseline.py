@@ -31,6 +31,7 @@ from inventory_lab.policies.ss_policy import SSPolicy
 from inventory_lab.run import _resolve_and_validate
 
 from .artifacts import assert_no_hidden_seed_leaks, write_json_artifact
+from .candidates import NoOrderRolloutPolicy
 from .evaluator import (
     _build_gate_experiment_config,
     _gate_kind,
@@ -123,6 +124,12 @@ def run_discover_baseline(
             graph=graph,
             device=device,
         )
+        trivial_result = run_monte_carlo_evaluation(
+            experiment_config,
+            policy=NoOrderRolloutPolicy(graph.num_actions),
+            graph=graph,
+            device=device,
+        )
     peak_memory = _peak_memory_bytes(device, peak_start)
     if selected_gate.budget.memory_bytes > 0 and peak_memory > selected_gate.budget.memory_bytes:
         raise RuntimeError(
@@ -152,10 +159,17 @@ def run_discover_baseline(
         common_random_numbers=seed_bundle.common_random_numbers,
         reason="baseline self-comparison",
     )
+    trivial_comparison = _baseline_to_trivial_comparison(
+        baseline_result,
+        trivial_result,
+        baseline_id="trivial_no_order",
+        common_random_numbers=seed_bundle.common_random_numbers,
+    )
 
     resolved_discovery_path = baseline_dir / "resolved_discovery_config.json"
     resolved_experiment_path = baseline_dir / "resolved_experiment_config.json"
     baseline_summary_path = baseline_dir / "baseline_summary.json"
+    trivial_summary_path = baseline_dir / "trivial_no_order_summary.json"
     score_path = baseline_dir / "score.json"
     pack_path = baseline_dir / "baseline_evidence_pack.json"
 
@@ -172,6 +186,7 @@ def run_discover_baseline(
     write_json_artifact(resolved_discovery_path, discovery_config)
     write_json_artifact(resolved_experiment_path, experiment_config)
     write_json_artifact(baseline_summary_path, baseline_result.summary)
+    write_json_artifact(trivial_summary_path, trivial_result.summary)
 
     artifact_paths = {
         "baseline_evidence_pack": str(pack_path),
@@ -179,6 +194,7 @@ def run_discover_baseline(
         "resolved_discovery_config": str(resolved_discovery_path),
         "resolved_experiment_config": str(resolved_experiment_path),
         "baseline_summary": str(baseline_summary_path),
+        "trivial_no_order_summary": str(trivial_summary_path),
     }
     score = DiscoveryScore(
         candidate_id=_baseline_candidate_id(experiment_config),
@@ -231,7 +247,7 @@ def run_discover_baseline(
         "resolved_config_hash": _hash_json(resolved_config_payload),
         "score_hash": score_hash,
         "pack_hash": "pending",
-        "trivial_baseline_comparisons": [],
+        "trivial_baseline_comparisons": [trivial_comparison.model_dump(mode="json")],
         "ts1_readiness_checklist": _ts1_readiness(discovery_config),
         "known_limitations": _known_limitations(discovery_config),
         "human_notes": None,
@@ -413,6 +429,26 @@ def _command_record(
 
 def _baseline_candidate_id(experiment_config: ExperimentConfig) -> str:
     return f"baseline_{experiment_config.policy.name}"
+
+
+def _baseline_to_trivial_comparison(
+    baseline_result: Any,
+    trivial_result: Any,
+    *,
+    baseline_id: str,
+    common_random_numbers: bool,
+) -> BaselineComparison:
+    baseline_cost = _score_metrics(baseline_result)["mean_total_cost"]
+    trivial_cost = _score_metrics(trivial_result)["mean_total_cost"]
+    delta = baseline_cost - trivial_cost
+    percent = 0.0 if trivial_cost == 0 else (delta / trivial_cost) * 100.0
+    return BaselineComparison(
+        baseline_id=baseline_id,
+        delta_mean_total_cost=delta,
+        percent_delta_mean_total_cost=percent,
+        common_random_numbers=common_random_numbers,
+        reason="configured baseline compared against trivial no-order policy",
+    )
 
 
 def _baseline_pack_id(

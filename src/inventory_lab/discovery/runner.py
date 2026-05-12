@@ -1197,6 +1197,7 @@ def run_discovery_runner(
             ),
         },
         "automation_controls": automation_controls,
+        "phase4_controls": automation_controls,
         "phase8_controls": automation_controls,
         "runtime_sec": runtime_sec,
     }
@@ -1204,12 +1205,14 @@ def run_discovery_runner(
     from inventory_lab.discovery.analysis import run_discover_analyze
 
     analysis_result = run_discover_analyze(output, nat_executor=nat_executor)
-    summary_payload["phase8_artifacts"] = {
+    phase4_artifacts = {
         "analysis_summary_path": str(analysis_result.summary_path),
         "solution_database_path": str(analysis_result.solution_database.database_path),
         "solution_database_index_path": str(analysis_result.solution_database.index_path),
         "analysis_report_paths": [str(path) for path in analysis_result.analysis_report_paths],
     }
+    summary_payload["phase4_artifacts"] = phase4_artifacts
+    summary_payload["phase8_artifacts"] = phase4_artifacts
     _write_run_summary(summary_path, summary_payload, discovery_config=discovery_config)
     journal.append(
         "runner_finished",

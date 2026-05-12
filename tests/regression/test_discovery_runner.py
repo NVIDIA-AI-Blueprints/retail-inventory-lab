@@ -400,12 +400,14 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert summary["phase3_artifacts"]["task_packet_path"] == str(result.task_packet_path)
     assert summary["phase3_artifacts"]["prompt_path"] == str(result.prompt_path)
     assert summary["phase5_artifacts"]["task_packet_path"] == str(result.task_packet_path)
-    assert summary["phase8_artifacts"]["analysis_summary_path"] == str(result.analysis_summary_path)
-    assert summary["phase8_artifacts"]["solution_database_path"] == str(
+    assert summary["phase4_artifacts"]["analysis_summary_path"] == str(result.analysis_summary_path)
+    assert summary["phase4_artifacts"]["solution_database_path"] == str(
         result.solution_database_path
     )
-    assert summary["phase8_controls"]["autonomous_budgets"]["max_candidates"] == 100
-    assert summary["phase8_controls"]["stop_conditions"]["max_candidates_reached"] is True
+    assert summary["phase8_artifacts"] == summary["phase4_artifacts"]
+    assert summary["phase4_controls"]["autonomous_budgets"]["max_candidates"] == 100
+    assert summary["phase4_controls"]["stop_conditions"]["max_candidates_reached"] is True
+    assert summary["phase8_controls"] == summary["phase4_controls"]
 
     resumed = run_discovery_runner(
         config,
@@ -556,7 +558,8 @@ def test_runner_uses_configured_automation_policy_budget(tmp_path: Path) -> None
         "allow_champion_status": False,
         "allow_human_decision_synthesis": False,
     }
-    assert summary["phase8_controls"] == summary["automation_controls"]
+    assert summary["phase4_controls"] == summary["automation_controls"]
+    assert summary["phase8_controls"] == summary["phase4_controls"]
 
 
 def test_runner_resume_uses_selector_combination_artifacts_for_new_candidates(
