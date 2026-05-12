@@ -69,6 +69,7 @@ def _discovery_config(
     device: str = "cpu",
     promotion_seeds: list[int] | None = None,
     automation: dict | None = None,
+    include_promotion_gate: bool = False,
 ) -> Path:
     search = _seed_bundle(
         tmp_path,
@@ -136,6 +137,21 @@ def _discovery_config(
             },
         ],
     }
+    if include_promotion_gate:
+        raw["gates"].append(
+            {
+                "name": "held_out_promotion",
+                "kind": "held_out_promotion",
+                "seed_split": "promotion",
+                "budget": {
+                    "timeout_sec": 120,
+                    "memory_bytes": -1,
+                    "device": device,
+                    "num_envs": 1,
+                    "episode_horizon": 1,
+                },
+            }
+        )
     if automation is not None:
         raw["automation"] = automation
     return _write_yaml(tmp_path / f"discovery_{scenario}_runner.yaml", raw)
@@ -297,6 +313,32 @@ class _ConcurrentFakeEvaluator:
                 self.active -= 1
 
 
+class _ExceptionThenPassEvaluator(_FakeEvaluator):
+    def __init__(self, *, fail_call_indices: set[int]) -> None:
+        super().__init__()
+        self.fail_call_indices = fail_call_indices
+
+    def __call__(
+        self,
+        discovery_config_path: Path,
+        *,
+        candidate: str,
+        output: Path,
+        gate_name: str | None = None,
+    ) -> DiscoveryEvaluateResult:
+        call_index = len(self.calls)
+        if call_index in self.fail_call_indices:
+            del discovery_config_path, output, gate_name
+            self.calls.append(candidate)
+            raise RuntimeError("synthetic evaluator exception for seed 999991")
+        return super().__call__(
+            discovery_config_path,
+            candidate=candidate,
+            output=output,
+            gate_name=gate_name,
+        )
+
+
 def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> None:
     config = _discovery_config(tmp_path)
     evaluator = _FakeEvaluator()
@@ -315,6 +357,7 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert len(evaluator.calls) == 100
     assert result.store_path.exists()
     assert result.summary_path.exists()
+    assert result.search_controller_path.exists()
     assert result.idea_paths
     assert result.selector_decision_path is not None
     assert result.selector_decision_path.exists()
@@ -348,6 +391,8 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert "999991" not in json.dumps(result.prompt_context, sort_keys=True)
     assert "999992" not in json.dumps(result.prompt_context, sort_keys=True)
     summary = json.loads(result.summary_path.read_text(encoding="utf-8"))
+    assert summary["search_controller_path"] == str(result.search_controller_path)
+    assert summary["search_controller"]["mode"] == "deterministic_search_controller"
     assert summary["phase3_artifacts"]["selected_idea_ids"]
     assert summary["phase3_artifacts"]["selector_decision_path"] == str(
         result.selector_decision_path
@@ -372,6 +417,102 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
 
     assert len([node for node in resumed.nodes if node.evaluated]) == 100
     assert len(evaluator.calls) == 100
+
+
+def test_runner_search_controller_stops_on_failure_rate_and_redacts_seeds(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(
+        tmp_path,
+        automation={
+            "enabled": True,
+            "automation_level": "adaptive",
+            "candidate_budget": 10,
+            "batch_size": 2,
+            "max_failure_rate": 0.0,
+        },
+    )
+    evaluator = _ConcurrentFakeEvaluator(delay_sec=0.0)
+
+    result = run_discovery_runner(
+        config,
+        output=tmp_path / "failure_rate_runner",
+        gate_name="tiny_invariant_rollout",
+        evaluate_fn=evaluator,
+        nat_executor=MockNatExecutor(),
+    )
+
+    evaluated = [node for node in result.nodes if node.evaluated]
+    assert len(evaluated) == 2
+    assert [node.status for node in evaluated] == ["passed", "failed"]
+
+    controller = json.loads(result.search_controller_path.read_text(encoding="utf-8"))
+    assert controller["mode"] == "deterministic_search_controller"
+    assert controller["stop_decision"]["reason"] == "max_failure_rate_exceeded"
+    assert controller["promotion_blocking"]["automated_promotion_gates_blocked"] is True
+    assert controller["candidate_decisions"]
+    assert "999991" not in json.dumps(controller, sort_keys=True)
+    assert "999992" not in json.dumps(controller, sort_keys=True)
+
+    summary = json.loads(result.summary_path.read_text(encoding="utf-8"))
+    assert (
+        summary["automation_controls"]["stop_conditions"]["controller_stop_reason"]
+        == "max_failure_rate_exceeded"
+    )
+
+
+def test_runner_records_evaluation_exceptions_without_aborting(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path)
+    evaluator = _ExceptionThenPassEvaluator(fail_call_indices={0})
+
+    result = run_discovery_runner(
+        config,
+        output=tmp_path / "exception_runner",
+        max_candidates=3,
+        gate_name="tiny_invariant_rollout",
+        evaluate_fn=evaluator,
+        nat_executor=MockNatExecutor(),
+    )
+
+    evaluated = [node for node in result.nodes if node.evaluated]
+    assert len(evaluated) == 3
+    failures = [node for node in evaluated if node.status == "failed"]
+    assert len(failures) == 1
+    assert failures[0].failure_category == "runner_evaluation_exception"
+    assert "synthetic evaluator exception" in (failures[0].failure_reason or "")
+    assert "<hidden_promotion_seed>" in (failures[0].failure_reason or "")
+    assert "999991" not in (failures[0].failure_reason or "")
+
+    journal_events = [
+        json.loads(line)["event_type"]
+        for line in result.journal_path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert "candidate_evaluation_exception" in journal_events
+    assert journal_events.count("candidate_evaluated") == 3
+
+
+def test_runner_records_explicit_hidden_promotion_gate_requests(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path, include_promotion_gate=True)
+
+    result = run_discovery_runner(
+        config,
+        output=tmp_path / "explicit_promotion_runner",
+        max_candidates=1,
+        gate_name="held_out_promotion",
+        evaluate_fn=_FakeEvaluator(),
+        nat_executor=MockNatExecutor(),
+    )
+
+    controller = json.loads(result.search_controller_path.read_text(encoding="utf-8"))
+    gate_decision = controller["candidate_decisions"][0]["gate_decision"]
+    assert gate_decision["requested_gate"] == "held_out_promotion"
+    assert gate_decision["promotion_gate"] is True
+    assert gate_decision["promotion_allowed"] is False
+    assert (
+        controller["promotion_blocking"]["automated_promotion_gates_blocked"] is True
+    )
 
 
 def test_runner_uses_configured_automation_policy_budget(tmp_path: Path) -> None:

@@ -630,6 +630,8 @@ support, deterministic replay support, env count, and horizon.
 - gate cascade and per-gate budgets
 - automation enablement, level, budgets, batch size, planning cadence, and stop
   conditions
+- deterministic search-controller artifact for batches, acquisition decisions,
+  gate requests, stop decisions, and promotion blocking
 - fail-closed promotion permissions, all false by default
 - timeout, memory, and device requirements
 - artifact root and retention policy
@@ -709,9 +711,12 @@ gates:
   phase change.
 - Automation budgets and stop counts must be positive when set; failure-rate
   stops must be between 0 and 1 inclusive.
-- Promotion automation permissions must remain false in Phase 1:
+- Promotion automation permissions must remain false in Discovery Mode:
   `allow_hidden_promotion_gates`, `allow_pr_creation`,
   `allow_champion_status`, and `allow_human_decision_synthesis`.
+- `discover-run` writes `search_controller.json` for deterministic search
+  orchestration. This artifact is runner-owned and must not redefine simulator,
+  evaluator, rollout, seed, score, KPI, or promotion semantics.
 - Promotion seed IDs and hidden stress configs must not be candidate-visible.
 - Candidate action shape must match the target scenario's `|F|`.
 - Allowed imports and mutation scope must be explicit.

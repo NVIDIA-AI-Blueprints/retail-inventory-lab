@@ -179,6 +179,29 @@ level, lost sales, inventory turns, working capital, VaR, CVaR, runtime, and
 memory. Guardrails may reject a candidate; final champion ranking still uses
 original simulator total cost and configured KPIs on held-out scenarios.
 
+## Deterministic Search Controller
+
+`discover-run` wraps the evaluator with a deterministic search controller for
+Discovery Mode orchestration. The controller owns budget accounting, batch
+planning, acquisition scoring, repair routing, stop decisions, and optional gate
+requests. It does not construct simulators, reset environments, run rollouts,
+score candidates, assign seeds, write evaluator artifacts, or change simulator
+transition, feasibility, cost, reward, KPI, graph, demand, or lead-time
+semantics.
+
+Controller state is written to `search_controller.json` in the run directory and
+mirrored into `run_summary.json` and `throughput_summary.json`. The artifact
+records automation policy, planned batches, candidate acquisition decisions,
+gate decisions, stop decisions, and promotion blocking state. It must redact
+hidden promotion seed IDs and hidden stress details.
+
+If `discover-run --gate` is omitted, the evaluator remains responsible for the
+configured cascade and expensive-gate eligibility. If a gate is requested
+explicitly, the controller records the request and blocks hidden promotion or
+champion gates while Phase automation permissions remain fail-closed. Candidate
+level evaluator exceptions are stored as failed runner nodes and journaled as
+candidate outcomes, unless configured stop conditions terminate the run.
+
 Determinism has two levels:
 
 - **Bitwise-deterministic evaluator tests** run on small toy scenarios with

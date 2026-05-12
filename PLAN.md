@@ -5,11 +5,11 @@ in the referenced docs and code; do not duplicate those specs here.
 
 ## Current Phase
 
-**Current Phase: Phase 1 - Automation Policy And Run Contract `[x]`**
+**Current Phase: Phase 2 - Deterministic Search Controller `[x]`**
 
-Phase 1 is complete. Phase 2 - Deterministic Search Controller is the next
-roadmap phase and is waiting for explicit human approval before implementation
-starts.
+Phase 2 is complete. Phase 3 - Agent Tasking And Candidate Workbench is the
+next roadmap phase and is waiting for explicit human approval before
+implementation starts.
 
 Status convention:
 
@@ -202,7 +202,7 @@ Completion note 2026-05-12:
   agent-authored candidate code changes, or promotion automation. Phase 2
   remains gated on explicit human approval.
 
-## Phase 2 - Deterministic Search Controller `[ ]`
+## Phase 2 - Deterministic Search Controller `[x]`
 
 Objective: make `discover-run` a true adaptive loop controlled by deterministic
 orchestration.
@@ -246,6 +246,36 @@ Validation:
 
 - `uv run python -m pytest tests/regression/test_discovery_runner.py tests/regression/test_discovery_ideas_selector.py tests/unit/test_discovery_seed_visibility.py`
 - `uv run python -m ruff check src/ tests/`
+
+Completion note 2026-05-12:
+
+- Added deterministic `discover-run` controller artifacts for batch planning,
+  acquisition scoring, repair routing, stop decisions, explicit gate decisions,
+  and automated promotion blocking.
+- Stored candidate-level evaluator exceptions as failed runner nodes and
+  journal outcomes without aborting unless configured stop conditions require
+  it.
+- Preserved evaluator ownership of simulator construction, reset, rollout,
+  scoring, baselines, seed assignment, gate cascade, and artifacts. No
+  simulator transition, reward, cost, KPI, graph, demand, lead-time, seed, or
+  final-ranking semantics changed.
+- Kept hidden promotion seed IDs redacted from runner summaries, prompt context,
+  controller artifacts, and stored runner exception reasons. Explicit
+  human-requested promotion gate runs remain compatible; the controller does
+  not autonomously select hidden promotion gates.
+- Updated discovery/controller docs and runner tests for controller artifacts,
+  stop conditions, exception capture, seed redaction, and promotion-gate
+  boundaries.
+- Validation passed:
+  `uv run python -m pytest tests/regression/test_discovery_runner.py tests/regression/test_discovery_ideas_selector.py tests/unit/test_discovery_seed_visibility.py`;
+  `uv run python scripts/check_discovery_docs.py`;
+  `uv run python -m pytest --collect-only -q`;
+  `uv run python -m ruff check src/ tests/`;
+  `uv run python -m pytest -m "not gpu and not slow"`.
+- Known gaps: Phase 2 intentionally does not implement Phase 3 agent tasking,
+  live NAT-authored candidate workbench behavior, promotion package generation,
+  autonomous human-decision synthesis, PR approval, merge automation, or
+  simulator-modeling changes. Phase 3 remains gated on explicit human approval.
 
 ## Phase 3 - Agent Tasking And Candidate Workbench `[ ]`
 

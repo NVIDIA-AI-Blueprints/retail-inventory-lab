@@ -8,6 +8,7 @@ writing to :mod:`inventory_lab.discovery.evaluator`.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import multiprocessing as mp
 import time
@@ -130,6 +131,7 @@ class DiscoveryRunnerResult:
     summary_path: Path
     store_path: Path
     journal_path: Path
+    search_controller_path: Path
     throughput_path: Path
     experiment_tree_path: Path
     automated_review_path: Path
@@ -173,6 +175,86 @@ class CandidatePlanningContext:
         return bool(self.idea_ids or self.selector_decision_id or self.combination_plan_id)
 
 
+class SearchStopDecision(BaseModel):
+    """Deterministic controller decision for autonomous run termination."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    should_stop: bool
+    reason: str
+    evaluated_count: int
+    scheduled_count: int = 0
+    candidate_budget: int
+    budget_remaining: int
+    wall_clock_sec: float
+    gpu_hours_used: float
+    failure_rate: float | None = None
+    consecutive_failures: int = 0
+    no_improvement_batches: int = 0
+
+
+class SearchGateDecision(BaseModel):
+    """Controller-owned gate request without evaluator semantic changes."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    requested_gate: str | None
+    reason: str
+    gate_kind: str | None = None
+    expensive_gate: bool = False
+    promotion_gate: bool = False
+    promotion_allowed: bool = False
+    evaluator_default_cascade: bool = False
+
+
+class SearchOperatorPlan(BaseModel):
+    """Deterministic mutation/acquisition plan for a generated candidate."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    sequence: int
+    mutation_kind: str
+    representation: str
+    parent_ids: list[str] = Field(default_factory=list)
+    acquisition_score: float
+    reason: str
+    evidence: dict[str, Any] = Field(default_factory=dict)
+
+
+class SearchCandidateDecision(BaseModel):
+    """Candidate-level acquisition decision retained for auditability."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    node_id: str
+    sequence: int
+    batch_index: int
+    acquisition_score: float
+    reason: str
+    pending_candidate: bool
+    gate_decision: SearchGateDecision
+    operator_plan: SearchOperatorPlan | None = None
+
+
+class SearchBatchPlan(BaseModel):
+    """Controller batch plan used to schedule local evaluator work."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    batch_index: int
+    evaluated_start: int
+    scheduled_start: int
+    planned_size: int
+    batch_size: int
+    gate_decision: SearchGateDecision
+    stop_decision: SearchStopDecision
+
+
 class CandidateMutationEngine(Protocol):
     """Pluggable source of candidate plans."""
 
@@ -183,6 +265,7 @@ class CandidateMutationEngine(Protocol):
         discovery_config: DiscoveryConfig,
         store: CandidateStore,
         selector: DiversitySelector,
+        controller_plan: SearchOperatorPlan | None = None,
     ) -> CandidatePlan:
         """Create or reuse a candidate for ``sequence``."""
         ...
@@ -212,6 +295,357 @@ _MUTATION_KINDS = (
     "repair",
     "llm_edit",
 )
+_EXPENSIVE_GATE_KINDS = {
+    "ts1_validation_ranking",
+    "ts2_scaled_ranking",
+    "held_out_promotion",
+    "champion_bakeoff",
+}
+_PROMOTION_GATE_KINDS = {"held_out_promotion", "champion_bakeoff"}
+
+
+class DeterministicSearchController:
+    """Deterministic Phase 2 controller for local discovery orchestration.
+
+    The controller only selects candidate order, mutation operators, stopping
+    points, and optional evaluator gate requests. It never constructs a
+    simulator, changes evaluator scores, reads hidden promotion seeds, or
+    modifies simulator semantics.
+    """
+
+    def __init__(
+        self,
+        *,
+        discovery_config: DiscoveryConfig,
+        automation_policy: DiscoveryAutomationConfig,
+        gate_name: str | None,
+        started_at: float,
+    ) -> None:
+        self.discovery_config = discovery_config
+        self.automation_policy = automation_policy
+        self.gate_name = gate_name
+        self.started_at = started_at
+        self.batch_plans: list[SearchBatchPlan] = []
+        self.candidate_decisions: list[SearchCandidateDecision] = []
+        self.stop_events: list[SearchStopDecision] = []
+
+    def stop_decision(
+        self,
+        store: CandidateStore,
+        *,
+        scheduled_count: int = 0,
+        record: bool = False,
+    ) -> SearchStopDecision:
+        evaluated_count = store.evaluated_count()
+        budget_remaining = max(
+            0,
+            self.automation_policy.candidate_budget - evaluated_count - scheduled_count,
+        )
+        wall_clock_sec = time.perf_counter() - self.started_at
+        gpu_hours_used = _gpu_hours_used(store.nodes)
+        failure_rate = _failure_rate(store.nodes)
+        consecutive_failures = _consecutive_failures(store.nodes)
+        no_improvement_batches = _no_improvement_batches(
+            store.nodes,
+            batch_size=self.automation_policy.batch_size,
+        )
+        should_stop = False
+        reason = "continue"
+
+        if budget_remaining <= 0:
+            should_stop = True
+            reason = "candidate_budget_reached"
+        elif (
+            self.automation_policy.wall_clock_budget_sec is not None
+            and wall_clock_sec >= self.automation_policy.wall_clock_budget_sec
+        ):
+            should_stop = True
+            reason = "wall_clock_budget_reached"
+        elif (
+            self.automation_policy.gpu_hour_budget is not None
+            and gpu_hours_used >= self.automation_policy.gpu_hour_budget
+        ):
+            should_stop = True
+            reason = "gpu_hour_budget_reached"
+        elif (
+            self.automation_policy.max_failure_rate is not None
+            and failure_rate is not None
+            and failure_rate > self.automation_policy.max_failure_rate
+        ):
+            should_stop = True
+            reason = "max_failure_rate_exceeded"
+        elif (
+            self.automation_policy.max_repeated_failures is not None
+            and consecutive_failures >= self.automation_policy.max_repeated_failures
+        ):
+            should_stop = True
+            reason = "max_repeated_failures_exceeded"
+        elif (
+            self.automation_policy.max_no_improvement_batches is not None
+            and no_improvement_batches >= self.automation_policy.max_no_improvement_batches
+        ):
+            should_stop = True
+            reason = "max_no_improvement_batches_exceeded"
+
+        decision = SearchStopDecision(
+            should_stop=should_stop,
+            reason=reason,
+            evaluated_count=evaluated_count,
+            scheduled_count=scheduled_count,
+            candidate_budget=self.automation_policy.candidate_budget,
+            budget_remaining=budget_remaining,
+            wall_clock_sec=wall_clock_sec,
+            gpu_hours_used=gpu_hours_used,
+            failure_rate=failure_rate,
+            consecutive_failures=consecutive_failures,
+            no_improvement_batches=no_improvement_batches,
+        )
+        if record and should_stop:
+            self.stop_events.append(decision)
+        return decision
+
+    def plan_batch(
+        self,
+        store: CandidateStore,
+        *,
+        scheduled_count: int = 0,
+    ) -> SearchBatchPlan:
+        stop_decision = self.stop_decision(store, scheduled_count=scheduled_count)
+        evaluated_start = store.evaluated_count()
+        batch_index = (evaluated_start + scheduled_count) // self.automation_policy.batch_size
+        current_batch_used = (evaluated_start + scheduled_count) % self.automation_policy.batch_size
+        planned_size = min(
+            self.automation_policy.batch_size - current_batch_used,
+            stop_decision.budget_remaining,
+        )
+        plan = SearchBatchPlan(
+            batch_index=batch_index,
+            evaluated_start=evaluated_start,
+            scheduled_start=scheduled_count,
+            planned_size=planned_size,
+            batch_size=self.automation_policy.batch_size,
+            gate_decision=self.gate_decision(store),
+            stop_decision=stop_decision,
+        )
+        if not self.batch_plans or self.batch_plans[-1].model_dump(
+            mode="json"
+        ) != plan.model_dump(mode="json"):
+            self.batch_plans.append(plan)
+        return plan
+
+    def gate_decision(self, store: CandidateStore) -> SearchGateDecision:
+        del store
+        if self.gate_name is None:
+            return SearchGateDecision(
+                requested_gate=None,
+                reason=(
+                    "no explicit gate override; evaluator owns the configured cascade and "
+                    "expensive-gate eligibility"
+                ),
+                evaluator_default_cascade=True,
+            )
+
+        gate_kind = _gate_kind_for_name(self.discovery_config, self.gate_name)
+        return SearchGateDecision(
+            requested_gate=self.gate_name,
+            reason="explicit runner gate override; not autonomously selected by controller",
+            gate_kind=gate_kind,
+            expensive_gate=gate_kind in _EXPENSIVE_GATE_KINDS,
+            promotion_gate=gate_kind in _PROMOTION_GATE_KINDS,
+            promotion_allowed=self.automation_policy.allow_hidden_promotion_gates,
+        )
+
+    def select_pending_candidate(
+        self,
+        pending: list[RunnerNode],
+        *,
+        store: CandidateStore,
+        batch_index: int,
+        gate_decision: SearchGateDecision,
+    ) -> RunnerNode:
+        scored = [
+            (self._pending_acquisition_score(node, store), node.sequence, node)
+            for node in pending
+        ]
+        score, _, node = sorted(scored, key=lambda item: (-item[0], item[1]))[0]
+        self.record_candidate_decision(
+            node=node,
+            batch_index=batch_index,
+            acquisition_score=score,
+            reason="pending_candidate_acquisition",
+            gate_decision=gate_decision,
+            pending_candidate=True,
+        )
+        return node
+
+    def operator_plan(self, *, sequence: int, store: CandidateStore) -> SearchOperatorPlan:
+        bootstrap = _bootstrap_operator_plan(sequence)
+        if bootstrap is not None:
+            return bootstrap
+
+        representations = self.discovery_config.candidate.representations or ["direct_policy"]
+        latest_unrepaired_failure = _latest_unrepaired_failure(store.nodes)
+        if latest_unrepaired_failure is not None:
+            representation = _allowed_or_default_representation(
+                latest_unrepaired_failure.policy_search_representation,
+                representations,
+            )
+            return SearchOperatorPlan(
+                sequence=sequence,
+                mutation_kind="repair",
+                representation=representation,
+                parent_ids=[latest_unrepaired_failure.node_id],
+                acquisition_score=9.0,
+                reason="repair_latest_unrepaired_failure",
+                evidence={
+                    "failed_node_id": latest_unrepaired_failure.node_id,
+                    "failure_category": latest_unrepaired_failure.failure_category,
+                },
+            )
+
+        representation_counts = Counter(
+            node.policy_search_representation for node in store.nodes if node.evaluated
+        )
+        representation = sorted(
+            representations,
+            key=lambda item: (representation_counts.get(item, 0), representations.index(item)),
+        )[0]
+        mutation_idx = max(
+            0,
+            sequence - len(_BUILTIN_SEEDS) - len(_POLICY_TEMPLATE_REPRESENTATIONS),
+        )
+        mutation_kind = _MUTATION_KINDS[mutation_idx % len(_MUTATION_KINDS)]
+        parent_ids = [
+            node.node_id
+            for node in sorted(
+                [candidate for candidate in store.nodes if candidate.evaluated],
+                key=_node_rank_key,
+            )[:2]
+        ]
+        acquisition_score = 5.0 + max(
+            0.0,
+            3.0 - float(representation_counts.get(representation, 0)),
+        )
+        return SearchOperatorPlan(
+            sequence=sequence,
+            mutation_kind=mutation_kind,
+            representation=representation,
+            parent_ids=parent_ids,
+            acquisition_score=acquisition_score,
+            reason="diversity_balanced_mutation_cycle",
+            evidence={
+                "representation_counts": dict(sorted(representation_counts.items())),
+                "mutation_idx": mutation_idx,
+            },
+        )
+
+    def record_candidate_decision(
+        self,
+        *,
+        node: RunnerNode,
+        batch_index: int,
+        acquisition_score: float,
+        reason: str,
+        gate_decision: SearchGateDecision,
+        pending_candidate: bool,
+        operator_plan: SearchOperatorPlan | None = None,
+    ) -> SearchCandidateDecision:
+        decision = SearchCandidateDecision(
+            node_id=node.node_id,
+            sequence=node.sequence,
+            batch_index=batch_index,
+            acquisition_score=acquisition_score,
+            reason=reason,
+            pending_candidate=pending_candidate,
+            gate_decision=gate_decision,
+            operator_plan=operator_plan,
+        )
+        self.candidate_decisions.append(decision)
+        return decision
+
+    def summary(self, *, store: CandidateStore, runtime_sec: float) -> dict[str, Any]:
+        stop_decision = self.stop_decision(store)
+        return {
+            "schema_version": 1,
+            "mode": "deterministic_search_controller",
+            "runtime_sec": runtime_sec,
+            "batches_planned": len(self.batch_plans),
+            "candidate_decisions": len(self.candidate_decisions),
+            "stop_decision": stop_decision.model_dump(mode="json"),
+            "promotion_blocking": self._promotion_blocking_summary(),
+        }
+
+    def artifact_payload(
+        self,
+        *,
+        store: CandidateStore,
+        selected: list[RunnerNode],
+        runtime_sec: float,
+    ) -> dict[str, Any]:
+        return {
+            "schema_version": 1,
+            "mode": "deterministic_search_controller",
+            "automation_policy": self.automation_policy.model_dump(mode="json"),
+            "budgets": {
+                "candidate_budget": self.automation_policy.candidate_budget,
+                "wall_clock_budget_sec": self.automation_policy.wall_clock_budget_sec,
+                "gpu_hour_budget": self.automation_policy.gpu_hour_budget,
+                "batch_size": self.automation_policy.batch_size,
+                "planning_interval": self.automation_policy.planning_interval,
+            },
+            "batch_plans": [plan.model_dump(mode="json") for plan in self.batch_plans],
+            "candidate_decisions": [
+                decision.model_dump(mode="json") for decision in self.candidate_decisions
+            ],
+            "stop_events": [event.model_dump(mode="json") for event in self.stop_events],
+            "stop_decision": self.stop_decision(store).model_dump(mode="json"),
+            "selected_node_ids": [node.node_id for node in selected],
+            "promotion_blocking": self._promotion_blocking_summary(),
+            "seed_visibility": {
+                "candidate_visible_splits": self.discovery_config.seeds.candidate_visible_splits,
+                "hidden_promotion_policy": (
+                    "promotion seed IDs and hidden stress scenarios are withheld from "
+                    "controller artifacts and prompt context"
+                ),
+                "promotion_seed_ids_exposed": False,
+            },
+            "runtime_sec": runtime_sec,
+        }
+
+    def _pending_acquisition_score(self, node: RunnerNode, store: CandidateStore) -> float:
+        evaluated_by_representation = Counter(
+            candidate.policy_search_representation
+            for candidate in store.nodes
+            if candidate.evaluated
+        )
+        has_failures = any(candidate.status == "failed" for candidate in store.nodes)
+        score = 1.0
+        if evaluated_by_representation.get(node.policy_search_representation, 0) == 0:
+            score += 4.0
+        score += max(
+            0.0,
+            3.0 - float(evaluated_by_representation.get(node.policy_search_representation, 0)),
+        )
+        if node.mutation_kind == "repair" and has_failures:
+            score += 2.0
+        if node.source_kind == "template":
+            score += 0.5
+        return score
+
+    def _promotion_blocking_summary(self) -> dict[str, Any]:
+        return {
+            "promotion_gate_kinds": sorted(_PROMOTION_GATE_KINDS),
+            "allow_hidden_promotion_gates": self.automation_policy.allow_hidden_promotion_gates,
+            "automated_promotion_gates_blocked": (
+                not self.automation_policy.allow_hidden_promotion_gates
+            ),
+            "allow_pr_creation": self.automation_policy.allow_pr_creation,
+            "allow_champion_status": self.automation_policy.allow_champion_status,
+            "allow_human_decision_synthesis": (
+                self.automation_policy.allow_human_decision_synthesis
+            ),
+        }
+
 
 
 class CandidateStore:
@@ -340,6 +774,7 @@ class StubMutationEngine:
         discovery_config: DiscoveryConfig,
         store: CandidateStore,
         selector: DiversitySelector,
+        controller_plan: SearchOperatorPlan | None = None,
     ) -> CandidatePlan:
         if sequence < len(_BUILTIN_SEEDS):
             candidate_ref, representation, hypothesis = _BUILTIN_SEEDS[sequence]
@@ -380,12 +815,18 @@ class StubMutationEngine:
             store.root,
             mutation_idx,
         )
-        representation = (
-            planning_context.preferred_representation
-            or representations[mutation_idx % len(representations)]
+        representation = planning_context.preferred_representation or (
+            controller_plan.representation
+            if controller_plan is not None
+            else representations[mutation_idx % len(representations)]
+        )
+        base_mutation_kind = (
+            controller_plan.mutation_kind
+            if controller_plan is not None
+            else _MUTATION_KINDS[mutation_idx % len(_MUTATION_KINDS)]
         )
         mutation_kind = _planned_mutation_kind(
-            base_mutation_kind=_MUTATION_KINDS[mutation_idx % len(_MUTATION_KINDS)],
+            base_mutation_kind=base_mutation_kind,
             planning_context=planning_context,
         )
         parents = self._parents_for_mutation(
@@ -393,6 +834,7 @@ class StubMutationEngine:
             selector,
             mutation_kind,
             planning_context=planning_context,
+            controller_plan=controller_plan,
         )
         raw_action_value = -2.0 + 0.05 * (mutation_idx % 80)
         generation = 1 + mutation_idx // max(1, len(representations))
@@ -414,6 +856,7 @@ class StubMutationEngine:
             selector_decision_id=planning_context.selector_decision_id,
             combination_plan_id=planning_context.combination_plan_id,
             ablation_arm_id=planning_context.ablation_arm_id,
+            controller_plan=controller_plan,
         )
 
     def _parents_for_mutation(
@@ -423,9 +866,12 @@ class StubMutationEngine:
         mutation_kind: str,
         *,
         planning_context: CandidatePlanningContext | None = None,
+        controller_plan: SearchOperatorPlan | None = None,
     ) -> list[str]:
         if planning_context is not None and planning_context.parent_candidate_ids:
             return list(planning_context.parent_candidate_ids[:2])
+        if controller_plan is not None and controller_plan.parent_ids:
+            return list(controller_plan.parent_ids[:2])
         if mutation_kind == "repair":
             failed = [node for node in store.nodes if node.status == "failed"]
             if failed:
@@ -448,6 +894,7 @@ class StubMutationEngine:
         selector_decision_id: str | None = None,
         combination_plan_id: str | None = None,
         ablation_arm_id: str | None = None,
+        controller_plan: SearchOperatorPlan | None = None,
     ) -> CandidatePlan:
         node_id = _node_id(sequence, representation, mutation_kind)
         path = store.candidates_dir / f"{node_id}.py"
@@ -484,6 +931,9 @@ class StubMutationEngine:
                 "combination_plan_id": combination_plan_id,
                 "ablation_arm_id": ablation_arm_id,
             },
+            "search_controller_plan": (
+                controller_plan.model_dump(mode="json") if controller_plan is not None else None
+            ),
             "candidate_config": {
                 "action_value": action_value,
                 "action_format": action_format,
@@ -577,6 +1027,12 @@ def run_discovery_runner(
     journal = DiscoveryJournal(output / "journal.jsonl")
     active_selector = selector or DiversitySelector()
     active_mutation_engine = mutation_engine or StubMutationEngine()
+    search_controller = DeterministicSearchController(
+        discovery_config=discovery_config,
+        automation_policy=automation_policy,
+        gate_name=gate_name,
+        started_at=start,
+    )
     existing_evaluated = store.evaluated_count()
     gpu_visibility = _gpu_visibility_metadata()
     journal.append(
@@ -599,7 +1055,7 @@ def run_discovery_runner(
         store=store,
         journal=journal,
         max_candidates=candidate_budget,
-        gate_name=gate_name,
+        search_controller=search_controller,
         max_workers=max_workers,
         selector=active_selector,
         mutation_engine=active_mutation_engine,
@@ -637,6 +1093,18 @@ def run_discovery_runner(
     )
     prompt_context = build_prompt_context(discovery_config, store.nodes, selected)
     runtime_sec = time.perf_counter() - start
+    search_controller_summary = search_controller.summary(store=store, runtime_sec=runtime_sec)
+    search_controller_path = output / "search_controller.json"
+    _write_search_controller_artifact(
+        search_controller_path,
+        search_controller.artifact_payload(
+            store=store,
+            selected=selected,
+            runtime_sec=runtime_sec,
+        ),
+        discovery_config=discovery_config,
+    )
+    search_controller_summary["artifact_path"] = str(search_controller_path)
     throughput = _build_throughput_summary(
         discovery_config=discovery_config,
         nodes=store.nodes,
@@ -648,6 +1116,7 @@ def run_discovery_runner(
         executor_type=executor_type,
         runtime_sec=runtime_sec,
         gpu_visibility=gpu_visibility,
+        search_controller_summary=search_controller_summary,
     )
     throughput_path = output / "throughput_summary.json"
     _write_json(throughput_path, throughput)
@@ -657,6 +1126,7 @@ def run_discovery_runner(
         automation_policy=automation_policy,
         max_workers=max_workers,
         selector_decision=phase3_artifacts.selector_decision,
+        search_controller_summary=search_controller_summary,
     )
     summary_payload = {
         "schema_version": 1,
@@ -672,6 +1142,8 @@ def run_discovery_runner(
         "experiment_tree_path": str(experiment_tree.path),
         "automated_review_path": str(automated_review_path),
         "automated_review_status": automated_review.status,
+        "search_controller_path": str(search_controller_path),
+        "search_controller": search_controller_summary,
         "throughput_summary_path": str(throughput_path),
         "throughput": throughput,
         "phase3_artifacts": {
@@ -730,6 +1202,7 @@ def run_discovery_runner(
             "evaluated_count": store.evaluated_count(),
             "selected_node_ids": [node.node_id for node in selected],
             "summary_path": str(summary_path),
+            "search_controller_path": str(search_controller_path),
             "throughput_summary_path": str(throughput_path),
             "selector_decision_path": (
                 str(phase3_artifacts.selector_decision_path)
@@ -753,6 +1226,7 @@ def run_discovery_runner(
         summary_path=summary_path,
         store_path=store.path,
         journal_path=journal.path,
+        search_controller_path=search_controller_path,
         throughput_path=throughput_path,
         experiment_tree_path=experiment_tree.path,
         automated_review_path=automated_review_path,
@@ -862,6 +1336,7 @@ def _automation_controls(
     automation_policy: DiscoveryAutomationConfig,
     max_workers: int,
     selector_decision: SelectorDecision | None,
+    search_controller_summary: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Summarize autonomous budgets and stop conditions as explicit artifacts."""
     evaluated_count = store.evaluated_count()
@@ -893,6 +1368,16 @@ def _automation_controls(
             "max_failure_rate": automation_policy.max_failure_rate,
             "max_repeated_failures": automation_policy.max_repeated_failures,
             "max_no_improvement_batches": automation_policy.max_no_improvement_batches,
+            "controller_stop_reason": (
+                search_controller_summary.get("stop_decision", {}).get("reason")
+                if search_controller_summary is not None
+                else None
+            ),
+            "controller_should_stop": (
+                search_controller_summary.get("stop_decision", {}).get("should_stop")
+                if search_controller_summary is not None
+                else None
+            ),
             "selector_stop_condition_status": (
                 selector_decision.stop_condition_status
                 if selector_decision is not None
@@ -900,6 +1385,7 @@ def _automation_controls(
             ),
         },
         "promotion_permissions": promotion_permissions,
+        "search_controller": search_controller_summary,
     }
 
 
@@ -916,6 +1402,7 @@ def _phase8_controls(
         automation_policy=DiscoveryAutomationConfig(candidate_budget=max_candidates),
         max_workers=max_workers,
         selector_decision=selector_decision,
+        search_controller_summary=None,
     )
 
 
@@ -1095,7 +1582,7 @@ def _run_local_evaluation_loop(
     store: CandidateStore,
     journal: DiscoveryJournal,
     max_candidates: int,
-    gate_name: str | None,
+    search_controller: DeterministicSearchController,
     max_workers: int,
     selector: DiversitySelector,
     mutation_engine: CandidateMutationEngine,
@@ -1108,7 +1595,7 @@ def _run_local_evaluation_loop(
             store=store,
             journal=journal,
             max_candidates=max_candidates,
-            gate_name=gate_name,
+            search_controller=search_controller,
             selector=selector,
             mutation_engine=mutation_engine,
             evaluate_fn=evaluate_fn,
@@ -1117,7 +1604,7 @@ def _run_local_evaluation_loop(
 
     use_process_pool = evaluate_fn is run_discover_evaluate
     executor_type = "process" if use_process_pool else "thread"
-    futures: dict[Future[DiscoveryEvaluateResult], RunnerNode] = {}
+    futures: dict[Future[DiscoveryEvaluateResult], tuple[RunnerNode, str | None]] = {}
     scheduled_ids: set[str] = set()
     if use_process_pool:
         pool_context = ProcessPoolExecutor(
@@ -1127,11 +1614,33 @@ def _run_local_evaluation_loop(
     else:
         pool_context = ThreadPoolExecutor(max_workers=max_workers)
     with pool_context as pool:
-        while store.evaluated_count() < max_candidates:
+        while True:
+            stop_decision = search_controller.stop_decision(
+                store,
+                scheduled_count=len(futures),
+            )
+            if stop_decision.should_stop and not futures:
+                search_controller.stop_decision(store, record=True)
+                journal.append(
+                    "search_controller_stopped",
+                    stop_decision.model_dump(mode="json"),
+                )
+                break
             while (
                 len(futures) < max_workers
-                and store.evaluated_count() + len(futures) < max_candidates
+                and not search_controller.stop_decision(
+                    store,
+                    scheduled_count=len(futures),
+                ).should_stop
             ):
+                batch_plan = search_controller.plan_batch(
+                    store,
+                    scheduled_count=len(futures),
+                )
+                journal.append(
+                    "search_controller_batch_planned",
+                    batch_plan.model_dump(mode="json"),
+                )
                 node = _next_node_for_evaluation(
                     discovery_config=discovery_config,
                     store=store,
@@ -1139,15 +1648,18 @@ def _run_local_evaluation_loop(
                     selector=selector,
                     mutation_engine=mutation_engine,
                     scheduled_ids=scheduled_ids,
+                    search_controller=search_controller,
+                    batch_plan=batch_plan,
                 )
                 scheduled_ids.add(node.node_id)
+                candidate_gate_name = batch_plan.gate_decision.requested_gate
                 if use_process_pool:
                     future = pool.submit(
                         _evaluate_candidate_job,
                         discovery_config_path,
                         node.candidate_ref,
                         store.evaluation_dir(node),
-                        gate_name,
+                        candidate_gate_name,
                     )
                 else:
                     future = pool.submit(
@@ -1155,26 +1667,38 @@ def _run_local_evaluation_loop(
                         discovery_config_path,
                         candidate=node.candidate_ref,
                         output=store.evaluation_dir(node),
-                        gate_name=gate_name,
+                        gate_name=candidate_gate_name,
                     )
-                futures[future] = node
+                futures[future] = (node, candidate_gate_name)
                 journal.append(
                     "candidate_evaluation_started",
                     {
                         "node_id": node.node_id,
                         "candidate_ref": node.candidate_ref,
                         "evaluation_dir": str(store.evaluation_dir(node)),
+                        "gate_name": candidate_gate_name,
+                        "search_batch_index": batch_plan.batch_index,
                     },
                 )
 
             if not futures:
                 break
             done, _ = wait(futures, return_when=FIRST_COMPLETED)
-            for future in sorted(done, key=lambda item: futures[item].sequence):
-                node = futures.pop(future)
-                scheduled_ids.remove(node.node_id)
-                result = future.result()
-                _record_evaluation_result(store, journal, node, result)
+            for future in sorted(done, key=lambda item: futures[item][0].sequence):
+                node, _candidate_gate_name = futures.pop(future)
+                scheduled_ids.discard(node.node_id)
+                try:
+                    result = future.result()
+                except Exception as exc:
+                    _record_evaluation_exception(
+                        store,
+                        journal,
+                        node,
+                        exc,
+                        discovery_config=discovery_config,
+                    )
+                else:
+                    _record_evaluation_result(store, journal, node, result)
     return executor_type
 
 
@@ -1185,13 +1709,27 @@ def _run_serial_evaluation_loop(
     store: CandidateStore,
     journal: DiscoveryJournal,
     max_candidates: int,
-    gate_name: str | None,
+    search_controller: DeterministicSearchController,
     selector: DiversitySelector,
     mutation_engine: CandidateMutationEngine,
     evaluate_fn: EvaluateCandidateFn,
 ) -> None:
+    del max_candidates
     scheduled_ids: set[str] = set()
-    while store.evaluated_count() < max_candidates:
+    while True:
+        stop_decision = search_controller.stop_decision(store)
+        if stop_decision.should_stop:
+            search_controller.stop_decision(store, record=True)
+            journal.append(
+                "search_controller_stopped",
+                stop_decision.model_dump(mode="json"),
+            )
+            break
+        batch_plan = search_controller.plan_batch(store)
+        journal.append(
+            "search_controller_batch_planned",
+            batch_plan.model_dump(mode="json"),
+        )
         node = _next_node_for_evaluation(
             discovery_config=discovery_config,
             store=store,
@@ -1199,22 +1737,37 @@ def _run_serial_evaluation_loop(
             selector=selector,
             mutation_engine=mutation_engine,
             scheduled_ids=scheduled_ids,
+            search_controller=search_controller,
+            batch_plan=batch_plan,
         )
+        candidate_gate_name = batch_plan.gate_decision.requested_gate
         journal.append(
             "candidate_evaluation_started",
             {
                 "node_id": node.node_id,
                 "candidate_ref": node.candidate_ref,
                 "evaluation_dir": str(store.evaluation_dir(node)),
+                "gate_name": candidate_gate_name,
+                "search_batch_index": batch_plan.batch_index,
             },
         )
-        result = evaluate_fn(
-            discovery_config_path,
-            candidate=node.candidate_ref,
-            output=store.evaluation_dir(node),
-            gate_name=gate_name,
-        )
-        _record_evaluation_result(store, journal, node, result)
+        try:
+            result = evaluate_fn(
+                discovery_config_path,
+                candidate=node.candidate_ref,
+                output=store.evaluation_dir(node),
+                gate_name=candidate_gate_name,
+            )
+        except Exception as exc:
+            _record_evaluation_exception(
+                store,
+                journal,
+                node,
+                exc,
+                discovery_config=discovery_config,
+            )
+        else:
+            _record_evaluation_result(store, journal, node, result)
 
 
 def _evaluate_candidate_job(
@@ -1253,6 +1806,42 @@ def _record_evaluation_result(
     )
 
 
+def _record_evaluation_exception(
+    store: CandidateStore,
+    journal: DiscoveryJournal,
+    node: RunnerNode,
+    exc: BaseException,
+    *,
+    discovery_config: DiscoveryConfig,
+) -> None:
+    failure_reason = _redact_hidden_promotion_seed_text(
+        f"{type(exc).__name__}: {exc}",
+        discovery_config=discovery_config,
+    )
+    evaluated_node = node.model_copy(
+        update={
+            "status": "failed",
+            "failure_category": "runner_evaluation_exception",
+            "failure_reason": failure_reason,
+            "runtime_sec": 0.0,
+            "peak_memory_bytes": 0,
+        }
+    )
+    store.upsert(evaluated_node)
+    payload = {
+        "node_id": evaluated_node.node_id,
+        "status": evaluated_node.status,
+        "primary_metric": evaluated_node.primary_metric,
+        "failure_category": evaluated_node.failure_category,
+        "failure_reason": evaluated_node.failure_reason,
+        "score_path": evaluated_node.score_path,
+        "runtime_sec": evaluated_node.runtime_sec,
+        "peak_memory_bytes": evaluated_node.peak_memory_bytes,
+    }
+    journal.append("candidate_evaluation_exception", payload)
+    journal.append("candidate_evaluated", payload)
+
+
 def _next_node_for_evaluation(
     *,
     discovery_config: DiscoveryConfig,
@@ -1261,19 +1850,44 @@ def _next_node_for_evaluation(
     selector: DiversitySelector,
     mutation_engine: CandidateMutationEngine,
     scheduled_ids: set[str],
+    search_controller: DeterministicSearchController,
+    batch_plan: SearchBatchPlan,
 ) -> RunnerNode:
     pending = [node for node in store.pending() if node.node_id not in scheduled_ids]
     if pending:
-        return sorted(pending, key=lambda candidate: candidate.sequence)[0]
+        node = search_controller.select_pending_candidate(
+            pending,
+            store=store,
+            batch_index=batch_plan.batch_index,
+            gate_decision=batch_plan.gate_decision,
+        )
+        journal.append(
+            "search_controller_candidate_selected",
+            search_controller.candidate_decisions[-1].model_dump(mode="json"),
+        )
+        return node
 
-    plan = mutation_engine.make_candidate(
-        sequence=store.next_sequence(),
+    sequence = store.next_sequence()
+    controller_plan = search_controller.operator_plan(sequence=sequence, store=store)
+    plan = _make_candidate_with_controller_plan(
+        mutation_engine,
+        sequence=sequence,
         discovery_config=discovery_config,
         store=store,
         selector=selector,
+        controller_plan=controller_plan,
     )
     node = _node_from_plan(plan)
     store.upsert(node)
+    search_controller.record_candidate_decision(
+        node=node,
+        batch_index=batch_plan.batch_index,
+        acquisition_score=controller_plan.acquisition_score,
+        reason=controller_plan.reason,
+        gate_decision=batch_plan.gate_decision,
+        pending_candidate=False,
+        operator_plan=controller_plan,
+    )
     journal.append(
         "candidate_generated",
         {
@@ -1282,9 +1896,50 @@ def _next_node_for_evaluation(
             "representation": node.representation,
             "mutation_kind": node.mutation_kind,
             "parent_ids": node.parent_ids,
+            "search_controller_plan": controller_plan.model_dump(mode="json"),
         },
     )
+    journal.append(
+        "search_controller_candidate_selected",
+        search_controller.candidate_decisions[-1].model_dump(mode="json"),
+    )
     return node
+
+
+def _make_candidate_with_controller_plan(
+    mutation_engine: CandidateMutationEngine,
+    *,
+    sequence: int,
+    discovery_config: DiscoveryConfig,
+    store: CandidateStore,
+    selector: DiversitySelector,
+    controller_plan: SearchOperatorPlan,
+) -> CandidatePlan:
+    make_candidate = mutation_engine.make_candidate
+    if _callable_accepts_keyword(make_candidate, "controller_plan"):
+        return make_candidate(
+            sequence=sequence,
+            discovery_config=discovery_config,
+            store=store,
+            selector=selector,
+            controller_plan=controller_plan,
+        )
+    return make_candidate(
+        sequence=sequence,
+        discovery_config=discovery_config,
+        store=store,
+        selector=selector,
+    )
+
+
+def _callable_accepts_keyword(fn: Callable[..., Any], keyword: str) -> bool:
+    try:
+        parameters = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return True
+    return keyword in parameters or any(
+        parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
+    )
 
 
 def _build_throughput_summary(
@@ -1299,6 +1954,7 @@ def _build_throughput_summary(
     executor_type: str,
     runtime_sec: float,
     gpu_visibility: dict[str, Any],
+    search_controller_summary: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     evaluated = [node for node in nodes if node.evaluated]
     passed = [node for node in evaluated if node.status == "passed"]
@@ -1355,6 +2011,7 @@ def _build_throughput_summary(
             "peak_memory_bytes_mean": _mean(memory_values),
         },
         "gpu_visibility": gpu_visibility,
+        "search_controller": search_controller_summary,
     }
 
 
@@ -1398,6 +2055,113 @@ def _mean(values: list[float] | list[int]) -> float | None:
     if not values:
         return None
     return float(sum(values) / len(values))
+
+
+def _gpu_hours_used(nodes: list[RunnerNode]) -> float:
+    return (
+        sum(
+            node.runtime_sec or 0.0
+            for node in nodes
+            if node.evaluated and _is_cuda_device(node.expected_device)
+        )
+        / 3600.0
+    )
+
+
+def _failure_rate(nodes: list[RunnerNode]) -> float | None:
+    evaluated = [node for node in nodes if node.evaluated]
+    if not evaluated:
+        return None
+    failed = sum(1 for node in evaluated if node.status == "failed")
+    return failed / len(evaluated)
+
+
+def _consecutive_failures(nodes: list[RunnerNode]) -> int:
+    count = 0
+    evaluated = [candidate for candidate in nodes if candidate.evaluated]
+    for node in sorted(evaluated, key=lambda candidate: candidate.sequence, reverse=True):
+        if node.status != "failed":
+            break
+        count += 1
+    return count
+
+
+def _no_improvement_batches(nodes: list[RunnerNode], *, batch_size: int) -> int:
+    evaluated = sorted([node for node in nodes if node.evaluated], key=lambda node: node.sequence)
+    best_so_far = float("inf")
+    no_improvement = 0
+    for start_idx in range(0, len(evaluated), batch_size):
+        batch = evaluated[start_idx : start_idx + batch_size]
+        metrics = [
+            node.primary_metric
+            for node in batch
+            if node.status == "passed" and node.primary_metric is not None
+        ]
+        if not metrics:
+            continue
+        batch_best = min(metrics)
+        if batch_best < best_so_far:
+            best_so_far = batch_best
+            no_improvement = 0
+        else:
+            no_improvement += 1
+    return no_improvement
+
+
+def _latest_unrepaired_failure(nodes: list[RunnerNode]) -> RunnerNode | None:
+    failed = sorted(
+        [node for node in nodes if node.status == "failed"],
+        key=lambda node: node.sequence,
+    )
+    for node in reversed(failed):
+        repaired = any(
+            candidate.sequence > node.sequence
+            and candidate.mutation_kind == "repair"
+            and node.node_id in candidate.parent_ids
+            for candidate in nodes
+        )
+        if not repaired:
+            return node
+    return None
+
+
+def _bootstrap_operator_plan(sequence: int) -> SearchOperatorPlan | None:
+    if sequence < len(_BUILTIN_SEEDS):
+        _, representation, _ = _BUILTIN_SEEDS[sequence]
+        return SearchOperatorPlan(
+            sequence=sequence,
+            mutation_kind="seed",
+            representation=representation,
+            acquisition_score=10.0,
+            reason="builtin_seed_bootstrap",
+            evidence={"bootstrap_source": "builtin_seed"},
+        )
+
+    template_idx = sequence - len(_BUILTIN_SEEDS)
+    if template_idx < len(_POLICY_TEMPLATE_REPRESENTATIONS):
+        representation = _POLICY_TEMPLATE_REPRESENTATIONS[template_idx]
+        return SearchOperatorPlan(
+            sequence=sequence,
+            mutation_kind="seed",
+            representation=representation,
+            acquisition_score=9.0,
+            reason="policy_template_bootstrap",
+            evidence={"bootstrap_source": "policy_template"},
+        )
+    return None
+
+
+def _gate_kind_for_name(discovery_config: DiscoveryConfig, gate_name: str) -> str:
+    for gate in discovery_config.gates:
+        if gate.name == gate_name or gate.kind == gate_name:
+            return gate.kind or gate.name
+    return gate_name
+
+
+def _allowed_or_default_representation(representation: str, allowed: list[str]) -> str:
+    if representation in allowed:
+        return representation
+    return allowed[0]
 
 
 def _node_rank_key(node: RunnerNode) -> tuple[int, float, int]:
@@ -1550,6 +2314,31 @@ def _write_run_summary(
     _write_json(summary_path, summary_payload)
 
 
+def _write_search_controller_artifact(
+    path: Path,
+    payload: dict[str, Any],
+    *,
+    discovery_config: DiscoveryConfig,
+) -> None:
+    promotion = load_seed_bundle(discovery_config.seeds.promotion)
+    leaked = find_seed_id_leaks(payload, promotion.seed_ids)
+    if leaked:
+        raise ValueError(f"search_controller.json would leak hidden promotion seed IDs: {leaked}")
+    _write_json(path, payload)
+
+
+def _redact_hidden_promotion_seed_text(
+    text: str,
+    *,
+    discovery_config: DiscoveryConfig,
+) -> str:
+    promotion = load_seed_bundle(discovery_config.seeds.promotion)
+    redacted = text
+    for seed_id in promotion.seed_ids:
+        redacted = redacted.replace(str(seed_id), "<hidden_promotion_seed>")
+    return redacted
+
+
 def _write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
@@ -1559,11 +2348,17 @@ __all__ = [
     "CandidateMutationEngine",
     "CandidatePlan",
     "CandidateStore",
+    "DeterministicSearchController",
     "DiscoveryJournal",
     "DiscoveryRunnerResult",
     "DiversitySelector",
     "Phase3ArtifactBundle",
     "RunnerNode",
+    "SearchBatchPlan",
+    "SearchCandidateDecision",
+    "SearchGateDecision",
+    "SearchOperatorPlan",
+    "SearchStopDecision",
     "StubMutationEngine",
     "build_experiment_tree_from_runner",
     "build_prompt_context",
