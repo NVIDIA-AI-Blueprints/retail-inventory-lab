@@ -375,6 +375,10 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert result.solution_database_path.exists()
     assert result.solution_database_index_path is not None
     assert result.solution_database_index_path.exists()
+    assert result.manifest_path is not None
+    assert result.manifest_path.exists()
+    assert result.gate_catalog_path is not None
+    assert result.gate_catalog_path.exists()
 
     mutation_kinds = {node.mutation_kind for node in result.nodes}
     assert {"param_mutation", "template_mutation", "config_search", "repair", "llm_edit"} <= (
@@ -391,6 +395,8 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert "999991" not in json.dumps(result.prompt_context, sort_keys=True)
     assert "999992" not in json.dumps(result.prompt_context, sort_keys=True)
     summary = json.loads(result.summary_path.read_text(encoding="utf-8"))
+    assert summary["manifest_path"] == str(result.manifest_path)
+    assert summary["gate_catalog_path"] == str(result.gate_catalog_path)
     assert summary["search_controller_path"] == str(result.search_controller_path)
     assert summary["search_controller"]["mode"] == "deterministic_search_controller"
     assert summary["phase3_artifacts"]["selected_idea_ids"]
@@ -408,6 +414,14 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert summary["phase4_controls"]["autonomous_budgets"]["max_candidates"] == 100
     assert summary["phase4_controls"]["stop_conditions"]["max_candidates_reached"] is True
     assert summary["phase8_controls"] == summary["phase4_controls"]
+    manifest = json.loads(result.manifest_path.read_text(encoding="utf-8"))
+    assert manifest["artifact_type"] == "discovery_runner_manifest"
+    assert manifest["seeds"]["promotion"]["seed_ids"] == "<hidden>"
+    assert manifest["artifacts"]["run_summary"] == str(result.summary_path)
+    assert manifest["prompts_traces_reports"]["prompt_path"] == str(result.prompt_path)
+    assert manifest["governance_contract"]["ts1_first_ranking_target"] is True
+    assert "999991" not in json.dumps(manifest, sort_keys=True)
+    assert "999992" not in json.dumps(manifest, sort_keys=True)
 
     resumed = run_discovery_runner(
         config,

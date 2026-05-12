@@ -401,7 +401,7 @@ def discover_evaluate(
     ],
     gate: Annotated[
         str | None,
-        typer.Option("--gate", help="Optional gate name. Defaults to the final search gate."),
+        typer.Option("--gate", help="Optional gate name. Defaults to the TS1 search gate."),
     ] = None,
     legacy_review_compatibility: Annotated[
         bool,
@@ -468,7 +468,7 @@ def discover_review(
     ],
     gate: Annotated[
         str | None,
-        typer.Option("--gate", help="Optional gate name. Defaults to the final search gate."),
+        typer.Option("--gate", help="Optional gate name. Defaults to the TS1 search gate."),
     ] = None,
     task_packet_id: Annotated[
         str | None,

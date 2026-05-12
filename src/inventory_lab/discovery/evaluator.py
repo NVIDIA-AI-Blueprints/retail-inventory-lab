@@ -50,6 +50,16 @@ from .models import (
     ReviewRecordStatus,
 )
 from .representations import decode_candidate_action, validate_decoded_action
+from .reproducibility import (
+    build_gate_catalog,
+    gate_action_shape,
+    gate_target,
+    seed_bundle_summary,
+    seed_split_summaries,
+)
+from .reproducibility import (
+    stable_hash as stable_repro_hash,
+)
 from .review import (
     TaskPacketProvenanceArtifact,
     assert_candidate_does_not_reference_hidden_seeds,
@@ -172,7 +182,7 @@ def run_discover_evaluate(
         obs_config = ObservationConfig(episode_length=experiment_config.simulator.episode_horizon)
         baseline_policy = SSPolicy(experiment_config.policy, graph)
         context = build_candidate_context(
-            scenario=discovery_config.target.scenario,
+            scenario=_gate_scenario(discovery_config, selected_gate),
             seed_split=selected_gate.seed_split,
             device=device,
             batch_size=experiment_config.simulator.num_envs,
@@ -224,7 +234,11 @@ def run_discover_evaluate(
             graph,
             action_decode,
         )
-        prompt_summary = _candidate_visible_prompt_summary(discovery_config, seed_bundle)
+        prompt_summary = _candidate_visible_prompt_summary(
+            discovery_config,
+            seed_bundle,
+            gate=selected_gate,
+        )
         _assert_promotion_seeds_hidden(discovery_config, prompt_summary)
         if not legacy_review_compatibility:
             review_record = build_review_record(
@@ -292,6 +306,7 @@ def run_discover_evaluate(
                 record,
                 gate_result,
                 metrics,
+                selected_gate,
             )
         else:
             (
@@ -337,6 +352,7 @@ def run_discover_evaluate(
                 baseline_result,
                 trivial_result,
                 record,
+                selected_gate,
             )
         score = DiscoveryScore(
             candidate_id=candidate_id,
@@ -344,7 +360,7 @@ def run_discover_evaluate(
             metrics=metrics,
             baseline_comparisons=comparison_list,
             seed_split=selected_gate.seed_split,
-            scenario=discovery_config.target.scenario,
+            scenario=_gate_scenario(discovery_config, selected_gate),
             runtime_sec=time.perf_counter() - wall_start,
             peak_memory_bytes=peak_memory,
             gates=gates,
@@ -526,6 +542,18 @@ def run_discover_evaluate(
         gate=selected_gate,
     )
     score.artifacts.setdefault("evaluation_diagnosis", str(diagnosis_path))
+    manifest_path = _write_evaluation_manifest(
+        run_dir=run_dir,
+        discovery_config_path=discovery_config_path,
+        discovery_config=discovery_config,
+        candidate_ref=candidate,
+        score=score,
+        record=record,
+        gate=selected_gate,
+        score_path=score_path,
+        record_path=record_path,
+    )
+    score.artifacts.setdefault("manifest", str(manifest_path))
     _write_json(score_path, score.model_dump(mode="json"))
     return DiscoveryEvaluateResult(
         score=score,
@@ -765,6 +793,20 @@ def _run_discover_evaluate_cascade(
             "skipped_entries": skipped_entries,
         },
     )
+    manifest_path = _write_evaluation_manifest(
+        run_dir=run_dir,
+        discovery_config_path=discovery_config_path,
+        discovery_config=discovery_config,
+        candidate_ref=candidate,
+        score=final_score,
+        record=candidate_record,
+        gate=target_gate,
+        score_path=score_path,
+        record_path=record_path,
+    )
+    final_score = final_score.model_copy(
+        update={"artifacts": {**final_score.artifacts, "manifest": str(manifest_path)}}
+    )
     _write_json(score_path, final_score.model_dump(mode="json"))
     return DiscoveryEvaluateResult(
         score=final_score,
@@ -869,6 +911,11 @@ def _select_gate(config: DiscoveryConfig, gate_name: str | None) -> DiscoveryGat
         raise ValueError(f"unknown discovery gate {gate_name!r}")
     non_static = [gate for gate in config.gates if gate.name != "static_scan"]
     search_gates = [gate for gate in non_static if gate.seed_split == "search"]
+    ts1_search_gates = [
+        gate for gate in search_gates if _gate_kind(gate) == "ts1_search_ranking"
+    ]
+    if ts1_search_gates:
+        return ts1_search_gates[-1]
     if search_gates:
         return search_gates[-1]
     visible_gates = [
@@ -900,7 +947,8 @@ def _build_gate_experiment_config(
     gate: DiscoveryGateConfig,
     seed_bundle: DiscoverySeedBundleConfig,
 ) -> ExperimentConfig:
-    experiment = load_experiment(discovery_config.target.experiment)
+    target = gate.target or discovery_config.target
+    experiment = load_experiment(target.experiment)
     num_envs = gate.budget.num_envs if gate.budget.num_envs is not None else seed_bundle.num_envs
     horizon = (
         gate.budget.episode_horizon
@@ -921,6 +969,10 @@ def _build_gate_experiment_config(
         }
     )
     return experiment.model_copy(update={"simulator": simulator, "evaluation": evaluation})
+
+
+def _gate_scenario(discovery_config: DiscoveryConfig, gate: DiscoveryGateConfig) -> str:
+    return str(gate_target(discovery_config, gate)["scenario"])
 
 
 def _action_decode_settings(experiment_config: ExperimentConfig) -> _ActionDecodeSettings:
@@ -1066,7 +1118,8 @@ def _validate_candidate_metadata(
         if distributed or num_ranks != 1:
             raise CandidateExecutionError(
                 "invalid_interface",
-                "trainable candidates are single-rank only until Phase 6",
+                "trainable candidates are single-rank only unless multi-node candidate "
+                "training is explicitly approved",
             )
 
 
@@ -1624,6 +1677,169 @@ def _write_selected_gate_artifact(
     return write_evaluation_gate_result(run_dir, gate_result)
 
 
+def _write_evaluation_manifest(
+    *,
+    run_dir: Path,
+    discovery_config_path: Path,
+    discovery_config: DiscoveryConfig,
+    candidate_ref: str,
+    score: DiscoveryScore,
+    record: CandidateRecord,
+    gate: DiscoveryGateConfig,
+    score_path: Path,
+    record_path: Path,
+) -> Path:
+    seed_bundle = load_seed_bundle(_seed_bundle_path(discovery_config, gate.seed_split))
+    artifact_paths = {
+        **record.artifact_paths,
+        **score.artifacts,
+        "score": str(score_path),
+        "candidate_record": str(record_path),
+    }
+    payload = {
+        "schema_version": 1,
+        "artifact_type": "discovery_evaluation_manifest",
+        "scope": "discover-evaluate",
+        "candidate_id": score.candidate_id,
+        "candidate": {
+            "ref": candidate_ref,
+            "family": record.family,
+            "representation": record.representation,
+            "policy_search_representation": record.policy_search_representation,
+            "lineage": record.lineage.model_dump(mode="json"),
+            "hashes": record.hashes.model_dump(mode="json"),
+            "prompt_summary": record.prompt_summary,
+            "artifact_paths": record.artifact_paths,
+        },
+        "gate": {
+            "name": gate.name,
+            "kind": _gate_kind(gate),
+            "seed_split": gate.seed_split,
+            "target": gate_target(discovery_config, gate),
+            "action_shape": gate_action_shape(discovery_config, gate),
+            "budget": gate.budget.model_dump(mode="json"),
+        },
+        "status": {
+            "score_status": score.status,
+            "primary_metric": score.primary_metric,
+            "primary_metric_value": score.metrics.get(score.primary_metric),
+            "failure_category": score.failure_category,
+            "failure_reason": score.failure_reason,
+        },
+        "metrics": score.metrics,
+        "baseline_comparisons": [
+            comparison.model_dump(mode="json") for comparison in score.baseline_comparisons
+        ],
+        "runtime": {
+            "runtime_sec": score.runtime_sec,
+            "peak_memory_bytes": score.peak_memory_bytes,
+        },
+        "hardware": score.hardware,
+        "seeds": {
+            "selected_gate_bundle": seed_bundle_summary(seed_bundle),
+            "splits": seed_split_summaries(discovery_config),
+        },
+        "configs": {
+            "discovery_config_path": str(discovery_config_path),
+            "resolved_discovery_config": artifact_paths.get("resolved_discovery_config"),
+            "resolved_experiment_config": artifact_paths.get("resolved_experiment_config"),
+            "gate_catalog": artifact_paths.get("discovery_gate_catalog"),
+            "resolved_config_hash": record.hashes.resolved_config,
+        },
+        "artifacts": artifact_paths,
+        "prompts_traces_reports": _prompt_trace_report_artifacts(artifact_paths),
+        "rerun": {
+            "argv": [
+                "uv",
+                "run",
+                "inventory-lab",
+                "discover-evaluate",
+                str(discovery_config_path),
+                "--candidate",
+                candidate_ref,
+                "--gate",
+                gate.name,
+                "--output",
+                str(run_dir),
+            ],
+            "requires_repo_checkout": True,
+            "requires_hidden_seed_config_for_promotion_gates": gate.seed_split == "promotion",
+        },
+        "validation_commands": [
+            "uv run python -m pytest tests/performance/test_ts1_structure.py "
+            "tests/performance/test_ts2_structure.py tests/performance/test_rollout.py",
+            'uv run python -m pytest -m "not gpu and not slow"',
+            "uv run python -m ruff check src/ tests/",
+        ],
+        "governance_contract": {
+            "simulator_semantics_changed": False,
+            "primary_metric_preserved": score.primary_metric == "mean_total_cost",
+            "hidden_promotion_seed_ids_visible": False,
+            "ts1_first_ranking_target": True,
+            "ts2_finalist_stress_gate": any(
+                _gate_kind(candidate_gate) == "ts2_scaled_ranking"
+                for candidate_gate in discovery_config.gates
+            ),
+            "multi_node_candidate_training_requires_explicit_approval": True,
+        },
+        "gpu_hot_path_contract": {
+            "candidate_facing_gate": any(
+                gate_result.name == gate.name
+                and gate_result.details.get("kind") == "runtime_gpu_hot_path"
+                for gate_result in score.gates
+            ),
+            "timing_artifact": artifact_paths.get("runtime_hot_path_gate"),
+            "rollout_artifact_keys": [
+                key
+                for key in (
+                    "candidate_summary",
+                    "baseline_summary",
+                    "trivial_no_order_summary",
+                )
+                if key in artifact_paths
+            ],
+            "hidden_cpu_sync_failure_category": "hidden_cpu_sync",
+        },
+        "manifest_hash": "pending",
+    }
+    payload["manifest_hash"] = stable_repro_hash(
+        {key: value for key, value in payload.items() if key != "manifest_hash"}
+    )
+    _assert_manifest_has_no_hidden_seed_leaks(discovery_config, payload, "manifest.json")
+    path = run_dir / "manifest.json"
+    _write_json(path, payload)
+    return path
+
+
+def _prompt_trace_report_artifacts(artifact_paths: dict[str, str]) -> dict[str, str]:
+    keywords = (
+        "prompt",
+        "task_packet",
+        "trace",
+        "review",
+        "analysis",
+        "report",
+        "selector",
+        "combination",
+    )
+    return {
+        key: value
+        for key, value in artifact_paths.items()
+        if any(keyword in key for keyword in keywords)
+    }
+
+
+def _assert_manifest_has_no_hidden_seed_leaks(
+    discovery_config: DiscoveryConfig,
+    payload: dict[str, Any],
+    artifact_name: str,
+) -> None:
+    promotion = load_seed_bundle(discovery_config.seeds.promotion)
+    leaked = find_seed_id_leaks(payload, promotion.seed_ids)
+    if leaked:
+        raise RuntimeError(f"{artifact_name} would leak hidden promotion seed IDs: {leaked}")
+
+
 def _write_success_artifacts(
     run_dir: Path,
     discovery_config: DiscoveryConfig,
@@ -1633,6 +1849,7 @@ def _write_success_artifacts(
     baseline_result: MonteCarloResult,
     trivial_result: MonteCarloResult,
     record: CandidateRecord,
+    gate: DiscoveryGateConfig,
 ) -> dict[str, str]:
     discovery_path = run_dir / "resolved_discovery_config.json"
     experiment_path = run_dir / "resolved_experiment_config.json"
@@ -1640,6 +1857,7 @@ def _write_success_artifacts(
     baseline_summary_path = run_dir / "baseline_summary.json"
     trivial_summary_path = run_dir / "trivial_no_order_summary.json"
     readiness_path = run_dir / "ts1_readiness.json"
+    gate_catalog_path = run_dir / "discovery_gate_catalog.json"
     _write_json(discovery_path, discovery_config.model_dump(mode="json"))
     _write_json(
         experiment_path,
@@ -1648,7 +1866,8 @@ def _write_success_artifacts(
     _write_json(candidate_summary_path, candidate_result.summary)
     _write_json(baseline_summary_path, baseline_result.summary)
     _write_json(trivial_summary_path, trivial_result.summary)
-    _write_json(readiness_path, _ts1_readiness(discovery_config))
+    _write_json(readiness_path, _ts1_readiness(discovery_config, gate))
+    _write_json(gate_catalog_path, build_gate_catalog(discovery_config))
     paths = {
         "resolved_discovery_config": str(discovery_path),
         "resolved_experiment_config": str(experiment_path),
@@ -1656,6 +1875,7 @@ def _write_success_artifacts(
         "baseline_summary": str(baseline_summary_path),
         "trivial_no_order_summary": str(trivial_summary_path),
         "ts1_readiness": str(readiness_path),
+        "discovery_gate_catalog": str(gate_catalog_path),
     }
     record.artifact_paths.update(paths)
     return {**record.artifact_paths, "seed_bundle": seed_bundle.name}
@@ -1669,11 +1889,13 @@ def _write_runtime_gate_artifacts(
     record: CandidateRecord,
     gate_result: GateResult,
     metrics: dict[str, float],
+    gate: DiscoveryGateConfig,
 ) -> dict[str, str]:
     discovery_path = run_dir / "resolved_discovery_config.json"
     experiment_path = run_dir / "resolved_experiment_config.json"
     timing_path = run_dir / "runtime_hot_path_gate.json"
     readiness_path = run_dir / "ts1_readiness.json"
+    gate_catalog_path = run_dir / "discovery_gate_catalog.json"
     _write_json(discovery_path, discovery_config.model_dump(mode="json"))
     _write_json(
         experiment_path,
@@ -1689,12 +1911,14 @@ def _write_runtime_gate_artifacts(
             "seed_bundle": seed_bundle.name,
         },
     )
-    _write_json(readiness_path, _ts1_readiness(discovery_config))
+    _write_json(readiness_path, _ts1_readiness(discovery_config, gate))
+    _write_json(gate_catalog_path, build_gate_catalog(discovery_config))
     paths = {
         "resolved_discovery_config": str(discovery_path),
         "resolved_experiment_config": str(experiment_path),
         "runtime_hot_path_gate": str(timing_path),
         "ts1_readiness": str(readiness_path),
+        "discovery_gate_catalog": str(gate_catalog_path),
     }
     record.artifact_paths.update(paths)
     return {**record.artifact_paths, "seed_bundle": seed_bundle.name}
@@ -1732,13 +1956,14 @@ def _failure_score(
     device: str,
 ) -> DiscoveryScore:
     record_path = run_dir / "candidate_record.json"
+    failure_artifacts = _write_failure_artifacts(run_dir, discovery_config, selected_gate, record)
     return DiscoveryScore(
         candidate_id=candidate_id,
         status="failed",
         metrics={},
         baseline_comparisons=[],
         seed_split=selected_gate.seed_split,
-        scenario=discovery_config.target.scenario,
+        scenario=_gate_scenario(discovery_config, selected_gate),
         failure_category=failure_category,
         failure_reason=failure_reason,
         runtime_sec=runtime_sec,
@@ -1748,9 +1973,56 @@ def _failure_score(
         artifacts={
             "score": str(score_path),
             "candidate_record": str(record_path),
+            **failure_artifacts,
             **record.artifact_paths,
         },
     )
+
+
+def _write_failure_artifacts(
+    run_dir: Path,
+    discovery_config: DiscoveryConfig,
+    selected_gate: DiscoveryGateConfig,
+    record: CandidateRecord,
+) -> dict[str, str]:
+    discovery_path = run_dir / "resolved_discovery_config.json"
+    readiness_path = run_dir / "ts1_readiness.json"
+    gate_catalog_path = run_dir / "discovery_gate_catalog.json"
+    _write_json(discovery_path, discovery_config.model_dump(mode="json"))
+    _write_json(readiness_path, _ts1_readiness(discovery_config, selected_gate))
+    _write_json(gate_catalog_path, build_gate_catalog(discovery_config))
+    paths = {
+        "resolved_discovery_config": str(discovery_path),
+        "ts1_readiness": str(readiness_path),
+        "discovery_gate_catalog": str(gate_catalog_path),
+    }
+    try:
+        seed_path = _seed_bundle_path(discovery_config, selected_gate.seed_split)
+        seed_bundle = load_seed_bundle(seed_path)
+        experiment_config = _build_gate_experiment_config(
+            discovery_config,
+            selected_gate,
+            seed_bundle,
+        )
+        experiment_path = run_dir / "resolved_experiment_config.json"
+        _write_json(
+            experiment_path,
+            _resolved_experiment_artifact_payload(experiment_config, seed_bundle),
+        )
+        paths["resolved_experiment_config"] = str(experiment_path)
+    except Exception as exc:  # pragma: no cover - preserve original candidate failure
+        error_path = run_dir / "resolved_experiment_config_error.json"
+        _write_json(
+            error_path,
+            {
+                "schema_version": 1,
+                "error": f"{type(exc).__name__}: {exc}",
+                "gate": selected_gate.name,
+            },
+        )
+        paths["resolved_experiment_config_error"] = str(error_path)
+    record.artifact_paths.update(paths)
+    return paths
 
 
 def _build_candidate_record(
@@ -1844,7 +2116,11 @@ def _build_failure_candidate_record(
             device=selected_gate.budget.device,
         ),
         expected_device=selected_gate.budget.device,
-        prompt_summary=_candidate_visible_prompt_summary(discovery_config, None),
+        prompt_summary=_candidate_visible_prompt_summary(
+            discovery_config,
+            None,
+            gate=selected_gate,
+        ),
         artifact_paths=paths,
     )
 
@@ -1869,6 +2145,8 @@ def _default_mdp_declaration() -> dict[str, Any]:
 def _candidate_visible_prompt_summary(
     config: DiscoveryConfig,
     seed_bundle: DiscoverySeedBundleConfig | None,
+    *,
+    gate: DiscoveryGateConfig | None = None,
 ) -> str:
     if seed_bundle is None:
         bundle_text = "no bundle"
@@ -1876,9 +2154,17 @@ def _candidate_visible_prompt_summary(
         bundle_text = f"{seed_bundle.split} bundle {seed_bundle.name}"
     else:
         bundle_text = f"{seed_bundle.split} bundle <hidden>"
+    target = gate_target(config, gate) if gate is not None else {
+        "scenario": config.target.scenario,
+        "experiment": str(config.target.experiment),
+    }
+    action_shape = (
+        gate_action_shape(config, gate) if gate is not None else config.candidate.action_shape
+    )
+    gate_text = f"; gate {gate.name}" if gate is not None else ""
     return (
-        f"Scenario {config.target.scenario}; primary metric mean_total_cost; "
-        f"candidate action shape {config.candidate.action_shape}; using {bundle_text}. "
+        f"Scenario {target['scenario']}{gate_text}; primary metric mean_total_cost; "
+        f"candidate action shape {action_shape}; using {bundle_text}. "
         "Promotion seed IDs and hidden stress scenarios are withheld."
     )
 
@@ -1900,11 +2186,16 @@ def _redacted_seed_bundle(seed_bundle: DiscoverySeedBundleConfig) -> dict[str, A
     return data
 
 
-def _ts1_readiness(config: DiscoveryConfig) -> dict[str, Any]:
-    if config.target.scenario != "test_structure_1":
+def _ts1_readiness(
+    config: DiscoveryConfig,
+    gate: DiscoveryGateConfig | None = None,
+) -> dict[str, Any]:
+    scenario = _gate_scenario(config, gate) if gate is not None else config.target.scenario
+    if scenario != "test_structure_1":
         return {"required": False}
     return {
         "required": True,
+        "scenario": scenario,
         "baseline_calibration_status": (
             "accepted_for_phase_2: treated as calibrated by human direction; no "
             "recalibration performed by discovery evaluator"

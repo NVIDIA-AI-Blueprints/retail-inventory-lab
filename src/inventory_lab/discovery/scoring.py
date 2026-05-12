@@ -243,6 +243,7 @@ def build_evaluation_gate_result(
             "failure_category": score.failure_category,
             "primary_metric_preserved": score.primary_metric == "mean_total_cost",
         },
+        reproducibility_check=_reproducibility_check(artifact_paths),
         statistical_notes=(
             "Primary ranking metric remains simulator-owned mean_total_cost; "
             "Pareto vector is a lower-is-better selector/reporting view."
@@ -304,6 +305,7 @@ def build_skipped_evaluation_gate_result(
             "primary_metric_preserved": score.primary_metric == "mean_total_cost",
             "not_reached": True,
         },
+        reproducibility_check=_reproducibility_check(artifact_paths),
         statistical_notes=(
             "Gate was not executed because the configured cascade stopped earlier; "
             "primary ranking metric remains simulator-owned mean_total_cost."
@@ -329,6 +331,27 @@ def write_evaluation_gate_result(
 def stable_hash(payload: Any) -> str:
     data = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def _reproducibility_check(artifact_paths: dict[str, str]) -> dict[str, Any]:
+    required = (
+        "score",
+        "candidate_record",
+        "resolved_discovery_config",
+        "discovery_gate_catalog",
+    )
+    optional_for_failures = ("resolved_experiment_config",)
+    present = {key: key in artifact_paths for key in required}
+    return {
+        "manifest_artifact": artifact_paths.get("manifest"),
+        "required_artifacts_present": present,
+        "resolved_experiment_config_present": any(
+            key in artifact_paths for key in optional_for_failures
+        ),
+        "has_seed_bundle_name": "seed_bundle" in artifact_paths,
+        "has_candidate_snapshot_or_builtin_ref": "candidate_snapshot" in artifact_paths
+        or "run_dir" in artifact_paths,
+    }
 
 
 def _score_gate_result(score: DiscoveryScore, gate: DiscoveryGateConfig) -> Any | None:

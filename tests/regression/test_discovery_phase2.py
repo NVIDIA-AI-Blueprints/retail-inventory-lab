@@ -485,7 +485,9 @@ def test_candidate_rollout_adapter_uses_configured_action_decode(tmp_path: Path)
     assert torch.count_nonzero(decoded) == 0
 
 
-def test_trainable_candidates_are_single_rank_until_phase_6(tmp_path: Path) -> None:
+def test_trainable_candidates_are_single_rank_without_explicit_approval(
+    tmp_path: Path,
+) -> None:
     config = _discovery_config(
         tmp_path,
         family="trainable_policy",
@@ -507,4 +509,4 @@ def test_trainable_candidates_are_single_rank_until_phase_6(tmp_path: Path) -> N
 
     assert result.score.status == "failed"
     assert result.score.failure_category == "invalid_interface"
-    assert "single-rank only" in (result.score.failure_reason or "")
+    assert "explicitly approved" in (result.score.failure_reason or "")

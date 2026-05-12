@@ -197,6 +197,9 @@ Discovery artifacts should also preserve candidate code/config, prompt summary,
 lineage, resolved configs, scenario, hardware, runtime, KPI decomposition,
 baselines, journals, plots/tables when relevant, and validation commands.
 
+Discovery start, resume, failure-triage, and promotion-handoff procedures are
+defined in `docs/discovery_operations.md`.
+
 Agent workflows must log agent role, model or endpoint, registered
 function/tool name, input artifact IDs, output artifact IDs, permissions, key
 decisions, requested commands/actions, success/failure state, timestamps, prompt

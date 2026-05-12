@@ -49,6 +49,13 @@ from .experiment_tree import (
 from .ideas import load_idea_records
 from .models import IdeaRecord, SelectorDecision
 from .nat_runner import NatWorkflowExecutorProtocol
+from .reproducibility import (
+    build_gate_catalog,
+    seed_split_summaries,
+)
+from .reproducibility import (
+    stable_hash as stable_repro_hash,
+)
 from .seed_visibility import find_seed_id_leaks
 from .selector import load_latest_selector_decision
 from .static_scan import scan_candidate_file
@@ -144,6 +151,8 @@ class DiscoveryRunnerResult:
     analysis_summary_path: Path | None = None
     solution_database_path: Path | None = None
     solution_database_index_path: Path | None = None
+    manifest_path: Path | None = None
+    gate_catalog_path: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -1120,6 +1129,8 @@ def run_discovery_runner(
     )
     throughput_path = output / "throughput_summary.json"
     _write_json(throughput_path, throughput)
+    gate_catalog_path = output / "discovery_gate_catalog.json"
+    _write_json(gate_catalog_path, build_gate_catalog(discovery_config))
     summary_path = output / "run_summary.json"
     automation_controls = _automation_controls(
         store=store,
@@ -1142,6 +1153,7 @@ def run_discovery_runner(
         "experiment_tree_path": str(experiment_tree.path),
         "automated_review_path": str(automated_review_path),
         "automated_review_status": automated_review.status,
+        "gate_catalog_path": str(gate_catalog_path),
         "search_controller_path": str(search_controller_path),
         "search_controller": search_controller_summary,
         "throughput_summary_path": str(throughput_path),
@@ -1213,6 +1225,31 @@ def run_discovery_runner(
     }
     summary_payload["phase4_artifacts"] = phase4_artifacts
     summary_payload["phase8_artifacts"] = phase4_artifacts
+    manifest_path = output / "manifest.json"
+    summary_payload["manifest_path"] = str(manifest_path)
+    _write_runner_manifest(
+        manifest_path=manifest_path,
+        discovery_config_path=discovery_config_path,
+        discovery_config=discovery_config,
+        run_dir=output,
+        summary_payload=summary_payload,
+        nodes=store.nodes,
+        selected=selected,
+        prompt_context=prompt_context,
+        artifact_paths={
+            "run_summary": str(summary_path),
+            "candidate_store": str(store.path),
+            "journal": str(journal.path),
+            "search_controller": str(search_controller_path),
+            "throughput_summary": str(throughput_path),
+            "experiment_tree": str(experiment_tree.path),
+            "automated_review": str(automated_review_path),
+            "discovery_gate_catalog": str(gate_catalog_path),
+            "analysis_summary": str(analysis_result.summary_path),
+            "solution_database": str(analysis_result.solution_database.database_path),
+            "solution_database_index": str(analysis_result.solution_database.index_path),
+        },
+    )
     _write_run_summary(summary_path, summary_payload, discovery_config=discovery_config)
     journal.append(
         "runner_finished",
@@ -1220,6 +1257,7 @@ def run_discovery_runner(
             "evaluated_count": store.evaluated_count(),
             "selected_node_ids": [node.node_id for node in selected],
             "summary_path": str(summary_path),
+            "manifest_path": str(manifest_path),
             "search_controller_path": str(search_controller_path),
             "throughput_summary_path": str(throughput_path),
             "selector_decision_path": (
@@ -1269,6 +1307,8 @@ def run_discovery_runner(
         analysis_summary_path=analysis_result.summary_path,
         solution_database_path=analysis_result.solution_database.database_path,
         solution_database_index_path=analysis_result.solution_database.index_path,
+        manifest_path=manifest_path,
+        gate_catalog_path=gate_catalog_path,
     )
 
 
@@ -1514,6 +1554,17 @@ def build_prompt_context(
     failure_counts = Counter(
         node.failure_category for node in nodes if node.failure_category is not None
     )
+    gate_catalog = build_gate_catalog(discovery_config)
+    visible_gate_plan = [
+        gate for gate in gate_catalog["gates"] if bool(gate.get("candidate_visible"))
+    ]
+    withheld_gate_kinds = sorted(
+        {
+            str(gate["kind"])
+            for gate in gate_catalog["gates"]
+            if not bool(gate.get("candidate_visible"))
+        }
+    )
     context = {
         "schema_version": 1,
         "scenario": discovery_config.target.scenario,
@@ -1530,6 +1581,13 @@ def build_prompt_context(
         "failure_counts": dict(sorted(failure_counts.items())),
         "selected_candidates": [_prompt_candidate_summary(node) for node in selected],
         "ts1_readiness_limit": _ts1_readiness_limit(discovery_config),
+        "gate_decision_plan": {
+            "ts1_role": gate_catalog["ts1"]["role"],
+            "ts2_role": gate_catalog["ts2"]["role"],
+            "visible_gates": visible_gate_plan,
+            "withheld_gate_kinds": withheld_gate_kinds,
+            "manifest_name": "manifest.json",
+        },
     }
     text = (
         f"Scenario {discovery_config.target.scenario}; optimize mean_total_cost; "
@@ -2332,6 +2390,180 @@ def _write_run_summary(
     _write_json(summary_path, summary_payload)
 
 
+def _write_runner_manifest(
+    *,
+    manifest_path: Path,
+    discovery_config_path: Path,
+    discovery_config: DiscoveryConfig,
+    run_dir: Path,
+    summary_payload: dict[str, Any],
+    nodes: list[RunnerNode],
+    selected: list[RunnerNode],
+    prompt_context: dict[str, Any],
+    artifact_paths: dict[str, str],
+) -> Path:
+    evaluated = [node for node in nodes if node.evaluated]
+    failed = [node for node in evaluated if node.status == "failed"]
+    candidate_records = []
+    for node in nodes:
+        candidate_records.append(
+            {
+                "node_id": node.node_id,
+                "sequence": node.sequence,
+                "status": node.status,
+                "candidate_ref": node.candidate_ref,
+                "source_kind": node.source_kind,
+                "family": node.family,
+                "representation": node.representation,
+                "policy_search_representation": node.policy_search_representation,
+                "mutation_kind": node.mutation_kind,
+                "parent_ids": node.parent_ids,
+                "idea_ids": node.idea_ids,
+                "selector_decision_id": node.selector_decision_id,
+                "combination_plan_id": node.combination_plan_id,
+                "ablation_arm_id": node.ablation_arm_id,
+                "evaluator_candidate_id": node.evaluator_candidate_id,
+                "primary_metric": node.primary_metric,
+                "failure_category": node.failure_category,
+                "failure_reason": node.failure_reason,
+                "runtime_sec": node.runtime_sec,
+                "peak_memory_bytes": node.peak_memory_bytes,
+                "expected_device": node.expected_device,
+                "score_path": node.score_path,
+                "candidate_record_path": node.candidate_record_path,
+                "run_dir": node.run_dir,
+            }
+        )
+    phase3_artifacts = summary_payload.get("phase3_artifacts", {})
+    phase4_artifacts = summary_payload.get("phase4_artifacts", {})
+    payload = {
+        "schema_version": 1,
+        "artifact_type": "discovery_runner_manifest",
+        "scope": "discover-run",
+        "discovery_config": str(discovery_config_path),
+        "run_dir": str(run_dir),
+        "target": {
+            "scenario": discovery_config.target.scenario,
+            "experiment": str(discovery_config.target.experiment),
+            "primary_metric": discovery_config.target.primary_metric,
+            "candidate_action_shape": discovery_config.candidate.action_shape,
+        },
+        "gate_catalog": build_gate_catalog(discovery_config),
+        "seeds": seed_split_summaries(discovery_config),
+        "automation_policy": summary_payload.get("automation_policy"),
+        "automation_controls": summary_payload.get("automation_controls"),
+        "summary": {
+            "evaluated_count": len(evaluated),
+            "passed_count": sum(1 for node in evaluated if node.status == "passed"),
+            "failed_count": len(failed),
+            "selected_node_ids": [node.node_id for node in selected],
+            "runtime_sec": summary_payload.get("runtime_sec"),
+            "throughput": summary_payload.get("throughput"),
+        },
+        "hardware": {
+            "gpu_visibility": summary_payload.get("throughput", {}).get("gpu_visibility"),
+            "candidate_expected_devices": sorted(
+                {node.expected_device for node in evaluated if node.expected_device is not None}
+            ),
+        },
+        "metrics": {
+            "selected_candidates": [
+                {
+                    "node_id": node.node_id,
+                    "primary_metric": node.primary_metric,
+                    "score_path": node.score_path,
+                }
+                for node in selected
+            ],
+            "failure_categories": dict(
+                sorted(Counter(node.failure_category or "unknown" for node in failed).items())
+            ),
+        },
+        "failures": [
+            {
+                "node_id": node.node_id,
+                "category": node.failure_category,
+                "reason": node.failure_reason,
+                "score_path": node.score_path,
+            }
+            for node in failed
+        ],
+        "candidates": candidate_records,
+        "prompt_context": prompt_context,
+        "prompts_traces_reports": {
+            "idea_paths": phase3_artifacts.get("idea_paths", []),
+            "selector_decision_path": phase3_artifacts.get("selector_decision_path"),
+            "combination_plan_path": phase3_artifacts.get("combination_plan_path"),
+            "task_packet_path": phase3_artifacts.get("task_packet_path"),
+            "prompt_path": phase3_artifacts.get("prompt_path"),
+            "prompt_metadata_path": phase3_artifacts.get("prompt_metadata_path"),
+            "analysis_summary_path": phase4_artifacts.get("analysis_summary_path"),
+            "analysis_report_paths": phase4_artifacts.get("analysis_report_paths", []),
+        },
+        "artifacts": artifact_paths,
+        "rerun": {
+            "start_argv": [
+                "uv",
+                "run",
+                "inventory-lab",
+                "discover-run",
+                str(discovery_config_path),
+                "--output",
+                str(run_dir),
+            ],
+            "resume_argv": [
+                "uv",
+                "run",
+                "inventory-lab",
+                "discover-run",
+                str(discovery_config_path),
+                "--output",
+                str(run_dir),
+                "--resume",
+            ],
+            "requires_repo_checkout": True,
+        },
+        "validation_commands": [
+            "uv run python -m pytest tests/performance/test_ts1_structure.py "
+            "tests/performance/test_ts2_structure.py tests/performance/test_rollout.py",
+            'uv run python -m pytest -m "not gpu and not slow"',
+            "uv run python -m ruff check src/ tests/",
+        ],
+        "governance_contract": {
+            "simulator_semantics_changed": False,
+            "primary_metric_preserved": discovery_config.target.primary_metric
+            == "mean_total_cost",
+            "hidden_promotion_seed_ids_visible": False,
+            "ts1_first_ranking_target": True,
+            "ts2_finalist_stress_gate": any(
+                (gate.kind or gate.name) == "ts2_scaled_ranking"
+                for gate in discovery_config.gates
+            ),
+            "promotion_permissions_fail_closed": all(
+                not bool(getattr(discovery_config.automation, field))
+                for field in (
+                    "allow_hidden_promotion_gates",
+                    "allow_pr_creation",
+                    "allow_champion_status",
+                    "allow_human_decision_synthesis",
+                )
+            ),
+            "multi_node_candidate_training_requires_explicit_approval": True,
+        },
+        "manifest_hash": "pending",
+    }
+    payload["manifest_hash"] = stable_repro_hash(
+        {key: value for key, value in payload.items() if key != "manifest_hash"}
+    )
+    _assert_runner_artifact_hides_promotion_seeds(
+        discovery_config,
+        payload,
+        artifact_name=manifest_path.name,
+    )
+    _write_json(manifest_path, payload)
+    return manifest_path
+
+
 def _write_search_controller_artifact(
     path: Path,
     payload: dict[str, Any],
@@ -2343,6 +2575,18 @@ def _write_search_controller_artifact(
     if leaked:
         raise ValueError(f"search_controller.json would leak hidden promotion seed IDs: {leaked}")
     _write_json(path, payload)
+
+
+def _assert_runner_artifact_hides_promotion_seeds(
+    discovery_config: DiscoveryConfig,
+    payload: dict[str, Any],
+    *,
+    artifact_name: str,
+) -> None:
+    promotion = load_seed_bundle(discovery_config.seeds.promotion)
+    leaked = find_seed_id_leaks(payload, promotion.seed_ids)
+    if leaked:
+        raise ValueError(f"{artifact_name} would leak hidden promotion seed IDs: {leaked}")
 
 
 def _redact_hidden_promotion_seed_text(

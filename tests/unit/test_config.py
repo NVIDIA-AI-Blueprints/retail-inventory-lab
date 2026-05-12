@@ -342,6 +342,22 @@ class TestDiscoveryConfig:
         with pytest.raises(ValidationError, match="ts2_scaled_ranking gates must use"):
             DiscoveryConfig(**raw)
 
+    def test_discovery_requires_ts2_target_override_on_ts1_config(self) -> None:
+        raw = self._baseline_raw()
+        for gate in raw["gates"]:
+            if gate.get("kind") == "ts2_scaled_ranking":
+                gate.pop("target", None)
+                break
+        with pytest.raises(ValidationError, match=r"target\.scenario='test_structure_2'"):
+            DiscoveryConfig(**raw)
+
+    def test_discovery_accepts_ts2_scaled_gate_target_override(self) -> None:
+        cfg = DiscoveryConfig(**self._baseline_raw())
+        ts2_gate = next(gate for gate in cfg.gates if gate.kind == "ts2_scaled_ranking")
+        assert ts2_gate.target is not None
+        assert ts2_gate.target.scenario == "test_structure_2"
+        assert ts2_gate.target.experiment == Path("configs/experiments/ts2_smoke_experiment.yaml")
+
     @pytest.mark.parametrize("memory_bytes", [-1, 0, 1_048_576])
     def test_discovery_gate_budget_memory_bytes_semantics(self, memory_bytes: int) -> None:
         raw = self._baseline_raw()

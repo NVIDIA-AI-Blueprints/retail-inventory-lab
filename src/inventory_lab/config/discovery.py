@@ -344,6 +344,7 @@ class DiscoveryGateConfig(BaseModel):
     kind: DiscoveryGateKind | None = None
     seed_split: SeedSplit
     budget: DiscoveryGateBudgetConfig
+    target: DiscoveryTargetConfig | None = None
 
 
 class DiscoveryScoringConfig(BaseModel):
@@ -597,6 +598,15 @@ class DiscoveryConfig(BaseModel):
                 raise ValueError(f"{kind} gates must use the search seed split")
             if kind == "ts1_validation_ranking" and gate.seed_split != "validation":
                 raise ValueError("ts1_validation_ranking gates must use the validation seed split")
+            if (
+                kind == "ts2_scaled_ranking"
+                and self.target.scenario != "test_structure_2"
+                and (gate.target is None or gate.target.scenario != "test_structure_2")
+            ):
+                raise ValueError(
+                    "ts2_scaled_ranking gates on non-TS2 discovery configs must declare "
+                    "target.scenario='test_structure_2'"
+                )
         scoring_metric_sets = [
             set(self.scoring.lower_is_better),
             set(self.scoring.higher_is_better),

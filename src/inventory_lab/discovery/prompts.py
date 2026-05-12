@@ -19,6 +19,7 @@ from inventory_lab.config.discovery import DiscoveryConfig
 
 from .artifacts import DiscoveryArtifactSeedLeakError, DiscoveryArtifactStore
 from .models import BaselineEvidencePack, IdeaRecord, SelectorDecision
+from .reproducibility import gate_action_shape, gate_target
 from .seed_visibility import find_seed_id_leaks
 
 
@@ -303,6 +304,8 @@ def prompt_evaluation_plan(discovery_config: DiscoveryConfig) -> dict[str, Any]:
                     "device": gate.budget.device,
                     "num_envs": gate.budget.num_envs,
                     "episode_horizon": gate.budget.episode_horizon,
+                    "target": gate_target(discovery_config, gate),
+                    "action_shape": gate_action_shape(discovery_config, gate),
                 }
             )
         else:
