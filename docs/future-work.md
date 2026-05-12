@@ -15,8 +15,8 @@
 - Add smoke coverage around the existing browser/app factory paths before and
   after the split so the UI contract remains traceable.
 
-### Distributed validation: Real 2-node M8 acceptance
-- Run the Phase 8 acceptance job on real two-node hardware:
+### Distributed validation: Real 2-node acceptance
+- Run the distributed acceptance job on real two-node hardware:
   `uv run torchrun --nnodes=2 --nproc_per_node=<G> --rdzv-backend=c10d
   --rdzv-endpoint=<head_node>:<port> -m inventory_lab.cli train
   configs/experiments/ts1_experiment.yaml --output-dir <shared_fs_path>`.

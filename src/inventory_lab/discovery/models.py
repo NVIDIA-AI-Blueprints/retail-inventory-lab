@@ -716,6 +716,8 @@ class HumanDecisionRecord(BaseModel):
     candidate_id: str
     decision: HumanDecision
     candidate_status: Literal["human_accepted", "human_rejected"]
+    permission_state: Literal["explicit_human_decision"] = "explicit_human_decision"
+    automation_generated: Literal[False] = False
     reviewer: str
     rationale: str
     input_artifact_ids: list[str]

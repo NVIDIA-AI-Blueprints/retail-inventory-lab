@@ -5,11 +5,11 @@ in the referenced docs and code; do not duplicate those specs here.
 
 ## Current Phase
 
-**Current Phase: Phase 4 - Evaluation, Scientific Diagnosis, And Repair `[x]`**
+**Current Phase: Phase 5 - Promotion Package And Human Gate `[x]`**
 
-Phase 4 - Evaluation, Scientific Diagnosis, And Repair is complete. Phase 5 -
-Promotion Package And Human Gate remains waiting for explicit human approval
-before implementation starts.
+Phase 5 - Promotion Package And Human Gate is complete as of 2026-05-12.
+Phase 6 - Scale, Reproducibility, And Operations Hardening remains waiting for
+explicit human approval before implementation starts.
 
 Status convention:
 
@@ -427,7 +427,7 @@ Completion note 2026-05-12:
   `uv run python -m pytest tests/regression/test_discovery_evaluator.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_baseline.py tests/regression/test_discovery_artifacts.py`;
   `uv run python -m pytest tests/regression/test_discovery_evaluator.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_baseline.py tests/regression/test_discovery_artifacts.py tests/regression/test_discovery_phase4.py`;
   `uv run python -m pytest tests/regression/test_discovery_runner.py`;
-  `uv run python -m pytest tests/regression/test_discovery_phase7.py::test_promotion_package_writes_review_ready_pr_body tests/regression/test_discovery_phase7.py::test_promotion_package_blocks_non_crn_baseline_without_reason tests/regression/test_discovery_phase7.py::test_promotion_package_allows_documented_non_crn_baseline_reason`;
+  `uv run python -m pytest tests/regression/test_discovery_phase5.py::test_promotion_package_writes_review_ready_pr_body tests/regression/test_discovery_phase5.py::test_promotion_package_blocks_non_crn_baseline_without_reason tests/regression/test_discovery_phase5.py::test_promotion_package_allows_documented_non_crn_baseline_reason`;
   `uv run python -m pytest --collect-only -q`;
   `uv run python -m ruff check src/ tests/`;
   `uv run python scripts/check_discovery_docs.py`;
@@ -437,7 +437,7 @@ Completion note 2026-05-12:
   hidden promotion seed IDs, or implement simulator-modeling changes. Phase 5
   remains gated on explicit human approval.
 
-## Phase 5 - Promotion Package And Human Gate `[ ]`
+## Phase 5 - Promotion Package And Human Gate `[x]`
 
 Objective: prepare promotion-readiness material while preserving explicit human
 approval as the only promotion mechanism.
@@ -477,6 +477,55 @@ Validation:
 
 - `uv run python -m pytest tests/regression/test_discovery_human_interaction.py tests/smoke/test_artifact_browser.py`
 - `uv run python -m ruff check src/ tests/`
+
+Startup note 2026-05-12:
+
+- Human approval to begin Phase 5 was given with the request to run
+  `start-phase` and implement all Phase 5 tasks.
+- Pre-edit verification passed: `uv sync --extra dev`;
+  `uv run python -c "import inventory_lab; print(inventory_lab.__version__)"`;
+  `uv run python -m pytest --collect-only`;
+  `uv run python -m ruff check src/ tests/`;
+  `git config core.hooksPath .githooks`.
+- Pre-edit Phase 5 baseline passed:
+  `uv run python -m pytest tests/regression/test_discovery_human_interaction.py tests/smoke/test_artifact_browser.py`.
+- Phase 6 remains gated on explicit human approval.
+
+Completion note 2026-05-12:
+
+- Added review-only promotion package authority fields, deterministic post-NAT
+  gate reconciliation, configured-baseline and trivial-policy comparison
+  checks, and fail-closed handling for NAT status that tries to bypass gates.
+- Required explicit human-decision provenance fields and blocked accepted human
+  decisions unless the candidate is a promotion candidate with an existing
+  promotion review reference.
+- Updated the artifact browser promotion review room to surface trivial-policy
+  evidence and explicit human-decision readiness without exposing hidden
+  promotion seed details.
+- Removed stale future-phase labels from Discovery Mode promotion and human
+  interaction surfaces and renamed the promotion package regression suite to
+  `tests/regression/test_discovery_phase5.py`.
+- No simulator, evaluator scoring, rollout, reward, cost, KPI, graph, seed, or
+  final-ranking semantics changed.
+- Validation passed:
+  `uv run python -m pytest tests/regression/test_discovery_phase5.py tests/regression/test_discovery_human_interaction.py tests/smoke/test_artifact_browser.py`;
+  `uv run python -m pytest tests/regression/test_discovery_nat_config.py tests/smoke/test_cli.py tests/unit/test_config.py`;
+  `uv run python -m pytest --collect-only -q`;
+  `uv run python -m ruff check src/ tests/`;
+  `uv run python scripts/check_discovery_docs.py`;
+  `git diff --check`;
+  `uv run python -m pytest -m "not gpu and not slow"`;
+  `uv run python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.device_count()); print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'no cuda')"`;
+  `uv run python -m pytest --collect-only -q -m gpu`;
+  `uv run python -m pytest -m gpu`.
+- GPU visibility note: `nvidia-smi -L` could not communicate with NVML in this
+  environment, but PyTorch reported CUDA available with 8 devices and
+  `NVIDIA H100 80GB HBM3` for device 0. GPU-marked pytest result was
+  22 passed, 1 skipped, 1553 deselected.
+- Known gaps: Phase 5 intentionally does not synthesize human decisions, mark
+  champions, approve PRs, merge code, expose hidden promotion seed IDs, or
+  implement simulator-modeling changes. Phase 6 remains gated on explicit human
+  approval.
 
 ## Phase 6 - Scale, Reproducibility, And Operations Hardening `[ ]`
 

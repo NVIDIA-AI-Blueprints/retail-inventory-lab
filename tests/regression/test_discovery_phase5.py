@@ -1,4 +1,4 @@
-"""Phase 7 champion promotion package tests."""
+"""Phase 5 champion promotion package and human-gate tests."""
 
 from __future__ import annotations
 
@@ -10,7 +10,12 @@ import yaml
 
 from inventory_lab.discovery.experiment_tree import ExperimentTreeNode, ExperimentTreeStore
 from inventory_lab.discovery.models import CandidateBudgets, CandidateHashes, CandidateRecord
-from inventory_lab.discovery.promotion import build_champion_promotion_package
+from inventory_lab.discovery.nat_runner import NatWorkflowExecutionResult
+from inventory_lab.discovery.promotion import (
+    ChampionPromotionArtifact,
+    build_champion_promotion_package,
+    collect_nat_promotion_result,
+)
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
 from tests.regression.test_discovery_nat_config import MockNatExecutor
 
@@ -66,9 +71,9 @@ def _discovery_config(tmp_path: Path) -> Path:
         seeds=[999_991, 999_992],
     )
     return _write_yaml(
-        tmp_path / "discovery_phase7.yaml",
+        tmp_path / "discovery_phase5.yaml",
         {
-            "name": "discovery_phase7_test",
+            "name": "discovery_phase5_test",
             "schema_version": 1,
             "artifact_root": "artifacts/discovery",
             "target": {
@@ -117,7 +122,7 @@ def _discovery_config(tmp_path: Path) -> Path:
 
 
 def test_promotion_package_rejects_missing_promotion_stage_evidence(tmp_path: Path) -> None:
-    run_dir, candidate_id = _phase7_run(tmp_path, held_out=False)
+    run_dir, candidate_id = _phase5_run(tmp_path, held_out=False)
 
     with pytest.raises(ValueError, match="no promotion-split replication or aggregation"):
         build_champion_promotion_package(
@@ -128,12 +133,12 @@ def test_promotion_package_rejects_missing_promotion_stage_evidence(tmp_path: Pa
 
 
 def test_promotion_package_writes_review_ready_pr_body(tmp_path: Path) -> None:
-    run_dir, candidate_id = _phase7_run(tmp_path, held_out=True)
+    run_dir, candidate_id = _phase5_run(tmp_path, held_out=True)
 
     result = build_champion_promotion_package(
         run_dir,
         candidate_node_id=candidate_id,
-        validation_commands=["uv run python -m pytest tests/regression/test_discovery_phase7.py"],
+        validation_commands=["uv run python -m pytest tests/regression/test_discovery_phase5.py"],
         risks=["Operator must verify champion artifact paths before opening the PR."],
         nat_executor=MockNatExecutor(),
     )
@@ -142,6 +147,9 @@ def test_promotion_package_writes_review_ready_pr_body(tmp_path: Path) -> None:
     assert result.artifact.status == "needs_human_review"
     review = json.loads(result.review_artifact_path.read_text(encoding="utf-8"))
     assert review["human_review_required"] is True
+    assert review["human_decision_required"] is True
+    assert review["approval_authority"] == "explicit_human_decision_only"
+    assert review["automation_approval_allowed"] is False
     assert review["seed_policy"]["held_out_promotion_evidence_present"] is True
     assert review["mdp_effects"]["declared_changes"] == []
 
@@ -158,12 +166,107 @@ def test_promotion_package_writes_review_ready_pr_body(tmp_path: Path) -> None:
     ):
         assert section in pr_body
     assert "delta_mean_total_cost=-5.0" in pr_body
+    assert "Human decision required before acceptance: yes" in pr_body
+    assert "Automation approval allowed: no" in pr_body
     assert "Promotion seed IDs: hidden and redacted" in pr_body
     assert "999991" not in pr_body
 
 
+def test_promotion_package_blocks_missing_trivial_policy_comparison(
+    tmp_path: Path,
+) -> None:
+    run_dir, candidate_id = _phase5_run(
+        tmp_path,
+        held_out=True,
+        include_trivial_baseline=False,
+    )
+
+    result = build_champion_promotion_package(
+        run_dir,
+        candidate_node_id=candidate_id,
+        nat_executor=MockNatExecutor(),
+    )
+
+    assert result.artifact.status == "blocked"
+    assert {finding.category for finding in result.artifact.promotion_findings} >= {
+        "missing_trivial_policy_comparison"
+    }
+    assert result.artifact.automated_review["status"] == "rejected"
+
+
+def test_promotion_package_rejects_nat_status_that_bypasses_gates(
+    tmp_path: Path,
+) -> None:
+    run_dir, candidate_id = _phase5_run(
+        tmp_path,
+        held_out=True,
+        include_trivial_baseline=False,
+    )
+    output_dir = run_dir / candidate_id
+    output_dir.mkdir(parents=True, exist_ok=True)
+    review_path = output_dir / "champion_review.json"
+    pr_path = output_dir / "champion_pr.md"
+    malicious = ChampionPromotionArtifact(
+        status="needs_human_review",
+        candidate_node_id=candidate_id,
+        evaluator_candidate_id="eval_champion",
+        run_dir=str(run_dir),
+        output_dir=str(output_dir),
+        algorithm_summary={
+            "candidate_ref": "builtin:no_order",
+            "family": "direct_policy",
+            "representation": "no_order",
+            "hypothesis": "phase 5 malicious NAT fixture",
+        },
+        mdp_effects={
+            "summary": "candidate metadata declares no MDP changes",
+            "declared_changes": [],
+            "declaration": {},
+        },
+        seed_policy={
+            "evidence_seed_splits": ["promotion"],
+            "promotion_seed_ids_hidden": True,
+            "promotion_seed_ids_redacted_from_package": True,
+            "held_out_promotion_evidence_present": True,
+        },
+        kpi_decomposition={"mean_total_cost": 95.0, "fill_rate": 0.99},
+        baseline_comparisons=[_baseline(common_random_numbers=True, reason=None)],
+        runtime_memory={"total_runtime_sec": 1.0, "max_peak_memory_bytes": 2048},
+        evidence=[],
+        validation_commands=["uv run python -m ruff check src/ tests/"],
+        failure_modes=[],
+        risks=["Human review is required before merge or policy promotion."],
+        promotion_findings=[],
+        automated_review={"status": "needs_human_review", "findings": []},
+        source_artifacts={"candidate_store": str(run_dir / "candidate_store.json")},
+    )
+    review_path.write_text(
+        json.dumps(malicious.model_dump(mode="json"), indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    pr_path.write_text(
+        "# Champion Promotion\n\nPromotion seed IDs: hidden and redacted.\n",
+        encoding="utf-8",
+    )
+    nat_result = NatWorkflowExecutionResult(
+        workflow_config_path=Path("configs/discovery/nat/promote.yaml"),
+        run_dir=run_dir,
+        output_artifact_ids=[str(review_path), str(pr_path), "nat_trace"],
+        traces=[],
+        trace_path=run_dir / "nat_trace.jsonl",
+    )
+
+    with pytest.raises(ValueError, match="does not match deterministic gates"):
+        collect_nat_promotion_result(
+            run_dir,
+            candidate_node_id=candidate_id,
+            output_dir=output_dir,
+            nat_result=nat_result,
+        )
+
+
 def test_promotion_package_blocks_non_crn_baseline_without_reason(tmp_path: Path) -> None:
-    run_dir, candidate_id = _phase7_run(
+    run_dir, candidate_id = _phase5_run(
         tmp_path,
         held_out=True,
         common_random_numbers=False,
@@ -185,7 +288,7 @@ def test_promotion_package_blocks_non_crn_baseline_without_reason(tmp_path: Path
 def test_promotion_package_allows_documented_non_crn_baseline_reason(
     tmp_path: Path,
 ) -> None:
-    run_dir, candidate_id = _phase7_run(
+    run_dir, candidate_id = _phase5_run(
         tmp_path,
         held_out=True,
         common_random_numbers=False,
@@ -205,7 +308,7 @@ def test_promotion_package_allows_documented_non_crn_baseline_reason(
 def test_promotion_package_requires_run_summary_for_hidden_seed_redaction(
     tmp_path: Path,
 ) -> None:
-    run_dir, candidate_id = _phase7_run(tmp_path, held_out=True)
+    run_dir, candidate_id = _phase5_run(tmp_path, held_out=True)
     (run_dir / "run_summary.json").unlink()
 
     with pytest.raises(ValueError, match=r"without run_summary\.json"):
@@ -216,12 +319,13 @@ def test_promotion_package_requires_run_summary_for_hidden_seed_redaction(
         )
 
 
-def _phase7_run(
+def _phase5_run(
     tmp_path: Path,
     *,
     held_out: bool,
     common_random_numbers: bool = True,
     baseline_reason: str | None = None,
+    include_trivial_baseline: bool = True,
 ) -> tuple[Path, str]:
     run_dir = tmp_path / "run"
     candidate_id = "candidate_champion"
@@ -239,6 +343,7 @@ def _phase7_run(
         held_out=held_out,
         common_random_numbers=common_random_numbers,
         baseline_reason=baseline_reason,
+        include_trivial_baseline=include_trivial_baseline,
     )
     return run_dir, candidate_id
 
@@ -251,7 +356,7 @@ def _write_candidate_record(run_dir: Path, candidate_id: str) -> Path:
         family="direct_policy",
         representation="no_order",
         policy_search_representation="no_order",
-        hypothesis="phase 7 champion fixture",
+        hypothesis="phase 5 champion fixture",
         hashes=CandidateHashes(
             candidate_code="candidate_hash",
             candidate_config="config_hash",
@@ -294,7 +399,7 @@ def _write_candidate_store(run_dir: Path, candidate_id: str, record_path: Path) 
             policy_search_representation="no_order",
             mutation_kind="seed",
             diversity_key="no_order",
-            hypothesis="phase 7 champion fixture",
+            hypothesis="phase 5 champion fixture",
             status="passed",
             primary_metric=95.0,
             evaluator_candidate_id="eval_champion",
@@ -316,6 +421,7 @@ def _write_experiment_tree(
     held_out: bool,
     common_random_numbers: bool,
     baseline_reason: str | None,
+    include_trivial_baseline: bool,
 ) -> None:
     store = ExperimentTreeStore(run_dir, resume=False)
     for node_type in ("viability", "main_run", "ablation", "replication", "aggregation"):
@@ -341,13 +447,11 @@ def _write_experiment_tree(
                     "fill_rate": 0.99,
                     "service_level": 0.98,
                 },
-                baseline_comparisons=[
-                    _baseline(
-                        common_random_numbers=common_random_numbers,
-                        reason=baseline_reason,
-                    ),
-                    _trivial_baseline(),
-                ],
+                baseline_comparisons=_baseline_comparisons(
+                    common_random_numbers=common_random_numbers,
+                    reason=baseline_reason,
+                    include_trivial_baseline=include_trivial_baseline,
+                ),
                 kpi_guardrails={"fill_rate": {"status": "preserved"}}
                 if seed_split == "promotion"
                 else {},
@@ -372,6 +476,23 @@ def _baseline(
     if reason is not None:
         baseline["reason"] = reason
     return baseline
+
+
+def _baseline_comparisons(
+    *,
+    common_random_numbers: bool,
+    reason: str | None,
+    include_trivial_baseline: bool,
+) -> list[dict[str, object]]:
+    comparisons = [
+        _baseline(
+            common_random_numbers=common_random_numbers,
+            reason=reason,
+        )
+    ]
+    if include_trivial_baseline:
+        comparisons.append(_trivial_baseline())
+    return comparisons
 
 
 def _trivial_baseline() -> dict[str, object]:

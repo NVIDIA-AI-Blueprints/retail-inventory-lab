@@ -1,4 +1,4 @@
-"""Phase 8 explicit human-decision artifacts.
+"""Phase 5 explicit human-decision artifacts.
 
 Human decisions are persisted as review provenance and solution-memory updates.
 They do not execute code, approve simulator-modeling changes, or bypass
@@ -56,6 +56,7 @@ def record_human_decision(
             f"candidate {candidate_id!r} has no solution database record; "
             "run discover-analyze before recording a human decision"
         )
+    _validate_decision_prerequisites(latest, decision=decision)
 
     hidden_seed_ids = _hidden_promotion_seed_ids(run_dir)
     created_at = datetime.now(UTC).isoformat()
@@ -71,6 +72,8 @@ def record_human_decision(
         "candidate_id": candidate_id,
         "decision": decision,
         "candidate_status": candidate_status,
+        "permission_state": "explicit_human_decision",
+        "automation_generated": False,
         "reviewer": reviewer,
         "rationale": rationale,
         "input_artifact_ids": input_artifact_ids,
@@ -147,6 +150,24 @@ def _solution_record_for_decision(
         {key: value for key, value in payload.items() if key != "record_hash"}
     )
     return SolutionDatabaseRecord.model_validate(payload)
+
+
+def _validate_decision_prerequisites(
+    latest: SolutionDatabaseRecord,
+    *,
+    decision: HumanDecisionInput,
+) -> None:
+    if decision != "accepted":
+        return
+    if latest.candidate_status != "promotion_candidate":
+        raise ValueError(
+            "accepted human decisions require the latest solution record to be "
+            "a promotion_candidate"
+        )
+    if latest.promotion_review_id is None:
+        raise ValueError(
+            "accepted human decisions require a promotion review artifact reference"
+        )
 
 
 def _latest_solution_record(

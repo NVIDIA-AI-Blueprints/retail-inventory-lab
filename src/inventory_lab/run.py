@@ -936,7 +936,7 @@ def run_discover_evaluate(
     legacy_review_compatibility: bool = False,
     cascade: bool | None = None,
 ) -> Any:
-    """Run the discovery evaluator and configured Phase 7 cascade."""
+    """Run the discovery evaluator and configured gate cascade."""
     from inventory_lab.discovery.evaluator import run_discover_evaluate as _run
 
     return _run(
@@ -1101,7 +1101,7 @@ def run_discover_human_decision(
     reviewer: str,
     rationale: str,
 ) -> Any:
-    """Record an explicit Phase 8 human accept/reject decision."""
+    """Record an explicit Phase 5 human accept/reject decision."""
     from inventory_lab.discovery.human_interaction import record_human_decision
 
     if decision not in ("accepted", "rejected"):

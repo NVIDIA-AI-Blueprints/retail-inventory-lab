@@ -1414,7 +1414,7 @@ def _phase8_controls(
     max_workers: int,
     selector_decision: SelectorDecision | None,
 ) -> dict[str, Any]:
-    """Compatibility wrapper for Phase 8-era control summaries."""
+    """Compatibility wrapper for legacy control summaries."""
     return _automation_controls(
         store=store,
         automation_policy=DiscoveryAutomationConfig(candidate_budget=max_candidates),

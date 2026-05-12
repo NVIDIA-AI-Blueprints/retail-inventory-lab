@@ -166,6 +166,7 @@ class PromotionReviewPackage:
     evaluator_candidate_id: str | None
     status: str
     human_review_required: bool
+    human_decision_present: bool
     review: ArtifactPreview
     pr_draft: ArtifactPreview | None
     mdp_summary: str | None
@@ -233,7 +234,7 @@ class OpsLaunchRecord:
 
 @dataclass(frozen=True)
 class OpsThroughputView:
-    """Read-only Phase 7 ops and throughput summary for one discovery run."""
+    """Read-only ops and throughput summary for one discovery run."""
 
     throughput_artifact: ArtifactPreview | None
     run_summary_artifact: ArtifactPreview | None
@@ -385,6 +386,14 @@ def load_discovery_run(run_dir: str | Path) -> ArtifactRun:
     for telemetry_path in _iter_ops_artifact_paths(path):
         artifacts.append(
             _load_json_artifact(telemetry_path, name=_display_path(telemetry_path, path))
+        )
+    for decision_path in _iter_human_decision_paths(path):
+        artifacts.append(
+            _load_json_artifact(
+                decision_path,
+                name=_display_path(decision_path, path),
+                promotion_context=True,
+            )
         )
 
     candidate_store = _payload_for(artifacts, "candidate_store.json")
@@ -607,7 +616,7 @@ def ts1_limitation_messages(run: ArtifactRun) -> tuple[str, ...]:
 
 
 def ops_throughput_view(run: ArtifactRun) -> OpsThroughputView | None:
-    """Build the read-only Phase 7 ops view from persisted artifacts."""
+    """Build the read-only ops view from persisted artifacts."""
     if run.kind != "discovery":
         return None
 
@@ -1352,6 +1361,7 @@ def _promotion_ready_node_ids(nodes: list[ExperimentNodePreview]) -> set[str]:
 
 def _load_promotion_packages(run_dir: Path) -> list[PromotionReviewPackage]:
     packages: list[PromotionReviewPackage] = []
+    human_decision_candidate_ids = _human_decision_candidate_ids(run_dir)
     for review_path in sorted(run_dir.rglob("champion_review.json")):
         review = _load_json_artifact(
             review_path,
@@ -1370,6 +1380,8 @@ def _load_promotion_packages(run_dir: Path) -> list[PromotionReviewPackage]:
                 payload,
                 review=review,
                 pr_draft=pr_draft,
+                human_decision_present=str(payload.get("candidate_node_id"))
+                in human_decision_candidate_ids,
             )
         )
     packages.sort(key=lambda package: (package.candidate_node_id, package.review.path))
@@ -1381,6 +1393,7 @@ def _promotion_package_from_payload(
     *,
     review: ArtifactPreview,
     pr_draft: ArtifactPreview | None,
+    human_decision_present: bool,
 ) -> PromotionReviewPackage:
     mdp_effects = payload.get("mdp_effects")
     mdp_mapping = dict(mdp_effects) if isinstance(mdp_effects, Mapping) else {}
@@ -1395,6 +1408,7 @@ def _promotion_package_from_payload(
         evaluator_candidate_id=_str_or_none(payload.get("evaluator_candidate_id")),
         status=str(payload.get("status") or "unknown"),
         human_review_required=payload.get("human_review_required") is True,
+        human_decision_present=human_decision_present,
         review=review,
         pr_draft=pr_draft,
         mdp_summary=_str_or_none(mdp_mapping.get("summary")),
@@ -1420,7 +1434,14 @@ def _promotion_package_from_payload(
             if isinstance(source_artifacts, Mapping)
             else ()
         ),
-        checklist=tuple(_promotion_checklist(payload, review=review, pr_draft=pr_draft)),
+        checklist=tuple(
+            _promotion_checklist(
+                payload,
+                review=review,
+                pr_draft=pr_draft,
+                human_decision_present=human_decision_present,
+            )
+        ),
     )
 
 
@@ -1438,6 +1459,7 @@ def _promotion_checklist(
     *,
     review: ArtifactPreview,
     pr_draft: ArtifactPreview | None,
+    human_decision_present: bool,
 ) -> list[PromotionChecklistItem]:
     items: list[PromotionChecklistItem] = []
     review_ready = review.exists and isinstance(review.content, dict) and not review.issues
@@ -1484,6 +1506,17 @@ def _promotion_checklist(
         )
     )
 
+    has_trivial_baseline = _has_trivial_promotion_comparison(payload)
+    items.append(
+        PromotionChecklistItem(
+            "Trivial Policy Comparison",
+            "ready" if has_trivial_baseline else "blocked",
+            "trivial-policy comparison is present"
+            if has_trivial_baseline
+            else "missing trivial-policy comparison",
+        )
+    )
+
     has_kpis = isinstance(payload.get("kpi_decomposition"), Mapping) and bool(
         payload.get("kpi_decomposition")
     )
@@ -1527,6 +1560,16 @@ def _promotion_checklist(
         )
     )
 
+    items.append(
+        PromotionChecklistItem(
+            "Human Decision",
+            "ready" if human_decision_present else "blocked",
+            "explicit human decision record is present"
+            if human_decision_present
+            else "missing explicit human accept/reject decision record",
+        )
+    )
+
     declared_changes = _declared_changes_from_payload(payload)
     items.append(
         PromotionChecklistItem(
@@ -1551,6 +1594,47 @@ def _held_out_promotion_evidence_present(payload: Mapping[str, Any]) -> bool:
         node.get("seed_split") == "promotion" and node.get("status") == "passed"
         for node in _dicts(payload.get("evidence"))
     )
+
+
+def _has_trivial_promotion_comparison(payload: Mapping[str, Any]) -> bool:
+    return any(
+        _is_trivial_baseline_id(comparison.get("baseline_id"))
+        for comparison in _promotion_baseline_comparisons(payload)
+    )
+
+
+def _is_trivial_baseline_id(value: Any) -> bool:
+    baseline_id = str(value or "").lower()
+    return "trivial" in baseline_id or "no_order" in baseline_id or "no-order" in baseline_id
+
+
+def _iter_human_decision_paths(run_dir: Path) -> list[Path]:
+    decision_dir = run_dir / "human_decisions"
+    if not decision_dir.is_dir():
+        return []
+    try:
+        return sorted(decision_dir.glob("*.json"))
+    except OSError:
+        return []
+
+
+def _human_decision_candidate_ids(run_dir: Path) -> set[str]:
+    candidate_ids: set[str] = set()
+    for decision_path in _iter_human_decision_paths(run_dir):
+        try:
+            raw = json.loads(decision_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(raw, Mapping):
+            continue
+        if raw.get("permission_state") != "explicit_human_decision":
+            continue
+        if raw.get("automation_generated") is not False:
+            continue
+        candidate_id = raw.get("candidate_id")
+        if isinstance(candidate_id, str) and candidate_id:
+            candidate_ids.add(candidate_id)
+    return candidate_ids
 
 
 def _ts1_readiness_check(

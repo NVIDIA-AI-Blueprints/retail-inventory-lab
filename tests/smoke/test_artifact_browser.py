@@ -126,7 +126,13 @@ def _champion_review_payload(
                 "delta_mean_total_cost": -4.0,
                 "percent_delta_mean_total_cost": -33.3,
                 "common_random_numbers": True,
-            }
+            },
+            {
+                "baseline_id": "trivial_no_order",
+                "delta_mean_total_cost": -8.0,
+                "percent_delta_mean_total_cost": -50.0,
+                "common_random_numbers": True,
+            },
         ]
         if baselines
         else []
@@ -142,6 +148,9 @@ def _champion_review_payload(
         "schema_version": 1,
         "status": "needs_human_review" if held_out and baselines else "blocked",
         "human_review_required": True,
+        "human_decision_required": True,
+        "approval_authority": "explicit_human_decision_only",
+        "automation_approval_allowed": False,
         "candidate_node_id": candidate_node_id,
         "evaluator_candidate_id": evaluator_candidate_id,
         "run_dir": "artifacts/discovery/run-001",
@@ -666,15 +675,56 @@ def test_promotion_review_room_loads_complete_package_and_redacts_hidden_seed_de
     assert package.human_review_required is True
     assert checklist["Held-Out Evidence"] == "ready"
     assert checklist["Baseline Comparisons"] == "ready"
+    assert checklist["Trivial Policy Comparison"] == "ready"
     assert checklist["KPI Decomposition"] == "ready"
+    assert checklist["Human Decision"] == "blocked"
     assert checklist["TS1 Readiness Label"] == "warning"
     assert package.baseline_comparisons[0]["baseline_id"] == "ss_policy_ts1"
+    assert package.human_decision_present is False
     assert ("mean_total_cost", 8.0) in package.kpi_decomposition
     assert "999991" not in rendered
     assert "999992" not in rendered
     assert "hidden_promotion" not in rendered
     assert package.review.redacted
     assert package.pr_draft is not None and package.pr_draft.redacted
+
+
+def test_promotion_review_room_marks_explicit_human_decision_ready(
+    tmp_path: Path,
+) -> None:
+    run_dir = _write_discovery_run(tmp_path)
+    _write_json(
+        run_dir / "human_decisions" / "human_decision_node_repair.json",
+        {
+            "schema_version": 1,
+            "human_decision_id": "human_decision_node_repair",
+            "created_at": "2026-05-12T00:00:00+00:00",
+            "candidate_id": "node_repair",
+            "decision": "accepted",
+            "candidate_status": "human_accepted",
+            "permission_state": "explicit_human_decision",
+            "automation_generated": False,
+            "reviewer": "local_reviewer",
+            "rationale": "Accepted after reviewing the package.",
+            "input_artifact_ids": ["node_repair/champion_review.json"],
+            "promotion_review_id": "node_repair/champion_review.json",
+            "analysis_report_ids": [],
+            "solution_record_ids": [],
+            "seed_redaction": {
+                "promotion_seed_ids_visible": False,
+                "hidden_stress_paths_visible": False,
+            },
+            "artifact_paths": {},
+            "decision_hash": "hash-decision",
+        },
+    )
+
+    run = load_discovery_run(run_dir)
+    package = run.promotion_packages[0]
+    checklist = {item.label: item.status for item in package.checklist}
+
+    assert package.human_decision_present is True
+    assert checklist["Human Decision"] == "ready"
 
 
 def test_promotion_review_room_flags_incomplete_package(tmp_path: Path) -> None:
@@ -703,8 +753,10 @@ def test_promotion_review_room_flags_incomplete_package(tmp_path: Path) -> None:
     assert checklist["PR Draft"].status == "blocked"
     assert checklist["Held-Out Evidence"].status == "blocked"
     assert checklist["Baseline Comparisons"].status == "blocked"
+    assert checklist["Trivial Policy Comparison"].status == "blocked"
     assert checklist["KPI Decomposition"].status == "blocked"
     assert checklist["Promotion Findings"].status == "blocked"
+    assert checklist["Human Decision"].status == "blocked"
     assert checklist["TS1 Readiness Label"].status == "warning"
     assert "missing" in checklist["TS1 Readiness Label"].message
 

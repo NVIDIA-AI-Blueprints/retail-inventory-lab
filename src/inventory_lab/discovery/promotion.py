@@ -1,4 +1,4 @@
-"""Phase 7 champion promotion package generation.
+"""Phase 5 champion promotion package generation.
 
 Promotion packages are review artifacts built from evaluator and experiment-tree
 outputs. They do not construct simulators, run rollouts, approve candidates, or
@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from inventory_lab.discovery.evaluator import load_discovery_config, load_seed_bundle
 from inventory_lab.discovery.experiment_tree import (
@@ -44,10 +44,11 @@ _DEFAULT_VALIDATION_COMMANDS = (
     'uv run python -m pytest -m "not gpu and not slow"',
     "uv run python -m ruff check src/ tests/",
 )
+_TRIVIAL_BASELINE_MARKERS = ("trivial", "no_order", "no-order")
 
 
 class PromotionFinding(BaseModel):
-    """Phase 7 promotion-specific gate finding."""
+    """Phase 5 promotion-specific gate finding."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -86,6 +87,11 @@ class ChampionPromotionArtifact(BaseModel):
     schema_version: Literal[1] = 1
     status: PromotionStatus
     human_review_required: Literal[True] = True
+    human_decision_required: Literal[True] = True
+    approval_authority: Literal["explicit_human_decision_only"] = (
+        "explicit_human_decision_only"
+    )
+    automation_approval_allowed: Literal[False] = False
     candidate_node_id: str
     evaluator_candidate_id: str | None = None
     run_dir: str
@@ -103,6 +109,16 @@ class ChampionPromotionArtifact(BaseModel):
     promotion_findings: list[PromotionFinding] = Field(default_factory=list)
     automated_review: dict[str, Any]
     source_artifacts: dict[str, str]
+
+    @model_validator(mode="after")
+    def review_package_cannot_approve_or_hide_errors(self) -> ChampionPromotionArtifact:
+        if self.status == "needs_human_review" and any(
+            finding.severity == "error" for finding in self.promotion_findings
+        ):
+            raise ValueError(
+                "needs_human_review packages cannot contain error promotion findings"
+            )
+        return self
 
 
 @dataclass(frozen=True)
@@ -191,16 +207,9 @@ def _write_champion_promotion_artifacts_for_mock(
         raise ValueError(f"candidate {candidate_node_id!r} has no experiment-tree evidence")
     _assert_promotion_stage_evidence(nodes, candidate_node_id)
 
-    automated_review = review_experiment_tree(
-        tree_store,
-        promotion_candidate_ids=[candidate_node_id],
-    )
-    promotion_findings = _promotion_findings(nodes)
-    status: PromotionStatus = (
-        "blocked"
-        if automated_review.status == "rejected"
-        or any(finding.severity == "error" for finding in promotion_findings)
-        else "needs_human_review"
+    nodes, automated_review, promotion_findings, status = _deterministic_review_state(
+        run_dir,
+        candidate_node_id,
     )
     output_dir = Path(output) if output is not None else run_dir / candidate_node_id
     record = _load_candidate_record(candidate.candidate_record_path)
@@ -271,6 +280,11 @@ def collect_nat_promotion_result(
             "NAT promotion artifact candidate does not match requested candidate: "
             f"{artifact.candidate_node_id!r} != {candidate_node_id!r}"
         )
+    _assert_nat_package_matches_deterministic_gates(
+        run_dir,
+        candidate_node_id=candidate_node_id,
+        artifact=artifact,
+    )
     _assert_hidden_promotion_seeds_not_leaked(
         run_dir,
         review_artifact_path.read_text(encoding="utf-8")
@@ -295,7 +309,69 @@ def _validate_promotion_inputs(run_dir: Path, candidate_node_id: str) -> None:
     nodes = _candidate_nodes(tree_store, candidate_node_id)
     if not nodes:
         raise ValueError(f"candidate {candidate_node_id!r} has no experiment-tree evidence")
+    _deterministic_review_state(run_dir, candidate_node_id)
+
+
+def _deterministic_review_state(
+    run_dir: Path,
+    candidate_node_id: str,
+) -> tuple[
+    list[ExperimentTreeNode],
+    AutomatedReviewReport,
+    list[PromotionFinding],
+    PromotionStatus,
+]:
+    tree_store = ExperimentTreeStore(run_dir)
+    nodes = _candidate_nodes(tree_store, candidate_node_id)
+    if not nodes:
+        raise ValueError(f"candidate {candidate_node_id!r} has no experiment-tree evidence")
     _assert_promotion_stage_evidence(nodes, candidate_node_id)
+    automated_review = review_experiment_tree(
+        tree_store,
+        promotion_candidate_ids=[candidate_node_id],
+    )
+    promotion_findings = _promotion_findings(nodes)
+    status: PromotionStatus = (
+        "blocked"
+        if automated_review.status == "rejected"
+        or any(finding.severity == "error" for finding in promotion_findings)
+        else "needs_human_review"
+    )
+    return nodes, automated_review, promotion_findings, status
+
+
+def _assert_nat_package_matches_deterministic_gates(
+    run_dir: Path,
+    *,
+    candidate_node_id: str,
+    artifact: ChampionPromotionArtifact,
+) -> None:
+    _, automated_review, promotion_findings, expected_status = _deterministic_review_state(
+        run_dir,
+        candidate_node_id,
+    )
+    if artifact.status != expected_status:
+        raise ValueError(
+            "NAT promotion artifact status does not match deterministic gates: "
+            f"{artifact.status!r} != {expected_status!r}"
+        )
+    expected_error_categories = {
+        finding.category for finding in promotion_findings if finding.severity == "error"
+    }
+    artifact_error_categories = {
+        finding.category for finding in artifact.promotion_findings if finding.severity == "error"
+    }
+    missing_categories = sorted(expected_error_categories - artifact_error_categories)
+    if missing_categories:
+        raise ValueError(
+            "NAT promotion artifact omitted deterministic blocking finding categories: "
+            f"{missing_categories}"
+        )
+    artifact_review_status = artifact.automated_review.get("status")
+    if automated_review.status == "rejected" and artifact_review_status != "rejected":
+        raise ValueError(
+            "NAT promotion artifact omitted rejected automated review status"
+        )
 
 
 def _promotion_input_artifact_ids(run_dir: Path, candidate_node_id: str) -> list[str]:
@@ -389,21 +465,44 @@ def _promotion_findings(nodes: list[ExperimentTreeNode]) -> list[PromotionFindin
                 message="held-out promotion evidence must include baseline comparisons",
             )
         )
-    elif not any(_has_crn_or_documented_non_crn_baseline(node) for node in promotion_nodes) or any(
-        _has_undocumented_non_crn_baseline(node) for node in promotion_nodes
-    ):
-        findings.append(
-            PromotionFinding(
-                severity="error",
-                category="missing_common_random_numbers",
-                message=(
-                    "held-out promotion baseline comparisons must use CRN or record "
-                    "an explicit non-CRN reason"
-                ),
+    else:
+        if not any(_has_configured_baseline_comparison(node) for node in promotion_nodes):
+            findings.append(
+                PromotionFinding(
+                    severity="error",
+                    category="missing_configured_baseline_comparison",
+                    message=(
+                        "held-out promotion evidence must include comparison against "
+                        "the configured baseline"
+                    ),
+                )
             )
-        )
+        if not any(_has_trivial_baseline_comparison(node) for node in promotion_nodes):
+            findings.append(
+                PromotionFinding(
+                    severity="error",
+                    category="missing_trivial_policy_comparison",
+                    message=(
+                        "held-out promotion evidence must include comparison against "
+                        "a trivial policy such as no-order"
+                    ),
+                )
+            )
+        if not any(
+            _has_crn_or_documented_non_crn_baseline(node) for node in promotion_nodes
+        ) or any(_has_undocumented_non_crn_baseline(node) for node in promotion_nodes):
+            findings.append(
+                PromotionFinding(
+                    severity="error",
+                    category="missing_common_random_numbers",
+                    message=(
+                        "held-out promotion baseline comparisons must use CRN or "
+                        "record an explicit non-CRN reason"
+                    ),
+                )
+            )
 
-    if not any(_improves_baseline(node) for node in promotion_nodes):
+    if not any(_improves_configured_baseline(node) for node in promotion_nodes):
         findings.append(
             PromotionFinding(
                 severity="error",
@@ -443,8 +542,24 @@ def _assert_promotion_stage_evidence(
     )
 
 
-def _improves_baseline(node: ExperimentTreeNode) -> bool:
+def _has_configured_baseline_comparison(node: ExperimentTreeNode) -> bool:
+    return any(
+        not _is_trivial_baseline_comparison(comparison)
+        for comparison in node.baseline_comparisons
+    )
+
+
+def _has_trivial_baseline_comparison(node: ExperimentTreeNode) -> bool:
+    return any(
+        _is_trivial_baseline_comparison(comparison)
+        for comparison in node.baseline_comparisons
+    )
+
+
+def _improves_configured_baseline(node: ExperimentTreeNode) -> bool:
     for comparison in node.baseline_comparisons:
+        if _is_trivial_baseline_comparison(comparison):
+            continue
         if not _baseline_comparison_has_crn_or_reason(comparison):
             continue
         delta = comparison.get("delta_mean_total_cost")
@@ -465,6 +580,11 @@ def _has_undocumented_non_crn_baseline(node: ExperimentTreeNode) -> bool:
         not _baseline_comparison_has_crn_or_reason(comparison)
         for comparison in node.baseline_comparisons
     )
+
+
+def _is_trivial_baseline_comparison(comparison: dict[str, Any]) -> bool:
+    baseline_id = str(comparison.get("baseline_id", "")).lower()
+    return any(marker in baseline_id for marker in _TRIVIAL_BASELINE_MARKERS)
 
 
 def _baseline_comparison_has_crn_or_reason(comparison: dict[str, Any]) -> bool:
@@ -711,6 +831,8 @@ def _render_pr_body(artifact: ChampionPromotionArtifact) -> str:
         "## Status",
         f"- Promotion package status: `{artifact.status}`",
         "- Human review required: yes",
+        "- Human decision required before acceptance: yes",
+        "- Automation approval allowed: no",
         "- This package is not an approval, merge authorization, or simulator-modeling change.",
         "",
         "## Algorithm Summary",

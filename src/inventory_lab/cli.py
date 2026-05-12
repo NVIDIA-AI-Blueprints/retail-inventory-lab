@@ -847,7 +847,7 @@ def discover_human_decision(
     ],
     verbose: VerboseOpt = False,
 ) -> None:
-    """Record an explicit Phase 8 human accept/reject decision."""
+    """Record an explicit Phase 5 human accept/reject decision."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discover_human_decision
 

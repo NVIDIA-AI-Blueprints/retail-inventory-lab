@@ -1,4 +1,4 @@
-"""Phase 7 evaluation cascade and multi-objective scoring tests."""
+"""Discovery evaluation cascade and multi-objective scoring tests."""
 
 from __future__ import annotations
 

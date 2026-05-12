@@ -1,4 +1,4 @@
-"""Phase 8 human interaction, explicit decisions, and stop-condition tests."""
+"""Phase 5 human interaction, explicit decisions, and stop-condition tests."""
 
 from __future__ import annotations
 
@@ -73,6 +73,8 @@ def test_record_human_decision_appends_explicit_solution_memory_status(
     assert result.decision_record.candidate_status == "human_accepted"
     persisted_decision = json.loads(result.decision_path.read_text(encoding="utf-8"))
     assert persisted_decision["artifact_paths"]["human_decision"] == str(result.decision_path)
+    assert persisted_decision["permission_state"] == "explicit_human_decision"
+    assert persisted_decision["automation_generated"] is False
     assert persisted_decision["decision_hash"] == stable_record_hash(
         {key: value for key, value in persisted_decision.items() if key != "decision_hash"}
     )
@@ -83,6 +85,36 @@ def test_record_human_decision_appends_explicit_solution_memory_status(
     ]
     assert records[-1].human_decision_id == result.decision_record.human_decision_id
     assert records[-1].artifact_paths["human_decision"] == str(result.decision_path)
+
+
+def test_record_human_acceptance_requires_promotion_review_reference(
+    tmp_path: Path,
+) -> None:
+    run_dir = _run_with_solution_record(tmp_path, promotion_review_id=None)
+
+    with pytest.raises(ValueError, match="promotion review artifact reference"):
+        record_human_decision(
+            run_dir,
+            candidate_id="candidate_001",
+            decision="accepted",
+            reviewer="local_reviewer",
+            rationale="Cannot accept without a promotion package.",
+        )
+
+
+def test_record_human_acceptance_requires_promotion_candidate_status(
+    tmp_path: Path,
+) -> None:
+    run_dir = _run_with_solution_record(tmp_path, candidate_status="validation_win")
+
+    with pytest.raises(ValueError, match="promotion_candidate"):
+        record_human_decision(
+            run_dir,
+            candidate_id="candidate_001",
+            decision="accepted",
+            reviewer="local_reviewer",
+            rationale="Cannot accept a non-promotion candidate.",
+        )
 
 
 def test_record_human_decision_rejects_hidden_seed_leaking_rationale(
@@ -125,7 +157,12 @@ def test_selector_stop_conditions_and_budgets_are_explicit(tmp_path: Path) -> No
     assert result.task_packet_bundle is not None
 
 
-def _run_with_solution_record(tmp_path: Path) -> Path:
+def _run_with_solution_record(
+    tmp_path: Path,
+    *,
+    candidate_status: str = "promotion_candidate",
+    promotion_review_id: str | None = "champion_review",
+) -> Path:
     run_dir = tmp_path / "human_run"
     run_dir.mkdir()
     config_path = _discovery_config(tmp_path)
@@ -136,7 +173,7 @@ def _run_with_solution_record(tmp_path: Path) -> Path:
     record = SolutionDatabaseRecord(
         solution_record_id="solution_001",
         candidate_id="candidate_001",
-        candidate_status="promotion_candidate",
+        candidate_status=candidate_status,
         family="direct_policy",
         representation="gnn_policy",
         hypothesis="candidate reduces total cost",
@@ -156,7 +193,7 @@ def _run_with_solution_record(tmp_path: Path) -> Path:
         created_at=NOW,
         updated_at=NOW,
         record_hash="hash-solution",
-        promotion_review_id="champion_review",
+        promotion_review_id=promotion_review_id,
     )
     append_solution_database_records(run_dir, [record], hidden_seed_ids=HIDDEN_SEEDS)
     return run_dir

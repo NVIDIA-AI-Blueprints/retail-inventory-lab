@@ -347,7 +347,7 @@ class DiscoveryGateConfig(BaseModel):
 
 
 class DiscoveryScoringConfig(BaseModel):
-    """Phase 7 scoring policy for evaluator-owned artifacts.
+    """Scoring policy for evaluator-owned artifacts.
 
     The primary metric remains simulator-owned ``mean_total_cost``. Pareto and
     user-preference fields are selector/reporting hooks around evaluator
@@ -391,7 +391,7 @@ class DiscoveryScoringConfig(BaseModel):
 
 
 class DiscoveryCascadeConfig(BaseModel):
-    """Phase 7 progressive gate escalation settings."""
+    """Progressive gate escalation settings."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -470,7 +470,7 @@ class DiscoveryAutomationConfig(BaseModel):
         ]
         if enabled_permissions:
             raise ValueError(
-                "automation promotion permissions must stay false in Phase 1: "
+                "automation promotion permissions must stay false in Discovery Mode: "
                 f"{enabled_permissions}"
             )
         return self
