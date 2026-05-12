@@ -97,6 +97,24 @@ flowchart TD
   PD --> H
 ```
 
+## NAT Roles
+
+- Baseline Steward: validates baseline evidence and writes redacted baseline
+  summaries.
+- Hypothesis Agent: writes `IdeaRecord` artifacts only; no code patches.
+- Selector Agent: writes `SelectorDecision` with exploration/exploitation,
+  Pareto, diversity, near-miss, failure, champion, and user-preference context.
+- Prompt Agent: writes versioned prompt artifacts from approved input artifact
+  IDs.
+- Coding Task Packet Agent: writes `CodingTaskPacket` for a coding agent or
+  human to implement candidate-local code/config.
+- Code Review Agent: proposes review findings and invokes local review/static
+  checks; it cannot waive hard gates.
+- Evaluation Orchestrator: schedules local CLI evaluation commands and records
+  gate intent; the evaluator owns actual rollout and scoring.
+- Analysis Agent: writes candidate reports from score/review/artifact records.
+- Promotion Drafter: drafts promotion packages for human review only.
+
 ## Placement And Boundaries
 
 - Add NAT configs under `configs/discovery/nat/`: `base_models.yaml`,
@@ -105,7 +123,8 @@ flowchart TD
 - Add strict NAT adapters under `src/inventory_lab/discovery/nat_tools.py`
   and `src/inventory_lab/discovery/nat_runner.py`; do not import NAT from
   simulator, training, rollout, evaluator hot paths, or baseline policies.
-- Keep Phase 1 storage local: JSON/JSONL under `artifacts/discovery/<run_id>/`.
+- Keep initial discovery storage local: JSON/JSONL under
+  `artifacts/discovery/<run_id>/`.
   No external database, network service, or production NAT deployment is needed.
 - Discovery agent commands invoke the configured NAT workflow executor and fail
   closed when live NAT execution, required traces, redaction checks, or output
@@ -380,159 +399,3 @@ Config changes:
 - Auditability: NAT telemetry is operational evidence only. It may diagnose
   orchestration overhead, latency, token use, and failures, but simulator KPIs
   remain the authority for policy ranking and champion promotion.
-# NAT-Orchestrated Multi-Agent Architecture
-
-This document defines the target NeMo Agent Toolkit (NAT) architecture for
-offline inventory-control algorithm discovery. The tracking plan lives in
-`PLAN.md`.
-
-## Scope
-
-NAT is the mandatory orchestration layer for discovery agent workflows around
-the existing discovery evaluator, runner, artifact browser, and promotion
-package flow. NAT may propose ideas, select hypothesis cards, build prompts,
-create coding task packets, request local review/evaluation, write reports, and
-draft promotion material. It must not run in simulator, rollout, training, or
-evaluator hot paths.
-
-Repo anchors:
-
-- Keep this architecture aligned with
-  `docs/algorithmic-discovery/discovery-subsystem.md`.
-- Seed split configs remain under `configs/discovery/seeds/`.
-- Discovery artifacts remain local JSON/JSONL for the first implementation.
-
-NAT assumptions checked against current NVIDIA docs:
-
-- YAML workflows use `functions`, `llms`, `workflow`, and optional `general` and
-  `eval` sections:
-  <https://docs.nvidia.com/nemo/agent-toolkit/latest/build-workflows/workflow-configuration.html>
-- Functions/tools use Pydantic-validated schemas, and agents are functions:
-  <https://docs.nvidia.com/nemo/agent-toolkit/latest/build-workflows/functions-and-function-groups/functions.html>
-- Workflows can be run through `nat run --config_file ...` or the Python API:
-  <https://docs.nvidia.com/nemo/agent-toolkit/latest/reference/cli.html>
-
-## Diagram
-
-```mermaid
-flowchart TD
-  H[Human researcher] --> CLI[Discovery CLI]
-  H --> UI[Researcher UI / artifact browser]
-  CLI --> Store[(Local JSON/JSONL artifacts)]
-  UI --> Store
-
-  Store --> BEP[BaselineEvidencePack]
-  BEP --> NAT[NAT discovery workflow]
-
-  subgraph NAT[NAT offline multi-agent loop]
-    BS[Baseline Steward] --> HA[Hypothesis Agent]
-    HA --> SA[Selector Agent]
-    SA --> PA[Prompt Agent]
-    PA --> TP[Coding Task Packet Agent]
-    TP --> C[External coding agent or human]
-    C --> RA[Code Review Agent]
-    RA --> EO[Evaluation Orchestrator]
-    EO --> AA[Analysis Agent]
-    AA --> SA
-    AA --> PD[Promotion Drafter]
-  end
-
-  subgraph Tools[NAT functions/tools]
-    T1[read_redacted_artifacts]
-    T2[write_idea_record]
-    T3[select_hypotheses]
-    T4[combine_ideas]
-    T5[write_prompt_artifact]
-    T6[write_task_packet]
-    T7[run_review_gate]
-    T8[schedule_evaluation_command]
-    T9[write_analysis_report]
-    T10[draft_promotion_package]
-    T11[write_nat_trace]
-  end
-
-  NAT --> Tools --> Store
-  Store --> Ideas[ideas/*.json]
-  Store --> Packets[task_packets/*.json]
-  Store --> Reviews[reviews/*.json]
-  Store --> Scores[evaluations/*/score.json]
-  Store --> Reports[analysis/*]
-  Store --> DB[solution_database.jsonl]
-  Store --> Traces[nat/traces/*.jsonl]
-
-  EO --> Cascade[Evaluator cascade]
-  subgraph Cascade[Progressive simulator-backed gates]
-    G1[1 static scan + metadata]
-    G2[2 import/API smoke]
-    G3[3 tiny deterministic invariant rollout]
-    G4[4 baseline_structure smoke]
-    G5[5 search ranking with CRN where appropriate]
-    G6[6 validation ranking]
-    G7[7 optional TS1/TS2 stress]
-    G8[8 hidden promotion seeds/scenarios]
-    G9[9 champion bakeoff + KPI decomposition + human review]
-    G1 --> G2 --> G3 --> G4 --> G5 --> G6 --> G7 --> G8 --> G9
-  end
-
-  Cascade --> Sim[Simulator source of truth]
-  Sim --> Scores
-  G8 -. redacted aggregate only .-> Reports
-  PD --> H
-```
-
-## NAT Roles
-
-- Baseline Steward: validates baseline evidence and writes redacted baseline
-  summaries.
-- Hypothesis Agent: writes `IdeaRecord` artifacts only; no code patches.
-- Selector Agent: writes `SelectorDecision` with exploration/exploitation,
-  Pareto, diversity, near-miss, failure, champion, and user-preference context.
-- Prompt Agent: writes versioned prompt artifacts from approved input artifact
-  IDs.
-- Coding Task Packet Agent: writes `CodingTaskPacket` for a coding agent or
-  human to implement candidate-local code/config.
-- Code Review Agent: proposes review findings and invokes local review/static
-  checks; it cannot waive hard gates.
-- Evaluation Orchestrator: schedules local CLI evaluation commands and records
-  gate intent; the evaluator owns actual rollout and scoring.
-- Analysis Agent: writes candidate reports from score/review/artifact records.
-- Promotion Drafter: drafts promotion packages for human review only.
-
-## Config And Code Placement
-
-- NAT configs live under `configs/discovery/nat/`: `base_models.yaml`,
-  `suggest.yaml`, `plan_candidates.yaml`, `analyze.yaml`, `promote.yaml`, and
-  `discovery_loop.yaml`.
-- Strict NAT adapters live under `src/inventory_lab/discovery/nat_tools.py`
-  and `src/inventory_lab/discovery/nat_runner.py`.
-- NAT must not be imported from simulator, training, rollout, evaluator hot
-  paths, or baseline policies.
-- Phase 1 storage stays local under `artifacts/discovery/<run_id>/`.
-- Discovery agent commands use the real NAT workflow executor by default. Tests
-  may mock the executor, but mocked success must still write schema-valid
-  artifacts and `status=succeeded` traces for every required workflow step.
-
-## Trace And Audit
-
-Every NAT trace record must include:
-
-- `trace_id`
-- `agent_role`
-- `model_profile`
-- `endpoint_class`
-- `workflow_config_path`
-- `function_name`
-- `input_artifact_ids`
-- `output_artifact_ids`
-- `proposed_command_or_task`
-- `permissions`
-- `status`
-- `timestamp`
-- `prompt_hash`
-- `response_hash`
-- `redaction_status`
-
-Store raw prompts and model responses only as separate artifacts after seed-leak
-scans pass. Hidden promotion seed IDs, hidden stress paths, and per-seed
-promotion traces must never be written to candidate-visible artifacts, prompt
-artifacts, analysis reports, or NAT traces.

@@ -137,6 +137,7 @@ Useful discovery searches include:
 ```bash
 rg -n "evolution|evolve-evaluate|artifacts/evolution|configs/evolution|src/inventory_lab/evolution" .
 rg -n "discover-evaluate|CandidatePolicy|score JSON|candidate record|failure_category|seed_split|promotion|hidden" src tests configs docs scripts
+rg -n "Phase (3|5|8)|Phase[358]|phase(3|5|8)|phase[358]_" src tests configs docs scripts
 rg -n "\.cpu\(|\.numpy\(|\.item\(|tolist\(|cuda\.synchronize|subprocess|socket|open\(" src tests
 rg -n "mean_total_cost|fill_rate|service_level|var_95|cvar_95|common_random_numbers" src tests configs docs
 ```
@@ -151,9 +152,20 @@ locally.
   governance and workflow docs point agents to `docs/agent_governance.md`;
   `PLAN.md` has a usable roadmap marker; reviewed code is consistent with the
   discovery namespace and simulator-first roadmap; retired pre-discovery
-  implementation paths are historical pointers only. Flag governance
-  contradictions as BLOCKER when they would cause agents to build the wrong
-  subsystem or trust non-simulator evidence.
+  implementation paths are historical pointers only. Code, artifacts, tests, and
+  docs must not use old roadmap phase numbers as domain names, symbol names,
+  JSON keys, test fixture names, or explanatory labels. Flag stale names such as
+  `Phase3ArtifactBundle`, `phase3_artifacts`, `phase5_artifacts`,
+  `phase8_artifacts`, `phase8_controls`, `has_phase3_lineage`,
+  `_run_nat_phase3_artifacts`, and `_phase8_controls` with actionable
+  replacements such as `planning_artifacts`, `task_packet_artifacts`,
+  `analysis_artifacts`, `automation_controls`, `has_planning_lineage`,
+  `_run_agent_planning_artifacts`, and `_automation_controls`. Treat runtime
+  artifact keys or public symbols as MEDIUM because they shape downstream
+  contracts; treat comments, docstrings, temp names, and test names as NIT unless
+  they mislead implementation work. Flag governance contradictions as BLOCKER
+  when they would cause agents to build the wrong subsystem or trust
+  non-simulator evidence.
 - **P1 discovery evaluator and candidate boundary.** For discovery, config, CLI,
   artifact, and evaluator work, verify the canonical discovery spec is followed.
   The evaluator must own simulator construction, reset, rollout, cost aggregation,
@@ -193,8 +205,8 @@ locally.
   unreachable branches, commented-out blocks, oversized abstractions, duplicate
   simulator logic in wrappers, ambient state, hidden config, non-reproducible
   artifacts, broad imports in candidate execution, modules grown beyond their
-  documented purpose, and implementation that makes later roadmap steps harder to
-  validate or resume.
+  documented purpose, phase-number naming drift, and implementation that makes
+  later roadmap steps harder to validate or resume.
 
 ### Required finding format from each lane
 
@@ -313,6 +325,9 @@ Rules for the file:
 - Note when a finding is specific to discovery evaluator contracts, seed
   visibility, artifact schema, scaled-topology coverage, config wiring, or
   test-command drift so `/code-fix` can validate the right scenario.
+- When reporting phase-number naming drift, list the exact old names and proposed
+  semantic replacements. Say whether persisted artifact compatibility is required
+  or whether `/code-fix` should rename writer keys and update tests outright.
 - If no issues exist in a section, write "None." rather than omitting it.
 
 ## Step 7. Present results

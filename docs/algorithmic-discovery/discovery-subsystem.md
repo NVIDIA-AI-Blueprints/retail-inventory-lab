@@ -471,8 +471,8 @@ budgets.
 
 ## Promotion Rules
 
-`inventory-lab discover-analyze <run-dir>` writes Phase 8 candidate analysis
-artifacts from existing evaluator, review, experiment-tree, and runner records.
+`inventory-lab discover-analyze <run-dir>` writes candidate analysis artifacts
+from existing evaluator, review, experiment-tree, and runner records.
 It creates `analysis/<candidate_id>/analysis_report.json`,
 `analysis/<candidate_id>/report.md`, `analysis_summary.json`, append-only
 `solution_database.jsonl`, and `solution_database_index.json`. The command may
@@ -499,9 +499,9 @@ A champion can be proposed for a normal PR only when it has:
 - Validation commands and known failure modes.
 - Human review. No generated candidate merges on search-seed performance alone.
 
-`inventory-lab discover-promote <run-dir> <candidate-node-id>` builds a Phase 7
-review package from existing candidate-store and experiment-tree artifacts. It
-writes `champion_review.json` and `champion_pr.md` under
+`inventory-lab discover-promote <run-dir> <candidate-node-id>` builds a
+human-gated promotion review package from existing candidate-store and
+experiment-tree artifacts. It writes `champion_review.json` and `champion_pr.md` under
 `artifacts/discovery/<run_id>/<candidate_id>/`, blocks packages without held-out
 promotion evidence, and redacts hidden promotion seed IDs. The command does not
 approve, merge, or redefine simulator semantics.

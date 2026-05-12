@@ -1,417 +1,397 @@
-# Plan: Multi-Agent Workflow Simplification and Research-Scientist Loop
+# Plan: Automated Discovery With Human-Gated Promotion
 
-## Current Objective
+This plan is the compact execution index for agents. Detailed contracts remain
+in the referenced docs and code; do not duplicate those specs here.
 
-Implement a simplified, higher-impact multi-agent discovery workflow that turns
-the current idea, selector, evaluator, analysis, and promotion machinery into a
-clear research loop. The main additions are a portfolio-level Research Program
-Manager, candidate-level Scientific Diagnosis artifacts, and an explicit split
-between fast Discovery Mode and conservative Promotion Mode.
+## Current Phase
 
-This plan is documentation and architecture alignment only. Future
-implementation must be additive to the existing discovery subsystem and must
-preserve the simulator-first, seed-redacted, candidate-local, NAT fail-closed,
-artifact-backed evaluation, and human-promotion rules already captured in
-`docs/agent_governance.md`, `docs/multi-agent-architecture.md`, and
-`docs/algorithmic-discovery/discovery-subsystem.md`.
+**Current Phase: Phase 0 - Documentation and architecture alignment `[x]`**
 
-## Core Story
+Phase 0 is complete. Phase 1 - Automation Policy And Run Contract is the next
+roadmap phase and is waiting for explicit human approval before implementation
+starts.
 
-Human intent → Research Program Manager → Agent discovery lab → Candidate
-workbench → Simulator judge → Evidence memory → Human promotion → next
-research cycle.
+Status convention:
 
-“Agents generate hypotheses; the simulator judges; evidence compounds; humans
-promote.”
+- `[ ]` Not started
+- `[~]` In progress
+- `[x]` Complete
 
-## Non-Negotiable Architecture Rules
+When completing a phase:
 
-- The simulator remains the source of truth for transition, stochastic
+1. Change its checkbox to `[x]`.
+2. Add a short completion note under that phase.
+3. Keep the top **Current Phase** marker on the completed phase and name the
+   next incomplete phase that is waiting for human approval.
+4. Record validation commands run and known gaps.
+
+Do not start a later implementation phase unless all earlier phases are marked
+complete, or a human explicitly approves the phase jump.
+
+## Agent Execution Rules
+
+- Read `docs/agent_governance.md` first, then this file, then the docs listed
+  under the active phase.
+- Work only on the current phase. Keep changes scoped to that phase's objective.
+- The simulator remains the source of truth for transitions, stochastic
   processes, feasibility, costs, rewards, KPIs, and final ranking.
-- Agents may propose, select, plan, critique, analyze, diagnose, and draft
-  promotion material, but they must not run in simulator, rollout, training, or
-  evaluator hot paths.
-- Candidate code and config changes remain candidate-local unless a human opens
-  an explicit simulator-modeling phase with MDP impact review.
-- Search, validation, and hidden promotion seed splits stay separate. Hidden
-  promotion seed IDs, hidden stress scenario paths, and per-seed promotion
-  traces must not appear in prompts, reports, NAT traces, task packets,
-  candidate-visible summaries, or candidate artifacts.
-- NAT-backed agent commands continue to fail closed when live execution,
-  succeeded traces, redaction checks, or schema-valid output artifacts are
-  missing.
-- Existing artifact-backed evaluation remains mandatory: every candidate attempt
-  keeps score, review, candidate, lineage, run, analysis, and solution-memory
-  artifacts where applicable.
-- Promotion remains human controlled and must require held-out evidence,
-  baseline and trivial-policy comparisons, ablations, reproducibility, KPI
-  guardrails, risk review, and an explicit human decision.
-- Discovery and diagnosis may distinguish promising evidence from weak evidence,
-  but they cannot redefine business objectives or turn a better search score
-  into a champion claim.
+- Agents and NAT workflows may propose, plan, critique, diagnose, repair, and
+  draft, but must not run inside simulator, rollout, training, or evaluator hot
+  paths.
+- Candidate code/config changes stay candidate-local unless a human opens an
+  explicit simulator-modeling phase with MDP impact review.
+- Keep search, validation, and hidden promotion seed splits separate. Hidden
+  promotion seed IDs, hidden stress paths, and per-seed promotion traces must
+  never appear in prompts, task packets, candidate-visible summaries, solution
+  memory, reports, NAT traces, or candidate artifacts.
+- Automation may recommend promotion readiness and draft review material, but it
+  must not create `HumanDecisionRecord` artifacts, mark candidates as
+  `champion` or `human_accepted`, synthesize human decisions, approve PRs,
+  merge code, or change simulator/evaluator semantics.
 
-## Proposed Architecture Changes
+## Objective
 
-### 1. Research Program Manager
+Build an unattended Discovery Mode that cycles through idea generation,
+candidate planning, candidate-local implementation or mutation, static/review
+gates, evaluation, scientific diagnosis, repair, selection, and solution-memory
+updates.
 
-- Purpose: add a portfolio-level research strategy owner above the existing
-  `IdeaRecord`, `SelectorDecision`, and task-packet flow.
-- Responsibilities: translate human intent into research threads, choose which
-  hypotheses to pursue, pause, combine, ablate, or promote, balance exploration
-  vs. exploitation, allocate candidate and gate budgets, and produce a durable
-  `research_plan.json`.
-- New or changed artifacts: add `ResearchPlan`, `ResearchThread`, and
-  `ResearchDecision`; link them from `run_summary.json`, `journal.jsonl`,
-  `SelectorDecision`, `CodingTaskPacket`, and `solution_database.jsonl`.
-- CLI/config implications: add `inventory-lab discover-plan-research` for
-  portfolio planning; add optional `research_program` config under
-  `configs/discovery/baseline.yaml`; add NAT workflow
-  `configs/discovery/nat/plan_research.yaml`; allow `discover-run` to consume a
-  research plan path.
-- Source modules likely to change: `src/inventory_lab/discovery/models.py`,
-  `planning.py`, `runner.py`, `selector.py`, `task_packets.py`,
-  `solution_db.py`, `nat_tools.py`, `nat_runner.py`,
-  `src/inventory_lab/config/discovery.py`, `src/inventory_lab/run.py`, and
-  `src/inventory_lab/cli.py`.
-- Tests to add: schema validation, NAT fail-closed planning, hidden seed
-  redaction, selector linkage, budget allocation, and resume behavior tests in
-  `tests/regression/test_discovery_ideas_selector.py` or a new
-  `test_discovery_research_program.py`.
-- Acceptance criteria: a research plan can be generated from redacted artifacts;
-  selected ideas/task packets cite the plan and decision IDs; hidden promotion
-  details are redacted; missing NAT traces fail closed; existing runner paths
-  still work without a research plan.
-- Risks and mitigations: overlap with `SelectorDecision` could duplicate logic;
-  keep the Research Program Manager at portfolio strategy scope and leave
-  per-batch selection to the selector. Agent overreach could weaken governance;
-  restrict it to artifact reads and planning writes.
+Final promotion remains human gated.
 
-### 2. Scientific Diagnosis
+```text
+human intent
+-> research program manager
+-> automated discovery loop
+-> candidate workbench
+-> simulator judge
+-> scientific diagnosis
+-> solution memory
+-> promotion package
+-> human promotion decision
+-> next research cycle
+```
 
-- Purpose: turn evaluator output into scientific explanation rather than only
-  pass/fail ranking.
-- Responsibilities: for each evaluated candidate, explain likely mechanism, KPI
-  movement, failure mode, statistical confidence, reproducibility confidence,
-  guardrail status, and next ablation; explicitly separate `better_score` from
-  `credible_scientific_improvement`.
-- New or changed artifacts: add `scientific_diagnosis.json` per evaluated
-  candidate and optionally `scientific_diagnosis.md`; link diagnoses from
-  `AnalysisReport`, `analysis_summary.json`, `solution_database.jsonl`, and
-  mode-specific run summaries. Reuse the existing `AnalysisReport` credible
-  improvement fields where possible instead of duplicating promotion logic.
-- CLI/config implications: add `inventory-lab discover-diagnose <run-dir>` for
-  diagnosis generation; let `discover-analyze` optionally call diagnosis or
-  consume existing diagnosis artifacts; add optional config thresholds for
-  diagnosis coverage and confidence labels.
-- Source modules likely to change: `models.py`, new `diagnosis.py` or an
-  additive extension of `analysis.py`, `analysis.py`, `nat_tools.py`,
-  `nat_runner.py`, `artifacts.py`, `seed_visibility.py`, `solution_db.py`,
-  `run.py`, and `cli.py`.
-- Tests to add: diagnosis schema tests, better-score vs. credible-improvement
-  regression tests, KPI movement rendering, failure-mode classification,
-  ablation recommendation, hidden seed redaction, and NAT fail-closed tests.
-- Acceptance criteria: every configured evaluated candidate receives a
-  schema-valid diagnosis; search-only wins are not credible promotion evidence;
-  promotion diagnoses include held-out, ablation, reproducibility, and guardrail
-  citations; Markdown summaries never leak hidden seeds or hidden paths.
-- Risks and mitigations: diagnosis could sound more certain than the evidence;
-  encode confidence as structured fields and require artifact citations. It
-  could duplicate `AnalysisReport`; keep diagnosis as the mechanistic evidence
-  layer and keep analysis/solution memory as the run-level summary layer.
+## Phase 0 - Documentation And Architecture Alignment `[x]`
 
-### 3. Discovery Mode vs. Promotion Mode
+Objective: make the roadmap, phase boundaries, and guardrails clear enough for
+each agent to load before executing one phase.
 
-- Purpose: make the workflow easier to explain and govern by separating fast
-  exploration from audit-heavy champion review.
-- Responsibilities: Discovery Mode uses cheap budgets, visible splits, fast
-  diagnosis, and portfolio learning; Promotion Mode uses held-out evidence,
-  ablations, reproducibility, KPI guardrails, redacted hidden summaries, and
-  human approval.
-- New or changed artifacts: add `WorkflowMode` config/model, mode metadata in
-  `run_summary.json`, `throughput_summary.json`, `analysis_summary.json`, and
-  promotion packages; add `promotion_readiness` and `blocked_reasons` summaries.
-- CLI/config implications: add `discover-run --mode discovery` and
-  `discover-run --mode promotion`, defaulting to `discovery` for compatibility;
-  consider `discover-promote` as the strict Promotion Mode package builder, not
-  a runner replacement. Additive config should allow mode-specific gate budgets
-  without changing simulator/evaluator semantics.
-- Source modules likely to change: `src/inventory_lab/config/discovery.py`,
-  `runner.py`, `evaluator.py` gate selection only, `analysis.py`,
-  `promotion.py`, `experiment_tree.py`, `human_interaction.py`, `run.py`,
-  `cli.py`, and UI launch preview modules.
-- Tests to add: mode config validation, discovery budget selection, promotion
-  blocking without required evidence, seed visibility by mode, NAT fail-closed
-  by mode, and backward-compatible `discover-run` tests.
-- Acceptance criteria: Discovery Mode can run cheaply and write complete
-  evidence memory; Promotion Mode blocks without held-out evidence, ablations,
-  reproducibility checks, KPI guardrails, and a human decision; hidden promotion
-  details remain redacted in every mode.
-- Risks and mitigations: mode flags could bypass gates; enforce mode
-  requirements in config validation and promotion/readiness checks. Budget
-  changes could be mistaken for simulator changes; keep modes as orchestration
-  and gate-policy metadata only.
+In scope:
 
-## Data Model Plan
+- Align this plan with `docs/agent_governance.md`.
+- Keep Discovery Mode vs Promotion Mode and human-gated promotion rules explicit.
+- Point agents to the canonical discovery, multi-agent, simulator, config, and
+  seed-redaction contracts.
+- Keep seed-bundle ownership explicit through `configs/discovery/seeds/`.
 
-- `ResearchPlan`: `schema_version`, `research_plan_id`, `created_at`, `run_dir`,
-  `workflow_mode`, `human_intent`, `objective`, `baseline_pack_id`,
-  `input_artifact_ids`, `active_thread_ids`, `decisions`, `portfolio_budget`,
-  `exploration_weight`, `exploitation_weight`, `stop_conditions`,
-  `promotion_policy`, `artifact_visibility`, `seed_redaction`, `plan_hash`.
-- `ResearchThread`: `thread_id`, `title`, `hypothesis`, `status`
-  (`active|paused|combined|ablation|promotion_candidate|archived`), `family`,
-  `representation_scope`, `mechanism_claim`, `idea_ids`, `candidate_ids`,
-  `lineage`, `evidence_by_split`, `kpi_targets`, `guardrails`,
-  `known_failures`, `ablation_requirements`, `next_actions`, `budget_spent`,
-  `budget_remaining`, `artifact_citations`.
-- `ResearchDecision`: `decision_id`, `created_at`, `decision_kind`
-  (`pursue|pause|combine|ablate|promote|archive`), `thread_ids`,
-  `candidate_ids`, `idea_ids`, `rationale`, `evidence_citations`,
-  `expected_value`, `confidence`, `budget_allocation`, `risk_notes`,
-  `next_actions`, `human_override_id`, `decision_hash`.
-- `ScientificDiagnosis`: `schema_version`, `diagnosis_id`, `created_at`,
-  `candidate_id`, `research_thread_id`, `input_score_ids`, `input_gate_ids`,
-  `input_review_ids`, `better_score`, `credible_scientific_improvement`,
-  `likely_mechanism`, `kpi_movement`, `failure_mode`, `statistical_confidence`,
-  `mechanism_confidence`, `reproducibility_confidence`, `guardrail_status`,
-  `ablation_recommendation`, `promotion_readiness`, `blocked_reasons`,
-  `artifact_citations`, `seed_redaction`, `diagnosis_hash`.
-- `WorkflowMode`: enum `discovery|promotion` plus `allowed_seed_splits`,
-  `gate_policy`, `budget_profile`, `required_artifacts`,
-  `required_ablation_evidence`, `required_reproducibility`, `human_approval`,
-  `agent_visibility`, `nat_workflow_config`, `fail_closed`.
-- Mode-specific run summary changes: add `workflow_mode`, `research_plan_path`,
-  `research_decision_ids`, `diagnosis_paths`, `mode_gate_policy`,
-  `promotion_readiness`, `blocked_reasons`, `seed_redaction_status`,
-  `mode_config_hash`, and `evidence_completeness`.
+Out of scope:
 
-## CLI and Config Plan
+- Implementing automation behavior.
+- Marking existing code paths complete without evidence.
 
-- Add `inventory-lab discover-plan-research <discovery.yaml> --run-dir ...`.
-  This name matches existing `discover-plan-candidates` while making portfolio
-  planning distinct from task-packet planning.
-- Add `inventory-lab discover-diagnose <run-dir> [--candidate-id ...]`.
-  This keeps mechanistic diagnosis separate from `discover-analyze`, while
-  allowing `discover-analyze` to consume or trigger diagnoses later.
-- Add `inventory-lab discover-run <discovery.yaml> --mode discovery`.
-  This should be the default and should use search/validation-visible evidence,
-  cheap gates, budget-aware selection, and complete evidence memory.
-- Add `inventory-lab discover-run <discovery.yaml> --mode promotion`.
-  This should enforce held-out evidence, ablations, reproducibility,
-  KPI-guardrail checks, redacted promotion summaries, and human decision
-  requirements. It should not expose hidden seed IDs.
-- Extend `configs/discovery/baseline.yaml` additively with optional
-  `workflow_modes`, `research_program`, and `scientific_diagnosis` sections.
-- Add NAT config files additively: `configs/discovery/nat/plan_research.yaml`
-  and `configs/discovery/nat/diagnose.yaml`. Existing `suggest.yaml`,
-  `plan_candidates.yaml`, `analyze.yaml`, `promote.yaml`, and
-  `discovery_loop.yaml` remain valid.
+Primary references:
 
-## Implementation Phases
+- `docs/agent_governance.md`
+- `docs/algorithmic-discovery/discovery-subsystem.md`
+- `docs/multi-agent-architecture.md`
+- `docs/math_appendix.md`
+- `docs/config_schema.md`
+- `docs/agents.md`
+- `configs/discovery/seeds/`
 
-### Phase 0: Documentation and architecture alignment
+Acceptance:
 
-- Goal: align docs and current-plan markers before code changes.
-- Files likely to change: `PLAN.md`, `docs/multi-agent-architecture.md`,
-  `docs/algorithmic-discovery/discovery-subsystem.md`, and possibly
-  `docs/researcher_ui_contract.md`.
-- Tests to add/update: docs guardrail expectations in
-  `tests/regression/test_agent_governance_docs.py` and
-  `scripts/check_discovery_docs.py` if references change.
-- Acceptance criteria: docs describe the simplified story, artifacts, modes,
-  and non-negotiable boundaries without weakening existing rules.
-- Acceptance criteria: `PLAN.md` explicitly traces discovery seed-bundle
-  contracts through `configs/discovery/seeds/` alongside the discovery
-  subsystem spec and docs guardrail.
-- Validation commands: `uv run python scripts/check_discovery_docs.py`;
-  `uv run python -m pytest tests/regression/test_agent_governance_docs.py`.
-- Risks: governance drift. Mitigation: keep `docs/agent_governance.md` dense
-  and update it only for canonical rule changes.
+- `PLAN.md` is concise, phase-oriented, and has no dangling or incomplete
+  sections.
+- Current-phase workflow and phase-completion rules are explicit.
+- Later phases are small enough for separate agents to execute with bounded
+  context.
+- Seed-bundle references trace to `configs/discovery/seeds/`.
 
-### Phase 1: Schemas and artifact store support
+Validation:
 
-- Goal: add Pydantic models, artifact paths, read/write helpers, and redaction
-  checks for research plans, decisions, diagnoses, and modes.
-- Files likely to change: `models.py`, `artifacts.py`, `seed_visibility.py`,
-  `solution_db.py`, and `tests/regression/test_discovery_artifacts.py`.
-- Tests to add/update: schema validation, JSON/JSONL round trips,
-  extra-forbid behavior, hidden seed/path redaction, and solution database links.
-- Acceptance criteria: all new artifacts are schema-valid, hashable,
-  seed-redacted, and readable without NAT execution.
-- Validation commands: `uv run python -m pytest tests/regression/test_discovery_artifacts.py tests/unit/test_discovery_seed_visibility.py`.
-- Risks: artifact sprawl. Mitigation: link new artifacts from existing run and
-  solution-memory summaries instead of creating a parallel store.
+- Docs-only review of `PLAN.md`.
+- `uv run python scripts/check_discovery_docs.py`
+- No code tests required unless implementation files are changed.
 
-### Phase 2: Research Program Manager planning loop
+Completion note 2026-05-12:
 
-- Goal: implement `discover-plan-research` and insert Research Program Manager
-  output before selector/task-packet planning.
-- Files likely to change: new `research_program.py`, `planning.py`,
-  `selector.py`, `task_packets.py`, `nat_tools.py`, `nat_runner.py`,
-  `run.py`, `cli.py`, `configs/discovery/nat/plan_research.yaml`, and
-  `configs/discovery/baseline.yaml`.
-- Tests to add/update: NAT fail-closed planning, research decision validation,
-  selector linkage, candidate-visible redaction, interactive selection
-  compatibility, and resume behavior.
-- Acceptance criteria: a succeeded NAT workflow writes `research_plan.json`;
-  selector decisions and task packets cite research decisions; missing traces or
-  invalid artifacts fail closed.
-- Validation commands: `uv run python -m pytest tests/regression/test_discovery_nat_config.py tests/regression/test_discovery_ideas_selector.py`.
-- Risks: Research Program Manager may duplicate selector ranking. Mitigation:
-  portfolio decisions choose threads and budgets; selector decisions choose the
-  next concrete ideas/candidates.
+- Reworked `PLAN.md` into a compact phase-oriented execution index and kept the
+  Phase 0 guardrails aligned with `docs/agent_governance.md`.
+- Preserved explicit Discovery Mode, Promotion Mode, human-gated promotion,
+  seed-redaction, and simulator-source-of-truth boundaries.
+- Pointed agents to canonical discovery, multi-agent, simulator, config, agent,
+  and seed-bundle references.
+- Included the existing code-review skill update that flags stale roadmap phase
+  numbers as review findings.
+- Validation passed:
+  `uv run python scripts/check_discovery_docs.py`;
+  `uv run python -m pytest tests/regression/test_agent_governance_docs.py`;
+  `uv run python -m ruff check src/ tests/`;
+  `uv run python -m pytest --collect-only -q`.
+- Known gaps: no code behavior changed, so no simulator, GPU, evaluator, or
+  discovery runtime tests were required for Phase 0 closeout.
 
-### Phase 3: Scientific diagnosis generation
+## Phase 1 - Automation Policy And Run Contract `[ ]`
 
-- Goal: produce per-candidate `scientific_diagnosis.json` and optional Markdown
-  summaries from evaluator, review, analysis, and experiment-tree artifacts.
-- Files likely to change: new `diagnosis.py`, `analysis.py`, `models.py`,
-  `nat_tools.py`, `nat_runner.py`, `solution_db.py`, `run.py`, `cli.py`, and
-  `configs/discovery/nat/diagnose.yaml`.
-- Tests to add/update: diagnosis generation for passed, failed, search-win,
-  validation-win, and promotion-candidate cases; better-score vs. credible
-  improvement; Markdown redaction; ablation recommendations.
-- Acceptance criteria: diagnosis explains mechanism, KPI movement, failure
-  mode, confidence, and next ablation for configured candidates without leaking
-  hidden promotion details.
-- Validation commands: `uv run python -m pytest tests/regression/test_discovery_analysis.py tests/regression/test_discovery_nat_config.py`.
-- Risks: diagnoses may overstate weak evidence. Mitigation: require structured
-  confidence and artifact citations, and keep promotion eligibility separate.
+Objective: define the config and CLI contract for unattended discovery without
+starting promotion automation.
 
-### Phase 4: Discovery/Promotion mode split
+In scope:
 
-- Goal: add explicit mode configuration and runner behavior without changing
-  simulator/evaluator semantics.
-- Files likely to change: `src/inventory_lab/config/discovery.py`, `runner.py`,
-  `evaluator.py` gate selection only, `analysis.py`, `promotion.py`,
-  `human_interaction.py`, `experiment_tree.py`, `run.py`, `cli.py`, and
-  `configs/discovery/baseline.yaml`.
-- Tests to add/update: mode config validation, `discover-run --mode discovery`,
-  `discover-run --mode promotion`, promotion blocking, seed visibility, and
-  backward-compatible default mode.
-- Acceptance criteria: Discovery Mode uses cheap, budget-aware gates and writes
-  complete memory; Promotion Mode blocks without held-out evidence, ablations,
-  reproducibility, guardrails, and human decision artifacts.
-- Validation commands: `uv run python -m pytest tests/regression/test_discovery_runner.py tests/regression/test_discovery_human_interaction.py`.
-- Risks: users may confuse mode with ranking semantics. Mitigation: document
-  modes as orchestration/gate policy only; simulator metrics remain authoritative.
+- Add or align an explicit discovery automation policy with fields for enablement,
+  automation level, candidate/wall-clock/GPU budgets, batch size, planning
+  interval, failure-rate stops, repeated-failure stops, no-improvement stops, and
+  fail-closed promotion permissions.
+- Extend `discover-run` help/config loading additively for adaptive runs.
+- Preserve existing `discover-evaluate`, `discover-run`, and `discover-promote`
+  compatibility.
+- Ensure promotion permissions default to false:
+  `allow_hidden_promotion_gates`, `allow_pr_creation`,
+  `allow_champion_status`, and `allow_human_decision_synthesis`.
 
-### Phase 5: Runner integration and summaries
+Out of scope:
 
-- Goal: wire research plans, diagnoses, and modes into `discover-run` summaries,
-  journals, throughput summaries, and solution memory.
-- Files likely to change: `runner.py`, `experiment_tree.py`, `analysis.py`,
-  `solution_db.py`, `promotion.py`, and tests under `tests/regression/`.
-- Tests to add/update: run summary schema, journal events, resume, selected
-  node links, diagnosis links, promotion readiness summaries, and NAT trace
-  requirements.
-- Acceptance criteria: one runner invocation can produce a coherent story from
-  research plan through candidate evaluation, diagnosis, solution memory, and
-  promotion readiness.
-- Validation commands: `uv run python -m pytest tests/regression/test_discovery_runner.py tests/regression/test_discovery_phase4.py tests/regression/test_discovery_phase7.py`.
-- Risks: runner becomes too coupled to analysis. Mitigation: keep artifact
-  writes modular and let summary paths link independently generated artifacts.
+- Full adaptive search behavior.
+- Agent-authored candidate code changes.
+- Any simulator/evaluator semantic changes.
 
-### Phase 6: UI/dashboard storytelling updates
+Primary references:
 
-- Goal: expose the simplified story in read-only researcher surfaces and launch
-  previews without adding approval authority.
-- Files likely to change: `docs/researcher_ui_contract.md`,
-  `src/inventory_lab/researcher_ui/artifact_browser.py`,
-  `src/inventory_lab/researcher_ui/launch_preview.py`, and smoke tests.
-- Tests to add/update: artifact-browser smoke tests for research plans,
-  diagnoses, mode badges, promotion blockers, redacted hidden promotion
-  summaries, and launch previews for new commands/flags.
-- Acceptance criteria: UI can show the core story, research threads,
-  diagnoses, mode, and promotion readiness from artifacts only.
-- Validation commands: `uv run python -m pytest tests/smoke/test_artifact_browser.py tests/smoke/test_launch_preview.py`.
-- Risks: UI could imply approval or ranking authority. Mitigation: keep UI
-  read-only and cite simulator/evaluator artifacts for all claims.
+- `src/inventory_lab/config/discovery.py`
+- `src/inventory_lab/cli.py`
+- `configs/discovery/`
+- `tests/unit/test_config.py`
+- `tests/smoke/test_cli.py`
+- `docs/multi-agent-architecture.md`
 
-### Phase 7: End-to-end regression and documentation closeout
+Acceptance:
 
-- Goal: prove the whole workflow is additive, reproducible, redacted, and
-  NAT-free in hot paths.
-- Files likely to change: docs, tests, fixtures, and possibly
-  `configs/discovery/baseline.yaml` defaults.
-- Tests to add/update: CPU-safe end-to-end discovery run with mocked NAT,
-  promotion-mode blocking, diagnosis artifacts, seed-redaction scans,
-  docs checks, and CLI help tests.
-- Acceptance criteria: non-GPU/non-slow tests pass; docs explain the simplified
-  workflow; new artifacts validate; existing discovery commands remain
-  backward compatible.
-- Validation commands: `uv run python -m pytest -m "not gpu and not slow"`;
-  `uv run python -m ruff check src/ tests/`; `uv run python scripts/check_discovery_docs.py`.
-- Risks: end-to-end tests may become slow. Mitigation: keep CPU-safe fixtures
-  tiny and reserve TS1/TS2 evidence for explicit promotion validation.
+- Automation config validates and rejects unsafe promotion permissions by default.
+- CLI previews/help expose the new run controls.
+- Existing discovery configs and tests continue to work or are migrated with
+  explicit notes.
 
-## Testing Strategy
+Validation:
 
-- Unit: Pydantic schema validation, mode config validation, redaction helpers,
-  artifact read/write helpers, and confidence/status classification.
-- Regression: `discover-plan-research`, `discover-diagnose`, `discover-run`
-  modes, `discover-analyze` compatibility, promotion readiness, and solution
-  database updates.
-- Smoke: CLI help and minimal command wiring through Typer, artifact browser
-  loading, launch preview generation, and mocked NAT workflow success.
-- Seed-redaction: scan JSON, JSONL, Markdown, NAT traces, task packets, run
-  summaries, diagnosis artifacts, and UI previews for hidden promotion seed IDs
-  and hidden stress paths.
-- Artifact-schema: validate every new artifact with `extra="forbid"`, stable
-  hashes, citations, and links from run summaries and solution memory.
-- NAT-fail-closed: missing NAT executable, missing traces, non-succeeded traces,
-  invalid output artifacts, failed redaction, and missing required outputs all
-  exit nonzero for agent-authored artifacts.
-- CPU-safe validation: prefer mocked NAT, baseline_structure fixtures, collect
-  only, docs checks, ruff, and `pytest -m "not gpu and not slow"` for routine
-  validation. GPU/TS1/TS2 evidence remains explicit promotion evidence, not a
-  requirement for docs-only or schema-only changes.
+- `uv run python -m pytest tests/unit/test_config.py tests/smoke/test_cli.py`
+- `uv run python -m ruff check src/ tests/`
 
-## Documentation Updates
+## Phase 2 - Deterministic Search Controller `[ ]`
 
-- `README.md`: update the Multi-Agent Policy Discovery story, new commands, and
-  Discovery/Promotion Mode examples.
-- `docs/multi-agent-architecture.md`: add the Research Program Manager role,
-  Scientific Diagnosis artifact, mode split, and updated NAT workflows.
-- `docs/algorithmic-discovery/discovery-subsystem.md`: add artifact contracts,
-  mode semantics, promotion blockers, and seed-redaction requirements.
-- `docs/agent_governance.md`: update only if a canonical governance rule
-  changes; otherwise leave stable and reference detailed docs.
-- `docs/researcher_ui_contract.md`: update if UI surfaces show research plans,
-  diagnoses, mode badges, or promotion readiness.
+Objective: make `discover-run` a true adaptive loop controlled by deterministic
+orchestration.
 
-## Open Questions
+In scope:
 
-- Should the Research Program Manager be a NAT agent, a deterministic planner
-  over artifacts, or a hybrid where NAT proposes and deterministic validation
-  writes the final `research_plan.json`?
-- Should `scientific_diagnosis.json` be mandatory for every evaluated candidate,
-  every candidate analyzed by `discover-analyze`, or only candidates crossing a
-  configurable evidence threshold?
-- Which artifacts are candidate-visible: research plan summaries, selected
-  research decisions, diagnosis summaries, or only task-packet excerpts?
-- Should the mode split be represented primarily as a config section, a CLI
-  flag, or separate workflow YAML files for Discovery and Promotion?
-- Should `discover-analyze` always generate/consume diagnoses, or should
-  `discover-diagnose` remain a separate explicit step?
-- What minimum statistical confidence fields are required before a candidate can
-  enter Promotion Mode?
+- Cycle through plan, generate/mutate, review, evaluate, diagnose, update memory,
+  and select next batch.
+- Deterministic code owns budget accounting, acquisition scoring, gate
+  escalation, repair routing, seed visibility, stop conditions, and promotion
+  blocking.
+- Add search operators and acquisition scoring without relying only on
+  sequence-driven template mutation.
+- Keep expensive gates reserved for promising candidates.
 
-## Closeout Criteria
+Out of scope:
 
-- All new artifacts are schema-valid, hashable, linked from existing summaries
-  where appropriate, and seed-redacted.
-- Discovery Mode can run cheaply and produce complete evidence, including a
-  research plan, evaluated candidates, diagnoses, analysis, and solution memory.
-- Promotion Mode blocks without held-out evidence, ablations, reproducibility,
-  KPI guardrails, promotion readiness, and an explicit human decision.
-- Existing simulator, rollout, training, and evaluator hot paths remain NAT-free
-  and agent-free.
-- Candidate code/config boundaries remain candidate-local unless an explicit
-  simulator-modeling phase is opened and reviewed.
-- Existing non-GPU/non-slow tests pass, and lightweight docs/schema validation
-  is recorded.
-- Relevant docs explain the simplified workflow:
-  Human intent → Research Program Manager → Agent discovery lab → Candidate
-  workbench → Simulator judge → Evidence memory → Human promotion → next
-  research cycle.
+- NAT fallback behavior for required agent-authored artifacts.
+- Promotion package generation.
+- Hidden promotion seed exposure.
+
+Primary references:
+
+- `src/inventory_lab/discovery/runner.py`
+- `src/inventory_lab/discovery/selector.py`
+- `src/inventory_lab/discovery/scoring.py`
+- `src/inventory_lab/discovery/experiment_tree.py`
+- `src/inventory_lab/discovery/seed_visibility.py`
+- `tests/regression/test_discovery_runner.py`
+- `tests/regression/test_discovery_ideas_selector.py`
+
+Acceptance:
+
+- Adaptive batches honor configured budgets and stop conditions.
+- Candidate-level failures are stored without aborting the run unless stop
+  conditions require it.
+- Search, validation, and promotion seed visibility rules are enforced in runner
+  artifacts.
+
+Validation:
+
+- `uv run python -m pytest tests/regression/test_discovery_runner.py tests/regression/test_discovery_ideas_selector.py tests/unit/test_discovery_seed_visibility.py`
+- `uv run python -m ruff check src/ tests/`
+
+## Phase 3 - Agent Tasking And Candidate Workbench `[ ]`
+
+Objective: make agent/NAT-supported tasking produce traceable, candidate-local
+work while remaining outside simulator and evaluator hot paths.
+
+In scope:
+
+- Idea records, selector decisions, prompt artifacts, coding task packets, and
+  candidate-local snapshots.
+- Static scans, import/mutation boundaries, runtime guards, metadata validation,
+  and review records before simulation.
+- Fail closed when live NAT execution, succeeded traces, redaction checks, or
+  schema-valid artifacts are missing for agent-authored outputs.
+
+Out of scope:
+
+- Agent calls inside simulator, rollout, training, or evaluator hot paths.
+- Candidate edits to simulator, graph/config schema, demand, lead-time, supplier,
+  rationing, cost, reward, KPI, rollout, or transition semantics.
+
+Primary references:
+
+- `src/inventory_lab/discovery/nat_runner.py`
+- `src/inventory_lab/discovery/nat_tools.py`
+- `src/inventory_lab/discovery/ideas.py`
+- `src/inventory_lab/discovery/planning.py`
+- `src/inventory_lab/discovery/task_packets.py`
+- `src/inventory_lab/discovery/review.py`
+- `src/inventory_lab/discovery/static_scan.py`
+- `src/inventory_lab/discovery/runtime_guard.py`
+- `tests/regression/test_discovery_nat_config.py`
+- `tests/regression/test_discovery_task_packets.py`
+- `tests/regression/test_discovery_review.py`
+
+Acceptance:
+
+- Agent-authored artifacts have schema-valid outputs and succeeded traces.
+- Review/static gates block unsafe candidates before simulation.
+- Candidate-visible context excludes hidden promotion seeds and evaluator
+  internals.
+
+Validation:
+
+- `uv run python -m pytest tests/regression/test_discovery_nat_config.py tests/regression/test_discovery_task_packets.py tests/regression/test_discovery_review.py tests/unit/test_discovery_runtime_guard.py`
+- `uv run python -m ruff check src/ tests/`
+
+## Phase 4 - Evaluation, Scientific Diagnosis, And Repair `[ ]`
+
+Objective: make every evaluated candidate produce structured evidence and a
+diagnosis that drives targeted repair or selection.
+
+In scope:
+
+- Structured diagnosis for each evaluated candidate.
+- Distinguish `better_score` from `credible_scientific_improvement`.
+- Categorize failures, near misses, reward-hacking attempts, interesting
+  failures, and KPI tradeoffs.
+- Route targeted repair packets before generating unrelated new candidates.
+- Update solution memory with redacted, reproducible evidence.
+
+Out of scope:
+
+- Final promotion decisions.
+- Ranking by shaped rewards or proxy metrics for final claims.
+- Exposing held-out promotion seed IDs or per-seed traces.
+
+Primary references:
+
+- `src/inventory_lab/discovery/evaluator.py`
+- `src/inventory_lab/discovery/analysis.py`
+- `src/inventory_lab/discovery/solution_db.py`
+- `src/inventory_lab/discovery/artifacts.py`
+- `src/inventory_lab/discovery/baseline.py`
+- `tests/regression/test_discovery_evaluator.py`
+- `tests/regression/test_discovery_analysis.py`
+- `tests/regression/test_discovery_baseline.py`
+
+Acceptance:
+
+- Every evaluated candidate has score artifacts, gate status, failure category or
+  pass evidence, and diagnosis.
+- Solution memory records are append-only, redacted, and reproducible.
+- Baseline and trivial-policy comparisons anchor improvement claims.
+
+Validation:
+
+- `uv run python -m pytest tests/regression/test_discovery_evaluator.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_baseline.py tests/regression/test_discovery_artifacts.py`
+- `uv run python -m ruff check src/ tests/`
+
+## Phase 5 - Promotion Package And Human Gate `[ ]`
+
+Objective: prepare promotion-readiness material while preserving explicit human
+approval as the only promotion mechanism.
+
+In scope:
+
+- Promotion package drafting with held-out evidence, baseline comparison,
+  trivial-policy comparison, reproducibility notes, ablation plan, KPI guardrail
+  review, risks, and validation commands.
+- Blocks for missing evidence, hidden-seed leaks, failed redaction, failed review,
+  missing ablations, or missing human decision.
+- Human decision recording only through explicit human interaction paths.
+
+Out of scope:
+
+- Automation-created `HumanDecisionRecord` artifacts.
+- Automated `champion` or `human_accepted` status.
+- Automated PR approval, merge, or simulator/evaluator semantic changes.
+
+Primary references:
+
+- `src/inventory_lab/discovery/promotion.py`
+- `src/inventory_lab/discovery/human_interaction.py`
+- `src/inventory_lab/discovery/models.py`
+- `src/inventory_lab/researcher_ui/artifact_browser.py`
+- `tests/regression/test_discovery_human_interaction.py`
+- `tests/smoke/test_artifact_browser.py`
+
+Acceptance:
+
+- Promotion package generation is allowed only when evidence and redaction gates
+  pass.
+- Human decisions require explicit human-provided records.
+- Automation cannot mark candidates as champion or human accepted.
+
+Validation:
+
+- `uv run python -m pytest tests/regression/test_discovery_human_interaction.py tests/smoke/test_artifact_browser.py`
+- `uv run python -m ruff check src/ tests/`
+
+## Phase 6 - Scale, Reproducibility, And Operations Hardening `[ ]`
+
+Objective: harden unattended discovery for scaled scenarios and reproducible
+operations.
+
+In scope:
+
+- TS1 ranking as the first discovery target and TS2 as the scaled finalist or
+  stress gate.
+- Artifact manifests sufficient to rerun without chat history.
+- GPU-native rollout checks for simulator-facing and candidate-facing paths.
+- Operational docs for unattended runs, resumes, failure triage, and promotion
+  review handoff.
+
+Out of scope:
+
+- New simulator semantics without an explicit simulator-modeling phase.
+- Multi-node candidate training unless separately approved and governed by
+  `docs/multi_node.md`.
+
+Primary references:
+
+- `tests/performance/test_ts1_structure.py`
+- `tests/performance/test_ts2_structure.py`
+- `tests/performance/test_rollout.py`
+- `docs/simulator_tests.md`
+- `docs/training_rules.md`
+- `docs/multi_node.md`
+- `docs/researcher_ui_contract.md`
+
+Acceptance:
+
+- TS1/TS2 gates are wired and documented for discovery decisions.
+- Reproducibility artifacts include resolved configs, seeds, hardware, metrics,
+  failures, candidates, prompts, traces, and reports.
+- GPU-sensitive behavior avoids hidden synchronization and CPU fallbacks in
+  rollout hot paths.
+
+Validation:
+
+- `uv run python -m pytest tests/performance/test_ts1_structure.py tests/performance/test_ts2_structure.py tests/performance/test_rollout.py`
+- `uv run python -m pytest -m "not gpu and not slow"`
+- `uv run python -m ruff check src/ tests/`
