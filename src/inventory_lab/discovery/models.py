@@ -7,6 +7,7 @@ transition, reward, cost, feasibility, or KPI semantics.
 
 from __future__ import annotations
 
+from pathlib import PurePosixPath
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -58,12 +59,42 @@ NatEndpointClass = Literal[
 NatTraceStatus = Literal["disabled", "fallback", "planned", "succeeded", "failed"]
 NatRedactionStatus = Literal["passed", "failed", "not_scanned"]
 HumanDecision = Literal["accepted", "rejected"]
+OpenCodeRunStatus = Literal["succeeded", "failed", "timeout", "rejected"]
+
+_REQUIRED_OPENCODE_OUTPUT_KEYS = (
+    "candidate_module",
+    "candidate_metadata",
+    "run_log",
+    "file_hash_manifest",
+)
 
 
 def _non_empty_text(value: str) -> str:
     if not value.strip():
         raise ValueError("text fields must not be empty")
     return value
+
+
+def _non_empty_string_map(value: dict[str, str], field_name: str) -> None:
+    if not value:
+        raise ValueError(f"{field_name} must not be empty")
+    for key, item in value.items():
+        _non_empty_text(key)
+        _non_empty_text(item)
+
+
+def _non_empty_string_list(value: list[str], field_name: str) -> None:
+    if not value:
+        raise ValueError(f"{field_name} must not be empty")
+    for item in value:
+        _non_empty_text(item)
+
+
+def _relative_artifact_path(value: str, field_name: str) -> None:
+    _non_empty_text(value)
+    path = PurePosixPath(value)
+    if path.is_absolute() or ".." in path.parts:
+        raise ValueError(f"{field_name} must be a relative artifact path")
 
 
 class GateResult(BaseModel):
@@ -390,6 +421,245 @@ class CodingTaskPacket(BaseModel):
         if not self.allowed_mutation_surface:
             raise ValueError("allowed_mutation_surface must not be empty")
         return self
+
+
+class OpenCodeJobManifest(BaseModel):
+    """Strict handoff manifest for one repo-owned OpenCode invocation.
+
+    The manifest is provenance and execution intent only. It cannot define
+    simulator transitions, scoring, baselines, or promotion evidence.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    manifest_id: str
+    created_at: str
+    task_packet_id: str
+    prompt_hash: str
+    input_artifact_hashes: dict[str, str]
+    coding_agent_profile: str
+    run_dir: str
+    workspace_path: str
+    timeout_sec: int
+    command_template_hash: str
+    redaction_status: NatRedactionStatus
+    required_outputs: dict[str, str]
+    allowed_output_paths: list[str]
+    output_hashes: dict[str, str] = Field(default_factory=dict)
+    validation_intent: dict[str, Any]
+    opencode_session_output_required: Literal[True] = True
+
+    @model_validator(mode="after")
+    def manifest_fields_are_valid(self) -> OpenCodeJobManifest:
+        for value in (
+            self.manifest_id,
+            self.created_at,
+            self.task_packet_id,
+            self.prompt_hash,
+            self.coding_agent_profile,
+            self.run_dir,
+            self.workspace_path,
+            self.command_template_hash,
+        ):
+            _non_empty_text(value)
+        _non_empty_string_map(self.input_artifact_hashes, "input_artifact_hashes")
+        if self.timeout_sec <= 0:
+            raise ValueError("timeout_sec must be positive")
+        if self.redaction_status != "passed":
+            raise ValueError("OpenCode job manifests require redaction_status='passed'")
+        if not self.validation_intent:
+            raise ValueError("validation_intent must not be empty")
+
+        missing = sorted(set(_REQUIRED_OPENCODE_OUTPUT_KEYS) - set(self.required_outputs))
+        if missing:
+            raise ValueError(f"required_outputs missing keys: {missing}")
+        allowed = set(self.allowed_output_paths)
+        _non_empty_string_list(self.allowed_output_paths, "allowed_output_paths")
+        for path in self.allowed_output_paths:
+            _relative_artifact_path(path, "allowed_output_paths")
+        for key, path in self.required_outputs.items():
+            _non_empty_text(key)
+            _relative_artifact_path(path, f"required_outputs.{key}")
+            if path not in allowed:
+                raise ValueError(f"required output path is not allowlisted: {path}")
+        _non_empty_string_map(self.output_hashes, "output_hashes")
+        return self
+
+
+class CandidateWorkspaceOutputSummary(BaseModel):
+    """Accepted outputs from a controlled OpenCode candidate workspace."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    output_summary_id: str
+    task_packet_id: str
+    prompt_hash: str
+    input_artifact_hashes: dict[str, str]
+    coding_agent_profile: str
+    run_dir: str
+    workspace_path: str
+    timeout_sec: int
+    command_template_hash: str
+    redaction_status: NatRedactionStatus
+    candidate_module_path: str
+    candidate_metadata_path: str
+    run_log_path: str
+    file_hash_manifest_path: str
+    opencode_session_output_reference: str
+    opencode_session_output_hash: str
+    validation_intent: dict[str, Any]
+    accepted_output_paths: list[str]
+    output_hashes: dict[str, str]
+
+    @model_validator(mode="after")
+    def output_summary_fields_are_valid(self) -> CandidateWorkspaceOutputSummary:
+        for value in (
+            self.output_summary_id,
+            self.task_packet_id,
+            self.prompt_hash,
+            self.coding_agent_profile,
+            self.run_dir,
+            self.workspace_path,
+            self.command_template_hash,
+            self.opencode_session_output_reference,
+            self.opencode_session_output_hash,
+        ):
+            _non_empty_text(value)
+        _non_empty_string_map(self.input_artifact_hashes, "input_artifact_hashes")
+        _non_empty_string_map(self.output_hashes, "output_hashes")
+        _non_empty_string_list(self.accepted_output_paths, "accepted_output_paths")
+        if self.timeout_sec <= 0:
+            raise ValueError("timeout_sec must be positive")
+        if self.redaction_status != "passed":
+            raise ValueError("accepted workspace outputs require redaction_status='passed'")
+        if not self.validation_intent:
+            raise ValueError("validation_intent must not be empty")
+
+        required_paths = [
+            self.candidate_module_path,
+            self.candidate_metadata_path,
+            self.run_log_path,
+            self.file_hash_manifest_path,
+        ]
+        accepted = set(self.accepted_output_paths)
+        for path in self.accepted_output_paths:
+            _relative_artifact_path(path, "accepted_output_paths")
+        for path in required_paths:
+            _relative_artifact_path(path, "required workspace output")
+            if path not in accepted:
+                raise ValueError(f"required workspace output was not accepted: {path}")
+            if path not in self.output_hashes:
+                raise ValueError(f"required workspace output missing hash: {path}")
+        return self
+
+
+class OpenCodeRunRecord(BaseModel):
+    """Result record for one OpenCode harness attempt."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    run_record_id: str
+    manifest_id: str
+    task_packet_id: str
+    prompt_hash: str
+    input_artifact_hashes: dict[str, str]
+    coding_agent_profile: str
+    run_dir: str
+    workspace_path: str
+    timeout_sec: int
+    command_template_hash: str
+    redaction_status: NatRedactionStatus
+    status: OpenCodeRunStatus
+    started_at: str
+    completed_at: str
+    exit_code: int | None = None
+    timeout_exceeded: bool = False
+    run_log_path: str
+    file_hash_manifest_path: str
+    opencode_session_output_reference: str
+    opencode_session_output_hash: str
+    validation_intent: dict[str, Any]
+    accepted_output_paths: list[str] = Field(default_factory=list)
+    output_hashes: dict[str, str] = Field(default_factory=dict)
+    output_summary: CandidateWorkspaceOutputSummary | None = None
+    failure_category: FailureCategory | None = None
+    failure_reason: str | None = None
+
+    @model_validator(mode="after")
+    def run_record_fields_are_valid(self) -> OpenCodeRunRecord:
+        for value in (
+            self.run_record_id,
+            self.manifest_id,
+            self.task_packet_id,
+            self.prompt_hash,
+            self.coding_agent_profile,
+            self.run_dir,
+            self.workspace_path,
+            self.command_template_hash,
+            self.started_at,
+            self.completed_at,
+            self.run_log_path,
+            self.file_hash_manifest_path,
+            self.opencode_session_output_reference,
+            self.opencode_session_output_hash,
+        ):
+            _non_empty_text(value)
+        _non_empty_string_map(self.input_artifact_hashes, "input_artifact_hashes")
+        if self.timeout_sec <= 0:
+            raise ValueError("timeout_sec must be positive")
+        if not self.validation_intent:
+            raise ValueError("validation_intent must not be empty")
+        _relative_artifact_path(self.run_log_path, "run_log_path")
+        _relative_artifact_path(self.file_hash_manifest_path, "file_hash_manifest_path")
+        for path in self.accepted_output_paths:
+            _relative_artifact_path(path, "accepted_output_paths")
+
+        if self.status == "succeeded":
+            if self.exit_code != 0:
+                raise ValueError("succeeded OpenCode runs require exit_code=0")
+            if self.timeout_exceeded:
+                raise ValueError("succeeded OpenCode runs cannot exceed timeout")
+            if self.redaction_status != "passed":
+                raise ValueError("succeeded OpenCode runs require redaction_status='passed'")
+            _non_empty_string_map(self.output_hashes, "output_hashes")
+            _non_empty_string_list(self.accepted_output_paths, "accepted_output_paths")
+            if self.output_summary is None:
+                raise ValueError("succeeded OpenCode runs require output_summary")
+            self._validate_output_summary_matches_run()
+        elif self.failure_reason is None:
+            raise ValueError("failed, timeout, and rejected OpenCode runs require failure_reason")
+        return self
+
+    def _validate_output_summary_matches_run(self) -> None:
+        assert self.output_summary is not None
+        comparable = (
+            "task_packet_id",
+            "prompt_hash",
+            "input_artifact_hashes",
+            "coding_agent_profile",
+            "run_dir",
+            "workspace_path",
+            "timeout_sec",
+            "command_template_hash",
+            "redaction_status",
+            "validation_intent",
+            "accepted_output_paths",
+            "output_hashes",
+            "run_log_path",
+            "file_hash_manifest_path",
+            "opencode_session_output_reference",
+            "opencode_session_output_hash",
+        )
+        mismatched = [
+            field
+            for field in comparable
+            if getattr(self, field) != getattr(self.output_summary, field)
+        ]
+        if mismatched:
+            raise ValueError(f"output_summary does not match run record: {mismatched}")
 
 
 class ReviewRecord(BaseModel):
@@ -759,6 +1029,7 @@ __all__ = [
     "CandidateMetadata",
     "CandidateRecord",
     "CandidateStatus",
+    "CandidateWorkspaceOutputSummary",
     "CodingTaskPacket",
     "DiscoveryScore",
     "DiscoveryScoreStatus",
@@ -776,6 +1047,9 @@ __all__ = [
     "NatRedactionStatus",
     "NatTraceRecord",
     "NatTraceStatus",
+    "OpenCodeJobManifest",
+    "OpenCodeRunRecord",
+    "OpenCodeRunStatus",
     "ReviewRecord",
     "ReviewRecordStatus",
     "SelectorDecision",

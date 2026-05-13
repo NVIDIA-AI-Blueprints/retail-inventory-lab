@@ -2,13 +2,13 @@
 
 ## Current Phase
 
-**Current Phase: Phase 0 - Plan and docs alignment [x]**
+**Current Phase: Phase 1 - Artifact contracts [x]**
 
 For this OpenCode/NAT candidate harness roadmap, `PLAN.md` is the canonical
 current-phase source.
 
-Phase 0 is complete. Next roadmap phase waiting for explicit human approval:
-Phase 1 - Artifact contracts.
+Phase 1 is complete. Next roadmap phase waiting for explicit human approval:
+Phase 2 - Controlled workspace and OpenCode harness.
 
 Status convention:
 
@@ -128,7 +128,7 @@ Known gaps:
 - No OpenCode harness implementation exists yet.
 - No live NAT/OpenCode smoke has been run.
 
-### [ ] Phase 1 - Artifact contracts
+### [x] Phase 1 - Artifact contracts
 
 Define strict artifact schemas for the OpenCode implementation boundary.
 
@@ -144,15 +144,27 @@ Planned work:
 - Preserve the existing `CodingTaskPacket` contract and extend only where a
   strict artifact field is genuinely needed.
 
+Completion note:
+
+- Completed on 2026-05-13. Added strict Pydantic artifact contracts for
+  `OpenCodeJobManifest`, `OpenCodeRunRecord`, and
+  `CandidateWorkspaceOutputSummary`; tied OpenCode records to task packet,
+  prompt hash, input hashes, coding agent profile, run/workspace paths, timeout,
+  command template hash, redaction status, validation intent, and output
+  hashes; preserved the existing `CodingTaskPacket` contract.
+
 Validation commands:
 
 - `uv run python -m pytest tests/regression/test_discovery_task_packets.py -v`
 - `uv run python -m pytest tests/regression/test_discovery_nat_config.py -v`
+- `uv run python -m pytest tests/regression/test_discovery_artifacts.py -v`
 - `uv run python -m ruff check src/ tests/`
 
 Known gaps:
 
 - Live OpenCode is not required for this phase.
+- No controlled workspace or OpenCode invocation harness exists yet; that is
+  Phase 2.
 
 ### [ ] Phase 2 - Controlled workspace and OpenCode harness
 

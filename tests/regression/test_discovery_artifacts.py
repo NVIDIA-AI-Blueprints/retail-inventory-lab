@@ -20,11 +20,14 @@ from inventory_lab.discovery.models import (
     CandidateBudgets,
     CandidateHashes,
     CandidateRecord,
+    CandidateWorkspaceOutputSummary,
     CodingTaskPacket,
     DiscoveryScore,
     EvaluationGateResult,
     GateResult,
     IdeaRecord,
+    OpenCodeJobManifest,
+    OpenCodeRunRecord,
     ReviewRecord,
     SelectorDecision,
     SolutionDatabaseRecord,
@@ -117,6 +120,109 @@ def _task_packet() -> CodingTaskPacket:
         task_packet_hash="hash-task",
         prompt_hash="hash-prompt",
         input_artifact_hashes={"baseline_pack_001": "hash-pack"},
+    )
+
+
+def _opencode_required_output_paths() -> dict[str, str]:
+    return {
+        "candidate_module": "candidate.py",
+        "candidate_metadata": "candidate_metadata.json",
+        "run_log": "run/opencode.log",
+        "file_hash_manifest": "run/file_hashes.json",
+    }
+
+
+def _opencode_output_summary() -> CandidateWorkspaceOutputSummary:
+    required_paths = _opencode_required_output_paths()
+    accepted_paths = [
+        required_paths["candidate_module"],
+        required_paths["candidate_metadata"],
+        required_paths["run_log"],
+        required_paths["file_hash_manifest"],
+        "notes.md",
+    ]
+    return CandidateWorkspaceOutputSummary(
+        output_summary_id="workspace_outputs_001",
+        task_packet_id="task_001",
+        prompt_hash="hash-prompt",
+        input_artifact_hashes={"task_packets/task_001.json": "hash-task"},
+        coding_agent_profile="openai/openai/gpt-5.5",
+        run_dir="artifacts/discovery/run_001",
+        workspace_path="artifacts/discovery/run_001/workspaces/task_001",
+        timeout_sec=300,
+        command_template_hash="hash-command-template",
+        redaction_status="passed",
+        candidate_module_path=required_paths["candidate_module"],
+        candidate_metadata_path=required_paths["candidate_metadata"],
+        run_log_path=required_paths["run_log"],
+        file_hash_manifest_path=required_paths["file_hash_manifest"],
+        opencode_session_output_reference="opencode/session_001.json",
+        opencode_session_output_hash="hash-session-output",
+        validation_intent={
+            "review": "inventory-lab discover-review",
+            "evaluation": "inventory-lab discover-evaluate",
+        },
+        accepted_output_paths=accepted_paths,
+        output_hashes={
+            required_paths["candidate_module"]: "hash-candidate",
+            required_paths["candidate_metadata"]: "hash-metadata",
+            required_paths["run_log"]: "hash-run-log",
+            required_paths["file_hash_manifest"]: "hash-file-manifest",
+            "notes.md": "hash-notes",
+        },
+    )
+
+
+def _opencode_job_manifest() -> OpenCodeJobManifest:
+    required_paths = _opencode_required_output_paths()
+    return OpenCodeJobManifest(
+        manifest_id="opencode_job_001",
+        created_at=NOW,
+        task_packet_id="task_001",
+        prompt_hash="hash-prompt",
+        input_artifact_hashes={"task_packets/task_001.json": "hash-task"},
+        coding_agent_profile="openai/openai/gpt-5.5",
+        run_dir="artifacts/discovery/run_001",
+        workspace_path="artifacts/discovery/run_001/workspaces/task_001",
+        timeout_sec=300,
+        command_template_hash="hash-command-template",
+        redaction_status="passed",
+        required_outputs=required_paths,
+        allowed_output_paths=[*required_paths.values(), "notes.md"],
+        output_hashes={"prompt.md": "hash-prompt-artifact"},
+        validation_intent={
+            "review": "inventory-lab discover-review",
+            "evaluation": "inventory-lab discover-evaluate",
+        },
+    )
+
+
+def _opencode_run_record() -> OpenCodeRunRecord:
+    summary = _opencode_output_summary()
+    return OpenCodeRunRecord(
+        run_record_id="opencode_run_001",
+        manifest_id="opencode_job_001",
+        task_packet_id=summary.task_packet_id,
+        prompt_hash=summary.prompt_hash,
+        input_artifact_hashes=summary.input_artifact_hashes,
+        coding_agent_profile=summary.coding_agent_profile,
+        run_dir=summary.run_dir,
+        workspace_path=summary.workspace_path,
+        timeout_sec=summary.timeout_sec,
+        command_template_hash=summary.command_template_hash,
+        redaction_status=summary.redaction_status,
+        status="succeeded",
+        started_at=NOW,
+        completed_at=NOW,
+        exit_code=0,
+        run_log_path=summary.run_log_path,
+        file_hash_manifest_path=summary.file_hash_manifest_path,
+        opencode_session_output_reference=summary.opencode_session_output_reference,
+        opencode_session_output_hash=summary.opencode_session_output_hash,
+        validation_intent=summary.validation_intent,
+        accepted_output_paths=summary.accepted_output_paths,
+        output_hashes=summary.output_hashes,
+        output_summary=summary,
     )
 
 
@@ -245,6 +351,17 @@ def test_phase1_records_round_trip_through_json_store(tmp_path: Path) -> None:
         ("baseline/baseline_evidence_pack.json", _baseline_pack(), BaselineEvidencePack),
         ("ideas/idea_001.json", _idea_record(), IdeaRecord),
         ("task_packets/task_001.json", _task_packet(), CodingTaskPacket),
+        ("opencode/jobs/opencode_job_001.json", _opencode_job_manifest(), OpenCodeJobManifest),
+        (
+            "opencode/runs/opencode_run_001.json",
+            _opencode_run_record(),
+            OpenCodeRunRecord,
+        ),
+        (
+            "opencode/runs/opencode_run_001_outputs.json",
+            _opencode_output_summary(),
+            CandidateWorkspaceOutputSummary,
+        ),
         ("reviews/review_001.json", _review_record(), ReviewRecord),
         ("evaluations/candidate_001/gates/gate_001.json", _gate_artifact(), EvaluationGateResult),
         ("analysis/candidate_001/analysis_report.json", _analysis_report(), AnalysisReport),
@@ -343,6 +460,63 @@ def test_phase1_models_forbid_unknown_fields() -> None:
 
     with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
         IdeaRecord.model_validate(payload)
+
+
+def test_opencode_manifest_requires_redacted_allowlisted_outputs() -> None:
+    failed_redaction = _opencode_job_manifest().model_dump(mode="json")
+    failed_redaction["redaction_status"] = "failed"
+    with pytest.raises(ValidationError, match="redaction_status='passed'"):
+        OpenCodeJobManifest.model_validate(failed_redaction)
+
+    missing_output = _opencode_job_manifest().model_dump(mode="json")
+    del missing_output["required_outputs"]["candidate_metadata"]
+    with pytest.raises(ValidationError, match="required_outputs missing keys"):
+        OpenCodeJobManifest.model_validate(missing_output)
+
+    missing_hashes = _opencode_job_manifest().model_dump(mode="json")
+    missing_hashes["output_hashes"] = {}
+    with pytest.raises(ValidationError, match="output_hashes must not be empty"):
+        OpenCodeJobManifest.model_validate(missing_hashes)
+
+    escape_path = _opencode_job_manifest().model_dump(mode="json")
+    escape_path["allowed_output_paths"].append("../escape.py")
+    with pytest.raises(ValidationError, match="relative artifact path"):
+        OpenCodeJobManifest.model_validate(escape_path)
+
+
+def test_opencode_output_summary_requires_hashes_for_required_outputs() -> None:
+    payload = _opencode_output_summary().model_dump(mode="json")
+    del payload["output_hashes"][payload["candidate_module_path"]]
+
+    with pytest.raises(ValidationError, match="missing hash"):
+        CandidateWorkspaceOutputSummary.model_validate(payload)
+
+
+def test_opencode_run_record_success_requires_matching_output_summary() -> None:
+    missing_summary = _opencode_run_record().model_dump(mode="json")
+    missing_summary["output_summary"] = None
+    with pytest.raises(ValidationError, match="require output_summary"):
+        OpenCodeRunRecord.model_validate(missing_summary)
+
+    mismatched_summary = _opencode_run_record().model_dump(mode="json")
+    mismatched_summary["output_summary"]["task_packet_id"] = "task_other"
+    with pytest.raises(ValidationError, match="output_summary does not match"):
+        OpenCodeRunRecord.model_validate(mismatched_summary)
+
+
+def test_opencode_artifacts_scan_for_hidden_seed_leaks(tmp_path: Path) -> None:
+    store = DiscoveryArtifactStore(tmp_path)
+    leaking = _opencode_job_manifest().model_copy(
+        update={"validation_intent": {"summary": "do not expose hidden seed 999991"}}
+    )
+
+    with pytest.raises(DiscoveryArtifactSeedLeakError, match="999991"):
+        store.write_json(
+            "opencode/jobs/opencode_job_001.json",
+            leaking,
+            scan_for_seed_leaks=True,
+            hidden_seed_ids=[999991],
+        )
 
 
 def test_existing_score_record_and_runner_artifacts_still_load(tmp_path: Path) -> None:
