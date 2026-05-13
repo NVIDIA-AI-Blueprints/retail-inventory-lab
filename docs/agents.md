@@ -51,9 +51,10 @@ Forbidden without an explicit simulator-modeling phase:
 
 ## Current Scope
 
-The current phase, phase status, and next-phase gate live in `PLAN.md`. Read
-`PLAN.md` before agent-facing work and work only on the phase marked current
-unless a human explicitly approves moving forward.
+The current phase, phase status, and next-phase gate for the OpenCode/NAT
+candidate harness live in `PLAN.md`. Read `PLAN.md` before agent-facing work
+and work only on the phase marked current unless a human explicitly approves
+moving forward.
 
 The Phase 0 discovery contract lives in
 `docs/algorithmic-discovery/discovery-subsystem.md`. Agent-facing discovery
@@ -129,6 +130,32 @@ Use NeMo Agent Toolkit as the required orchestration layer for multi-agent
 discovery workflows. NAT workflow `llms` entries bind to the remote model
 profiles above, and workflow functions/tools consume explicit artifacts and
 configs rather than hidden chat state.
+
+OpenCode is the configured coding boundary for candidate-local implementation
+and repair. The default coding profile is:
+
+```yaml
+coding_agent_profile: openai/openai/gpt-5.5
+```
+
+NAT may plan candidates, prepare task packets, write OpenCode job manifests,
+and record harness results through narrow registered functions. It must not
+execute arbitrary shell commands, write candidate code directly, synthesize
+native fallback candidates when live NAT/OpenCode execution is unavailable, or
+score/promote candidates.
+
+The repo-owned OpenCode harness is the only supported path for invoking
+OpenCode. The harness supplies a controlled candidate workspace, constrained
+environment, explicit timeout, fixed command shape, and output allowlist before
+copying accepted outputs into the discovery artifact store. OpenCode may edit
+candidate-local files in that workspace only. It is not a simulator,
+evaluator, baseline, KPI, seed, graph/config, reward, cost, rollout, or
+promotion authority.
+
+OpenCode-visible prompts, job manifests, traces, logs, and candidate files may
+include redacted search or validation summaries, but they must not include
+hidden promotion seed IDs, hidden stress scenario details, ambient credentials,
+or candidate-invisible artifact paths.
 
 Preserve NIM or other self-hosted serving as an optional alternative for
 environments that need private model serving, access control, or deployment

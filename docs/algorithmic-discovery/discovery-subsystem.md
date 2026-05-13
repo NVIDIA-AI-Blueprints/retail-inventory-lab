@@ -140,6 +140,55 @@ snapshot-pinned `PYTHONPATH`, and OS-level `resource.setrlimit` for CPU time,
 address space, and file size. Stretch isolation can replace the minimum posture
 only when it preserves GPU rollout semantics and artifact reproducibility.
 
+## OpenCode Candidate Workspace And Handoff
+
+The OpenCode/NAT harness roadmap is governed by `PLAN.md`; this section defines
+the candidate workspace and artifact handoff contract that later phases must
+implement.
+
+NAT is the orchestration boundary. It may prepare a `CodingTaskPacket`, write a
+strict OpenCode job manifest, and record the harness result through registered
+functions with schema-validated inputs and outputs. NAT must not execute
+arbitrary shell commands, generate candidate source as a native fallback, run
+rollouts, assign seeds, compare baselines, score candidates, or approve
+promotion.
+
+OpenCode is the coding boundary. The default candidate coding profile is:
+
+```yaml
+coding_agent_profile: openai/openai/gpt-5.5
+```
+
+The repo-owned harness is the validation boundary between NAT and OpenCode. It
+creates a controlled candidate workspace from explicit artifacts only:
+
+- a redacted task packet and prompt artifact
+- candidate metadata template with the MDP declaration
+- candidate scaffold or allowed candidate-local files
+- approved config snapshots and search/validation summaries
+- no hidden promotion seed IDs, hidden stress configs, evaluator internals,
+  ambient credentials, or candidate-invisible artifact paths
+
+OpenCode may edit only allowlisted candidate-local outputs in the controlled
+workspace. The initial output contract is:
+
+- `candidate.py` or the configured candidate module path
+- candidate metadata matching the required MDP declaration
+- optional candidate-local config or notes allowed by the job manifest
+- run/session output captured by the harness
+- file-hash manifest for every accepted output
+
+The harness must reject path traversal, symlinks, forbidden imports, invalid
+metadata, hidden seed leaks, missing required outputs, non-allowlisted file
+edits, and source-tree side effects. Accepted outputs are hashed and copied
+into `artifacts/discovery/<run_id>/<candidate_id>/` before existing
+`discover-review` and `discover-evaluate` paths see them.
+
+The evaluator remains the only owner of simulator construction, reset, rollout,
+baseline comparison, seed assignment, score JSON, candidate records, KPI
+decomposition, and promotion evidence. An OpenCode-produced candidate is merely
+an attempted candidate artifact until review and evaluator gates pass.
+
 ## Candidate API Boundary
 
 The first evaluator supports a direct policy API:
@@ -545,6 +594,11 @@ approve, merge, or redefine simulator semantics.
 Phase 0 is complete only when:
 
 - `PLAN.md` names this spec and Phase 0 acceptance traces to its sections.
+- `PLAN.md` records the OpenCode/NAT harness roadmap, current-phase source, and
+  default `coding_agent_profile`.
+- `docs/agents.md` describes OpenCode as the repo-harness coding profile, not a
+  simulator or evaluator authority.
+- This spec documents the candidate workspace and artifact handoff contract.
 - `README.md`, `docs/README.md`, and `docs/config_schema.md` mention the
   discovery subsystem paths, CLI, artifact root, and config expectations.
 - References to deleted or retired docs are either restored as compatibility

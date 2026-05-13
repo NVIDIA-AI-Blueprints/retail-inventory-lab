@@ -2,7 +2,13 @@
 
 ## Current Phase
 
-**Current Phase: Phase 0 - Plan and docs alignment**
+**Current Phase: Phase 0 - Plan and docs alignment [x]**
+
+For this OpenCode/NAT candidate harness roadmap, `PLAN.md` is the canonical
+current-phase source.
+
+Phase 0 is complete. Next roadmap phase waiting for explicit human approval:
+Phase 1 - Artifact contracts.
 
 Status convention:
 
@@ -90,7 +96,7 @@ then invokes existing review and evaluator paths.
 
 ## Phases
 
-### [~] Phase 0 - Plan and docs alignment
+### [x] Phase 0 - Plan and docs alignment
 
 Write the roadmap into `PLAN.md` and align the documentation around the
 OpenCode/NAT boundary before implementation begins.
@@ -107,11 +113,15 @@ Planned work:
 
 Completion note:
 
-- Pending. `PLAN.md` has been drafted; docs alignment remains to be done.
+- Completed on 2026-05-13. `PLAN.md` is the current-phase source for the
+  OpenCode/NAT candidate harness; `docs/agents.md` documents OpenCode as the
+  repo-harness coding boundary using `coding_agent_profile:
+  openai/openai/gpt-5.5`; `docs/algorithmic-discovery/discovery-subsystem.md`
+  documents the controlled candidate workspace and artifact handoff contract.
 
 Validation commands:
 
-- Not run yet. This phase is documentation-only.
+- `uv run python scripts/check_discovery_docs.py`
 
 Known gaps:
 
@@ -280,8 +290,8 @@ Known gaps:
 
 ## Acceptance Criteria
 
-- `PLAN.md` is populated and only Phase 0 is marked in progress until docs are
-  aligned.
+- `PLAN.md` is populated, Phase 0 docs alignment is complete, and no future
+  implementation phase is marked in progress before explicit approval.
 - The eventual harness can run a fake OpenCode implementation end to end and
   produce review/evaluator artifacts.
 - Live OpenCode execution is config/env driven, traceable, and fail-closed.
