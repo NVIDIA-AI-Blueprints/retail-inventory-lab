@@ -1,0 +1,298 @@
+{
+  "base_input_hashes": {
+    "configs/demand/normal_iid_ts1.yaml": "8de20ee64c5dd308def5be0c0feb64621b5e3bc20ed9d3ab06f65528ac991a05",
+    "configs/experiments/ts1_experiment.yaml": "d430eaca30807f65ed61fccd4a819e6a68127e11c1a3197b7727f5f431a8c07a",
+    "configs/networks/test_structure_1/compiled_capacity_constraint_members.csv": "a1fa8ba9643f788dee38f809ba5a39e028399077c800d50afdcfab0e816d8a97",
+    "configs/networks/test_structure_1/compiled_capacity_constraints.csv": "9ebcc5a5591deb08a4a882c06c4ffa0646bf23b63adb5a522353ab54ce332f56",
+    "configs/networks/test_structure_1/compiled_edge_skus.csv": "06bc012ff0d7ecc9ce22c00c748007993052f5ce1cb742990e88fa71818cbe52",
+    "configs/networks/test_structure_1/compiled_edges.csv": "6503b5ab91ae88e31ca643ef34cc2b16931844d64d64db11f8243562e505dc8a",
+    "configs/networks/test_structure_1/compiled_graphs.csv": "c8723ed533ee980b9d8801437716588e803811ce3ebad7684b02db9ad6842367",
+    "configs/networks/test_structure_1/compiled_nodes.csv": "e84ad7777c0cbe7d9729883e2de3d4c30e04d807a34560080f8009a5c5adfa9e",
+    "configs/policies/ss_policy_ts1.yaml": "0170ed3aeeca81d65d7ff7850fea9ba2604cd67da29093f9a65d92b1497cf89e"
+  },
+  "base_sku_count": 40,
+  "benchmark": "ts1_ss_sku_sweep",
+  "benchmark_command": [
+    "scripts/benchmark_ts1_ss_sku_sweep.py",
+    "--generated-dir",
+    "UPDATED_RESULTS/generated",
+    "--output-dir",
+    "UPDATED_RESULTS/results",
+    "--execution-mode",
+    "gpu_8x_concurrent",
+    "--sku-counts",
+    "50",
+    "250",
+    "500",
+    "--episode-counts",
+    "1000",
+    "5000",
+    "10000",
+    "--episode-horizon",
+    "90",
+    "--num-envs",
+    "128",
+    "--global-num-envs",
+    "196608",
+    "--warmups",
+    "1",
+    "--repeats",
+    "3",
+    "--skip-existing",
+    "--finalize-only"
+  ],
+  "benchmark_settings": {
+    "cpu_num_envs": 128,
+    "cpu_timeout_seconds": 7200.0,
+    "cuda_timeout_seconds": 1800.0,
+    "gpu_global_num_envs": 196608,
+    "gpu_per_rank_num_envs": 24576,
+    "gpu_world_size": 8
+  },
+  "closeout_artifacts": {
+    "gpu_memory_heatmap": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/results/figures/gpu_memory_heatmap.png",
+    "median_seconds": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/results/figures/median_seconds.png",
+    "phase7_results_review": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/results/phase7_results_review.md",
+    "speedup_curve": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/results/figures/speedup_curve.png",
+    "speedup_heatmap": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/results/figures/speedup_heatmap.png"
+  },
+  "closeout_file_hashes": {
+    "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/results/figures/gpu_memory_heatmap.png": "248a2bacefc7be1823fe39cab27e0583dda8c0cec91886a3d1ca89673e985605",
+    "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/results/figures/median_seconds.png": "589cbfbf9e43bc37780816f13b8d17ad07a8fc07e9680e5e702a70e4b472e946",
+    "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/results/figures/speedup_curve.png": "80dc97b8a02c272d5701fb9a95b3e1da6e4b51fba2f46dea6634f4b65a0f82bb",
+    "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/results/figures/speedup_heatmap.png": "a9c84ed7bbdde7d41d68889441f2fec3abdbd13def8ea4e19682fa83c80ebf6e",
+    "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/results/phase7_results_review.md": "4b79df0cefa0329c73d18586baeebc449ae5cfa4162567d3f0fea039ef863172"
+  },
+  "command": [
+    "scripts/benchmark_ts1_ss_sku_sweep.py",
+    "--generated-dir",
+    "UPDATED_RESULTS/generated",
+    "--output-dir",
+    "UPDATED_RESULTS/results",
+    "--execution-mode",
+    "gpu_8x_concurrent",
+    "--sku-counts",
+    "50",
+    "250",
+    "500",
+    "--episode-counts",
+    "1000",
+    "5000",
+    "10000",
+    "--episode-horizon",
+    "90",
+    "--num-envs",
+    "128",
+    "--global-num-envs",
+    "196608",
+    "--warmups",
+    "1",
+    "--repeats",
+    "3",
+    "--skip-existing",
+    "--finalize-only"
+  ],
+  "dirty_worktree": true,
+  "generated_dir": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated",
+  "generator_command": [
+    "scripts/generate_ts1_sku_sweep.py",
+    "--output-dir",
+    "UPDATED_RESULTS/generated",
+    "--sku-counts",
+    "50",
+    "250",
+    "500"
+  ],
+  "generator_settings": {
+    "force": false,
+    "generated_sku_start": 1001,
+    "template_mapping": "1001 + ((generated_sku_id - 1001) % 40)"
+  },
+  "git_sha": "f7c748b69c2d8355c2038f54689b1de068f73a32",
+  "hardware_metadata": {
+    "cpu_count": 200,
+    "cuda_available": true,
+    "cuda_device_count": 8,
+    "cuda_devices": [
+      {
+        "index": 0,
+        "major": 8,
+        "minor": 0,
+        "multi_processor_count": 108,
+        "name": "NVIDIA A100-SXM4-80GB",
+        "total_memory_bytes": 84974239744
+      },
+      {
+        "index": 1,
+        "major": 8,
+        "minor": 0,
+        "multi_processor_count": 108,
+        "name": "NVIDIA A100-SXM4-80GB",
+        "total_memory_bytes": 84974239744
+      },
+      {
+        "index": 2,
+        "major": 8,
+        "minor": 0,
+        "multi_processor_count": 108,
+        "name": "NVIDIA A100-SXM4-80GB",
+        "total_memory_bytes": 84974239744
+      },
+      {
+        "index": 3,
+        "major": 8,
+        "minor": 0,
+        "multi_processor_count": 108,
+        "name": "NVIDIA A100-SXM4-80GB",
+        "total_memory_bytes": 84974239744
+      },
+      {
+        "index": 4,
+        "major": 8,
+        "minor": 0,
+        "multi_processor_count": 108,
+        "name": "NVIDIA A100-SXM4-80GB",
+        "total_memory_bytes": 84974239744
+      },
+      {
+        "index": 5,
+        "major": 8,
+        "minor": 0,
+        "multi_processor_count": 108,
+        "name": "NVIDIA A100-SXM4-80GB",
+        "total_memory_bytes": 84974239744
+      },
+      {
+        "index": 6,
+        "major": 8,
+        "minor": 0,
+        "multi_processor_count": 108,
+        "name": "NVIDIA A100-SXM4-80GB",
+        "total_memory_bytes": 84974239744
+      },
+      {
+        "index": 7,
+        "major": 8,
+        "minor": 0,
+        "multi_processor_count": 108,
+        "name": "NVIDIA A100-SXM4-80GB",
+        "total_memory_bytes": 84974239744
+      }
+    ],
+    "cuda_version": "12.4",
+    "machine": "x86_64",
+    "platform": "Linux-5.15.0-118-generic-x86_64-with-glibc2.35",
+    "processor": "x86_64",
+    "python_version": "3.11.15",
+    "torch_num_threads": 200,
+    "torch_version": "2.5.1+cu124"
+  },
+  "output_dir": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/results",
+  "phase7_review": {
+    "all_summary_rows_complete": true,
+    "best_speedup": {
+      "gpu_speedup": 72.64621781898526,
+      "num_episodes": 10000,
+      "sku_count": 50
+    },
+    "completed_at_utc": "2026-05-14T02:16:28Z",
+    "failure_count": 0,
+    "max_gpu_peak_memory_gib": 33.88119554519653,
+    "summary_rows": 9,
+    "weakest_speedup": {
+      "gpu_speedup": 2.24419566821064,
+      "num_episodes": 1000,
+      "sku_count": 500
+    }
+  },
+  "repo_root": "/home/shadeform/git/inventory-lab",
+  "result_file_hashes": {
+    "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/logs/benchmark.log": "3f28beba00ceeb52523dccbbcc6fb601786a209fc47e266d331c43e823c95c61",
+    "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/results/rank_timing_rows.jsonl": "3f0d39bcd73cb0f8c07faa834e54b60cbd91717a2a8b5c833d7785ed28407f55",
+    "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/results/summary.csv": "4ba9df25c9634b90be6122e68a23ca29c5c155a36a84e2f5352530fd23a02c29",
+    "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/results/summary.json": "f9ea68c8687ea6edb8dbd3e3c6d1150429372ef09878e4ca71630b3b181b66ab",
+    "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/results/timing_rows.jsonl": "d7f15ebf23a4f5a02cbabcf2817166755c5c57a8a933c3d4c5d59b2797049740"
+  },
+  "result_files": {
+    "benchmark_log": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/logs/benchmark.log",
+    "rank_timing_rows_jsonl": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/results/rank_timing_rows.jsonl",
+    "summary_csv": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/results/summary.csv",
+    "summary_json": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/results/summary.json",
+    "timing_rows_jsonl": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/results/timing_rows.jsonl"
+  },
+  "row_counts": {
+    "cpu_single_process:timed:success": 27,
+    "cpu_single_process:warmup:success": 9,
+    "gpu_8x_concurrent:timed:success": 27,
+    "gpu_8x_concurrent:warmup:success": 9
+  },
+  "run_id": "UPDATED_RESULTS",
+  "schema_version": "2",
+  "sku_counts": [
+    50,
+    250,
+    500
+  ],
+  "summary_rows": 9,
+  "variants": [
+    {
+      "compiled_graph_id": "ts1_sku_sweep_k050",
+      "demand_config": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_050/demand/normal_iid_ts1_k050.yaml",
+      "experiment_config": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_050/experiments/ts1_experiment_k050.yaml",
+      "file_hashes": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_050/file_hashes.json",
+      "file_hashes_sha256": "19ab918dbe59ab6fcbbb80ac28e66ae9047287117e776963d5c6af6d494d2700",
+      "graph_name": "test_structure_1_k050",
+      "network_dir": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_050/network",
+      "policy_config": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_050/policies/ss_policy_ts1_k050.yaml",
+      "sku_count": 50,
+      "sku_template_map": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_050/sku_template_map.csv",
+      "variant_dir": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_050",
+      "variant_id": "ts1_ss_sku_sweep_k050"
+    },
+    {
+      "compiled_graph_id": "ts1_sku_sweep_k250",
+      "demand_config": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_250/demand/normal_iid_ts1_k250.yaml",
+      "experiment_config": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_250/experiments/ts1_experiment_k250.yaml",
+      "file_hashes": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_250/file_hashes.json",
+      "file_hashes_sha256": "83f40808ae64c76219f5a810e83b7b309c217831cde39fa1bbce61d256301d63",
+      "graph_name": "test_structure_1_k250",
+      "network_dir": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_250/network",
+      "policy_config": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_250/policies/ss_policy_ts1_k250.yaml",
+      "sku_count": 250,
+      "sku_template_map": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_250/sku_template_map.csv",
+      "variant_dir": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_250",
+      "variant_id": "ts1_ss_sku_sweep_k250"
+    },
+    {
+      "compiled_graph_id": "ts1_sku_sweep_k500",
+      "demand_config": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_500/demand/normal_iid_ts1_k500.yaml",
+      "experiment_config": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_500/experiments/ts1_experiment_k500.yaml",
+      "file_hashes": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_500/file_hashes.json",
+      "file_hashes_sha256": "d1552749788ba49b8bc9b563a87dfc31046d89dddde60e02cfa9407dd647cdf1",
+      "graph_name": "test_structure_1_k500",
+      "network_dir": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_500/network",
+      "policy_config": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_500/policies/ss_policy_ts1_k500.yaml",
+      "sku_count": 500,
+      "sku_template_map": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_500/sku_template_map.csv",
+      "variant_dir": "/home/shadeform/git/inventory-lab/UPDATED_RESULTS/generated/k_500",
+      "variant_id": "ts1_ss_sku_sweep_k500"
+    }
+  ],
+  "workload_settings": {
+    "episode_counts": [
+      1000,
+      5000,
+      10000
+    ],
+    "episode_horizon": 90,
+    "execution_mode": "gpu_8x_concurrent",
+    "repeats": 3,
+    "seed_start": 0,
+    "sku_counts": [
+      50,
+      250,
+      500
+    ],
+    "warmups": 1
+  }
+}
