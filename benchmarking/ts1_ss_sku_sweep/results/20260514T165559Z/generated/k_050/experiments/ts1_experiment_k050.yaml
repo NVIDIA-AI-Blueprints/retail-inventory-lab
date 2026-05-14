@@ -1,0 +1,29 @@
+metadata:
+  name: ts1_ss_sku_sweep_k050
+  description: TS1-derived (s,S) SKU sweep benchmark variant with K=50; generated
+    from test_structure_1.
+  tags:
+  - test_structure_1
+  - scaling
+  - single_gpu
+  - simulator_validation
+  - sku_sweep
+  owner: jeremy
+  seed: 42
+network: benchmarking/ts1_ss_sku_sweep/results/20260514T165559Z/generated/k_050/network
+demand: benchmarking/ts1_ss_sku_sweep/results/20260514T165559Z/generated/k_050/demand/normal_iid_ts1_k050.yaml
+lead_time: configs/lead_times/stochastic_ts1.yaml
+cost: configs/costs/ts1_costs.yaml
+policy: benchmarking/ts1_ss_sku_sweep/results/20260514T165559Z/generated/k_050/policies/ss_policy_ts1_k050.yaml
+simulator: configs/simulator/gpu_batched_ts1.yaml
+training: configs/training/ppo_small_ts1.yaml
+evaluation: configs/evaluation/monte_carlo.yaml
+tracking: configs/tracking/mlflow.yaml
+execution:
+  mode: train
+  enable_training: true
+  enable_evaluation: true
+notes:
+  generated_variant: ts1_ss_sku_sweep_k050
+  generated_from: configs/experiments/ts1_experiment.yaml
+  template_rule: template_sku_id = 1001 + ((generated_sku_id - 1001) % 40)

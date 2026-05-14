@@ -78,7 +78,7 @@ where = ["src"]
 [tool.ruff]
 target-version = "py311"
 line-length = 100
-src = ["src", "tests"]
+src = ["src", "tests", "benchmarking"]
 
 [tool.ruff.lint]
 select = [
@@ -93,7 +93,7 @@ select = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["inventory_lab"]
+known-first-party = ["benchmarking", "inventory_lab"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -137,7 +137,7 @@ module = [
 disallow_untyped_calls = false
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "benchmarking"]
 addopts = "-v --tb=short"
 markers = [
     "gpu: requires CUDA GPU",

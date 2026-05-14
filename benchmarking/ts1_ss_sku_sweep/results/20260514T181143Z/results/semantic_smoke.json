@@ -1,0 +1,567 @@
+{
+  "benchmark": "ts1_ss_sku_sweep",
+  "command": [
+    "benchmarking/ts1_ss_sku_sweep/validate_ts1_sku_sweep_semantics.py",
+    "--generated-dir",
+    "benchmarking/ts1_ss_sku_sweep/results/20260514T181143Z/generated",
+    "--sku-counts",
+    "50",
+    "500",
+    "--episode-counts",
+    "16",
+    "--episode-horizon",
+    "4",
+    "--devices",
+    "cpu",
+    "cuda:0",
+    "--seed-start",
+    "0",
+    "--output",
+    "benchmarking/ts1_ss_sku_sweep/results/20260514T181143Z/results/semantic_smoke.json"
+  ],
+  "comparisons": [
+    {
+      "checks": [
+        {
+          "absolute_difference": 617.6015625,
+          "cpu_mean": 349694.798828125,
+          "cuda_mean": 350312.400390625,
+          "kpi": "total_cost",
+          "passed": false,
+          "tolerance": 34.9704798828125
+        },
+        {
+          "absolute_difference": 0.0008898377418518066,
+          "cpu_mean": 0.9525301158428192,
+          "cuda_mean": 0.9516402781009674,
+          "kpi": "fill_rate",
+          "passed": true,
+          "tolerance": 0.001095253011584282
+        },
+        {
+          "absolute_difference": 0.00028647109866142273,
+          "cpu_mean": 0.9392187669873238,
+          "cuda_mean": 0.9389322958886623,
+          "kpi": "service_level",
+          "passed": true,
+          "tolerance": 0.0010939218766987324
+        },
+        {
+          "absolute_difference": 198.015625,
+          "cpu_mean": 190293.421875,
+          "cuda_mean": 190491.4375,
+          "kpi": "holding_cost",
+          "passed": false,
+          "tolerance": 19.0303421875
+        },
+        {
+          "absolute_difference": 1118.75,
+          "cpu_mean": 73150.0,
+          "cuda_mean": 74268.75,
+          "kpi": "lost_sales_cost",
+          "passed": false,
+          "tolerance": 7.316000000000001
+        },
+        {
+          "absolute_difference": 241.9375,
+          "cpu_mean": 26944.9375,
+          "cuda_mean": 26703.0,
+          "kpi": "fixed_cost",
+          "passed": false,
+          "tolerance": 2.69549375
+        },
+        {
+          "absolute_difference": 187.625,
+          "cpu_mean": 27507.9375,
+          "cuda_mean": 27320.3125,
+          "kpi": "variable_cost",
+          "passed": false,
+          "tolerance": 2.75179375
+        },
+        {
+          "absolute_difference": 269.6011962890625,
+          "cpu_mean": 31798.5,
+          "cuda_mean": 31528.898803710938,
+          "kpi": "shipping_cost",
+          "passed": false,
+          "tolerance": 3.18085
+        },
+        {
+          "absolute_difference": 49.50390625,
+          "cpu_mean": 47573.35546875,
+          "cuda_mean": 47622.859375,
+          "kpi": "working_capital_proxy",
+          "passed": false,
+          "tolerance": 4.758335546875
+        },
+        {
+          "absolute_difference": 0.0018751509487628937,
+          "cpu_mean": 0.4109793100506067,
+          "cuda_mean": 0.40910415910184383,
+          "kpi": "inventory_turns",
+          "passed": false,
+          "tolerance": 0.0010410979310050607
+        },
+        {
+          "kpi": "var_95",
+          "passed": false,
+          "reason": "missing"
+        },
+        {
+          "kpi": "cvar_95",
+          "passed": false,
+          "reason": "missing"
+        }
+      ],
+      "cpu_device": "cpu",
+      "cuda_device": "cuda:0",
+      "episode_count": 16,
+      "passed": false,
+      "sku_count": 50
+    },
+    {
+      "checks": [
+        {
+          "absolute_difference": 3339.578125,
+          "cpu_mean": 2563532.03125,
+          "cuda_mean": 2566871.609375,
+          "kpi": "total_cost",
+          "passed": false,
+          "tolerance": 256.35420312499997
+        },
+        {
+          "absolute_difference": 0.000264190137386322,
+          "cpu_mean": 0.9527865350246429,
+          "cuda_mean": 0.9525223448872566,
+          "kpi": "fill_rate",
+          "passed": true,
+          "tolerance": 0.0010952786535024643
+        },
+        {
+          "absolute_difference": 7.812678813934326e-05,
+          "cpu_mean": 0.95551822707057,
+          "cuda_mean": 0.9555963538587093,
+          "kpi": "service_level",
+          "passed": true,
+          "tolerance": 0.001095551822707057
+        },
+        {
+          "absolute_difference": 378.796875,
+          "cpu_mean": 1429366.78125,
+          "cuda_mean": 1428987.984375,
+          "kpi": "holding_cost",
+          "passed": false,
+          "tolerance": 142.93767812500002
+        },
+        {
+          "absolute_difference": 3043.75,
+          "cpu_mean": 522712.5,
+          "cuda_mean": 525756.25,
+          "kpi": "lost_sales_cost",
+          "passed": false,
+          "tolerance": 52.27225
+        },
+        {
+          "absolute_difference": 32.8125,
+          "cpu_mean": 195476.3125,
+          "cuda_mean": 195509.125,
+          "kpi": "fixed_cost",
+          "passed": false,
+          "tolerance": 19.548631250000003
+        },
+        {
+          "absolute_difference": 258.375,
+          "cpu_mean": 193578.75,
+          "cuda_mean": 193837.125,
+          "kpi": "variable_cost",
+          "passed": false,
+          "tolerance": 19.358875
+        },
+        {
+          "absolute_difference": 383.400390625,
+          "cpu_mean": 222397.6904296875,
+          "cuda_mean": 222781.0908203125,
+          "kpi": "shipping_cost",
+          "passed": false,
+          "tolerance": 22.24076904296875
+        },
+        {
+          "absolute_difference": 94.69921875,
+          "cpu_mean": 357341.6953125,
+          "cuda_mean": 357246.99609375,
+          "kpi": "working_capital_proxy",
+          "passed": false,
+          "tolerance": 35.73516953125
+        },
+        {
+          "absolute_difference": 0.00020004436373710632,
+          "cpu_mean": 0.3919638264924288,
+          "cuda_mean": 0.3921638708561659,
+          "kpi": "inventory_turns",
+          "passed": true,
+          "tolerance": 0.0010391963826492428
+        },
+        {
+          "kpi": "var_95",
+          "passed": false,
+          "reason": "missing"
+        },
+        {
+          "kpi": "cvar_95",
+          "passed": false,
+          "reason": "missing"
+        }
+      ],
+      "cpu_device": "cpu",
+      "cuda_device": "cuda:0",
+      "episode_count": 16,
+      "passed": false,
+      "sku_count": 500
+    }
+  ],
+  "dirty_worktree": true,
+  "episode_counts": [
+    16
+  ],
+  "episode_horizon": 4,
+  "execution_mode": "single_device",
+  "generated_dir": "/home/nvidia/git/inventory-lab/benchmarking/ts1_ss_sku_sweep/results/20260514T181143Z/generated",
+  "git_sha": "8d1dbce3e93d7e38cee423d43ce54a39afa480b2",
+  "passed": false,
+  "schema_version": "1",
+  "seed_start": 0,
+  "sku_counts": [
+    50,
+    500
+  ],
+  "tolerance": {
+    "atol": 0.001,
+    "rtol": 0.0001
+  },
+  "workloads": [
+    {
+      "device": "cpu",
+      "episode_count": 16,
+      "finite_kpis": true,
+      "kpis": {
+        "fill_rate": {
+          "count": 16,
+          "finite": true,
+          "max": 0.9581180810928345,
+          "mean": 0.9525301158428192,
+          "min": 0.946303129196167
+        },
+        "fixed_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 27996.0,
+          "mean": 26944.9375,
+          "min": 25926.0
+        },
+        "holding_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 192401.5,
+          "mean": 190293.421875,
+          "min": 188969.75
+        },
+        "inventory_turns": {
+          "count": 16,
+          "finite": true,
+          "max": 0.4198697805404663,
+          "mean": 0.4109793100506067,
+          "min": 0.3991057574748993
+        },
+        "lost_sales_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 83300.0,
+          "mean": 73150.0,
+          "min": 64050.0
+        },
+        "service_level": {
+          "count": 16,
+          "finite": true,
+          "max": 0.9445833563804626,
+          "mean": 0.9392187669873238,
+          "min": 0.9337500333786011
+        },
+        "shipping_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 33336.75,
+          "mean": 31798.5,
+          "min": 30124.849609375
+        },
+        "total_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 359120.5625,
+          "mean": 349694.798828125,
+          "min": 341071.75
+        },
+        "variable_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 28656.0,
+          "mean": 27507.9375,
+          "min": 26226.0
+        },
+        "working_capital_proxy": {
+          "count": 16,
+          "finite": true,
+          "max": 48100.375,
+          "mean": 47573.35546875,
+          "min": 47242.4375
+        }
+      },
+      "num_envs": 16,
+      "passed": true,
+      "result_num_episodes": 16,
+      "sku_count": 50
+    },
+    {
+      "device": "cuda:0",
+      "episode_count": 16,
+      "finite_kpis": true,
+      "kpis": {
+        "fill_rate": {
+          "count": 16,
+          "finite": true,
+          "max": 0.959328830242157,
+          "mean": 0.9516402781009674,
+          "min": 0.9464831352233887
+        },
+        "fixed_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 27298.0,
+          "mean": 26703.0,
+          "min": 26109.0
+        },
+        "holding_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 191489.25,
+          "mean": 190491.4375,
+          "min": 189231.5
+        },
+        "inventory_turns": {
+          "count": 16,
+          "finite": true,
+          "max": 0.41449159383773804,
+          "mean": 0.40910415910184383,
+          "min": 0.4031817317008972
+        },
+        "lost_sales_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 82500.0,
+          "mean": 74268.75,
+          "min": 62050.0
+        },
+        "service_level": {
+          "count": 16,
+          "finite": true,
+          "max": 0.9466666579246521,
+          "mean": 0.9389322958886623,
+          "min": 0.9316666722297668
+        },
+        "shipping_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 32779.9453125,
+          "mean": 31528.898803710938,
+          "min": 30631.099609375
+        },
+        "total_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 358681.59375,
+          "mean": 350312.400390625,
+          "min": 336946.15625
+        },
+        "variable_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 28237.0,
+          "mean": 27320.3125,
+          "min": 26723.0
+        },
+        "working_capital_proxy": {
+          "count": 16,
+          "finite": true,
+          "max": 47872.3125,
+          "mean": 47622.859375,
+          "min": 47307.875
+        }
+      },
+      "num_envs": 16,
+      "passed": true,
+      "result_num_episodes": 16,
+      "sku_count": 50
+    },
+    {
+      "device": "cpu",
+      "episode_count": 16,
+      "finite_kpis": true,
+      "kpis": {
+        "fill_rate": {
+          "count": 16,
+          "finite": true,
+          "max": 0.9557093977928162,
+          "mean": 0.9527865350246429,
+          "min": 0.9506773352622986
+        },
+        "fixed_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 197225.0,
+          "mean": 195476.3125,
+          "min": 193829.0
+        },
+        "holding_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 1432769.0,
+          "mean": 1429366.78125,
+          "min": 1427471.25
+        },
+        "inventory_turns": {
+          "count": 16,
+          "finite": true,
+          "max": 0.394242525100708,
+          "mean": 0.3919638264924288,
+          "min": 0.38947901129722595
+        },
+        "lost_sales_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 545800.0,
+          "mean": 522712.5,
+          "min": 490700.0
+        },
+        "service_level": {
+          "count": 16,
+          "finite": true,
+          "max": 0.9568750262260437,
+          "mean": 0.95551822707057,
+          "min": 0.953458309173584
+        },
+        "shipping_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 225322.21875,
+          "mean": 222397.6904296875,
+          "min": 219154.59375
+        },
+        "total_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 2588220.0,
+          "mean": 2563532.03125,
+          "min": 2536465.0
+        },
+        "variable_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 195504.0,
+          "mean": 193578.75,
+          "min": 191206.0
+        },
+        "working_capital_proxy": {
+          "count": 16,
+          "finite": true,
+          "max": 358192.25,
+          "mean": 357341.6953125,
+          "min": 356867.8125
+        }
+      },
+      "num_envs": 16,
+      "passed": true,
+      "result_num_episodes": 16,
+      "sku_count": 500
+    },
+    {
+      "device": "cuda:0",
+      "episode_count": 16,
+      "finite_kpis": true,
+      "kpis": {
+        "fill_rate": {
+          "count": 16,
+          "finite": true,
+          "max": 0.954454243183136,
+          "mean": 0.9525223448872566,
+          "min": 0.9498196840286255
+        },
+        "fixed_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 196883.0,
+          "mean": 195509.125,
+          "min": 192685.0
+        },
+        "holding_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 1430807.75,
+          "mean": 1428987.984375,
+          "min": 1427560.0
+        },
+        "inventory_turns": {
+          "count": 16,
+          "finite": true,
+          "max": 0.3937770426273346,
+          "mean": 0.3921638708561659,
+          "min": 0.3905888497829437
+        },
+        "lost_sales_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 555100.0,
+          "mean": 525756.25,
+          "min": 502700.0
+        },
+        "service_level": {
+          "count": 16,
+          "finite": true,
+          "max": 0.9572083353996277,
+          "mean": 0.9555963538587093,
+          "min": 0.95354163646698
+        },
+        "shipping_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 225542.0,
+          "mean": 222781.0908203125,
+          "min": 218823.4375
+        },
+        "total_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 2599163.75,
+          "mean": 2566871.609375,
+          "min": 2543989.25
+        },
+        "variable_cost": {
+          "count": 16,
+          "finite": true,
+          "max": 195758.0,
+          "mean": 193837.125,
+          "min": 191070.0
+        },
+        "working_capital_proxy": {
+          "count": 16,
+          "finite": true,
+          "max": 357701.9375,
+          "mean": 357246.99609375,
+          "min": 356890.0
+        }
+      },
+      "num_envs": 16,
+      "passed": true,
+      "result_num_episodes": 16,
+      "sku_count": 500
+    }
+  ]
+}
