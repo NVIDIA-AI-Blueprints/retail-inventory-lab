@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+import yaml
+
 from .artifacts import DiscoveryArtifactStore, read_json_artifact
 from .models import CodingTaskPacket, NatTraceRecord
 from .nat_tools import (
@@ -118,11 +120,17 @@ class NatWorkflowExecutor:
         if hidden_seed_ids is not None:
             nat_env[NAT_HIDDEN_SEED_IDS_ENV] = json.dumps(hidden_seed_ids)
         env.update(nat_env)
+        trace_start_index = _existing_trace_count(config, run_dir)
+        native_config_path = materialize_native_nat_config(
+            config,
+            workflow_config_path=workflow_config_path,
+            run_dir=run_dir,
+        )
         command = [
             self.nat_command,
             "run",
             "--config_file",
-            str(workflow_config_path),
+            str(native_config_path),
             "--input",
             json.dumps(payload, sort_keys=True),
         ]
@@ -147,6 +155,7 @@ class NatWorkflowExecutor:
             run_dir=run_dir,
             output_artifact_ids=output_artifact_ids,
             hidden_seed_ids=hidden_seed_ids or [],
+            trace_start_index=trace_start_index,
         )
 
 
@@ -157,6 +166,7 @@ def collect_validated_nat_result(
     run_dir: Path,
     output_artifact_ids: list[str],
     hidden_seed_ids: list[int],
+    trace_start_index: int = 0,
 ) -> NatWorkflowExecutionResult:
     """Read and validate NAT-produced traces and output artifacts."""
     store = DiscoveryArtifactStore(run_dir)
@@ -166,6 +176,8 @@ def collect_validated_nat_result(
             f"NAT workflow {config.name} did not write required trace log: {trace_path}"
         )
     traces = store.read_jsonl(nat_trace_log_path(config), NatTraceRecord)
+    if trace_start_index:
+        traces = traces[trace_start_index:]
     _validate_required_traces(config, traces, output_artifact_ids=output_artifact_ids)
     _validate_output_artifacts(
         run_dir,
@@ -182,9 +194,90 @@ def collect_validated_nat_result(
     )
 
 
+def _existing_trace_count(config: NatWorkflowConfig, run_dir: Path) -> int:
+    store = DiscoveryArtifactStore(run_dir)
+    trace_path = store.path_for(nat_trace_log_path(config))
+    if not trace_path.exists():
+        return 0
+    return sum(1 for line in trace_path.read_text(encoding="utf-8").splitlines() if line.strip())
+
+
 def nat_package_available() -> bool:
     """Return whether the NAT Python package and CLI entrypoint are visible."""
     return importlib.util.find_spec("nat") is not None and shutil.which("nat") is not None
+
+
+def materialize_native_nat_config(
+    config: NatWorkflowConfig,
+    *,
+    workflow_config_path: Path,
+    run_dir: Path,
+) -> Path:
+    """Write a NAT-native runtime config for a validated inventory-lab workflow.
+
+    The repository workflow YAML carries inventory-lab governance fields that the
+    upstream NAT CLI does not accept. This bridge keeps that YAML as the source
+    of truth and gives NAT only its native typed component schema.
+    """
+    native_config = {
+        "functions": {
+            function_name: {"_type": function_name}
+            for function_name in sorted(config.functions)
+        },
+        "llms": {
+            profile_name: _native_llm_config(profile)
+            for profile_name, profile in sorted(config.llms.items())
+        },
+        "workflow": {
+            "_type": "inventory_lab_discovery_workflow",
+            "workflow_config_path": str(workflow_config_path.resolve()),
+        },
+    }
+    native_config_dir = run_dir / "nat" / "runtime"
+    native_config_dir.mkdir(parents=True, exist_ok=True)
+    native_config_path = native_config_dir / f"{config.name}.yaml"
+    native_config_path.write_text(
+        yaml.safe_dump(native_config, sort_keys=False),
+        encoding="utf-8",
+    )
+    return native_config_path
+
+
+def _native_llm_config(profile: Any) -> dict[str, Any]:
+    if profile.endpoint_class in {"nvidia_inference_api", "nim"}:
+        native: dict[str, Any] = {
+            "_type": "nim",
+            "model_name": profile.model_name,
+            "num_retries": profile.retries,
+        }
+    elif profile.endpoint_class == "openai_compatible":
+        native = {
+            "_type": "openai",
+            "model_name": profile.model_name,
+            "max_retries": profile.retries,
+            "request_timeout": profile.timeout_sec,
+        }
+    else:
+        raise NatWorkflowExecutionError(
+            f"unsupported NAT model endpoint_class: {profile.endpoint_class}"
+        )
+
+    if profile.endpoint_url:
+        native["base_url"] = _native_base_url(profile.endpoint_url)
+    if profile.credential_env:
+        native["api_key"] = f"${{{profile.credential_env}}}"
+    if profile.temperature is not None:
+        native["temperature"] = profile.temperature
+    if profile.max_tokens is not None:
+        native["max_tokens"] = profile.max_tokens
+    return native
+
+
+def _native_base_url(endpoint_url: str) -> str:
+    for suffix in ("/chat/completions", "/completions"):
+        if endpoint_url.endswith(suffix):
+            return endpoint_url[: -len(suffix)]
+    return endpoint_url
 
 
 def _validate_runtime_available(nat_command: str) -> None:
@@ -426,5 +519,6 @@ __all__ = [
     "NatWorkflowExecutor",
     "NatWorkflowExecutorProtocol",
     "collect_validated_nat_result",
+    "materialize_native_nat_config",
     "nat_package_available",
 ]

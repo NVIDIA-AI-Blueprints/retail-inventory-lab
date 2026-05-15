@@ -11,6 +11,7 @@ llms:
     credential_env: inf_key
     timeout_sec: 90
     retries: 1
+    structured_output: guided_json
   prompt_agent:
     model_name: nvidia/nvidia/nemotron-3-super-v3
     endpoint_class: nvidia_inference_api
@@ -18,6 +19,7 @@ llms:
     credential_env: inf_key
     timeout_sec: 90
     retries: 1
+    structured_output: guided_json
   coding_task_packet_agent:
     model_name: nvidia/nvidia/Nemotron-3-Nano-30B-A3B
     endpoint_class: nvidia_inference_api
@@ -25,6 +27,7 @@ llms:
     credential_env: inf_key
     timeout_sec: 60
     retries: 1
+    structured_output: guided_json
 functions:
   read_redacted_artifacts:
     description: Read candidate-visible ideas, selector context, and aggregate score summaries.

@@ -366,6 +366,9 @@ def _idea_prompt_summary(idea: IdeaRecord) -> dict[str, Any]:
         "mutation_surface": list(idea.mutation_surface),
         "prior_evidence_artifact_ids": list(idea.prior_evidence_artifact_ids),
         "ablation_requirements": list(idea.ablation_requirements),
+        "mdp_grounding": (
+            idea.mdp_grounding.model_dump(mode="json") if idea.mdp_grounding is not None else None
+        ),
     }
 
 

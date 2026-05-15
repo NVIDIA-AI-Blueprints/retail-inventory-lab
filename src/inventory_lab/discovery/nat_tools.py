@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -23,6 +24,7 @@ from .artifacts import DiscoveryArtifactStore, append_jsonl_artifact
 from .models import NatEndpointClass, NatRedactionStatus, NatTraceRecord, NatTraceStatus
 
 NatTelemetryMode = Literal["metadata_only"]
+NatStructuredOutputMode = Literal["guided_json", "json_schema"]
 NatWorkflowPurpose = Literal[
     "base_models",
     "suggest",
@@ -49,6 +51,18 @@ NatFunctionModelName: TypeAlias = str
 _REDACTED_SEED = "[REDACTED_HIDDEN_PROMOTION_SEED]"
 _REDACTED_PATH = "[REDACTED_HIDDEN_PATH]"
 NAT_HIDDEN_SEED_IDS_ENV = "INVENTORY_LAB_NAT_HIDDEN_SEED_IDS"
+_FORBIDDEN_POLICY_LANGUAGE = (
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"\bmulti[-\s]?agent\b",
+        r"\bagents?\b",
+        r"\bagent\s+interactions?\b",
+        r"\bcooperative\s+strateg(?:y|ies)\b",
+        r"\bcoordination\b",
+        r"\bbackorders?\b",
+    )
+)
+_FORBIDDEN_POLICY_LANGUAGE = tuple(_FORBIDDEN_POLICY_LANGUAGE)
 
 
 class NatArtifactRef(BaseModel):
@@ -90,10 +104,137 @@ class NatRedactedArtifactsOutput(BaseModel):
     redaction_status: NatRedactionStatus
 
 
+class NatIdeaProposal(BaseModel):
+    """LLM-authored idea content that is materialized into an IdeaRecord."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source: str | None = Field(
+        default=None,
+        description=(
+            "Optional source note. Omit to let inventory-lab derive source from "
+            "the redacted input artifact IDs."
+        ),
+    )
+    mechanism: str = Field(
+        description=(
+            "Candidate-local inventory-control policy mechanism for approximating "
+            "the optimal MDP policy. Use supply-chain terms such as nodes, edges, "
+            "SKUs, inventory position, pipeline arrivals, demand, lead time, "
+            "stockouts, shipments, service level, and cost. This must not redefine "
+            "simulator transition, feasibility, cost, reward, KPI, graph, demand, "
+            "or lead-time semantics."
+        )
+    )
+    expected_kpi_impact: dict[str, Any] = Field(
+        description=(
+            "Hypothesized simulator KPI direction or rationale, not measured "
+            "evaluator evidence. Tie the rationale to inventory-control metrics "
+            "such as total cost, fill rate, service level, lost sales, inventory "
+            "turns, working capital, runtime, or memory."
+        )
+    )
+    novelty_diversity_tag: str = Field(
+        description=(
+            "Short diversity bucket such as centralized_mlp, decentralized_mlp, "
+            "or gnn_policy."
+        )
+    )
+    risk: str = Field(description="Short risk assessment for the proposed mechanism.")
+    mutation_surface: list[str] = Field(
+        description="Allowed candidate-local surfaces only, for example candidate_policy."
+    )
+    evaluation_cost_estimate: dict[str, Any] = Field(
+        description="Expected validation cost, gate, or budget note for evaluating this idea."
+    )
+    state_features: list[str] = Field(
+        description=(
+            "Explicit MDP state or observation features the candidate policy will "
+            "use, such as on-hand inventory I[n,k], pipeline inventory P[e,k,tau], "
+            "time, demand summaries, lead-time summaries, node role, edge, or SKU features."
+        )
+    )
+    action_mapping: str = Field(
+        description=(
+            "How the proposed policy maps those state features to nonnegative "
+            "shipment requests a[e,k] over eligible edge-SKU pairs F with shape (B, |F|)."
+        )
+    )
+    objective_kpi_hypothesis: dict[str, Any] = Field(
+        description=(
+            "Objective and KPI hypothesis for why this MDP policy idea should "
+            "reduce expected simulator total cost or improve configured guardrails."
+        )
+    )
+    evaluation_plan: list[str] = Field(
+        description=(
+            "Concrete simulator-backed validation steps, including baseline comparison "
+            "and any ablations needed to prove the proposed MDP mechanism."
+        )
+    )
+    prior_evidence_artifact_ids: list[str] = Field(default_factory=list)
+    parent_idea_ids: list[str] = Field(default_factory=list)
+    compatible_idea_ids: list[str] = Field(default_factory=list)
+    conflicting_idea_ids: list[str] = Field(default_factory=list)
+    ablation_requirements: list[str] = Field(default_factory=list)
+    user_preference_tags: list[str] = Field(default_factory=list)
+    selector_notes: str | None = None
+
+    @field_validator("source", "mechanism", "novelty_diversity_tag", "risk", "action_mapping")
+    @classmethod
+    def text_fields_are_not_empty(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        return _reject_policy_domain_contamination(
+            _non_empty(value, "NAT idea proposal text field"),
+            "NAT idea proposal text field",
+        )
+
+    @field_validator("mutation_surface")
+    @classmethod
+    def mutation_surface_not_empty(cls, value: list[str]) -> list[str]:
+        if not value:
+            raise ValueError("mutation_surface must not be empty")
+        return [_non_empty(item, "mutation_surface item") for item in value]
+
+    @field_validator("state_features", "evaluation_plan")
+    @classmethod
+    def mdp_text_lists_not_empty(cls, value: list[str]) -> list[str]:
+        if not value:
+            raise ValueError("MDP grounding lists must not be empty")
+        return [
+            _reject_policy_domain_contamination(
+                _non_empty(item, "MDP grounding list item"),
+                "MDP grounding list item",
+            )
+            for item in value
+        ]
+
+    @field_validator("expected_kpi_impact", "evaluation_cost_estimate", "objective_kpi_hypothesis")
+    @classmethod
+    def mappings_not_empty(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if not value:
+            raise ValueError("NAT idea proposal mappings must not be empty")
+        _reject_policy_domain_contamination(value, "NAT idea proposal mapping")
+        return value
+
+
 class NatWriteIdeaRecordInput(NatToolInputBase):
     """Structured NAT input for writing idea artifacts."""
 
-    idea_records: list[dict[str, Any]]
+    idea_records: list[NatIdeaProposal] = Field(
+        description=(
+            "Strict idea proposals to materialize as IdeaRecord artifacts. Do not "
+            "include repo-owned fields such as idea_id, created_at, status, or idea_hash."
+        )
+    )
+
+    @field_validator("idea_records")
+    @classmethod
+    def idea_records_not_empty(cls, value: list[NatIdeaProposal]) -> list[NatIdeaProposal]:
+        if not value:
+            raise ValueError("idea_records must not be empty")
+        return value
 
 
 class NatWriteIdeaRecordOutput(BaseModel):
@@ -252,6 +393,7 @@ _NAT_MODEL_REGISTRY: dict[str, type[BaseModel]] = {
     for model in (
         NatReadRedactedArtifactsInput,
         NatRedactedArtifactsOutput,
+        NatIdeaProposal,
         NatWriteIdeaRecordInput,
         NatWriteIdeaRecordOutput,
         NatSelectorDecisionInput,
@@ -361,6 +503,7 @@ class NatModelProfile(BaseModel):
     retries: int = 1
     temperature: float | None = None
     max_tokens: int | None = None
+    structured_output: NatStructuredOutputMode = "json_schema"
 
     @field_validator("model_name")
     @classmethod
@@ -407,6 +550,17 @@ class NatModelProfile(BaseModel):
         if value is not None and value <= 0:
             raise ValueError("max_tokens must be positive when configured")
         return value
+
+    @model_validator(mode="after")
+    def structured_output_matches_endpoint(self) -> NatModelProfile:
+        if (
+            self.structured_output == "guided_json"
+            and self.endpoint_class not in {"nvidia_inference_api", "nim"}
+        ):
+            raise ValueError(
+                "guided_json structured_output requires nvidia_inference_api or nim"
+            )
+        return self
 
 
 class NatFunctionConfig(BaseModel):
@@ -765,6 +919,25 @@ def _stable_hash(payload: Mapping[str, Any]) -> str:
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
+def _reject_policy_domain_contamination(value: Any, field_name: str) -> Any:
+    if isinstance(value, str):
+        for pattern in _FORBIDDEN_POLICY_LANGUAGE:
+            if pattern.search(value):
+                raise ValueError(
+                    f"{field_name} must describe supported inventory-control MDP "
+                    "policies, not agents, multi-agent coordination, or unsupported "
+                    "backorder state"
+                )
+        return value
+    if isinstance(value, Mapping):
+        for item in value.values():
+            _reject_policy_domain_contamination(item, field_name)
+    elif isinstance(value, Sequence) and not isinstance(value, str):
+        for item in value:
+            _reject_policy_domain_contamination(item, field_name)
+    return value
+
+
 def _compact_timestamp(value: str) -> str:
     return value.replace("-", "").replace(":", "").replace(".", "").replace("+", "Z")
 
@@ -892,6 +1065,7 @@ __all__ = [
     "NatEvaluationIntentOutput",
     "NatFunctionConfig",
     "NatFunctionModelName",
+    "NatIdeaProposal",
     "NatModelProfile",
     "NatPermission",
     "NatPromotionDraftInput",
@@ -905,6 +1079,7 @@ __all__ = [
     "NatReviewRecordOutput",
     "NatSelectorDecisionInput",
     "NatSelectorDecisionOutput",
+    "NatStructuredOutputMode",
     "NatTaskPacketInput",
     "NatTaskPacketOutput",
     "NatTelemetryMode",

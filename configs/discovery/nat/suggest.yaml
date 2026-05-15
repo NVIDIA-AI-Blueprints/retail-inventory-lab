@@ -11,6 +11,7 @@ llms:
     credential_env: inf_key
     timeout_sec: 90
     retries: 1
+    structured_output: guided_json
 functions:
   read_redacted_artifacts:
     description: Read search-visible aggregate artifacts and redact hidden promotion details.
@@ -20,7 +21,7 @@ functions:
     input_artifact_kinds: [baseline_evidence_pack, discovery_config]
     output_artifact_kinds: [redacted_artifact_summary]
   write_idea_record:
-    description: Write seed-redacted IdeaRecord artifacts under the run directory.
+    description: Materialize strict inventory-control MDP policy proposals into seed-redacted IdeaRecord artifacts.
     permissions: [write_artifacts, write_ideas, write_trace]
     input_model: NatWriteIdeaRecordInput
     output_model: NatWriteIdeaRecordOutput

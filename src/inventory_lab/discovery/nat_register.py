@@ -5,9 +5,11 @@ inputs and write/read explicit artifacts; they do not invent agent decisions or
 replace live model reasoning.
 """
 
-from __future__ import annotations
-
+import asyncio
 import json
+import os
+import urllib.request
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,10 +17,10 @@ from nat.builder.builder import Builder
 from nat.builder.function_info import FunctionInfo
 from nat.cli.register_workflow import register_function
 from nat.data_models.function import FunctionBaseConfig
-from pydantic import ConfigDict
+from pydantic import ConfigDict, ValidationError
 
 from .artifacts import DiscoveryArtifactStore
-from .ideas import write_idea_records
+from .ideas import create_idea_record, write_idea_records
 from .models import (
     AnalysisReport,
     CodingTaskPacket,
@@ -28,10 +30,12 @@ from .models import (
     SelectorDecision,
 )
 from .nat_tools import (
+    NAT_HIDDEN_SEED_IDS_ENV,
     NatAnalysisReportInput,
     NatAnalysisReportOutput,
     NatEvaluationIntentInput,
     NatEvaluationIntentOutput,
+    NatModelProfile,
     NatPromotionDraftInput,
     NatPromotionDraftOutput,
     NatPromptArtifactInput,
@@ -49,8 +53,12 @@ from .nat_tools import (
     NatTraceWriteOutput,
     NatWriteIdeaRecordInput,
     NatWriteIdeaRecordOutput,
+    create_nat_trace_record,
+    load_nat_workflow_config,
+    nat_function_model_registry,
     read_redacted_artifacts,
     resolve_hidden_seed_ids_for_nat_payload,
+    write_nat_trace_record,
 )
 from .selector import write_selector_decision
 
@@ -66,7 +74,7 @@ class ReadRedactedArtifactsConfig(_StrictFunctionConfig, name="read_redacted_art
 
 
 class WriteIdeaRecordConfig(_StrictFunctionConfig, name="write_idea_record"):
-    """Write IdeaRecord artifacts supplied by a NAT agent."""
+    """Materialize NAT idea proposals into IdeaRecord artifacts."""
 
 
 class SelectHypothesesConfig(_StrictFunctionConfig, name="select_hypotheses"):
@@ -104,6 +112,15 @@ class WriteNatTraceConfig(_StrictFunctionConfig, name="write_nat_trace"):
     """Write a NatTraceRecord artifact supplied by a NAT workflow."""
 
 
+class InventoryLabDiscoveryWorkflowConfig(
+    _StrictFunctionConfig,
+    name="inventory_lab_discovery_workflow",
+):
+    """NAT-native root function for inventory-lab workflow YAML."""
+
+    workflow_config_path: str
+
+
 def _hidden_seed_ids_for_payload(payload: NatToolInputBase) -> list[int]:
     return resolve_hidden_seed_ids_for_nat_payload(
         Path(payload.run_dir),
@@ -120,6 +137,581 @@ def _read_redacted_artifacts_for_payload(
         [artifact.path or artifact.artifact_id for artifact in payload.input_artifacts],
         hidden_seed_ids=_hidden_seed_ids_for_payload(payload),
         max_chars=payload.max_chars,
+    )
+
+
+def _idea_records_from_nat_payload(payload: NatWriteIdeaRecordInput) -> list[IdeaRecord]:
+    """Materialize strict NAT proposals into repo-owned IdeaRecord artifacts."""
+    input_artifact_ids = [
+        artifact.path or artifact.artifact_id for artifact in payload.input_artifacts
+    ]
+    source = _idea_source_from_artifacts(input_artifact_ids)
+    ideas: list[IdeaRecord] = []
+    for proposal in payload.idea_records:
+        prior_evidence_artifact_ids = list(
+            dict.fromkeys([*input_artifact_ids, *proposal.prior_evidence_artifact_ids])
+        )
+        ideas.append(
+            create_idea_record(
+                source=proposal.source or source,
+                mechanism=proposal.mechanism,
+                expected_kpi_impact=proposal.expected_kpi_impact,
+                novelty_diversity_tag=proposal.novelty_diversity_tag,
+                risk=proposal.risk,
+                mutation_surface=proposal.mutation_surface,
+                evaluation_cost_estimate=proposal.evaluation_cost_estimate,
+                prior_evidence_artifact_ids=prior_evidence_artifact_ids,
+                parent_idea_ids=proposal.parent_idea_ids,
+                compatible_idea_ids=proposal.compatible_idea_ids,
+                conflicting_idea_ids=proposal.conflicting_idea_ids,
+                ablation_requirements=proposal.ablation_requirements,
+                user_preference_tags=proposal.user_preference_tags,
+                selector_notes=proposal.selector_notes,
+                mdp_grounding={
+                    "state_features": proposal.state_features,
+                    "action_mapping": proposal.action_mapping,
+                    "objective_kpi_hypothesis": proposal.objective_kpi_hypothesis,
+                    "evaluation_plan": proposal.evaluation_plan,
+                },
+            )
+        )
+    return ideas
+
+
+def _idea_source_from_artifacts(input_artifact_ids: list[str]) -> str:
+    if not input_artifact_ids:
+        raise ValueError("write_idea_record requires input artifacts to derive idea source")
+    return "nat:" + ",".join(input_artifact_ids)
+
+
+def _load_runtime_payload(payload_json: str) -> dict[str, Any]:
+    try:
+        payload = json.loads(payload_json)
+    except json.JSONDecodeError as exc:
+        raise ValueError("inventory-lab NAT runtime input must be JSON") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("inventory-lab NAT runtime input must be a JSON object")
+    required = {
+        "run_dir",
+        "input_artifact_ids",
+        "output_artifact_ids",
+        "proposed_command_or_task",
+    }
+    missing = sorted(required - set(payload))
+    if missing:
+        raise ValueError(f"inventory-lab NAT runtime input missing field(s): {missing}")
+    return payload
+
+
+def _artifact_refs(
+    artifact_ids: list[str],
+    artifact_kinds: list[str],
+    *,
+    run_dir: Path,
+) -> list[dict[str, str]]:
+    refs: list[dict[str, str]] = []
+    for idx, artifact_id in enumerate(artifact_ids):
+        refs.append(
+            {
+                "artifact_id": artifact_id,
+                "artifact_kind": _artifact_kind_for_id(artifact_id, artifact_kinds, idx),
+                "path": _artifact_path_for_run_dir(artifact_id, run_dir),
+            }
+        )
+    return refs
+
+
+def _artifact_kind_for_id(
+    artifact_id: str,
+    artifact_kinds: list[str],
+    idx: int,
+) -> str:
+    inferred = _infer_artifact_kind(artifact_id)
+    if inferred in artifact_kinds:
+        return inferred
+    if len(artifact_kinds) == 1:
+        return artifact_kinds[0]
+    if idx < len(artifact_kinds):
+        return artifact_kinds[idx]
+    return "artifact"
+
+
+def _infer_artifact_kind(artifact_id: str) -> str | None:
+    path = Path(artifact_id)
+    name = path.name
+    path_text = str(path)
+    if name == "baseline_evidence_pack.json":
+        return "baseline_evidence_pack"
+    if name == "resolved_discovery_config.json" or (
+        path.suffix in {".yaml", ".yml"} and "configs/discovery" in path_text
+    ):
+        return "discovery_config"
+    if "ideas" in path.parts and path.suffix == ".json":
+        return "idea_record"
+    if name in {"score.json", "candidate_summary.json"}:
+        return "candidate_score_summary"
+    if name == "candidate_store.json":
+        return "selector_context"
+    return None
+
+
+def _artifact_path_for_run_dir(artifact_id: str, run_dir: Path) -> str:
+    raw_path = Path(artifact_id)
+    if not raw_path.is_absolute():
+        try:
+            return str(raw_path.relative_to(run_dir))
+        except ValueError:
+            pass
+        candidate = run_dir / raw_path
+        if candidate.exists():
+            return str(raw_path)
+    try:
+        return str(raw_path.resolve().relative_to(run_dir.resolve()))
+    except ValueError:
+        return artifact_id
+
+
+def _load_hidden_seed_ids_from_env() -> list[int]:
+    raw = os.environ.get(NAT_HIDDEN_SEED_IDS_ENV)
+    if not raw:
+        return []
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{NAT_HIDDEN_SEED_IDS_ENV} must be JSON") from exc
+    if not isinstance(payload, list) or not all(isinstance(seed, int) for seed in payload):
+        raise ValueError(f"{NAT_HIDDEN_SEED_IDS_ENV} must be a JSON list of integers")
+    return payload
+
+
+def _extract_json_object(text: str) -> dict[str, Any]:
+    decoder = json.JSONDecoder()
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        lines = stripped.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].startswith("```"):
+            lines = lines[:-1]
+        stripped = "\n".join(lines).strip()
+    starts = [0] if stripped.startswith("{") else []
+    starts.extend(idx for idx, char in enumerate(stripped) if char == "{")
+    for start in starts:
+        try:
+            value, _ = decoder.raw_decode(stripped[start:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            return value
+    raise ValueError("NAT LLM response did not contain a JSON object")
+
+
+def _stringify_llm_response(response: Any) -> str:
+    content = getattr(response, "content", None)
+    if content is not None:
+        return str(content)
+    text_method = getattr(response, "text", None)
+    if callable(text_method):
+        return str(text_method())
+    return str(response)
+
+
+def _domain_guidance_for_step(
+    *,
+    workflow_purpose: str,
+    function_name: str,
+    input_model: str,
+) -> str:
+    if (
+        workflow_purpose in {"suggest", "discovery_loop"}
+        and function_name == "write_idea_record"
+        and input_model == "NatWriteIdeaRecordInput"
+    ):
+        return (
+            "Inventory-control MDP guidance for idea proposals:\n"
+            "- Follow docs/algorithmic-discovery/inventory-mdp-policy-discovery.md; "
+            "this prompt distills that guidance and docs/math_appendix.md.\n"
+            "- You are proposing candidate-local policy ideas for a multi-echelon, "
+            "multi-SKU inventory-control policy, not ideas about software agents or "
+            "multi-agent reinforcement learning.\n"
+            "- The policy should approximate the optimal MDP policy pi*(S_t): map "
+            "simulator-owned state or observations to nonnegative shipment actions "
+            "a[e,k] over eligible edge-SKU pairs F.\n"
+            "- State variables include on-hand inventory I[n,k], pipeline inventory "
+            "P[e,k,tau], and time. Exogenous information includes stochastic demand "
+            "at retailer nodes and stochastic lead times on edges.\n"
+            "- The simulator owns transition, feasibility projection, proportional "
+            "rationing, costs, rewards, KPIs, demand, lead times, and graph semantics. "
+            "Ideas may only change candidate-local policy code or candidate config.\n"
+            "- The objective is lower expected simulator total cost while respecting "
+            "fill-rate, service-level, lost-sales, inventory-turns, working-capital, "
+            "runtime, and memory guardrails.\n"
+            "- Every idea_records item must include MDP grounding: state_features, "
+            "action_mapping, objective_kpi_hypothesis, and evaluation_plan. These "
+            "fields must be specific to the inventory-control MDP and simulator "
+            "validation path.\n"
+            "- If runtime_inputs.idea_budget is set, return no more than that many "
+            "idea_records. Prefer diverse mechanisms and novelty_diversity_tag values "
+            "when proposing more than one idea.\n"
+            "- Use inventory language: suppliers, warehouses, retailers, nodes, edges, "
+            "SKUs, inventory position, pipeline arrivals, demand forecasts, lead-time "
+            "risk, stockouts, shipment quantities, replenishment, service level, and "
+            "cost trade-offs.\n"
+            "- Do not introduce state variables absent from the MDP, such as "
+            "candidate-owned backorders. Current inventory position is on-hand plus "
+            "pipeline inventory unless a simulator-owned artifact says otherwise.\n"
+            "- Do not describe the inventory policy in terms of agents, multi-agent "
+            "settings, agent interactions, cooperative strategies, or agent "
+            "coordination. Workflow roles such as hypothesis_agent are NAT "
+            "orchestration labels only and are not inventory-domain entities.\n"
+            "- Good proposal mechanisms include edge-SKU prioritization, base-stock "
+            "or inventory-position features, demand/lead-time uncertainty buffers, "
+            "graph message passing over supply-chain nodes and edges, and SKU-level "
+            "allocation heuristics that still emit simulator-compatible actions.\n"
+        )
+    return (
+        "General workflow note: role names are NAT orchestration labels only; do not "
+        "treat them as inventory-domain entities.\n"
+    )
+
+
+def _build_model_prompt(
+    *,
+    workflow_name: str,
+    workflow_purpose: str,
+    step_name: str,
+    agent_role: str,
+    function_name: str,
+    input_model: str,
+    input_schema: dict[str, Any],
+    base_payload: dict[str, Any],
+    runtime_inputs: dict[str, Any],
+    previous_outputs: dict[str, Any],
+    validation_feedback: str | None = None,
+) -> str:
+    domain_guidance = _domain_guidance_for_step(
+        workflow_purpose=workflow_purpose,
+        function_name=function_name,
+        input_model=input_model,
+    )
+    feedback_section = (
+        "Previous response validation error:\n"
+        f"{validation_feedback}\n"
+        "Return a corrected complete JSON object that preserves the base payload "
+        "and satisfies every required schema field.\n\n"
+        if validation_feedback is not None
+        else ""
+    )
+    return (
+        "You are executing an inventory-lab discovery workflow step.\n"
+        "The simulator and evaluator remain the only authority for inventory "
+        "dynamics, cost, reward, KPI, feasibility, and ranking semantics.\n"
+        "Return exactly one JSON object and no markdown. The object must validate "
+        f"as {input_model}. Preserve the supplied base fields and add only the "
+        "function-specific fields needed for this step.\n\n"
+        f"{domain_guidance}\n"
+        f"{feedback_section}"
+        f"Workflow: {workflow_name}\n"
+        f"Purpose: {workflow_purpose}\n"
+        f"Step: {step_name}\n"
+        f"NAT workflow role: {agent_role}\n"
+        f"Function: {function_name}\n\n"
+        "Base payload JSON:\n"
+        f"{json.dumps(base_payload, indent=2, sort_keys=True)}\n\n"
+        "Runtime inputs JSON:\n"
+        f"{json.dumps(runtime_inputs, indent=2, sort_keys=True)}\n\n"
+        "Previous step outputs JSON:\n"
+        f"{json.dumps(previous_outputs, indent=2, sort_keys=True)}\n\n"
+        "Target input schema JSON:\n"
+        f"{json.dumps(input_schema, indent=2, sort_keys=True)}\n"
+    )
+
+
+def _validation_feedback(response_text: str, error: Exception) -> str:
+    return (
+        f"Validation error: {type(error).__name__}: {_validation_error_summary(error)}\n"
+        "Invalid response text:\n"
+        f"{response_text.strip()[:4000]}"
+    )
+
+
+def _validation_error_summary(error: Exception) -> str:
+    if isinstance(error, ValidationError):
+        return json.dumps(error.errors(include_input=False), sort_keys=True)
+    return str(error)
+
+
+def _response_schema_name(input_model_name: str) -> str:
+    cleaned = "".join(
+        char if char.isalnum() or char in {"_", "-"} else "_"
+        for char in input_model_name
+    )
+    return cleaned[:64] or "NatStructuredOutput"
+
+
+def _structured_output_request_fields(
+    profile: NatModelProfile,
+    *,
+    response_schema: dict[str, Any],
+    response_schema_name: str,
+) -> dict[str, Any]:
+    if profile.structured_output == "guided_json":
+        return {"guided_json": response_schema}
+    if profile.structured_output == "json_schema":
+        return {
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": _response_schema_name(response_schema_name),
+                    "strict": True,
+                    "schema": response_schema,
+                },
+            }
+        }
+    raise ValueError(f"unsupported structured_output mode: {profile.structured_output}")
+
+
+async def _build_step_payload(
+    *,
+    builder: Builder,
+    llm_profile: NatModelProfile | None,
+    workflow_name: str,
+    workflow_purpose: str,
+    step_name: str,
+    agent_role: str,
+    function_name: str,
+    input_model_name: str,
+    base_payload: dict[str, Any],
+    runtime_inputs: dict[str, Any],
+    previous_outputs: dict[str, Any],
+) -> dict[str, Any]:
+    if input_model_name == "NatReadRedactedArtifactsInput":
+        return base_payload
+    if llm_profile is None:
+        raise ValueError(f"NAT workflow step {step_name} requires an llm")
+    model_registry = nat_function_model_registry()
+    input_model = model_registry[input_model_name]
+    input_schema = input_model.model_json_schema()
+    validation_feedback: str | None = None
+    last_error: Exception | None = None
+    for _attempt in range(max(1, llm_profile.retries + 1)):
+        prompt = _build_model_prompt(
+            workflow_name=workflow_name,
+            workflow_purpose=workflow_purpose,
+            step_name=step_name,
+            agent_role=agent_role,
+            function_name=function_name,
+            input_model=input_model_name,
+            input_schema=input_schema,
+            base_payload=base_payload,
+            runtime_inputs=runtime_inputs,
+            previous_outputs=previous_outputs,
+            validation_feedback=validation_feedback,
+        )
+        response_text = await asyncio.to_thread(
+            _invoke_model_profile,
+            llm_profile,
+            prompt,
+            response_schema=input_schema,
+            response_schema_name=input_model_name,
+        )
+        try:
+            generated = _extract_json_object(response_text)
+            merged = {**base_payload, **generated}
+            validated = input_model.model_validate(merged)
+            return validated.model_dump(mode="json")
+        except (ValueError, ValidationError) as exc:
+            last_error = exc
+            validation_feedback = _validation_feedback(response_text, exc)
+    error_summary = _validation_error_summary(last_error) if last_error is not None else "unknown"
+    raise ValueError(
+        f"NAT LLM response did not validate as {input_model_name} "
+        f"after repair attempts: {error_summary}"
+    ) from last_error
+
+
+def _invoke_model_profile(
+    profile: NatModelProfile,
+    prompt: str,
+    *,
+    response_schema: dict[str, Any],
+    response_schema_name: str,
+) -> str:
+    if profile.endpoint_class not in {
+        "nvidia_inference_api",
+        "nim",
+        "openai_compatible",
+    }:
+        raise ValueError(
+            f"NAT LLM profile {profile.model_name} uses unsupported endpoint_class "
+            f"for direct invocation: {profile.endpoint_class}"
+        )
+    if not profile.endpoint_url:
+        raise ValueError(f"NAT LLM profile {profile.model_name} must configure endpoint_url")
+    headers = {"Content-Type": "application/json"}
+    if profile.credential_env:
+        api_key = os.environ.get(profile.credential_env)
+        if not api_key:
+            raise ValueError(
+                f"NAT LLM credential environment variable is not set: {profile.credential_env}"
+            )
+        headers["Authorization"] = f"Bearer {api_key}"
+    payload: dict[str, Any] = {
+        "model": profile.model_name,
+        "messages": [{"role": "user", "content": prompt}],
+    }
+    payload.update(
+        _structured_output_request_fields(
+            profile,
+            response_schema=response_schema,
+            response_schema_name=response_schema_name,
+        )
+    )
+    if profile.temperature is not None:
+        payload["temperature"] = profile.temperature
+    if profile.max_tokens is not None:
+        payload["max_tokens"] = profile.max_tokens
+    request = urllib.request.Request(
+        profile.endpoint_url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    attempts = max(1, profile.retries + 1)
+    last_error: Exception | None = None
+    for _attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(request, timeout=profile.timeout_sec) as response:
+                raw = response.read().decode("utf-8")
+            return _content_from_model_response(raw, profile.model_name)
+        except OSError as exc:
+            last_error = exc
+    raise ValueError(
+        f"NAT LLM request failed for model profile {profile.model_name}"
+    ) from last_error
+
+
+def _content_from_model_response(raw_response: str, model_name: str) -> str:
+    try:
+        payload = json.loads(raw_response)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"NAT LLM response for {model_name} was not JSON") from exc
+    if not isinstance(payload, dict):
+        raise ValueError(f"NAT LLM response for {model_name} must be a JSON object")
+    choices = payload.get("choices")
+    if isinstance(choices, list) and choices:
+        first_choice = choices[0]
+        if isinstance(first_choice, dict):
+            message = first_choice.get("message")
+            if isinstance(message, dict) and isinstance(message.get("content"), str):
+                return message["content"]
+            if isinstance(first_choice.get("text"), str):
+                return first_choice["text"]
+    for key in ("content", "text", "output_text"):
+        value = payload.get(key)
+        if isinstance(value, str):
+            return value
+    raise ValueError(f"NAT LLM response for {model_name} did not contain text content")
+
+
+@register_function(config_type=InventoryLabDiscoveryWorkflowConfig)
+async def register_inventory_lab_discovery_workflow(
+    config: InventoryLabDiscoveryWorkflowConfig,
+    builder: Builder,
+) -> Any:
+    workflow_config_path = Path(config.workflow_config_path)
+    workflow_config = load_nat_workflow_config(workflow_config_path)
+
+    async def _run(payload_json: str) -> str:
+        payload = _load_runtime_payload(payload_json)
+        run_dir = Path(str(payload["run_dir"]))
+        input_artifact_ids = [str(item) for item in payload["input_artifact_ids"]]
+        output_artifact_ids = [str(item) for item in payload["output_artifact_ids"]]
+        proposed_command_or_task = str(payload["proposed_command_or_task"])
+        runtime_inputs = dict(payload.get("inputs") or {})
+        hidden_seed_ids = _load_hidden_seed_ids_from_env()
+        store = DiscoveryArtifactStore(run_dir)
+        previous_outputs: dict[str, Any] = {}
+
+        for step in workflow_config.workflow.steps:
+            function_config = workflow_config.functions[step.function]
+            profile = workflow_config.llms.get(step.llm or "")
+            base_payload = {
+                "schema_version": 1,
+                "run_dir": str(run_dir),
+                "input_artifacts": _artifact_refs(
+                    input_artifact_ids,
+                    step.input_artifacts or workflow_config.input_artifacts,
+                    run_dir=run_dir,
+                ),
+                "output_artifact_ids": output_artifact_ids,
+                "hidden_seed_ids_redacted": True,
+            }
+            status = "failed"
+            redaction_status = "not_scanned"
+            try:
+                step_payload = await _build_step_payload(
+                    builder=builder,
+                    llm_profile=profile,
+                    workflow_name=workflow_config.name,
+                    workflow_purpose=workflow_config.purpose,
+                    step_name=step.name,
+                    agent_role=step.agent_role,
+                    function_name=step.function,
+                    input_model_name=function_config.input_model,
+                    base_payload=base_payload,
+                    runtime_inputs=runtime_inputs,
+                    previous_outputs=previous_outputs,
+                )
+                function = await builder.get_function(step.function)
+                result = await function.ainvoke(step_payload)
+                previous_outputs[step.name] = (
+                    result.model_dump(mode="json")
+                    if hasattr(result, "model_dump")
+                    else result
+                )
+                status = "succeeded"
+                redaction_status = "passed"
+            except Exception:
+                status = "failed"
+                redaction_status = "not_scanned"
+                raise
+            finally:
+                trace = create_nat_trace_record(
+                    workflow_config,
+                    workflow_config_path=workflow_config_path,
+                    agent_role=step.agent_role,
+                    function_name=step.function,
+                    input_artifact_ids=input_artifact_ids,
+                    output_artifact_ids=output_artifact_ids,
+                    proposed_command_or_task=proposed_command_or_task,
+                    status=status,
+                    timestamp=datetime.now(UTC).isoformat(),
+                    model_profile=profile.model_name if profile is not None else None,
+                    endpoint_class=profile.endpoint_class if profile is not None else "nat",
+                    permissions=function_config.permissions,
+                    redaction_status=redaction_status,
+                )
+                write_nat_trace_record(
+                    store,
+                    workflow_config,
+                    trace,
+                    hidden_seed_ids=hidden_seed_ids,
+                )
+
+        return json.dumps(
+            {
+                "schema_version": 1,
+                "workflow_name": workflow_config.name,
+                "status": "succeeded",
+                "output_artifact_ids": output_artifact_ids,
+            },
+            sort_keys=True,
+        )
+
+    yield FunctionInfo.from_fn(
+        _run,
+        description="Execute a validated inventory-lab discovery workflow.",
     )
 
 
@@ -151,7 +743,7 @@ async def register_write_idea_record(
     async def _run(payload: NatWriteIdeaRecordInput) -> NatWriteIdeaRecordOutput:
         store = DiscoveryArtifactStore(Path(payload.run_dir))
         hidden_seed_ids = _hidden_seed_ids_for_payload(payload)
-        ideas = [IdeaRecord.model_validate(record) for record in payload.idea_records]
+        ideas = _idea_records_from_nat_payload(payload)
         write_idea_records(store, ideas, hidden_seed_ids=hidden_seed_ids)
         return NatWriteIdeaRecordOutput(
             idea_ids=[idea.idea_id for idea in ideas],
@@ -161,7 +753,7 @@ async def register_write_idea_record(
 
     yield FunctionInfo.from_fn(
         _run,
-        description="Write schema-valid IdeaRecord artifacts supplied by NAT.",
+        description="Materialize schema-valid NAT idea proposals as IdeaRecord artifacts.",
         input_schema=NatWriteIdeaRecordInput,
     )
 

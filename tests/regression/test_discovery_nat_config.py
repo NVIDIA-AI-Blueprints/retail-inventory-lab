@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from pydantic import ValidationError
 
+import inventory_lab.discovery.nat_register as nat_register
 from inventory_lab.config.discovery import DiscoveryConfig
 from inventory_lab.discovery.artifacts import (
     DiscoveryArtifactSeedLeakError,
@@ -16,21 +19,29 @@ from inventory_lab.discovery.artifacts import (
 )
 from inventory_lab.discovery.combination import plan_idea_combination, write_combination_plan
 from inventory_lab.discovery.ideas import (
+    _build_nat_suggest_input_artifacts,
     create_idea_record,
     run_discover_suggest,
     write_idea_records,
 )
 from inventory_lab.discovery.models import NatTraceRecord
-from inventory_lab.discovery.nat_register import _read_redacted_artifacts_for_payload
+from inventory_lab.discovery.nat_register import (
+    _artifact_refs,
+    _build_model_prompt,
+    _idea_records_from_nat_payload,
+    _read_redacted_artifacts_for_payload,
+)
 from inventory_lab.discovery.nat_runner import (
     NatWorkflowExecutionError,
     NatWorkflowExecutionResult,
     NatWorkflowExecutor,
     collect_validated_nat_result,
+    materialize_native_nat_config,
 )
 from inventory_lab.discovery.nat_tools import (
     NAT_HIDDEN_SEED_IDS_ENV,
     NatReadRedactedArtifactsInput,
+    NatWriteIdeaRecordInput,
     create_nat_trace_record,
     load_nat_workflow_config,
     nat_trace_log_path,
@@ -240,6 +251,10 @@ def test_nat_workflow_configs_validate_registered_functions_and_fail_closed() ->
             assert function.output_model.startswith("Nat")
         for profile in config.llms.values():
             assert profile.credential_env in {None, "inf_key"}
+            if profile.endpoint_class in {"nvidia_inference_api", "nim"}:
+                assert profile.structured_output == "guided_json"
+            else:
+                assert profile.structured_output == "json_schema"
             assert "secret" not in json.dumps(profile.model_dump(mode="json"), sort_keys=True)
 
 
@@ -249,6 +264,514 @@ def test_nat_permission_validation_fails_closed() -> None:
     validate_nat_permissions(config, ["read_artifacts", "write_ideas"])
     with pytest.raises(ValueError, match="missing required permission"):
         validate_nat_permissions(config, ["write_task_packets"])
+
+
+def test_nat_runtime_config_materializes_native_schema(tmp_path: Path) -> None:
+    config_path = NAT_CONFIG_DIR / "suggest.yaml"
+    config = load_nat_workflow_config(config_path)
+
+    native_path = materialize_native_nat_config(
+        config,
+        workflow_config_path=config_path,
+        run_dir=tmp_path,
+    )
+    native = yaml.safe_load(native_path.read_text(encoding="utf-8"))
+
+    assert native_path == tmp_path / "nat" / "runtime" / "discovery_nat_suggest.yaml"
+    assert set(native) == {"functions", "llms", "workflow"}
+    assert native["functions"]["read_redacted_artifacts"]["_type"] == "read_redacted_artifacts"
+    assert native["functions"]["write_idea_record"]["_type"] == "write_idea_record"
+    assert native["llms"]["hypothesis_agent"]["_type"] == "nim"
+    assert native["llms"]["hypothesis_agent"]["base_url"] == "https://inference-api.nvidia.com/v1"
+    assert native["llms"]["hypothesis_agent"]["api_key"] == "${inf_key}"
+    assert native["workflow"] == {
+        "_type": "inventory_lab_discovery_workflow",
+        "workflow_config_path": str(config_path.resolve()),
+    }
+
+    from nat.data_models.config import Config
+    from nat.runtime.loader import PluginTypes, discover_and_register_plugins
+    from nat.utils.data_models.schema_validator import validate_schema
+
+    discover_and_register_plugins(PluginTypes.CONFIG_OBJECT)
+    validate_schema(native, Config)
+    for path in sorted(NAT_CONFIG_DIR.glob("*.yaml")):
+        materialized = materialize_native_nat_config(
+            load_nat_workflow_config(path),
+            workflow_config_path=path,
+            run_dir=tmp_path / path.stem,
+        )
+        validate_schema(yaml.safe_load(materialized.read_text(encoding="utf-8")), Config)
+
+
+def test_suggest_runtime_artifact_refs_use_readable_run_relative_paths(
+    tmp_path: Path,
+) -> None:
+    run_dir = tmp_path / "run"
+    baseline_dir = run_dir / "baseline"
+    baseline_dir.mkdir(parents=True)
+    baseline_pack = baseline_dir / "baseline_evidence_pack.json"
+    resolved_config = baseline_dir / "resolved_discovery_config.json"
+    baseline_pack.write_text('{"baseline_pack_id": "baseline_pack_001"}\n', encoding="utf-8")
+    resolved_config.write_text('{"name": "resolved_discovery_config"}\n', encoding="utf-8")
+
+    input_artifact_ids = _build_nat_suggest_input_artifacts(
+        discovery_config_path=BASELINE_DISCOVERY_CONFIG,
+        output=run_dir,
+        baseline_pack=baseline_pack,
+    )
+    refs = _artifact_refs(
+        [str(run_dir / artifact_id) for artifact_id in input_artifact_ids],
+        ["baseline_evidence_pack", "discovery_config"],
+        run_dir=run_dir,
+    )
+    payload = NatReadRedactedArtifactsInput(
+        run_dir=str(run_dir),
+        input_artifacts=refs,
+    )
+
+    summaries = _read_redacted_artifacts_for_payload(payload)
+
+    assert input_artifact_ids == [
+        "baseline/baseline_evidence_pack.json",
+        "baseline/resolved_discovery_config.json",
+    ]
+    assert [ref["artifact_kind"] for ref in refs] == [
+        "baseline_evidence_pack",
+        "discovery_config",
+    ]
+    assert [ref["path"] for ref in refs] == input_artifact_ids
+    assert [summary["artifact_id"] for summary in summaries] == input_artifact_ids
+
+
+def test_nat_idea_proposals_materialize_repo_owned_record_metadata(tmp_path: Path) -> None:
+    payload = NatWriteIdeaRecordInput(
+        run_dir=str(tmp_path),
+        input_artifacts=[
+            {
+                "artifact_id": "baseline/baseline_evidence_pack.json",
+                "artifact_kind": "baseline_evidence_pack",
+                "path": "baseline/baseline_evidence_pack.json",
+            },
+            {
+                "artifact_id": "baseline/resolved_discovery_config.json",
+                "artifact_kind": "discovery_config",
+                "path": "baseline/resolved_discovery_config.json",
+            },
+        ],
+        output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+        idea_records=[
+            {
+                "mechanism": (
+                    "prioritize constrained downstream edges with "
+                    "candidate-local capacity context"
+                ),
+                "expected_kpi_impact": {"mean_total_cost": "decrease"},
+                "novelty_diversity_tag": "centralized_mlp",
+                "risk": "medium",
+                "mutation_surface": ["candidate_policy"],
+                "evaluation_cost_estimate": {"gate": "search"},
+                "state_features": [
+                    "on-hand inventory I[n,k]",
+                    "pipeline inventory P[e,k,tau]",
+                    "time within episode",
+                ],
+                "action_mapping": (
+                    "score each eligible edge-SKU pair and emit nonnegative "
+                    "shipment requests with shape (B, |F|)"
+                ),
+                "objective_kpi_hypothesis": {
+                    "mean_total_cost": "decrease",
+                    "fill_rate": "preserve_or_improve",
+                },
+                "evaluation_plan": [
+                    "run static scan",
+                    "compare TS1 search gate against configured sS baseline",
+                    "ablate pipeline inventory features",
+                ],
+            }
+        ],
+    )
+
+    ideas = _idea_records_from_nat_payload(payload)
+
+    assert len(ideas) == 1
+    idea = ideas[0]
+    assert idea.status == "proposed"
+    assert idea.created_at
+    assert idea.idea_id.startswith("idea_centralized_mlp_")
+    assert idea.idea_hash
+    assert idea.source == (
+        "nat:baseline/baseline_evidence_pack.json,"
+        "baseline/resolved_discovery_config.json"
+    )
+    assert idea.prior_evidence_artifact_ids == [
+        "baseline/baseline_evidence_pack.json",
+        "baseline/resolved_discovery_config.json",
+    ]
+    assert idea.mdp_grounding is not None
+    assert idea.mdp_grounding.state_features == [
+        "on-hand inventory I[n,k]",
+        "pipeline inventory P[e,k,tau]",
+        "time within episode",
+    ]
+    assert "(B, |F|)" in idea.mdp_grounding.action_mapping
+
+
+def test_nat_idea_record_input_rejects_untyped_legacy_payload_shape(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        NatWriteIdeaRecordInput(
+            run_dir=str(tmp_path),
+            input_artifacts=[
+                {
+                    "artifact_id": "baseline/baseline_evidence_pack.json",
+                    "artifact_kind": "baseline_evidence_pack",
+                    "path": "baseline/baseline_evidence_pack.json",
+                }
+            ],
+            output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+            idea_records=[
+                {
+                    "idea_id": "idea_1",
+                    "mutation_target": "policy",
+                    "description": "increase order quantity under local capacity",
+                    "rationale": "baseline shows stockout pressure",
+                    "tags": [],
+                }
+            ],
+        )
+
+
+def test_nat_idea_record_input_rejects_policy_agent_contamination(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="inventory-control MDP policies"):
+        NatWriteIdeaRecordInput(
+            run_dir=str(tmp_path),
+            input_artifacts=[
+                {
+                    "artifact_id": "baseline/baseline_evidence_pack.json",
+                    "artifact_kind": "baseline_evidence_pack",
+                    "path": "baseline/baseline_evidence_pack.json",
+                }
+            ],
+            output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+            idea_records=[
+                {
+                    "mechanism": (
+                        "add attention over agent interactions to improve "
+                        "multi-agent coordination"
+                    ),
+                    "expected_kpi_impact": {"mean_total_cost": "decrease"},
+                    "novelty_diversity_tag": "centralized_mlp",
+                    "risk": "medium",
+                    "mutation_surface": ["candidate_policy"],
+                    "evaluation_cost_estimate": {"gate": "search"},
+                    "state_features": ["on-hand inventory I[n,k]"],
+                    "action_mapping": "emit nonnegative edge-SKU shipment requests",
+                    "objective_kpi_hypothesis": {"mean_total_cost": "decrease"},
+                    "evaluation_plan": ["compare against sS baseline"],
+                }
+            ],
+        )
+
+
+def test_nat_idea_record_input_rejects_unsupported_backorder_state(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="unsupported backorder state"):
+        NatWriteIdeaRecordInput(
+            run_dir=str(tmp_path),
+            input_artifacts=[
+                {
+                    "artifact_id": "baseline/baseline_evidence_pack.json",
+                    "artifact_kind": "baseline_evidence_pack",
+                    "path": "baseline/baseline_evidence_pack.json",
+                }
+            ],
+            output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+            idea_records=[
+                {
+                    "mechanism": "subtract candidate-owned backorders from inventory position",
+                    "expected_kpi_impact": {"mean_total_cost": "decrease"},
+                    "novelty_diversity_tag": "centralized_mlp",
+                    "risk": "medium",
+                    "mutation_surface": ["candidate_policy"],
+                    "evaluation_cost_estimate": {"gate": "search"},
+                    "state_features": ["on-hand inventory I[n,k]"],
+                    "action_mapping": "emit nonnegative edge-SKU shipment requests",
+                    "objective_kpi_hypothesis": {"mean_total_cost": "decrease"},
+                    "evaluation_plan": ["compare against sS baseline"],
+                }
+            ],
+        )
+
+
+def test_nat_idea_record_schema_exposes_proposal_contract() -> None:
+    schema = NatWriteIdeaRecordInput.model_json_schema()
+    proposal = schema["$defs"]["NatIdeaProposal"]["properties"]
+
+    assert "mechanism" in proposal
+    assert "expected_kpi_impact" in proposal
+    assert "evaluation_cost_estimate" in proposal
+    assert "state_features" in proposal
+    assert "action_mapping" in proposal
+    assert "objective_kpi_hypothesis" in proposal
+    assert "evaluation_plan" in proposal
+    assert "idea_hash" not in proposal
+    assert "created_at" not in proposal
+    assert "status" not in proposal
+
+
+def test_suggest_prompt_grounds_ideas_in_inventory_mdp_policy() -> None:
+    prompt = _build_model_prompt(
+        workflow_name="discovery_nat_suggest",
+        workflow_purpose="suggest",
+        step_name="propose_ideas",
+        agent_role="hypothesis_agent",
+        function_name="write_idea_record",
+        input_model="NatWriteIdeaRecordInput",
+        input_schema=NatWriteIdeaRecordInput.model_json_schema(),
+        base_payload={
+            "schema_version": 1,
+            "run_dir": "artifacts/discovery/ts1_run",
+            "input_artifacts": [],
+            "output_artifact_ids": ["ideas/index.jsonl", "nat_trace"],
+            "hidden_seed_ids_redacted": True,
+        },
+        runtime_inputs={"idea_budget": 4},
+        previous_outputs={},
+    )
+
+    assert "optimal MDP policy" in prompt
+    assert "inventory-mdp-policy-discovery.md" in prompt
+    assert "state_features" in prompt
+    assert "action_mapping" in prompt
+    assert "objective_kpi_hypothesis" in prompt
+    assert "evaluation_plan" in prompt
+    assert "return no more than that many idea_records" in prompt
+    assert "a[e,k] over eligible edge-SKU pairs" in prompt
+    assert "not ideas about software agents" in prompt
+    assert "multi-agent reinforcement learning" in prompt
+    assert "NAT workflow role: hypothesis_agent" in prompt
+    assert "Agent role:" not in prompt
+
+
+def test_step_payload_repairs_invalid_mdp_proposal_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    profile = load_nat_workflow_config(NAT_CONFIG_DIR / "suggest.yaml").llms["hypothesis_agent"]
+    calls: list[str] = []
+
+    invalid_response = json.dumps(
+        {
+            "idea_records": [
+                {
+                    "mechanism": "prioritize edge-SKU replenishment from inventory position",
+                    "expected_kpi_impact": {"mean_total_cost": "decrease"},
+                    "novelty_diversity_tag": "centralized_mlp",
+                    "risk": "medium",
+                    "mutation_surface": ["candidate_policy"],
+                    "evaluation_cost_estimate": {"gate": "search"},
+                    "state_features": ["on-hand inventory I[n,k]"],
+                    "action_mapping": "emit nonnegative edge-SKU shipment requests",
+                    "objective_kpi_hypothesis": {"mean_total_cost": "decrease"},
+                }
+            ]
+        }
+    )
+    repaired_response = json.dumps(
+        {
+            "idea_records": [
+                {
+                    "mechanism": "prioritize edge-SKU replenishment from inventory position",
+                    "expected_kpi_impact": {"mean_total_cost": "decrease"},
+                    "novelty_diversity_tag": "centralized_mlp",
+                    "risk": "medium",
+                    "mutation_surface": ["candidate_policy"],
+                    "evaluation_cost_estimate": {"gate": "search"},
+                    "state_features": ["on-hand inventory I[n,k]"],
+                    "action_mapping": "emit nonnegative edge-SKU shipment requests",
+                    "objective_kpi_hypothesis": {"mean_total_cost": "decrease"},
+                    "evaluation_plan": ["compare against configured sS baseline"],
+                }
+            ]
+        }
+    )
+
+    def _fake_invoke(_profile: Any, prompt: str, **kwargs: Any) -> str:
+        calls.append(prompt)
+        assert kwargs["response_schema_name"] == "NatWriteIdeaRecordInput"
+        assert kwargs["response_schema"]["title"] == "NatWriteIdeaRecordInput"
+        return invalid_response if len(calls) == 1 else repaired_response
+
+    monkeypatch.setattr(nat_register, "_invoke_model_profile", _fake_invoke)
+
+    payload = asyncio.run(
+        nat_register._build_step_payload(
+            builder=object(),  # type: ignore[arg-type]
+            llm_profile=profile,
+            workflow_name="discovery_nat_suggest",
+            workflow_purpose="suggest",
+            step_name="propose_ideas",
+            agent_role="hypothesis_agent",
+            function_name="write_idea_record",
+            input_model_name="NatWriteIdeaRecordInput",
+            base_payload={
+                "schema_version": 1,
+                "run_dir": "artifacts/discovery/ts1_run",
+                "input_artifacts": [],
+                "output_artifact_ids": ["ideas/index.jsonl", "nat_trace"],
+                "hidden_seed_ids_redacted": True,
+            },
+            runtime_inputs={"idea_budget": 4},
+            previous_outputs={},
+        )
+    )
+
+    assert len(calls) == 2
+    assert "Previous response validation error" in calls[1]
+    assert payload["idea_records"][0]["evaluation_plan"] == [
+        "compare against configured sS baseline"
+    ]
+
+
+def test_step_payload_reports_schema_paths_after_failed_repairs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    profile = load_nat_workflow_config(NAT_CONFIG_DIR / "suggest.yaml").llms["hypothesis_agent"]
+    invalid_response = json.dumps(
+        {
+            "idea_records": [
+                {
+                    "mechanism": "prioritize edge-SKU replenishment from inventory position",
+                    "expected_kpi_impact": {"mean_total_cost": "decrease"},
+                    "novelty_diversity_tag": "centralized_mlp",
+                    "risk": "medium",
+                    "mutation_surface": ["candidate_policy"],
+                    "evaluation_cost_estimate": {"gate": "search"},
+                    "state_features": ["on-hand inventory I[n,k]"],
+                    "action_mapping": "emit nonnegative edge-SKU shipment requests",
+                    "objective_kpi_hypothesis": {"mean_total_cost": "decrease"},
+                }
+            ]
+        }
+    )
+
+    def _fake_invoke(_profile: Any, _prompt: str, **_kwargs: Any) -> str:
+        return invalid_response
+
+    monkeypatch.setattr(nat_register, "_invoke_model_profile", _fake_invoke)
+
+    with pytest.raises(ValueError, match="evaluation_plan"):
+        asyncio.run(
+            nat_register._build_step_payload(
+                builder=object(),  # type: ignore[arg-type]
+                llm_profile=profile,
+                workflow_name="discovery_nat_suggest",
+                workflow_purpose="suggest",
+                step_name="propose_ideas",
+                agent_role="hypothesis_agent",
+                function_name="write_idea_record",
+                input_model_name="NatWriteIdeaRecordInput",
+                base_payload={
+                    "schema_version": 1,
+                    "run_dir": "artifacts/discovery/ts1_run",
+                    "input_artifacts": [],
+                    "output_artifact_ids": ["ideas/index.jsonl", "nat_trace"],
+                    "hidden_seed_ids_redacted": True,
+                },
+                runtime_inputs={"idea_budget": 4},
+                previous_outputs={},
+            )
+        )
+
+
+def test_nat_model_profile_invocation_uses_configured_endpoint_and_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    profile = load_nat_workflow_config(NAT_CONFIG_DIR / "suggest.yaml").llms["hypothesis_agent"]
+    captured: dict[str, Any] = {}
+
+    class _Response:
+        def __enter__(self) -> _Response:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": '{"idea_records": [], "redaction_status": "passed"}'
+                            }
+                        }
+                    ]
+                }
+            ).encode("utf-8")
+
+    def _fake_urlopen(request: Any, *, timeout: float) -> _Response:
+        captured["url"] = request.full_url
+        captured["headers"] = dict(request.header_items())
+        captured["payload"] = json.loads(request.data.decode("utf-8"))
+        captured["timeout"] = timeout
+        return _Response()
+
+    monkeypatch.setenv("inf_key", "nvapi-test-token")
+    monkeypatch.setattr(nat_register.urllib.request, "urlopen", _fake_urlopen)
+
+    content = nat_register._invoke_model_profile(
+        profile,
+        "prompt text",
+        response_schema=NatWriteIdeaRecordInput.model_json_schema(),
+        response_schema_name="NatWriteIdeaRecordInput",
+    )
+
+    assert json.loads(content)["redaction_status"] == "passed"
+    assert captured["url"] == profile.endpoint_url
+    assert captured["headers"]["Authorization"] == "Bearer nvapi-test-token"
+    assert captured["payload"]["model"] == profile.model_name
+    assert captured["payload"]["messages"] == [{"role": "user", "content": "prompt text"}]
+    assert captured["payload"]["guided_json"]["title"] == "NatWriteIdeaRecordInput"
+    assert "response_format" not in captured["payload"]
+    assert captured["timeout"] == profile.timeout_sec
+
+
+def test_live_nat_executor_invokes_materialized_native_config(tmp_path: Path) -> None:
+    capture_path = tmp_path / "argv.json"
+    fake_nat = tmp_path / "nat"
+    fake_nat.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json\n"
+        "import os\n"
+        "import sys\n"
+        "from pathlib import Path\n"
+        "Path(os.environ['INVENTORY_LAB_TEST_CAPTURE']).write_text(json.dumps(sys.argv))\n"
+        "sys.exit(7)\n",
+        encoding="utf-8",
+    )
+    fake_nat.chmod(0o755)
+    executor = NatWorkflowExecutor(
+        nat_command=str(fake_nat),
+        env={"INVENTORY_LAB_TEST_CAPTURE": str(capture_path)},
+    )
+
+    with pytest.raises(NatWorkflowExecutionError, match="exit code 7"):
+        executor.run(
+            NAT_CONFIG_DIR / "suggest.yaml",
+            run_dir=tmp_path / "run",
+            input_artifact_ids=["baseline/baseline_evidence_pack.json"],
+            output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+            proposed_command_or_task="discover-suggest",
+        )
+
+    argv = json.loads(capture_path.read_text(encoding="utf-8"))
+    native_config_path = Path(argv[argv.index("--config_file") + 1])
+    native = yaml.safe_load(native_config_path.read_text(encoding="utf-8"))
+
+    assert native_config_path.name == "discovery_nat_suggest.yaml"
+    assert native_config_path.parent == tmp_path / "run" / "nat" / "runtime"
+    assert native_config_path != NAT_CONFIG_DIR / "suggest.yaml"
+    assert native["workflow"]["_type"] == "inventory_lab_discovery_workflow"
 
 
 def test_nat_trace_record_round_trips_and_seed_scan_fails_closed(tmp_path: Path) -> None:
@@ -318,6 +841,62 @@ def test_collect_validated_nat_result_rejects_planned_fallback_or_failed_traces(
             output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
             hidden_seed_ids=[],
         )
+
+
+def test_collect_validated_nat_result_can_validate_retry_trace_window(
+    tmp_path: Path,
+) -> None:
+    config = load_nat_workflow_config(NAT_CONFIG_DIR / "suggest.yaml")
+    store = DiscoveryArtifactStore(tmp_path)
+    failed_trace = create_nat_trace_record(
+        config,
+        workflow_config_path=NAT_CONFIG_DIR / "suggest.yaml",
+        agent_role="baseline_steward",
+        function_name="read_redacted_artifacts",
+        input_artifact_ids=["baseline/baseline_evidence_pack.json"],
+        output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+        proposed_command_or_task="discover-suggest",
+        status="failed",
+        timestamp="2026-05-06T00:00:00+00:00",
+        redaction_status="not_scanned",
+    )
+    write_nat_trace_record(store, config, failed_trace)
+    write_idea_records(
+        store,
+        [
+            create_idea_record(
+                idea_id="idea_retry",
+                created_at="2026-05-06T00:00:00+00:00",
+                source="mock_nat",
+                mechanism="retry-safe NAT idea",
+                expected_kpi_impact={"mean_total_cost": "decrease"},
+                novelty_diversity_tag="retry",
+                risk="low",
+                mutation_surface=["candidate_policy"],
+                evaluation_cost_estimate={"gate": "search"},
+            )
+        ],
+    )
+    _write_succeeded_traces(
+        NAT_CONFIG_DIR / "suggest.yaml",
+        run_dir=tmp_path,
+        input_artifact_ids=["baseline/baseline_evidence_pack.json"],
+        output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+        proposed_command_or_task="discover-suggest",
+        hidden_seed_ids=[],
+    )
+
+    result = collect_validated_nat_result(
+        config,
+        workflow_config_path=NAT_CONFIG_DIR / "suggest.yaml",
+        run_dir=tmp_path,
+        output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+        hidden_seed_ids=[],
+        trace_start_index=1,
+    )
+
+    assert len(result.traces) == len(config.workflow.steps)
+    assert all(trace.status == "succeeded" for trace in result.traces)
 
 
 def test_collect_validated_nat_result_requires_declared_trace_outputs(

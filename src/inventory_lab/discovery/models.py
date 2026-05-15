@@ -332,6 +332,29 @@ class BaselineEvidencePack(BaseModel):
         return self
 
 
+class IdeaMdpGrounding(BaseModel):
+    """MDP-specific grounding for an idea proposed before implementation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    state_features: list[str]
+    action_mapping: str
+    objective_kpi_hypothesis: dict[str, Any]
+    evaluation_plan: list[str]
+
+    @model_validator(mode="after")
+    def required_fields_are_not_empty(self) -> IdeaMdpGrounding:
+        if not self.state_features:
+            raise ValueError("state_features must not be empty")
+        if not self.evaluation_plan:
+            raise ValueError("evaluation_plan must not be empty")
+        for value in [*self.state_features, self.action_mapping, *self.evaluation_plan]:
+            _non_empty_text(value)
+        if not self.objective_kpi_hypothesis:
+            raise ValueError("objective_kpi_hypothesis must not be empty")
+        return self
+
+
 class IdeaRecord(BaseModel):
     """One candidate idea retained before implementation."""
 
@@ -356,6 +379,7 @@ class IdeaRecord(BaseModel):
     ablation_requirements: list[str] = Field(default_factory=list)
     user_preference_tags: list[str] = Field(default_factory=list)
     selector_notes: str | None = None
+    mdp_grounding: IdeaMdpGrounding | None = None
 
     @model_validator(mode="after")
     def required_text_is_not_empty(self) -> IdeaRecord:

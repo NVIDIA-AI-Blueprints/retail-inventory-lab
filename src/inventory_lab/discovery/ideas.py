@@ -103,11 +103,43 @@ def collect_nat_suggest_result(
 def _build_nat_suggest_input_artifacts(
     *,
     discovery_config_path: Path,
+    output: Path,
     baseline_pack: Path | None,
 ) -> list[str]:
-    return [str(discovery_config_path)] + (
-        [str(baseline_pack)] if baseline_pack is not None else []
+    artifacts: list[Path] = []
+    if baseline_pack is not None:
+        artifacts.append(baseline_pack)
+    artifacts.append(
+        _discovery_config_artifact_for_suggest(
+            discovery_config_path=discovery_config_path,
+            output=output,
+            baseline_pack=baseline_pack,
+        )
     )
+    return [_artifact_id_for_run_dir(path, output) for path in artifacts]
+
+
+def _discovery_config_artifact_for_suggest(
+    *,
+    discovery_config_path: Path,
+    output: Path,
+    baseline_pack: Path | None,
+) -> Path:
+    candidates: list[Path] = []
+    if baseline_pack is not None:
+        candidates.append(baseline_pack.parent / "resolved_discovery_config.json")
+    candidates.append(output / "baseline" / "resolved_discovery_config.json")
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return discovery_config_path
+
+
+def _artifact_id_for_run_dir(path: Path, run_dir: Path) -> str:
+    try:
+        return str(path.resolve().relative_to(run_dir.resolve()))
+    except ValueError:
+        return str(path)
 
 
 def _run_nat_for_suggest(
@@ -128,6 +160,7 @@ def _run_nat_for_suggest(
         run_dir=output,
         input_artifact_ids=_build_nat_suggest_input_artifacts(
             discovery_config_path=discovery_config_path,
+            output=output,
             baseline_pack=baseline_pack,
         ),
         output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
@@ -158,6 +191,7 @@ def create_idea_record(
     ablation_requirements: Sequence[str] = (),
     user_preference_tags: Sequence[str] = (),
     selector_notes: str | None = None,
+    mdp_grounding: dict[str, Any] | None = None,
     status: IdeaStatus = "proposed",
     idea_id: str | None = None,
     created_at: str | None = None,
@@ -181,6 +215,7 @@ def create_idea_record(
         "ablation_requirements": list(ablation_requirements),
         "user_preference_tags": list(user_preference_tags),
         "selector_notes": selector_notes,
+        "mdp_grounding": mdp_grounding,
     }
     digest = _stable_hash(payload)[:12]
     payload["idea_id"] = idea_id or f"idea_{_slug(novelty_diversity_tag)}_{digest}"

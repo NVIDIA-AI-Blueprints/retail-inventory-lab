@@ -11,6 +11,7 @@ llms:
     credential_env: inf_key
     timeout_sec: 120
     retries: 1
+    structured_output: guided_json
 functions:
   read_redacted_artifacts:
     description: Read promotion package inputs after held-out details are aggregated and redacted.
