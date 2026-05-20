@@ -44,6 +44,11 @@ OPENCODE_PROMPT_PATH = "prompt.md"
 OPENCODE_METADATA_TEMPLATE_PATH = "candidate_metadata_template.json"
 
 _DEFAULT_ENV_ALLOWLIST = ("PATH",)
+_DEFAULT_SAFE_MODE_FLAGS = (
+    "--disable-shell",
+    "--disable-network",
+    "--disable-mcp",
+)
 _DANGEROUS_OPENCODE_FLAGS = frozenset(
     {
         "--allow-all",
@@ -55,6 +60,7 @@ _DANGEROUS_OPENCODE_FLAGS = frozenset(
         "--trust-all-tools",
     }
 )
+_SAFE_MODE_DISABLE_TOKENS = ("disable", "deny", "forbid", "no")
 _SOURCE_TREE_SKIP_NAMES = frozenset(
     {
         ".git",
@@ -87,7 +93,7 @@ class OpenCodeHarnessConfig:
     env_allowlist: tuple[str, ...] = _DEFAULT_ENV_ALLOWLIST
     credential_env_var: str | None = "inf_key"
     opencode_home: Path | None = None
-    safe_mode_flags: tuple[str, ...] = ()
+    safe_mode_flags: tuple[str, ...] = _DEFAULT_SAFE_MODE_FLAGS
     output_limits: OpenCodeOutputLimits = field(default_factory=OpenCodeOutputLimits)
 
 
@@ -243,7 +249,13 @@ def run_opencode_harness(
 
     try:
         _validate_runtime_config(config)
-        _validate_manifest_task_pair(manifest, task_packet, run_dir, workspace_path)
+        _validate_manifest_task_pair(
+            manifest,
+            task_packet,
+            run_dir,
+            workspace_path,
+            config,
+        )
         credential_values = _credential_values(config)
         workspace_path.mkdir(parents=True, exist_ok=True)
         _materialize_workspace_inputs(
@@ -372,7 +384,9 @@ def run_opencode_harness(
             credential_values=credential_values,
             artifact_name="workspace output summary",
         )
-        finalized_manifest = manifest.model_copy(update={"output_hashes": output_hashes})
+        finalized_manifest = manifest.model_copy(
+            update={"output_hashes": output_hashes, "redaction_status": "passed"}
+        )
         _scan_structured_artifact(
             finalized_manifest.model_dump(mode="json"),
             hidden_seed_ids=hidden_seed_ids,
@@ -489,11 +503,43 @@ def _validate_runtime_config(config: OpenCodeHarnessConfig) -> None:
             category="static_check_failed",
             reason="opencode executable must not be empty",
         )
+    if not config.safe_mode_flags:
+        raise OpenCodeHarnessError(
+            category="forbidden_side_effect",
+            reason="OpenCode safe-mode flags must not be empty",
+        )
+    duplicate_flags = sorted(
+        flag for flag in set(config.safe_mode_flags) if config.safe_mode_flags.count(flag) > 1
+    )
+    if duplicate_flags:
+        raise OpenCodeHarnessError(
+            category="forbidden_side_effect",
+            reason=f"OpenCode safe-mode flags must not contain duplicates: {duplicate_flags}",
+        )
+    malformed_flags = sorted(flag for flag in config.safe_mode_flags if not flag.startswith("--"))
+    if malformed_flags:
+        raise OpenCodeHarnessError(
+            category="forbidden_side_effect",
+            reason=f"OpenCode safe-mode flags must be CLI flags: {malformed_flags}",
+        )
     dangerous = sorted(set(config.safe_mode_flags).intersection(_DANGEROUS_OPENCODE_FLAGS))
     if dangerous:
         raise OpenCodeHarnessError(
             category="forbidden_side_effect",
             reason=f"dangerous OpenCode flag(s) are forbidden: {dangerous}",
+        )
+    missing_posture = [
+        label
+        for label in ("shell", "network", "mcp")
+        if not any(_safe_mode_flag_disables(flag, label) for flag in config.safe_mode_flags)
+    ]
+    if missing_posture:
+        raise OpenCodeHarnessError(
+            category="forbidden_side_effect",
+            reason=(
+                "OpenCode safe-mode flags must explicitly disable shell, network, "
+                f"and MCP tools; missing: {missing_posture}"
+            ),
         )
     if config.output_limits.max_file_bytes <= 0:
         raise OpenCodeHarnessError(
@@ -517,6 +563,7 @@ def _validate_manifest_task_pair(
     task_packet: CodingTaskPacket,
     run_dir: Path,
     workspace_path: Path,
+    config: OpenCodeHarnessConfig,
 ) -> None:
     if manifest.task_packet_id != task_packet.task_packet_id:
         raise OpenCodeHarnessError(
@@ -533,12 +580,23 @@ def _validate_manifest_task_pair(
             category="static_check_failed",
             reason="OpenCode manifest used an unsupported coding profile",
         )
+    expected_command_hash = opencode_command_template_hash(config)
+    if manifest.command_template_hash != expected_command_hash:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason="OpenCode manifest command_template_hash does not match runtime config",
+        )
     expected_workspace = run_dir / "opencode" / task_packet.task_packet_id
     if workspace_path.resolve() != expected_workspace.resolve():
         raise OpenCodeHarnessError(
             category="forbidden_side_effect",
             reason="OpenCode workspace_path must equal <run_dir>/opencode/<task_packet_id>",
         )
+
+
+def _safe_mode_flag_disables(flag: str, label: str) -> bool:
+    lowered = flag.lower()
+    return label in lowered and any(token in lowered for token in _SAFE_MODE_DISABLE_TOKENS)
 
 
 def _materialize_workspace_inputs(

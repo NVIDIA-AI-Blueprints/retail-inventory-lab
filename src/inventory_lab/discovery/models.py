@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .constants import OPENCODE_REQUIRED_CODING_PROFILE
+from .constants import OPENCODE_REQUIRED_CODING_PROFILE, REQUIRED_REVIEW_AGENT_PROFILE
 
 FailureCategory = Literal[
     "static_check_failed",
@@ -492,8 +492,14 @@ class OpenCodeJobManifest(BaseModel):
         _non_empty_string_map(self.input_artifact_hashes, "input_artifact_hashes")
         if self.timeout_sec <= 0:
             raise ValueError("timeout_sec must be positive")
-        if self.redaction_status != "passed":
-            raise ValueError("OpenCode job manifests require redaction_status='passed'")
+        if self.redaction_status == "failed":
+            raise ValueError("OpenCode job manifests cannot have redaction_status='failed'")
+        if not self.output_hashes and self.redaction_status != "not_scanned":
+            raise ValueError(
+                "pre-run OpenCode job manifests require redaction_status='not_scanned'"
+            )
+        if self.output_hashes and self.redaction_status != "passed":
+            raise ValueError("finalized OpenCode job manifests require redaction_status='passed'")
         if self.coding_agent_profile != OPENCODE_REQUIRED_CODING_PROFILE:
             raise ValueError(
                 "OpenCode job manifests require "
@@ -729,7 +735,7 @@ class ReviewRecord(BaseModel):
     candidate_config_hash: str
     metadata_hash: str
     review_hash: str
-    review_agent_profile: str | None = None
+    review_agent_profile: str = REQUIRED_REVIEW_AGENT_PROFILE
     static_findings: list[dict[str, Any]] = Field(default_factory=list)
     human_notes: str | None = None
     repair_recommendation: dict[str, Any] | None = None
@@ -747,8 +753,14 @@ class ReviewRecord(BaseModel):
             self.candidate_config_hash,
             self.metadata_hash,
             self.review_hash,
+            self.review_agent_profile,
         ):
             _non_empty_text(value)
+        if self.review_agent_profile != REQUIRED_REVIEW_AGENT_PROFILE:
+            raise ValueError(
+                "review records require "
+                f"review_agent_profile={REQUIRED_REVIEW_AGENT_PROFILE!r}"
+            )
         return self
 
 

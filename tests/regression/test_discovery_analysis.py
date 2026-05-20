@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 from inventory_lab.discovery.analysis import run_discover_analyze
+from inventory_lab.discovery.constants import REQUIRED_REVIEW_AGENT_PROFILE
 from inventory_lab.discovery.experiment_tree import ExperimentTreeNode, ExperimentTreeStore
 from inventory_lab.discovery.models import (
     BaselineComparison,
@@ -364,6 +365,7 @@ def _write_review_record(output: Path, candidate_id: str, *, review_status: str)
         candidate_config_hash=f"config_hash_{candidate_id}",
         metadata_hash=f"metadata_hash_{candidate_id}",
         review_hash=f"review_hash_{candidate_id}",
+        review_agent_profile=REQUIRED_REVIEW_AGENT_PROFILE,
     )
     path = output / "review_record.json"
     path.write_text(

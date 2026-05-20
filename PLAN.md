@@ -7,14 +7,13 @@
 
 ## Current Phase
 
-**Current Phase: Phase 2 - Controlled workspace and OpenCode harness [~]**
+**Current Phase: Phase 3 - NAT registration and implement-candidate workflow [ ]**
 
 For this OpenCode/NAT candidate harness roadmap, `PLAN.md` is the canonical
 current-phase source.
 
-Phase 1 is complete. Phase 2 is the next implementation phase. This
-2026-05-20 docs-only alignment does not start Phase 2 implementation; code
-changes for the harness still require explicit human approval.
+Phase 2 is complete. Phase 3 is the next implementation phase and still
+requires explicit human approval before code changes begin.
 
 Status convention:
 
@@ -239,7 +238,7 @@ Known gaps:
 - No controlled workspace or OpenCode invocation harness exists yet; that is
   Phase 2.
 
-### [~] Phase 2 - Controlled workspace and OpenCode harness
+### [x] Phase 2 - Controlled workspace and OpenCode harness
 
 Implement the repo-owned local harness that invokes OpenCode inside a controlled
 candidate workspace.
@@ -332,6 +331,18 @@ Planned work:
   (including any rejected files) in place for debugging. The file-hash
   manifest is computed before the copy and persisted alongside both copies.
 
+Completion note:
+
+- Completed on 2026-05-20. Added the repo-owned OpenCode harness with a
+  controlled workspace, pre-run manifest handling, prompt-file delivery,
+  deterministic fake runner support, fixed `shell=False` subprocess execution,
+  env allowlisting, isolated `HOME`, safe-mode flag enforcement, command
+  template hash verification, credential and hidden-seed scans, accepted-output
+  allowlist/size caps, session-output capture, source-tree side-effect
+  detection, artifact copying, output summaries, finalized job manifests, run
+  records, required review-agent profile preservation, and failure-category
+  coverage for Phase 2 rejection paths.
+
 Validation commands:
 
 - `uv run python -m pytest tests/unit/test_discovery_runtime_guard.py -v`
@@ -339,6 +350,8 @@ Validation commands:
 - `uv run python -m pytest tests/regression/test_discovery_opencode_redaction.py -v`
 - `uv run python -m pytest tests/regression/test_discovery_artifacts.py -v`
 - `uv run python -m ruff check src/ tests/`
+- Closeout also ran `uv run python -m pytest tests/regression/test_discovery_nat_config.py -q`
+  because Phase 2 tightened review/NAT-adjacent profile records.
 
 Phase 2 tests must use the `OpenCodeProcessRunner` fake; no test in this
 phase may require a live `opencode` binary.
@@ -354,6 +367,8 @@ Known gaps:
   input and accepted output, the OpenCode tool/MCP safe-mode posture, and a
   pre/post source-tree hash-manifest diff. OS-level sandbox primitives
   (cgroups, seccomp, network namespaces) remain out of scope for this phase.
+- Live OpenCode/NAT integration remains out of scope for Phase 2; Phase 2 tests
+  intentionally use the deterministic `OpenCodeProcessRunner` fake.
 
 ### [ ] Phase 3 - NAT registration and implement-candidate workflow
 

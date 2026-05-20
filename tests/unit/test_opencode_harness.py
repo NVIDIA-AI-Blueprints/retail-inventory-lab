@@ -12,6 +12,7 @@ from inventory_lab.discovery.models import CodingTaskPacket, OpenCodeJobManifest
 from inventory_lab.discovery.opencode_harness import (
     OPENCODE_PROMPT_PATH,
     OpenCodeHarnessConfig,
+    OpenCodeOutputLimits,
     OpenCodeProcessResult,
     OpenCodeProcessRunner,
     opencode_command_template_hash,
@@ -160,7 +161,7 @@ def _manifest(repo_root: Path) -> OpenCodeJobManifest:
         workspace_path=str(workspace_path),
         timeout_sec=30,
         command_template_hash=opencode_command_template_hash(config),
-        redaction_status="passed",
+        redaction_status="not_scanned",
         required_outputs=required_outputs,
         allowed_output_paths=[*required_outputs.values(), "notes.md"],
         output_hashes={},
@@ -202,6 +203,7 @@ def test_opencode_harness_success_uses_prompt_file_and_finalizes_artifacts(
 
     assert result.run_record.status == "succeeded"
     assert result.output_summary is not None
+    assert result.manifest.redaction_status == "passed"
     assert result.manifest.output_hashes == result.run_record.output_hashes
     assert result.accepted_artifact_dir is not None
     assert (result.accepted_artifact_dir / "candidate.py").exists()
@@ -215,6 +217,9 @@ def test_opencode_harness_success_uses_prompt_file_and_finalizes_artifacts(
         "--dir",
         result.manifest.workspace_path,
     ]
+    assert "--disable-shell" in runner.argv
+    assert "--disable-network" in runner.argv
+    assert "--disable-mcp" in runner.argv
     assert runner.env["inf_key"] == "secret-token"
     assert "OPENAI_API_KEY" not in runner.env
     assert Path(runner.env["HOME"]).is_relative_to(Path(result.manifest.workspace_path))
@@ -292,3 +297,178 @@ def test_opencode_harness_rejects_source_tree_side_effect(tmp_path: Path) -> Non
     assert result.run_record.status == "rejected"
     assert result.run_record.failure_category == "forbidden_side_effect"
     assert "outside workspace/run_dir" in str(result.run_record.failure_reason)
+
+
+def test_opencode_harness_rejects_command_template_mismatch(tmp_path: Path) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    manifest = _manifest(repo_root).model_copy(update={"command_template_hash": "stale"})
+
+    result = run_opencode_harness(
+        manifest=manifest,
+        task_packet=_task_packet(),
+        prompt_text="Implement candidate.",
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=_successful_runner(),
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "static_check_failed"
+    assert "command_template_hash" in str(result.run_record.failure_reason)
+
+
+def test_opencode_harness_requires_safe_mode_posture(tmp_path: Path) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    config = OpenCodeHarnessConfig(
+        opencode_executable="fake-opencode",
+        safe_mode_flags=("--disable-shell", "--disable-network"),
+    )
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text="Implement candidate.",
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=config,
+        runner=_successful_runner(),
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "forbidden_side_effect"
+    assert "MCP" in str(result.run_record.failure_reason)
+
+
+def test_opencode_harness_rejects_non_disabling_safe_mode_flag(tmp_path: Path) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    config = OpenCodeHarnessConfig(
+        opencode_executable="fake-opencode",
+        safe_mode_flags=("--enable-shell", "--disable-network", "--disable-mcp"),
+    )
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text="Implement candidate.",
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=config,
+        runner=_successful_runner(),
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "forbidden_side_effect"
+    assert "shell" in str(result.run_record.failure_reason)
+
+
+def test_opencode_harness_maps_timeout_to_timeout_category(tmp_path: Path) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    runner = FakeOpenCodeRunner(writes={}, exit_code=None, timeout_exceeded=True)
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text="Implement candidate.",
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "timeout"
+    assert result.run_record.failure_category == "timeout"
+    assert result.run_record.timeout_exceeded is True
+
+
+def test_opencode_harness_maps_nonzero_without_candidate_to_import_failed(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    runner = FakeOpenCodeRunner(writes={}, exit_code=1)
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text="Implement candidate.",
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "failed"
+    assert result.run_record.failure_category == "import_failed"
+
+
+def test_opencode_harness_maps_nonzero_with_candidate_to_static_check_failed(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    runner = FakeOpenCodeRunner(writes={"candidate.py": _candidate_source()}, exit_code=1)
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text="Implement candidate.",
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "failed"
+    assert result.run_record.failure_category == "static_check_failed"
+
+
+def test_opencode_harness_maps_invalid_metadata_to_static_check_failed(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    runner = FakeOpenCodeRunner(
+        writes={"candidate.py": _candidate_source(), "candidate_metadata.json": "not json"}
+    )
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text="Implement candidate.",
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "static_check_failed"
+
+
+def test_opencode_harness_maps_accepted_bytes_budget_to_memory_budget(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    config = OpenCodeHarnessConfig(
+        opencode_executable="fake-opencode",
+        output_limits=OpenCodeOutputLimits(memory_budget_bytes=1),
+    )
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text="Implement candidate.",
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=config,
+        runner=_successful_runner(),
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "memory_budget_exceeded"

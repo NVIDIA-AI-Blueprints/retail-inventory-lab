@@ -13,7 +13,10 @@ from inventory_lab.discovery.artifacts import (
     DiscoveryArtifactSeedLeakError,
     DiscoveryArtifactStore,
 )
-from inventory_lab.discovery.constants import OPENCODE_REQUIRED_CODING_PROFILE
+from inventory_lab.discovery.constants import (
+    OPENCODE_REQUIRED_CODING_PROFILE,
+    REQUIRED_REVIEW_AGENT_PROFILE,
+)
 from inventory_lab.discovery.models import (
     AnalysisReport,
     BaselineComparison,
@@ -247,6 +250,7 @@ def _review_record() -> ReviewRecord:
         candidate_config_hash="hash-config",
         metadata_hash="hash-metadata",
         review_hash="hash-review",
+        review_agent_profile=REQUIRED_REVIEW_AGENT_PROFILE,
     )
 
 
@@ -466,7 +470,7 @@ def test_phase1_models_forbid_unknown_fields() -> None:
 def test_opencode_manifest_requires_redacted_allowlisted_outputs() -> None:
     failed_redaction = _opencode_job_manifest().model_dump(mode="json")
     failed_redaction["redaction_status"] = "failed"
-    with pytest.raises(ValidationError, match="redaction_status='passed'"):
+    with pytest.raises(ValidationError, match="redaction_status='failed'"):
         OpenCodeJobManifest.model_validate(failed_redaction)
 
     missing_output = _opencode_job_manifest().model_dump(mode="json")
@@ -475,8 +479,21 @@ def test_opencode_manifest_requires_redacted_allowlisted_outputs() -> None:
         OpenCodeJobManifest.model_validate(missing_output)
 
     pre_run_manifest = _opencode_job_manifest().model_dump(mode="json")
+    pre_run_manifest["redaction_status"] = "not_scanned"
     pre_run_manifest["output_hashes"] = {}
-    assert OpenCodeJobManifest.model_validate(pre_run_manifest).output_hashes == {}
+    validated_pre_run = OpenCodeJobManifest.model_validate(pre_run_manifest)
+    assert validated_pre_run.redaction_status == "not_scanned"
+    assert validated_pre_run.output_hashes == {}
+
+    pre_run_claiming_passed = _opencode_job_manifest().model_dump(mode="json")
+    pre_run_claiming_passed["output_hashes"] = {}
+    with pytest.raises(ValidationError, match="pre-run OpenCode job manifests"):
+        OpenCodeJobManifest.model_validate(pre_run_claiming_passed)
+
+    unscanned_finalized_manifest = _opencode_job_manifest().model_dump(mode="json")
+    unscanned_finalized_manifest["redaction_status"] = "not_scanned"
+    with pytest.raises(ValidationError, match="finalized OpenCode job manifests"):
+        OpenCodeJobManifest.model_validate(unscanned_finalized_manifest)
 
     escape_path = _opencode_job_manifest().model_dump(mode="json")
     escape_path["allowed_output_paths"].append("../escape.py")
@@ -487,6 +504,15 @@ def test_opencode_manifest_requires_redacted_allowlisted_outputs() -> None:
     bad_profile["coding_agent_profile"] = "gpt-5.5"
     with pytest.raises(ValidationError, match="coding_agent_profile"):
         OpenCodeJobManifest.model_validate(bad_profile)
+
+
+def test_review_record_requires_required_review_agent_profile() -> None:
+    payload = _review_record().model_dump(mode="json")
+    assert payload["review_agent_profile"] == REQUIRED_REVIEW_AGENT_PROFILE
+
+    payload["review_agent_profile"] = "gpt-5.5"
+    with pytest.raises(ValidationError, match="review_agent_profile"):
+        ReviewRecord.model_validate(payload)
 
 
 def test_opencode_output_summary_requires_hashes_for_required_outputs() -> None:

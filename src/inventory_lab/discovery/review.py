@@ -26,6 +26,7 @@ from inventory_lab.policies.ss_policy import SSPolicy
 from inventory_lab.run import _resolve_and_validate
 
 from .candidates import build_candidate_context, load_candidate_from_ref
+from .constants import REQUIRED_REVIEW_AGENT_PROFILE
 from .models import (
     CandidateMetadata,
     CodingTaskPacket,
@@ -285,6 +286,7 @@ def build_review_record(
         "candidate_config_hash": _hash_json(metadata_payload),
         "metadata_hash": _hash_json(normalized_metadata),
         "review_hash": "",
+        "review_agent_profile": REQUIRED_REVIEW_AGENT_PROFILE,
         "static_findings": [_finding_payload(finding) for finding in static_scan_result.findings],
     }
     base_payload["review_hash"] = _hash_json(
