@@ -50,6 +50,30 @@ High-priority changes identified and applied:
   model identifier `openai/openai/gpt-5.5`. The plan and supporting docs now
   require the same identifier for both `coding_agent_profile` and
   `review_agent_profile`.
+- The Phase 2 plan did not resolve a Phase 1 schema vs. workflow contradiction
+  in `OpenCodeJobManifest`: the validator requires non-empty `output_hashes`
+  but the manifest is the pre-run handoff into the harness, so a NAT-authored
+  manifest cannot validate before the harness produces outputs. Phase 2 now
+  records the resolution explicitly: NAT writes the manifest as pre-run intent
+  with empty `output_hashes`, the harness finalizes the same manifest in place
+  with populated hashes after accepting outputs, and the validator is relaxed
+  to allow an empty `output_hashes` map until the paired run record reaches
+  `status == "succeeded"`.
+- The Phase 2 plan promised to reject post-run source-tree side effects and to
+  run OpenCode with an env allowlist without naming a detection method or
+  process posture. Phase 2 now requires a pre/post source-tree hash-manifest
+  diff outside the workspace and run directory, a `subprocess.run` invocation
+  with a list `argv` and `shell=False`, a strictly additive environment built
+  from an empty base plus an explicit allowlist, and a forbidden-string scan
+  that asserts the credential value never appears in prompts, manifests, run
+  logs, hashed inputs, or copied artifacts.
+- The Phase 2 plan was silent on hidden-seed redaction over workspace inputs
+  even though the manifest validator requires `redaction_status: passed`.
+  Phase 2 now requires `find_seed_id_leaks` to be applied against every file
+  written into the workspace, against accepted outputs, and against the
+  captured OpenCode session output before the manifest's `redaction_status`
+  may flip to `"passed"`. The prompt must be delivered to OpenCode through a
+  workspace file rather than inline `argv` text.
 
 Medium-priority changes identified and applied:
 
@@ -58,6 +82,17 @@ Medium-priority changes identified and applied:
 - Supporting docs must include the completed Phase 1 artifact contracts and the
   upcoming `discover-implement-candidate` / `implement_candidate.yaml`
   integration path so they match the roadmap.
+- The Phase 2 plan deferred a fake OpenCode adapter to Phase 4 even though
+  Phase 2 unit and regression tests cannot run without one. Phase 2 now owns
+  an `OpenCodeProcessRunner` Protocol (or an `opencode_executable` path that
+  may point at a shell script in tests) with a deterministic fake used by
+  every Phase 2 test.
+- The Phase 2 plan did not specify the OpenCode tool/MCP posture, the prompt
+  artifact path, the session output capture, the workspace lifecycle, the
+  accepted-output size caps, the central coding-profile constant, or the
+  `FailureCategory` mapping for each rejection. Phase 2 now records each of
+  these as explicit planned work so the harness implementation cannot drift
+  from the non-negotiable constraints in this plan.
 
 ## Coding Model
 
@@ -207,39 +242,113 @@ candidate workspace.
 Planned work:
 
 - Add `src/inventory_lab/discovery/opencode_harness.py`.
-- Create a minimal workspace from a task packet, prompt artifact, scaffold
-  files, and candidate metadata template.
-- Invoke OpenCode with a fixed command shape such as:
+- Introduce a central coding-profile constant
+  (`OPENCODE_REQUIRED_CODING_PROFILE = "openai/openai/gpt-5.5"`) imported by
+  the harness, manifest validation, NAT registration, and review record paths
+  so the exact identifier is never re-encoded.
+- Resolve the `OpenCodeJobManifest` pre-run vs. post-run contract before any
+  harness code runs:
+  - NAT writes the manifest as pre-run intent with declared `required_outputs`
+    and `allowed_output_paths` but empty `output_hashes`.
+  - The harness finalizes the same manifest in place after accepting outputs
+    and populates `output_hashes` alongside the paired `OpenCodeRunRecord`.
+  - The Phase 1 validator is relaxed to allow an empty `output_hashes` map
+    until the run record reaches `status == "succeeded"`, at which point the
+    populated map is required.
+- Materialize a controlled workspace at
+  `<run_dir>/opencode/<task_packet_id>/` from explicit artifacts only: the
+  redacted task packet, the redacted prompt artifact, allowed scaffold files,
+  the candidate metadata template, and approved config or search/validation
+  summaries. Before any file is written, run `find_seed_id_leaks` against the
+  content using the resolved hidden seed IDs (`NAT_HIDDEN_SEED_IDS_ENV`) and
+  fail closed with `hidden_seed_access` on any match. The manifest's
+  `redaction_status` may only flip to `"passed"` after every workspace input,
+  accepted output, and captured session output has been scanned.
+- Deliver the prompt to OpenCode through a workspace file (e.g. `prompt.md`)
+  rather than inline `argv` text. The exact passing mechanism (stdin
+  redirect, prompt-file flag, or session file) is set in config; the prompt
+  is never shell-interpolated.
+- Invoke OpenCode through `subprocess.run` with a list `argv` and
+  `shell=False`. The harness is the only sanctioned subprocess in
+  `src/inventory_lab/discovery/`; `shell=True` is forbidden. The fixed
+  command shape is:
 
   ```bash
-  opencode run --model openai/openai/gpt-5.5 --dir <workspace> --format json <prompt>
+  opencode run --model openai/openai/gpt-5.5 --dir <workspace> --format json
   ```
 
-- Source model, executable path, timeout, env allowlist, and credential variable
-  names from config/environment.
-- Reject any job manifest or runtime config whose `coding_agent_profile` does
-  not equal `openai/openai/gpt-5.5`.
-- Do not use OpenCode dangerous permission bypass flags.
-- Use an isolated OpenCode config/home location where practical.
-- Validate produced files against an allowlist and hash every accepted output.
-- Copy only accepted candidate files into the discovery artifact store for
-  review/evaluation.
-- Reject path traversal, symlinks, missing outputs, hidden seed leaks, invalid
-  metadata, nonzero exits without a candidate artifact, forbidden imports, and
-  post-run source-tree side effects.
+- Source model name, executable path, timeout, env allowlist, credential
+  variable name, OpenCode config/home location, allowed safe-mode flag set,
+  output size caps, and `OpenCodeProcessRunner` selection from
+  config/environment. Reject any job manifest or runtime config whose
+  `coding_agent_profile` does not equal the central
+  `OPENCODE_REQUIRED_CODING_PROFILE`.
+- Start the subprocess from an empty environment and add only the explicit
+  allowlist (e.g. `PATH`, an `HOME` pointing at the isolated OpenCode config
+  home, the credential variable named in config such as `inf_key`, and any
+  OpenCode-required vars). Block ambient `OPENAI_API_KEY`, `AWS_*`, `GIT_*`,
+  `HF_*`, and other secrets unless explicitly allowlisted. Run a
+  forbidden-string scan that asserts the credential value never appears in
+  prompts, the workspace, the manifest, the run record, the run log, the
+  file-hash manifest, or any copied artifact.
+- Run OpenCode against an isolated config/home location with a pinned,
+  enumerated safe-mode tool/MCP posture: disable OpenCode shell and network
+  tools, disable MCP servers, and forbid the documented dangerous-permission
+  bypass flags. The allowed flag set is recorded in artifacts.
+- Define an `OpenCodeProcessRunner` Protocol (or accept an
+  `opencode_executable` path that may point at a shell script in tests) so
+  Phase 2 unit and regression tests use a deterministic fake without
+  requiring a live `opencode` binary. The default implementation runs the
+  real OpenCode subprocess.
+- Validate produced files against an allowlist, reject path traversal and
+  symlinks, enforce configurable maxima for per-file size, total accepted
+  bytes, and accepted file count, and hash every accepted output into the
+  file-hash manifest before any copy. Capture OpenCode's JSON event stream
+  as the session output by redirecting subprocess stdout to a workspace file
+  and use that file's relative path and hash to populate
+  `opencode_session_output_reference` and `opencode_session_output_hash`.
+- Snapshot a hash manifest of the repo before invocation (excluding
+  `<workspace_path>` and `<run_dir>`), re-diff after the subprocess exits,
+  and fail closed on any change outside the workspace with category
+  `forbidden_side_effect`.
+- Map each rejection to a `FailureCategory` on the `OpenCodeRunRecord`:
+  - timeout exceeded -> `timeout`.
+  - missing required output, invalid metadata, or forbidden import ->
+    `static_check_failed`.
+  - path traversal, symlink, non-allowlisted edit, post-run source-tree
+    diff, or size-cap overflow -> `forbidden_side_effect`.
+  - hidden seed leak in workspace inputs, accepted outputs, or session
+    output -> `hidden_seed_access`.
+  - non-zero exit with no candidate artifact -> `import_failed`.
+  - accepted-bytes overflow against the configured memory budget ->
+    `memory_budget_exceeded`.
+- Copy accepted candidate files into
+  `artifacts/discovery/<run_id>/<candidate_id>/` while leaving the workspace
+  (including any rejected files) in place for debugging. The file-hash
+  manifest is computed before the copy and persisted alongside both copies.
 
 Validation commands:
 
 - `uv run python -m pytest tests/unit/test_discovery_runtime_guard.py -v`
-- Add and run focused harness unit tests.
-- Add and run focused model-profile validation tests for the exact
-  `coding_agent_profile`.
+- `uv run python -m pytest tests/unit/test_opencode_harness.py -v`
+- `uv run python -m pytest tests/regression/test_discovery_opencode_redaction.py -v`
+- `uv run python -m pytest tests/regression/test_discovery_artifacts.py -v`
 - `uv run python -m ruff check src/ tests/`
+
+Phase 2 tests must use the `OpenCodeProcessRunner` fake; no test in this
+phase may require a live `opencode` binary.
 
 Known gaps:
 
 - The evaluator still provides in-process candidate isolation; stronger OS-level
   candidate execution remains a separate simulator/evaluator isolation project.
+- OpenCode runs as an unsandboxed child process. Phase 2 isolation is
+  restricted to the workspace CWD, a wall-clock timeout, the env allowlist,
+  the credential forbidden-string scan, the output allowlist with per-file,
+  total-byte, and total-count caps, hidden-seed redaction on every workspace
+  input and accepted output, the OpenCode tool/MCP safe-mode posture, and a
+  pre/post source-tree hash-manifest diff. OS-level sandbox primitives
+  (cgroups, seccomp, network namespaces) remain out of scope for this phase.
 
 ### [ ] Phase 3 - NAT registration and implement-candidate workflow
 
