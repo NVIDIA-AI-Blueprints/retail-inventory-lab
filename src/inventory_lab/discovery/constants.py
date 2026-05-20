@@ -1,0 +1,9 @@
+"""Shared constants for discovery orchestration boundaries."""
+
+OPENCODE_REQUIRED_CODING_PROFILE = "openai/openai/gpt-5.5"
+REQUIRED_REVIEW_AGENT_PROFILE = OPENCODE_REQUIRED_CODING_PROFILE
+
+__all__ = [
+    "OPENCODE_REQUIRED_CODING_PROFILE",
+    "REQUIRED_REVIEW_AGENT_PROFILE",
+]

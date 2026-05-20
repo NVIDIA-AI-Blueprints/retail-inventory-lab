@@ -755,6 +755,11 @@ def run_evaluate(
 
     config = load_experiment(experiment_yaml)
     _check_execution_mode(config, "evaluate")
+    if model_uri is not None and checkpoint is not None:
+        raise ValueError(
+            "Pass either --model-uri or --checkpoint, not both: their "
+            "obs_normalizer / policy weights would otherwise compete."
+        )
 
     dist_info = init_distributed(config.simulator.device)
     device_override = f"cuda:{dist_info.local_rank}" if dist_info.is_distributed else None
@@ -782,12 +787,6 @@ def run_evaluate(
         if dist_info.is_distributed
         else config.simulator.num_envs
     )
-
-    if model_uri is not None and checkpoint is not None:
-        raise ValueError(
-            "Pass either --model-uri or --checkpoint, not both: their "
-            "obs_normalizer / policy weights would otherwise compete."
-        )
 
     # --- Build the policy ---
     policy: Any

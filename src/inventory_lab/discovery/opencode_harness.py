@@ -1,0 +1,1300 @@
+"""Repo-owned OpenCode candidate harness.
+
+The harness is an orchestration boundary. It prepares and validates
+candidate-local artifacts only; it does not define simulator transitions,
+feasibility, rewards, costs, KPIs, baselines, seeds, or promotion evidence.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+from typing import Any, Protocol, get_args
+
+from pydantic import ValidationError
+
+from inventory_lab.config.discovery import DiscoveryCandidateConfig
+
+from .artifacts import read_json_artifact, write_json_artifact
+from .constants import OPENCODE_REQUIRED_CODING_PROFILE
+from .models import (
+    CandidateMetadata,
+    CandidateWorkspaceOutputSummary,
+    CodingTaskPacket,
+    FailureCategory,
+    NatRedactionStatus,
+    OpenCodeJobManifest,
+    OpenCodeRunRecord,
+    OpenCodeRunStatus,
+)
+from .seed_visibility import find_seed_id_leaks
+from .static_scan import scan_candidate_file
+
+OPENCODE_SESSION_OUTPUT_PATH = "run/opencode_session.jsonl"
+OPENCODE_STDERR_PATH = "run/opencode.stderr"
+OPENCODE_TASK_PACKET_PATH = "task_packet.json"
+OPENCODE_PROMPT_PATH = "prompt.md"
+OPENCODE_METADATA_TEMPLATE_PATH = "candidate_metadata_template.json"
+
+_DEFAULT_ENV_ALLOWLIST = ("PATH",)
+_DANGEROUS_OPENCODE_FLAGS = frozenset(
+    {
+        "--allow-all",
+        "--dangerously-skip-permissions",
+        "--disable-permissions",
+        "--no-sandbox",
+        "--permission-mode=acceptEdits",
+        "--permission-mode=bypassPermissions",
+        "--trust-all-tools",
+    }
+)
+_SOURCE_TREE_SKIP_NAMES = frozenset(
+    {
+        ".git",
+        ".mypy_cache",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".venv",
+        "__pycache__",
+    }
+)
+_FAILURE_CATEGORIES = set(get_args(FailureCategory))
+
+
+@dataclass(frozen=True)
+class OpenCodeOutputLimits:
+    """Size caps for files accepted from the controlled workspace."""
+
+    max_file_bytes: int = 1_000_000
+    max_total_bytes: int = 5_000_000
+    max_file_count: int = 16
+    memory_budget_bytes: int | None = None
+
+
+@dataclass(frozen=True)
+class OpenCodeHarnessConfig:
+    """Runtime settings for one OpenCode harness attempt."""
+
+    opencode_executable: str = "opencode"
+    coding_agent_profile: str = OPENCODE_REQUIRED_CODING_PROFILE
+    env_allowlist: tuple[str, ...] = _DEFAULT_ENV_ALLOWLIST
+    credential_env_var: str | None = "inf_key"
+    opencode_home: Path | None = None
+    safe_mode_flags: tuple[str, ...] = ()
+    output_limits: OpenCodeOutputLimits = field(default_factory=OpenCodeOutputLimits)
+
+
+@dataclass(frozen=True)
+class OpenCodeProcessResult:
+    """Exit metadata from an OpenCode subprocess runner."""
+
+    exit_code: int | None
+    timeout_exceeded: bool = False
+
+
+class OpenCodeProcessRunner(Protocol):
+    """Protocol for real or fake OpenCode process execution."""
+
+    def run(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: Path,
+        env: Mapping[str, str],
+        timeout_sec: int,
+        stdout_path: Path,
+        stderr_path: Path,
+    ) -> OpenCodeProcessResult:
+        """Run OpenCode and write stdout/stderr to the supplied files."""
+
+
+class SubprocessOpenCodeProcessRunner:
+    """Default process runner using ``subprocess.run`` with ``shell=False``."""
+
+    def run(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: Path,
+        env: Mapping[str, str],
+        timeout_sec: int,
+        stdout_path: Path,
+        stderr_path: Path,
+    ) -> OpenCodeProcessResult:
+        stdout_path.parent.mkdir(parents=True, exist_ok=True)
+        stderr_path.parent.mkdir(parents=True, exist_ok=True)
+        with stdout_path.open("wb") as stdout_handle, stderr_path.open("wb") as stderr_handle:
+            try:
+                completed = subprocess.run(
+                    list(argv),
+                    cwd=cwd,
+                    env=dict(env),
+                    timeout=timeout_sec,
+                    stdout=stdout_handle,
+                    stderr=stderr_handle,
+                    check=False,
+                    shell=False,
+                )
+            except subprocess.TimeoutExpired:
+                return OpenCodeProcessResult(exit_code=None, timeout_exceeded=True)
+        return OpenCodeProcessResult(exit_code=completed.returncode, timeout_exceeded=False)
+
+
+@dataclass(frozen=True)
+class OpenCodeHarnessResult:
+    """Structured artifacts produced by the harness."""
+
+    manifest: OpenCodeJobManifest
+    run_record: OpenCodeRunRecord
+    output_summary: CandidateWorkspaceOutputSummary | None
+    manifest_path: Path | None = None
+    run_record_path: Path | None = None
+    output_summary_path: Path | None = None
+    accepted_artifact_dir: Path | None = None
+
+
+class OpenCodeHarnessError(ValueError):
+    """Internal fail-closed harness error mapped to an OpenCode run record."""
+
+    def __init__(
+        self,
+        *,
+        category: FailureCategory,
+        reason: str,
+        status: OpenCodeRunStatus = "rejected",
+        redaction_status: NatRedactionStatus = "passed",
+        exit_code: int | None = None,
+        timeout_exceeded: bool = False,
+    ) -> None:
+        if category not in _FAILURE_CATEGORIES:
+            raise ValueError(f"unknown failure category: {category}")
+        self.category = category
+        self.reason = reason
+        self.status = status
+        self.redaction_status = redaction_status
+        self.exit_code = exit_code
+        self.timeout_exceeded = timeout_exceeded
+        super().__init__(reason)
+
+
+def run_opencode_job(
+    *,
+    manifest_path: Path,
+    task_packet_path: Path,
+    prompt_path: Path,
+    hidden_seed_ids: Iterable[int],
+    repo_root: Path | None = None,
+    runtime_config: OpenCodeHarnessConfig | None = None,
+    runner: OpenCodeProcessRunner | None = None,
+    scaffold_files: Mapping[str, str] | None = None,
+) -> OpenCodeHarnessResult:
+    """Read an OpenCode job manifest and execute it through the local harness."""
+    manifest = read_json_artifact(manifest_path, OpenCodeJobManifest)
+    task_packet = read_json_artifact(task_packet_path, CodingTaskPacket)
+    prompt_text = prompt_path.read_text(encoding="utf-8")
+    return run_opencode_harness(
+        manifest=manifest,
+        task_packet=task_packet,
+        prompt_text=prompt_text,
+        hidden_seed_ids=hidden_seed_ids,
+        repo_root=repo_root,
+        runtime_config=runtime_config,
+        runner=runner,
+        scaffold_files=scaffold_files,
+        manifest_path=manifest_path,
+    )
+
+
+def run_opencode_harness(
+    *,
+    manifest: OpenCodeJobManifest,
+    task_packet: CodingTaskPacket,
+    prompt_text: str,
+    hidden_seed_ids: Iterable[int],
+    repo_root: Path | None = None,
+    runtime_config: OpenCodeHarnessConfig | None = None,
+    runner: OpenCodeProcessRunner | None = None,
+    scaffold_files: Mapping[str, str] | None = None,
+    manifest_path: Path | None = None,
+) -> OpenCodeHarnessResult:
+    """Execute one OpenCode harness attempt from validated inputs."""
+    config = runtime_config or OpenCodeHarnessConfig()
+    process_runner = runner or SubprocessOpenCodeProcessRunner()
+    root = (repo_root or Path.cwd()).resolve()
+    run_dir = _resolve_under_root(root, manifest.run_dir)
+    workspace_path = _resolve_under_root(root, manifest.workspace_path)
+    session_path = workspace_path / Path(OPENCODE_SESSION_OUTPUT_PATH)
+    stderr_path = workspace_path / Path(OPENCODE_STDERR_PATH)
+    run_log_path = workspace_path / _relative_path(manifest.required_outputs["run_log"])
+    hash_manifest_path = workspace_path / _relative_path(
+        manifest.required_outputs["file_hash_manifest"]
+    )
+    started_at = _now()
+    output_summary: CandidateWorkspaceOutputSummary | None = None
+    accepted_artifact_dir: Path | None = None
+    result: OpenCodeProcessResult | None = None
+
+    try:
+        _validate_runtime_config(config)
+        _validate_manifest_task_pair(manifest, task_packet, run_dir, workspace_path)
+        credential_values = _credential_values(config)
+        workspace_path.mkdir(parents=True, exist_ok=True)
+        _materialize_workspace_inputs(
+            manifest=manifest,
+            task_packet=task_packet,
+            prompt_text=prompt_text,
+            workspace_path=workspace_path,
+            hidden_seed_ids=hidden_seed_ids,
+            credential_values=credential_values,
+            scaffold_files=scaffold_files or {},
+        )
+        immutable_input_hashes = _workspace_input_hashes(manifest, workspace_path)
+        before_tree = _snapshot_source_tree(root, excluded_roots=(run_dir, workspace_path))
+        env = _build_opencode_env(config, workspace_path)
+        argv = build_opencode_argv(config, workspace_path)
+
+        result = process_runner.run(
+            argv,
+            cwd=workspace_path,
+            env=env,
+            timeout_sec=manifest.timeout_sec,
+            stdout_path=session_path,
+            stderr_path=stderr_path,
+        )
+        _write_run_log(
+            run_log_path,
+            argv=argv,
+            exit_code=result.exit_code,
+            timeout_exceeded=result.timeout_exceeded,
+            safe_mode_flags=config.safe_mode_flags,
+        )
+        _assert_no_forbidden_strings_in_file(
+            run_log_path,
+            credential_values=credential_values,
+            artifact_name="run log",
+        )
+        after_tree = _snapshot_source_tree(root, excluded_roots=(run_dir, workspace_path))
+        _assert_source_tree_unchanged(before_tree, after_tree)
+
+        if result.timeout_exceeded:
+            raise OpenCodeHarnessError(
+                category="timeout",
+                reason="OpenCode exceeded the configured timeout",
+                status="timeout",
+                exit_code=result.exit_code,
+                timeout_exceeded=True,
+            )
+
+        candidate_path = workspace_path / _relative_path(
+            manifest.required_outputs["candidate_module"]
+        )
+        if result.exit_code != 0 and not candidate_path.exists():
+            raise OpenCodeHarnessError(
+                category="import_failed",
+                reason="OpenCode exited non-zero without producing a candidate artifact",
+                status="failed",
+                exit_code=result.exit_code,
+            )
+        if result.exit_code != 0:
+            raise OpenCodeHarnessError(
+                category="static_check_failed",
+                reason="OpenCode exited non-zero",
+                status="failed",
+                exit_code=result.exit_code,
+            )
+
+        _assert_workspace_boundary(
+            manifest=manifest,
+            workspace_path=workspace_path,
+            immutable_input_hashes=immutable_input_hashes,
+        )
+        _validate_candidate_outputs(
+            manifest=manifest,
+            task_packet=task_packet,
+            workspace_path=workspace_path,
+            hidden_seed_ids=hidden_seed_ids,
+            credential_values=credential_values,
+        )
+        accepted_paths = _accepted_output_paths(manifest, workspace_path)
+        _scan_workspace_accepted_artifacts(
+            accepted_paths,
+            workspace_path=workspace_path,
+            session_path=session_path,
+            hidden_seed_ids=hidden_seed_ids,
+            credential_values=credential_values,
+        )
+        output_hashes = _hash_accepted_outputs(
+            accepted_paths,
+            workspace_path=workspace_path,
+            session_path=session_path,
+            hash_manifest_path=hash_manifest_path,
+            limits=config.output_limits,
+        )
+        _write_file_hash_manifest(
+            hash_manifest_path,
+            output_hashes=output_hashes,
+            session_output_reference=OPENCODE_SESSION_OUTPUT_PATH,
+            session_output_hash=_sha256_file(session_path),
+        )
+        output_hashes[_posix_rel(hash_manifest_path, workspace_path)] = _sha256_file(
+            hash_manifest_path
+        )
+        _assert_no_forbidden_strings_in_file(
+            hash_manifest_path,
+            credential_values=credential_values,
+            artifact_name="file hash manifest",
+        )
+        accepted_paths = sorted(output_hashes)
+        accepted_artifact_dir = _copy_accepted_outputs(
+            manifest=manifest,
+            task_packet=task_packet,
+            workspace_path=workspace_path,
+            run_dir=run_dir,
+            accepted_paths=accepted_paths,
+        )
+        output_summary = _output_summary(
+            manifest=manifest,
+            accepted_paths=accepted_paths,
+            output_hashes=output_hashes,
+            session_path=session_path,
+            workspace_path=workspace_path,
+        )
+        _scan_structured_artifact(
+            output_summary.model_dump(mode="json"),
+            hidden_seed_ids=hidden_seed_ids,
+            credential_values=credential_values,
+            artifact_name="workspace output summary",
+        )
+        finalized_manifest = manifest.model_copy(update={"output_hashes": output_hashes})
+        _scan_structured_artifact(
+            finalized_manifest.model_dump(mode="json"),
+            hidden_seed_ids=hidden_seed_ids,
+            credential_values=credential_values,
+            artifact_name="OpenCode job manifest",
+        )
+        _scan_copied_artifacts(
+            accepted_artifact_dir,
+            hidden_seed_ids=hidden_seed_ids,
+            credential_values=credential_values,
+        )
+        manifest = finalized_manifest
+        run_record = _run_record(
+            manifest=manifest,
+            session_path=session_path,
+            started_at=started_at,
+            status="succeeded",
+            redaction_status="passed",
+            exit_code=0,
+            timeout_exceeded=False,
+            output_summary=output_summary,
+        )
+        _scan_structured_artifact(
+            run_record.model_dump(mode="json"),
+            hidden_seed_ids=hidden_seed_ids,
+            credential_values=credential_values,
+            artifact_name="OpenCode run record",
+        )
+    except OpenCodeHarnessError as exc:
+        _ensure_failure_files(
+            session_path=session_path,
+            run_log_path=run_log_path,
+            hash_manifest_path=hash_manifest_path,
+            reason=exc.reason,
+        )
+        run_record = _run_record(
+            manifest=manifest,
+            session_path=session_path,
+            started_at=started_at,
+            status=exc.status,
+            redaction_status=exc.redaction_status,
+            exit_code=exc.exit_code if exc.exit_code is not None else _exit_code(result),
+            timeout_exceeded=exc.timeout_exceeded,
+            output_summary=None,
+            failure_category=exc.category,
+            failure_reason=exc.reason,
+        )
+
+    run_record_path = _write_run_record(run_dir, run_record, hidden_seed_ids=hidden_seed_ids)
+    output_summary_path = (
+        _write_output_summary(run_dir, output_summary, hidden_seed_ids=hidden_seed_ids)
+        if output_summary is not None
+        else None
+    )
+    if manifest_path is not None:
+        write_json_artifact(
+            manifest_path,
+            manifest,
+            hidden_seed_ids=hidden_seed_ids,
+            scan_for_seed_leaks=True,
+        )
+
+    return OpenCodeHarnessResult(
+        manifest=manifest,
+        run_record=run_record,
+        output_summary=output_summary,
+        manifest_path=manifest_path,
+        run_record_path=run_record_path,
+        output_summary_path=output_summary_path,
+        accepted_artifact_dir=accepted_artifact_dir,
+    )
+
+
+def build_opencode_argv(config: OpenCodeHarnessConfig, workspace_path: Path) -> list[str]:
+    """Return the fixed OpenCode command shape for the harness."""
+    return [
+        config.opencode_executable,
+        "run",
+        "--model",
+        config.coding_agent_profile,
+        "--dir",
+        str(workspace_path),
+        "--format",
+        "json",
+        *config.safe_mode_flags,
+    ]
+
+
+def opencode_command_template_hash(config: OpenCodeHarnessConfig | None = None) -> str:
+    """Hash the OpenCode command template with the workspace path redacted."""
+    resolved = config or OpenCodeHarnessConfig()
+    template = [
+        resolved.opencode_executable,
+        "run",
+        "--model",
+        resolved.coding_agent_profile,
+        "--dir",
+        "<workspace>",
+        "--format",
+        "json",
+        *resolved.safe_mode_flags,
+    ]
+    return _sha256_text(json.dumps(template, separators=(",", ":"), sort_keys=True))
+
+
+def _validate_runtime_config(config: OpenCodeHarnessConfig) -> None:
+    if config.coding_agent_profile != OPENCODE_REQUIRED_CODING_PROFILE:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason="runtime config used an unsupported OpenCode coding profile",
+        )
+    if not config.opencode_executable.strip():
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason="opencode executable must not be empty",
+        )
+    dangerous = sorted(set(config.safe_mode_flags).intersection(_DANGEROUS_OPENCODE_FLAGS))
+    if dangerous:
+        raise OpenCodeHarnessError(
+            category="forbidden_side_effect",
+            reason=f"dangerous OpenCode flag(s) are forbidden: {dangerous}",
+        )
+    if config.output_limits.max_file_bytes <= 0:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason="max_file_bytes must be positive",
+        )
+    if config.output_limits.max_total_bytes <= 0:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason="max_total_bytes must be positive",
+        )
+    if config.output_limits.max_file_count <= 0:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason="max_file_count must be positive",
+        )
+
+
+def _validate_manifest_task_pair(
+    manifest: OpenCodeJobManifest,
+    task_packet: CodingTaskPacket,
+    run_dir: Path,
+    workspace_path: Path,
+) -> None:
+    if manifest.task_packet_id != task_packet.task_packet_id:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason="OpenCode manifest task_packet_id does not match the task packet",
+        )
+    if manifest.prompt_hash != task_packet.prompt_hash:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason="OpenCode manifest prompt_hash does not match the task packet",
+        )
+    if manifest.coding_agent_profile != OPENCODE_REQUIRED_CODING_PROFILE:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason="OpenCode manifest used an unsupported coding profile",
+        )
+    expected_workspace = run_dir / "opencode" / task_packet.task_packet_id
+    if workspace_path.resolve() != expected_workspace.resolve():
+        raise OpenCodeHarnessError(
+            category="forbidden_side_effect",
+            reason="OpenCode workspace_path must equal <run_dir>/opencode/<task_packet_id>",
+        )
+
+
+def _materialize_workspace_inputs(
+    *,
+    manifest: OpenCodeJobManifest,
+    task_packet: CodingTaskPacket,
+    prompt_text: str,
+    workspace_path: Path,
+    hidden_seed_ids: Iterable[int],
+    credential_values: Sequence[str],
+    scaffold_files: Mapping[str, str],
+) -> None:
+    input_payloads: dict[str, str] = {
+        OPENCODE_TASK_PACKET_PATH: json.dumps(
+            task_packet.model_dump(mode="json"),
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        OPENCODE_PROMPT_PATH: prompt_text,
+        OPENCODE_METADATA_TEMPLATE_PATH: json.dumps(
+            task_packet.candidate_metadata_template,
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+    }
+    for path, content in scaffold_files.items():
+        _validate_relative_output_path(path, "scaffold_files")
+        if path not in manifest.allowed_output_paths:
+            raise OpenCodeHarnessError(
+                category="forbidden_side_effect",
+                reason=f"scaffold file path is not allowlisted: {path}",
+            )
+        input_payloads[path] = content
+
+    for path, content in input_payloads.items():
+        _scan_text(
+            content,
+            hidden_seed_ids=hidden_seed_ids,
+            credential_values=credential_values,
+            artifact_name=path,
+        )
+    for path, content in input_payloads.items():
+        destination = workspace_path / _relative_path(path)
+        _assert_under_workspace(destination, workspace_path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(content, encoding="utf-8")
+
+
+def _workspace_input_hashes(
+    manifest: OpenCodeJobManifest,
+    workspace_path: Path,
+) -> dict[str, str]:
+    mutable_paths = set(manifest.allowed_output_paths)
+    hashes: dict[str, str] = {}
+    for relative in (
+        OPENCODE_TASK_PACKET_PATH,
+        OPENCODE_PROMPT_PATH,
+        OPENCODE_METADATA_TEMPLATE_PATH,
+    ):
+        if relative not in mutable_paths:
+            hashes[relative] = _sha256_file(workspace_path / _relative_path(relative))
+    return hashes
+
+
+def _build_opencode_env(config: OpenCodeHarnessConfig, workspace_path: Path) -> dict[str, str]:
+    allowlist = set(config.env_allowlist)
+    if config.credential_env_var:
+        allowlist.add(config.credential_env_var)
+    env: dict[str, str] = {}
+    for name in sorted(allowlist):
+        if name == "HOME":
+            continue
+        value = os.environ.get(name)
+        if value is not None:
+            env[name] = value
+    home = config.opencode_home or workspace_path / ".opencode-home"
+    home.mkdir(parents=True, exist_ok=True)
+    env["HOME"] = str(home)
+    return env
+
+
+def _credential_values(config: OpenCodeHarnessConfig) -> tuple[str, ...]:
+    if config.credential_env_var is None:
+        return ()
+    value = os.environ.get(config.credential_env_var)
+    if value is None or not value:
+        return ()
+    return (value,)
+
+
+def _write_run_log(
+    path: Path,
+    *,
+    argv: Sequence[str],
+    exit_code: int | None,
+    timeout_exceeded: bool,
+    safe_mode_flags: Sequence[str],
+) -> None:
+    payload = {
+        "argv": list(argv),
+        "exit_code": exit_code,
+        "timeout_exceeded": timeout_exceeded,
+        "safe_mode_flags": list(safe_mode_flags),
+        "shell": False,
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _assert_workspace_boundary(
+    *,
+    manifest: OpenCodeJobManifest,
+    workspace_path: Path,
+    immutable_input_hashes: Mapping[str, str],
+) -> None:
+    allowed = set(manifest.allowed_output_paths).union(
+        {
+            OPENCODE_TASK_PACKET_PATH,
+            OPENCODE_PROMPT_PATH,
+            OPENCODE_METADATA_TEMPLATE_PATH,
+            OPENCODE_SESSION_OUTPUT_PATH,
+            OPENCODE_STDERR_PATH,
+        }
+    )
+    for path in workspace_path.rglob("*"):
+        relative = _posix_rel(path, workspace_path)
+        if any(part in _SOURCE_TREE_SKIP_NAMES for part in PurePosixPath(relative).parts):
+            continue
+        _assert_not_symlink(path, workspace_path)
+        if path.is_dir():
+            continue
+        if relative not in allowed:
+            raise OpenCodeHarnessError(
+                category="forbidden_side_effect",
+                reason=f"workspace file is not allowlisted: {relative}",
+            )
+    for relative, expected_hash in immutable_input_hashes.items():
+        path = workspace_path / _relative_path(relative)
+        if not path.exists() or _sha256_file(path) != expected_hash:
+            raise OpenCodeHarnessError(
+                category="forbidden_side_effect",
+                reason=f"workspace input was modified by OpenCode: {relative}",
+            )
+
+
+def _validate_candidate_outputs(
+    *,
+    manifest: OpenCodeJobManifest,
+    task_packet: CodingTaskPacket,
+    workspace_path: Path,
+    hidden_seed_ids: Iterable[int],
+    credential_values: Sequence[str],
+) -> CandidateMetadata:
+    candidate_path = workspace_path / _relative_path(manifest.required_outputs["candidate_module"])
+    metadata_path = workspace_path / _relative_path(
+        manifest.required_outputs["candidate_metadata"]
+    )
+    missing = [
+        relative
+        for relative, path in (
+            (manifest.required_outputs["candidate_module"], candidate_path),
+            (manifest.required_outputs["candidate_metadata"], metadata_path),
+        )
+        if not path.exists()
+    ]
+    if missing:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=f"OpenCode missing required output(s): {missing}",
+        )
+    for path in (candidate_path, metadata_path):
+        _assert_not_symlink(path, workspace_path)
+        _scan_text_file(
+            path,
+            hidden_seed_ids=hidden_seed_ids,
+            credential_values=credential_values,
+            artifact_name=_posix_rel(path, workspace_path),
+        )
+
+    try:
+        metadata_payload = json.loads(metadata_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason="candidate metadata is not valid JSON",
+        ) from exc
+    if not isinstance(metadata_payload, dict):
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason="candidate metadata must be a JSON object",
+        )
+    try:
+        metadata = CandidateMetadata.model_validate(metadata_payload)
+    except ValidationError as exc:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=f"candidate metadata is invalid: {_validation_summary(exc)}",
+        ) from exc
+
+    scan_config = _static_scan_config(metadata, task_packet)
+    scan_result = scan_candidate_file(candidate_path, scan_config)
+    if not scan_result.passed:
+        category = (
+            scan_result.findings[0].category if scan_result.findings else "static_check_failed"
+        )
+        raise OpenCodeHarnessError(
+            category=category,
+            reason=scan_result.failure_reason(),
+        )
+    return metadata
+
+
+def _static_scan_config(
+    metadata: CandidateMetadata,
+    task_packet: CodingTaskPacket,
+) -> DiscoveryCandidateConfig:
+    action_shape = str(task_packet.candidate_api_contract.get("action_shape", "(B, 1)"))
+    if "|" in action_shape:
+        action_shape = "(B, 1)"
+    return DiscoveryCandidateConfig(
+        family=metadata.family,
+        representations=[metadata.representation],
+        action_shape=action_shape,
+        allowed_imports=metadata.allowed_imports,
+        mutation_scope=metadata.mutation_scope,
+    )
+
+
+def _accepted_output_paths(
+    manifest: OpenCodeJobManifest,
+    workspace_path: Path,
+) -> list[Path]:
+    existing: list[Path] = []
+    for relative in sorted(manifest.allowed_output_paths):
+        path = workspace_path / _relative_path(relative)
+        if path.exists():
+            _assert_not_symlink(path, workspace_path)
+            existing.append(path)
+    return existing
+
+
+def _scan_workspace_accepted_artifacts(
+    accepted_paths: Sequence[Path],
+    *,
+    workspace_path: Path,
+    session_path: Path,
+    hidden_seed_ids: Iterable[int],
+    credential_values: Sequence[str],
+) -> None:
+    for path in accepted_paths:
+        _scan_text_file(
+            path,
+            hidden_seed_ids=hidden_seed_ids,
+            credential_values=credential_values,
+            artifact_name=_posix_rel(path, workspace_path),
+        )
+    if session_path.exists():
+        _scan_text_file(
+            session_path,
+            hidden_seed_ids=hidden_seed_ids,
+            credential_values=credential_values,
+            artifact_name=OPENCODE_SESSION_OUTPUT_PATH,
+        )
+
+
+def _hash_accepted_outputs(
+    accepted_paths: Sequence[Path],
+    *,
+    workspace_path: Path,
+    session_path: Path,
+    hash_manifest_path: Path,
+    limits: OpenCodeOutputLimits,
+) -> dict[str, str]:
+    if len(accepted_paths) > limits.max_file_count:
+        raise OpenCodeHarnessError(
+            category="forbidden_side_effect",
+            reason="accepted output file count exceeds configured limit",
+        )
+    output_hashes: dict[str, str] = {}
+    total_bytes = 0
+    for path in accepted_paths:
+        if path == hash_manifest_path:
+            continue
+        size = path.stat().st_size
+        if size > limits.max_file_bytes:
+            raise OpenCodeHarnessError(
+                category="forbidden_side_effect",
+                reason=(
+                    "accepted output exceeds per-file size limit: "
+                    f"{_posix_rel(path, workspace_path)}"
+                ),
+            )
+        total_bytes += size
+        output_hashes[_posix_rel(path, workspace_path)] = _sha256_file(path)
+    if session_path.exists():
+        size = session_path.stat().st_size
+        if size > limits.max_file_bytes:
+            raise OpenCodeHarnessError(
+                category="forbidden_side_effect",
+                reason="OpenCode session output exceeds per-file size limit",
+            )
+        total_bytes += size
+    if total_bytes > limits.max_total_bytes:
+        raise OpenCodeHarnessError(
+            category="forbidden_side_effect",
+            reason="accepted output bytes exceed configured total limit",
+        )
+    if limits.memory_budget_bytes is not None and total_bytes > limits.memory_budget_bytes:
+        raise OpenCodeHarnessError(
+            category="memory_budget_exceeded",
+            reason="accepted output bytes exceed configured memory budget",
+        )
+    return output_hashes
+
+
+def _write_file_hash_manifest(
+    path: Path,
+    *,
+    output_hashes: Mapping[str, str],
+    session_output_reference: str,
+    session_output_hash: str,
+) -> None:
+    payload = {
+        "accepted_output_hashes": dict(sorted(output_hashes.items())),
+        "opencode_session_output_hash": session_output_hash,
+        "opencode_session_output_reference": session_output_reference,
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _copy_accepted_outputs(
+    *,
+    manifest: OpenCodeJobManifest,
+    task_packet: CodingTaskPacket,
+    workspace_path: Path,
+    run_dir: Path,
+    accepted_paths: Sequence[str],
+) -> Path:
+    artifact_dir = run_dir / _relative_path(task_packet.artifact_output_dir)
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    for relative in accepted_paths:
+        source = workspace_path / _relative_path(relative)
+        destination = artifact_dir / _relative_path(relative)
+        _assert_not_symlink(source, workspace_path)
+        if relative not in manifest.allowed_output_paths:
+            raise OpenCodeHarnessError(
+                category="forbidden_side_effect",
+                reason=f"cannot copy non-allowlisted output: {relative}",
+            )
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+    return artifact_dir
+
+
+def _output_summary(
+    *,
+    manifest: OpenCodeJobManifest,
+    accepted_paths: Sequence[str],
+    output_hashes: Mapping[str, str],
+    session_path: Path,
+    workspace_path: Path,
+) -> CandidateWorkspaceOutputSummary:
+    return CandidateWorkspaceOutputSummary(
+        output_summary_id=f"{manifest.manifest_id}_outputs",
+        task_packet_id=manifest.task_packet_id,
+        prompt_hash=manifest.prompt_hash,
+        input_artifact_hashes=manifest.input_artifact_hashes,
+        coding_agent_profile=manifest.coding_agent_profile,
+        run_dir=manifest.run_dir,
+        workspace_path=manifest.workspace_path,
+        timeout_sec=manifest.timeout_sec,
+        command_template_hash=manifest.command_template_hash,
+        redaction_status="passed",
+        candidate_module_path=manifest.required_outputs["candidate_module"],
+        candidate_metadata_path=manifest.required_outputs["candidate_metadata"],
+        run_log_path=manifest.required_outputs["run_log"],
+        file_hash_manifest_path=manifest.required_outputs["file_hash_manifest"],
+        opencode_session_output_reference=OPENCODE_SESSION_OUTPUT_PATH,
+        opencode_session_output_hash=_sha256_file(session_path),
+        validation_intent=manifest.validation_intent,
+        accepted_output_paths=list(accepted_paths),
+        output_hashes=dict(output_hashes),
+    )
+
+
+def _run_record(
+    *,
+    manifest: OpenCodeJobManifest,
+    session_path: Path,
+    started_at: str,
+    status: OpenCodeRunStatus,
+    redaction_status: NatRedactionStatus,
+    exit_code: int | None,
+    timeout_exceeded: bool,
+    output_summary: CandidateWorkspaceOutputSummary | None,
+    failure_category: FailureCategory | None = None,
+    failure_reason: str | None = None,
+) -> OpenCodeRunRecord:
+    return OpenCodeRunRecord(
+        run_record_id=f"{manifest.manifest_id}_run",
+        manifest_id=manifest.manifest_id,
+        task_packet_id=manifest.task_packet_id,
+        prompt_hash=manifest.prompt_hash,
+        input_artifact_hashes=manifest.input_artifact_hashes,
+        coding_agent_profile=manifest.coding_agent_profile,
+        run_dir=manifest.run_dir,
+        workspace_path=manifest.workspace_path,
+        timeout_sec=manifest.timeout_sec,
+        command_template_hash=manifest.command_template_hash,
+        redaction_status=redaction_status,
+        status=status,
+        started_at=started_at,
+        completed_at=_now(),
+        exit_code=exit_code,
+        timeout_exceeded=timeout_exceeded,
+        run_log_path=manifest.required_outputs["run_log"],
+        file_hash_manifest_path=manifest.required_outputs["file_hash_manifest"],
+        opencode_session_output_reference=OPENCODE_SESSION_OUTPUT_PATH,
+        opencode_session_output_hash=_safe_file_hash(session_path),
+        validation_intent=manifest.validation_intent,
+        accepted_output_paths=(
+            [] if output_summary is None else output_summary.accepted_output_paths
+        ),
+        output_hashes={} if output_summary is None else output_summary.output_hashes,
+        output_summary=output_summary,
+        failure_category=failure_category,
+        failure_reason=failure_reason,
+    )
+
+
+def _write_run_record(
+    run_dir: Path,
+    run_record: OpenCodeRunRecord,
+    *,
+    hidden_seed_ids: Iterable[int],
+) -> Path:
+    return write_json_artifact(
+        run_dir / "opencode" / "runs" / f"{run_record.run_record_id}.json",
+        run_record,
+        hidden_seed_ids=hidden_seed_ids,
+        scan_for_seed_leaks=True,
+    )
+
+
+def _write_output_summary(
+    run_dir: Path,
+    output_summary: CandidateWorkspaceOutputSummary,
+    *,
+    hidden_seed_ids: Iterable[int],
+) -> Path:
+    return write_json_artifact(
+        run_dir / "opencode" / "runs" / f"{output_summary.output_summary_id}.json",
+        output_summary,
+        hidden_seed_ids=hidden_seed_ids,
+        scan_for_seed_leaks=True,
+    )
+
+
+def _ensure_failure_files(
+    *,
+    session_path: Path,
+    run_log_path: Path,
+    hash_manifest_path: Path,
+    reason: str,
+) -> None:
+    for path, content in (
+        (session_path, ""),
+        (run_log_path, json.dumps({"failure_reason": reason}, indent=2, sort_keys=True) + "\n"),
+        (hash_manifest_path, "{}\n"),
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            path.write_text(content, encoding="utf-8")
+
+
+def _scan_structured_artifact(
+    payload: Mapping[str, Any],
+    *,
+    hidden_seed_ids: Iterable[int],
+    credential_values: Sequence[str],
+    artifact_name: str,
+) -> None:
+    leaked = find_seed_id_leaks(payload, hidden_seed_ids)
+    if leaked:
+        raise OpenCodeHarnessError(
+            category="hidden_seed_access",
+            reason=f"{artifact_name} contains hidden seed IDs",
+            redaction_status="failed",
+        )
+    text = json.dumps(payload, sort_keys=True)
+    _assert_no_forbidden_strings(
+        text,
+        credential_values=credential_values,
+        artifact_name=artifact_name,
+    )
+
+
+def _scan_text_file(
+    path: Path,
+    *,
+    hidden_seed_ids: Iterable[int],
+    credential_values: Sequence[str],
+    artifact_name: str,
+) -> None:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=f"{artifact_name} is not UTF-8 text",
+        ) from exc
+    _scan_text(
+        text,
+        hidden_seed_ids=hidden_seed_ids,
+        credential_values=credential_values,
+        artifact_name=artifact_name,
+    )
+
+
+def _scan_text(
+    text: str,
+    *,
+    hidden_seed_ids: Iterable[int],
+    credential_values: Sequence[str],
+    artifact_name: str,
+) -> None:
+    leaked = find_seed_id_leaks(text, hidden_seed_ids)
+    if leaked:
+        raise OpenCodeHarnessError(
+            category="hidden_seed_access",
+            reason=f"{artifact_name} contains hidden seed IDs",
+            redaction_status="failed",
+        )
+    _assert_no_forbidden_strings(
+        text,
+        credential_values=credential_values,
+        artifact_name=artifact_name,
+    )
+
+
+def _scan_copied_artifacts(
+    artifact_dir: Path,
+    *,
+    hidden_seed_ids: Iterable[int],
+    credential_values: Sequence[str],
+) -> None:
+    for path in artifact_dir.rglob("*"):
+        if path.is_dir():
+            continue
+        _scan_text_file(
+            path,
+            hidden_seed_ids=hidden_seed_ids,
+            credential_values=credential_values,
+            artifact_name=f"copied artifact {path.name}",
+        )
+
+
+def _assert_no_forbidden_strings_in_file(
+    path: Path,
+    *,
+    credential_values: Sequence[str],
+    artifact_name: str,
+) -> None:
+    if not path.exists():
+        return
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=f"{artifact_name} is not UTF-8 text",
+        ) from exc
+    _assert_no_forbidden_strings(
+        text,
+        credential_values=credential_values,
+        artifact_name=artifact_name,
+    )
+
+
+def _assert_no_forbidden_strings(
+    text: str,
+    *,
+    credential_values: Sequence[str],
+    artifact_name: str,
+) -> None:
+    for value in credential_values:
+        if value and value in text:
+            raise OpenCodeHarnessError(
+                category="hidden_seed_access",
+                reason=f"{artifact_name} contains a configured credential value",
+                redaction_status="failed",
+            )
+
+
+def _snapshot_source_tree(
+    root: Path,
+    *,
+    excluded_roots: Sequence[Path],
+) -> dict[str, str]:
+    resolved_excluded = tuple(path.resolve() for path in excluded_roots)
+    snapshot: dict[str, str] = {}
+    if not root.exists():
+        return snapshot
+    for path in root.rglob("*"):
+        if _should_skip_source_path(path, root, resolved_excluded):
+            continue
+        relative = _posix_rel(path, root)
+        if path.is_symlink():
+            snapshot[relative] = f"symlink:{os.readlink(path)}"
+        elif path.is_file():
+            snapshot[relative] = _sha256_file(path)
+    return snapshot
+
+
+def _should_skip_source_path(path: Path, root: Path, excluded_roots: Sequence[Path]) -> bool:
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        return True
+    if any(part in _SOURCE_TREE_SKIP_NAMES for part in relative.parts):
+        return True
+    resolved = path.resolve()
+    return any(_is_relative_to(resolved, excluded) for excluded in excluded_roots)
+
+
+def _assert_source_tree_unchanged(
+    before: Mapping[str, str],
+    after: Mapping[str, str],
+) -> None:
+    if before == after:
+        return
+    before_keys = set(before)
+    after_keys = set(after)
+    added = sorted(after_keys - before_keys)
+    deleted = sorted(before_keys - after_keys)
+    modified = sorted(key for key in before_keys & after_keys if before[key] != after[key])
+    details = {
+        "added": added[:5],
+        "deleted": deleted[:5],
+        "modified": modified[:5],
+    }
+    raise OpenCodeHarnessError(
+        category="forbidden_side_effect",
+        reason=f"OpenCode changed repo files outside workspace/run_dir: {details}",
+    )
+
+
+def _assert_not_symlink(path: Path, workspace_path: Path) -> None:
+    current = path
+    while True:
+        if current.is_symlink():
+            raise OpenCodeHarnessError(
+                category="forbidden_side_effect",
+                reason=f"workspace output uses a symlink: {_posix_rel(path, workspace_path)}",
+            )
+        if current == workspace_path:
+            return
+        parent = current.parent
+        if parent == current:
+            return
+        current = parent
+
+
+def _assert_under_workspace(path: Path, workspace_path: Path) -> None:
+    if not _is_relative_to(path.resolve(), workspace_path.resolve()):
+        raise OpenCodeHarnessError(
+            category="forbidden_side_effect",
+            reason=f"path escapes workspace: {path}",
+        )
+
+
+def _validate_relative_output_path(path: str, field_name: str) -> None:
+    pure = PurePosixPath(path)
+    if pure.is_absolute() or ".." in pure.parts or not str(pure):
+        raise OpenCodeHarnessError(
+            category="forbidden_side_effect",
+            reason=f"{field_name} must be a relative workspace path",
+        )
+
+
+def _relative_path(path: str) -> Path:
+    _validate_relative_output_path(path, "workspace path")
+    return Path(*PurePosixPath(path).parts)
+
+
+def _resolve_under_root(root: Path, path: str) -> Path:
+    candidate = Path(path)
+    if candidate.is_absolute():
+        return candidate
+    return root / candidate
+
+
+def _posix_rel(path: Path, root: Path) -> str:
+    return path.relative_to(root).as_posix()
+
+
+def _is_relative_to(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _safe_file_hash(path: Path) -> str:
+    if path.exists():
+        return _sha256_file(path)
+    return _sha256_text("")
+
+
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _exit_code(result: OpenCodeProcessResult | None) -> int | None:
+    return None if result is None else result.exit_code
+
+
+def _validation_summary(exc: ValidationError) -> str:
+    first = exc.errors()[0] if exc.errors() else {"loc": (), "msg": str(exc)}
+    location = ".".join(str(part) for part in first.get("loc", ()))
+    message = str(first.get("msg", exc))
+    return f"{location}: {message}" if location else message
+
+
+__all__ = [
+    "OPENCODE_METADATA_TEMPLATE_PATH",
+    "OPENCODE_PROMPT_PATH",
+    "OPENCODE_REQUIRED_CODING_PROFILE",
+    "OPENCODE_SESSION_OUTPUT_PATH",
+    "OPENCODE_STDERR_PATH",
+    "OPENCODE_TASK_PACKET_PATH",
+    "OpenCodeHarnessConfig",
+    "OpenCodeHarnessError",
+    "OpenCodeHarnessResult",
+    "OpenCodeOutputLimits",
+    "OpenCodeProcessResult",
+    "OpenCodeProcessRunner",
+    "SubprocessOpenCodeProcessRunner",
+    "build_opencode_argv",
+    "opencode_command_template_hash",
+    "run_opencode_harness",
+    "run_opencode_job",
+]

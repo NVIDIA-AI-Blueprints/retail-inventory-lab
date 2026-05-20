@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .artifacts import DiscoveryArtifactStore, read_json_artifact
+from .constants import OPENCODE_REQUIRED_CODING_PROFILE
 from .evaluator import load_discovery_config, load_seed_bundle
 from .ideas import idea_record_path, load_idea_records
 from .models import BaselineEvidencePack, CodingTaskPacket, IdeaRecord, SelectorDecision
@@ -53,7 +54,7 @@ def write_task_packet_for_selector_decision(
     ideas: Sequence[IdeaRecord] | None = None,
     baseline_pack_path: Path | None = None,
     created_at: str | None = None,
-    coding_agent_profile: str | None = "openai/openai/gpt-5.5",
+    coding_agent_profile: str | None = OPENCODE_REQUIRED_CODING_PROFILE,
 ) -> TaskPacketArtifactBundle:
     """Write one prompt and ``CodingTaskPacket`` for a selector decision."""
     discovery_config = load_discovery_config(discovery_config_path)
@@ -128,7 +129,7 @@ def build_coding_task_packet(
     prompt_hash: str,
     input_artifact_hashes: Mapping[str, str],
     created_at: str | None = None,
-    coding_agent_profile: str | None = "openai/openai/gpt-5.5",
+    coding_agent_profile: str | None = OPENCODE_REQUIRED_CODING_PROFILE,
 ) -> CodingTaskPacket:
     """Build one validated ``CodingTaskPacket`` from seed-redacted inputs."""
     if not ideas:

@@ -15,6 +15,7 @@ from .combination import (
     plan_idea_combination,
     write_combination_plan,
 )
+from .constants import OPENCODE_REQUIRED_CODING_PROFILE, REQUIRED_REVIEW_AGENT_PROFILE
 from .evaluator import DiscoveryEvaluateResult, map_training_failure, run_discover_evaluate
 from .experiment_tree import (
     AutomatedReviewReport,
@@ -77,6 +78,19 @@ from .nat_tools import (
     validate_nat_permissions,
     write_nat_trace_record,
 )
+from .opencode_harness import (
+    OpenCodeHarnessConfig,
+    OpenCodeHarnessError,
+    OpenCodeHarnessResult,
+    OpenCodeOutputLimits,
+    OpenCodeProcessResult,
+    OpenCodeProcessRunner,
+    SubprocessOpenCodeProcessRunner,
+    build_opencode_argv,
+    opencode_command_template_hash,
+    run_opencode_harness,
+    run_opencode_job,
+)
 from .planning import DiscoveryPlanCandidatesResult, run_discover_plan_candidates
 from .promotion import (
     ChampionPromotionArtifact,
@@ -107,6 +121,8 @@ from .task_packets import (
 )
 
 __all__ = [
+    "OPENCODE_REQUIRED_CODING_PROFILE",
+    "REQUIRED_REVIEW_AGENT_PROFILE",
     "AnalysisReport",
     "Analyzer",
     "AutomatedReviewReport",
@@ -146,7 +162,13 @@ __all__ = [
     "NatWorkflowExecutionResult",
     "NatWorkflowExecutor",
     "NatWorkflowExecutorProtocol",
+    "OpenCodeHarnessConfig",
+    "OpenCodeHarnessError",
+    "OpenCodeHarnessResult",
     "OpenCodeJobManifest",
+    "OpenCodeOutputLimits",
+    "OpenCodeProcessResult",
+    "OpenCodeProcessRunner",
     "OpenCodeRunRecord",
     "OpenCodeRunStatus",
     "ReviewFinding",
@@ -156,6 +178,7 @@ __all__ = [
     "SelectorDecision",
     "SolutionDatabaseRecord",
     "SolutionDatabaseWriteResult",
+    "SubprocessOpenCodeProcessRunner",
     "TaskPacketArtifactBundle",
     "TaskPacketBoundaryError",
     "TrainableCandidate",
@@ -163,6 +186,7 @@ __all__ = [
     "build_champion_promotion_package",
     "build_coding_task_packet",
     "build_experiment_tree_from_runner",
+    "build_opencode_argv",
     "candidate_evidence_from_runner_node",
     "create_idea_record",
     "create_nat_trace_record",
@@ -174,6 +198,7 @@ __all__ = [
     "load_solution_database",
     "map_training_failure",
     "nat_package_available",
+    "opencode_command_template_hash",
     "plan_idea_combination",
     "read_redacted_artifacts",
     "record_human_decision",
@@ -185,6 +210,8 @@ __all__ = [
     "run_discover_review",
     "run_discover_suggest",
     "run_discovery_runner",
+    "run_opencode_harness",
+    "run_opencode_job",
     "validate_nat_permissions",
     "write_combination_plan",
     "write_idea_record",

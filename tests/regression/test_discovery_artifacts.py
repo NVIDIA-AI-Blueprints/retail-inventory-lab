@@ -13,6 +13,7 @@ from inventory_lab.discovery.artifacts import (
     DiscoveryArtifactSeedLeakError,
     DiscoveryArtifactStore,
 )
+from inventory_lab.discovery.constants import OPENCODE_REQUIRED_CODING_PROFILE
 from inventory_lab.discovery.models import (
     AnalysisReport,
     BaselineComparison,
@@ -146,7 +147,7 @@ def _opencode_output_summary() -> CandidateWorkspaceOutputSummary:
         task_packet_id="task_001",
         prompt_hash="hash-prompt",
         input_artifact_hashes={"task_packets/task_001.json": "hash-task"},
-        coding_agent_profile="openai/openai/gpt-5.5",
+        coding_agent_profile=OPENCODE_REQUIRED_CODING_PROFILE,
         run_dir="artifacts/discovery/run_001",
         workspace_path="artifacts/discovery/run_001/workspaces/task_001",
         timeout_sec=300,
@@ -181,7 +182,7 @@ def _opencode_job_manifest() -> OpenCodeJobManifest:
         task_packet_id="task_001",
         prompt_hash="hash-prompt",
         input_artifact_hashes={"task_packets/task_001.json": "hash-task"},
-        coding_agent_profile="openai/openai/gpt-5.5",
+        coding_agent_profile=OPENCODE_REQUIRED_CODING_PROFILE,
         run_dir="artifacts/discovery/run_001",
         workspace_path="artifacts/discovery/run_001/workspaces/task_001",
         timeout_sec=300,
@@ -473,15 +474,19 @@ def test_opencode_manifest_requires_redacted_allowlisted_outputs() -> None:
     with pytest.raises(ValidationError, match="required_outputs missing keys"):
         OpenCodeJobManifest.model_validate(missing_output)
 
-    missing_hashes = _opencode_job_manifest().model_dump(mode="json")
-    missing_hashes["output_hashes"] = {}
-    with pytest.raises(ValidationError, match="output_hashes must not be empty"):
-        OpenCodeJobManifest.model_validate(missing_hashes)
+    pre_run_manifest = _opencode_job_manifest().model_dump(mode="json")
+    pre_run_manifest["output_hashes"] = {}
+    assert OpenCodeJobManifest.model_validate(pre_run_manifest).output_hashes == {}
 
     escape_path = _opencode_job_manifest().model_dump(mode="json")
     escape_path["allowed_output_paths"].append("../escape.py")
     with pytest.raises(ValidationError, match="relative artifact path"):
         OpenCodeJobManifest.model_validate(escape_path)
+
+    bad_profile = _opencode_job_manifest().model_dump(mode="json")
+    bad_profile["coding_agent_profile"] = "gpt-5.5"
+    with pytest.raises(ValidationError, match="coding_agent_profile"):
+        OpenCodeJobManifest.model_validate(bad_profile)
 
 
 def test_opencode_output_summary_requires_hashes_for_required_outputs() -> None:

@@ -23,6 +23,9 @@ from inventory_lab.config.experiment import ExperimentConfig
 
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
 EXPERIMENT_YAML = CONFIGS_DIR / "experiments" / "baseline_experiment.yaml"
+CPU_EXPERIMENT_YAML = Path(__file__).resolve().parents[1] / "fixtures" / (
+    "experiment_eval_trained_policy.yaml"
+)
 DISCOVERY_YAML = CONFIGS_DIR / "discovery" / "baseline.yaml"
 
 runner = CliRunner()
@@ -243,7 +246,7 @@ class TestValidateCommand:
     """Validate command tests."""
 
     def test_validate_valid_config(self) -> None:
-        result = runner.invoke(app, ["validate", str(EXPERIMENT_YAML)])
+        result = runner.invoke(app, ["validate", str(CPU_EXPERIMENT_YAML)])
         assert result.exit_code == 0
         assert "passed" in result.stdout.lower()
 
@@ -304,9 +307,9 @@ class TestRunValidate:
     def test_returns_experiment_config(self) -> None:
         from inventory_lab.run import run_validate
 
-        config = run_validate(EXPERIMENT_YAML)
+        config = run_validate(CPU_EXPERIMENT_YAML)
         assert isinstance(config, ExperimentConfig)
-        assert config.metadata.name == "baseline_structure_single_gpu"
+        assert config.metadata.name == "eval_trained_policy_smoke"
 
     def test_raises_on_missing_file(self) -> None:
         from inventory_lab.run import run_validate
@@ -348,7 +351,7 @@ class TestRunBaseline:
         from inventory_lab.config.experiment import load_experiment
         from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
 
-        config = load_experiment(EXPERIMENT_YAML)
+        config = load_experiment(CPU_EXPERIMENT_YAML)
         # Override to tiny scale for speed
         config.simulator.num_envs = 4
         config.simulator.episode_horizon = 10

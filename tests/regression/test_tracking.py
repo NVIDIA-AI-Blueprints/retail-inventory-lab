@@ -636,15 +636,22 @@ CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
 EXPERIMENT_YAML = CONFIGS_DIR / "experiments" / "baseline_experiment.yaml"
 
 
+def _load_cpu_experiment():
+    from inventory_lab.config.experiment import load_experiment
+
+    config = load_experiment(EXPERIMENT_YAML)
+    config.simulator.device = "cpu"
+    return config
+
+
 class TestRunBaselineTracking:
     """run_baseline creates TensorBoard events when tracking is configured."""
 
     def test_baseline_produces_tensorboard_events(self, tmp_path: Path) -> None:
-        from inventory_lab.config.experiment import load_experiment
         from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
         from inventory_lab.tracking.tracker import create_tracker
 
-        config = load_experiment(EXPERIMENT_YAML)
+        config = _load_cpu_experiment()
         # Override to tiny scale
         config.simulator.num_envs = 4
         config.simulator.episode_horizon = 10
@@ -669,11 +676,10 @@ class TestRunBaselineTracking:
         assert len(event_files) > 0
 
     def test_baseline_produces_mlflow_run(self, tmp_path: Path) -> None:
-        from inventory_lab.config.experiment import load_experiment
         from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
         from inventory_lab.tracking.mlflow_tracker import MLflowTracker
 
-        config = load_experiment(EXPERIMENT_YAML)
+        config = _load_cpu_experiment()
         config.simulator.num_envs = 4
         config.simulator.episode_horizon = 10
         config.evaluation.num_episodes = 4
@@ -805,11 +811,10 @@ class TestPhase2ArtifactPropagation:
 
     def test_save_results_logs_summary_artifact(self, tmp_path: Path) -> None:
         """``save_results`` logs ``summary.json`` to the tracker after writing."""
-        from inventory_lab.config.experiment import load_experiment
         from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
         from inventory_lab.evaluation.reporting import save_results
 
-        config = load_experiment(EXPERIMENT_YAML)
+        config = _load_cpu_experiment()
         config.simulator.num_envs = 4
         config.simulator.episode_horizon = 10
         config.evaluation.num_episodes = 4
@@ -828,12 +833,11 @@ class TestPhase2ArtifactPropagation:
 
     def test_save_results_logs_manifest_artifact(self, tmp_path: Path) -> None:
         """``save_results`` logs ``manifest.json`` when a manifest is supplied."""
-        from inventory_lab.config.experiment import load_experiment
         from inventory_lab.evaluation.manifest import build_manifest
         from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
         from inventory_lab.evaluation.reporting import save_results
 
-        config = load_experiment(EXPERIMENT_YAML)
+        config = _load_cpu_experiment()
         config.simulator.num_envs = 4
         config.simulator.episode_horizon = 10
         config.evaluation.num_episodes = 4
@@ -857,11 +861,10 @@ class TestPhase2ArtifactPropagation:
 
     def test_save_results_without_tracker_still_writes(self, tmp_path: Path) -> None:
         """``save_results`` works without a tracker (default behavior)."""
-        from inventory_lab.config.experiment import load_experiment
         from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
         from inventory_lab.evaluation.reporting import save_results
 
-        config = load_experiment(EXPERIMENT_YAML)
+        config = _load_cpu_experiment()
         config.simulator.num_envs = 4
         config.simulator.episode_horizon = 10
         config.evaluation.num_episodes = 4
@@ -917,11 +920,10 @@ class TestReportingLogToTensorboard:
     """reporting.log_to_tensorboard uses TensorBoardTracker internally."""
 
     def test_log_to_tensorboard_creates_events(self, tmp_path: Path) -> None:
-        from inventory_lab.config.experiment import load_experiment
         from inventory_lab.evaluation.monte_carlo import run_monte_carlo_evaluation
         from inventory_lab.evaluation.reporting import log_to_tensorboard
 
-        config = load_experiment(EXPERIMENT_YAML)
+        config = _load_cpu_experiment()
         config.simulator.num_envs = 4
         config.simulator.episode_horizon = 10
         config.evaluation.num_episodes = 4

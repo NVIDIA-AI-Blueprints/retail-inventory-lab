@@ -12,6 +12,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .constants import OPENCODE_REQUIRED_CODING_PROFILE
+
 FailureCategory = Literal[
     "static_check_failed",
     "import_failed",
@@ -492,6 +494,11 @@ class OpenCodeJobManifest(BaseModel):
             raise ValueError("timeout_sec must be positive")
         if self.redaction_status != "passed":
             raise ValueError("OpenCode job manifests require redaction_status='passed'")
+        if self.coding_agent_profile != OPENCODE_REQUIRED_CODING_PROFILE:
+            raise ValueError(
+                "OpenCode job manifests require "
+                f"coding_agent_profile={OPENCODE_REQUIRED_CODING_PROFILE!r}"
+            )
         if not self.validation_intent:
             raise ValueError("validation_intent must not be empty")
 
@@ -507,7 +514,9 @@ class OpenCodeJobManifest(BaseModel):
             _relative_artifact_path(path, f"required_outputs.{key}")
             if path not in allowed:
                 raise ValueError(f"required output path is not allowlisted: {path}")
-        _non_empty_string_map(self.output_hashes, "output_hashes")
+        for key, value in self.output_hashes.items():
+            _relative_artifact_path(key, "output_hashes")
+            _non_empty_text(value)
         return self
 
 
@@ -558,6 +567,11 @@ class CandidateWorkspaceOutputSummary(BaseModel):
             raise ValueError("timeout_sec must be positive")
         if self.redaction_status != "passed":
             raise ValueError("accepted workspace outputs require redaction_status='passed'")
+        if self.coding_agent_profile != OPENCODE_REQUIRED_CODING_PROFILE:
+            raise ValueError(
+                "accepted workspace outputs require "
+                f"coding_agent_profile={OPENCODE_REQUIRED_CODING_PROFILE!r}"
+            )
         if not self.validation_intent:
             raise ValueError("validation_intent must not be empty")
 
@@ -634,6 +648,11 @@ class OpenCodeRunRecord(BaseModel):
         _non_empty_string_map(self.input_artifact_hashes, "input_artifact_hashes")
         if self.timeout_sec <= 0:
             raise ValueError("timeout_sec must be positive")
+        if self.coding_agent_profile != OPENCODE_REQUIRED_CODING_PROFILE:
+            raise ValueError(
+                "OpenCode run records require "
+                f"coding_agent_profile={OPENCODE_REQUIRED_CODING_PROFILE!r}"
+            )
         if not self.validation_intent:
             raise ValueError("validation_intent must not be empty")
         _relative_artifact_path(self.run_log_path, "run_log_path")

@@ -1,0 +1,294 @@
+"""Unit tests for the repo-owned OpenCode harness."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from inventory_lab.discovery.constants import OPENCODE_REQUIRED_CODING_PROFILE
+from inventory_lab.discovery.models import CodingTaskPacket, OpenCodeJobManifest
+from inventory_lab.discovery.opencode_harness import (
+    OPENCODE_PROMPT_PATH,
+    OpenCodeHarnessConfig,
+    OpenCodeProcessResult,
+    OpenCodeProcessRunner,
+    opencode_command_template_hash,
+    run_opencode_harness,
+)
+
+NOW = "2026-05-20T00:00:00+00:00"
+
+
+@dataclass
+class FakeOpenCodeRunner(OpenCodeProcessRunner):
+    writes: Mapping[str, str]
+    exit_code: int | None = 0
+    timeout_exceeded: bool = False
+    session_output: str = '{"event":"done"}\n'
+    side_effect_path: Path | None = None
+    argv: list[str] = field(default_factory=list)
+    env: dict[str, str] = field(default_factory=dict)
+    cwd: Path | None = None
+
+    def run(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: Path,
+        env: Mapping[str, str],
+        timeout_sec: int,
+        stdout_path: Path,
+        stderr_path: Path,
+    ) -> OpenCodeProcessResult:
+        self.argv = list(argv)
+        self.env = dict(env)
+        self.cwd = cwd
+        stdout_path.parent.mkdir(parents=True, exist_ok=True)
+        stdout_path.write_text(self.session_output, encoding="utf-8")
+        stderr_path.parent.mkdir(parents=True, exist_ok=True)
+        stderr_path.write_text("", encoding="utf-8")
+        for relative, content in self.writes.items():
+            destination = cwd / Path(relative)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(content, encoding="utf-8")
+        if self.side_effect_path is not None:
+            self.side_effect_path.parent.mkdir(parents=True, exist_ok=True)
+            self.side_effect_path.write_text("outside workspace", encoding="utf-8")
+        return OpenCodeProcessResult(
+            exit_code=self.exit_code,
+            timeout_exceeded=self.timeout_exceeded,
+        )
+
+
+def _default_mdp_declaration() -> dict:
+    return {
+        "state_variables": {"reads": ["observation"], "changes": []},
+        "decision_variables": {
+            "emits": "(B, |F|) nonnegative shipment quantities over eligible edge-SKU pairs",
+            "changes": [],
+        },
+        "exogenous_information": {"reads": [], "changes": []},
+        "transition_function": {"reads": "simulator outputs only", "changes": []},
+        "objective_function": {
+            "training_proxy": None,
+            "final_metric": "mean_total_cost",
+            "changes": [],
+        },
+    }
+
+
+def _candidate_metadata() -> str:
+    payload = {
+        "family": "direct_policy",
+        "representation": "no_order",
+        "policy_search_representation": "direct_policy",
+        "hypothesis": "candidate-local no-order policy for harness smoke",
+        "mdp_declaration": _default_mdp_declaration(),
+        "allowed_imports": ["torch"],
+        "mutation_scope": ["candidate_policy"],
+        "device": "cpu",
+        "budgets": {"timeout_sec": 10, "memory_bytes": -1, "device": "cpu"},
+    }
+    return json.dumps(payload, indent=2, sort_keys=True) + "\n"
+
+
+def _candidate_source() -> str:
+    return """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        self.batch_size = batch_size
+        self.device = device
+
+    def act(self, observation, context):
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+"""
+
+
+def _task_packet() -> CodingTaskPacket:
+    return CodingTaskPacket(
+        task_packet_id="task_001",
+        created_at=NOW,
+        prompt_id="prompt_001",
+        idea_ids=["idea_001"],
+        selector_decision_id="selector_001",
+        baseline_pack_id="baseline_pack_001",
+        allowed_mutation_surface=["candidate_policy"],
+        candidate_api_contract={"action_shape": "(B, |F|)"},
+        candidate_metadata_template={"family": "direct_policy"},
+        expected_outputs={"candidate_file": "candidate.py"},
+        artifact_output_dir="candidates/task_001",
+        review_gate_requirements={"static_scan": True},
+        evaluation_plan={"gate": "static_scan"},
+        governance_constraints={"no_simulator_semantic_changes": True},
+        task_packet_hash="hash-task",
+        prompt_hash="hash-prompt",
+        input_artifact_hashes={"task_packets/task_001.json": "hash-task"},
+        coding_agent_profile=OPENCODE_REQUIRED_CODING_PROFILE,
+    )
+
+
+def _manifest(repo_root: Path) -> OpenCodeJobManifest:
+    run_dir = repo_root / "artifacts" / "discovery" / "run_001"
+    workspace_path = run_dir / "opencode" / "task_001"
+    required_outputs = {
+        "candidate_module": "candidate.py",
+        "candidate_metadata": "candidate_metadata.json",
+        "run_log": "run/opencode.log",
+        "file_hash_manifest": "run/file_hashes.json",
+    }
+    config = OpenCodeHarnessConfig(opencode_executable="fake-opencode")
+    return OpenCodeJobManifest(
+        manifest_id="opencode_job_001",
+        created_at=NOW,
+        task_packet_id="task_001",
+        prompt_hash="hash-prompt",
+        input_artifact_hashes={"task_packets/task_001.json": "hash-task"},
+        coding_agent_profile=OPENCODE_REQUIRED_CODING_PROFILE,
+        run_dir=str(run_dir),
+        workspace_path=str(workspace_path),
+        timeout_sec=30,
+        command_template_hash=opencode_command_template_hash(config),
+        redaction_status="passed",
+        required_outputs=required_outputs,
+        allowed_output_paths=[*required_outputs.values(), "notes.md"],
+        output_hashes={},
+        validation_intent={"review": "discover-review", "evaluation": "discover-evaluate"},
+    )
+
+
+def _successful_runner() -> FakeOpenCodeRunner:
+    return FakeOpenCodeRunner(
+        writes={
+            "candidate.py": _candidate_source(),
+            "candidate_metadata.json": _candidate_metadata(),
+            "notes.md": "candidate-local implementation notes\n",
+        }
+    )
+
+
+def test_opencode_harness_success_uses_prompt_file_and_finalizes_artifacts(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("inf_key", "secret-token")
+    monkeypatch.setenv("OPENAI_API_KEY", "ambient-openai-key")
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    (repo_root / "tracked.txt").write_text("unchanged", encoding="utf-8")
+    runner = _successful_runner()
+    config = OpenCodeHarnessConfig(opencode_executable="fake-opencode")
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text="Implement only candidate-local files.",
+        hidden_seed_ids=[999_991],
+        repo_root=repo_root,
+        runtime_config=config,
+        runner=runner,
+    )
+
+    assert result.run_record.status == "succeeded"
+    assert result.output_summary is not None
+    assert result.manifest.output_hashes == result.run_record.output_hashes
+    assert result.accepted_artifact_dir is not None
+    assert (result.accepted_artifact_dir / "candidate.py").exists()
+    assert (Path(result.manifest.workspace_path) / OPENCODE_PROMPT_PATH).exists()
+    assert "Implement only candidate-local files." not in runner.argv
+    assert runner.argv[:6] == [
+        "fake-opencode",
+        "run",
+        "--model",
+        OPENCODE_REQUIRED_CODING_PROFILE,
+        "--dir",
+        result.manifest.workspace_path,
+    ]
+    assert runner.env["inf_key"] == "secret-token"
+    assert "OPENAI_API_KEY" not in runner.env
+    assert Path(runner.env["HOME"]).is_relative_to(Path(result.manifest.workspace_path))
+
+
+def test_opencode_harness_rejects_hidden_seed_before_writing_prompt(tmp_path: Path) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    manifest = _manifest(repo_root)
+
+    result = run_opencode_harness(
+        manifest=manifest,
+        task_packet=_task_packet(),
+        prompt_text="Do not reveal hidden promotion seed 999991.",
+        hidden_seed_ids=[999_991],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=_successful_runner(),
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "hidden_seed_access"
+    assert result.run_record.redaction_status == "failed"
+    assert not (Path(manifest.workspace_path) / OPENCODE_PROMPT_PATH).exists()
+
+
+def test_opencode_harness_rejects_nonallowlisted_workspace_file(tmp_path: Path) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    runner = FakeOpenCodeRunner(
+        writes={
+            "candidate.py": _candidate_source(),
+            "candidate_metadata.json": _candidate_metadata(),
+            "unexpected.txt": "not allowed",
+        }
+    )
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text="Implement candidate.",
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "forbidden_side_effect"
+    assert "not allowlisted" in str(result.run_record.failure_reason)
+
+
+def test_opencode_harness_rejects_source_tree_side_effect(tmp_path: Path) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    (repo_root / "tracked.txt").write_text("unchanged", encoding="utf-8")
+    runner = FakeOpenCodeRunner(
+        writes={
+            "candidate.py": _candidate_source(),
+            "candidate_metadata.json": _candidate_metadata(),
+        },
+        side_effect_path=repo_root / "outside.txt",
+    )
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text="Implement candidate.",
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "forbidden_side_effect"
+    assert "outside workspace/run_dir" in str(result.run_record.failure_reason)

@@ -1,8 +1,13 @@
 # Plan: OpenCode Candidate Harness as Narrow NAT Functions
 
+> Temporary CPU note, 2026-05-20: `configs/simulator/gpu_batched.yaml` is
+> currently pointed at CPU so this GPU-less machine can run validation. When
+> returning to a GPU machine, change it back to the GPU settings before using
+> GPU-scale runs.
+
 ## Current Phase
 
-**Current Phase: Phase 2 - Controlled workspace and OpenCode harness [ ]**
+**Current Phase: Phase 2 - Controlled workspace and OpenCode harness [~]**
 
 For this OpenCode/NAT candidate harness roadmap, `PLAN.md` is the canonical
 current-phase source.
@@ -234,7 +239,7 @@ Known gaps:
 - No controlled workspace or OpenCode invocation harness exists yet; that is
   Phase 2.
 
-### [ ] Phase 2 - Controlled workspace and OpenCode harness
+### [~] Phase 2 - Controlled workspace and OpenCode harness
 
 Implement the repo-owned local harness that invokes OpenCode inside a controlled
 candidate workspace.
