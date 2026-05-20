@@ -109,7 +109,8 @@ Default remote routing:
 | --- | --- | --- |
 | Large-model tasks | `nvidia/nvidia/nemotron-3-super-v3` | `https://inference-api.nvidia.com/v1/chat/completions` |
 | Small-model tasks | `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` | `https://inference-api.nvidia.com/v1/chat/completions` |
-| Coding tasks | `openai/openai/gpt-5.5` | OpenAI-compatible client with `base_url="https://inference-api.nvidia.com"` |
+| Candidate coding and repair through OpenCode | `openai/openai/gpt-5.5` | OpenAI-compatible client with `base_url="https://inference-api.nvidia.com"` |
+| Agent-authored code-review material | `openai/openai/gpt-5.5` | OpenAI-compatible client with `base_url="https://inference-api.nvidia.com"` |
 
 Use `inf_key` as the credential source for NVIDIA Inference API authentication.
 Never include the credential value in prompts, manifests, logs, artifacts,
@@ -132,11 +133,17 @@ profiles above, and workflow functions/tools consume explicit artifacts and
 configs rather than hidden chat state.
 
 OpenCode is the configured coding boundary for candidate-local implementation
-and repair. The default coding profile is:
+and repair. The exact required candidate coding and code-review profiles are:
 
 ```yaml
 coding_agent_profile: openai/openai/gpt-5.5
+review_agent_profile: openai/openai/gpt-5.5
 ```
+
+Do not replace these values with aliases, provider-shortened names, or fallback
+models unless a future human-approved routing update changes the documented
+contract. NAT traces, OpenCode job manifests, run records, and review records
+must preserve the exact configured string.
 
 NAT may plan candidates, prepare task packets, write OpenCode job manifests,
 and record harness results through narrow registered functions. It must not
@@ -151,6 +158,12 @@ copying accepted outputs into the discovery artifact store. OpenCode may edit
 candidate-local files in that workspace only. It is not a simulator,
 evaluator, baseline, KPI, seed, graph/config, reward, cost, rollout, or
 promotion authority.
+
+Agent-authored review material may use `review_agent_profile:
+openai/openai/gpt-5.5`, but local review gates and evaluator checks remain the
+authority. A review agent can surface static/API risks and draft findings; it
+cannot waive hard gates, change candidate status by itself, or approve
+promotion.
 
 OpenCode-visible prompts, job manifests, traces, logs, and candidate files may
 include redacted search or validation summaries, but they must not include

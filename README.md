@@ -41,6 +41,35 @@ uv sync --extra dev --extra jupyter
 uv sync --extra dev --extra analysis
 ```
 
+OpenCode is an external CLI used by the planned candidate harness; it is not a
+Python package and is not managed by `uv.lock`. Install it separately when you
+need live OpenCode-backed candidate implementation:
+
+```bash
+# Official install script
+curl -fsSL https://opencode.ai/install | bash
+
+# Or with Node.js
+npm install -g opencode-ai
+
+# Or with Homebrew on macOS/Linux
+brew install anomalyco/tap/opencode
+
+command -v opencode
+opencode --version
+```
+
+Configure provider credentials through OpenCode's normal auth flow, for example:
+
+```bash
+opencode auth login
+```
+
+For `inventory-lab`, live harness runs must use
+`opencode run --model openai/openai/gpt-5.5 ...` through the repo-owned
+harness. Do not use `--dangerously-skip-permissions`; the harness is expected to
+run OpenCode in a controlled candidate workspace with allowlisted outputs.
+
 Fast validation commands:
 
 ```bash
@@ -218,7 +247,7 @@ credential values.
 | Selector Agent | `nvidia/nvidia/nemotron-3-super-v3` | Chooses candidate plans from ideas, score summaries, diversity, near misses, and failure context. |
 | Prompt Agent | `nvidia/nvidia/nemotron-3-super-v3` | Writes versioned, seed-redacted prompt artifacts from approved artifact IDs. |
 | Coding Task Packet Agent | `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` | Converts selected ideas and prompts into `CodingTaskPacket` artifacts for candidate-local implementation. |
-| Candidate Implementer | Outside the repo NAT config; human or external coding agent | Implements candidate-local code/config under the allowed mutation surface. |
+| Candidate Implementer | `openai/openai/gpt-5.5` through the repo-owned OpenCode harness, or a human-approved manual path | Implements candidate-local code/config under the allowed mutation surface; it cannot edit simulator, evaluator, graph/config, reward, cost, KPI, seed, or promotion logic. |
 | Code Review Agent | `openai/openai/gpt-5.5` | Writes review records and surfaces static/API risks before evaluator execution; it cannot waive hard gates. |
 | Evaluation Orchestrator | `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` through the steward profile | Records evaluator command intent and gate requests; the simulator-owned evaluator performs scoring. |
 | Analysis Agent | `nvidia/nvidia/nemotron-3-super-v3` | Drafts analysis reports from score, review, selector, and experiment-tree artifacts. |

@@ -2,13 +2,14 @@
 
 ## Current Phase
 
-**Current Phase: Phase 1 - Artifact contracts [x]**
+**Current Phase: Phase 2 - Controlled workspace and OpenCode harness [ ]**
 
 For this OpenCode/NAT candidate harness roadmap, `PLAN.md` is the canonical
 current-phase source.
 
-Phase 1 is complete. Next roadmap phase waiting for explicit human approval:
-Phase 2 - Controlled workspace and OpenCode harness.
+Phase 1 is complete. Phase 2 is the next implementation phase. This
+2026-05-20 docs-only alignment does not start Phase 2 implementation; code
+changes for the harness still require explicit human approval.
 
 Status convention:
 
@@ -37,13 +38,40 @@ human-gated.
 Reference anchors for this roadmap include `src/inventory_lab/config/discovery.py`,
 `configs/discovery/seeds/`, and `scripts/check_discovery_docs.py`.
 
+## Plan Review - 2026-05-20
+
+High-priority changes identified and applied:
+
+- The Current Phase marker was stale because it pointed at completed Phase 1
+  while the phase-completion rules require moving the marker to the next
+  incomplete phase. The marker now points at Phase 2 without marking it in
+  progress.
+- Candidate coding and agent-authored code-review profiles must use the exact
+  model identifier `openai/openai/gpt-5.5`. The plan and supporting docs now
+  require the same identifier for both `coding_agent_profile` and
+  `review_agent_profile`.
+
+Medium-priority changes identified and applied:
+
+- Supporting architecture docs must describe the repo-owned OpenCode harness
+  rather than an unconstrained external coding agent.
+- Supporting docs must include the completed Phase 1 artifact contracts and the
+  upcoming `discover-implement-candidate` / `implement_candidate.yaml`
+  integration path so they match the roadmap.
+
 ## Coding Model
 
-OpenCode should be configured to use:
+OpenCode candidate implementation and agent-authored code-review material must
+be configured to use the exact model identifier `openai/openai/gpt-5.5`:
 
 ```yaml
 coding_agent_profile: openai/openai/gpt-5.5
+review_agent_profile: openai/openai/gpt-5.5
 ```
+
+Do not substitute aliases, provider-shortened names, or fallback models without
+a future human-approved model-routing update. Manifests, run records, NAT
+traces, and review records must preserve the exact configured string.
 
 ## Architecture
 
@@ -86,6 +114,8 @@ then invokes existing review and evaluator paths.
   paths.
 - OpenCode must run with a controlled working directory, constrained
   environment, explicit timeout, and explicit output allowlist.
+- Coding and code-review agent profiles must resolve to the exact
+  `openai/openai/gpt-5.5` model identifier and be recorded in artifacts.
 - The harness must fail closed on missing NAT, missing OpenCode, missing
   artifacts, invalid traces, failed redaction, invalid candidate metadata,
   forbidden imports, hidden seed leaks, path traversal, symlinks, or edits
@@ -108,8 +138,8 @@ Planned work:
   through a repo-owned harness, not as a simulator or evaluator authority.
 - Update `docs/algorithmic-discovery/discovery-subsystem.md` with the candidate
   workspace and artifact handoff contract.
-- Record that `openai/openai/gpt-5.5` is the default
-  `coding_agent_profile`.
+- Record that `openai/openai/gpt-5.5` is the exact `coding_agent_profile` and
+  `review_agent_profile`.
 
 Completion note:
 
@@ -118,6 +148,9 @@ Completion note:
   repo-harness coding boundary using `coding_agent_profile:
   openai/openai/gpt-5.5`; `docs/algorithmic-discovery/discovery-subsystem.md`
   documents the controlled candidate workspace and artifact handoff contract.
+  A 2026-05-20 docs alignment extended the exact `openai/openai/gpt-5.5`
+  requirement to `review_agent_profile` for agent-authored code-review
+  material.
 
 Validation commands:
 
@@ -184,6 +217,8 @@ Planned work:
 
 - Source model, executable path, timeout, env allowlist, and credential variable
   names from config/environment.
+- Reject any job manifest or runtime config whose `coding_agent_profile` does
+  not equal `openai/openai/gpt-5.5`.
 - Do not use OpenCode dangerous permission bypass flags.
 - Use an isolated OpenCode config/home location where practical.
 - Validate produced files against an allowlist and hash every accepted output.
@@ -197,6 +232,8 @@ Validation commands:
 
 - `uv run python -m pytest tests/unit/test_discovery_runtime_guard.py -v`
 - Add and run focused harness unit tests.
+- Add and run focused model-profile validation tests for the exact
+  `coding_agent_profile`.
 - `uv run python -m ruff check src/ tests/`
 
 Known gaps:
@@ -219,6 +256,9 @@ Planned work:
 - Add `configs/discovery/nat/implement_candidate.yaml` with `fail_closed: true`,
   declared inputs/outputs, required trace records, and the OpenCode model
   profile.
+- Ensure NAT configs that produce candidate implementation or code-review
+  artifacts bind to the exact `openai/openai/gpt-5.5` profile and record it as
+  `coding_agent_profile` or `review_agent_profile` as appropriate.
 - Extend `src/inventory_lab/discovery/nat_runner.py` validation so missing job
   manifests, run records, candidate outputs, failed traces, or failed redaction
   fail closed.
@@ -250,7 +290,9 @@ Planned work:
   1. Validate discovery config and task packet.
   2. Run the NAT implement workflow to produce a job manifest and trace.
   3. Execute the local OpenCode harness from the NAT-authored manifest.
-  4. Run `discover-review` against the accepted candidate artifact.
+  4. Run `discover-review` against the accepted candidate artifact and record
+     `review_agent_profile: openai/openai/gpt-5.5` when agent-authored review
+     material is requested.
   5. Run `discover-evaluate` only when review passes or an explicitly configured
      compatibility path allows it.
 - Store review/evaluator commands and outcomes as artifacts.
@@ -307,6 +349,8 @@ Known gaps:
 - The eventual harness can run a fake OpenCode implementation end to end and
   produce review/evaluator artifacts.
 - Live OpenCode execution is config/env driven, traceable, and fail-closed.
+- Coding and code-review artifacts record the exact
+  `openai/openai/gpt-5.5` profile string.
 - NAT/OpenCode cannot become the authority for simulator semantics, KPI scoring,
   baselines, promotion, or hidden-seed decisions.
 - Candidate promotion remains human-gated and based on evaluator artifacts only.

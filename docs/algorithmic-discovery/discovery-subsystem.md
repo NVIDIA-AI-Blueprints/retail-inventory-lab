@@ -153,11 +153,18 @@ arbitrary shell commands, generate candidate source as a native fallback, run
 rollouts, assign seeds, compare baselines, score candidates, or approve
 promotion.
 
-OpenCode is the coding boundary. The default candidate coding profile is:
+OpenCode is the coding boundary. The exact candidate coding and code-review
+profiles are:
 
 ```yaml
 coding_agent_profile: openai/openai/gpt-5.5
+review_agent_profile: openai/openai/gpt-5.5
 ```
+
+The profile strings above must be preserved exactly in job manifests, run
+records, review records, and traces. Aliases, provider-shortened names, and
+fallback models are not aligned with the current plan unless a future
+human-approved routing update changes the contract.
 
 The repo-owned harness is the validation boundary between NAT and OpenCode. It
 creates a controlled candidate workspace from explicit artifacts only:
@@ -188,6 +195,9 @@ The evaluator remains the only owner of simulator construction, reset, rollout,
 baseline comparison, seed assignment, score JSON, candidate records, KPI
 decomposition, and promotion evidence. An OpenCode-produced candidate is merely
 an attempted candidate artifact until review and evaluator gates pass.
+Agent-authored review material may surface static/API risks using
+`review_agent_profile: openai/openai/gpt-5.5`, but local review checks and
+evaluator gates remain authoritative and cannot be waived by the review agent.
 
 ## Candidate API Boundary
 
@@ -595,7 +605,7 @@ Phase 0 is complete only when:
 
 - `PLAN.md` names this spec and Phase 0 acceptance traces to its sections.
 - `PLAN.md` records the OpenCode/NAT harness roadmap, current-phase source, and
-  default `coding_agent_profile`.
+  exact `coding_agent_profile` and `review_agent_profile`.
 - `docs/agents.md` describes OpenCode as the repo-harness coding profile, not a
   simulator or evaluator authority.
 - This spec documents the candidate workspace and artifact handoff contract.

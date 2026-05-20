@@ -106,8 +106,9 @@ training recipes; the GPU simulator and validation stack decide what survives.
   smoke, then full training/evaluation.
 - Keep a held-out scenario/seed set invisible to the search prompt.
 - Prefer diversity-preserving selection over only keeping the current best score.
-- Use the routed large, small, and coding model profiles in `docs/agents.md` for
-  LLM-backed proposal, mutation, critique, or promotion drafting.
+- Use the routed large, small, coding, and code-review model profiles in
+  `docs/agents.md` for LLM-backed proposal, mutation, critique, or promotion
+  drafting.
 - Add hints only after observing repeated failure patterns.
 - Penalize complexity unless it produces clear, reproducible KPI gains.
 - Treat ADRS as a research assistant: useful for generating candidates and

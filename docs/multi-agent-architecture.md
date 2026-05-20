@@ -46,7 +46,9 @@ flowchart TD
     HA --> SA[Selector Agent]
     SA --> PA[Prompt Agent]
     PA --> TP[Coding Task Packet Agent]
-    TP --> C[External coding agent or human]
+    TP --> OJM[OpenCode job manifest]
+    OJM --> OCH[Repo OpenCode harness]
+    OCH --> C[Candidate artifact]
     C --> RA[Code Review Agent]
     RA --> EO[Evaluation Orchestrator]
     EO --> AA[Analysis Agent]
@@ -66,6 +68,8 @@ flowchart TD
     T9[write_analysis_report]
     T10[draft_promotion_package]
     T11[write_nat_trace]
+    T12[write_opencode_job_manifest]
+    T13[record_opencode_run]
   end
 
   NAT --> Tools --> Store
@@ -106,20 +110,36 @@ flowchart TD
   Pareto, diversity, near-miss, failure, champion, and user-preference context.
 - Prompt Agent: writes versioned prompt artifacts from approved input artifact
   IDs.
-- Coding Task Packet Agent: writes `CodingTaskPacket` for a coding agent or
-  human to implement candidate-local code/config.
-- Code Review Agent: proposes review findings and invokes local review/static
-  checks; it cannot waive hard gates.
+- Coding Task Packet Agent: writes `CodingTaskPacket` artifacts for the
+  repo-owned OpenCode harness or a human-approved manual implementation path.
+- Code Review Agent: uses `review_agent_profile:
+  openai/openai/gpt-5.5` for agent-authored review material, proposes review
+  findings, and invokes local review/static checks; it cannot waive hard gates.
 - Evaluation Orchestrator: schedules local CLI evaluation commands and records
   gate intent; the evaluator owns actual rollout and scoring.
 - Analysis Agent: writes candidate reports from score/review/artifact records.
 - Promotion Drafter: drafts promotion packages for human review only.
 
+## Model Profile Invariants
+
+Candidate implementation through OpenCode and agent-authored code-review
+material must use the exact model identifier `openai/openai/gpt-5.5`.
+
+```yaml
+coding_agent_profile: openai/openai/gpt-5.5
+review_agent_profile: openai/openai/gpt-5.5
+```
+
+Manifests, run records, review records, and NAT traces must preserve these exact
+strings. Aliases, provider-shortened names, and fallback models are not aligned
+with the current plan unless a future human-approved model-routing update
+changes the contract.
+
 ## Placement And Boundaries
 
 - Add NAT configs under `configs/discovery/nat/`: `base_models.yaml`,
-  `suggest.yaml`, `plan_candidates.yaml`, `analyze.yaml`, `promote.yaml`, and
-  `discovery_loop.yaml`.
+  `suggest.yaml`, `plan_candidates.yaml`, `implement_candidate.yaml`,
+  `analyze.yaml`, `promote.yaml`, and `discovery_loop.yaml`.
 - Add strict NAT adapters under `src/inventory_lab/discovery/nat_tools.py`
   and `src/inventory_lab/discovery/nat_runner.py`; do not import NAT from
   simulator, training, rollout, evaluator hot paths, or baseline policies.
@@ -187,6 +207,46 @@ JSON/JSONL. Keep existing `CandidateRecord`, `DiscoveryScore`, `GateResult`, and
 - Seed redaction: candidate-visible packets must include no promotion seed IDs,
   hidden stress paths, or promotion per-seed traces.
 
+### `OpenCodeJobManifest`
+
+- Required: `schema_version`, `job_manifest_id`, `task_packet_id`,
+  `prompt_hash`, `input_artifact_hashes`, `coding_agent_profile`,
+  `run_directory`, `workspace_path`, `timeout_sec`, `command_template_hash`,
+  `redaction_status`, `allowed_output_paths`, `required_outputs`,
+  `environment_allowlist`, `created_at`.
+- Model profile: `coding_agent_profile` must be the exact string
+  `openai/openai/gpt-5.5`.
+- Paths: `nat/opencode_jobs/<job_manifest_id>.json`.
+- Seed redaction: manifests may reference only candidate-visible prompt and
+  task-packet artifacts; hidden promotion seed IDs, hidden stress paths,
+  credentials, and candidate-invisible paths are forbidden.
+
+### `OpenCodeRunRecord`
+
+- Required: `schema_version`, `opencode_run_id`, `job_manifest_id`,
+  `task_packet_id`, `coding_agent_profile`, `command_template_hash`,
+  `exit_status`, `timeout_status`, `redaction_status`, `workspace_path`,
+  `accepted_output_hashes`, `rejected_output_paths`, `run_log_path`,
+  `opencode_session_reference`, `started_at`, `finished_at`, `status`.
+- Model profile: `coding_agent_profile` must remain
+  `openai/openai/gpt-5.5`.
+- Paths: `nat/opencode_runs/<opencode_run_id>.json`, plus harness-captured logs.
+- Failure behavior: nonzero exits, missing outputs, forbidden imports, path
+  traversal, symlinks, hidden seed leaks, source-tree side effects, or model
+  mismatch fail closed.
+
+### `CandidateWorkspaceOutputSummary`
+
+- Required: `schema_version`, `candidate_id`, `task_packet_id`,
+  `opencode_run_id`, `coding_agent_profile`, `candidate_module_path`,
+  `candidate_metadata_path`, `file_hash_manifest_path`, `accepted_files`,
+  `output_hashes`, `validation_intent`, `status`.
+- Model profile: `coding_agent_profile` must remain
+  `openai/openai/gpt-5.5`.
+- Paths: copied accepted outputs under
+  `artifacts/discovery/<run_id>/<candidate_id>/` before local review and
+  evaluator handoff.
+
 ### `ReviewRecord`
 
 - Required: `schema_version`, `review_id`, `created_at`, `candidate_id`,
@@ -197,6 +257,8 @@ JSON/JSONL. Keep existing `CandidateRecord`, `DiscoveryScore`, `GateResult`, and
 - Optional: `review_agent_profile`, `static_findings`, `human_notes`,
   `repair_recommendation`, `waiver_request_id` for explicit simulator-modeling
   phases only.
+- Model profile: when agent-authored review material is present,
+  `review_agent_profile` must be `openai/openai/gpt-5.5`.
 - Hashes: `candidate_code_hash`, `candidate_config_hash`, `metadata_hash`,
   `review_hash`.
 - Paths: `reviews/<review_id>.json`, linked from the solution database and
@@ -318,6 +380,19 @@ them additively.
   exit nonzero; local selector, prompt, and task-packet generation is not a
   fallback path.
 
+### `inventory-lab discover-implement-candidate`
+
+- Inputs: discovery config, run directory, task packet ID or path, mandatory
+  `implement_candidate.yaml` NAT workflow config, OpenCode executable/config
+  settings, and credential variable names from config or environment.
+- Outputs: `OpenCodeJobManifest`, `OpenCodeRunRecord`,
+  `CandidateWorkspaceOutputSummary`, harness logs, accepted candidate files, and
+  succeeded NAT traces.
+- Failure behavior: missing NAT, missing OpenCode, invalid traces, failed
+  redaction, model-profile mismatch, non-allowlisted outputs, source-tree side
+  effects, invalid metadata, hidden seed leaks, or missing candidate artifacts
+  exit nonzero. Native heuristic candidate generation is not a fallback path.
+
 ### `inventory-lab discover-review`
 
 - Inputs: candidate artifact path or ID, discovery config, task packet ID,
@@ -402,3 +477,6 @@ Config changes:
 - Auditability: NAT telemetry is operational evidence only. It may diagnose
   orchestration overhead, latency, token use, and failures, but simulator KPIs
   remain the authority for policy ranking and champion promotion.
+- Model identity: OpenCode candidate implementation and agent-authored
+  code-review artifacts must record the exact `openai/openai/gpt-5.5` model
+  identifier; aliases and fallback models are rejected under the current plan.
