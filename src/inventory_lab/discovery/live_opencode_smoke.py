@@ -12,6 +12,8 @@ import ast
 import json
 import os
 import shutil
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -70,7 +72,6 @@ def run_live_opencode_smoke(
     timeout_sec: int = 180,
 ) -> LiveOpenCodeSmokeResult:
     """Run a live OpenCode candidate-generation smoke through the harness."""
-    _ensure_credential_from_env_file(env_file, "inf_key")
     resolved_executable = shutil.which(opencode_executable)
     if resolved_executable is None:
         raise RuntimeError(f"OpenCode executable is unavailable: {opencode_executable}")
@@ -101,15 +102,16 @@ def run_live_opencode_smoke(
         scan_for_seed_leaks=True,
     )
 
-    harness_result = run_opencode_harness(
-        manifest=manifest,
-        task_packet=task_packet,
-        prompt_text=prompt_text,
-        hidden_seed_ids=hidden_seed_ids,
-        repo_root=repo_root,
-        runtime_config=runtime_config,
-        manifest_path=manifest_path,
-    )
+    with _scoped_credential_from_env_file(env_file, "inf_key"):
+        harness_result = run_opencode_harness(
+            manifest=manifest,
+            task_packet=task_packet,
+            prompt_text=prompt_text,
+            hidden_seed_ids=hidden_seed_ids,
+            repo_root=repo_root,
+            runtime_config=runtime_config,
+            manifest_path=manifest_path,
+        )
     if harness_result.run_record.status != "succeeded":
         raise RuntimeError(
             "live OpenCode smoke did not produce accepted candidate outputs: "
@@ -166,24 +168,24 @@ def run_live_nat_opencode_smoke(
     timeout_sec: int = 300,
 ) -> LiveNatOpenCodeSmokeResult:
     """Run live NAT CLI manifest creation followed by live OpenCode generation."""
-    _ensure_credential_from_env_file(env_file, "inf_key")
     resolved_run_dir = run_dir.resolve()
     resolved_run_dir.mkdir(parents=True, exist_ok=True)
     task_packet = prepare_live_opencode_task_artifacts(
         run_dir=resolved_run_dir,
         discovery_config_path=discovery_config_path,
     )
-    implementation_result = run_discover_implement_candidate(
-        discovery_config_path,
-        run_dir=resolved_run_dir,
-        task_packet=task_packet.task_packet_id,
-        gate_name="static_scan",
-        cascade=False,
-        opencode_runtime_config=OpenCodeHarnessConfig(
-            opencode_home=resolved_run_dir / "opencode_home"
-        ),
-        repo_root=repo_root,
-    )
+    with _scoped_credential_from_env_file(env_file, "inf_key"):
+        implementation_result = run_discover_implement_candidate(
+            discovery_config_path,
+            run_dir=resolved_run_dir,
+            task_packet=task_packet.task_packet_id,
+            gate_name="static_scan",
+            cascade=False,
+            opencode_runtime_config=OpenCodeHarnessConfig(
+                opencode_home=resolved_run_dir / "opencode_home"
+            ),
+            repo_root=repo_root,
+        )
     if implementation_result.opencode_result.run_record.status != "succeeded":
         raise RuntimeError(
             "live NAT/OpenCode smoke did not produce accepted candidate outputs: "
@@ -436,9 +438,28 @@ def _hidden_seed_ids(discovery_config_path: Path) -> list[int]:
         return []
 
 
-def _ensure_credential_from_env_file(env_file: Path, key: str) -> None:
-    if os.environ.get(key):
+@contextmanager
+def _scoped_credential_from_env_file(env_file: Path, key: str) -> Iterator[str]:
+    existing = os.environ.get(key)
+    if existing:
+        yield existing
         return
+    had_original = key in os.environ
+    previous = os.environ.get(key)
+    os.environ[key] = _load_credential_from_env_file(env_file, key)
+    try:
+        yield os.environ[key]
+    finally:
+        if had_original and previous is not None:
+            os.environ[key] = previous
+        else:
+            os.environ.pop(key, None)
+
+
+def _load_credential_from_env_file(env_file: Path, key: str) -> str:
+    existing = os.environ.get(key)
+    if existing:
+        return existing
     if not env_file.exists():
         raise RuntimeError(f"credential variable {key} is not set and {env_file} is missing")
     for raw_line in env_file.read_text(encoding="utf-8").splitlines():
@@ -454,8 +475,7 @@ def _ensure_credential_from_env_file(env_file: Path, key: str) -> None:
                 value = ast.literal_eval(value)
             except (SyntaxError, ValueError):
                 value = value.strip("'\"")
-        os.environ[key] = value
-        return
+        return value
     raise RuntimeError(f"credential variable {key} is not set in {env_file}")
 
 

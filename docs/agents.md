@@ -159,6 +159,11 @@ candidate-local files in that workspace only. It is not a simulator,
 evaluator, baseline, KPI, seed, graph/config, reward, cost, rollout, or
 promotion authority.
 
+For detailed NAT architecture diagrams, artifact schemas, CLI handoff shape,
+and config integration notes, see `docs/multi-agent-architecture.md`. This file
+remains the canonical source for agent policy, model routing, and NAT/OpenCode
+boundaries.
+
 Agent-authored review material may use `review_agent_profile:
 openai/openai/gpt-5.5`, but local review gates and evaluator checks remain the
 authority. A review agent can surface static/API risks and draft findings; it

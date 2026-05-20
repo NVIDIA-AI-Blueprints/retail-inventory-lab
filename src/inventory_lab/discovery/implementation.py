@@ -137,10 +137,7 @@ def run_discover_implement_candidate(
             gate_name=gate_name,
             task_packet_id=task_packet_model.task_packet_id,
         )
-        if (
-            review_result.review_record.review_status == "accepted"
-            or legacy_review_compatibility
-        ):
+        if review_result.review_record.review_status == "accepted" or legacy_review_compatibility:
             evaluation_result = run_discover_evaluate(
                 discovery_config_path,
                 candidate=str(candidate_path),

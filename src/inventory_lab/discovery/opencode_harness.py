@@ -65,8 +65,13 @@ _DENIED_OPENCODE_PERMISSIONS = frozenset(
     {
         "bash",
         "codesearch",
+        "doom_loop",
         "external_directory",
+        "lsp",
+        "question",
+        "skill",
         "task",
+        "todowrite",
         "webfetch",
         "websearch",
     }
@@ -75,6 +80,7 @@ _SOURCE_TREE_SKIP_NAMES = frozenset(
     {
         ".git",
         ".mypy_cache",
+        ".opencode-home",
         ".pytest_cache",
         ".ruff_cache",
         ".venv",
@@ -280,7 +286,7 @@ def run_opencode_harness(
         )
         immutable_input_hashes = _workspace_input_hashes(manifest, workspace_path)
         before_tree = _snapshot_source_tree(root, excluded_roots=(run_dir, workspace_path))
-        env = _build_opencode_env(config, workspace_path)
+        env = _build_opencode_env(config, run_dir)
         argv = build_opencode_argv(config, workspace_path)
 
         result = process_runner.run(
@@ -718,7 +724,10 @@ def _opencode_permission_config() -> dict[str, Any]:
     return config
 
 
-def _build_opencode_env(config: OpenCodeHarnessConfig, workspace_path: Path) -> dict[str, str]:
+def _build_opencode_env(
+    config: OpenCodeHarnessConfig,
+    run_dir: Path,
+) -> dict[str, str]:
     allowlist = set(config.env_allowlist)
     if config.credential_env_var:
         allowlist.add(config.credential_env_var)
@@ -729,7 +738,7 @@ def _build_opencode_env(config: OpenCodeHarnessConfig, workspace_path: Path) -> 
         value = os.environ.get(name)
         if value is not None:
             env[name] = value
-    home = config.opencode_home or workspace_path / ".opencode-home"
+    home = config.opencode_home or run_dir / "opencode_home"
     home.mkdir(parents=True, exist_ok=True)
     env["HOME"] = str(home)
     return env
@@ -809,9 +818,7 @@ def _validate_candidate_outputs(
     credential_values: Sequence[str],
 ) -> CandidateMetadata:
     candidate_path = workspace_path / _relative_path(manifest.required_outputs["candidate_module"])
-    metadata_path = workspace_path / _relative_path(
-        manifest.required_outputs["candidate_metadata"]
-    )
+    metadata_path = workspace_path / _relative_path(manifest.required_outputs["candidate_metadata"])
     missing = [
         relative
         for relative, path in (
@@ -872,8 +879,6 @@ def _static_scan_config(
     task_packet: CodingTaskPacket,
 ) -> DiscoveryCandidateConfig:
     action_shape = str(task_packet.candidate_api_contract.get("action_shape", "(B, 1)"))
-    if "|" in action_shape:
-        action_shape = "(B, 1)"
     return DiscoveryCandidateConfig(
         family=metadata.family,
         representations=[metadata.representation],

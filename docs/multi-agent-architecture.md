@@ -1,9 +1,10 @@
 # Multi-Agent Architecture
 
-This document captures the mandatory NeMo Agent Toolkit (NAT) and multi-agent
-architecture for offline algorithmic discovery. `PLAN.md` tracks development
-status; this file keeps the diagram, artifact contracts, CLI integration ideas,
-and governance boundaries in one reference.
+This document is the technical appendix for NeMo Agent Toolkit (NAT) workflow
+shape, diagrams, artifact contracts, and CLI/config integration notes.
+Normative agent policy, remote model routing, NAT/OpenCode boundaries, and
+fail-closed rules live in `docs/agents.md` and `docs/agent_governance.md`.
+`PLAN.md` tracks development status.
 
 Repo anchors:
 
@@ -122,18 +123,10 @@ flowchart TD
 
 ## Model Profile Invariants
 
-Candidate implementation through OpenCode and agent-authored code-review
-material must use the exact model identifier `openai/openai/gpt-5.5`.
-
-```yaml
-coding_agent_profile: openai/openai/gpt-5.5
-review_agent_profile: openai/openai/gpt-5.5
-```
-
-Manifests, run records, review records, and NAT traces must preserve these exact
-strings. Aliases, provider-shortened names, and fallback models are not aligned
-with the current plan unless a future human-approved model-routing update
-changes the contract.
+Canonical model-profile policy and exact OpenCode/code-review routing
+requirements live in `docs/agents.md`, with governing rules in
+`docs/agent_governance.md`. This appendix only describes where those profile
+strings are recorded in NAT traces, manifests, run records, and review records.
 
 ## Placement And Boundaries
 
@@ -449,34 +442,9 @@ Config changes:
 
 ## Security, Governance, And Seed Redaction
 
-- Simulator source-of-truth rule: simulator owns transition dynamics,
-  stochastic processes, feasibility, costs, rewards, and KPIs. NAT, prompts,
-  selectors, UI, and reports consume artifacts only.
-- No candidate simulator-semantic edits: candidate-local policy code/config is
-  the default mutation boundary. Any state, decision, exogenous information,
-  transition, objective, reward, cost, KPI, demand, lead-time, graph, or
-  feasibility change is a simulator-modeling proposal requiring explicit human
-  approval.
-- Candidate action contract: candidates ultimately emit nonnegative tensors
-  shaped `(B, |F|)` over eligible edge-SKU actions on the expected device.
-- No hot-path agent calls: no LLM, NAT, network, filesystem logging, or agent
-  call inside simulator, rollout, training, or evaluator hot paths.
-- Hidden CPU sync prevention: reject `.cpu()`, `.numpy()`, `.item()`,
-  `tolist()`, tensor truthiness, and tensor-to-Python conversion in
-  rollout-facing candidate code.
-- Side-effect limits: candidate code may write only under its candidate artifact
-  directory and may not use network, subprocess, or unapproved filesystem
-  surfaces.
-- Seed separation: search, validation, and hidden promotion seeds remain
-  distinct. Hidden promotion seed IDs, hidden stress paths, and per-seed
-  promotion traces must never appear in prompts, reports, NAT traces, task
-  packets, candidate-visible summaries, or candidate artifacts.
-- Reproducibility: persist code/config hashes, prompt IDs, idea IDs, task packet
-  IDs, lineage, review artifacts, score artifacts, analysis reports, seed split
-  labels, hardware, commands, and human decisions.
-- Auditability: NAT telemetry is operational evidence only. It may diagnose
-  orchestration overhead, latency, token use, and failures, but simulator KPIs
-  remain the authority for policy ranking and champion promotion.
-- Model identity: OpenCode candidate implementation and agent-authored
-  code-review artifacts must record the exact `openai/openai/gpt-5.5` model
-  identifier; aliases and fallback models are rejected under the current plan.
+Canonical simulator source-of-truth rules, MDP modeling boundaries, seed
+separation, hidden-promotion redaction, hot-path restrictions, and validation
+expectations live in `docs/agent_governance.md`. Canonical agent policy,
+model-routing requirements, NAT/OpenCode boundaries, and fail-closed behavior
+live in `docs/agents.md`. This appendix applies those rules to the technical
+artifact shapes above rather than redefining them.

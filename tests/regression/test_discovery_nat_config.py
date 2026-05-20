@@ -493,8 +493,7 @@ def test_nat_idea_proposals_materialize_repo_owned_record_metadata(tmp_path: Pat
         idea_records=[
             {
                 "mechanism": (
-                    "prioritize constrained downstream edges with "
-                    "candidate-local capacity context"
+                    "prioritize constrained downstream edges with candidate-local capacity context"
                 ),
                 "expected_kpi_impact": {"mean_total_cost": "decrease"},
                 "novelty_diversity_tag": "centralized_mlp",
@@ -532,8 +531,7 @@ def test_nat_idea_proposals_materialize_repo_owned_record_metadata(tmp_path: Pat
     assert idea.idea_id.startswith("idea_centralized_mlp_")
     assert idea.idea_hash
     assert idea.source == (
-        "nat:baseline/baseline_evidence_pack.json,"
-        "baseline/resolved_discovery_config.json"
+        "nat:baseline/baseline_evidence_pack.json,baseline/resolved_discovery_config.json"
     )
     assert idea.prior_evidence_artifact_ids == [
         "baseline/baseline_evidence_pack.json",
@@ -587,8 +585,7 @@ def test_nat_idea_record_input_rejects_policy_agent_contamination(tmp_path: Path
             idea_records=[
                 {
                     "mechanism": (
-                        "add attention over agent interactions to improve "
-                        "multi-agent coordination"
+                        "add attention over agent interactions to improve multi-agent coordination"
                     ),
                     "expected_kpi_impact": {"mean_total_cost": "decrease"},
                     "novelty_diversity_tag": "centralized_mlp",

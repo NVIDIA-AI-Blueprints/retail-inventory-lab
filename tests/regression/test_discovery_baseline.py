@@ -10,6 +10,7 @@ import yaml
 
 from inventory_lab.discovery.baseline import run_discover_baseline
 from inventory_lab.discovery.models import BaselineEvidencePack, DiscoveryScore
+from inventory_lab.discovery.seed_visibility import find_seed_id_leaks
 
 
 def _write_yaml(path: Path, payload: dict) -> Path:
@@ -162,10 +163,9 @@ def test_discover_baseline_writes_reproducible_redacted_pack(tmp_path: Path) -> 
 
     pack_text = first.baseline_pack_path.read_text(encoding="utf-8")
     score_text = first.score_path.read_text(encoding="utf-8")
-    assert "999991" not in pack_text
-    assert "999992" not in pack_text
-    assert "999991" not in score_text
-    assert "999992" not in score_text
+    hidden_seed_ids = [999_991, 999_992]
+    assert find_seed_id_leaks(json.loads(pack_text), hidden_seed_ids) == []
+    assert find_seed_id_leaks(json.loads(score_text), hidden_seed_ids) == []
 
 
 def test_discover_baseline_rejects_non_rollout_gate(tmp_path: Path) -> None:

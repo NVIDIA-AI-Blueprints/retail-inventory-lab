@@ -411,8 +411,9 @@ by human review.
 For discovery details, see
 [`docs/algorithmic-discovery/discovery-subsystem.md`](docs/algorithmic-discovery/discovery-subsystem.md),
 [`docs/discovery_operations.md`](docs/discovery_operations.md),
-[`docs/agents.md`](docs/agents.md), and
-[`docs/multi-agent-architecture.md`](docs/multi-agent-architecture.md).
+[`docs/agents.md`](docs/agents.md) for canonical agent policy/routing, and
+[`docs/multi-agent-architecture.md`](docs/multi-agent-architecture.md) for the
+NAT technical architecture appendix.
 
 ## Researcher Workflow
 
@@ -616,7 +617,8 @@ For the full MLflow guide, see
 | [`docs/agent_governance.md`](docs/agent_governance.md) | Canonical repo rules for agents, simulator boundaries, validation, and discovery |
 | [`docs/math_appendix.md`](docs/math_appendix.md) | Formal MDP, tensor shapes, transition order, and cost equations |
 | [`docs/training_rules.md`](docs/training_rules.md) | RL integration, PPO scope, observations/actions, GPU rollout rules |
-| [`docs/agents.md`](docs/agents.md) | Agent orchestration scope, remote model routing, NAT boundaries |
+| [`docs/agents.md`](docs/agents.md) | Canonical agent policy, remote model routing, and NAT/OpenCode boundaries |
+| [`docs/multi-agent-architecture.md`](docs/multi-agent-architecture.md) | NAT technical architecture appendix, diagrams, artifact schemas, and CLI/config integration |
 | [`docs/algorithmic-discovery/discovery-subsystem.md`](docs/algorithmic-discovery/discovery-subsystem.md) | Discovery candidate APIs, evaluator artifacts, seed policy, TS1/TS2 gates, promotion |
 | [`docs/discovery_operations.md`](docs/discovery_operations.md) | Unattended discovery runs, resumes, failure triage, and promotion handoff |
 | [`docs/researcher_ui_contract.md`](docs/researcher_ui_contract.md) | Researcher cockpit contract, artifact inventory, seed redaction, UI boundaries |

@@ -89,7 +89,7 @@ def _default_expensive_gate_kinds() -> list[DiscoveryGateKind]:
     ]
 
 
-_ACTION_SHAPE_RE = re.compile(r"^\(B,\s*(?P<num_actions>\d+)\)$")
+_ACTION_SHAPE_RE = re.compile(r"^\(B,\s*(?P<action_dim>\d+|\|F\|)\)$")
 _KNOWN_ACTION_DIMS = {
     "baseline_structure": 37,
     "test_structure_1": 375,
@@ -99,6 +99,16 @@ _KNOWN_ACTION_DIMS = {
 
 def _default_candidate_visible_splits() -> list[CandidateVisibleSplit]:
     return ["search", "validation"]
+
+
+def _action_shape_num_actions(value: str) -> int | None:
+    match = _ACTION_SHAPE_RE.match(value)
+    if match is None:
+        return None
+    token = match.group("action_dim")
+    if token == "|F|":
+        return None
+    return int(token)
 
 
 class DiscoveryTargetConfig(BaseModel):
@@ -147,7 +157,9 @@ class DiscoveryCandidateConfig(BaseModel):
     @classmethod
     def action_shape_must_be_flat_batched(cls, value: str) -> str:
         if _ACTION_SHAPE_RE.match(value) is None:
-            raise ValueError("action_shape must use '(B, |F|)' format, for example '(B, 375)'")
+            raise ValueError(
+                "action_shape must use flat batched format, for example '(B, 375)' or '(B, |F|)'"
+            )
         return value
 
     @field_validator("allowed_imports")
@@ -578,10 +590,13 @@ class DiscoveryConfig(BaseModel):
                     "trusted_external_artifact_store is true"
                 )
 
-        match = _ACTION_SHAPE_RE.match(self.candidate.action_shape)
-        assert match is not None
+        actual_dim = _action_shape_num_actions(self.candidate.action_shape)
         expected_dim = _KNOWN_ACTION_DIMS.get(self.target.scenario)
-        actual_dim = int(match.group("num_actions"))
+        if actual_dim is None:
+            raise ValueError(
+                "candidate.action_shape must use a concrete action dimension in "
+                "DiscoveryConfig; resolve '(B, |F|)' from the target scenario"
+            )
         if expected_dim is not None and actual_dim != expected_dim:
             raise ValueError(
                 f"candidate.action_shape {self.candidate.action_shape!r} does not match "

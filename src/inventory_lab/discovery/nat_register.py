@@ -621,8 +621,7 @@ def _validation_error_summary(error: Exception) -> str:
 
 def _response_schema_name(input_model_name: str) -> str:
     cleaned = "".join(
-        char if char.isalnum() or char in {"_", "-"} else "_"
-        for char in input_model_name
+        char if char.isalnum() or char in {"_", "-"} else "_" for char in input_model_name
     )
     return cleaned[:64] or "NatStructuredOutput"
 
@@ -917,9 +916,7 @@ async def register_inventory_lab_discovery_workflow(
                 function = await builder.get_function(step.function)
                 result = await function.ainvoke(step_payload)
                 previous_outputs[step.name] = (
-                    result.model_dump(mode="json")
-                    if hasattr(result, "model_dump")
-                    else result
+                    result.model_dump(mode="json") if hasattr(result, "model_dump") else result
                 )
                 status = "succeeded"
                 redaction_status = "passed"
@@ -1135,9 +1132,7 @@ async def register_record_opencode_harness_result(
     ) -> NatOpenCodeHarnessResultOutput:
         store = DiscoveryArtifactStore(Path(payload.run_dir))
         hidden_seed_ids = _hidden_seed_ids_for_payload(payload)
-        result_payload, result_artifact_id, run_record = _opencode_result_record_payload(
-            payload
-        )
+        result_payload, result_artifact_id, run_record = _opencode_result_record_payload(payload)
         store.write_json(
             result_artifact_id,
             result_payload,

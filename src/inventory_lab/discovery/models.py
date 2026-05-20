@@ -758,8 +758,7 @@ class ReviewRecord(BaseModel):
             _non_empty_text(value)
         if self.review_agent_profile != REQUIRED_REVIEW_AGENT_PROFILE:
             raise ValueError(
-                "review records require "
-                f"review_agent_profile={REQUIRED_REVIEW_AGENT_PROFILE!r}"
+                f"review records require review_agent_profile={REQUIRED_REVIEW_AGENT_PROFILE!r}"
             )
         return self
 

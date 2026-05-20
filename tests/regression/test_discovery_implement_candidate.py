@@ -132,7 +132,9 @@ class FakeOpenCodeRunner(OpenCodeProcessRunner):
 
     candidate_source: str
     candidate_metadata: dict[str, Any]
+    write_legacy_workspace_home_state: bool = False
     argv: list[str] = field(default_factory=list)
+    env: dict[str, str] = field(default_factory=dict)
 
     def run(
         self,
@@ -144,8 +146,9 @@ class FakeOpenCodeRunner(OpenCodeProcessRunner):
         stdout_path: Path,
         stderr_path: Path,
     ) -> OpenCodeProcessResult:
-        del env, timeout_sec
+        del timeout_sec
         self.argv = list(argv)
+        self.env = dict(env)
         stdout_path.parent.mkdir(parents=True, exist_ok=True)
         stdout_path.write_text('{"event":"done"}\n', encoding="utf-8")
         stderr_path.parent.mkdir(parents=True, exist_ok=True)
@@ -156,6 +159,10 @@ class FakeOpenCodeRunner(OpenCodeProcessRunner):
             encoding="utf-8",
         )
         (cwd / "notes.md").write_text("fake OpenCode implementation\n", encoding="utf-8")
+        if self.write_legacy_workspace_home_state:
+            legacy_home_path = cwd / ".opencode-home" / "auth.json"
+            legacy_home_path.parent.mkdir(parents=True, exist_ok=True)
+            legacy_home_path.write_text("{}\n", encoding="utf-8")
         return OpenCodeProcessResult(exit_code=0, timeout_exceeded=False)
 
 
@@ -195,6 +202,36 @@ def test_discover_implement_candidate_runs_handoff_end_to_end(tmp_path: Path) ->
     assert handoff["evaluation"]["status"] == "passed"
     assert handoff["review"]["command"][1] == "discover-review"
     assert handoff["evaluation"]["command"][1] == "discover-evaluate"
+
+
+def test_discover_implement_candidate_default_home_survives_workspace_state(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir, bundle = _task_packet_bundle(tmp_path, config)
+    metadata = _candidate_metadata(bundle.task_packet)
+    opencode_runner = FakeOpenCodeRunner(
+        candidate_source=_candidate_source(metadata),
+        candidate_metadata=metadata,
+        write_legacy_workspace_home_state=True,
+    )
+
+    result = run_discover_implement_candidate(
+        config,
+        run_dir=run_dir,
+        task_packet=bundle.task_packet.task_packet_id,
+        gate_name="tiny_invariant_rollout",
+        cascade=False,
+        nat_executor=FakeNatImplementExecutor(),
+        opencode_runner=opencode_runner,
+        repo_root=tmp_path,
+    )
+
+    assert result.opencode_result.run_record.status == "succeeded"
+    assert Path(opencode_runner.env["HOME"]) == result.run_dir / "opencode_home"
+    assert not Path(opencode_runner.env["HOME"]).is_relative_to(
+        Path(result.opencode_result.manifest.workspace_path)
+    )
 
 
 def test_discover_implement_candidate_skips_evaluation_when_review_rejects(

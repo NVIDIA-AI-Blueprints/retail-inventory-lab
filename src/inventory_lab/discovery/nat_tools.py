@@ -167,8 +167,7 @@ class NatIdeaProposal(BaseModel):
     )
     novelty_diversity_tag: str = Field(
         description=(
-            "Short diversity bucket such as centralized_mlp, decentralized_mlp, "
-            "or gnn_policy."
+            "Short diversity bucket such as centralized_mlp, decentralized_mlp, or gnn_policy."
         )
     )
     risk: str = Field(description="Short risk assessment for the proposed mechanism.")
@@ -337,15 +336,9 @@ class NatOpenCodeJobManifestInput(NatToolInputBase):
     """Structured NAT input for preparing an OpenCode job manifest."""
 
     timeout_sec: int = 300
-    required_outputs: dict[str, str] = Field(
-        default_factory=_default_opencode_required_outputs
-    )
-    allowed_output_paths: list[str] = Field(
-        default_factory=_default_opencode_allowed_output_paths
-    )
-    validation_intent: dict[str, Any] = Field(
-        default_factory=_default_opencode_validation_intent
-    )
+    required_outputs: dict[str, str] = Field(default_factory=_default_opencode_required_outputs)
+    allowed_output_paths: list[str] = Field(default_factory=_default_opencode_allowed_output_paths)
+    validation_intent: dict[str, Any] = Field(default_factory=_default_opencode_validation_intent)
     manifest_artifact_id: str | None = None
 
     @field_validator("timeout_sec")
@@ -710,13 +703,11 @@ class NatModelProfile(BaseModel):
 
     @model_validator(mode="after")
     def structured_output_matches_endpoint(self) -> NatModelProfile:
-        if (
-            self.structured_output == "guided_json"
-            and self.endpoint_class not in {"nvidia_inference_api", "nim"}
-        ):
-            raise ValueError(
-                "guided_json structured_output requires nvidia_inference_api or nim"
-            )
+        if self.structured_output == "guided_json" and self.endpoint_class not in {
+            "nvidia_inference_api",
+            "nim",
+        }:
+            raise ValueError("guided_json structured_output requires nvidia_inference_api or nim")
         return self
 
 

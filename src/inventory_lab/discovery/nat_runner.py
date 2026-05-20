@@ -227,8 +227,7 @@ def materialize_native_nat_config(
     """
     native_config = {
         "functions": {
-            function_name: {"_type": function_name}
-            for function_name in sorted(config.functions)
+            function_name: {"_type": function_name} for function_name in sorted(config.functions)
         },
         "llms": {
             profile_name: _native_llm_config(profile)
@@ -634,9 +633,8 @@ def _opencode_output_summary_paths(
 
 def _is_opencode_output_summary_ref(artifact_id: str) -> bool:
     path = Path(artifact_id)
-    return (
-        artifact_id == "candidate_workspace_output_summary"
-        or path.name.endswith("_outputs.json")
+    return artifact_id == "candidate_workspace_output_summary" or path.name.endswith(
+        "_outputs.json"
     )
 
 

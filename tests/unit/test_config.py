@@ -20,6 +20,7 @@ from inventory_lab.config import (
     CostConfig,
     DemandConfig,
     DiscoveryAutomationConfig,
+    DiscoveryCandidateConfig,
     DiscoveryConfig,
     DiscoverySeedBundleConfig,
     EvaluationConfig,
@@ -218,6 +219,23 @@ class TestDiscoveryConfig:
         raw = self._baseline_raw()
         raw["candidate"]["action_shape"] = "(B, 374)"
         with pytest.raises(ValidationError, match="action dimension 375"):
+            DiscoveryConfig(**raw)
+
+    def test_candidate_config_accepts_symbolic_flat_action_shape(self) -> None:
+        cfg = DiscoveryCandidateConfig(
+            family="direct_policy",
+            representations=["direct_policy"],
+            action_shape="(B, |F|)",
+            allowed_imports=["torch"],
+            mutation_scope=["candidate_policy"],
+        )
+
+        assert cfg.action_shape == "(B, |F|)"
+
+    def test_discovery_config_requires_concrete_action_shape(self) -> None:
+        raw = self._baseline_raw()
+        raw["candidate"]["action_shape"] = "(B, |F|)"
+        with pytest.raises(ValidationError, match="concrete action dimension"):
             DiscoveryConfig(**raw)
 
     def test_discovery_rejects_forbidden_candidate_import(self) -> None:

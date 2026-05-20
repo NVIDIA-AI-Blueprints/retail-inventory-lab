@@ -23,8 +23,8 @@ from inventory_lab.config.experiment import ExperimentConfig
 
 CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs"
 EXPERIMENT_YAML = CONFIGS_DIR / "experiments" / "baseline_experiment.yaml"
-CPU_EXPERIMENT_YAML = Path(__file__).resolve().parents[1] / "fixtures" / (
-    "experiment_eval_trained_policy.yaml"
+CPU_EXPERIMENT_YAML = (
+    Path(__file__).resolve().parents[1] / "fixtures" / ("experiment_eval_trained_policy.yaml")
 )
 DISCOVERY_YAML = CONFIGS_DIR / "discovery" / "baseline.yaml"
 
@@ -448,9 +448,7 @@ class TestDiscoverImplementCandidateCLI:
         handoff_path = run_dir / "implementation" / "implement_task_001.json"
         with patch("inventory_lab.run.run_discover_implement_candidate") as mock_run:
             mock_run.return_value = SimpleNamespace(
-                opencode_result=SimpleNamespace(
-                    run_record=SimpleNamespace(status="succeeded")
-                ),
+                opencode_result=SimpleNamespace(run_record=SimpleNamespace(status="succeeded")),
                 review_result=SimpleNamespace(
                     review_record=SimpleNamespace(review_status="accepted")
                 ),

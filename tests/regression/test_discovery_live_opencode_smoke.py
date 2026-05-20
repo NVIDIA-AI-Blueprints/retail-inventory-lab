@@ -9,6 +9,7 @@ import pytest
 
 from inventory_lab.discovery.live_opencode_smoke import (
     _live_task_packet,
+    _scoped_credential_from_env_file,
     run_live_nat_opencode_smoke,
     run_live_opencode_smoke,
 )
@@ -26,6 +27,37 @@ def test_live_task_packet_uses_canonical_review_hash() -> None:
     payload.pop("schema_version", None)
 
     assert stable_hash(payload) == expected_hash
+
+
+def test_scoped_credential_from_env_file_does_not_leak(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key = "inf_key"
+    monkeypatch.delenv(key, raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"{key}='scoped-secret'\n", encoding="utf-8")
+
+    with _scoped_credential_from_env_file(env_file, key) as value:
+        assert value == "scoped-secret"
+        assert os.environ[key] == "scoped-secret"
+
+    assert key not in os.environ
+
+
+def test_scoped_credential_preserves_existing_environment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    key = "inf_key"
+    monkeypatch.setenv(key, "already-set")
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"{key}='ignored'\n", encoding="utf-8")
+
+    with _scoped_credential_from_env_file(env_file, key) as value:
+        assert value == "already-set"
+
+    assert os.environ[key] == "already-set"
 
 
 @pytest.mark.live

@@ -220,10 +220,16 @@ def test_opencode_harness_success_uses_prompt_file_and_finalizes_artifacts(
     )
     assert opencode_config["provider"]["openai"]["options"]["apiKey"] == "{env:inf_key}"
     assert opencode_config["permission"]["bash"] == "deny"
+    assert opencode_config["permission"]["codesearch"] == "deny"
+    assert opencode_config["permission"]["doom_loop"] == "deny"
+    assert opencode_config["permission"]["external_directory"] == "deny"
+    assert opencode_config["permission"]["lsp"] == "deny"
+    assert opencode_config["permission"]["question"] == "deny"
+    assert opencode_config["permission"]["skill"] == "deny"
+    assert opencode_config["permission"]["task"] == "deny"
+    assert opencode_config["permission"]["todowrite"] == "deny"
     assert opencode_config["permission"]["webfetch"] == "deny"
     assert opencode_config["permission"]["websearch"] == "deny"
-    assert opencode_config["permission"]["task"] == "deny"
-    assert opencode_config["permission"]["external_directory"] == "deny"
     assert opencode_config["mcp"] == {}
     assert "Implement only candidate-local files." not in runner.argv
     assert runner.argv[:8] == [
@@ -242,7 +248,8 @@ def test_opencode_harness_success_uses_prompt_file_and_finalizes_artifacts(
     assert runner.argv[runner.argv.index("--file") + 1] == OPENCODE_PROMPT_PATH
     assert runner.env["inf_key"] == "secret-token"
     assert "OPENAI_API_KEY" not in runner.env
-    assert Path(runner.env["HOME"]).is_relative_to(Path(result.manifest.workspace_path))
+    assert Path(runner.env["HOME"]).is_relative_to(Path(result.manifest.run_dir))
+    assert not Path(runner.env["HOME"]).is_relative_to(Path(result.manifest.workspace_path))
 
 
 def test_opencode_harness_rejects_hidden_seed_before_writing_prompt(tmp_path: Path) -> None:
@@ -290,6 +297,31 @@ def test_opencode_harness_rejects_nonallowlisted_workspace_file(tmp_path: Path) 
     assert result.run_record.status == "rejected"
     assert result.run_record.failure_category == "forbidden_side_effect"
     assert "not allowlisted" in str(result.run_record.failure_reason)
+
+
+def test_opencode_harness_ignores_legacy_workspace_home_state(tmp_path: Path) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    runner = FakeOpenCodeRunner(
+        writes={
+            "candidate.py": _candidate_source(),
+            "candidate_metadata.json": _candidate_metadata(),
+            ".opencode-home/auth.json": "{}\n",
+        }
+    )
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text="Implement candidate.",
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "succeeded"
+    assert Path(runner.env["HOME"]) == Path(result.manifest.run_dir) / "opencode_home"
 
 
 def test_opencode_harness_rejects_source_tree_side_effect(tmp_path: Path) -> None:
