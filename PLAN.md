@@ -7,14 +7,13 @@
 
 ## Current Phase
 
-**Current Phase: Phase 4 - CLI orchestration and evaluator handoff [x]**
+**Current Phase: Phase 5 - Validation and rollout readiness [x]**
 
 For this OpenCode/NAT candidate harness roadmap, `PLAN.md` is the canonical
 current-phase source.
 
-Phase 4 is complete. Phase 5 - Validation and rollout readiness is the next
-roadmap phase and still requires explicit human approval before code changes
-begin.
+Phase 5 is complete. No next phase remains in this OpenCode/NAT candidate
+harness roadmap; future work requires a new human-approved `PLAN.md` update.
 
 Status convention:
 
@@ -476,7 +475,7 @@ Known gaps:
 - Live NAT/OpenCode smoke remains a Phase 5 readiness activity when credentials
   and runtime are available.
 
-### [ ] Phase 5 - Validation and rollout readiness
+### [x] Phase 5 - Validation and rollout readiness
 
 Validate the harness at fake-runtime, mocked-NAT, and live-integration levels.
 
@@ -492,18 +491,59 @@ Planned work:
 - Run broad non-GPU validation before completion.
 - Record live NAT/OpenCode smoke status separately from simulator evidence.
 
+Completion note:
+
+- Completed on 2026-05-20. Phase 5 added live OpenCode smoke coverage and a
+  full live NAT CLI plus OpenCode smoke. The local NAT command is available as
+  `.venv/bin/nat` through `uv run nat`; the full smoke invokes the native NAT
+  CLI, writes the `implement_candidate.yaml` trace and OpenCode manifest,
+  executes the real `opencode` binary through the repo harness, and requires
+  generated candidate source, accepted `discover-review`, and passed static
+  `discover-evaluate` before writing a success status artifact. The configured
+  `inf_key` credential name is loaded from `.env` without logging the value.
+  The harness command/config posture is aligned with the real OpenCode 1.15
+  CLI: `--pure`, a workspace-local immutable `opencode.json`, denied
+  shell/web/task and external-directory permissions, disabled MCP/plugins, and
+  an explicit backend model id preserving `openai/openai/gpt-5.5`. Focused
+  tests now cover immutable OpenCode config handling, prompt-file command
+  assembly, dangerous permission bypass rejection, missing generated-code
+  failure handoff, deterministic NAT manifest payload creation, canonical live
+  task-packet review hashing, and live smoke gates. Simulator rollout, scoring,
+  baseline comparison, and promotion authority remain in existing
+  review/evaluator paths.
+
 Validation commands:
 
 - `uv run python -m pytest tests/regression/test_discovery_nat_config.py tests/regression/test_discovery_task_packets.py tests/regression/test_discovery_review.py tests/regression/test_discovery_evaluator.py tests/unit/test_discovery_runtime_guard.py -v`
+- `uv run python -m pytest tests/unit/test_opencode_harness.py tests/regression/test_discovery_implement_candidate.py tests/regression/test_discovery_live_opencode_smoke.py -q`
+- `uv run python scripts/run_live_opencode_smoke.py --run-dir artifacts/discovery/live_opencode_smoke_phase5_full_model --timeout-sec 180`
+- `uv run python scripts/run_live_nat_opencode_smoke.py --run-dir artifacts/discovery/live_nat_opencode_smoke_phase5_pass2 --timeout-sec 300`
+- `INVENTORY_LAB_RUN_LIVE_OPENCODE=1 uv run python -m pytest tests/regression/test_discovery_live_opencode_smoke.py -q`
+- `INVENTORY_LAB_RUN_LIVE_NAT_OPENCODE=1 uv run python -m pytest tests/regression/test_discovery_live_opencode_smoke.py::test_live_nat_opencode_smoke_runs_cli_and_generates_candidate_source -q`
 - `uv run python -m ruff check src/ tests/`
+- `uv run python scripts/check_discovery_docs.py`
+- `uv run python -m pytest --collect-only -q`
 - `uv run python -m pytest -m "not gpu and not slow"`
 
 Known gaps:
 
 - GPU-sensitive simulator claims still require real GPU-visible execution when
   relevant.
-- Live NAT/OpenCode smoke should report unavailable credentials/runtime as a gap,
-  not as a successful fallback.
+- Live smoke evidence is static-scan readiness evidence only, not simulator
+  ranking or promotion evidence.
+
+Live evidence:
+
+- Live OpenCode smoke passed and wrote
+  `artifacts/discovery/live_opencode_smoke_phase5_full_model/opencode/live_smoke_status.json`
+  with generated candidate code hash
+  `7e4cdec8a057834cd40b61bc5ed998887ee782af84070331a961a44bb6270696`.
+- Full live NAT CLI plus OpenCode smoke passed and wrote
+  `artifacts/discovery/live_nat_opencode_smoke_phase5_pass2/opencode/live_nat_opencode_smoke_status.json`
+  with NAT trace
+  `artifacts/discovery/live_nat_opencode_smoke_phase5_pass2/nat/traces/discovery_nat_implement_candidate.jsonl`,
+  accepted review, passed static evaluation, and generated candidate code hash
+  `a425b01548572876dfdad06004113abdfe24182d446bdb06b200fc1c3902d92e`.
 
 ## Acceptance Criteria
 

@@ -6,6 +6,7 @@ replace live model reasoning.
 """
 
 import asyncio
+import copy
 import json
 import os
 import urllib.request
@@ -641,11 +642,39 @@ def _structured_output_request_fields(
                 "json_schema": {
                     "name": _response_schema_name(response_schema_name),
                     "strict": True,
-                    "schema": response_schema,
+                    "schema": _openai_strict_response_schema(response_schema),
                 },
             }
         }
     raise ValueError(f"unsupported structured_output mode: {profile.structured_output}")
+
+
+def _openai_strict_response_schema(response_schema: dict[str, Any]) -> dict[str, Any]:
+    """Return an OpenAI strict-json-schema-compatible copy.
+
+    OpenAI-compatible strict structured outputs require every object property to
+    be listed in ``required``. Pydantic schemas omit fields that have defaults,
+    so convert those schemas before sending them to a strict endpoint while
+    preserving nullable fields as nullable.
+    """
+    strict_schema = copy.deepcopy(response_schema)
+    _require_all_object_properties(strict_schema)
+    return strict_schema
+
+
+def _require_all_object_properties(schema: Any) -> None:
+    if isinstance(schema, list):
+        for item in schema:
+            _require_all_object_properties(item)
+        return
+    if not isinstance(schema, dict):
+        return
+    properties = schema.get("properties")
+    if isinstance(properties, dict):
+        schema["required"] = sorted(str(key) for key in properties)
+        schema.setdefault("additionalProperties", False)
+    for value in schema.values():
+        _require_all_object_properties(value)
 
 
 async def _build_step_payload(
@@ -664,6 +693,8 @@ async def _build_step_payload(
 ) -> dict[str, Any]:
     if input_model_name == "NatReadRedactedArtifactsInput":
         return base_payload
+    if input_model_name == "NatOpenCodeJobManifestInput":
+        return _build_opencode_manifest_step_payload(base_payload, runtime_inputs)
     if llm_profile is None:
         raise ValueError(f"NAT workflow step {step_name} requires an llm")
     model_registry = nat_function_model_registry()
@@ -705,6 +736,49 @@ async def _build_step_payload(
         f"NAT LLM response did not validate as {input_model_name} "
         f"after repair attempts: {error_summary}"
     ) from last_error
+
+
+def _build_opencode_manifest_step_payload(
+    base_payload: dict[str, Any],
+    runtime_inputs: dict[str, Any],
+) -> dict[str, Any]:
+    """Build the administrative OpenCode manifest payload from explicit artifacts.
+
+    NAT's implementation workflow prepares a local OpenCode job manifest; the
+    real coding remains the OpenCode subprocess boundary. Keeping this payload
+    deterministic avoids asking a model to invent repo-owned manifest defaults
+    or dynamic validation metadata.
+    """
+    payload = dict(base_payload)
+    manifest_artifact_id = runtime_inputs.get("manifest_artifact_id")
+    if manifest_artifact_id is None:
+        manifest_artifact_id = _infer_opencode_manifest_output_artifact_id(
+            [str(item) for item in payload.get("output_artifact_ids", [])]
+        )
+    if manifest_artifact_id is not None:
+        payload["manifest_artifact_id"] = str(manifest_artifact_id)
+    if "timeout_sec" in runtime_inputs:
+        payload["timeout_sec"] = int(runtime_inputs["timeout_sec"])
+    for field_name in (
+        "required_outputs",
+        "allowed_output_paths",
+        "validation_intent",
+    ):
+        if field_name in runtime_inputs and runtime_inputs[field_name] is not None:
+            payload[field_name] = runtime_inputs[field_name]
+    return NatOpenCodeJobManifestInput.model_validate(payload).model_dump(mode="json")
+
+
+def _infer_opencode_manifest_output_artifact_id(
+    output_artifact_ids: list[str],
+) -> str | None:
+    for artifact_id in output_artifact_ids:
+        if artifact_id.startswith("opencode/jobs/") and artifact_id.endswith(".json"):
+            return artifact_id
+    for artifact_id in output_artifact_ids:
+        if artifact_id != "nat_trace" and artifact_id.endswith(".json"):
+            return artifact_id
+    return None
 
 
 def _invoke_model_profile(

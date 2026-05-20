@@ -145,6 +145,7 @@ markers = [
     "multi_gpu: requires at least two CUDA GPUs",
     "multi_node: requires an externally launched multi-node torchrun job",
     "slow: long-running test",
+    "live: requires live external service credentials/runtime",
     "smoke: end-to-end smoke test",
     "property: property-based / invariant test",
     "regression: regression test for known-good behavior",

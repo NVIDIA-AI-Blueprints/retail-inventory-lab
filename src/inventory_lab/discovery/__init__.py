@@ -49,6 +49,12 @@ from .interfaces import (
     RewardShaper,
     TrainableCandidate,
 )
+from .live_opencode_smoke import (
+    LiveNatOpenCodeSmokeResult,
+    LiveOpenCodeSmokeResult,
+    run_live_nat_opencode_smoke,
+    run_live_opencode_smoke,
+)
 from .models import (
     AnalysisReport,
     BaselineEvidencePack,
@@ -161,6 +167,8 @@ __all__ = [
     "HumanDecisionResult",
     "IdeaCombinationPlan",
     "IdeaRecord",
+    "LiveNatOpenCodeSmokeResult",
+    "LiveOpenCodeSmokeResult",
     "NatTraceRecord",
     "NatWorkflowConfig",
     "NatWorkflowExecutionError",
@@ -216,6 +224,8 @@ __all__ = [
     "run_discover_review",
     "run_discover_suggest",
     "run_discovery_runner",
+    "run_live_nat_opencode_smoke",
+    "run_live_opencode_smoke",
     "run_opencode_harness",
     "run_opencode_job",
     "validate_nat_permissions",

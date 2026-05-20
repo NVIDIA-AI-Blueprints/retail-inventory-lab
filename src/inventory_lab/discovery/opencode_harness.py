@@ -42,13 +42,14 @@ OPENCODE_STDERR_PATH = "run/opencode.stderr"
 OPENCODE_TASK_PACKET_PATH = "task_packet.json"
 OPENCODE_PROMPT_PATH = "prompt.md"
 OPENCODE_METADATA_TEMPLATE_PATH = "candidate_metadata_template.json"
+OPENCODE_PROJECT_CONFIG_PATH = "opencode.json"
+OPENCODE_RUN_MESSAGE = (
+    "Implement the candidate using the attached prompt file. "
+    "Write only the allowlisted candidate-local output files."
+)
 
 _DEFAULT_ENV_ALLOWLIST = ("PATH",)
-_DEFAULT_SAFE_MODE_FLAGS = (
-    "--disable-shell",
-    "--disable-network",
-    "--disable-mcp",
-)
+_DEFAULT_SAFE_MODE_FLAGS = ("--pure",)
 _DANGEROUS_OPENCODE_FLAGS = frozenset(
     {
         "--allow-all",
@@ -60,7 +61,16 @@ _DANGEROUS_OPENCODE_FLAGS = frozenset(
         "--trust-all-tools",
     }
 )
-_SAFE_MODE_DISABLE_TOKENS = ("disable", "deny", "forbid", "no")
+_DENIED_OPENCODE_PERMISSIONS = frozenset(
+    {
+        "bash",
+        "codesearch",
+        "external_directory",
+        "task",
+        "webfetch",
+        "websearch",
+    }
+)
 _SOURCE_TREE_SKIP_NAMES = frozenset(
     {
         ".git",
@@ -265,6 +275,7 @@ def run_opencode_harness(
             workspace_path=workspace_path,
             hidden_seed_ids=hidden_seed_ids,
             credential_values=credential_values,
+            credential_env_var=config.credential_env_var,
             scaffold_files=scaffold_files or {},
         )
         immutable_input_hashes = _workspace_input_hashes(manifest, workspace_path)
@@ -472,6 +483,9 @@ def build_opencode_argv(config: OpenCodeHarnessConfig, workspace_path: Path) -> 
         "--format",
         "json",
         *config.safe_mode_flags,
+        OPENCODE_RUN_MESSAGE,
+        "--file",
+        OPENCODE_PROMPT_PATH,
     ]
 
 
@@ -488,6 +502,9 @@ def opencode_command_template_hash(config: OpenCodeHarnessConfig | None = None) 
         "--format",
         "json",
         *resolved.safe_mode_flags,
+        OPENCODE_RUN_MESSAGE,
+        "--file",
+        OPENCODE_PROMPT_PATH,
     ]
     return _sha256_text(json.dumps(template, separators=(",", ":"), sort_keys=True))
 
@@ -508,6 +525,11 @@ def _validate_runtime_config(config: OpenCodeHarnessConfig) -> None:
             category="forbidden_side_effect",
             reason="OpenCode safe-mode flags must not be empty",
         )
+    if "--pure" not in config.safe_mode_flags:
+        raise OpenCodeHarnessError(
+            category="forbidden_side_effect",
+            reason="OpenCode safe-mode flags must include --pure to disable external plugins",
+        )
     duplicate_flags = sorted(
         flag for flag in set(config.safe_mode_flags) if config.safe_mode_flags.count(flag) > 1
     )
@@ -527,19 +549,6 @@ def _validate_runtime_config(config: OpenCodeHarnessConfig) -> None:
         raise OpenCodeHarnessError(
             category="forbidden_side_effect",
             reason=f"dangerous OpenCode flag(s) are forbidden: {dangerous}",
-        )
-    missing_posture = [
-        label
-        for label in ("shell", "network", "mcp")
-        if not any(_safe_mode_flag_disables(flag, label) for flag in config.safe_mode_flags)
-    ]
-    if missing_posture:
-        raise OpenCodeHarnessError(
-            category="forbidden_side_effect",
-            reason=(
-                "OpenCode safe-mode flags must explicitly disable shell, network, "
-                f"and MCP tools; missing: {missing_posture}"
-            ),
         )
     if config.output_limits.max_file_bytes <= 0:
         raise OpenCodeHarnessError(
@@ -594,11 +603,6 @@ def _validate_manifest_task_pair(
         )
 
 
-def _safe_mode_flag_disables(flag: str, label: str) -> bool:
-    lowered = flag.lower()
-    return label in lowered and any(token in lowered for token in _SAFE_MODE_DISABLE_TOKENS)
-
-
 def _materialize_workspace_inputs(
     *,
     manifest: OpenCodeJobManifest,
@@ -607,6 +611,7 @@ def _materialize_workspace_inputs(
     workspace_path: Path,
     hidden_seed_ids: Iterable[int],
     credential_values: Sequence[str],
+    credential_env_var: str | None,
     scaffold_files: Mapping[str, str],
 ) -> None:
     input_payloads: dict[str, str] = {
@@ -623,6 +628,7 @@ def _materialize_workspace_inputs(
             sort_keys=True,
         )
         + "\n",
+        OPENCODE_PROJECT_CONFIG_PATH: _opencode_project_config(credential_env_var),
     }
     for path, content in scaffold_files.items():
         _validate_relative_output_path(path, "scaffold_files")
@@ -657,10 +663,59 @@ def _workspace_input_hashes(
         OPENCODE_TASK_PACKET_PATH,
         OPENCODE_PROMPT_PATH,
         OPENCODE_METADATA_TEMPLATE_PATH,
+        OPENCODE_PROJECT_CONFIG_PATH,
     ):
         if relative not in mutable_paths:
             hashes[relative] = _sha256_file(workspace_path / _relative_path(relative))
     return hashes
+
+
+def _opencode_project_config(credential_env_var: str | None) -> str:
+    model_id = OPENCODE_REQUIRED_CODING_PROFILE.split("/", 1)[1]
+    resolved_credential_env_var = credential_env_var or "inf_key"
+    payload = {
+        "$schema": "https://opencode.ai/config.json",
+        "enabled_providers": ["openai"],
+        "provider": {
+            "openai": {
+                "models": {
+                    model_id: {
+                        "id": OPENCODE_REQUIRED_CODING_PROFILE,
+                        "name": OPENCODE_REQUIRED_CODING_PROFILE,
+                    }
+                },
+                "name": "NVIDIA Inference API",
+                "npm": "@ai-sdk/openai-compatible",
+                "options": {
+                    "apiKey": f"{{env:{resolved_credential_env_var}}}",
+                    "baseURL": "https://inference-api.nvidia.com/v1",
+                },
+            }
+        },
+        "permission": _opencode_permission_config(),
+        "mcp": {},
+        "plugin": [],
+        "share": "disabled",
+    }
+    return json.dumps(payload, indent=2, sort_keys=True) + "\n"
+
+
+def _opencode_permission_config() -> dict[str, Any]:
+    config: dict[str, Any] = {
+        "edit": "allow",
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+        "read": {
+            "*": "allow",
+            "*.env": "deny",
+            "*.env.*": "deny",
+            "*.env.example": "allow",
+        },
+    }
+    for permission in sorted(_DENIED_OPENCODE_PERMISSIONS):
+        config[permission] = "deny"
+    return config
 
 
 def _build_opencode_env(config: OpenCodeHarnessConfig, workspace_path: Path) -> dict[str, str]:
@@ -719,6 +774,7 @@ def _assert_workspace_boundary(
             OPENCODE_TASK_PACKET_PATH,
             OPENCODE_PROMPT_PATH,
             OPENCODE_METADATA_TEMPLATE_PATH,
+            OPENCODE_PROJECT_CONFIG_PATH,
             OPENCODE_SESSION_OUTPUT_PATH,
             OPENCODE_STDERR_PATH,
         }
@@ -1339,8 +1395,10 @@ def _validation_summary(exc: ValidationError) -> str:
 
 __all__ = [
     "OPENCODE_METADATA_TEMPLATE_PATH",
+    "OPENCODE_PROJECT_CONFIG_PATH",
     "OPENCODE_PROMPT_PATH",
     "OPENCODE_REQUIRED_CODING_PROFILE",
+    "OPENCODE_RUN_MESSAGE",
     "OPENCODE_SESSION_OUTPUT_PATH",
     "OPENCODE_STDERR_PATH",
     "OPENCODE_TASK_PACKET_PATH",

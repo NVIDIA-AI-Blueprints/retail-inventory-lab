@@ -10,7 +10,9 @@ from pathlib import Path
 from inventory_lab.discovery.constants import OPENCODE_REQUIRED_CODING_PROFILE
 from inventory_lab.discovery.models import CodingTaskPacket, OpenCodeJobManifest
 from inventory_lab.discovery.opencode_harness import (
+    OPENCODE_PROJECT_CONFIG_PATH,
     OPENCODE_PROMPT_PATH,
+    OPENCODE_RUN_MESSAGE,
     OpenCodeHarnessConfig,
     OpenCodeOutputLimits,
     OpenCodeProcessResult,
@@ -208,18 +210,36 @@ def test_opencode_harness_success_uses_prompt_file_and_finalizes_artifacts(
     assert result.accepted_artifact_dir is not None
     assert (result.accepted_artifact_dir / "candidate.py").exists()
     assert (Path(result.manifest.workspace_path) / OPENCODE_PROMPT_PATH).exists()
+    opencode_config_path = Path(result.manifest.workspace_path) / OPENCODE_PROJECT_CONFIG_PATH
+    assert opencode_config_path.exists()
+    opencode_config = json.loads(opencode_config_path.read_text(encoding="utf-8"))
+    assert opencode_config["enabled_providers"] == ["openai"]
+    assert (
+        opencode_config["provider"]["openai"]["models"]["openai/gpt-5.5"]["id"]
+        == OPENCODE_REQUIRED_CODING_PROFILE
+    )
+    assert opencode_config["provider"]["openai"]["options"]["apiKey"] == "{env:inf_key}"
+    assert opencode_config["permission"]["bash"] == "deny"
+    assert opencode_config["permission"]["webfetch"] == "deny"
+    assert opencode_config["permission"]["websearch"] == "deny"
+    assert opencode_config["permission"]["task"] == "deny"
+    assert opencode_config["permission"]["external_directory"] == "deny"
+    assert opencode_config["mcp"] == {}
     assert "Implement only candidate-local files." not in runner.argv
-    assert runner.argv[:6] == [
+    assert runner.argv[:8] == [
         "fake-opencode",
         "run",
         "--model",
         OPENCODE_REQUIRED_CODING_PROFILE,
         "--dir",
         result.manifest.workspace_path,
+        "--format",
+        "json",
     ]
-    assert "--disable-shell" in runner.argv
-    assert "--disable-network" in runner.argv
-    assert "--disable-mcp" in runner.argv
+    assert "--pure" in runner.argv
+    assert runner.argv[runner.argv.index("--pure") + 1] == OPENCODE_RUN_MESSAGE
+    assert "--file" in runner.argv
+    assert runner.argv[runner.argv.index("--file") + 1] == OPENCODE_PROMPT_PATH
     assert runner.env["inf_key"] == "secret-token"
     assert "OPENAI_API_KEY" not in runner.env
     assert Path(runner.env["HOME"]).is_relative_to(Path(result.manifest.workspace_path))
@@ -319,12 +339,12 @@ def test_opencode_harness_rejects_command_template_mismatch(tmp_path: Path) -> N
     assert "command_template_hash" in str(result.run_record.failure_reason)
 
 
-def test_opencode_harness_requires_safe_mode_posture(tmp_path: Path) -> None:
+def test_opencode_harness_requires_pure_safe_mode_flag(tmp_path: Path) -> None:
     repo_root = tmp_path / "repo"
     repo_root.mkdir()
     config = OpenCodeHarnessConfig(
         opencode_executable="fake-opencode",
-        safe_mode_flags=("--disable-shell", "--disable-network"),
+        safe_mode_flags=(),
     )
 
     result = run_opencode_harness(
@@ -339,15 +359,17 @@ def test_opencode_harness_requires_safe_mode_posture(tmp_path: Path) -> None:
 
     assert result.run_record.status == "rejected"
     assert result.run_record.failure_category == "forbidden_side_effect"
-    assert "MCP" in str(result.run_record.failure_reason)
+    assert "safe-mode flags" in str(result.run_record.failure_reason)
 
 
-def test_opencode_harness_rejects_non_disabling_safe_mode_flag(tmp_path: Path) -> None:
+def test_opencode_harness_rejects_dangerous_permission_bypass_flag(
+    tmp_path: Path,
+) -> None:
     repo_root = tmp_path / "repo"
     repo_root.mkdir()
     config = OpenCodeHarnessConfig(
         opencode_executable="fake-opencode",
-        safe_mode_flags=("--enable-shell", "--disable-network", "--disable-mcp"),
+        safe_mode_flags=("--pure", "--dangerously-skip-permissions"),
     )
 
     result = run_opencode_harness(
@@ -362,7 +384,35 @@ def test_opencode_harness_rejects_non_disabling_safe_mode_flag(tmp_path: Path) -
 
     assert result.run_record.status == "rejected"
     assert result.run_record.failure_category == "forbidden_side_effect"
-    assert "shell" in str(result.run_record.failure_reason)
+    assert "dangerous OpenCode flag" in str(result.run_record.failure_reason)
+
+
+def test_opencode_harness_rejects_opencode_config_modification(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    runner = FakeOpenCodeRunner(
+        writes={
+            "candidate.py": _candidate_source(),
+            "candidate_metadata.json": _candidate_metadata(),
+            OPENCODE_PROJECT_CONFIG_PATH: "{}\n",
+        }
+    )
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text="Implement candidate.",
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "forbidden_side_effect"
+    assert OPENCODE_PROJECT_CONFIG_PATH in str(result.run_record.failure_reason)
 
 
 def test_opencode_harness_maps_timeout_to_timeout_category(tmp_path: Path) -> None:

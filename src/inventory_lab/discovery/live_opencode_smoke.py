@@ -1,0 +1,477 @@
+"""Live OpenCode smoke helper for Phase 5 readiness validation.
+
+This module builds a minimal candidate implementation job and runs the real
+OpenCode subprocess through the repo harness. It proves that the implementation
+path can produce fresh candidate source; it does not run simulator rollouts or
+change evaluator authority.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import os
+import shutil
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from .artifacts import write_json_artifact
+from .constants import OPENCODE_REQUIRED_CODING_PROFILE
+from .evaluator import load_discovery_config, load_seed_bundle
+from .implementation import (
+    DiscoveryImplementCandidateResult,
+    run_discover_implement_candidate,
+)
+from .models import CodingTaskPacket, OpenCodeJobManifest
+from .nat_runner import nat_package_available
+from .opencode_harness import (
+    OpenCodeHarnessConfig,
+    OpenCodeHarnessResult,
+    opencode_command_template_hash,
+    run_opencode_harness,
+)
+from .prompts import stable_hash
+
+_LIVE_TASK_PACKET_ID = "live_opencode_smoke"
+_LIVE_PROMPT_ID = "live_opencode_smoke_prompt"
+_GENERATION_MARKER = "CANDIDATE_GENERATED_BY_OPENCODE"
+
+
+@dataclass(frozen=True)
+class LiveOpenCodeSmokeResult:
+    """Result payload for a live OpenCode smoke run."""
+
+    status_path: Path
+    harness_result: OpenCodeHarnessResult
+    candidate_path: Path
+    generated_code_hash: str
+    nat_runtime_available: bool
+
+
+@dataclass(frozen=True)
+class LiveNatOpenCodeSmokeResult:
+    """Result payload for a live NAT CLI plus OpenCode smoke run."""
+
+    status_path: Path
+    implementation_result: DiscoveryImplementCandidateResult
+    candidate_path: Path
+    generated_code_hash: str
+
+
+def run_live_opencode_smoke(
+    *,
+    run_dir: Path,
+    repo_root: Path,
+    discovery_config_path: Path = Path("configs/discovery/baseline.yaml"),
+    env_file: Path = Path(".env"),
+    opencode_executable: str = "opencode",
+    timeout_sec: int = 180,
+) -> LiveOpenCodeSmokeResult:
+    """Run a live OpenCode candidate-generation smoke through the harness."""
+    _ensure_credential_from_env_file(env_file, "inf_key")
+    resolved_executable = shutil.which(opencode_executable)
+    if resolved_executable is None:
+        raise RuntimeError(f"OpenCode executable is unavailable: {opencode_executable}")
+
+    resolved_run_dir = run_dir.resolve()
+    resolved_run_dir.mkdir(parents=True, exist_ok=True)
+    runtime_config = OpenCodeHarnessConfig(
+        opencode_executable=resolved_executable,
+        opencode_home=resolved_run_dir / "opencode_home",
+    )
+    created_at = datetime.now(UTC).isoformat()
+    prompt_text = _live_prompt()
+    prompt_hash = _sha256_text(prompt_text)
+    task_packet = _live_task_packet(created_at=created_at, prompt_hash=prompt_hash)
+    manifest = _live_manifest(
+        run_dir=resolved_run_dir,
+        task_packet=task_packet,
+        created_at=created_at,
+        runtime_config=runtime_config,
+        timeout_sec=timeout_sec,
+    )
+    hidden_seed_ids = _hidden_seed_ids(discovery_config_path)
+    manifest_path = resolved_run_dir / "opencode" / "jobs" / f"{manifest.manifest_id}.json"
+    write_json_artifact(
+        manifest_path,
+        manifest,
+        hidden_seed_ids=hidden_seed_ids,
+        scan_for_seed_leaks=True,
+    )
+
+    harness_result = run_opencode_harness(
+        manifest=manifest,
+        task_packet=task_packet,
+        prompt_text=prompt_text,
+        hidden_seed_ids=hidden_seed_ids,
+        repo_root=repo_root,
+        runtime_config=runtime_config,
+        manifest_path=manifest_path,
+    )
+    if harness_result.run_record.status != "succeeded":
+        raise RuntimeError(
+            "live OpenCode smoke did not produce accepted candidate outputs: "
+            f"{harness_result.run_record.failure_category}: "
+            f"{harness_result.run_record.failure_reason}"
+        )
+    if harness_result.accepted_artifact_dir is None or harness_result.output_summary is None:
+        raise RuntimeError("live OpenCode smoke succeeded without accepted artifacts")
+    candidate_path = (
+        harness_result.accepted_artifact_dir / harness_result.output_summary.candidate_module_path
+    )
+    candidate_source = candidate_path.read_text(encoding="utf-8")
+    if _GENERATION_MARKER not in candidate_source:
+        raise RuntimeError("live OpenCode candidate source is missing generation marker")
+
+    generated_code_hash = _sha256_text(candidate_source)
+    status_payload = {
+        "schema_version": 1,
+        "status": "succeeded",
+        "created_at": datetime.now(UTC).isoformat(),
+        "task_packet_id": task_packet.task_packet_id,
+        "coding_agent_profile": OPENCODE_REQUIRED_CODING_PROFILE,
+        "opencode_executable": resolved_executable,
+        "manifest_path": str(manifest_path),
+        "run_record_path": str(harness_result.run_record_path),
+        "output_summary_path": str(harness_result.output_summary_path),
+        "candidate_path": str(candidate_path),
+        "generated_code_hash": generated_code_hash,
+        "generated_code_marker": _GENERATION_MARKER,
+        "nat_runtime_available": nat_package_available(),
+        "simulator_evidence": "not_run_live_opencode_smoke_only",
+    }
+    status_path = write_json_artifact(
+        resolved_run_dir / "opencode" / "live_smoke_status.json",
+        status_payload,
+        hidden_seed_ids=hidden_seed_ids,
+        scan_for_seed_leaks=True,
+    )
+    return LiveOpenCodeSmokeResult(
+        status_path=status_path,
+        harness_result=harness_result,
+        candidate_path=candidate_path,
+        generated_code_hash=generated_code_hash,
+        nat_runtime_available=nat_package_available(),
+    )
+
+
+def run_live_nat_opencode_smoke(
+    *,
+    run_dir: Path,
+    repo_root: Path,
+    discovery_config_path: Path = Path("configs/discovery/baseline.yaml"),
+    env_file: Path = Path(".env"),
+    timeout_sec: int = 300,
+) -> LiveNatOpenCodeSmokeResult:
+    """Run live NAT CLI manifest creation followed by live OpenCode generation."""
+    _ensure_credential_from_env_file(env_file, "inf_key")
+    resolved_run_dir = run_dir.resolve()
+    resolved_run_dir.mkdir(parents=True, exist_ok=True)
+    task_packet = prepare_live_opencode_task_artifacts(
+        run_dir=resolved_run_dir,
+        discovery_config_path=discovery_config_path,
+    )
+    implementation_result = run_discover_implement_candidate(
+        discovery_config_path,
+        run_dir=resolved_run_dir,
+        task_packet=task_packet.task_packet_id,
+        gate_name="static_scan",
+        cascade=False,
+        opencode_runtime_config=OpenCodeHarnessConfig(
+            opencode_home=resolved_run_dir / "opencode_home"
+        ),
+        repo_root=repo_root,
+    )
+    if implementation_result.opencode_result.run_record.status != "succeeded":
+        raise RuntimeError(
+            "live NAT/OpenCode smoke did not produce accepted candidate outputs: "
+            f"{implementation_result.opencode_result.run_record.failure_category}: "
+            f"{implementation_result.opencode_result.run_record.failure_reason}"
+        )
+    if implementation_result.review_result is None:
+        raise RuntimeError("live NAT/OpenCode smoke did not run review")
+    if implementation_result.review_result.review_record.review_status != "accepted":
+        raise RuntimeError(
+            "live NAT/OpenCode smoke review did not accept generated candidate: "
+            f"{implementation_result.review_result.review_record.review_status}"
+        )
+    if implementation_result.evaluation_result is None:
+        raise RuntimeError("live NAT/OpenCode smoke did not run static evaluation")
+    if implementation_result.evaluation_result.score.status != "passed":
+        raise RuntimeError(
+            "live NAT/OpenCode smoke static evaluation did not pass: "
+            f"{implementation_result.evaluation_result.score.failure_category}: "
+            f"{implementation_result.evaluation_result.score.failure_reason}"
+        )
+    if implementation_result.candidate_path is None:
+        raise RuntimeError("live NAT/OpenCode smoke succeeded without candidate path")
+    candidate_source = implementation_result.candidate_path.read_text(encoding="utf-8")
+    if _GENERATION_MARKER not in candidate_source:
+        raise RuntimeError("live NAT/OpenCode candidate source is missing generation marker")
+
+    generated_code_hash = _sha256_text(candidate_source)
+    status_payload = {
+        "schema_version": 1,
+        "status": "succeeded",
+        "created_at": datetime.now(UTC).isoformat(),
+        "task_packet_id": task_packet.task_packet_id,
+        "coding_agent_profile": OPENCODE_REQUIRED_CODING_PROFILE,
+        "nat_workflow_config_path": str(implementation_result.nat_result.workflow_config_path),
+        "nat_trace_path": str(implementation_result.nat_result.trace_path),
+        "manifest_path": str(implementation_result.manifest_path),
+        "run_record_path": str(implementation_result.opencode_result.run_record_path),
+        "output_summary_path": str(implementation_result.opencode_result.output_summary_path),
+        "candidate_path": str(implementation_result.candidate_path),
+        "handoff_path": str(implementation_result.handoff_path),
+        "generated_code_hash": generated_code_hash,
+        "generated_code_marker": _GENERATION_MARKER,
+        "review_status": implementation_result.review_result.review_record.review_status,
+        "evaluation_status": implementation_result.evaluation_result.score.status,
+        "simulator_evidence": "static_scan_only_no_rollout",
+    }
+    status_path = write_json_artifact(
+        resolved_run_dir / "opencode" / "live_nat_opencode_smoke_status.json",
+        status_payload,
+        hidden_seed_ids=_hidden_seed_ids(discovery_config_path),
+        scan_for_seed_leaks=True,
+    )
+    return LiveNatOpenCodeSmokeResult(
+        status_path=status_path,
+        implementation_result=implementation_result,
+        candidate_path=implementation_result.candidate_path,
+        generated_code_hash=generated_code_hash,
+    )
+
+
+def prepare_live_opencode_task_artifacts(
+    *,
+    run_dir: Path,
+    discovery_config_path: Path = Path("configs/discovery/baseline.yaml"),
+) -> CodingTaskPacket:
+    """Write the task packet and prompt artifacts consumed by live smoke runs."""
+    created_at = datetime.now(UTC).isoformat()
+    prompt_text = _live_prompt()
+    prompt_hash = _sha256_text(prompt_text)
+    task_packet = _live_task_packet(created_at=created_at, prompt_hash=prompt_hash)
+    hidden_seed_ids = _hidden_seed_ids(discovery_config_path)
+    write_json_artifact(
+        run_dir / "task_packets" / f"{task_packet.task_packet_id}.json",
+        task_packet,
+        hidden_seed_ids=hidden_seed_ids,
+        scan_for_seed_leaks=True,
+    )
+    prompt_path = run_dir / "prompts" / f"{task_packet.prompt_id}.md"
+    prompt_path.parent.mkdir(parents=True, exist_ok=True)
+    prompt_path.write_text(prompt_text, encoding="utf-8")
+    write_json_artifact(
+        run_dir / "prompts" / f"{task_packet.prompt_id}.json",
+        {
+            "schema_version": 1,
+            "prompt_id": task_packet.prompt_id,
+            "task_packet_id": task_packet.task_packet_id,
+            "prompt_hash": prompt_hash,
+            "path": str(prompt_path),
+        },
+        hidden_seed_ids=hidden_seed_ids,
+        scan_for_seed_leaks=True,
+    )
+    return task_packet
+
+
+def _live_task_packet(*, created_at: str, prompt_hash: str) -> CodingTaskPacket:
+    metadata = _live_candidate_metadata()
+    task_packet_payload = {
+        "task_packet_id": _LIVE_TASK_PACKET_ID,
+        "created_at": created_at,
+        "prompt_id": _LIVE_PROMPT_ID,
+        "idea_ids": ["live_opencode_smoke_idea"],
+        "selector_decision_id": "live_opencode_smoke_selector",
+        "baseline_pack_id": "live_opencode_smoke_baseline_pack",
+        "allowed_mutation_surface": ["candidate_policy"],
+        "candidate_api_contract": {"action_shape": "(B, |F|)"},
+        "candidate_metadata_template": metadata,
+        "expected_outputs": {"candidate_file": "candidate.py"},
+        "artifact_output_dir": "candidates/live_opencode_smoke",
+        "review_gate_requirements": {"static_scan": True},
+        "evaluation_plan": {"gate": "static_scan"},
+        "governance_constraints": {
+            "no_simulator_semantic_changes": True,
+            "hidden_promotion_seeds_redacted": True,
+        },
+        "task_packet_hash": "pending",
+        "prompt_hash": prompt_hash,
+        "input_artifact_hashes": {
+            "candidate_metadata_template.json": _sha256_json(metadata),
+            "prompt.md": prompt_hash,
+        },
+        "human_approval_id": None,
+        "coding_agent_profile": OPENCODE_REQUIRED_CODING_PROFILE,
+        "repair_context": None,
+        "ablation_plan_id": None,
+        "combination_parent_ids": [],
+    }
+    task_packet_payload["task_packet_hash"] = stable_hash(task_packet_payload)
+    return CodingTaskPacket.model_validate(task_packet_payload)
+
+
+def _live_manifest(
+    *,
+    run_dir: Path,
+    task_packet: CodingTaskPacket,
+    created_at: str,
+    runtime_config: OpenCodeHarnessConfig,
+    timeout_sec: int,
+) -> OpenCodeJobManifest:
+    workspace_path = run_dir / "opencode" / task_packet.task_packet_id
+    required_outputs = {
+        "candidate_module": "candidate.py",
+        "candidate_metadata": "candidate_metadata.json",
+        "run_log": "run/opencode.log",
+        "file_hash_manifest": "run/file_hashes.json",
+    }
+    return OpenCodeJobManifest(
+        manifest_id=f"opencode_job_{task_packet.task_packet_id}",
+        created_at=created_at,
+        task_packet_id=task_packet.task_packet_id,
+        prompt_hash=task_packet.prompt_hash,
+        input_artifact_hashes=task_packet.input_artifact_hashes,
+        coding_agent_profile=OPENCODE_REQUIRED_CODING_PROFILE,
+        run_dir=str(run_dir),
+        workspace_path=str(workspace_path),
+        timeout_sec=timeout_sec,
+        command_template_hash=opencode_command_template_hash(runtime_config),
+        redaction_status="not_scanned",
+        required_outputs=required_outputs,
+        allowed_output_paths=[*required_outputs.values(), "notes.md"],
+        output_hashes={},
+        validation_intent={"review": "discover-review", "evaluation": "discover-evaluate"},
+    )
+
+
+def _live_candidate_metadata() -> dict[str, Any]:
+    return {
+        "family": "direct_policy",
+        "representation": "live_opencode_zero_order",
+        "policy_search_representation": "direct_policy",
+        "hypothesis": "Live OpenCode smoke candidate emits no replenishment actions.",
+        "mdp_declaration": {
+            "state_variables": {"reads": ["observation batch dimension"], "changes": []},
+            "decision_variables": {
+                "emits": "(B, |F|) nonnegative shipment quantities over eligible edge-SKU pairs",
+                "changes": [],
+            },
+            "exogenous_information": {"reads": [], "changes": []},
+            "transition_function": {"reads": "simulator outputs only", "changes": []},
+            "objective_function": {
+                "training_proxy": None,
+                "final_metric": "mean_total_cost",
+                "changes": [],
+            },
+        },
+        "allowed_imports": ["torch"],
+        "mutation_scope": ["candidate_policy"],
+        "device": "cpu",
+        "budgets": {"timeout_sec": 30, "memory_bytes": -1, "device": "cpu"},
+        "task_packet_id": _LIVE_TASK_PACKET_ID,
+        "idea_ids": ["live_opencode_smoke_idea"],
+        "selector_decision_id": "live_opencode_smoke_selector",
+        "artifact_output_dir": "candidates/live_opencode_smoke",
+    }
+
+
+def _live_prompt() -> str:
+    metadata_json = json.dumps(_live_candidate_metadata(), indent=2, sort_keys=True)
+    metadata_python = repr(_live_candidate_metadata())
+    return f"""# Live OpenCode Smoke Candidate
+
+Write exactly these candidate-local outputs and do not edit any other files:
+
+1. `candidate.py`
+2. `candidate_metadata.json`
+3. optional `notes.md`
+
+`candidate.py` must be a static-scan-clean direct policy:
+
+```python
+import torch
+
+CANDIDATE_METADATA = {metadata_python}
+CANDIDATE_GENERATED_BY_OPENCODE = True
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        self.batch_size = batch_size
+        self.device = device
+
+    def act(self, observation, context):
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+```
+
+`candidate_metadata.json` must contain this JSON object:
+
+```json
+{metadata_json}
+```
+
+Do not import simulator, evaluator, filesystem, process, network, random, or
+configuration modules. Do not read `.env`. Do not change simulator semantics.
+"""
+
+
+def _hidden_seed_ids(discovery_config_path: Path) -> list[int]:
+    try:
+        config = load_discovery_config(discovery_config_path)
+        return list(load_seed_bundle(config.seeds.promotion).seed_ids)
+    except Exception:
+        return []
+
+
+def _ensure_credential_from_env_file(env_file: Path, key: str) -> None:
+    if os.environ.get(key):
+        return
+    if not env_file.exists():
+        raise RuntimeError(f"credential variable {key} is not set and {env_file} is missing")
+    for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, raw_value = line.split("=", 1)
+        if name.strip() != key:
+            continue
+        value = raw_value.strip()
+        if value and value[0] in {"'", '"'}:
+            try:
+                value = ast.literal_eval(value)
+            except (SyntaxError, ValueError):
+                value = value.strip("'\"")
+        os.environ[key] = value
+        return
+    raise RuntimeError(f"credential variable {key} is not set in {env_file}")
+
+
+def _sha256_json(payload: Any) -> str:
+    return _sha256_text(json.dumps(payload, separators=(",", ":"), sort_keys=True))
+
+
+def _sha256_text(text: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+__all__ = [
+    "LiveNatOpenCodeSmokeResult",
+    "LiveOpenCodeSmokeResult",
+    "run_live_nat_opencode_smoke",
+    "run_live_opencode_smoke",
+]

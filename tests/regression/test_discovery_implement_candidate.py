@@ -228,6 +228,36 @@ def test_discover_implement_candidate_skips_evaluation_when_review_rejects(
     assert handoff["evaluation"]["failure_reason"] == "review_status_not_accepted"
 
 
+def test_discover_implement_candidate_skips_review_when_opencode_generates_no_code(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir, bundle = _task_packet_bundle(tmp_path, config)
+
+    result = run_discover_implement_candidate(
+        config,
+        run_dir=run_dir,
+        task_packet=bundle.task_packet.task_packet_id,
+        gate_name="tiny_invariant_rollout",
+        cascade=False,
+        nat_executor=FakeNatImplementExecutor(),
+        opencode_runner=FakeOpenCodeRunner(candidate_source="", candidate_metadata={}),
+        repo_root=tmp_path,
+    )
+
+    assert result.opencode_result.run_record.status == "rejected"
+    assert result.opencode_result.run_record.failure_category == "static_check_failed"
+    assert result.candidate_path is None
+    assert result.review_result is None
+    assert result.evaluation_result is None
+
+    handoff = json.loads(result.handoff_path.read_text(encoding="utf-8"))
+    assert handoff["opencode"]["status"] == "rejected"
+    assert handoff["review"]["status"] == "skipped"
+    assert handoff["evaluation"]["status"] == "skipped"
+    assert handoff["evaluation"]["failure_reason"] == "opencode_harness_not_succeeded"
+
+
 def _task_packet_bundle(tmp_path: Path, config: Path):
     run_dir = tmp_path / "implementation_run"
     baseline_path = _write_baseline_pack(run_dir)

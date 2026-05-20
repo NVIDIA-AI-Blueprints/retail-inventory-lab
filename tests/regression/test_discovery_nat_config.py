@@ -680,6 +680,68 @@ def test_prepare_opencode_manifest_uses_explicit_task_packet_and_required_profil
     assert manifest.workspace_path == str(tmp_path / "opencode" / "task_001")
 
 
+def test_opencode_manifest_step_payload_is_deterministic_without_model(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    profile = load_nat_workflow_config(NAT_CONFIG_DIR / "implement_candidate.yaml").llms[
+        "candidate_implementation_agent"
+    ]
+
+    def _unexpected_model_call(*_args: Any, **_kwargs: Any) -> str:
+        raise AssertionError("manifest payload preparation must not invoke the model")
+
+    monkeypatch.setattr(nat_register, "_invoke_model_profile", _unexpected_model_call)
+
+    payload = asyncio.run(
+        nat_register._build_step_payload(
+            builder=object(),  # type: ignore[arg-type]
+            llm_profile=profile,
+            workflow_name="discovery_nat_implement_candidate",
+            workflow_purpose="implement_candidate",
+            step_name="prepare_candidate_implementation_manifest",
+            agent_role="candidate_implementation_agent",
+            function_name="prepare_opencode_job_manifest",
+            input_model_name="NatOpenCodeJobManifestInput",
+            base_payload={
+                "schema_version": 1,
+                "run_dir": str(tmp_path),
+                "input_artifacts": [
+                    {
+                        "artifact_id": "task_packets/task_001.json",
+                        "artifact_kind": "coding_task_packet",
+                        "path": "task_packets/task_001.json",
+                    },
+                    {
+                        "artifact_id": "prompts/prompt_001.md",
+                        "artifact_kind": "prompt",
+                        "path": "prompts/prompt_001.md",
+                    },
+                ],
+                "output_artifact_ids": [
+                    "opencode/jobs/opencode_job_task_001.json",
+                    "nat_trace",
+                ],
+                "hidden_seed_ids_redacted": True,
+            },
+            runtime_inputs={"timeout_sec": 123},
+            previous_outputs={},
+        )
+    )
+
+    assert payload["manifest_artifact_id"] == "opencode/jobs/opencode_job_task_001.json"
+    assert payload["timeout_sec"] == 123
+    assert payload["required_outputs"]["candidate_module"] == "candidate.py"
+    assert payload["allowed_output_paths"] == [
+        "candidate.py",
+        "candidate_metadata.json",
+        "run/opencode.log",
+        "run/file_hashes.json",
+        "notes.md",
+    ]
+    assert payload["validation_intent"]["authority"] == "repo_evaluator"
+
+
 def test_opencode_implementation_config_rejects_wrong_coding_model() -> None:
     raw = yaml.safe_load((NAT_CONFIG_DIR / "implement_candidate.yaml").read_text(encoding="utf-8"))
     raw["llms"]["candidate_implementation_agent"]["model_name"] = "openai/gpt-5.5"
@@ -903,6 +965,36 @@ def test_nat_model_profile_invocation_uses_configured_endpoint_and_env(
     assert captured["payload"]["guided_json"]["title"] == "NatWriteIdeaRecordInput"
     assert "response_format" not in captured["payload"]
     assert captured["timeout"] == profile.timeout_sec
+
+
+def test_json_schema_structured_output_is_openai_strict_without_mutating_source() -> None:
+    config = load_nat_workflow_config(NAT_CONFIG_DIR / "implement_candidate.yaml")
+    profile = config.llms["candidate_implementation_agent"]
+    source_schema = NatOpenCodeJobManifestInput.model_json_schema()
+
+    request_fields = nat_register._structured_output_request_fields(
+        profile,
+        response_schema=source_schema,
+        response_schema_name="NatOpenCodeJobManifestInput",
+    )
+    strict_schema = request_fields["response_format"]["json_schema"]["schema"]
+
+    assert "manifest_artifact_id" not in source_schema.get("required", [])
+    _assert_all_object_properties_are_required(strict_schema)
+
+
+def _assert_all_object_properties_are_required(schema: Any) -> None:
+    if isinstance(schema, list):
+        for item in schema:
+            _assert_all_object_properties_are_required(item)
+        return
+    if not isinstance(schema, dict):
+        return
+    properties = schema.get("properties")
+    if isinstance(properties, dict):
+        assert set(schema.get("required", [])) == set(properties)
+    for value in schema.values():
+        _assert_all_object_properties_are_required(value)
 
 
 def test_live_nat_executor_invokes_materialized_native_config(tmp_path: Path) -> None:
