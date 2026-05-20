@@ -20,12 +20,16 @@ from nat.data_models.function import FunctionBaseConfig
 from pydantic import ConfigDict, ValidationError
 
 from .artifacts import DiscoveryArtifactStore
+from .constants import OPENCODE_REQUIRED_CODING_PROFILE
 from .ideas import create_idea_record, write_idea_records
 from .models import (
     AnalysisReport,
+    CandidateWorkspaceOutputSummary,
     CodingTaskPacket,
     IdeaRecord,
     NatTraceRecord,
+    OpenCodeJobManifest,
+    OpenCodeRunRecord,
     ReviewRecord,
     SelectorDecision,
 )
@@ -36,6 +40,10 @@ from .nat_tools import (
     NatEvaluationIntentInput,
     NatEvaluationIntentOutput,
     NatModelProfile,
+    NatOpenCodeHarnessResultInput,
+    NatOpenCodeHarnessResultOutput,
+    NatOpenCodeJobManifestInput,
+    NatOpenCodeJobManifestOutput,
     NatPromotionDraftInput,
     NatPromotionDraftOutput,
     NatPromptArtifactInput,
@@ -60,6 +68,7 @@ from .nat_tools import (
     resolve_hidden_seed_ids_for_nat_payload,
     write_nat_trace_record,
 )
+from .opencode_harness import OpenCodeHarnessConfig, opencode_command_template_hash
 from .selector import write_selector_decision
 
 
@@ -87,6 +96,20 @@ class WritePromptArtifactConfig(_StrictFunctionConfig, name="write_prompt_artifa
 
 class WriteTaskPacketConfig(_StrictFunctionConfig, name="write_task_packet"):
     """Write a CodingTaskPacket artifact supplied by a NAT agent."""
+
+
+class PrepareOpenCodeJobManifestConfig(
+    _StrictFunctionConfig,
+    name="prepare_opencode_job_manifest",
+):
+    """Prepare a pre-run OpenCode job manifest from an explicit task packet."""
+
+
+class RecordOpenCodeHarnessResultConfig(
+    _StrictFunctionConfig,
+    name="record_opencode_harness_result",
+):
+    """Record a local OpenCode harness result after repo validation."""
 
 
 class WriteReviewRecordConfig(_StrictFunctionConfig, name="write_review_record"):
@@ -182,6 +205,142 @@ def _idea_source_from_artifacts(input_artifact_ids: list[str]) -> str:
     if not input_artifact_ids:
         raise ValueError("write_idea_record requires input artifacts to derive idea source")
     return "nat:" + ",".join(input_artifact_ids)
+
+
+def _artifact_path_from_ref(ref: Any) -> str:
+    path = getattr(ref, "path", None)
+    artifact_id = getattr(ref, "artifact_id", None)
+    return str(path or artifact_id)
+
+
+def _first_artifact_ref_path(payload: NatToolInputBase, artifact_kind: str) -> str:
+    for artifact in payload.input_artifacts:
+        if artifact.artifact_kind == artifact_kind:
+            return _artifact_path_from_ref(artifact)
+    raise ValueError(f"NAT payload requires an input artifact of kind {artifact_kind!r}")
+
+
+def _read_payload_artifact(
+    store: DiscoveryArtifactStore,
+    payload: NatToolInputBase,
+    artifact_kind: str,
+    model_type: type[Any],
+) -> Any:
+    artifact_path = _first_artifact_ref_path(payload, artifact_kind)
+    return store.read_json(artifact_path, model_type)
+
+
+def _manifest_artifact_id(
+    payload: NatOpenCodeJobManifestInput,
+    task_packet: CodingTaskPacket,
+) -> str:
+    return payload.manifest_artifact_id or (
+        f"opencode/jobs/opencode_job_{task_packet.task_packet_id}.json"
+    )
+
+
+def _opencode_manifest_from_nat_payload(
+    payload: NatOpenCodeJobManifestInput,
+) -> tuple[OpenCodeJobManifest, str]:
+    store = DiscoveryArtifactStore(Path(payload.run_dir))
+    task_packet = _read_payload_artifact(
+        store,
+        payload,
+        "coding_task_packet",
+        CodingTaskPacket,
+    )
+    if task_packet.coding_agent_profile != OPENCODE_REQUIRED_CODING_PROFILE:
+        raise ValueError(
+            "CodingTaskPacket must preserve "
+            f"coding_agent_profile={OPENCODE_REQUIRED_CODING_PROFILE!r}"
+        )
+    manifest_artifact_id = _manifest_artifact_id(payload, task_packet)
+    manifest = OpenCodeJobManifest(
+        manifest_id=Path(manifest_artifact_id).stem,
+        created_at=datetime.now(UTC).isoformat(),
+        task_packet_id=task_packet.task_packet_id,
+        prompt_hash=task_packet.prompt_hash,
+        input_artifact_hashes=task_packet.input_artifact_hashes,
+        coding_agent_profile=OPENCODE_REQUIRED_CODING_PROFILE,
+        run_dir=str(Path(payload.run_dir)),
+        workspace_path=str(Path(payload.run_dir) / "opencode" / task_packet.task_packet_id),
+        timeout_sec=payload.timeout_sec,
+        command_template_hash=opencode_command_template_hash(OpenCodeHarnessConfig()),
+        redaction_status="not_scanned",
+        required_outputs=payload.required_outputs,
+        allowed_output_paths=payload.allowed_output_paths,
+        output_hashes={},
+        validation_intent=payload.validation_intent,
+    )
+    return manifest, manifest_artifact_id
+
+
+def _opencode_result_record_payload(
+    payload: NatOpenCodeHarnessResultInput,
+) -> tuple[dict[str, Any], str, OpenCodeRunRecord]:
+    store = DiscoveryArtifactStore(Path(payload.run_dir))
+    manifest = store.read_json(payload.manifest_artifact_id, OpenCodeJobManifest)
+    run_record = store.read_json(payload.run_record_artifact_id, OpenCodeRunRecord)
+    if run_record.manifest_id != manifest.manifest_id:
+        raise ValueError("OpenCode run record manifest_id does not match manifest")
+    output_summary: CandidateWorkspaceOutputSummary | None = None
+    if payload.output_summary_artifact_id is not None:
+        output_summary = store.read_json(
+            payload.output_summary_artifact_id,
+            CandidateWorkspaceOutputSummary,
+        )
+        if output_summary.task_packet_id != run_record.task_packet_id:
+            raise ValueError("OpenCode output summary task_packet_id does not match run record")
+    if run_record.status == "succeeded" and output_summary is None:
+        raise ValueError("succeeded OpenCode harness results require an output summary")
+
+    candidate_artifact_dir = payload.candidate_artifact_dir
+    if run_record.status == "succeeded":
+        candidate_artifact_dir = candidate_artifact_dir or f"candidates/{run_record.task_packet_id}"
+        _validate_candidate_artifact_dir(
+            Path(payload.run_dir),
+            candidate_artifact_dir,
+            run_record,
+        )
+
+    result_artifact_id = payload.result_artifact_id or (
+        f"opencode/results/{run_record.run_record_id}.json"
+    )
+    result_payload = {
+        "schema_version": 1,
+        "run_record_id": run_record.run_record_id,
+        "manifest_id": manifest.manifest_id,
+        "task_packet_id": run_record.task_packet_id,
+        "status": run_record.status,
+        "coding_agent_profile": run_record.coding_agent_profile,
+        "redaction_status": run_record.redaction_status,
+        "manifest_artifact_id": payload.manifest_artifact_id,
+        "run_record_artifact_id": payload.run_record_artifact_id,
+        "output_summary_artifact_id": payload.output_summary_artifact_id,
+        "candidate_artifact_dir": candidate_artifact_dir,
+        "failure_category": run_record.failure_category,
+        "failure_reason": run_record.failure_reason,
+        "accepted_output_paths": run_record.accepted_output_paths,
+        "output_hashes": run_record.output_hashes,
+    }
+    return result_payload, result_artifact_id, run_record
+
+
+def _validate_candidate_artifact_dir(
+    run_dir: Path,
+    candidate_artifact_dir: str,
+    run_record: OpenCodeRunRecord,
+) -> None:
+    artifact_dir = run_dir / candidate_artifact_dir
+    if not artifact_dir.exists():
+        raise ValueError(f"candidate artifact directory is missing: {artifact_dir}")
+    missing = [
+        relative
+        for relative in run_record.accepted_output_paths
+        if not (artifact_dir / relative).exists()
+    ]
+    if missing:
+        raise ValueError(f"candidate artifact directory is missing output(s): {missing}")
 
 
 def _load_runtime_payload(payload_json: str) -> dict[str, Any]:
@@ -368,6 +527,24 @@ def _domain_guidance_for_step(
             "or inventory-position features, demand/lead-time uncertainty buffers, "
             "graph message passing over supply-chain nodes and edges, and SKU-level "
             "allocation heuristics that still emit simulator-compatible actions.\n"
+        )
+    if function_name == "prepare_opencode_job_manifest":
+        return (
+            "OpenCode implementation boundary guidance:\n"
+            "- Prepare only a pre-run OpenCode job manifest from the explicit "
+            "CodingTaskPacket input artifact.\n"
+            "- Preserve coding_agent_profile exactly as openai/openai/gpt-5.5; "
+            "do not substitute aliases or fallback models.\n"
+            "- OpenCode may edit only allowlisted candidate-local workspace outputs. "
+            "It must not edit simulator, evaluator, rollout, graph/config, demand, "
+            "lead-time, cost, reward, KPI, seed, or promotion logic.\n"
+            "- The evaluator remains responsible for simulator construction, reset, "
+            "rollout, baseline comparison, scoring, seeds, artifacts, and promotion "
+            "evidence.\n"
+            "- Do not include hidden promotion seed IDs, hidden stress details, "
+            "ambient credential values, or candidate-invisible paths in any field.\n"
+            "- The manifest is execution intent only. It must not contain output "
+            "hashes before the local harness finalizes accepted candidate outputs.\n"
         )
     return (
         "General workflow note: role names are NAT orchestration labels only; do not "
@@ -840,6 +1017,74 @@ async def register_write_task_packet(
         _run,
         description="Write a schema-valid CodingTaskPacket supplied by NAT.",
         input_schema=NatTaskPacketInput,
+    )
+
+
+@register_function(config_type=PrepareOpenCodeJobManifestConfig)
+async def register_prepare_opencode_job_manifest(
+    _config: PrepareOpenCodeJobManifestConfig,
+    _builder: Builder,
+) -> Any:
+    async def _run(payload: NatOpenCodeJobManifestInput) -> NatOpenCodeJobManifestOutput:
+        store = DiscoveryArtifactStore(Path(payload.run_dir))
+        hidden_seed_ids = _hidden_seed_ids_for_payload(payload)
+        manifest, manifest_artifact_id = _opencode_manifest_from_nat_payload(payload)
+        store.write_json(
+            manifest_artifact_id,
+            manifest,
+            hidden_seed_ids=hidden_seed_ids,
+            scan_for_seed_leaks=True,
+        )
+        return NatOpenCodeJobManifestOutput(
+            manifest_id=manifest.manifest_id,
+            manifest_artifact_id=manifest_artifact_id,
+            task_packet_id=manifest.task_packet_id,
+            workspace_path=manifest.workspace_path,
+            output_artifact_ids=payload.output_artifact_ids,
+            redaction_status="passed",
+        )
+
+    yield FunctionInfo.from_fn(
+        _run,
+        description="Prepare a pre-run OpenCode job manifest from an explicit task packet.",
+        input_schema=NatOpenCodeJobManifestInput,
+    )
+
+
+@register_function(config_type=RecordOpenCodeHarnessResultConfig)
+async def register_record_opencode_harness_result(
+    _config: RecordOpenCodeHarnessResultConfig,
+    _builder: Builder,
+) -> Any:
+    async def _run(
+        payload: NatOpenCodeHarnessResultInput,
+    ) -> NatOpenCodeHarnessResultOutput:
+        store = DiscoveryArtifactStore(Path(payload.run_dir))
+        hidden_seed_ids = _hidden_seed_ids_for_payload(payload)
+        result_payload, result_artifact_id, run_record = _opencode_result_record_payload(
+            payload
+        )
+        store.write_json(
+            result_artifact_id,
+            result_payload,
+            hidden_seed_ids=hidden_seed_ids,
+            scan_for_seed_leaks=True,
+        )
+        return NatOpenCodeHarnessResultOutput(
+            run_record_id=run_record.run_record_id,
+            manifest_id=run_record.manifest_id,
+            task_packet_id=run_record.task_packet_id,
+            status=run_record.status,
+            result_artifact_id=result_artifact_id,
+            candidate_artifact_dir=result_payload["candidate_artifact_dir"],
+            output_artifact_ids=payload.output_artifact_ids,
+            redaction_status=run_record.redaction_status,
+        )
+
+    yield FunctionInfo.from_fn(
+        _run,
+        description="Record a validated local OpenCode harness result artifact.",
+        input_schema=NatOpenCodeHarnessResultInput,
     )
 
 

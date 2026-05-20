@@ -7,12 +7,12 @@
 
 ## Current Phase
 
-**Current Phase: Phase 3 - NAT registration and implement-candidate workflow [ ]**
+**Current Phase: Phase 4 - CLI orchestration and evaluator handoff [ ]**
 
 For this OpenCode/NAT candidate harness roadmap, `PLAN.md` is the canonical
 current-phase source.
 
-Phase 2 is complete. Phase 3 is the next implementation phase and still
+Phase 3 is complete. Phase 4 is the next implementation phase and still
 requires explicit human approval before code changes begin.
 
 Status convention:
@@ -370,7 +370,7 @@ Known gaps:
 - Live OpenCode/NAT integration remains out of scope for Phase 2; Phase 2 tests
   intentionally use the deterministic `OpenCodeProcessRunner` fake.
 
-### [ ] Phase 3 - NAT registration and implement-candidate workflow
+### [x] Phase 3 - NAT registration and implement-candidate workflow
 
 Register narrow NAT functions and workflow config for OpenCode implementation
 orchestration.
@@ -394,11 +394,26 @@ Planned work:
 - Keep NAT permissions narrow and preserve existing forbidden permissions around
   simulator, reward, cost, KPI, and hidden seed access.
 
+Completion note:
+
+- Completed on 2026-05-20. Added strict NAT schemas and registrations for
+  preparing pre-run OpenCode job manifests from explicit task-packet artifacts
+  and recording validated OpenCode harness results; added
+  `configs/discovery/nat/implement_candidate.yaml` with fail-closed trace and
+  artifact requirements using `openai/openai/gpt-5.5`; extended NAT result
+  validation for OpenCode manifests, run records, output summaries, candidate
+  outputs, trace status, and hidden-seed redaction. NAT remains an artifact
+  orchestration boundary and does not run rollouts, score candidates, expose
+  hidden promotion seeds, or change simulator/evaluator semantics.
+
 Validation commands:
 
 - `uv run python -m pytest tests/regression/test_discovery_nat_config.py -v`
 - Add and run focused NAT workflow validation tests.
 - `uv run python -m ruff check src/ tests/`
+- `uv run python -m pytest tests/regression/test_discovery_artifacts.py tests/regression/test_discovery_task_packets.py tests/unit/test_opencode_harness.py tests/regression/test_discovery_opencode_redaction.py -v`
+- `uv run python -m pytest --collect-only -q`
+- `uv run python -m pytest -m "not gpu and not slow"`
 
 Known gaps:
 

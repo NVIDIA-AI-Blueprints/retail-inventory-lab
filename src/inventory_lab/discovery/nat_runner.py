@@ -14,7 +14,13 @@ from typing import Any, Protocol
 import yaml
 
 from .artifacts import DiscoveryArtifactStore, read_json_artifact
-from .models import CodingTaskPacket, NatTraceRecord
+from .models import (
+    CandidateWorkspaceOutputSummary,
+    CodingTaskPacket,
+    NatTraceRecord,
+    OpenCodeJobManifest,
+    OpenCodeRunRecord,
+)
 from .nat_tools import (
     NAT_HIDDEN_SEED_IDS_ENV,
     NatWorkflowConfig,
@@ -388,6 +394,8 @@ def _validate_output_artifacts(
             continue
         if artifact_id.endswith("/latest"):
             continue
+        if purpose == "implement_candidate" and _is_opencode_implementation_ref(artifact_id):
+            continue
         path = run_dir / artifact_id
         if not path.exists():
             raise NatWorkflowExecutionError(f"NAT output artifact is missing: {path}")
@@ -426,6 +434,12 @@ def _validate_output_artifacts(
                 prompt_path,
                 prompt_meta_path,
             ],
+            hidden_seed_ids=hidden_seed_ids,
+        )
+    elif purpose == "implement_candidate":
+        _validate_opencode_implementation_outputs(
+            run_dir,
+            output_artifact_ids=output_artifact_ids,
             hidden_seed_ids=hidden_seed_ids,
         )
     elif purpose == "analyze":
@@ -493,6 +507,164 @@ def _validate_output_artifacts(
 def _artifact_path(run_dir: Path, artifact_id: str) -> Path:
     path = Path(artifact_id)
     return path if path.is_absolute() else run_dir / path
+
+
+def _validate_opencode_implementation_outputs(
+    run_dir: Path,
+    *,
+    output_artifact_ids: list[str],
+    hidden_seed_ids: list[int],
+) -> None:
+    manifest_paths = _opencode_job_manifest_paths(run_dir, output_artifact_ids)
+    if not manifest_paths:
+        raise NatWorkflowExecutionError("NAT implement workflow wrote no OpenCode job manifest")
+
+    checked_paths: list[Path] = []
+    manifests: list[OpenCodeJobManifest] = []
+    for manifest_path in manifest_paths:
+        manifest = read_json_artifact(manifest_path, OpenCodeJobManifest)
+        manifests.append(manifest)
+        checked_paths.append(manifest_path)
+
+    run_record_paths = _opencode_run_record_paths(run_dir, output_artifact_ids)
+    if _expects_opencode_run_record(output_artifact_ids) and not run_record_paths:
+        raise NatWorkflowExecutionError("NAT implement workflow wrote no OpenCode run record")
+
+    for run_record_path in run_record_paths:
+        run_record = read_json_artifact(run_record_path, OpenCodeRunRecord)
+        checked_paths.append(run_record_path)
+        if not any(manifest.manifest_id == run_record.manifest_id for manifest in manifests):
+            raise NatWorkflowExecutionError(
+                "OpenCode run record does not match any declared job manifest"
+            )
+        summary_paths = _opencode_output_summary_paths(
+            run_dir,
+            output_artifact_ids,
+            run_record,
+        )
+        if run_record.status == "succeeded" and not summary_paths:
+            raise NatWorkflowExecutionError(
+                "succeeded OpenCode run is missing candidate workspace output summary"
+            )
+        for summary_path in summary_paths:
+            read_json_artifact(summary_path, CandidateWorkspaceOutputSummary)
+            checked_paths.append(summary_path)
+        if run_record.status == "succeeded":
+            _validate_candidate_outputs_exist(run_dir, output_artifact_ids, run_record)
+
+    _scan_paths_for_seed_leaks(checked_paths, hidden_seed_ids=hidden_seed_ids)
+
+
+def _opencode_job_manifest_paths(run_dir: Path, artifact_ids: list[str]) -> list[Path]:
+    explicit = [
+        _artifact_path(run_dir, artifact_id)
+        for artifact_id in artifact_ids
+        if _is_opencode_job_manifest_ref(artifact_id)
+    ]
+    paths = [path for path in explicit if path.exists() and path.is_file()]
+    if any(artifact_id.endswith("/latest") for artifact_id in artifact_ids):
+        paths.extend(sorted((run_dir / "opencode" / "jobs").glob("*.json")))
+    if not paths:
+        paths.extend(sorted((run_dir / "opencode" / "jobs").glob("*.json")))
+    return sorted(set(paths))
+
+
+def _is_opencode_job_manifest_ref(artifact_id: str) -> bool:
+    path = Path(artifact_id)
+    return (
+        artifact_id == "opencode_job_manifest"
+        or path.parts[:2] == ("opencode", "jobs")
+        or artifact_id.endswith("/opencode_job_manifest")
+    )
+
+
+def _is_opencode_implementation_ref(artifact_id: str) -> bool:
+    return (
+        _is_opencode_job_manifest_ref(artifact_id)
+        or _is_opencode_run_record_ref(artifact_id)
+        or _is_opencode_output_summary_ref(artifact_id)
+        or _is_candidate_artifact_dir_ref(artifact_id)
+    )
+
+
+def _opencode_run_record_paths(run_dir: Path, artifact_ids: list[str]) -> list[Path]:
+    explicit = [
+        _artifact_path(run_dir, artifact_id)
+        for artifact_id in artifact_ids
+        if _is_opencode_run_record_ref(artifact_id)
+    ]
+    paths = [path for path in explicit if path.exists() and path.is_file()]
+    if any(
+        artifact_id in {"opencode_run_record", "opencode/runs/latest"}
+        for artifact_id in artifact_ids
+    ):
+        paths.extend(sorted((run_dir / "opencode" / "runs").glob("*_run.json")))
+    return sorted(set(paths))
+
+
+def _is_opencode_run_record_ref(artifact_id: str) -> bool:
+    path = Path(artifact_id)
+    return (
+        artifact_id == "opencode_run_record"
+        or path.name.endswith("_run.json")
+        or artifact_id == "opencode/runs/latest"
+    )
+
+
+def _expects_opencode_run_record(artifact_ids: list[str]) -> bool:
+    return any(_is_opencode_run_record_ref(artifact_id) for artifact_id in artifact_ids)
+
+
+def _opencode_output_summary_paths(
+    run_dir: Path,
+    artifact_ids: list[str],
+    run_record: OpenCodeRunRecord,
+) -> list[Path]:
+    explicit = [
+        _artifact_path(run_dir, artifact_id)
+        for artifact_id in artifact_ids
+        if _is_opencode_output_summary_ref(artifact_id)
+    ]
+    paths = [path for path in explicit if path.exists() and path.is_file()]
+    default_path = run_dir / "opencode" / "runs" / f"{run_record.manifest_id}_outputs.json"
+    if default_path.exists():
+        paths.append(default_path)
+    return sorted(set(paths))
+
+
+def _is_opencode_output_summary_ref(artifact_id: str) -> bool:
+    path = Path(artifact_id)
+    return (
+        artifact_id == "candidate_workspace_output_summary"
+        or path.name.endswith("_outputs.json")
+    )
+
+
+def _validate_candidate_outputs_exist(
+    run_dir: Path,
+    artifact_ids: list[str],
+    run_record: OpenCodeRunRecord,
+) -> None:
+    candidate_dirs = [
+        _artifact_path(run_dir, artifact_id)
+        for artifact_id in artifact_ids
+        if _is_candidate_artifact_dir_ref(artifact_id)
+    ]
+    if not candidate_dirs:
+        candidate_dirs = [run_dir / "candidates" / run_record.task_packet_id]
+    missing = [
+        relative
+        for relative in run_record.accepted_output_paths
+        if not any((candidate_dir / relative).exists() for candidate_dir in candidate_dirs)
+    ]
+    if missing:
+        raise NatWorkflowExecutionError(
+            f"succeeded OpenCode run is missing accepted candidate output(s): {missing}"
+        )
+
+
+def _is_candidate_artifact_dir_ref(artifact_id: str) -> bool:
+    return artifact_id == "candidate_artifact" or Path(artifact_id).parts[:1] == ("candidates",)
 
 
 def _scan_paths_for_seed_leaks(paths: list[Path], *, hidden_seed_ids: list[int]) -> None:

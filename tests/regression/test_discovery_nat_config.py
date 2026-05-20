@@ -18,17 +18,25 @@ from inventory_lab.discovery.artifacts import (
     DiscoveryArtifactStore,
 )
 from inventory_lab.discovery.combination import plan_idea_combination, write_combination_plan
+from inventory_lab.discovery.constants import OPENCODE_REQUIRED_CODING_PROFILE
 from inventory_lab.discovery.ideas import (
     _build_nat_suggest_input_artifacts,
     create_idea_record,
     run_discover_suggest,
     write_idea_records,
 )
-from inventory_lab.discovery.models import NatTraceRecord
+from inventory_lab.discovery.models import (
+    CandidateWorkspaceOutputSummary,
+    CodingTaskPacket,
+    NatTraceRecord,
+    OpenCodeJobManifest,
+    OpenCodeRunRecord,
+)
 from inventory_lab.discovery.nat_register import (
     _artifact_refs,
     _build_model_prompt,
     _idea_records_from_nat_payload,
+    _opencode_manifest_from_nat_payload,
     _read_redacted_artifacts_for_payload,
 )
 from inventory_lab.discovery.nat_runner import (
@@ -40,7 +48,9 @@ from inventory_lab.discovery.nat_runner import (
 )
 from inventory_lab.discovery.nat_tools import (
     NAT_HIDDEN_SEED_IDS_ENV,
+    NatOpenCodeJobManifestInput,
     NatReadRedactedArtifactsInput,
+    NatWorkflowConfig,
     NatWriteIdeaRecordInput,
     create_nat_trace_record,
     load_nat_workflow_config,
@@ -56,6 +66,119 @@ from inventory_lab.discovery.task_packets import write_task_packet_for_selector_
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NAT_CONFIG_DIR = REPO_ROOT / "configs" / "discovery" / "nat"
 BASELINE_DISCOVERY_CONFIG = REPO_ROOT / "configs" / "discovery" / "baseline.yaml"
+NOW = "2026-05-06T00:00:00+00:00"
+
+
+def _nat_test_task_packet(task_packet_id: str = "task_001") -> CodingTaskPacket:
+    return CodingTaskPacket(
+        task_packet_id=task_packet_id,
+        created_at=NOW,
+        prompt_id="prompt_001",
+        idea_ids=["idea_001"],
+        selector_decision_id="selector_001",
+        baseline_pack_id="baseline_pack_001",
+        allowed_mutation_surface=["candidate_policy"],
+        candidate_api_contract={"action_shape": "(B, |F|)"},
+        candidate_metadata_template={"family": "direct_policy"},
+        expected_outputs={"candidate_file": "candidate.py"},
+        artifact_output_dir=f"candidates/{task_packet_id}",
+        review_gate_requirements={"static_scan": True},
+        evaluation_plan={"gate": "static_scan"},
+        governance_constraints={"no_simulator_semantic_changes": True},
+        task_packet_hash="hash-task",
+        prompt_hash="hash-prompt",
+        input_artifact_hashes={f"task_packets/{task_packet_id}.json": "hash-task"},
+        coding_agent_profile=OPENCODE_REQUIRED_CODING_PROFILE,
+    )
+
+
+def _nat_test_manifest(run_dir: Path, task_packet_id: str = "task_001") -> OpenCodeJobManifest:
+    required_outputs = {
+        "candidate_module": "candidate.py",
+        "candidate_metadata": "candidate_metadata.json",
+        "run_log": "run/opencode.log",
+        "file_hash_manifest": "run/file_hashes.json",
+    }
+    return OpenCodeJobManifest(
+        manifest_id=f"opencode_job_{task_packet_id}",
+        created_at=NOW,
+        task_packet_id=task_packet_id,
+        prompt_hash="hash-prompt",
+        input_artifact_hashes={f"task_packets/{task_packet_id}.json": "hash-task"},
+        coding_agent_profile=OPENCODE_REQUIRED_CODING_PROFILE,
+        run_dir=str(run_dir),
+        workspace_path=str(run_dir / "opencode" / task_packet_id),
+        timeout_sec=300,
+        command_template_hash="hash-command-template",
+        redaction_status="not_scanned",
+        required_outputs=required_outputs,
+        allowed_output_paths=[*required_outputs.values(), "notes.md"],
+        validation_intent={"review": "discover-review", "evaluation": "discover-evaluate"},
+    )
+
+
+def _nat_test_output_summary(
+    manifest: OpenCodeJobManifest,
+) -> CandidateWorkspaceOutputSummary:
+    output_hashes = {
+        "candidate.py": "hash-candidate",
+        "candidate_metadata.json": "hash-metadata",
+        "run/opencode.log": "hash-log",
+        "run/file_hashes.json": "hash-manifest",
+    }
+    return CandidateWorkspaceOutputSummary(
+        output_summary_id=f"{manifest.manifest_id}_outputs",
+        task_packet_id=manifest.task_packet_id,
+        prompt_hash=manifest.prompt_hash,
+        input_artifact_hashes=manifest.input_artifact_hashes,
+        coding_agent_profile=manifest.coding_agent_profile,
+        run_dir=manifest.run_dir,
+        workspace_path=manifest.workspace_path,
+        timeout_sec=manifest.timeout_sec,
+        command_template_hash=manifest.command_template_hash,
+        redaction_status="passed",
+        candidate_module_path="candidate.py",
+        candidate_metadata_path="candidate_metadata.json",
+        run_log_path="run/opencode.log",
+        file_hash_manifest_path="run/file_hashes.json",
+        opencode_session_output_reference="run/opencode_session.jsonl",
+        opencode_session_output_hash="hash-session",
+        validation_intent=manifest.validation_intent,
+        accepted_output_paths=sorted(output_hashes),
+        output_hashes=output_hashes,
+    )
+
+
+def _nat_test_run_record(
+    manifest: OpenCodeJobManifest,
+    output_summary: CandidateWorkspaceOutputSummary,
+) -> OpenCodeRunRecord:
+    return OpenCodeRunRecord(
+        run_record_id=f"{manifest.manifest_id}_run",
+        manifest_id=manifest.manifest_id,
+        task_packet_id=manifest.task_packet_id,
+        prompt_hash=manifest.prompt_hash,
+        input_artifact_hashes=manifest.input_artifact_hashes,
+        coding_agent_profile=manifest.coding_agent_profile,
+        run_dir=manifest.run_dir,
+        workspace_path=manifest.workspace_path,
+        timeout_sec=manifest.timeout_sec,
+        command_template_hash=manifest.command_template_hash,
+        redaction_status="passed",
+        status="succeeded",
+        started_at=NOW,
+        completed_at=NOW,
+        exit_code=0,
+        timeout_exceeded=False,
+        run_log_path=output_summary.run_log_path,
+        file_hash_manifest_path=output_summary.file_hash_manifest_path,
+        opencode_session_output_reference=output_summary.opencode_session_output_reference,
+        opencode_session_output_hash=output_summary.opencode_session_output_hash,
+        validation_intent=manifest.validation_intent,
+        accepted_output_paths=output_summary.accepted_output_paths,
+        output_hashes=output_summary.output_hashes,
+        output_summary=output_summary,
+    )
 
 
 class MockNatExecutor:
@@ -234,6 +357,7 @@ def test_nat_workflow_configs_validate_registered_functions_and_fail_closed() ->
         "analyze.yaml",
         "base_models.yaml",
         "discovery_loop.yaml",
+        "implement_candidate.yaml",
         "plan_candidates.yaml",
         "promote.yaml",
         "suggest.yaml",
@@ -242,6 +366,12 @@ def test_nat_workflow_configs_validate_registered_functions_and_fail_closed() ->
     assert base.llms["super"].model_name == "nvidia/nvidia/nemotron-3-super-v3"
     assert base.llms["nano"].model_name == "nvidia/nvidia/Nemotron-3-Nano-30B-A3B"
     assert base.llms["chatgpt"].model_name == "openai/openai/gpt-5.5"
+    implement = configs["implement_candidate.yaml"]
+    assert (
+        implement.llms["candidate_implementation_agent"].model_name
+        == OPENCODE_REQUIRED_CODING_PROFILE
+    )
+    assert "prepare_opencode_job_manifest" in implement.functions
     for config in configs.values():
         assert config.phase == 8
         assert config.fail_closed is True
@@ -517,6 +647,45 @@ def test_nat_idea_record_schema_exposes_proposal_contract() -> None:
     assert "idea_hash" not in proposal
     assert "created_at" not in proposal
     assert "status" not in proposal
+
+
+def test_prepare_opencode_manifest_uses_explicit_task_packet_and_required_profile(
+    tmp_path: Path,
+) -> None:
+    store = DiscoveryArtifactStore(tmp_path)
+    task_packet = _nat_test_task_packet()
+    store.write_json("task_packets/task_001.json", task_packet)
+    payload = NatOpenCodeJobManifestInput(
+        run_dir=str(tmp_path),
+        input_artifacts=[
+            {
+                "artifact_id": "task_packets/task_001.json",
+                "artifact_kind": "coding_task_packet",
+                "path": "task_packets/task_001.json",
+            }
+        ],
+        output_artifact_ids=["opencode/jobs/opencode_job_task_001.json", "nat_trace"],
+    )
+
+    manifest, manifest_artifact_id = _opencode_manifest_from_nat_payload(payload)
+
+    assert manifest_artifact_id == "opencode/jobs/opencode_job_task_001.json"
+    assert manifest.task_packet_id == task_packet.task_packet_id
+    assert manifest.prompt_hash == task_packet.prompt_hash
+    assert manifest.input_artifact_hashes == task_packet.input_artifact_hashes
+    assert manifest.coding_agent_profile == OPENCODE_REQUIRED_CODING_PROFILE
+    assert manifest.redaction_status == "not_scanned"
+    assert manifest.output_hashes == {}
+    assert manifest.required_outputs["candidate_module"] == "candidate.py"
+    assert manifest.workspace_path == str(tmp_path / "opencode" / "task_001")
+
+
+def test_opencode_implementation_config_rejects_wrong_coding_model() -> None:
+    raw = yaml.safe_load((NAT_CONFIG_DIR / "implement_candidate.yaml").read_text(encoding="utf-8"))
+    raw["llms"]["candidate_implementation_agent"]["model_name"] = "openai/gpt-5.5"
+
+    with pytest.raises(ValidationError, match="OpenCode candidate implementation"):
+        NatWorkflowConfig.model_validate(raw)
 
 
 def test_suggest_prompt_grounds_ideas_in_inventory_mdp_policy() -> None:
@@ -918,6 +1087,102 @@ def test_collect_validated_nat_result_requires_declared_trace_outputs(
             workflow_config_path=NAT_CONFIG_DIR / "suggest.yaml",
             run_dir=tmp_path,
             output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+            hidden_seed_ids=[],
+        )
+
+
+def test_collect_validated_nat_result_accepts_opencode_manifest_output(
+    tmp_path: Path,
+) -> None:
+    config_path = NAT_CONFIG_DIR / "implement_candidate.yaml"
+    config = load_nat_workflow_config(config_path)
+    store = DiscoveryArtifactStore(tmp_path)
+    manifest = _nat_test_manifest(tmp_path)
+    store.write_json("opencode/jobs/opencode_job_task_001.json", manifest)
+    _write_succeeded_traces(
+        config_path,
+        run_dir=tmp_path,
+        input_artifact_ids=["task_packets/task_001.json"],
+        output_artifact_ids=["opencode/jobs/opencode_job_task_001.json", "nat_trace"],
+        proposed_command_or_task="discover-implement-candidate",
+        hidden_seed_ids=[],
+    )
+
+    result = collect_validated_nat_result(
+        config,
+        workflow_config_path=config_path,
+        run_dir=tmp_path,
+        output_artifact_ids=["opencode/jobs/opencode_job_task_001.json", "nat_trace"],
+        hidden_seed_ids=[],
+    )
+
+    assert result.trace_path.name == "discovery_nat_implement_candidate.jsonl"
+    assert len(result.traces) == len(config.workflow.steps)
+
+
+def test_collect_validated_nat_result_rejects_missing_opencode_manifest(
+    tmp_path: Path,
+) -> None:
+    config_path = NAT_CONFIG_DIR / "implement_candidate.yaml"
+    config = load_nat_workflow_config(config_path)
+    _write_succeeded_traces(
+        config_path,
+        run_dir=tmp_path,
+        input_artifact_ids=["task_packets/task_001.json"],
+        output_artifact_ids=["opencode/jobs/opencode_job_task_001.json", "nat_trace"],
+        proposed_command_or_task="discover-implement-candidate",
+        hidden_seed_ids=[],
+    )
+
+    with pytest.raises(NatWorkflowExecutionError, match="OpenCode job manifest"):
+        collect_validated_nat_result(
+            config,
+            workflow_config_path=config_path,
+            run_dir=tmp_path,
+            output_artifact_ids=["opencode/jobs/opencode_job_task_001.json", "nat_trace"],
+            hidden_seed_ids=[],
+        )
+
+
+def test_collect_validated_nat_result_rejects_missing_opencode_candidate_outputs(
+    tmp_path: Path,
+) -> None:
+    config_path = NAT_CONFIG_DIR / "implement_candidate.yaml"
+    config = load_nat_workflow_config(config_path)
+    store = DiscoveryArtifactStore(tmp_path)
+    manifest = _nat_test_manifest(tmp_path)
+    summary = _nat_test_output_summary(manifest)
+    run_record = _nat_test_run_record(manifest, summary)
+    store.write_json("opencode/jobs/opencode_job_task_001.json", manifest)
+    store.write_json("opencode/runs/opencode_job_task_001_run.json", run_record)
+    store.write_json("opencode/runs/opencode_job_task_001_outputs.json", summary)
+    _write_succeeded_traces(
+        config_path,
+        run_dir=tmp_path,
+        input_artifact_ids=["task_packets/task_001.json"],
+        output_artifact_ids=[
+            "opencode/jobs/opencode_job_task_001.json",
+            "opencode/runs/opencode_job_task_001_run.json",
+            "opencode/runs/opencode_job_task_001_outputs.json",
+            "candidates/task_001",
+            "nat_trace",
+        ],
+        proposed_command_or_task="discover-implement-candidate",
+        hidden_seed_ids=[],
+    )
+
+    with pytest.raises(NatWorkflowExecutionError, match="accepted candidate output"):
+        collect_validated_nat_result(
+            config,
+            workflow_config_path=config_path,
+            run_dir=tmp_path,
+            output_artifact_ids=[
+                "opencode/jobs/opencode_job_task_001.json",
+                "opencode/runs/opencode_job_task_001_run.json",
+                "opencode/runs/opencode_job_task_001_outputs.json",
+                "candidates/task_001",
+                "nat_trace",
+            ],
             hidden_seed_ids=[],
         )
 

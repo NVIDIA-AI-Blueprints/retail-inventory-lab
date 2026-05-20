@@ -21,7 +21,14 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .artifacts import DiscoveryArtifactStore, append_jsonl_artifact
-from .models import NatEndpointClass, NatRedactionStatus, NatTraceRecord, NatTraceStatus
+from .constants import OPENCODE_REQUIRED_CODING_PROFILE, REQUIRED_REVIEW_AGENT_PROFILE
+from .models import (
+    NatEndpointClass,
+    NatRedactionStatus,
+    NatTraceRecord,
+    NatTraceStatus,
+    OpenCodeRunStatus,
+)
 
 NatTelemetryMode = Literal["metadata_only"]
 NatStructuredOutputMode = Literal["guided_json", "json_schema"]
@@ -29,6 +36,7 @@ NatWorkflowPurpose = Literal[
     "base_models",
     "suggest",
     "plan_candidates",
+    "implement_candidate",
     "analyze",
     "promote",
     "discovery_loop",
@@ -41,6 +49,8 @@ NatPermission = Literal[
     "write_selector_decisions",
     "write_prompts",
     "write_task_packets",
+    "write_opencode_manifests",
+    "record_opencode_results",
     "write_reviews",
     "schedule_evaluation",
     "draft_promotion",
@@ -63,6 +73,27 @@ _FORBIDDEN_POLICY_LANGUAGE = (
     )
 )
 _FORBIDDEN_POLICY_LANGUAGE = tuple(_FORBIDDEN_POLICY_LANGUAGE)
+
+
+def _default_opencode_required_outputs() -> dict[str, str]:
+    return {
+        "candidate_module": "candidate.py",
+        "candidate_metadata": "candidate_metadata.json",
+        "run_log": "run/opencode.log",
+        "file_hash_manifest": "run/file_hashes.json",
+    }
+
+
+def _default_opencode_allowed_output_paths() -> list[str]:
+    return [*_default_opencode_required_outputs().values(), "notes.md"]
+
+
+def _default_opencode_validation_intent() -> dict[str, Any]:
+    return {
+        "review": "discover-review",
+        "evaluation": "discover-evaluate",
+        "authority": "repo_evaluator",
+    }
 
 
 class NatArtifactRef(BaseModel):
@@ -302,6 +333,116 @@ class NatTaskPacketOutput(BaseModel):
     redaction_status: NatRedactionStatus
 
 
+class NatOpenCodeJobManifestInput(NatToolInputBase):
+    """Structured NAT input for preparing an OpenCode job manifest."""
+
+    timeout_sec: int = 300
+    required_outputs: dict[str, str] = Field(
+        default_factory=_default_opencode_required_outputs
+    )
+    allowed_output_paths: list[str] = Field(
+        default_factory=_default_opencode_allowed_output_paths
+    )
+    validation_intent: dict[str, Any] = Field(
+        default_factory=_default_opencode_validation_intent
+    )
+    manifest_artifact_id: str | None = None
+
+    @field_validator("timeout_sec")
+    @classmethod
+    def timeout_positive(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("timeout_sec must be positive")
+        return value
+
+    @field_validator("required_outputs")
+    @classmethod
+    def required_outputs_not_empty(cls, value: dict[str, str]) -> dict[str, str]:
+        if not value:
+            raise ValueError("required_outputs must not be empty")
+        return {
+            _non_empty(key, "required output key"): _artifact_path_text(path)
+            for key, path in value.items()
+        }
+
+    @field_validator("allowed_output_paths")
+    @classmethod
+    def allowed_output_paths_not_empty(cls, value: list[str]) -> list[str]:
+        if not value:
+            raise ValueError("allowed_output_paths must not be empty")
+        return [_artifact_path_text(path) for path in value]
+
+    @field_validator("validation_intent")
+    @classmethod
+    def validation_intent_not_empty(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if not value:
+            raise ValueError("validation_intent must not be empty")
+        return value
+
+    @field_validator("manifest_artifact_id")
+    @classmethod
+    def manifest_path_is_relative(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        return _artifact_path_text(value)
+
+
+class NatOpenCodeJobManifestOutput(BaseModel):
+    """Structured NAT output after an OpenCode manifest is written."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    manifest_id: str
+    manifest_artifact_id: str
+    task_packet_id: str
+    coding_agent_profile: Literal[OPENCODE_REQUIRED_CODING_PROFILE] = (
+        OPENCODE_REQUIRED_CODING_PROFILE
+    )
+    workspace_path: str
+    output_artifact_ids: list[str]
+    redaction_status: NatRedactionStatus
+
+
+class NatOpenCodeHarnessResultInput(NatToolInputBase):
+    """Structured NAT input for recording a local OpenCode harness result."""
+
+    manifest_artifact_id: str
+    run_record_artifact_id: str
+    output_summary_artifact_id: str | None = None
+    candidate_artifact_dir: str | None = None
+    result_artifact_id: str | None = None
+
+    @field_validator(
+        "manifest_artifact_id",
+        "run_record_artifact_id",
+        "output_summary_artifact_id",
+        "candidate_artifact_dir",
+        "result_artifact_id",
+    )
+    @classmethod
+    def artifact_paths_are_relative(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        return _artifact_path_text(value)
+
+
+class NatOpenCodeHarnessResultOutput(BaseModel):
+    """Structured NAT output after a harness result is recorded."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    run_record_id: str
+    manifest_id: str
+    task_packet_id: str
+    status: OpenCodeRunStatus
+    result_artifact_id: str
+    candidate_artifact_dir: str | None = None
+    output_artifact_ids: list[str]
+    redaction_status: NatRedactionStatus
+
+
 class NatReviewRecordInput(NatToolInputBase):
     """Structured NAT input for code review artifacts."""
 
@@ -402,6 +543,10 @@ _NAT_MODEL_REGISTRY: dict[str, type[BaseModel]] = {
         NatPromptArtifactOutput,
         NatTaskPacketInput,
         NatTaskPacketOutput,
+        NatOpenCodeJobManifestInput,
+        NatOpenCodeJobManifestOutput,
+        NatOpenCodeHarnessResultInput,
+        NatOpenCodeHarnessResultOutput,
         NatReviewRecordInput,
         NatReviewRecordOutput,
         NatEvaluationIntentInput,
@@ -456,6 +601,18 @@ _REGISTERED_NAT_FUNCTIONS: dict[str, NatRegisteredFunction] = {
         "NatTaskPacketInput",
         "NatTaskPacketOutput",
         ("write_artifacts", "write_task_packets", "write_trace"),
+    ),
+    "prepare_opencode_job_manifest": NatRegisteredFunction(
+        "prepare_opencode_job_manifest",
+        "NatOpenCodeJobManifestInput",
+        "NatOpenCodeJobManifestOutput",
+        ("read_artifacts", "write_artifacts", "write_opencode_manifests", "write_trace"),
+    ),
+    "record_opencode_harness_result": NatRegisteredFunction(
+        "record_opencode_harness_result",
+        "NatOpenCodeHarnessResultInput",
+        "NatOpenCodeHarnessResultOutput",
+        ("read_artifacts", "write_artifacts", "record_opencode_results", "write_trace"),
     ),
     "write_review_record": NatRegisteredFunction(
         "write_review_record",
@@ -668,6 +825,7 @@ class NatWorkflowConfig(BaseModel):
                 raise ValueError(f"workflow step references unknown function: {step.function}")
             if step.llm is not None and step.llm not in self.llms:
                 raise ValueError(f"workflow step references unknown llm: {step.llm}")
+            self._validate_profile_for_artifact_step(step)
         step_roles = {step.agent_role for step in self.workflow.steps}
         missing_agents = sorted(set(self.required_agents) - step_roles)
         if missing_agents:
@@ -677,6 +835,27 @@ class NatWorkflowConfig(BaseModel):
         if "nat_trace" not in self.output_artifacts:
             raise ValueError("workflow output_artifacts must include nat_trace")
         return self
+
+    def _validate_profile_for_artifact_step(self, step: NatWorkflowStep) -> None:
+        if step.llm is None:
+            return
+        profile = self.llms[step.llm]
+        if (
+            step.function == "prepare_opencode_job_manifest"
+            and profile.model_name != OPENCODE_REQUIRED_CODING_PROFILE
+        ):
+            raise ValueError(
+                "OpenCode candidate implementation workflows require "
+                f"model_name={OPENCODE_REQUIRED_CODING_PROFILE!r}"
+            )
+        if (
+            step.function == "write_review_record"
+            and profile.model_name != REQUIRED_REVIEW_AGENT_PROFILE
+        ):
+            raise ValueError(
+                "agent-authored code-review workflows require "
+                f"model_name={REQUIRED_REVIEW_AGENT_PROFILE!r}"
+            )
 
 
 def load_nat_workflow_config(path: Path) -> NatWorkflowConfig:
@@ -1056,6 +1235,14 @@ def _non_empty(value: str, field_name: str) -> str:
     return cleaned
 
 
+def _artifact_path_text(value: str) -> str:
+    cleaned = _non_empty(value, "artifact path")
+    path = Path(cleaned)
+    if path.is_absolute() or ".." in path.parts:
+        raise ValueError("artifact paths must be relative and cannot contain traversal")
+    return cleaned
+
+
 __all__ = [
     "NAT_HIDDEN_SEED_IDS_ENV",
     "NatAnalysisReportInput",
@@ -1067,6 +1254,10 @@ __all__ = [
     "NatFunctionModelName",
     "NatIdeaProposal",
     "NatModelProfile",
+    "NatOpenCodeHarnessResultInput",
+    "NatOpenCodeHarnessResultOutput",
+    "NatOpenCodeJobManifestInput",
+    "NatOpenCodeJobManifestOutput",
     "NatPermission",
     "NatPromotionDraftInput",
     "NatPromotionDraftOutput",
