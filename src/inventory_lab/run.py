@@ -1070,6 +1070,40 @@ def run_discover_plan_candidates(
     )
 
 
+def run_discover_implement_candidate(
+    discovery_yaml: Path,
+    *,
+    run_dir: str | Path,
+    task_packet: str | Path,
+    gate: str | None = None,
+    legacy_review_compatibility: bool = False,
+    cascade: bool | None = None,
+    nat_workflow_config: str | Path | None = None,
+    nat_executor: Any | None = None,
+    opencode_runtime_config: Any | None = None,
+    opencode_runner: Any | None = None,
+    repo_root: str | Path | None = None,
+) -> Any:
+    """Run NAT/OpenCode implementation and hand the candidate to review/evaluation."""
+    from inventory_lab.discovery.implementation import (
+        run_discover_implement_candidate as _run,
+    )
+
+    return _run(
+        discovery_yaml,
+        run_dir=Path(run_dir),
+        task_packet=task_packet,
+        gate_name=gate,
+        legacy_review_compatibility=legacy_review_compatibility,
+        cascade=cascade,
+        nat_workflow_config=Path(nat_workflow_config) if nat_workflow_config else None,
+        nat_executor=nat_executor,
+        opencode_runtime_config=opencode_runtime_config,
+        opencode_runner=opencode_runner,
+        repo_root=Path(repo_root) if repo_root is not None else None,
+    )
+
+
 def run_discover_analyze(
     run_dir: Path,
     *,
@@ -1243,6 +1277,7 @@ __all__ = [
     "run_discover_baseline",
     "run_discover_evaluate",
     "run_discover_human_decision",
+    "run_discover_implement_candidate",
     "run_discover_plan_candidates",
     "run_discover_review",
     "run_discover_suggest",

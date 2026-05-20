@@ -13,6 +13,7 @@ Commands
 - ``inventory-lab discover-suggest <discovery.yaml>``
 - ``inventory-lab discover-plan-candidates <discovery.yaml>``
   (selector, combinations, prompts, and task packets)
+- ``inventory-lab discover-implement-candidate <discovery.yaml>``
 - ``inventory-lab discover-run <discovery.yaml>``
 - ``inventory-lab discover-analyze <run-dir>``
 - ``inventory-lab discover-human-decision <run-dir> <candidate-node-id>``
@@ -662,6 +663,110 @@ def _interactive_idea_ids(run_dir: Path, idea_ids: list[str] | None) -> list[str
     if not selected:
         raise ValueError("interactive selection requires at least one idea id")
     return selected
+
+
+@app.command("discover-implement-candidate")
+def discover_implement_candidate(
+    discovery_yaml: DiscoveryArg,
+    run_dir: Annotated[
+        Path,
+        typer.Option(
+            "--run-dir",
+            "-r",
+            help="Discovery run directory containing task packet and prompt artifacts.",
+            exists=True,
+            file_okay=False,
+            dir_okay=True,
+        ),
+    ],
+    task_packet: Annotated[
+        str,
+        typer.Option(
+            "--task-packet",
+            help="Task packet id or run-dir-relative task packet JSON path.",
+        ),
+    ],
+    gate: Annotated[
+        str | None,
+        typer.Option("--gate", help="Optional review/evaluator gate name."),
+    ] = None,
+    legacy_review_compatibility: Annotated[
+        bool,
+        typer.Option(
+            "--legacy-review-compatibility",
+            help="Allow evaluator handoff even when the standalone review rejects.",
+        ),
+    ] = False,
+    single_gate: Annotated[
+        bool,
+        typer.Option(
+            "--single-gate",
+            help="Run only the selected evaluator gate instead of the configured cascade.",
+        ),
+    ] = False,
+    nat_workflow_config: NatWorkflowConfigOpt = None,
+    verbose: VerboseOpt = False,
+) -> None:
+    """Implement one planned candidate through NAT, OpenCode, review, and evaluation."""
+    _setup_logging(verbose)
+    from inventory_lab.run import run_discover_implement_candidate
+
+    try:
+        result = run_discover_implement_candidate(
+            discovery_yaml,
+            run_dir=run_dir,
+            task_packet=task_packet,
+            gate=gate,
+            legacy_review_compatibility=legacy_review_compatibility,
+            cascade=False if single_gate else None,
+            nat_workflow_config=nat_workflow_config,
+        )
+        if result.opencode_result.run_record.status != "succeeded":
+            console.print(
+                "[red]OpenCode implementation failed:[/red] "
+                f"{result.opencode_result.run_record.failure_category}: "
+                f"{result.opencode_result.run_record.failure_reason}"
+            )
+            console.print(f"Handoff written to {result.handoff_path}")
+            raise typer.Exit(code=1)
+        if (
+            result.review_result is None
+            or result.review_result.review_record.review_status != "accepted"
+        ) and not legacy_review_compatibility:
+            categories = (
+                []
+                if result.review_result is None
+                else result.review_result.review_record.failure_categories
+            )
+            console.print(f"[red]Discovery review rejected:[/red] {categories}")
+            console.print(f"Handoff written to {result.handoff_path}")
+            raise typer.Exit(code=1)
+        if result.evaluation_result is None:
+            console.print("[red]Discovery evaluation skipped.[/red]")
+            console.print(f"Handoff written to {result.handoff_path}")
+            raise typer.Exit(code=1)
+        if result.evaluation_result.score.status == "passed":
+            console.print(
+                "[green]Discovery implementation evaluated:[/green] "
+                f"{result.evaluation_result.score_path}"
+            )
+            console.print(f"Handoff written to {result.handoff_path}")
+        else:
+            console.print(
+                "[red]Discovery evaluation failed:[/red] "
+                f"{result.evaluation_result.score.failure_category}: "
+                f"{result.evaluation_result.score.failure_reason}"
+            )
+            console.print(f"Handoff written to {result.handoff_path}")
+            raise typer.Exit(code=1)
+    except typer.Exit:
+        raise
+    except Exception as exc:
+        _exit_with_error(
+            "[red]Discovery implementation failed:[/red]",
+            exc,
+            verbose=verbose,
+        )
 
 
 @app.command("discover-run")

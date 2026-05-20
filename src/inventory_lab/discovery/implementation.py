@@ -1,0 +1,412 @@
+"""OpenCode/NAT candidate implementation orchestration.
+
+This module coordinates existing discovery boundaries only. NAT prepares the
+OpenCode manifest, the local harness validates candidate-local outputs, and the
+existing review/evaluator paths retain authority over candidate acceptance,
+rollout, scoring, baselines, and promotion evidence.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from .artifacts import DiscoveryArtifactStore, read_json_artifact
+from .evaluator import load_discovery_config, load_seed_bundle, run_discover_evaluate
+from .models import CodingTaskPacket, OpenCodeJobManifest
+from .nat_runner import (
+    NatWorkflowExecutionResult,
+    NatWorkflowExecutor,
+    NatWorkflowExecutorProtocol,
+)
+from .opencode_harness import (
+    OpenCodeHarnessConfig,
+    OpenCodeHarnessResult,
+    OpenCodeProcessRunner,
+    run_opencode_harness,
+)
+from .review import DiscoveryReviewResult, run_discover_review
+
+_DEFAULT_IMPLEMENT_WORKFLOW = Path("configs/discovery/nat/implement_candidate.yaml")
+
+
+@dataclass(frozen=True)
+class DiscoveryImplementCandidateResult:
+    """Returned by ``discover-implement-candidate`` orchestration."""
+
+    run_dir: Path
+    task_packet: CodingTaskPacket
+    task_packet_path: Path
+    prompt_path: Path
+    nat_result: NatWorkflowExecutionResult
+    manifest_path: Path
+    opencode_result: OpenCodeHarnessResult
+    candidate_path: Path | None
+    review_result: DiscoveryReviewResult | None
+    evaluation_result: Any | None
+    handoff_path: Path
+
+
+def run_discover_implement_candidate(
+    discovery_config_path: Path,
+    *,
+    run_dir: Path,
+    task_packet: str | Path,
+    gate_name: str | None = None,
+    legacy_review_compatibility: bool = False,
+    cascade: bool | None = None,
+    nat_workflow_config: Path | None = None,
+    nat_executor: NatWorkflowExecutorProtocol | None = None,
+    opencode_runtime_config: OpenCodeHarnessConfig | None = None,
+    opencode_runner: OpenCodeProcessRunner | None = None,
+    repo_root: Path | None = None,
+) -> DiscoveryImplementCandidateResult:
+    """Implement one task packet through NAT, OpenCode, review, and evaluation."""
+    discovery_config = load_discovery_config(discovery_config_path)
+    hidden_seed_ids = load_seed_bundle(discovery_config.seeds.promotion).seed_ids
+    resolved_run_dir = run_dir.resolve()
+    resolved_run_dir.mkdir(parents=True, exist_ok=True)
+    resolved_task_packet_path = _resolve_task_packet_path(resolved_run_dir, task_packet)
+    task_packet_model = read_json_artifact(resolved_task_packet_path, CodingTaskPacket)
+    prompt_path = _resolve_prompt_path(resolved_run_dir, task_packet_model)
+
+    workflow_path = nat_workflow_config or _DEFAULT_IMPLEMENT_WORKFLOW
+    manifest_artifact_id = _manifest_artifact_id(task_packet_model)
+    input_artifact_ids = [
+        _artifact_id_for_run_dir(resolved_task_packet_path, resolved_run_dir),
+        _artifact_id_for_run_dir(prompt_path, resolved_run_dir),
+    ]
+    output_artifact_ids = [manifest_artifact_id, "nat_trace"]
+    executor = nat_executor or NatWorkflowExecutor()
+    nat_result = executor.run(
+        workflow_path,
+        run_dir=resolved_run_dir,
+        input_artifact_ids=input_artifact_ids,
+        output_artifact_ids=output_artifact_ids,
+        proposed_command_or_task="discover-implement-candidate",
+        hidden_seed_ids=hidden_seed_ids,
+        workflow_input={
+            "discovery_config_path": str(discovery_config_path),
+            "task_packet_id": task_packet_model.task_packet_id,
+            "task_packet_artifact_id": input_artifact_ids[0],
+            "prompt_artifact_id": input_artifact_ids[1],
+        },
+    )
+
+    manifest_path = resolved_run_dir / manifest_artifact_id
+    manifest = read_json_artifact(manifest_path, OpenCodeJobManifest)
+    prompt_text = prompt_path.read_text(encoding="utf-8")
+    opencode_result = run_opencode_harness(
+        manifest=manifest,
+        task_packet=task_packet_model,
+        prompt_text=prompt_text,
+        hidden_seed_ids=hidden_seed_ids,
+        repo_root=repo_root,
+        runtime_config=opencode_runtime_config,
+        runner=opencode_runner,
+        manifest_path=manifest_path,
+    )
+
+    candidate_path = _accepted_candidate_path(opencode_result)
+    review_result: DiscoveryReviewResult | None = None
+    evaluation_result: Any | None = None
+    review_command = _review_command(
+        discovery_config_path,
+        run_dir=resolved_run_dir,
+        candidate_path=candidate_path,
+        gate_name=gate_name,
+        task_packet_id=task_packet_model.task_packet_id,
+    )
+    evaluation_command = _evaluation_command(
+        discovery_config_path,
+        run_dir=resolved_run_dir,
+        candidate_path=candidate_path,
+        gate_name=gate_name,
+        legacy_review_compatibility=legacy_review_compatibility,
+        cascade=cascade,
+    )
+    evaluation_skipped_reason: str | None = None
+
+    if opencode_result.run_record.status == "succeeded" and candidate_path is not None:
+        review_result = run_discover_review(
+            discovery_config_path,
+            candidate=str(candidate_path),
+            output=resolved_run_dir,
+            gate_name=gate_name,
+            task_packet_id=task_packet_model.task_packet_id,
+        )
+        if (
+            review_result.review_record.review_status == "accepted"
+            or legacy_review_compatibility
+        ):
+            evaluation_result = run_discover_evaluate(
+                discovery_config_path,
+                candidate=str(candidate_path),
+                output=resolved_run_dir,
+                gate_name=gate_name,
+                legacy_review_compatibility=legacy_review_compatibility,
+                cascade=cascade,
+            )
+        else:
+            evaluation_skipped_reason = "review_status_not_accepted"
+    else:
+        evaluation_skipped_reason = "opencode_harness_not_succeeded"
+
+    handoff_path = _write_handoff_artifact(
+        resolved_run_dir,
+        discovery_config_path=discovery_config_path,
+        task_packet=task_packet_model,
+        task_packet_path=resolved_task_packet_path,
+        prompt_path=prompt_path,
+        nat_result=nat_result,
+        manifest_path=manifest_path,
+        opencode_result=opencode_result,
+        candidate_path=candidate_path,
+        review_result=review_result,
+        evaluation_result=evaluation_result,
+        review_command=review_command,
+        evaluation_command=evaluation_command,
+        evaluation_skipped_reason=evaluation_skipped_reason,
+        hidden_seed_ids=hidden_seed_ids,
+    )
+
+    return DiscoveryImplementCandidateResult(
+        run_dir=resolved_run_dir,
+        task_packet=task_packet_model,
+        task_packet_path=resolved_task_packet_path,
+        prompt_path=prompt_path,
+        nat_result=nat_result,
+        manifest_path=manifest_path,
+        opencode_result=opencode_result,
+        candidate_path=candidate_path,
+        review_result=review_result,
+        evaluation_result=evaluation_result,
+        handoff_path=handoff_path,
+    )
+
+
+def _resolve_task_packet_path(run_dir: Path, task_packet: str | Path) -> Path:
+    raw = Path(task_packet)
+    candidates: list[Path] = []
+    if raw.is_absolute():
+        candidates.append(raw)
+    else:
+        candidates.extend(
+            [
+                run_dir / raw,
+                run_dir / "task_packets" / raw,
+                run_dir / "task_packets" / f"{raw}.json",
+            ]
+        )
+    for candidate in candidates:
+        if candidate.exists() and candidate.is_file():
+            resolved = candidate.resolve()
+            try:
+                resolved.relative_to(run_dir)
+            except ValueError as exc:
+                raise ValueError("task packet path must live under run_dir") from exc
+            return resolved
+    raise FileNotFoundError(f"task packet not found under {run_dir}: {task_packet}")
+
+
+def _resolve_prompt_path(run_dir: Path, task_packet: CodingTaskPacket) -> Path:
+    prompt_path = run_dir / "prompts" / f"{task_packet.prompt_id}.md"
+    if not prompt_path.exists():
+        raise FileNotFoundError(f"prompt artifact not found for task packet: {prompt_path}")
+    return prompt_path.resolve()
+
+
+def _manifest_artifact_id(task_packet: CodingTaskPacket) -> str:
+    return f"opencode/jobs/opencode_job_{task_packet.task_packet_id}.json"
+
+
+def _artifact_id_for_run_dir(path: Path, run_dir: Path) -> str:
+    return path.resolve().relative_to(run_dir.resolve()).as_posix()
+
+
+def _accepted_candidate_path(result: OpenCodeHarnessResult) -> Path | None:
+    if result.accepted_artifact_dir is None or result.output_summary is None:
+        return None
+    return result.accepted_artifact_dir / result.output_summary.candidate_module_path
+
+
+def _review_command(
+    discovery_config_path: Path,
+    *,
+    run_dir: Path,
+    candidate_path: Path | None,
+    gate_name: str | None,
+    task_packet_id: str,
+) -> list[str] | None:
+    if candidate_path is None:
+        return None
+    command = [
+        "inventory-lab",
+        "discover-review",
+        str(discovery_config_path),
+        "--candidate",
+        str(candidate_path),
+        "--output",
+        str(run_dir),
+        "--task-packet-id",
+        task_packet_id,
+    ]
+    if gate_name is not None:
+        command.extend(["--gate", gate_name])
+    return command
+
+
+def _evaluation_command(
+    discovery_config_path: Path,
+    *,
+    run_dir: Path,
+    candidate_path: Path | None,
+    gate_name: str | None,
+    legacy_review_compatibility: bool,
+    cascade: bool | None,
+) -> list[str] | None:
+    if candidate_path is None:
+        return None
+    command = [
+        "inventory-lab",
+        "discover-evaluate",
+        str(discovery_config_path),
+        "--candidate",
+        str(candidate_path),
+        "--output",
+        str(run_dir),
+    ]
+    if gate_name is not None:
+        command.extend(["--gate", gate_name])
+    if legacy_review_compatibility:
+        command.append("--legacy-review-compatibility")
+    if cascade is False:
+        command.append("--single-gate")
+    return command
+
+
+def _write_handoff_artifact(
+    run_dir: Path,
+    *,
+    discovery_config_path: Path,
+    task_packet: CodingTaskPacket,
+    task_packet_path: Path,
+    prompt_path: Path,
+    nat_result: NatWorkflowExecutionResult,
+    manifest_path: Path,
+    opencode_result: OpenCodeHarnessResult,
+    candidate_path: Path | None,
+    review_result: DiscoveryReviewResult | None,
+    evaluation_result: Any | None,
+    review_command: list[str] | None,
+    evaluation_command: list[str] | None,
+    evaluation_skipped_reason: str | None,
+    hidden_seed_ids: list[int],
+) -> Path:
+    store = DiscoveryArtifactStore(run_dir)
+    payload: dict[str, Any] = {
+        "schema_version": 1,
+        "implementation_id": f"implement_{task_packet.task_packet_id}",
+        "created_at": datetime.now(UTC).isoformat(),
+        "discovery_config_path": str(discovery_config_path),
+        "run_dir": str(run_dir),
+        "task_packet_id": task_packet.task_packet_id,
+        "task_packet_path": str(task_packet_path),
+        "prompt_path": str(prompt_path),
+        "nat": {
+            "workflow_config_path": str(nat_result.workflow_config_path),
+            "trace_path": str(nat_result.trace_path),
+            "output_artifact_ids": list(nat_result.output_artifact_ids),
+        },
+        "opencode": {
+            "manifest_path": str(manifest_path),
+            "run_record_path": (
+                None
+                if opencode_result.run_record_path is None
+                else str(opencode_result.run_record_path)
+            ),
+            "output_summary_path": (
+                None
+                if opencode_result.output_summary_path is None
+                else str(opencode_result.output_summary_path)
+            ),
+            "candidate_artifact_dir": (
+                None
+                if opencode_result.accepted_artifact_dir is None
+                else str(opencode_result.accepted_artifact_dir)
+            ),
+            "status": opencode_result.run_record.status,
+            "failure_category": opencode_result.run_record.failure_category,
+            "failure_reason": opencode_result.run_record.failure_reason,
+        },
+        "review": _review_payload(review_result, review_command),
+        "evaluation": _evaluation_payload(
+            evaluation_result,
+            evaluation_command,
+            evaluation_skipped_reason,
+        ),
+        "candidate_path": None if candidate_path is None else str(candidate_path),
+        "authority": {
+            "simulator_rollout": "discover-evaluate",
+            "baseline_comparison": "discover-evaluate",
+            "scoring": "discover-evaluate",
+            "promotion": "human_gated",
+        },
+    }
+    return store.write_json(
+        Path("implementation") / f"implement_{task_packet.task_packet_id}.json",
+        payload,
+        hidden_seed_ids=hidden_seed_ids,
+        scan_for_seed_leaks=True,
+    )
+
+
+def _review_payload(
+    review_result: DiscoveryReviewResult | None,
+    command: list[str] | None,
+) -> dict[str, Any]:
+    if review_result is None:
+        return {
+            "command": command,
+            "status": "skipped",
+            "review_path": None,
+            "failure_categories": [],
+        }
+    return {
+        "command": command,
+        "status": review_result.review_record.review_status,
+        "review_path": str(review_result.review_path),
+        "failure_categories": list(review_result.review_record.failure_categories),
+    }
+
+
+def _evaluation_payload(
+    evaluation_result: Any | None,
+    command: list[str] | None,
+    skipped_reason: str | None,
+) -> dict[str, Any]:
+    if evaluation_result is None:
+        return {
+            "command": command,
+            "status": "skipped",
+            "score_path": None,
+            "candidate_record_path": None,
+            "failure_category": None,
+            "failure_reason": skipped_reason,
+        }
+    return {
+        "command": command,
+        "status": evaluation_result.score.status,
+        "score_path": str(evaluation_result.score_path),
+        "candidate_record_path": str(evaluation_result.candidate_record_path),
+        "failure_category": evaluation_result.score.failure_category,
+        "failure_reason": evaluation_result.score.failure_reason,
+    }
+
+
+__all__ = [
+    "DiscoveryImplementCandidateResult",
+    "run_discover_implement_candidate",
+]

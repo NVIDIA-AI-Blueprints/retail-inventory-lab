@@ -38,6 +38,10 @@ from .ideas import (
     write_idea_record,
     write_idea_records,
 )
+from .implementation import (
+    DiscoveryImplementCandidateResult,
+    run_discover_implement_candidate,
+)
 from .interfaces import (
     Analyzer,
     Curriculum,
@@ -142,6 +146,7 @@ __all__ = [
     "DiscoveryArtifactStore",
     "DiscoveryBaselineResult",
     "DiscoveryEvaluateResult",
+    "DiscoveryImplementCandidateResult",
     "DiscoveryPlanCandidatesResult",
     "DiscoveryReviewResult",
     "DiscoveryRunnerResult",
@@ -206,6 +211,7 @@ __all__ = [
     "run_discover_analyze",
     "run_discover_baseline",
     "run_discover_evaluate",
+    "run_discover_implement_candidate",
     "run_discover_plan_candidates",
     "run_discover_review",
     "run_discover_suggest",

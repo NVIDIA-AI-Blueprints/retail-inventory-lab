@@ -7,13 +7,14 @@
 
 ## Current Phase
 
-**Current Phase: Phase 4 - CLI orchestration and evaluator handoff [ ]**
+**Current Phase: Phase 4 - CLI orchestration and evaluator handoff [x]**
 
 For this OpenCode/NAT candidate harness roadmap, `PLAN.md` is the canonical
 current-phase source.
 
-Phase 3 is complete. Phase 4 is the next implementation phase and still
-requires explicit human approval before code changes begin.
+Phase 4 is complete. Phase 5 - Validation and rollout readiness is the next
+roadmap phase and still requires explicit human approval before code changes
+begin.
 
 Status convention:
 
@@ -420,7 +421,7 @@ Known gaps:
 - Live NAT execution should be smoke-tested separately when credentials and NAT
   runtime are available.
 
-### [ ] Phase 4 - CLI orchestration and evaluator handoff
+### [x] Phase 4 - CLI orchestration and evaluator handoff
 
 Add a repo command that uses NAT plus the local harness to implement one
 candidate and then hand it to existing validation paths.
@@ -445,17 +446,35 @@ Planned work:
 - Support a fake OpenCode executable or adapter in tests so CI does not require
   live model access.
 
+Completion note:
+
+- Completed on 2026-05-20. Added `inventory-lab
+  discover-implement-candidate <discovery.yaml> --run-dir <run_dir>
+  --task-packet <id-or-path>` and the matching `run.py` API. The implementation
+  validates the discovery config and task packet, requires the NAT implement
+  workflow to produce an OpenCode job manifest and trace, executes the local
+  OpenCode harness, runs existing `discover-review`, gates evaluator handoff on
+  accepted review unless explicit legacy compatibility is requested, and writes
+  an implementation handoff artifact with review/evaluator commands and
+  outcomes. Regression coverage uses fake NAT plus a fake OpenCode adapter so
+  CI does not require live model access.
+
 Validation commands:
 
-- Add and run CLI regression tests with a fake OpenCode executable.
-- `uv run python -m pytest tests/regression/test_discovery_review.py -v`
-- `uv run python -m pytest tests/regression/test_discovery_evaluator.py -v`
+- `uv run python -m pytest tests/regression/test_discovery_implement_candidate.py tests/smoke/test_cli.py -q`
+- `uv run python -m pytest tests/regression/test_discovery_implement_candidate.py tests/regression/test_discovery_review.py tests/regression/test_discovery_evaluator.py tests/smoke/test_cli.py -v`
+- `uv run python -m pytest tests/regression/test_discovery_nat_config.py tests/regression/test_discovery_artifacts.py tests/regression/test_discovery_task_packets.py tests/regression/test_discovery_implement_candidate.py -q`
+- `uv run python scripts/check_discovery_docs.py`
+- `uv run python -m pytest --collect-only -q`
+- `uv run python -m pytest -m "not gpu and not slow"`
 - `uv run python -m ruff check src/ tests/`
 
 Known gaps:
 
 - Live OpenCode execution depends on local OpenCode installation and provider
   credentials.
+- Live NAT/OpenCode smoke remains a Phase 5 readiness activity when credentials
+  and runtime are available.
 
 ### [ ] Phase 5 - Validation and rollout readiness
 

@@ -52,6 +52,7 @@ class TestCLIHelp:
             "discover-evaluate",
             "discover-suggest",
             "discover-plan-candidates",
+            "discover-implement-candidate",
             "discover-run",
             "discover-analyze",
             "discover-human-decision",
@@ -121,6 +122,12 @@ class TestCLIHelp:
         result = runner.invoke(app, ["discover-plan-candidates", "--help"])
         assert result.exit_code == 0
         assert "candidate-budget" in result.stdout.lower()
+
+    def test_discover_implement_candidate_help(self) -> None:
+        result = runner.invoke(app, ["discover-implement-candidate", "--help"])
+        assert result.exit_code == 0
+        assert "task-packet" in result.stdout.lower()
+        assert "run-dir" in result.stdout.lower()
 
     def test_discover_promote_help(self) -> None:
         result = runner.invoke(app, ["discover-promote", "--help"])
@@ -425,6 +432,53 @@ class TestDiscoverEvaluateCLI:
 
         assert result.exit_code == 0
         assert mock_run.called
+        assert mock_run.call_args.kwargs["gate"] == "tiny_invariant_rollout"
+        assert mock_run.call_args.kwargs["cascade"] is False
+
+
+class TestDiscoverImplementCandidateCLI:
+    """Implementation CLI option forwarding."""
+
+    def test_implement_candidate_forwards_options(self, tmp_path: Path) -> None:
+        discovery_yaml = tmp_path / "discovery.yaml"
+        discovery_yaml.write_text("name: placeholder\n", encoding="utf-8")
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+        score_path = run_dir / "score.json"
+        handoff_path = run_dir / "implementation" / "implement_task_001.json"
+        with patch("inventory_lab.run.run_discover_implement_candidate") as mock_run:
+            mock_run.return_value = SimpleNamespace(
+                opencode_result=SimpleNamespace(
+                    run_record=SimpleNamespace(status="succeeded")
+                ),
+                review_result=SimpleNamespace(
+                    review_record=SimpleNamespace(review_status="accepted")
+                ),
+                evaluation_result=SimpleNamespace(
+                    score=SimpleNamespace(status="passed"),
+                    score_path=score_path,
+                ),
+                handoff_path=handoff_path,
+            )
+            result = runner.invoke(
+                app,
+                [
+                    "discover-implement-candidate",
+                    str(discovery_yaml),
+                    "--run-dir",
+                    str(run_dir),
+                    "--task-packet",
+                    "task_001",
+                    "--gate",
+                    "tiny_invariant_rollout",
+                    "--single-gate",
+                ],
+            )
+
+        assert result.exit_code == 0
+        assert mock_run.called
+        assert mock_run.call_args.kwargs["run_dir"] == run_dir
+        assert mock_run.call_args.kwargs["task_packet"] == "task_001"
         assert mock_run.call_args.kwargs["gate"] == "tiny_invariant_rollout"
         assert mock_run.call_args.kwargs["cascade"] is False
 
