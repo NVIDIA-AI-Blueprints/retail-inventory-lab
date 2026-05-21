@@ -1,6 +1,6 @@
 ---
 name: run-discovery-workflow-and-repair-errors
-description: Run the README.md "Runnable discovery commands" sequence end-to-end against a fresh `artifacts/discovery/ts1_run/` each attempt and, when any command fails, delegate the fix to a sub-agent terminal-error-fix run so the parent context window stays clean. After every successful fix, wipe the run directory and restart the sequence from the first command, continuing until the entire sequence completes. Use when the user invokes `/run-discovery-workflow-and-repair-errors`, or asks to execute the README discovery commands while auto-repairing terminal errors.
+description: Resolve every executable statement in the README.md "Runnable discovery commands" bash block, run it end-to-end against a fresh `artifacts/discovery/ts1_run/` each attempt, and delegate any failing command to a sub-agent terminal-error-fix run using a structured CommandFailureContext. After every successful fix, wipe the run directory and restart the sequence from the first command, continuing until the entire sequence completes. Use when the user invokes `/run-discovery-workflow-and-repair-errors`, or asks to execute the README discovery commands while auto-repairing terminal errors.
 disable-model-invocation: true
 ---
 
@@ -25,6 +25,98 @@ simulator, discovery, GPU, seed, artifact, or wrapper contracts to make a
 command exit zero. The terminal-error-fix sub-agent enforces this; the parent
 must not undercut it.
 
+## Sub-Agent and Skill Boundary
+
+Use sub-agents only as isolated repair workers. The parent agent owns workflow
+state and must stay the single authority for:
+
+- reading `docs/agent_governance.md` and the README command block;
+- resolving, adapting, and executing the command sequence;
+- wiping the run directory at attempt boundaries;
+- selecting exactly one idea or candidate when the workflow requires it;
+- capturing `CommandFailureContext`;
+- deciding whether to restart, stop, or ask the user.
+
+For each failed command, launch exactly ONE foreground repair sub-agent. Do not
+fan out repair work. Do not launch parallel repair agents, explorer agents, or a
+second repair agent for the same unresolved failure. The workflow is sequential:
+a later command is not meaningful until the current failing command has a
+root-cause repair and the whole README sequence has been rerun from a clean run
+directory.
+
+The repair sub-agent's only top-level skill is
+`.cursor/skills/terminal-error-fix/SKILL.md`, using the supplied
+`CommandFailureContext` as ground truth. It may read the domain docs that
+`terminal-error-fix` requires for the touched surface, and may use the
+safeguards referenced by that skill. It must not switch to broad workflow
+skills such as `code-fix`, `start-phase`, `finish-phase`, or
+`implement-whole-plan`; those skills have different lifecycle boundaries and
+would blur ownership of this automated repair loop.
+
+The parent must not ask a sub-agent to parse README, choose candidates, run the
+full workflow, wipe artifacts, commit, push, stash, reset, or coordinate other
+agents. The repair worker fixes one root cause, reruns the one failing command,
+adds regression coverage when feasible, and returns a structured report.
+
+## Git Safety and Provenance
+
+Git is an audit and ownership boundary for this workflow, not a cleanup tool.
+Default to **Audit Mode**:
+
+- Do not commit, push, stash, reset, checkout, clean, or auto-revert.
+- Parent records git state before the workflow, before each repair, and after
+  each repair.
+- Parent reviews changed files before restarting the README sequence.
+- Sub-agents never perform git state changes.
+
+### Optional Checkpoint Mode
+
+Only use Checkpoint Mode when the user explicitly asks for git checkpointing or
+commits. In that mode the parent, not the repair sub-agent:
+
+1. Creates or confirms a dedicated repair branch before the first attempt.
+2. Commits exactly one verified root-cause repair at a time after the parent
+   post-repair gate passes.
+3. Writes commit messages that include the failing command, root cause, and
+   regression test.
+4. Never commits generated discovery run artifacts unless repo policy and the
+   user explicitly say those artifacts are part of the intended change.
+
+If Checkpoint Mode is not explicitly requested, the final report must say that
+the skill made no commits.
+
+### Git Preflight
+
+Before the first attempt and before deleting any run directory, parent runs from
+the repo root:
+
+```bash
+git rev-parse --show-toplevel
+git branch --show-current
+git rev-parse HEAD
+git status --porcelain=v1 -uall
+```
+
+Record `git_base_commit`, `git_branch`, and `initial_git_status`. If the tree is
+dirty at workflow start, stop and ask whether to continue with those paths as a
+protected initial dirty baseline. If the user approves, record
+`protected_initial_dirty_files` and do not let the repair sub-agent modify those
+files unless the root cause requires it and the parent explicitly calls that out
+in `CommandFailureContext`.
+
+At the start of every repair, parent records:
+
+```bash
+git status --porcelain=v1 -uall
+git diff --name-only
+git diff --stat
+```
+
+At the parent post-repair gate, parent runs the same three commands and compares
+the changed files against the sub-agent's structured report, protected initial
+dirty files, and expected generated artifact paths. If ownership is unclear,
+stop and ask; do not auto-revert.
+
 ## Step 1. Load governing context
 
 Read in order:
@@ -40,9 +132,35 @@ ask the user.
 
 ## Step 2. Resolve the command sequence
 
-Walk the bash block top-to-bottom. Each `uv run inventory-lab ...` invocation
-and the inline `DISCOVERY_CANDIDATE_NODE_ID=$(...)` shell assignment is one
-"step". Comments (`# ...`) mark step boundaries; preserve original order.
+Walk the bash block top-to-bottom and resolve EVERY executable statement into a
+separate ordered "step". Do not filter by command prefix. The README block is a
+runbook, so standalone inspection commands such as `uv run python -c ...` are
+part of the validation surface and must run in order.
+
+Use shell-aware parsing, not ad hoc prefix matching:
+
+1. Preserve original order.
+2. Treat blank lines and full-line comments (`# ...`) as boundaries, not steps.
+3. Join line continuations ending in `\` into one logical command.
+4. Preserve quoted strings and inline Python snippets exactly.
+5. Include variable assignments with command substitution, such as
+   `DISCOVERY_CANDIDATE_NODE_ID=$(...)`, as executable steps.
+6. Include all `uv run ...` commands, whether the subcommand is
+   `inventory-lab`, `python`, or another executable documented in README.
+7. If the parser sees shell control operators inside one logical command
+   (`&&`, `||`, `;`, pipes, subshells outside an assignment, redirection that is
+   not already in README), stop and ask the user unless the command is the
+   literal README assignment form. The workflow needs one failure envelope per
+   executable step.
+
+At minimum, the current README block must resolve the two context-inspection
+commands:
+
+- `uv run python -c "... context/context_pack.json ..."`
+- `uv run python -c "... analysis_evidence/analysis_evidence_pack.json ..."`
+
+If either command is omitted by resolution, stop and fix the resolver logic
+before executing the workflow.
 
 ### `discover-plan-candidates --interactive` adaptation
 
@@ -60,9 +178,10 @@ prompts on stdin for explicit idea selection (`_interactive_idea_ids` in
    without `--idea-id`. NAT will select ideas. If that downstream step then
    fails, the repair loop in Step 4 handles it.
 
-No other commands in the README need adaptation. Run everything else verbatim,
-including `--resume` on `discover-run` and `--gate ts2_scaled_stress` on the
-finalist stress evaluation.
+No other commands in the README need adaptation. Run every other resolved step
+verbatim, including the standalone `uv run python -c ...` inspection commands,
+`--resume` on `discover-run`, and `--gate ts2_scaled_stress` on the finalist
+stress evaluation.
 
 ### Candidate selection autonomy: simplest-for-testing rule
 
@@ -100,6 +219,10 @@ Initialize:
 attempt = 1
 MAX_ATTEMPTS = 5
 ```
+
+Run the Git Preflight from "Git Safety and Provenance" before attempt 1. If
+Checkpoint Mode was explicitly requested, establish the branch before any run
+directory wipe or repair delegation.
 
 ### Step 3a. Wipe the run directory before every attempt
 
@@ -146,15 +269,26 @@ no-op.
 For each attempt, run the resolved sequence in order from the repo root:
 
 - Use the Shell tool, working directory at the repo root.
-- The `DISCOVERY_CANDIDATE_NODE_ID=$(...)` line, the `discover-promote` step,
-  and the `discover-human-decision` step must share a shell session so the
-  variable is available. Chain them in one Shell call with `&&`, or run them
-  sequentially in the same persistent shell.
+- Run one resolved step per Shell call so each failure has one exact command,
+  one exit code, and one stdout/stderr tail.
+- Do not chain README steps with `&&`, `;`, pipes, or a persistent shell solely
+  to share transient state. Chaining stateful promotion commands makes the
+  failure envelope ambiguous and can duplicate artifacts during repair reruns.
+- Treat `DISCOVERY_CANDIDATE_NODE_ID=$(...)` as a durable candidate-selection
+  step:
+  1. Run only the Python command substitution body as the Shell command, e.g.
+     `uv run python -c "... print(...['node_id'])"`.
+  2. Capture stdout, strip whitespace, and store the value in parent state as
+     `DISCOVERY_CANDIDATE_NODE_ID`.
+  3. Require exactly one non-empty line. Empty output or multiple lines is a
+     failure and goes to Step 4.
+  4. For later README steps, substitute the literal captured node ID for
+     `"$DISCOVERY_CANDIDATE_NODE_ID"` before execution. The command recorded in
+     the failure envelope must be the exact command as executed after
+     substitution.
 - After each Shell call, inspect the exit code:
   - Exit code `0` and no fatal stderr: continue to the next step.
   - Non-zero exit code: go to Step 4.
-- Treat an empty `DISCOVERY_CANDIDATE_NODE_ID` after the python `-c` line as a
-  failure (no candidate produced); fall through to Step 4.
 
 If every step in the resolved sequence exits zero in a single attempt, go to
 Step 6.
@@ -163,23 +297,83 @@ Step 6.
 
 When a step fails:
 
-1. Capture the failing command exactly as run, the exit code, the cwd, and
-   the last ~50 lines of stdout/stderr.
+1. Capture a structured `CommandFailureContext`. This context is the
+   authoritative ground truth for the repair sub-agent:
+
+   ```yaml
+   command: <exact command as executed after any allowed substitution>
+   original_readme_step: <logical README command before skill adaptation>
+   adapted_command: <command after dropping --interactive or substituting node id, if different>
+   cwd: <repo root or recorded cwd>
+   exit_code: <integer>
+   stdout_tail: <last ~50 relevant stdout lines>
+   stderr_tail: <last ~50 relevant stderr lines>
+   run_dir: <resolved discovery run directory>
+   attempt: <current attempt number>
+   git:
+     mode: audit | checkpoint
+     branch: <git branch at workflow start>
+     base_commit: <git rev-parse HEAD captured at preflight>
+     initial_status: <initial git status --porcelain=v1 -uall>
+     protected_initial_dirty_files: [<paths approved by user, if any>]
+     pre_repair_status: <git status --porcelain=v1 -uall before delegation>
+     pre_repair_changed_files: [<git diff --name-only before delegation>]
+     pre_repair_diff_stat: <git diff --stat before delegation>
+   prior_repairs:
+     - root_cause: <one line>
+       files_changed: [<paths>]
+       validation: <rerun/test summary>
+   ```
+
+   If the command was a candidate-selection step, also include whether stdout
+   was empty, multi-line, or unparsable.
 2. Increment `attempt`. If `attempt > MAX_ATTEMPTS`, jump to Step 7.
-3. Launch ONE `generalPurpose` sub-agent (Task tool, foreground, not
-   background). The sub-agent prompt must:
+3. Launch exactly ONE foreground repair sub-agent for this failure. Use the
+   platform's task/sub-agent tool; do not run it in the background and do not
+   launch parallel repair agents. The sub-agent prompt must:
    - State that the parent is iterating the README "Runnable discovery
      commands" sequence and a step just failed.
+   - Provide the complete `CommandFailureContext` above and state that it is the
+     authoritative failure input.
    - Instruct it to read and follow
-     `.cursor/skills/terminal-error-fix/SKILL.md` end to end (Steps 1-8).
-   - Pre-populate the failing command, cwd, exit code, and the captured
-     output tail so the sub-agent does not need to scan the terminals folder.
-   - Forbid `git commit`, `git push`, or PR creation.
+     `.cursor/skills/terminal-error-fix/SKILL.md`. If that skill asks for a
+     terminal scan, use its documented `CommandFailureContext` path instead of
+     Cursor terminal discovery.
+   - State that `terminal-error-fix` is the only top-level skill for the repair;
+     do not run `code-fix`, `start-phase`, `finish-phase`,
+     `implement-whole-plan`, or another broad workflow skill.
+   - Require it to rerun the failing command from `CommandFailureContext.command`
+     after any fix, not a compound shell group or an earlier README step.
+   - Forbid `git commit`, `git push`, PR creation, stash, reset, checkout, run
+     directory wiping, README command reordering, and launching additional
+     sub-agents.
+   - Require it to explain any edit to a file listed in
+     `git.protected_initial_dirty_files`.
    - Require a short structured report back: root cause (one line), files
      changed (paths only), regression test added (path/name), rerun result
      (exit code), and any `PARTIALLY VALIDATED` flag.
 4. When the sub-agent returns, record only its structured report. Do not paste
    its full transcript into the parent context.
+5. Parent review gate before restart:
+   - Run `git status --porcelain=v1 -uall`, `git diff --name-only`, and
+     `git diff --stat` from the repo root.
+   - Confirm the reported changed files are plausibly tied to the root cause and
+     the failing command surface. If unrelated files changed, stop and ask the
+     user before continuing. Stop and ask the user before continuing whenever
+     file ownership is unclear. Do not auto-revert user or sub-agent changes.
+   - Confirm no protected initial dirty file changed unless the
+     `CommandFailureContext` authorized that file and the sub-agent report
+     explains why the root-cause fix required it.
+   - Confirm generated discovery run artifacts are not mixed into source fixes
+     or checkpoint commits unless the user explicitly approved tracking them.
+   - If the report is missing a root cause, rerun result, or regression status,
+     treat the repair as incomplete and ask the user how to proceed.
+   - If the report is marked `PARTIALLY VALIDATED`, stop and ask the user unless
+     the missing evidence is purely environmental and the report explains why no
+     code change was made.
+   - In Checkpoint Mode only, parent may stage and commit the reviewed repair
+     after this gate passes. Commit only files tied to the root cause and
+     regression coverage; do not stage unrelated user changes or run artifacts.
 
 If the sub-agent reports that the failure is an environment issue it cannot
 fix (no GPU, missing dependency outside repo scope, etc.) and that no code
@@ -203,6 +397,9 @@ When the full sequence exits zero in one attempt, report to the user:
 
 - Total attempts taken and a one-line summary of each repair sub-agent's root
   cause + files changed.
+- Git provenance: branch, base commit, final HEAD, final `git status --short`,
+  and any checkpoint commits created. In Audit Mode, state that no commits were
+  made.
 - The artifact tree produced under `artifacts/discovery/ts1_run/` (top-level
   paths, e.g. `baseline/`, `ideas/`, `selector/`, `task_packets/`,
   `evaluations/`, `human_decisions/`).
@@ -216,6 +413,8 @@ If `attempt > MAX_ATTEMPTS` or the sub-agent reported an unfixable failure:
 - Print the last failing command, exit code, and the captured output tail.
 - Summarize each prior repair attempt: root cause, files changed, why the
   sequence still failed afterward.
+- Print the current git branch, base commit, final `git status --short`, and
+  whether any protected initial dirty files were touched.
 - Ask the user how to proceed. Do not silently retry past the cap.
 
 ## Step 8. When to ask the user
