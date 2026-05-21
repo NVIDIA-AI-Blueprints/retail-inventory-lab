@@ -694,12 +694,15 @@ reward, KPI, graph, demand, or lead-time semantics.
 The Pydantic anchor is `src/inventory_lab/config/discovery.py`:
 `DiscoveryConfig` validates the top-level discovery run, target experiment,
 candidate family/import/mutation bounds, seed-split references, gate budgets,
-automation run controls, and artifact root. Score JSON and candidate-record
-serializers must remain compatible with
+automation run controls, bounded LLM/NAT working-context budgets, and artifact
+root. Score JSON and candidate-record serializers must remain compatible with
 `docs/algorithmic-discovery/discovery-subsystem.md`.
 The same module defines `DiscoverySeedBundleConfig` for named seed bundles,
 including split name, seed IDs, candidate visibility, common-random-number
 support, deterministic replay support, env count, and horizon.
+`DiscoveryContextBudgetConfig` defines explicit context-budget units for
+`DiscoveryContextPack` and shared evidence-pack sections: `max_items`,
+`max_chars_per_item`, `max_total_chars`, and optional `max_bytes`.
 
 ### Required concepts
 
@@ -714,6 +717,8 @@ support, deterministic replay support, env count, and horizon.
 - gate cascade and per-gate budgets
 - automation enablement, level, budgets, batch size, planning cadence, and stop
   conditions
+- bounded LLM/NAT working-context budgets by section, with explicit item,
+  character, and optional byte units
 - deterministic search-controller artifact for batches, acquisition decisions,
   gate requests, stop decisions, and promotion blocking
 - fail-closed promotion permissions, all false by default
@@ -763,6 +768,28 @@ automation:
   allow_champion_status: false
   allow_human_decision_synthesis: false
 
+context_budgets:
+  idea_catalog:
+    max_items: 24
+    max_chars_per_item: 1200
+    max_total_chars: 12000
+    max_bytes: 65536
+  candidate_evidence:
+    max_items: 32
+    max_chars_per_item: 1500
+    max_total_chars: 20000
+    max_bytes: 98304
+  analysis_findings:
+    max_items: 16
+    max_chars_per_item: 1500
+    max_total_chars: 12000
+    max_bytes: 65536
+  recent_attempts:
+    max_items: 16
+    max_chars_per_item: 1000
+    max_total_chars: 8000
+    max_bytes: 49152
+
 gates:
   - name: static_scan
     seed_split: search
@@ -810,6 +837,12 @@ gates:
   phase change.
 - Automation budgets and stop counts must be positive when set; failure-rate
   stops must be between 0 and 1 inclusive.
+- Context budgets must be positive and explicit by section. Every section must
+  declare `max_items`, `max_chars_per_item`, `max_total_chars`, and may set
+  `max_bytes` to a positive byte cap or `null` when no byte cap is enforced.
+  Budget reports written by `DiscoveryContextPack` and `DiscoveryEvidencePack`
+  artifacts must include raw source count, included count, omitted count,
+  emitted chars, emitted bytes, truncation reason, and inclusion reason.
 - Promotion automation permissions must remain false in Discovery Mode:
   `allow_hidden_promotion_gates`, `allow_pr_creation`,
   `allow_champion_status`, and `allow_human_decision_synthesis`.

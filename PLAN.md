@@ -2,15 +2,15 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 0 - Discovery Context Contract
+**Current Phase:** Phase 1 - Index-Driven Idea Catalog
 
-**Status:** in_progress
+**Status:** pending
 
-**Next Phase:** Phase 1 - Index-Driven Idea Catalog
+**Next Phase:** Phase 2 - Bounded Candidate Evidence Memory
 
-**Approval Gate:** Phase 0 is approved for implementation. Later phases require
-explicit human approval or a parent `/implement-whole-plan` coordinator to launch
-them sequentially.
+**Approval Gate:** Phase 1 is pending. It may be launched by explicit human
+approval or by a parent `/implement-whole-plan` coordinator; this Phase 0
+closeout does not start it.
 
 This roadmap fixes discovery LLM context growth by separating append-only
 provenance from bounded, seed-redacted LLM working context. Each phase is scoped
@@ -121,7 +121,7 @@ Idea lifecycle status and catalog visibility are separate concepts:
 **Goal:** Define the archive, index, and LLM working-context contract before
 changing behavior.
 
-**Status:** in_progress
+**Status:** complete
 
 **Scope:**
 

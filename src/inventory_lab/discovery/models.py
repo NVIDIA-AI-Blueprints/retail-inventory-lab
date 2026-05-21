@@ -48,6 +48,24 @@ CandidateStatus = Literal[
     "human_accepted",
 ]
 IdeaStatus = Literal["proposed", "selected", "rejected", "combined", "implemented", "archived"]
+CatalogVisibility = Literal["active", "inactive"]
+ContextHashBasis = Literal["persisted_bytes", "canonical_json"]
+DiscoveryContextConsumer = Literal[
+    "discover-suggest",
+    "discover-plan-candidates",
+    "discover-run-resume-planning",
+    "discover-analyze",
+    "human-review",
+]
+EvidenceSectionType = Literal[
+    "elites",
+    "diverse_alternatives",
+    "near_misses",
+    "failures",
+    "recent_attempts",
+    "analysis_findings",
+    "custom",
+]
 ReviewRecordStatus = Literal["accepted", "rejected", "blocked", "needs_human_review"]
 GateResultStatus = Literal["passed", "failed", "skipped", "blocked"]
 SolutionStatus = CandidateStatus
@@ -331,6 +349,270 @@ class BaselineEvidencePack(BaseModel):
             self.pack_hash,
         ):
             _non_empty_text(value)
+        return self
+
+
+class DiscoverySourceArtifactRef(BaseModel):
+    """Hash-addressed source artifact consumed by a bounded context artifact."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    artifact_id: str
+    path: str
+    kind: str
+    hash: str
+    candidate_visible: bool
+    hash_basis: ContextHashBasis
+
+    @model_validator(mode="after")
+    def required_fields_are_valid(self) -> DiscoverySourceArtifactRef:
+        for value in (self.artifact_id, self.path, self.kind, self.hash):
+            _non_empty_text(value)
+        _relative_artifact_path(self.path, "source_artifact_refs.path")
+        return self
+
+
+class DiscoveryContextBudgetReport(BaseModel):
+    """Emitted budget accounting for one bounded context section."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_items: int
+    max_chars_per_item: int
+    max_total_chars: int
+    max_bytes: int | None = None
+    raw_source_count: int
+    included_count: int
+    omitted_count: int
+    emitted_chars: int
+    emitted_bytes: int
+    truncation_reason: str | None = None
+    inclusion_reason: str
+
+    @model_validator(mode="after")
+    def budget_report_values_are_valid(self) -> DiscoveryContextBudgetReport:
+        for field_name in ("max_items", "max_chars_per_item", "max_total_chars"):
+            if getattr(self, field_name) <= 0:
+                raise ValueError(f"{field_name} must be positive")
+        if self.max_bytes is not None and self.max_bytes <= 0:
+            raise ValueError("max_bytes must be positive when set")
+        for field_name in (
+            "raw_source_count",
+            "included_count",
+            "omitted_count",
+            "emitted_chars",
+            "emitted_bytes",
+        ):
+            if getattr(self, field_name) < 0:
+                raise ValueError(f"{field_name} must be non-negative")
+        if self.included_count + self.omitted_count > self.raw_source_count:
+            raise ValueError("included_count + omitted_count cannot exceed raw_source_count")
+        _non_empty_text(self.inclusion_reason)
+        if self.truncation_reason is not None:
+            _non_empty_text(self.truncation_reason)
+        return self
+
+
+class DiscoveryRedactionAudit(BaseModel):
+    """Seed and hidden-stress leak audit for prompt-facing context artifacts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    hidden_seed_ids_absent: Literal[True] = True
+    hidden_stress_paths_absent: Literal[True] = True
+    promotion_per_seed_traces_absent: Literal[True] = True
+    scanned_artifact_paths: list[str]
+
+    @model_validator(mode="after")
+    def scanned_paths_are_valid(self) -> DiscoveryRedactionAudit:
+        _non_empty_string_list(self.scanned_artifact_paths, "scanned_artifact_paths")
+        for path in self.scanned_artifact_paths:
+            _relative_artifact_path(path, "scanned_artifact_paths")
+        return self
+
+
+class DiscoveryConsumerContract(BaseModel):
+    """Allowed consumers and citation requirements for context artifacts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    allowed_consumers: list[DiscoveryContextConsumer]
+    fail_closed_requirements: list[str]
+    required_downstream_citation_fields: list[str]
+
+    @model_validator(mode="after")
+    def consumer_contract_is_explicit(self) -> DiscoveryConsumerContract:
+        if not self.allowed_consumers:
+            raise ValueError("allowed_consumers must not be empty")
+        _non_empty_string_list(self.fail_closed_requirements, "fail_closed_requirements")
+        _non_empty_string_list(
+            self.required_downstream_citation_fields,
+            "required_downstream_citation_fields",
+        )
+        return self
+
+
+class DiscoveryEvidenceSection(BaseModel):
+    """One typed, bounded evidence summary section."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    section_id: str
+    section_type: EvidenceSectionType
+    entries: list[dict[str, Any]] = Field(default_factory=list)
+    inclusion_reason: str
+    omitted_count: int = 0
+    source_score_hashes: dict[str, str] = Field(default_factory=dict)
+    source_record_hashes: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def section_fields_are_valid(self) -> DiscoveryEvidenceSection:
+        _non_empty_text(self.section_id)
+        _non_empty_text(self.inclusion_reason)
+        if self.omitted_count < 0:
+            raise ValueError("omitted_count must be non-negative")
+        for mapping_name in ("source_score_hashes", "source_record_hashes"):
+            mapping = getattr(self, mapping_name)
+            for key, value in mapping.items():
+                _non_empty_text(key)
+                _non_empty_text(value)
+        return self
+
+
+class DiscoveryEvidencePack(BaseModel):
+    """Shared seed-redacted evidence summary for planning and analysis context."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    evidence_pack_id: str
+    evidence_pack_hash: str
+    created_at: str
+    hash_basis: ContextHashBasis = "canonical_json"
+    source_artifact_refs: list[DiscoverySourceArtifactRef]
+    sections: list[DiscoveryEvidenceSection]
+    budget_report: dict[str, DiscoveryContextBudgetReport]
+    redaction_audit: DiscoveryRedactionAudit
+    consumer_contract: DiscoveryConsumerContract
+
+    @model_validator(mode="after")
+    def evidence_pack_contract_is_complete(self) -> DiscoveryEvidencePack:
+        for value in (self.evidence_pack_id, self.evidence_pack_hash, self.created_at):
+            _non_empty_text(value)
+        if not self.source_artifact_refs:
+            raise ValueError("source_artifact_refs must not be empty")
+        if not self.sections:
+            raise ValueError("sections must not be empty")
+        if not self.budget_report:
+            raise ValueError("budget_report must not be empty")
+        for section_name in self.budget_report:
+            _non_empty_text(section_name)
+        if "evidence_pack_hash" not in self.consumer_contract.required_downstream_citation_fields:
+            raise ValueError("consumer_contract must require evidence_pack_hash citation")
+        return self
+
+
+class DiscoveryIdeaCatalogEntry(BaseModel):
+    """Compact idea entry selected from the live index for working context."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    idea_id: str
+    lifecycle_status: IdeaStatus
+    catalog_visibility: CatalogVisibility
+    inclusion_reason: str
+    omitted_count: int = 0
+    full_record_hash: str
+    full_record_path: str
+    compact_summary_hash: str
+
+    @model_validator(mode="after")
+    def idea_catalog_entry_fields_are_valid(self) -> DiscoveryIdeaCatalogEntry:
+        for value in (
+            self.idea_id,
+            self.inclusion_reason,
+            self.full_record_hash,
+            self.full_record_path,
+            self.compact_summary_hash,
+        ):
+            _non_empty_text(value)
+        _relative_artifact_path(self.full_record_path, "full_record_path")
+        if self.omitted_count < 0:
+            raise ValueError("omitted_count must be non-negative")
+        return self
+
+
+class DiscoveryCandidateEvidenceRef(BaseModel):
+    """Reference from a context pack to a bounded evidence-pack section."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    evidence_pack_id: str
+    evidence_pack_hash: str
+    section_id: str
+    section_type: EvidenceSectionType
+    inclusion_reason: str
+    omitted_count_summary: dict[str, int] = Field(default_factory=dict)
+    source_score_hashes: dict[str, str] = Field(default_factory=dict)
+    source_record_hashes: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def candidate_evidence_ref_fields_are_valid(self) -> DiscoveryCandidateEvidenceRef:
+        for value in (
+            self.evidence_pack_id,
+            self.evidence_pack_hash,
+            self.section_id,
+            self.inclusion_reason,
+        ):
+            _non_empty_text(value)
+        for key, count in self.omitted_count_summary.items():
+            _non_empty_text(key)
+            if count < 0:
+                raise ValueError("omitted_count_summary values must be non-negative")
+        for mapping_name in ("source_score_hashes", "source_record_hashes"):
+            mapping = getattr(self, mapping_name)
+            for key, value in mapping.items():
+                _non_empty_text(key)
+                _non_empty_text(value)
+        if not self.source_score_hashes and not self.source_record_hashes:
+            raise ValueError(
+                "candidate evidence references require source_score_hashes or "
+                "source_record_hashes"
+            )
+        return self
+
+
+class DiscoveryContextPack(BaseModel):
+    """Bounded, seed-redacted LLM/NAT working context boundary."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    context_pack_id: str
+    context_pack_hash: str
+    created_at: str
+    hash_basis: ContextHashBasis = "canonical_json"
+    source_artifact_refs: list[DiscoverySourceArtifactRef]
+    idea_catalog: list[DiscoveryIdeaCatalogEntry] = Field(default_factory=list)
+    candidate_evidence: list[DiscoveryCandidateEvidenceRef] = Field(default_factory=list)
+    budget_report: dict[str, DiscoveryContextBudgetReport]
+    redaction_audit: DiscoveryRedactionAudit
+    consumer_contract: DiscoveryConsumerContract
+
+    @model_validator(mode="after")
+    def context_pack_contract_is_complete(self) -> DiscoveryContextPack:
+        for value in (self.context_pack_id, self.context_pack_hash, self.created_at):
+            _non_empty_text(value)
+        if not self.source_artifact_refs:
+            raise ValueError("source_artifact_refs must not be empty")
+        if not self.idea_catalog and not self.candidate_evidence:
+            raise ValueError("context pack requires idea_catalog or candidate_evidence")
+        if not self.budget_report:
+            raise ValueError("budget_report must not be empty")
+        for section_name in self.budget_report:
+            _non_empty_text(section_name)
+        if "context_pack_hash" not in self.consumer_contract.required_downstream_citation_fields:
+            raise ValueError("consumer_contract must require context_pack_hash citation")
         return self
 
 
@@ -1166,11 +1448,24 @@ __all__ = [
     "CandidateRecord",
     "CandidateStatus",
     "CandidateWorkspaceOutputSummary",
+    "CatalogVisibility",
     "ChampionPromotionArtifact",
     "CodingTaskPacket",
+    "ContextHashBasis",
+    "DiscoveryCandidateEvidenceRef",
+    "DiscoveryConsumerContract",
+    "DiscoveryContextBudgetReport",
+    "DiscoveryContextConsumer",
+    "DiscoveryContextPack",
+    "DiscoveryEvidencePack",
+    "DiscoveryEvidenceSection",
+    "DiscoveryIdeaCatalogEntry",
+    "DiscoveryRedactionAudit",
     "DiscoveryScore",
     "DiscoveryScoreStatus",
+    "DiscoverySourceArtifactRef",
     "EvaluationGateResult",
+    "EvidenceSectionType",
     "FailureCategory",
     "GateResult",
     "GateResultStatus",

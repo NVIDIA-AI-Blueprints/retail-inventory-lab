@@ -23,6 +23,7 @@ from inventory_lab.config import (
     DiscoveryAutomationConfig,
     DiscoveryCandidateConfig,
     DiscoveryConfig,
+    DiscoveryContextBudgetConfig,
     DiscoverySeedBundleConfig,
     EvaluationConfig,
     LeadTimeConfig,
@@ -277,6 +278,63 @@ class TestDiscoveryConfig:
         assert cfg.automation == DiscoveryAutomationConfig()
         assert cfg.automation.enabled is False
         assert cfg.automation.candidate_budget == 100
+
+    def test_discovery_context_budget_defaults_are_bounded_and_unit_explicit(self) -> None:
+        cfg = DiscoveryConfig(**self._baseline_raw())
+
+        budget = cfg.context_budgets["idea_catalog"]
+        assert isinstance(budget, DiscoveryContextBudgetConfig)
+        assert budget.max_items == 24
+        assert budget.max_chars_per_item == 1200
+        assert budget.max_total_chars == 12000
+        assert budget.max_bytes == 64 * 1024
+
+    def test_discovery_context_budgets_accept_explicit_optional_max_bytes(self) -> None:
+        raw = self._baseline_raw()
+        raw["context_budgets"] = {
+            "idea_catalog": {
+                "max_items": 8,
+                "max_chars_per_item": 512,
+                "max_total_chars": 4096,
+                "max_bytes": None,
+            }
+        }
+
+        cfg = DiscoveryConfig(**raw)
+
+        assert cfg.context_budgets["idea_catalog"].max_bytes is None
+
+    @pytest.mark.parametrize("field", ["max_items", "max_chars_per_item", "max_total_chars"])
+    def test_discovery_context_budget_rejects_nonpositive_required_units(
+        self, field: str
+    ) -> None:
+        raw = self._baseline_raw()
+        raw["context_budgets"] = {
+            "idea_catalog": {
+                "max_items": 8,
+                "max_chars_per_item": 512,
+                "max_total_chars": 4096,
+                "max_bytes": 8192,
+            }
+        }
+        raw["context_budgets"]["idea_catalog"][field] = 0
+
+        with pytest.raises(ValidationError, match="context budget values"):
+            DiscoveryConfig(**raw)
+
+    def test_discovery_context_budget_rejects_nonpositive_max_bytes(self) -> None:
+        raw = self._baseline_raw()
+        raw["context_budgets"] = {
+            "idea_catalog": {
+                "max_items": 8,
+                "max_chars_per_item": 512,
+                "max_total_chars": 4096,
+                "max_bytes": 0,
+            }
+        }
+
+        with pytest.raises(ValidationError, match="max_bytes"):
+            DiscoveryConfig(**raw)
 
     @pytest.mark.parametrize(
         "field",

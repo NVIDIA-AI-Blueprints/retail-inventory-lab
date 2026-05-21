@@ -156,6 +156,12 @@ Use Pydantic models with `extra="forbid"` by default and serialize to local
 JSON/JSONL. Keep existing `CandidateRecord`, `DiscoveryScore`, `GateResult`, and
 `CandidateStore` compatibility.
 
+Append-only archive artifacts are provenance, not direct LLM prompt input.
+Bounded working context is defined by `DiscoveryEvidencePack` and
+`DiscoveryContextPack` in
+`docs/algorithmic-discovery/discovery-subsystem.md`; NAT workflows consume those
+hash-addressed, seed-redacted packs instead of globbing raw historical archives.
+
 ### `BaselineEvidencePack`
 
 - Required: `schema_version`, `baseline_pack_id`, `created_at`, `objective`,

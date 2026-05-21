@@ -89,6 +89,35 @@ def _default_expensive_gate_kinds() -> list[DiscoveryGateKind]:
     ]
 
 
+def _default_context_budgets() -> dict[str, DiscoveryContextBudgetConfig]:
+    return {
+        "idea_catalog": DiscoveryContextBudgetConfig(
+            max_items=24,
+            max_chars_per_item=1200,
+            max_total_chars=12000,
+            max_bytes=64 * 1024,
+        ),
+        "candidate_evidence": DiscoveryContextBudgetConfig(
+            max_items=32,
+            max_chars_per_item=1500,
+            max_total_chars=20000,
+            max_bytes=96 * 1024,
+        ),
+        "analysis_findings": DiscoveryContextBudgetConfig(
+            max_items=16,
+            max_chars_per_item=1500,
+            max_total_chars=12000,
+            max_bytes=64 * 1024,
+        ),
+        "recent_attempts": DiscoveryContextBudgetConfig(
+            max_items=16,
+            max_chars_per_item=1000,
+            max_total_chars=8000,
+            max_bytes=48 * 1024,
+        ),
+    }
+
+
 _ACTION_SHAPE_RE = re.compile(r"^\(B,\s*(?P<action_dim>\d+|\|F\|)\)$")
 _KNOWN_ACTION_DIMS = {
     "baseline_structure": 37,
@@ -385,6 +414,36 @@ class DiscoveryGateConfig(BaseModel):
     target: DiscoveryTargetConfig | None = None
 
 
+class DiscoveryContextBudgetConfig(BaseModel):
+    """Bounded LLM/NAT working-context budget for one context section.
+
+    The fields are explicit units used by later context-pack builders. They
+    bound prompt-facing summaries only and do not change evaluator, simulator,
+    rollout, seed, reward, cost, KPI, or ranking semantics.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_items: int = 24
+    max_chars_per_item: int = 1200
+    max_total_chars: int = 12000
+    max_bytes: int | None = None
+
+    @field_validator("max_items", "max_chars_per_item", "max_total_chars")
+    @classmethod
+    def positive_required_budget(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError(f"context budget values must be positive, got {value}")
+        return value
+
+    @field_validator("max_bytes")
+    @classmethod
+    def positive_optional_bytes(cls, value: int | None) -> int | None:
+        if value is not None and value <= 0:
+            raise ValueError(f"max_bytes must be positive when set, got {value}")
+        return value
+
+
 class DiscoveryScoringConfig(BaseModel):
     """Scoring policy for evaluator-owned artifacts.
 
@@ -588,6 +647,9 @@ class DiscoveryConfig(BaseModel):
     cascade: DiscoveryCascadeConfig = Field(default_factory=DiscoveryCascadeConfig)
     scoring: DiscoveryScoringConfig = Field(default_factory=DiscoveryScoringConfig)
     automation: DiscoveryAutomationConfig = Field(default_factory=DiscoveryAutomationConfig)
+    context_budgets: dict[str, DiscoveryContextBudgetConfig] = Field(
+        default_factory=_default_context_budgets
+    )
     nat: DiscoveryNatConfig | None = None
     notes: Any | None = None
 
@@ -600,6 +662,21 @@ class DiscoveryConfig(BaseModel):
         if len(set(names)) != len(names):
             raise ValueError("gate names must be unique")
         return value
+
+    @field_validator("context_budgets")
+    @classmethod
+    def context_budgets_have_named_sections(
+        cls, value: dict[str, DiscoveryContextBudgetConfig]
+    ) -> dict[str, DiscoveryContextBudgetConfig]:
+        if not value:
+            raise ValueError("context_budgets must not be empty")
+        normalized: dict[str, DiscoveryContextBudgetConfig] = {}
+        for section, budget in value.items():
+            name = section.strip()
+            if not name:
+                raise ValueError("context_budgets section names must not be empty")
+            normalized[name] = budget
+        return normalized
 
     @model_validator(mode="after")
     def cross_field_discovery_contract(self) -> DiscoveryConfig:
@@ -672,6 +749,7 @@ __all__ = [
     "DiscoveryCandidateConfig",
     "DiscoveryCascadeConfig",
     "DiscoveryConfig",
+    "DiscoveryContextBudgetConfig",
     "DiscoveryGateBudgetConfig",
     "DiscoveryGateConfig",
     "DiscoveryGateKind",
