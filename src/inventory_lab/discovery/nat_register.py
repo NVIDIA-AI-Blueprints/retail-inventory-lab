@@ -166,6 +166,7 @@ def _read_redacted_artifacts_for_payload(
         [artifact.path or artifact.artifact_id for artifact in payload.input_artifacts],
         hidden_seed_ids=_hidden_seed_ids_for_payload(payload),
         max_chars=payload.max_chars,
+        max_total_chars=payload.max_total_chars,
     )
 
 
@@ -830,8 +831,11 @@ def _domain_guidance_for_step(
             "- Follow docs/algorithmic-discovery/inventory-mdp-policy-discovery.md; "
             "this prompt distills that guidance and docs/math_appendix.md.\n"
             "- You are proposing candidate-local policy ideas for a multi-echelon, "
-            "multi-SKU inventory-control policy, not ideas about software agents or "
-            "multi-agent reinforcement learning.\n"
+            "multi-SKU inventory-control policy that the simulator owns. The "
+            "candidate's `act()` must still emit a single joint nonnegative "
+            "shipment-request tensor of shape (B, |F|); any internal use of "
+            "multi-agent training (e.g. independent PPO, shared-critic actors) is "
+            "an implementation detail and does not change the simulator MDP.\n"
             "- The policy should approximate the optimal MDP policy pi*(S_t): map "
             "simulator-owned state or observations to nonnegative shipment actions "
             "a[e,k] over eligible edge-SKU pairs F.\n"
@@ -856,12 +860,15 @@ def _domain_guidance_for_step(
             "risk, stockouts, shipment quantities, replenishment, service level, and "
             "cost trade-offs.\n"
             "- Do not introduce state variables absent from the MDP, such as "
-            "candidate-owned backorders. Current inventory position is on-hand plus "
-            "pipeline inventory unless a simulator-owned artifact says otherwise.\n"
-            "- Do not describe the inventory policy in terms of agents, multi-agent "
-            "settings, agent interactions, cooperative strategies, or agent "
-            "coordination. Workflow roles such as hypothesis_agent are NAT "
-            "orchestration labels only and are not inventory-domain entities.\n"
+            "candidate-owned backorders. The simulator implements lost-sales-only "
+            "semantics; current inventory position is on-hand plus pipeline "
+            "inventory unless a simulator-owned artifact says otherwise.\n"
+            "- Workflow roles such as hypothesis_agent are NAT orchestration "
+            "labels only and are not inventory-domain entities. Standard RL "
+            "training vocabulary (e.g. `PPO agent`, `actor`, `critic`, "
+            "`multi-agent PPO`) is allowed when describing the training or "
+            "evaluation procedure, but the simulator MDP and the (B, |F|) joint "
+            "action contract must remain unchanged.\n"
             "- Good proposal mechanisms include edge-SKU prioritization, base-stock "
             "or inventory-position features, demand/lead-time uncertainty buffers, "
             "graph message passing over supply-chain nodes and edges, and SKU-level "

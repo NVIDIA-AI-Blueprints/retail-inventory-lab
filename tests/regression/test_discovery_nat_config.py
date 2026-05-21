@@ -390,6 +390,30 @@ def test_nat_workflow_configs_validate_registered_functions_and_fail_closed() ->
         == OPENCODE_REQUIRED_CODING_PROFILE
     )
     assert "prepare_opencode_job_manifest" in implement.functions
+    plan = configs["plan_candidates.yaml"]
+    # No NAT profile pins `max_tokens`; the inference endpoint's default budget
+    # is used so structured outputs are never truncated by a low repo cap.
+    for profile in plan.llms.values():
+        assert profile.max_tokens is None
+    # All `nemotron-3-super-v3` (super) profiles are pinned to the longer 240s
+    # timeout so heavy structured-output decodes (select_hypotheses,
+    # write_prompt_artifact, write_analysis_report, draft_promotion_package)
+    # don't hit the urllib transport timeout while the generation is still in
+    # flight.
+    super_profiles_240s = [
+        configs["base_models.yaml"].llms["super"],
+        configs["suggest.yaml"].llms["hypothesis_agent"],
+        configs["analyze.yaml"].llms["analysis_agent"],
+        configs["promote.yaml"].llms["promotion_drafter"],
+        configs["plan_candidates.yaml"].llms["selector_agent"],
+        configs["plan_candidates.yaml"].llms["prompt_agent"],
+        configs["discovery_loop.yaml"].llms["selector"],
+        configs["discovery_loop.yaml"].llms["prompt_agent"],
+        configs["discovery_loop.yaml"].llms["analysis_agent"],
+    ]
+    for profile in super_profiles_240s:
+        assert profile.model_name == "nvidia/nvidia/nemotron-3-super-v3"
+        assert profile.timeout_sec == 240
     for config in configs.values():
         assert config.phase == 8
         assert config.fail_closed is True
@@ -588,35 +612,58 @@ def test_nat_idea_record_input_rejects_untyped_legacy_payload_shape(tmp_path: Pa
         )
 
 
-def test_nat_idea_record_input_rejects_policy_agent_contamination(tmp_path: Path) -> None:
-    with pytest.raises(ValidationError, match="inventory-control MDP policies"):
-        NatWriteIdeaRecordInput(
-            run_dir=str(tmp_path),
-            input_artifacts=[
-                {
-                    "artifact_id": "baseline/baseline_evidence_pack.json",
-                    "artifact_kind": "baseline_evidence_pack",
-                    "path": "baseline/baseline_evidence_pack.json",
-                }
-            ],
-            output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
-            idea_records=[
-                {
-                    "mechanism": (
-                        "add attention over agent interactions to improve multi-agent coordination"
-                    ),
-                    "expected_kpi_impact": {"mean_total_cost": "decrease"},
-                    "novelty_diversity_tag": "centralized_mlp",
-                    "risk": "medium",
-                    "mutation_surface": ["candidate_policy"],
-                    "evaluation_cost_estimate": {"gate": "search"},
-                    "state_features": ["on-hand inventory I[n,k]"],
-                    "action_mapping": "emit nonnegative edge-SKU shipment requests",
-                    "objective_kpi_hypothesis": {"mean_total_cost": "decrease"},
-                    "evaluation_plan": ["compare against sS baseline"],
-                }
-            ],
-        )
+def test_nat_idea_record_input_allows_multi_agent_training_vocabulary(
+    tmp_path: Path,
+) -> None:
+    """RL training vocabulary in ``evaluation_plan`` must not block proposals.
+
+    The simulator owns the single-policy MDP and the joint ``(B, |F|)`` action
+    contract regardless of how the candidate is trained internally. Standard RL
+    phrasing such as "PPO agent" or "multi-agent PPO" describes the training
+    recipe, not the MDP, so it is allowed; see
+    ``docs/algorithmic-discovery/inventory-mdp-policy-discovery.md``. This case
+    is the recorded failure mode that previously stopped ``discover-suggest``
+    after two LLM repair attempts.
+    """
+    payload = NatWriteIdeaRecordInput(
+        run_dir=str(tmp_path),
+        input_artifacts=[
+            {
+                "artifact_id": "baseline/baseline_evidence_pack.json",
+                "artifact_kind": "baseline_evidence_pack",
+                "path": "baseline/baseline_evidence_pack.json",
+            }
+        ],
+        output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+        idea_records=[
+            {
+                "mechanism": (
+                    "decentralized MLP per edge-SKU emitting nonnegative shipment "
+                    "requests a[e,k] from local node features"
+                ),
+                "expected_kpi_impact": {"mean_total_cost": "decrease"},
+                "novelty_diversity_tag": "decentralized_mlp",
+                "risk": "may miss global optima",
+                "mutation_surface": ["candidate_policy"],
+                "evaluation_cost_estimate": {"gate": "search"},
+                "state_features": ["on-hand inventory I[n,k]"],
+                "action_mapping": (
+                    "emit nonnegative edge-SKU shipment requests a[e,k] with "
+                    "shape (B, |F|)"
+                ),
+                "objective_kpi_hypothesis": {"mean_total_cost": "decrease"},
+                "evaluation_plan": [
+                    "fine-tune with independent PPO agents using simulator cost as reward",
+                    "fine-tune with multi-agent PPO (critic shared, actors decentralized)",
+                    "compare against configured sS baseline",
+                ],
+            }
+        ],
+    )
+
+    plan = payload.idea_records[0].evaluation_plan
+    assert any("PPO agents" in item for item in plan)
+    assert any("multi-agent PPO" in item for item in plan)
 
 
 def test_nat_idea_record_input_allows_inventory_node_coordination_risk(
@@ -660,37 +707,47 @@ def test_nat_idea_record_input_allows_inventory_node_coordination_risk(
     assert "coordination between nodes" in payload.idea_records[0].risk
 
 
-def test_nat_idea_record_input_rejects_agent_coordination_risk(tmp_path: Path) -> None:
-    with pytest.raises(ValidationError, match="inventory-control MDP policies"):
-        NatWriteIdeaRecordInput(
-            run_dir=str(tmp_path),
-            input_artifacts=[
-                {
-                    "artifact_id": "baseline/baseline_evidence_pack.json",
-                    "artifact_kind": "baseline_evidence_pack",
-                    "path": "baseline/baseline_evidence_pack.json",
-                }
-            ],
-            output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
-            idea_records=[
-                {
-                    "mechanism": "prioritize edge-SKU replenishment from inventory position",
-                    "expected_kpi_impact": {"mean_total_cost": "decrease"},
-                    "novelty_diversity_tag": "centralized_mlp",
-                    "risk": "agent coordination may be brittle under stochastic demand",
-                    "mutation_surface": ["candidate_policy"],
-                    "evaluation_cost_estimate": {"gate": "search"},
-                    "state_features": ["on-hand inventory I[n,k]"],
-                    "action_mapping": "emit nonnegative edge-SKU shipment requests",
-                    "objective_kpi_hypothesis": {"mean_total_cost": "decrease"},
-                    "evaluation_plan": ["compare against sS baseline"],
-                }
-            ],
-        )
+def test_nat_idea_record_input_allows_agent_coordination_risk_language(
+    tmp_path: Path,
+) -> None:
+    """Risk text that mentions agent coordination is allowed.
+
+    Whether the candidate's *training* uses agent-coordination language does
+    not redefine the simulator MDP, so the validator should not block it. The
+    surviving guardrail in ``_FORBIDDEN_INVENTORY_SEMANTICS`` only targets
+    backorder-state contamination of the lost-sales-only simulator.
+    """
+    payload = NatWriteIdeaRecordInput(
+        run_dir=str(tmp_path),
+        input_artifacts=[
+            {
+                "artifact_id": "baseline/baseline_evidence_pack.json",
+                "artifact_kind": "baseline_evidence_pack",
+                "path": "baseline/baseline_evidence_pack.json",
+            }
+        ],
+        output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+        idea_records=[
+            {
+                "mechanism": "prioritize edge-SKU replenishment from inventory position",
+                "expected_kpi_impact": {"mean_total_cost": "decrease"},
+                "novelty_diversity_tag": "centralized_mlp",
+                "risk": "agent coordination may be brittle under stochastic demand",
+                "mutation_surface": ["candidate_policy"],
+                "evaluation_cost_estimate": {"gate": "search"},
+                "state_features": ["on-hand inventory I[n,k]"],
+                "action_mapping": "emit nonnegative edge-SKU shipment requests",
+                "objective_kpi_hypothesis": {"mean_total_cost": "decrease"},
+                "evaluation_plan": ["compare against sS baseline"],
+            }
+        ],
+    )
+
+    assert "agent coordination" in payload.idea_records[0].risk
 
 
 def test_nat_idea_record_input_rejects_unsupported_backorder_state(tmp_path: Path) -> None:
-    with pytest.raises(ValidationError, match="unsupported backorder state"):
+    with pytest.raises(ValidationError, match="lost-sales-only semantics"):
         NatWriteIdeaRecordInput(
             run_dir=str(tmp_path),
             input_artifacts=[
@@ -1549,8 +1606,12 @@ def test_suggest_prompt_grounds_ideas_in_inventory_mdp_policy() -> None:
     assert "evaluation_plan" in prompt
     assert "return no more than that many idea_records" in prompt
     assert "a[e,k] over eligible edge-SKU pairs" in prompt
-    assert "not ideas about software agents" in prompt
-    assert "multi-agent reinforcement learning" in prompt
+    # The simulator MDP and joint action contract stay invariant even when the
+    # candidate's training internally uses multi-agent RL vocabulary.
+    assert "(B, |F|)" in prompt
+    assert "multi-agent training" in prompt
+    assert "lost-sales-only semantics" in prompt
+    assert "candidate-owned backorders" in prompt
     assert "NAT workflow role: hypothesis_agent" in prompt
     assert "Agent role:" not in prompt
 
@@ -2421,6 +2482,66 @@ def test_read_redacted_artifacts_hides_hidden_seed_and_paths(tmp_path: Path) -> 
     assert "999991" not in rendered
     assert "hidden_promotion" not in rendered
     assert "hidden_stress" not in rendered
+
+
+def test_read_redacted_artifacts_caps_total_preview_context_for_large_runs(
+    tmp_path: Path,
+) -> None:
+    """Many evaluated candidates must not make downstream NAT prompts unbounded."""
+    store = DiscoveryArtifactStore(tmp_path)
+    artifact_paths: list[str] = []
+    for idx in range(25):
+        artifact_path = f"evaluations/cand_{idx:04d}/score.json"
+        store.write_json(
+            artifact_path,
+            {
+                "candidate_id": f"cand_{idx:04d}",
+                "metric_blob": "x" * 1000,
+            },
+        )
+        artifact_paths.append(artifact_path)
+
+    summaries = read_redacted_artifacts(
+        store,
+        artifact_paths,
+        hidden_seed_ids=[],
+        max_chars=1200,
+        max_total_chars=2500,
+    )
+
+    preview_chars = sum(len(summary["content_preview"]) for summary in summaries)
+
+    assert len(summaries) == len(artifact_paths)
+    assert preview_chars <= 2500
+    assert all(summary["content_preview"] for summary in summaries)
+    assert all(summary["content_truncated"] for summary in summaries)
+
+
+def test_read_redacted_artifacts_never_exceeds_tiny_total_preview_budget(
+    tmp_path: Path,
+) -> None:
+    """Total preview cap is strict even when smaller than artifact count."""
+    store = DiscoveryArtifactStore(tmp_path)
+    artifact_paths: list[str] = []
+    for idx in range(5):
+        artifact_path = f"evaluations/cand_{idx:04d}/score.json"
+        store.write_json(artifact_path, {"metric_blob": "x" * 100})
+        artifact_paths.append(artifact_path)
+
+    summaries = read_redacted_artifacts(
+        store,
+        artifact_paths,
+        hidden_seed_ids=[],
+        max_chars=1200,
+        max_total_chars=3,
+    )
+
+    preview_chars = sum(len(summary["content_preview"]) for summary in summaries)
+
+    assert len(summaries) == len(artifact_paths)
+    assert preview_chars <= 3
+    assert any(summary["content_preview"] == "" for summary in summaries)
+    assert all(summary["content_truncated"] for summary in summaries)
 
 
 def test_registered_read_redacted_artifacts_uses_trusted_hidden_seed_context(

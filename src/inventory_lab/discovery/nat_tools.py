@@ -67,19 +67,21 @@ NatFunctionModelName: TypeAlias = str
 _REDACTED_SEED = "[REDACTED_HIDDEN_PROMOTION_SEED]"
 _REDACTED_PATH = "[REDACTED_HIDDEN_PATH]"
 NAT_HIDDEN_SEED_IDS_ENV = "INVENTORY_LAB_NAT_HIDDEN_SEED_IDS"
-_FORBIDDEN_POLICY_LANGUAGE = (
+_FORBIDDEN_INVENTORY_SEMANTICS = tuple(
     re.compile(pattern, re.IGNORECASE)
     for pattern in (
-        r"\bmulti[-\s]?agent\b",
-        r"\bagents?\b",
-        r"\bagent\s+interactions?\b",
-        r"\bagent\s+coordination\b",
-        r"\bcoordination\s+(?:between|among|across|of)\s+agents?\b",
-        r"\bcooperative\s+strateg(?:y|ies)\b",
+        # Backorder state is a real simulator-semantic violation: the inventory
+        # simulator implements lost-sales-only dynamics, so a candidate cannot
+        # introduce backorder bookkeeping without changing simulator truth.
+        # Multi-agent / "agent" / cooperative-strategy lexical checks used to
+        # live here too, but they over-rejected standard RL training vocabulary
+        # (e.g. "PPO agent", "multi-agent PPO") inside `evaluation_plan` even
+        # when the underlying MDP and action contract were unchanged. Removed
+        # in favour of letting prompt + downstream review catch genuine
+        # multi-agent-MDP framing drift.
         r"\bbackorders?\b",
     )
 )
-_FORBIDDEN_POLICY_LANGUAGE = tuple(_FORBIDDEN_POLICY_LANGUAGE)
 
 
 def _default_opencode_required_outputs() -> dict[str, str]:
@@ -129,6 +131,14 @@ class NatReadRedactedArtifactsInput(NatToolInputBase):
     """Read-only artifact input with hidden seed redaction required."""
 
     max_chars: int = 1200
+    max_total_chars: int = 8000
+
+    @field_validator("max_chars", "max_total_chars")
+    @classmethod
+    def preview_budgets_are_positive(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("redacted artifact preview budgets must be positive")
+        return value
 
 
 class NatRedactedArtifactsOutput(BaseModel):
@@ -222,7 +232,7 @@ class NatIdeaProposal(BaseModel):
     def text_fields_are_not_empty(cls, value: str | None) -> str | None:
         if value is None:
             return value
-        return _reject_policy_domain_contamination(
+        return _reject_unsupported_inventory_semantics(
             _non_empty(value, "NAT idea proposal text field"),
             "NAT idea proposal text field",
         )
@@ -240,7 +250,7 @@ class NatIdeaProposal(BaseModel):
         if not value:
             raise ValueError("MDP grounding lists must not be empty")
         return [
-            _reject_policy_domain_contamination(
+            _reject_unsupported_inventory_semantics(
                 _non_empty(item, "MDP grounding list item"),
                 "MDP grounding list item",
             )
@@ -252,7 +262,7 @@ class NatIdeaProposal(BaseModel):
     def mappings_not_empty(cls, value: dict[str, Any]) -> dict[str, Any]:
         if not value:
             raise ValueError("NAT idea proposal mappings must not be empty")
-        _reject_policy_domain_contamination(value, "NAT idea proposal mapping")
+        _reject_unsupported_inventory_semantics(value, "NAT idea proposal mapping")
         return value
 
 
@@ -1561,16 +1571,33 @@ def read_redacted_artifacts(
     *,
     hidden_seed_ids: Iterable[int],
     max_chars: int = 1200,
+    max_total_chars: int | None = 8000,
 ) -> list[dict[str, Any]]:
     """Read artifact previews with hidden promotion seed/path redaction."""
     summaries: list[dict[str, Any]] = []
     seed_tokens = [str(seed_id) for seed_id in hidden_seed_ids]
-    for artifact_path in artifact_paths:
+    remaining_total = max_total_chars
+    total_artifacts = len(artifact_paths)
+    for idx, artifact_path in enumerate(artifact_paths):
         path = store.path_for(artifact_path)
         text = path.read_text(encoding="utf-8")
         redacted_artifact_id = _redact_hidden_text(str(artifact_path), seed_tokens)
         redacted_path = _redact_hidden_text(str(path), seed_tokens)
         redacted_text = _redact_hidden_text(text, seed_tokens)
+        if remaining_total is None:
+            preview_budget = max_chars
+        else:
+            remaining_artifacts = max(1, total_artifacts - idx)
+            if remaining_total <= 0:
+                preview_budget = 0
+            else:
+                preview_budget = min(
+                    max_chars,
+                    max(1, remaining_total // remaining_artifacts),
+                    remaining_total,
+                )
+            remaining_total = max(0, remaining_total - preview_budget)
+        content_preview = redacted_text[:preview_budget]
         summaries.append(
             {
                 "artifact_id": redacted_artifact_id,
@@ -1580,7 +1607,9 @@ def read_redacted_artifacts(
                     or redacted_path != str(path)
                     or redacted_text != text
                 ),
-                "content_preview": redacted_text[:max_chars],
+                "content_preview": content_preview,
+                "content_truncated": len(content_preview) < len(redacted_text),
+                "preview_char_budget": preview_budget,
             }
         )
     return summaries
@@ -1731,22 +1760,22 @@ def _stable_hash(payload: Mapping[str, Any]) -> str:
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
-def _reject_policy_domain_contamination(value: Any, field_name: str) -> Any:
+def _reject_unsupported_inventory_semantics(value: Any, field_name: str) -> Any:
     if isinstance(value, str):
-        for pattern in _FORBIDDEN_POLICY_LANGUAGE:
+        for pattern in _FORBIDDEN_INVENTORY_SEMANTICS:
             if pattern.search(value):
                 raise ValueError(
-                    f"{field_name} must describe supported inventory-control MDP "
-                    "policies, not agents, multi-agent coordination, or unsupported "
-                    "backorder state"
+                    f"{field_name} must not introduce inventory dynamics the "
+                    "simulator does not support (e.g. backorder state); the "
+                    "simulator implements lost-sales-only semantics"
                 )
         return value
     if isinstance(value, Mapping):
         for item in value.values():
-            _reject_policy_domain_contamination(item, field_name)
+            _reject_unsupported_inventory_semantics(item, field_name)
     elif isinstance(value, Sequence) and not isinstance(value, str):
         for item in value:
-            _reject_policy_domain_contamination(item, field_name)
+            _reject_unsupported_inventory_semantics(item, field_name)
     return value
 
 

@@ -1,6 +1,6 @@
 ---
 name: run-discovery-workflow-and-repair-errors
-description: Run the README.md "Runnable discovery commands" sequence end-to-end and, when any command fails, delegate the fix to a sub-agent terminal-error-fix run so the parent context window stays clean. After every successful fix, restart the sequence from the first command and continue until the entire sequence completes. Use when the user invokes `/run-discovery-workflow-and-repair-errors`, or asks to execute the README discovery commands while auto-repairing terminal errors.
+description: Run the README.md "Runnable discovery commands" sequence end-to-end against a fresh `artifacts/discovery/ts1_run/` each attempt and, when any command fails, delegate the fix to a sub-agent terminal-error-fix run so the parent context window stays clean. After every successful fix, wipe the run directory and restart the sequence from the first command, continuing until the entire sequence completes. Use when the user invokes `/run-discovery-workflow-and-repair-errors`, or asks to execute the README discovery commands while auto-repairing terminal errors.
 disable-model-invocation: true
 ---
 
@@ -101,6 +101,48 @@ attempt = 1
 MAX_ATTEMPTS = 5
 ```
 
+### Step 3a. Wipe the run directory before every attempt
+
+The user's intent is that each attempt starts from a clean slate so prior
+ideas, candidate evaluations, NAT failure diagnostics, prompts, task packets,
+and traces never bias the rerun (a stale ideas pool bloated the live
+`select_hypotheses` prompt to ~51 KB / 13 K tokens in one observed run, with
+99 leftover input artifacts dwarfing the schema).
+
+At the very top of EVERY attempt — including `attempt = 1` and every restart
+from Step 5 — delete the discovery run directory before issuing any command:
+
+1. Determine the run directory by reading the README "Runnable discovery
+   commands" block resolved in Step 2. It is the path passed to
+   `discover-baseline --output`, which is also reused as `--run-dir` for
+   downstream steps and as the positional run-dir argument for
+   `discover-analyze` / `discover-promote` / `discover-human-decision`. The
+   current canonical value is `artifacts/discovery/ts1_run`; never hardcode a
+   different path if the README is updated.
+2. If the resolved path does not start with `artifacts/discovery/` or contains
+   `..`, stop and ask the user. This guardrail prevents an accidental wipe
+   outside the discovery-run tree.
+3. Run from the repo root:
+
+   ```bash
+   rm -rf artifacts/discovery/ts1_run
+   ```
+
+   Use the literal path resolved above; do not glob. Sibling directories such
+   as `artifacts/discovery/live_*_smoke_phase5*` must remain untouched —
+   they're archived evidence from prior phases.
+4. Confirm the wipe by listing `artifacts/discovery/`; if the run directory
+   still exists after the call, stop and ask the user (filesystem
+   permissions, in-use file, etc.).
+5. Do NOT pre-create the run directory; `discover-baseline --output` will
+   create it on its next invocation.
+
+The wipe is deterministic and idempotent: on the very first attempt the
+directory may not yet exist, which is fine. `rm -rf` on a missing path is a
+no-op.
+
+### Step 3b. Run the resolved sequence
+
 For each attempt, run the resolved sequence in order from the repo root:
 
 - Use the Shell tool, working directory at the repo root.
@@ -145,14 +187,15 @@ change was made, jump to Step 7.
 
 ## Step 5. Restart from the beginning
 
-After a successful sub-agent fix, return to Step 3 and re-run the resolved
-sequence from the first command. Do not skip already-passed steps; the user's
-intent is to confirm the whole sequence is green in a single uninterrupted
-run. Partial artifacts from prior attempts are acceptable because the
-discovery commands write deterministic outputs to known paths.
+After a successful sub-agent fix, return to Step 3. That hands control to
+Step 3a, which wipes the run directory before re-running. Do not skip
+already-passed steps and do not preserve any artifact written by the previous
+attempt — the user's intent is to confirm the whole sequence is green from a
+clean `artifacts/discovery/ts1_run/` in a single uninterrupted run.
 
 If the README's "Runnable discovery commands" section was edited by the fix,
-re-resolve the sequence (Step 2) before re-running.
+re-resolve the sequence (Step 2) before re-running so Step 3a wipes the
+correct run directory.
 
 ## Step 6. Success report
 

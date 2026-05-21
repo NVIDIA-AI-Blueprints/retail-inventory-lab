@@ -78,7 +78,15 @@ of simulator truth. Ideas must not change:
   eligibility
 - cost, reward, KPI, baseline, seed, hidden promotion, or promotion-review logic
 
-Avoid policy-domain wording about software agents, multi-agent reinforcement
-learning, agent interactions, cooperative strategies, or coordination. NAT roles
-such as `hypothesis_agent` are workflow labels only; they are not inventory
-entities.
+Multi-agent / "agent" wording is allowed when it describes the *training or
+evaluation procedure* (e.g. "fine-tune with multi-agent PPO", "independent PPO
+agents", "actor-critic agent"). The simulator MDP remains single-policy: every
+step the candidate must still emit one joint nonnegative shipment tensor of
+shape `(B, |F|)`. NAT roles such as `hypothesis_agent` are workflow labels
+only; they are not inventory entities.
+
+The narrow lexical guardrail that remains is on inventory-control semantics
+the simulator does not implement. The simulator is **lost-sales only**, so do
+not propose candidate-owned `backorder` state, backorder accrual, or backorder
+clearing logic. Inventory position must stay defined as on-hand plus pipeline
+unless an explicit simulator-modeling phase changes that contract.

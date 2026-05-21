@@ -9,7 +9,7 @@ llms:
     endpoint_class: nvidia_inference_api
     endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
     credential_env: inf_key
-    timeout_sec: 90
+    timeout_sec: 240
     retries: 1
     structured_output: guided_json
 functions:
