@@ -432,6 +432,14 @@ lifecycle `status` and catalog `visibility` are separate:
   compact-summary hash mismatches, and path/hash disagreement between the index
   and the full record.
 
+Phase 1 implements this with an `IdeaCatalog` reader over `ideas/index.jsonl`.
+Planning does not glob `ideas/idea_*.json`; stale archive records are ignored
+unless the live index has an active, hash-verified entry for them. Full
+`IdeaRecord` JSON files remain immutable archive records. Live index entries
+carry the current lifecycle status, catalog visibility, replacement or
+supersession metadata, full-record path, full-record persisted-byte hash,
+compact-summary hash, and inclusion reason consumed by planning.
+
 Bounded context budgets are measured in explicit units, never only item counts.
 Every bounded section must report:
 

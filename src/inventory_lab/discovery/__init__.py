@@ -32,6 +32,10 @@ from .human_interaction import (
 )
 from .ideas import (
     DiscoverySuggestResult,
+    IdeaCatalog,
+    IdeaCatalogEntry,
+    IdeaCatalogSelection,
+    catalog_visibility_for_status,
     create_idea_record,
     load_idea_records,
     run_discover_suggest,
@@ -169,6 +173,9 @@ __all__ = [
     "ExperimentTreeStore",
     "HumanDecisionRecord",
     "HumanDecisionResult",
+    "IdeaCatalog",
+    "IdeaCatalogEntry",
+    "IdeaCatalogSelection",
     "IdeaCombinationPlan",
     "IdeaRecord",
     "LiveNatOpenCodeSmokeResult",
@@ -205,6 +212,7 @@ __all__ = [
     "build_experiment_tree_from_runner",
     "build_opencode_argv",
     "candidate_evidence_from_runner_node",
+    "catalog_visibility_for_status",
     "create_idea_record",
     "create_nat_trace_record",
     "decode_candidate_action",

@@ -18,7 +18,7 @@ from typing import Any
 from .artifacts import DiscoveryArtifactStore, read_json_artifact
 from .constants import OPENCODE_REQUIRED_CODING_PROFILE
 from .evaluator import load_discovery_config, load_seed_bundle
-from .ideas import idea_record_path, load_idea_records
+from .ideas import IdeaCatalog, idea_record_path
 from .models import BaselineEvidencePack, CodingTaskPacket, IdeaRecord, SelectorDecision
 from .prompts import (
     build_coding_prompt_artifact,
@@ -61,7 +61,14 @@ def write_task_packet_for_selector_decision(
     hidden_seed_ids = load_seed_bundle(discovery_config.seeds.promotion).seed_ids
     store = DiscoveryArtifactStore(run_dir)
     decision = selector_decision or _require_latest_selector_decision(run_dir)
-    available_ideas = list(ideas) if ideas is not None else load_idea_records(run_dir)
+    if ideas is not None:
+        available_ideas = list(ideas)
+    else:
+        available_ideas = IdeaCatalog(run_dir).records_for_ids(
+            decision.selected_idea_ids,
+            max_items=max(1, len(decision.selected_idea_ids)),
+            budget=discovery_config.context_budgets.get("idea_catalog"),
+        ).ideas
     selected_ideas = _selected_ideas_for_decision(available_ideas, decision)
     _validate_candidate_local_boundary(
         selected_ideas,

@@ -60,6 +60,8 @@ Before resuming, inspect:
 
 - `manifest.json` for the original command, configs, seeds, hardware, candidate
   list, failures, prompts, traces, reports, and validation commands;
+- `ideas/index.jsonl` for the live idea catalog; planning uses active,
+  hash-verified index entries and ignores stale `ideas/idea_*.json` archives;
 - `search_controller.json` for stop conditions, batch decisions, and gate
   requests;
 - `throughput_summary.json` for failure rate, timeout rate, GPU visibility, and

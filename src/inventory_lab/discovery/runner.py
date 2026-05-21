@@ -46,7 +46,7 @@ from .experiment_tree import (
     review_experiment_tree,
     write_automated_review_report,
 )
-from .ideas import load_idea_records
+from .ideas import IdeaCatalog
 from .models import IdeaRecord, SelectorDecision
 from .nat_runner import NatWorkflowExecutorProtocol
 from .reproducibility import (
@@ -1438,7 +1438,17 @@ def _candidate_planning_context_for(
         return CandidatePlanningContext()
 
     combination_plan = load_latest_combination_plan(run_dir)
-    ideas = {idea.idea_id: idea for idea in load_idea_records(run_dir)}
+    selected_ids = list(decision.selected_idea_ids)
+    selected_ideas = (
+        IdeaCatalog(run_dir)
+        .records_for_ids(
+            selected_ids,
+            max_items=max(1, len(selected_ids)),
+            budget=discovery_config.context_budgets.get("idea_catalog"),
+        )
+        .ideas
+    )
+    ideas = {idea.idea_id: idea for idea in selected_ideas}
     idea_ids = tuple(decision.selected_idea_ids[:1])
     combination_plan_id: str | None = None
     ablation_arm_id: str | None = None

@@ -378,7 +378,7 @@ uv run inventory-lab discover-human-decision \
 Discovery outputs include:
 
 - `baseline/baseline_evidence_pack.json`
-- `ideas/*.json` and `ideas/index.jsonl`
+- immutable `ideas/*.json` archives and the live `ideas/index.jsonl` catalog
 - `selector/*.json`
 - `prompts/*.md` and `prompts/*.json`
 - `task_packets/*.json`

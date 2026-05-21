@@ -187,7 +187,11 @@ hash-addressed, seed-redacted packs instead of globbing raw historical archives.
 - Optional: `parent_idea_ids`, `compatible_idea_ids`, `conflicting_idea_ids`,
   `ablation_requirements`, `user_preference_tags`, `selector_notes`.
 - Hashes: `idea_hash`.
-- Paths: `ideas/<idea_id>.json`, append summary to `ideas/index.jsonl`.
+- Paths: immutable `ideas/<idea_id>.json`, plus a live `ideas/index.jsonl`
+  catalog entry with lifecycle status, catalog visibility, replacement or
+  supersession metadata, full-record persisted-byte hash, compact-summary hash,
+  and inclusion reason. Planning reads the live index through `IdeaCatalog`
+  rather than globbing all idea archives.
 - Seed redaction: may cite redacted aggregate evidence only; no hidden promotion
   seed IDs or hidden scenario paths.
 

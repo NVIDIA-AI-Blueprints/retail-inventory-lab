@@ -651,11 +651,11 @@ def discover_plan_candidates(
 def _interactive_idea_ids(run_dir: Path, idea_ids: list[str] | None) -> list[str]:
     if idea_ids:
         return idea_ids
-    from inventory_lab.discovery.ideas import load_idea_records
+    from inventory_lab.discovery.ideas import IdeaCatalog
 
-    ideas = load_idea_records(run_dir)
+    ideas = IdeaCatalog(run_dir).active_selection(max_items=10_000).ideas
     if not ideas:
-        raise ValueError(f"no idea artifacts found under {run_dir / 'ideas'}")
+        raise ValueError(f"no active ideas found in live index under {run_dir / 'ideas'}")
     console.print("Available ideas:")
     for idea in ideas:
         console.print(f"- {idea.idea_id}: {idea.novelty_diversity_tag}")

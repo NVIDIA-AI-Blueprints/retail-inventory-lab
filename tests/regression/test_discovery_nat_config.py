@@ -235,13 +235,20 @@ class MockNatExecutor:
             ]
             write_idea_records(store, ideas, hidden_seed_ids=hidden)
         elif config.purpose == "plan_candidates":
-            from inventory_lab.discovery.ideas import load_idea_records
+            from inventory_lab.discovery.ideas import IdeaCatalog
 
             store = DiscoveryArtifactStore(run_dir)
-            ideas = load_idea_records(run_dir)
-            requested = set((workflow_input or {}).get("idea_ids", []))
+            requested = list((workflow_input or {}).get("idea_ids", []))
+            catalog = IdeaCatalog(run_dir)
             if requested:
-                ideas = [idea for idea in ideas if idea.idea_id in requested]
+                ideas = catalog.records_for_ids(
+                    requested,
+                    max_items=max(1, len(requested)),
+                ).ideas
+            else:
+                ideas = catalog.active_selection(
+                    max_items=int((workflow_input or {}).get("idea_budget", 2)),
+                ).ideas
             user_preferences: dict[str, Any] = {
                 "prefer_tags": (workflow_input or {}).get("user_preference_tags", [])
             }

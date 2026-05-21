@@ -12,7 +12,7 @@ from .combination import (
     load_latest_combination_plan,
 )
 from .evaluator import load_discovery_config, load_seed_bundle
-from .ideas import idea_record_path, load_idea_records
+from .ideas import IdeaCatalog, IdeaCatalogSelection
 from .models import CodingTaskPacket, IdeaRecord, SelectorDecision
 from .nat_runner import (
     NatWorkflowExecutionResult,
@@ -40,6 +40,7 @@ class DiscoveryPlanCandidatesResult:
     task_packet_bundle: TaskPacketArtifactBundle | None
     nat_result: NatWorkflowExecutionResult
     interactive_selection_path: Path | None = None
+    idea_catalog_budget_report: dict[str, Any] | None = None
 
 
 def run_discover_plan_candidates(
@@ -65,9 +66,15 @@ def run_discover_plan_candidates(
     store = DiscoveryArtifactStore(run_dir)
     if interactive and not idea_ids:
         raise ValueError("interactive planning requires explicit idea_ids")
-    ideas = _selected_ideas(run_dir, idea_ids)
+    idea_selection = _selected_ideas(
+        run_dir,
+        idea_ids,
+        idea_budget=idea_budget,
+        context_budget=discovery_config.context_budgets.get("idea_catalog"),
+    )
+    ideas = idea_selection.ideas
     candidates = _candidate_evidence(run_dir)
-    input_artifact_ids = _input_artifact_ids(run_dir, ideas, candidates)
+    input_artifact_ids = _input_artifact_ids(run_dir, idea_selection, candidates)
     executor = nat_executor or NatWorkflowExecutor()
     nat_result = executor.run(
         nat_workflow_config or Path("configs/discovery/nat/plan_candidates.yaml"),
@@ -90,6 +97,7 @@ def run_discover_plan_candidates(
             "interactive": interactive,
             "user_preference_tags": user_preference_tags or [],
             "baseline_pack": str(baseline_pack) if baseline_pack is not None else None,
+            "idea_catalog_budget_report": idea_selection.budget_report,
         },
     )
     decision = _require_nat_selector_decision(run_dir)
@@ -117,21 +125,33 @@ def run_discover_plan_candidates(
         combination_plan_path=combination_plan_path,
         task_packet_bundle=task_packet_bundle,
         interactive_selection_path=interactive_selection_path,
+        idea_catalog_budget_report=idea_selection.budget_report,
         nat_result=nat_result,
     )
 
 
-def _selected_ideas(run_dir: Path, idea_ids: list[str] | None) -> list[IdeaRecord]:
-    ideas = load_idea_records(run_dir)
+def _selected_ideas(
+    run_dir: Path,
+    idea_ids: list[str] | None,
+    *,
+    idea_budget: int,
+    context_budget: Any | None,
+) -> IdeaCatalogSelection:
+    catalog = IdeaCatalog(run_dir)
     if idea_ids:
-        requested = set(idea_ids)
-        ideas = [idea for idea in ideas if idea.idea_id in requested]
-        missing = sorted(requested - {idea.idea_id for idea in ideas})
-        if missing:
-            raise ValueError(f"requested idea IDs were not found: {missing}")
-    if not ideas:
-        raise ValueError(f"no idea artifacts found under {run_dir / 'ideas'}")
-    return ideas
+        selection = catalog.records_for_ids(
+            idea_ids,
+            max_items=idea_budget,
+            budget=context_budget,
+        )
+    else:
+        selection = catalog.active_selection(
+            max_items=idea_budget,
+            budget=context_budget,
+        )
+    if not selection.entries:
+        raise ValueError(f"no active ideas found in live index under {run_dir / 'ideas'}")
+    return selection
 
 
 def _candidate_evidence(run_dir: Path) -> list[Any]:
@@ -142,12 +162,16 @@ def _candidate_evidence(run_dir: Path) -> list[Any]:
     return [candidate_evidence_from_runner_node(node) for node in store.nodes if node.evaluated]
 
 
-def _input_artifact_ids(run_dir: Path, ideas: list[IdeaRecord], candidates: list[Any]) -> list[str]:
+def _input_artifact_ids(
+    run_dir: Path,
+    idea_selection: IdeaCatalogSelection,
+    candidates: list[Any],
+) -> list[str]:
     ids: list[str] = []
     store_path = run_dir / "candidate_store.json"
     if store_path.exists():
         ids.append(str(store_path))
-    ids.extend(str(run_dir / idea_record_path(idea)) for idea in ideas)
+    ids.extend(idea_selection.artifact_ids)
     for candidate in candidates:
         ids.extend(candidate.artifact_ids)
     return sorted(dict.fromkeys(ids))

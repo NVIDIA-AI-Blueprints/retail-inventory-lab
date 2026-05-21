@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,8 +18,11 @@ from inventory_lab.discovery.combination import (
     write_combination_plan,
 )
 from inventory_lab.discovery.ideas import (
+    IdeaCatalog,
     _load_indexed_idea_records,
     create_idea_record,
+    idea_index_compact_summary_hash,
+    idea_index_entry,
     write_idea_records,
 )
 from inventory_lab.discovery.models import IdeaRecord, SelectorDecision
@@ -76,6 +80,14 @@ def test_idea_artifacts_write_individual_records_and_index(tmp_path: Path) -> No
     assert store.read_json("ideas/idea_policy.json", IdeaRecord).idea_id == "idea_policy"
     index = json.loads((tmp_path / "ideas" / "index.json").read_text(encoding="utf-8"))
     assert [entry["idea_id"] for entry in index["ideas"]] == ["idea_policy", "idea_risk"]
+    for entry in index["ideas"]:
+        assert entry["lifecycle_status"] == entry["status"] == "proposed"
+        assert entry["catalog_visibility"] == "active"
+        assert entry["inclusion_reason"] == "active_idea_from_live_index"
+        assert entry["full_record_hash"]
+        assert entry["compact_summary_hash"] == idea_index_compact_summary_hash(entry)
+        assert entry["replacement_idea_id"] is None
+        assert entry["supersedes_idea_ids"] == []
     index_lines = (tmp_path / "ideas" / "index.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(index_lines) == 2
 
@@ -235,6 +247,9 @@ def test_discover_suggest_and_plan_candidates_write_planning_artifacts(tmp_path:
     assert plan.selector_decision.selected_idea_ids
     assert plan.task_packet_bundle is not None
     assert "999991" not in plan.selector_decision_path.read_text(encoding="utf-8")
+    assert plan.idea_catalog_budget_report is not None
+    assert plan.idea_catalog_budget_report["included_count"] == 3
+    assert plan.idea_catalog_budget_report["inclusion_reason"] == "active_idea_from_live_index"
 
 
 def _candidate(
@@ -311,8 +326,9 @@ def test_indexed_idea_records_resolve_relative_paths_under_run_root(
         encoding="utf-8",
     )
     index_path = run_ideas_dir / "index.jsonl"
+    entry = _catalog_entry_for_idea(run_dir, fresh, Path("ideas") / target_name)
     index_path.write_text(
-        json.dumps({"idea_id": fresh.idea_id, "path": f"ideas/{target_name}"}) + "\n",
+        json.dumps(entry, sort_keys=True) + "\n",
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
@@ -321,6 +337,155 @@ def test_indexed_idea_records_resolve_relative_paths_under_run_root(
 
     assert [idea.idea_id for idea in ideas] == [fresh.idea_id]
     assert paths == [run_ideas_dir / target_name]
+
+
+def test_planning_uses_live_catalog_not_stale_archive_records(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir = tmp_path / "run"
+    store = DiscoveryArtifactStore(run_dir)
+    active = _idea("idea_active", tag="active_catalog")
+    stale = _idea("idea_stale_archive_only", tag="stale_archive")
+    write_idea_records(store, [active], hidden_seed_ids=[999_991])
+    store.write_json("ideas/idea_stale_archive_only.json", stale, hidden_seed_ids=[999_991])
+
+    catalog = IdeaCatalog(run_dir)
+    selection = catalog.active_selection(max_items=10)
+    plan = run_discover_plan_candidates(
+        config,
+        run_dir=run_dir,
+        idea_budget=10,
+        candidate_budget=1,
+        combine=False,
+        nat_executor=MockNatExecutor(),
+    )
+
+    assert [idea.idea_id for idea in selection.ideas] == ["idea_active"]
+    assert plan.selector_decision.selected_idea_ids == ["idea_active"]
+    assert all(
+        "idea_stale_archive_only" not in artifact_id
+        for trace in plan.nat_result.traces
+        for artifact_id in trace.input_artifact_ids
+    )
+
+
+def test_explicit_idea_id_fails_closed_for_inactive_and_missing_ids(
+    tmp_path: Path,
+) -> None:
+    run_dir = tmp_path / "run"
+    store = DiscoveryArtifactStore(run_dir)
+    active = _idea("idea_active", tag="active_catalog")
+    inactive = _idea("idea_inactive", tag="inactive_catalog", status="rejected")
+    write_idea_records(store, [active, inactive], hidden_seed_ids=[999_991])
+    catalog = IdeaCatalog(run_dir)
+
+    selected_ids = [
+        idea.idea_id
+        for idea in catalog.records_for_ids(["idea_active"], max_items=1).ideas
+    ]
+    assert selected_ids == ["idea_active"]
+    with pytest.raises(ValueError, match="inactive"):
+        catalog.records_for_ids(["idea_inactive"], max_items=1)
+    with pytest.raises(ValueError, match="not found"):
+        catalog.records_for_ids(["idea_missing"], max_items=1)
+
+
+def test_explicit_idea_id_fails_closed_for_hash_and_path_mismatches(
+    tmp_path: Path,
+) -> None:
+    run_dir = tmp_path / "run"
+    store = DiscoveryArtifactStore(run_dir)
+    idea = _idea("idea_hash_checked", tag="hash_checked")
+    write_idea_records(store, [idea], hidden_seed_ids=[999_991])
+    index_path = run_dir / "ideas" / "index.jsonl"
+    original = json.loads(index_path.read_text(encoding="utf-8"))
+
+    bad_full_hash = dict(original)
+    bad_full_hash["full_record_hash"] = "0" * 64
+    bad_full_hash["compact_summary_hash"] = idea_index_compact_summary_hash(bad_full_hash)
+    index_path.write_text(json.dumps(bad_full_hash, sort_keys=True) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="full-record hash mismatch"):
+        IdeaCatalog(run_dir).records_for_ids([idea.idea_id], max_items=1)
+
+    bad_compact_hash = dict(original)
+    bad_compact_hash["compact_summary_hash"] = "1" * 64
+    index_path.write_text(json.dumps(bad_compact_hash, sort_keys=True) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="compact_summary_hash mismatch"):
+        IdeaCatalog(run_dir).records_for_ids([idea.idea_id], max_items=1)
+
+    bad_path = dict(original)
+    bad_path["path"] = "../outside.json"
+    bad_path["compact_summary_hash"] = idea_index_compact_summary_hash(bad_path)
+    index_path.write_text(json.dumps(bad_path, sort_keys=True) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="path traversal"):
+        IdeaCatalog(run_dir).records_for_ids([idea.idea_id], max_items=1)
+
+
+def test_explicit_idea_id_fails_closed_for_malformed_and_superseded_index_entries(
+    tmp_path: Path,
+) -> None:
+    run_dir = tmp_path / "run"
+    store = DiscoveryArtifactStore(run_dir)
+    idea = _idea("idea_superseded", tag="superseded")
+    write_idea_records(store, [idea], hidden_seed_ids=[999_991])
+    index_path = run_dir / "ideas" / "index.jsonl"
+    original = json.loads(index_path.read_text(encoding="utf-8"))
+
+    malformed = dict(original)
+    malformed.pop("catalog_visibility")
+    index_path.write_text(json.dumps(malformed, sort_keys=True) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="malformed idea index entry"):
+        IdeaCatalog(run_dir)
+
+    superseded = dict(original)
+    superseded["catalog_visibility"] = "inactive"
+    superseded["inclusion_reason"] = "inactive_superseded_by_replacement"
+    superseded["replacement_idea_id"] = "idea_replacement"
+    superseded["compact_summary_hash"] = idea_index_compact_summary_hash(superseded)
+    index_path.write_text(json.dumps(superseded, sort_keys=True) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="inactive"):
+        IdeaCatalog(run_dir).records_for_ids([idea.idea_id], max_items=1)
+
+
+def test_large_idea_catalog_planning_input_is_bounded(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    raw = yaml.safe_load(config.read_text(encoding="utf-8"))
+    raw["context_budgets"] = {
+        "idea_catalog": {
+            "max_items": 5,
+            "max_chars_per_item": 256,
+            "max_total_chars": 1400,
+            "max_bytes": 4096,
+        }
+    }
+    _write_yaml(config, raw)
+    run_dir = tmp_path / "run"
+    store = DiscoveryArtifactStore(run_dir)
+    ideas = [_idea(f"idea_bulk_{idx:03d}", tag=f"tag_{idx:03d}") for idx in range(40)]
+    write_idea_records(store, ideas, hidden_seed_ids=[999_991])
+
+    plan = run_discover_plan_candidates(
+        config,
+        run_dir=run_dir,
+        idea_budget=40,
+        candidate_budget=1,
+        combine=False,
+        nat_executor=MockNatExecutor(),
+    )
+
+    report = plan.idea_catalog_budget_report
+    assert report is not None
+    assert report["raw_source_count"] == 40
+    assert report["included_count"] == 5
+    assert report["omitted_count"] == 35
+    assert report["emitted_chars"] <= report["max_total_chars"]
+    assert report["emitted_bytes"] <= report["max_bytes"]
+    trace_idea_artifacts = [
+        artifact_id
+        for trace in plan.nat_result.traces
+        for artifact_id in trace.input_artifact_ids
+        if artifact_id.startswith("ideas/idea_bulk_")
+    ]
+    assert len(set(trace_idea_artifacts)) == 5
 
 
 def test_idea_index_paths_are_run_relative_for_relative_run_dir(
@@ -341,6 +506,19 @@ def test_idea_index_paths_are_run_relative_for_relative_run_dir(
     assert written_paths == [run_dir / "ideas" / f"{idea.idea_id}.json"]
     assert [loaded.idea_id for loaded in loaded_ideas] == [idea.idea_id]
     assert loaded_paths == written_paths
+
+
+def _catalog_entry_for_idea(
+    run_dir: Path,
+    idea: IdeaRecord,
+    relative_path: Path,
+) -> dict[str, object]:
+    full_record_hash = hashlib.sha256((run_dir / relative_path).read_bytes()).hexdigest()
+    return idea_index_entry(
+        idea,
+        relative_path,
+        full_record_hash=full_record_hash,
+    )
 
 
 def _write_yaml(path: Path, payload: dict) -> Path:

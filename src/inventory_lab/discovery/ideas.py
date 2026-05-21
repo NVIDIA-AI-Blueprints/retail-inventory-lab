@@ -17,9 +17,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .artifacts import DiscoveryArtifactStore
+from .artifacts import DiscoveryArtifactStore, assert_no_hidden_seed_leaks, json_ready
 from .evaluator import load_discovery_config, load_seed_bundle
-from .models import IdeaRecord, IdeaStatus
+from .models import CatalogVisibility, IdeaRecord, IdeaStatus
 from .nat_runner import (
     NatWorkflowExecutionResult,
     NatWorkflowExecutor,
@@ -27,6 +27,31 @@ from .nat_runner import (
 )
 
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9_]+")
+_ACTIVE_IDEA_STATUSES = {"proposed", "selected", "combined", "implemented"}
+_INACTIVE_IDEA_STATUSES = {"rejected", "archived"}
+_IDEA_STATUSES = _ACTIVE_IDEA_STATUSES | _INACTIVE_IDEA_STATUSES
+_CATALOG_VISIBILITIES = {"active", "inactive"}
+_IDEA_INDEX_REQUIRED_FIELDS = {
+    "schema_version",
+    "idea_id",
+    "status",
+    "lifecycle_status",
+    "catalog_visibility",
+    "inclusion_reason",
+    "source",
+    "novelty_diversity_tag",
+    "risk",
+    "mutation_surface",
+    "prior_evidence_artifact_ids",
+    "idea_hash",
+    "path",
+    "full_record_hash",
+    "compact_summary_hash",
+    "replacement_idea_id",
+    "supersedes_idea_ids",
+}
+_IDEA_INDEX_ALLOWED_FIELDS = set(_IDEA_INDEX_REQUIRED_FIELDS)
+_COMPACT_SUMMARY_HASH_FIELD = "compact_summary_hash"
 
 
 @dataclass(frozen=True)
@@ -38,6 +63,108 @@ class DiscoverySuggestResult:
     idea_paths: list[Path]
     index_path: Path
     nat_result: NatWorkflowExecutionResult
+
+
+@dataclass(frozen=True)
+class IdeaCatalogEntry:
+    """Validated live-index entry plus its immutable full idea record."""
+
+    idea: IdeaRecord
+    relative_path: Path
+    absolute_path: Path
+    line_number: int
+    lifecycle_status: IdeaStatus
+    catalog_visibility: CatalogVisibility
+    inclusion_reason: str
+    full_record_hash: str
+    compact_summary_hash: str
+    replacement_idea_id: str | None
+    supersedes_idea_ids: tuple[str, ...]
+    raw_entry: dict[str, Any]
+
+    @property
+    def idea_id(self) -> str:
+        return self.idea.idea_id
+
+    @property
+    def artifact_id(self) -> str:
+        return self.relative_path.as_posix()
+
+
+@dataclass(frozen=True)
+class IdeaCatalogSelection:
+    """Bounded idea-catalog selection for planning input."""
+
+    entries: list[IdeaCatalogEntry]
+    budget_report: dict[str, Any]
+
+    @property
+    def ideas(self) -> list[IdeaRecord]:
+        return [entry.idea for entry in self.entries]
+
+    @property
+    def artifact_ids(self) -> list[str]:
+        return [entry.artifact_id for entry in self.entries]
+
+
+class IdeaCatalog:
+    """Authoritative run-local live idea catalog backed by ``ideas/index.jsonl``."""
+
+    def __init__(self, root: Path, *, index_path: Path | None = None) -> None:
+        self.root = root
+        self.index_path = index_path or root / "ideas" / "index.jsonl"
+        self.entries = _load_catalog_entries(root, self.index_path)
+
+    def active_selection(
+        self,
+        *,
+        max_items: int,
+        budget: Any | None = None,
+    ) -> IdeaCatalogSelection:
+        """Return active ideas from the live index under explicit context budgets."""
+        return _bounded_catalog_selection(
+            self.entries,
+            max_items=max_items,
+            budget=budget,
+            inclusion_reason="active_idea_from_live_index",
+        )
+
+    def records_for_ids(
+        self,
+        idea_ids: Sequence[str],
+        *,
+        max_items: int,
+        budget: Any | None = None,
+    ) -> IdeaCatalogSelection:
+        """Return explicitly requested active ideas, failing closed on catalog issues."""
+        requested = list(dict.fromkeys(idea_ids))
+        if not requested:
+            raise ValueError("explicit idea selection requires at least one idea_id")
+        effective_max_items = _budget_max_items(max_items, budget)
+        if len(requested) > effective_max_items:
+            raise ValueError(
+                f"requested {len(requested)} idea IDs, exceeding idea catalog budget "
+                f"{effective_max_items}"
+            )
+        by_id = {entry.idea_id: entry for entry in self.entries}
+        missing = sorted(idea_id for idea_id in requested if idea_id not in by_id)
+        if missing:
+            raise ValueError(f"requested idea IDs were not found in live index: {missing}")
+        inactive = [
+            idea_id
+            for idea_id in requested
+            if by_id[idea_id].catalog_visibility != "active"
+        ]
+        if inactive:
+            raise ValueError(f"requested idea IDs are inactive in live index: {inactive}")
+        selected = [by_id[idea_id] for idea_id in requested]
+        return _bounded_catalog_selection(
+            selected,
+            max_items=max_items,
+            budget=budget,
+            raw_source_count=len(self.entries),
+            inclusion_reason="explicit_active_idea_from_live_index",
+        )
 
 
 def run_discover_suggest(
@@ -236,15 +363,16 @@ def write_idea_record(
 ) -> Path:
     """Write one idea and append its compact index entry."""
     relative_path = idea_record_path(idea)
-    path = store.write_json(
+    path = _write_immutable_idea_json(
+        store,
         relative_path,
         idea,
         hidden_seed_ids=hidden_seed_ids,
-        scan_for_seed_leaks=True,
     )
+    full_record_hash = _path_sha256(path)
     store.append_jsonl(
         "ideas/index.jsonl",
-        idea_index_entry(idea, relative_path),
+        idea_index_entry(idea, relative_path, full_record_hash=full_record_hash),
         hidden_seed_ids=hidden_seed_ids,
         scan_for_seed_leaks=True,
     )
@@ -262,18 +390,22 @@ def write_idea_records(
     relative_paths: list[Path] = []
     for idea in ideas:
         relative_path = idea_record_path(idea)
-        path = store.write_json(
+        path = _write_immutable_idea_json(
+            store,
             relative_path,
             idea,
             hidden_seed_ids=hidden_seed_ids,
-            scan_for_seed_leaks=True,
         )
         paths.append(path)
         relative_paths.append(relative_path)
 
     index_entries = [
-        idea_index_entry(idea, relative_path)
-        for idea, relative_path in zip(ideas, relative_paths, strict=True)
+        idea_index_entry(
+            idea,
+            relative_path,
+            full_record_hash=_path_sha256(path),
+        )
+        for idea, relative_path, path in zip(ideas, relative_paths, paths, strict=True)
     ]
     store.write_json(
         "ideas/index.json",
@@ -283,6 +415,11 @@ def write_idea_records(
     )
     index_path = store.path_for("ideas/index.jsonl")
     index_path.parent.mkdir(parents=True, exist_ok=True)
+    assert_no_hidden_seed_leaks(
+        {"ideas": index_entries},
+        hidden_seed_ids=hidden_seed_ids,
+        artifact_name=index_path.name,
+    )
     with index_path.open("w", encoding="utf-8") as handle:
         for entry in index_entries:
             handle.write(json.dumps(entry, sort_keys=True))
@@ -290,12 +427,29 @@ def write_idea_records(
     return paths
 
 
-def idea_index_entry(idea: IdeaRecord, path: Path) -> dict[str, Any]:
+def idea_index_entry(
+    idea: IdeaRecord,
+    path: Path,
+    *,
+    full_record_hash: str,
+    catalog_visibility: CatalogVisibility | None = None,
+    replacement_idea_id: str | None = None,
+    supersedes_idea_ids: Sequence[str] = (),
+    inclusion_reason: str | None = None,
+) -> dict[str, Any]:
     """Return the compact JSONL/index entry for one idea."""
-    return {
+    visibility = catalog_visibility or catalog_visibility_for_status(idea.status)
+    reason = inclusion_reason or _default_inclusion_reason(
+        lifecycle_status=idea.status,
+        catalog_visibility=visibility,
+    )
+    entry: dict[str, Any] = {
         "schema_version": 1,
         "idea_id": idea.idea_id,
         "status": idea.status,
+        "lifecycle_status": idea.status,
+        "catalog_visibility": visibility,
+        "inclusion_reason": reason,
         "source": idea.source,
         "novelty_diversity_tag": idea.novelty_diversity_tag,
         "risk": idea.risk,
@@ -303,7 +457,19 @@ def idea_index_entry(idea: IdeaRecord, path: Path) -> dict[str, Any]:
         "prior_evidence_artifact_ids": list(idea.prior_evidence_artifact_ids),
         "idea_hash": idea.idea_hash,
         "path": str(path),
+        "full_record_hash": full_record_hash,
+        "replacement_idea_id": replacement_idea_id,
+        "supersedes_idea_ids": list(supersedes_idea_ids),
     }
+    entry["compact_summary_hash"] = idea_index_compact_summary_hash(entry)
+    return entry
+
+
+def catalog_visibility_for_status(status: IdeaStatus) -> CatalogVisibility:
+    """Return the default planning visibility for an idea lifecycle status."""
+    if status in _ACTIVE_IDEA_STATUSES:
+        return "active"
+    return "inactive"
 
 
 def load_idea_records(root: Path) -> list[IdeaRecord]:
@@ -320,30 +486,320 @@ def load_idea_records(root: Path) -> list[IdeaRecord]:
 
 def _load_indexed_idea_records(root: Path, index_path: Path) -> tuple[list[IdeaRecord], list[Path]]:
     """Load idea records referenced by the refreshed suggest-step index."""
-    records: list[IdeaRecord] = []
-    paths: list[Path] = []
+    catalog = IdeaCatalog(root, index_path=index_path)
+    return (
+        [entry.idea for entry in catalog.entries],
+        [entry.absolute_path for entry in catalog.entries],
+    )
+
+
+def _load_catalog_entries(root: Path, index_path: Path) -> list[IdeaCatalogEntry]:
+    if not index_path.exists():
+        raise ValueError(f"live idea index is missing: {index_path}")
+    latest_by_id: dict[str, IdeaCatalogEntry] = {}
     for line_number, line in enumerate(index_path.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
             continue
-        entry = json.loads(line)
-        raw_path = entry.get("path")
-        if not isinstance(raw_path, str) or not raw_path:
-            raise ValueError(f"ideas/index.jsonl line {line_number} is missing a path")
-        path = Path(raw_path)
-        if not path.is_absolute():
-            path = root / path
-        if not path.exists():
-            raise ValueError(f"ideas/index.jsonl line {line_number} references missing {raw_path}")
-        record = IdeaRecord.model_validate(json.loads(path.read_text(encoding="utf-8")))
-        indexed_id = entry.get("idea_id")
-        if indexed_id is not None and indexed_id != record.idea_id:
+        latest_by_id[_require_idea_id(line, index_path=index_path, line_number=line_number)] = (
+            _catalog_entry_from_index_line(root, index_path, line, line_number)
+        )
+    return sorted(latest_by_id.values(), key=lambda entry: entry.line_number)
+
+
+def _require_idea_id(line: str, *, index_path: Path, line_number: int) -> str:
+    try:
+        raw = json.loads(line)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{index_path}:{line_number} is not valid JSON") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"{index_path}:{line_number} must contain an object")
+    idea_id = raw.get("idea_id")
+    if not isinstance(idea_id, str) or not idea_id.strip():
+        raise ValueError(f"{index_path}:{line_number} is missing non-empty idea_id")
+    return idea_id
+
+
+def _catalog_entry_from_index_line(
+    root: Path,
+    index_path: Path,
+    line: str,
+    line_number: int,
+) -> IdeaCatalogEntry:
+    try:
+        raw = json.loads(line)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{index_path}:{line_number} is not valid JSON") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"{index_path}:{line_number} must contain an object")
+    _validate_index_entry_shape(raw, index_path=index_path, line_number=line_number)
+    expected_compact_hash = idea_index_compact_summary_hash(raw)
+    if raw["compact_summary_hash"] != expected_compact_hash:
+        raise ValueError(
+            f"{index_path}:{line_number} compact_summary_hash mismatch for "
+            f"{raw['idea_id']!r}"
+        )
+    relative_path, absolute_path = _resolve_catalog_relative_path(
+        root,
+        raw["path"],
+        index_path=index_path,
+        line_number=line_number,
+    )
+    actual_full_hash = _path_sha256(absolute_path)
+    if raw["full_record_hash"] != actual_full_hash:
+        raise ValueError(
+            f"{index_path}:{line_number} full-record hash mismatch for {raw['idea_id']!r}"
+        )
+    try:
+        record = IdeaRecord.model_validate(json.loads(absolute_path.read_text(encoding="utf-8")))
+    except Exception as exc:
+        raise ValueError(
+            f"{index_path}:{line_number} references malformed idea record {raw['path']!r}"
+        ) from exc
+    if record.idea_id != raw["idea_id"]:
+        raise ValueError(
+            f"{index_path}:{line_number} references {raw['idea_id']!r} "
+            f"but {raw['path']!r} contains {record.idea_id!r}"
+        )
+    if record.idea_hash != raw["idea_hash"]:
+        raise ValueError(
+            f"{index_path}:{line_number} idea_hash mismatch for {raw['idea_id']!r}"
+        )
+    return IdeaCatalogEntry(
+        idea=record,
+        relative_path=relative_path,
+        absolute_path=absolute_path,
+        line_number=line_number,
+        lifecycle_status=raw["lifecycle_status"],
+        catalog_visibility=raw["catalog_visibility"],
+        inclusion_reason=raw["inclusion_reason"],
+        full_record_hash=raw["full_record_hash"],
+        compact_summary_hash=raw["compact_summary_hash"],
+        replacement_idea_id=raw["replacement_idea_id"],
+        supersedes_idea_ids=tuple(raw["supersedes_idea_ids"]),
+        raw_entry=dict(raw),
+    )
+
+
+def _validate_index_entry_shape(
+    raw: dict[str, Any],
+    *,
+    index_path: Path,
+    line_number: int,
+) -> None:
+    keys = set(raw)
+    missing = sorted(_IDEA_INDEX_REQUIRED_FIELDS - keys)
+    unknown = sorted(keys - _IDEA_INDEX_ALLOWED_FIELDS)
+    if missing or unknown:
+        details = []
+        if missing:
+            details.append(f"missing {missing}")
+        if unknown:
+            details.append(f"unknown {unknown}")
+        raise ValueError(
+            f"{index_path}:{line_number} malformed idea index entry: {', '.join(details)}"
+        )
+    if raw["schema_version"] != 1:
+        raise ValueError(f"{index_path}:{line_number} schema_version must be 1")
+    for field in (
+        "idea_id",
+        "status",
+        "lifecycle_status",
+        "catalog_visibility",
+        "inclusion_reason",
+        "source",
+        "novelty_diversity_tag",
+        "risk",
+        "idea_hash",
+        "path",
+        "full_record_hash",
+        "compact_summary_hash",
+    ):
+        if not isinstance(raw[field], str) or not raw[field].strip():
+            raise ValueError(f"{index_path}:{line_number} field {field!r} must be non-empty text")
+    if raw["status"] != raw["lifecycle_status"]:
+        raise ValueError(f"{index_path}:{line_number} status and lifecycle_status must match")
+    if raw["lifecycle_status"] not in _IDEA_STATUSES:
+        raise ValueError(
+            f"{index_path}:{line_number} unknown lifecycle status {raw['lifecycle_status']!r}"
+        )
+    if raw["catalog_visibility"] not in _CATALOG_VISIBILITIES:
+        raise ValueError(
+            f"{index_path}:{line_number} unknown catalog visibility {raw['catalog_visibility']!r}"
+        )
+    for field in ("mutation_surface", "prior_evidence_artifact_ids", "supersedes_idea_ids"):
+        values = raw[field]
+        if not isinstance(values, list) or any(
+            not isinstance(item, str) or not item.strip() for item in values
+        ):
+            raise ValueError(f"{index_path}:{line_number} field {field!r} must be text list")
+    if not raw["mutation_surface"]:
+        raise ValueError(f"{index_path}:{line_number} mutation_surface must not be empty")
+    replacement = raw["replacement_idea_id"]
+    if replacement is not None and (not isinstance(replacement, str) or not replacement.strip()):
+        raise ValueError(f"{index_path}:{line_number} replacement_idea_id must be text or null")
+
+
+def _resolve_catalog_relative_path(
+    root: Path,
+    raw_path: str,
+    *,
+    index_path: Path,
+    line_number: int,
+) -> tuple[Path, Path]:
+    relative_path = Path(raw_path)
+    if relative_path.is_absolute() or ".." in relative_path.parts:
+        raise ValueError(f"{index_path}:{line_number} path traversal is not allowed: {raw_path!r}")
+    if not relative_path.parts or relative_path.parts[0] != "ideas":
+        raise ValueError(
+            f"{index_path}:{line_number} idea path must stay under ideas/: {raw_path!r}"
+        )
+    if relative_path.suffix != ".json" or relative_path.name in {"index.json", "index.jsonl"}:
+        raise ValueError(f"{index_path}:{line_number} idea path must reference an idea JSON record")
+    absolute_path = root / relative_path
+    if not absolute_path.exists():
+        raise ValueError(f"{index_path}:{line_number} references missing {raw_path}")
+    try:
+        absolute_path.resolve().relative_to(root.resolve())
+    except ValueError as exc:
+        raise ValueError(
+            f"{index_path}:{line_number} idea path escapes run directory: {raw_path!r}"
+        ) from exc
+    return relative_path, absolute_path
+
+
+def _bounded_catalog_selection(
+    entries: Sequence[IdeaCatalogEntry],
+    *,
+    max_items: int,
+    budget: Any | None,
+    inclusion_reason: str,
+    raw_source_count: int | None = None,
+) -> IdeaCatalogSelection:
+    budget_values = _catalog_budget_values(max_items=max_items, budget=budget)
+    candidates = [entry for entry in entries if entry.catalog_visibility == "active"]
+    selected: list[IdeaCatalogEntry] = []
+    emitted_chars = 0
+    emitted_bytes = 0
+    truncation_reason: str | None = None
+    for entry in candidates:
+        if len(selected) >= budget_values["max_items"]:
+            truncation_reason = "max_items"
+            break
+        full_summary_text = _catalog_context_summary_text(entry)
+        summary_text = full_summary_text[: budget_values["max_chars_per_item"]]
+        if len(summary_text) < len(full_summary_text):
+            truncation_reason = truncation_reason or "max_chars_per_item"
+        remaining_chars = budget_values["max_total_chars"] - emitted_chars
+        if remaining_chars <= 0:
+            truncation_reason = "max_total_chars"
+            break
+        summary_text = summary_text[:remaining_chars]
+        summary_bytes = len(summary_text.encode("utf-8"))
+        max_bytes = budget_values["max_bytes"]
+        if max_bytes is not None and emitted_bytes + summary_bytes > max_bytes:
+            truncation_reason = "max_bytes"
+            break
+        selected.append(entry)
+        emitted_chars += len(summary_text)
+        emitted_bytes += summary_bytes
+    raw_count = raw_source_count if raw_source_count is not None else len(entries)
+    if truncation_reason is None and len(selected) < len(candidates):
+        truncation_reason = "inactive_or_unselected"
+    budget_report = {
+        "max_items": budget_values["max_items"],
+        "max_chars_per_item": budget_values["max_chars_per_item"],
+        "max_total_chars": budget_values["max_total_chars"],
+        "max_bytes": budget_values["max_bytes"],
+        "raw_source_count": raw_count,
+        "included_count": len(selected),
+        "omitted_count": max(0, raw_count - len(selected)),
+        "emitted_chars": emitted_chars,
+        "emitted_bytes": emitted_bytes,
+        "truncation_reason": truncation_reason,
+        "inclusion_reason": inclusion_reason,
+    }
+    return IdeaCatalogSelection(entries=selected, budget_report=budget_report)
+
+
+def _catalog_budget_values(*, max_items: int, budget: Any | None) -> dict[str, int | None]:
+    effective_max_items = _budget_max_items(max_items, budget)
+    return {
+        "max_items": effective_max_items,
+        "max_chars_per_item": int(getattr(budget, "max_chars_per_item", 1200)),
+        "max_total_chars": int(getattr(budget, "max_total_chars", 12000)),
+        "max_bytes": getattr(budget, "max_bytes", None),
+    }
+
+
+def _budget_max_items(max_items: int, budget: Any | None) -> int:
+    if max_items <= 0:
+        raise ValueError("idea catalog max_items must be positive")
+    configured = int(getattr(budget, "max_items", max_items))
+    return min(max_items, configured)
+
+
+def _catalog_context_summary_text(entry: IdeaCatalogEntry) -> str:
+    payload = {
+        "idea_id": entry.idea_id,
+        "lifecycle_status": entry.lifecycle_status,
+        "catalog_visibility": entry.catalog_visibility,
+        "inclusion_reason": entry.inclusion_reason,
+        "novelty_diversity_tag": entry.idea.novelty_diversity_tag,
+        "risk": entry.idea.risk,
+        "mutation_surface": list(entry.idea.mutation_surface),
+        "full_record_path": entry.relative_path.as_posix(),
+        "full_record_hash": entry.full_record_hash,
+        "compact_summary_hash": entry.compact_summary_hash,
+    }
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"))
+
+
+def _write_immutable_idea_json(
+    store: DiscoveryArtifactStore,
+    relative_path: Path,
+    idea: IdeaRecord,
+    *,
+    hidden_seed_ids: Iterable[int],
+) -> Path:
+    path = store.path_for(relative_path)
+    data = json_ready(idea)
+    assert_no_hidden_seed_leaks(
+        data,
+        hidden_seed_ids=hidden_seed_ids,
+        artifact_name=path.name,
+    )
+    serialized = json.dumps(data, indent=2, sort_keys=True) + "\n"
+    if path.exists():
+        if path.read_text(encoding="utf-8") != serialized:
             raise ValueError(
-                f"ideas/index.jsonl line {line_number} references {indexed_id!r} "
-                f"but {path} contains {record.idea_id!r}"
+                f"idea archive record is immutable and already exists: {relative_path}"
             )
-        records.append(record)
-        paths.append(path)
-    return records, paths
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(serialized, encoding="utf-8")
+    return path
+
+
+def _default_inclusion_reason(
+    *,
+    lifecycle_status: IdeaStatus,
+    catalog_visibility: CatalogVisibility,
+) -> str:
+    if catalog_visibility == "active":
+        return "active_idea_from_live_index"
+    return f"inactive_{lifecycle_status}_idea_archived"
+
+
+def idea_index_compact_summary_hash(entry: dict[str, Any]) -> str:
+    """Hash the compact index payload excluding its self-referential hash field."""
+    compact_payload = {
+        key: value for key, value in entry.items() if key != _COMPACT_SUMMARY_HASH_FIELD
+    }
+    return _stable_hash(compact_payload)
+
+
+def _path_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _stable_hash(payload: dict[str, Any]) -> str:
@@ -359,7 +815,12 @@ def _slug(value: str) -> str:
 
 __all__ = [
     "DiscoverySuggestResult",
+    "IdeaCatalog",
+    "IdeaCatalogEntry",
+    "IdeaCatalogSelection",
+    "catalog_visibility_for_status",
     "create_idea_record",
+    "idea_index_compact_summary_hash",
     "idea_index_entry",
     "idea_record_path",
     "load_idea_records",

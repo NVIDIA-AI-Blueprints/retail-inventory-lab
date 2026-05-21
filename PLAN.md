@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 1 - Index-Driven Idea Catalog
+**Current Phase:** Phase 2 - Bounded Candidate Evidence Memory
 
 **Status:** pending
 
-**Next Phase:** Phase 2 - Bounded Candidate Evidence Memory
+**Next Phase:** Phase 3 - Context-Pack Planning Flow
 
-**Approval Gate:** Phase 1 is pending. It may be launched by explicit human
-approval or by a parent `/implement-whole-plan` coordinator; this Phase 0
+**Approval Gate:** Phase 2 is pending. It may be launched by explicit human
+approval or by a parent `/implement-whole-plan` coordinator; this Phase 1
 closeout does not start it.
 
 This roadmap fixes discovery LLM context growth by separating append-only
@@ -163,7 +163,7 @@ changing behavior.
 
 **Goal:** Make idea visibility explicit and deterministic.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
