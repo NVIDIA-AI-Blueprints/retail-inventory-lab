@@ -20,6 +20,7 @@ from inventory_lab.discovery.opencode_harness import (
     opencode_command_template_hash,
     run_opencode_harness,
 )
+from inventory_lab.discovery.prompts import stable_hash
 
 NOW = "2026-05-20T00:00:00+00:00"
 
@@ -120,6 +121,10 @@ class CandidatePolicy:
 
 
 def _task_packet() -> CodingTaskPacket:
+    api_contract = {"action_shape": "(B, |F|)"}
+    governance = {"no_simulator_semantic_changes": True}
+    evaluation = {"gate": "static_scan"}
+    context_hash = "hash-context-pack"
     return CodingTaskPacket(
         task_packet_id="task_001",
         created_at=NOW,
@@ -128,16 +133,53 @@ def _task_packet() -> CodingTaskPacket:
         selector_decision_id="selector_001",
         baseline_pack_id="baseline_pack_001",
         allowed_mutation_surface=["candidate_policy"],
-        candidate_api_contract={"action_shape": "(B, |F|)"},
+        candidate_api_contract=api_contract,
         candidate_metadata_template={"family": "direct_policy"},
         expected_outputs={"candidate_file": "candidate.py"},
         artifact_output_dir="candidates/task_001",
         review_gate_requirements={"static_scan": True},
-        evaluation_plan={"gate": "static_scan"},
-        governance_constraints={"no_simulator_semantic_changes": True},
+        evaluation_plan=evaluation,
+        governance_constraints=governance,
         task_packet_hash="hash-task",
         prompt_hash="hash-prompt",
-        input_artifact_hashes={"task_packets/task_001.json": "hash-task"},
+        input_artifact_hashes={
+            "context/context_pack.json": context_hash,
+            "task_packets/task_001.json": "hash-task",
+        },
+        context_pack_ref={
+            "context_pack_artifact_id": "context/context_pack.json",
+            "context_pack_id": "context_pack_001",
+            "context_pack_hash": context_hash,
+        },
+        contract_refs={
+            "candidate_api_contract": {
+                "version": "candidate_api_contract.v1",
+                "hash": stable_hash(api_contract),
+            },
+            "governance_constraints": {
+                "version": "governance_constraints.v1",
+                "hash": stable_hash(governance),
+            },
+            "evaluation_plan": {
+                "version": "evaluation_plan.v1",
+                "hash": stable_hash(evaluation),
+            },
+        },
+        budget_report={
+            "task_packet": {
+                "max_items": 16,
+                "max_chars_per_item": 1500,
+                "max_total_chars": 12000,
+                "max_bytes": 65536,
+                "raw_source_count": 5,
+                "included_count": 5,
+                "omitted_count": 0,
+                "emitted_chars": 1000,
+                "emitted_bytes": 1000,
+                "truncation_reason": None,
+                "inclusion_reason": "unit_test_task_packet",
+            }
+        },
         coding_agent_profile=OPENCODE_REQUIRED_CODING_PROFILE,
     )
 

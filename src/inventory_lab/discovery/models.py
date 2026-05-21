@@ -705,6 +705,12 @@ class CodingTaskPacket(BaseModel):
     task_packet_hash: str
     prompt_hash: str
     input_artifact_hashes: dict[str, str]
+    context_pack_ref: dict[str, Any] = Field(default_factory=dict)
+    context_pack_budget_report: dict[str, DiscoveryContextBudgetReport] = Field(
+        default_factory=dict
+    )
+    contract_refs: dict[str, Any] = Field(default_factory=dict)
+    budget_report: dict[str, DiscoveryContextBudgetReport] = Field(default_factory=dict)
     human_approval_id: str | None = None
     coding_agent_profile: str | None = None
     repair_context: dict[str, Any] | None = None

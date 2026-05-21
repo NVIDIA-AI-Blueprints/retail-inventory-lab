@@ -55,7 +55,7 @@ functions:
     permissions: [write_artifacts, write_task_packets, write_trace]
     input_model: NatTaskPacketInput
     output_model: NatTaskPacketOutput
-    input_artifact_kinds: [selector_decision, prompt]
+    input_artifact_kinds: [selector_decision, context_pack, prompt]
     output_artifact_kinds: [coding_task_packet, nat_trace]
 workflow:
   kind: sequential
@@ -82,7 +82,7 @@ workflow:
       agent_role: coding_task_packet_agent
       function: write_task_packet
       llm: coding_task_packet_agent
-      input_artifacts: [selector_decision, prompt]
+      input_artifacts: [selector_decision, context_pack, prompt]
       output_artifacts: [coding_task_packet, nat_trace]
 input_artifacts: [context_pack]
 output_artifacts: [selector_decision, prompt, coding_task_packet, nat_trace]

@@ -25,16 +25,20 @@ from inventory_lab.discovery.opencode_harness import (
     OpenCodeProcessRunner,
     opencode_command_template_hash,
 )
-from inventory_lab.discovery.task_packets import write_task_packet_for_selector_decision
+from inventory_lab.run import run_discover_plan_candidates
 from tests.regression.test_discovery_evaluator import (
     _default_candidate_metadata,
     _discovery_config,
 )
+from tests.regression.test_discovery_nat_config import MockNatExecutor
 from tests.regression.test_discovery_review import (
-    _single_policy_idea_selection,
     _zero_candidate_body,
 )
-from tests.regression.test_discovery_task_packets import NOW, _write_baseline_pack
+from tests.regression.test_discovery_task_packets import (
+    NOW,
+    _write_baseline_pack,
+    _write_ideas_and_selector,
+)
 
 
 @dataclass
@@ -298,16 +302,19 @@ def test_discover_implement_candidate_skips_review_when_opencode_generates_no_co
 def _task_packet_bundle(tmp_path: Path, config: Path):
     run_dir = tmp_path / "implementation_run"
     baseline_path = _write_baseline_pack(run_dir)
-    ideas, decision = _single_policy_idea_selection()
-    bundle = write_task_packet_for_selector_decision(
+    ideas, _decision = _write_ideas_and_selector(run_dir)
+    result = run_discover_plan_candidates(
         config,
         run_dir=run_dir,
-        ideas=ideas,
-        selector_decision=decision,
-        baseline_pack_path=baseline_path,
-        created_at=NOW,
+        idea_ids=[ideas[0].idea_id],
+        idea_budget=1,
+        candidate_budget=1,
+        combine=False,
+        baseline_pack=baseline_path,
+        nat_executor=MockNatExecutor(),
     )
-    return run_dir, bundle
+    assert result.task_packet_bundle is not None
+    return run_dir, result.task_packet_bundle
 
 
 def _candidate_metadata(task_packet: CodingTaskPacket) -> dict[str, Any]:

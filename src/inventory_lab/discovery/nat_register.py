@@ -22,14 +22,19 @@ from nat.cli.register_workflow import register_function
 from nat.data_models.function import FunctionBaseConfig
 from pydantic import ConfigDict, ValidationError
 
+from inventory_lab.config.discovery import DiscoveryContextBudgetConfig
+
 from .artifacts import DiscoveryArtifactStore
 from .constants import OPENCODE_REQUIRED_CODING_PROFILE
+from .context_pack import assert_context_pack_redacted, validate_context_pack_hash
 from .ideas import create_idea_record, write_idea_records
 from .models import (
     AnalysisReport,
     CandidateWorkspaceOutputSummary,
     ChampionPromotionArtifact,
     CodingTaskPacket,
+    DiscoveryContextBudgetReport,
+    DiscoveryContextPack,
     IdeaRecord,
     NatTraceRecord,
     OpenCodeJobManifest,
@@ -73,9 +78,32 @@ from .nat_tools import (
     write_nat_trace_record,
 )
 from .opencode_harness import OpenCodeHarnessConfig, opencode_command_template_hash
+from .seed_visibility import find_seed_id_leaks
 from .selector import write_selector_decision
 
 logger = logging.getLogger(__name__)
+
+_DEFAULT_NAT_TASK_PACKET_BUDGET = DiscoveryContextBudgetConfig(
+    max_items=16,
+    max_chars_per_item=1500,
+    max_total_chars=12000,
+    max_bytes=64 * 1024,
+)
+_DEFAULT_NAT_PROMPT_MARKDOWN_BUDGET = DiscoveryContextBudgetConfig(
+    max_items=16,
+    max_chars_per_item=1500,
+    max_total_chars=9000,
+    max_bytes=48 * 1024,
+)
+_DEFAULT_NAT_PROMPT_METADATA_BUDGET = DiscoveryContextBudgetConfig(
+    max_items=16,
+    max_chars_per_item=1200,
+    max_total_chars=8000,
+    max_bytes=48 * 1024,
+)
+_FORBIDDEN_PROMPT_METADATA_CONTEXT_KEYS = frozenset(
+    {"context", "idea_catalog", "candidate_evidence"}
+)
 
 
 class _StrictFunctionConfig(FunctionBaseConfig):
@@ -259,6 +287,20 @@ def _task_packet_from_nat_payload(
     }
     id_hash = _stable_nat_hash(id_payload)
     task_packet_id = f"task_{id_hash[:12]}"
+    context_pack_ref, context_pack_budget_report = _nat_context_pack_reference(payload)
+    resolved_context_pack_ref = dict(proposal.context_pack_ref) or context_pack_ref
+    resolved_context_pack_budget_report = (
+        dict(proposal.context_pack_budget_report) or context_pack_budget_report
+    )
+    resolved_contract_refs = dict(proposal.contract_refs) or _nat_contract_refs(
+        candidate_api=proposal.candidate_api_contract,
+        governance=proposal.governance_constraints,
+        evaluation=proposal.evaluation_plan,
+    )
+    input_artifact_hashes = dict(sorted(proposal.input_artifact_hashes.items()))
+    context_hash = resolved_context_pack_ref.get("context_pack_hash")
+    if isinstance(context_hash, str) and context_hash.strip():
+        input_artifact_hashes.setdefault("context/context_pack.json", context_hash.strip())
     task_packet_payload: dict[str, Any] = {
         "task_packet_id": task_packet_id,
         "created_at": created_at,
@@ -276,7 +318,11 @@ def _task_packet_from_nat_payload(
         "governance_constraints": dict(proposal.governance_constraints),
         "task_packet_hash": "pending",
         "prompt_hash": proposal.prompt_hash,
-        "input_artifact_hashes": dict(sorted(proposal.input_artifact_hashes.items())),
+        "input_artifact_hashes": input_artifact_hashes,
+        "context_pack_ref": resolved_context_pack_ref,
+        "context_pack_budget_report": resolved_context_pack_budget_report,
+        "contract_refs": resolved_contract_refs,
+        "budget_report": dict(proposal.budget_report),
         "human_approval_id": proposal.human_approval_id,
         "coding_agent_profile": proposal.coding_agent_profile,
         "repair_context": (
@@ -285,8 +331,260 @@ def _task_packet_from_nat_payload(
         "ablation_plan_id": proposal.ablation_plan_id,
         "combination_parent_ids": list(proposal.combination_parent_ids),
     }
-    task_packet_payload["task_packet_hash"] = _stable_nat_hash(task_packet_payload)
+    if not task_packet_payload["budget_report"]:
+        task_packet_payload = _finalize_nat_task_packet_budget(task_packet_payload)
+    else:
+        hash_payload = dict(task_packet_payload)
+        hash_payload["task_packet_hash"] = "pending"
+        task_packet_payload["task_packet_hash"] = _stable_nat_hash(hash_payload)
     return CodingTaskPacket.model_validate(task_packet_payload)
+
+
+def _nat_context_pack_reference(
+    payload: NatToolInputBase,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    try:
+        artifact_path = _first_artifact_ref_path(payload, "context_pack")
+    except ValueError:
+        return {}, {}
+    store = DiscoveryArtifactStore(Path(payload.run_dir))
+    pack = store.read_json(artifact_path, DiscoveryContextPack)
+    validate_context_pack_hash(pack)
+    assert_context_pack_redacted(
+        pack,
+        hidden_seed_ids=_hidden_seed_ids_for_payload(payload),
+    )
+    context_ref = {
+        "context_pack_artifact_id": artifact_path,
+        "context_pack_id": pack.context_pack_id,
+        "context_pack_hash": pack.context_pack_hash,
+        "hash_basis": pack.hash_basis,
+        "selected_idea_ids": [entry.idea_id for entry in pack.idea_catalog],
+        "candidate_evidence_pack_hashes": sorted(
+            {ref.evidence_pack_hash for ref in pack.candidate_evidence}
+        ),
+        "candidate_evidence_section_count": len(pack.candidate_evidence),
+    }
+    budget_report = {
+        section: report.model_dump(mode="json")
+        for section, report in pack.budget_report.items()
+    }
+    return context_ref, budget_report
+
+
+def _nat_contract_refs(
+    *,
+    candidate_api: dict[str, Any],
+    governance: dict[str, Any],
+    evaluation: dict[str, Any],
+) -> dict[str, dict[str, str]]:
+    return {
+        "candidate_api_contract": {
+            "version": "candidate_api_contract.v1",
+            "hash": _stable_nat_hash(candidate_api),
+        },
+        "governance_constraints": {
+            "version": "governance_constraints.v1",
+            "hash": _stable_nat_hash(governance),
+        },
+        "evaluation_plan": {
+            "version": "evaluation_plan.v1",
+            "hash": _stable_nat_hash(evaluation),
+        },
+    }
+
+
+def _finalize_nat_task_packet_budget(payload: dict[str, Any]) -> dict[str, Any]:
+    finalized = dict(payload)
+    source_count = (
+        len(finalized.get("idea_ids", []))
+        + (1 if finalized.get("context_pack_ref") else 0)
+        + len(finalized.get("contract_refs", {}))
+    )
+    source_count = max(1, source_count)
+    for _ in range(3):
+        report = _nat_budget_report_for_json(
+            finalized,
+            budget=_DEFAULT_NAT_TASK_PACKET_BUDGET,
+            raw_source_count=source_count,
+            included_count=source_count,
+            omitted_count=0,
+            inclusion_reason="compact_nat_task_packet_context_pack_and_contract_refs",
+        )
+        finalized["budget_report"] = {"task_packet": report.model_dump(mode="json")}
+        hash_payload = dict(finalized)
+        hash_payload["task_packet_hash"] = "pending"
+        finalized["task_packet_hash"] = _stable_nat_hash(hash_payload)
+    _assert_nat_budget_within_limits(
+        "task_packet",
+        DiscoveryContextBudgetReport.model_validate(finalized["budget_report"]["task_packet"]),
+    )
+    return finalized
+
+
+def _nat_budget_report_for_json(
+    payload: Any,
+    *,
+    budget: DiscoveryContextBudgetConfig,
+    raw_source_count: int,
+    included_count: int,
+    omitted_count: int,
+    inclusion_reason: str,
+) -> DiscoveryContextBudgetReport:
+    rendered = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return _nat_budget_report(
+        emitted_chars=len(rendered),
+        emitted_bytes=len(rendered.encode("utf-8")),
+        budget=budget,
+        raw_source_count=raw_source_count,
+        included_count=included_count,
+        omitted_count=omitted_count,
+        inclusion_reason=inclusion_reason,
+    )
+
+
+def _nat_budget_report_for_text(
+    text: str,
+    *,
+    budget: DiscoveryContextBudgetConfig,
+    raw_source_count: int,
+    included_count: int,
+    omitted_count: int,
+    inclusion_reason: str,
+) -> DiscoveryContextBudgetReport:
+    return _nat_budget_report(
+        emitted_chars=len(text),
+        emitted_bytes=len(text.encode("utf-8")),
+        budget=budget,
+        raw_source_count=raw_source_count,
+        included_count=included_count,
+        omitted_count=omitted_count,
+        inclusion_reason=inclusion_reason,
+    )
+
+
+def _nat_budget_report(
+    *,
+    emitted_chars: int,
+    emitted_bytes: int,
+    budget: DiscoveryContextBudgetConfig,
+    raw_source_count: int,
+    included_count: int,
+    omitted_count: int,
+    inclusion_reason: str,
+) -> DiscoveryContextBudgetReport:
+    truncation_reason: str | None = None
+    if included_count > budget.max_items:
+        truncation_reason = _append_nat_budget_reason(truncation_reason, "max_items")
+    if emitted_chars > budget.max_total_chars:
+        truncation_reason = _append_nat_budget_reason(truncation_reason, "max_total_chars")
+    max_bytes = budget.max_bytes
+    if max_bytes is not None and emitted_bytes > max_bytes:
+        truncation_reason = _append_nat_budget_reason(truncation_reason, "max_bytes")
+    return DiscoveryContextBudgetReport(
+        max_items=budget.max_items,
+        max_chars_per_item=budget.max_chars_per_item,
+        max_total_chars=budget.max_total_chars,
+        max_bytes=max_bytes,
+        raw_source_count=raw_source_count,
+        included_count=included_count,
+        omitted_count=omitted_count,
+        emitted_chars=emitted_chars,
+        emitted_bytes=emitted_bytes,
+        truncation_reason=truncation_reason,
+        inclusion_reason=inclusion_reason,
+    )
+
+
+def _append_nat_budget_reason(existing: str | None, reason: str) -> str:
+    if existing is None:
+        return reason
+    if reason in existing.split("+"):
+        return existing
+    return f"{existing}+{reason}"
+
+
+def _finalize_nat_prompt_metadata(
+    *,
+    prompt_text: str,
+    prompt_metadata: dict[str, Any],
+    context_pack_ref: dict[str, Any],
+    context_pack_budget_report: dict[str, Any],
+) -> dict[str, Any]:
+    forbidden = sorted(_FORBIDDEN_PROMPT_METADATA_CONTEXT_KEYS.intersection(prompt_metadata))
+    if forbidden:
+        raise ValueError(
+            "prompt metadata must cite compact context-pack refs instead of full context keys: "
+            f"{forbidden}"
+        )
+    finalized = dict(prompt_metadata)
+    finalized.setdefault("candidate_visible", True)
+    finalized["context_pack_ref"] = dict(finalized.get("context_pack_ref") or context_pack_ref)
+    finalized["context_pack_budget_report"] = dict(
+        finalized.get("context_pack_budget_report") or context_pack_budget_report
+    )
+    budget_report = dict(finalized.get("budget_report") or {})
+    budget_report["prompt_markdown"] = _nat_budget_report_for_text(
+        prompt_text,
+        budget=_DEFAULT_NAT_PROMPT_MARKDOWN_BUDGET,
+        raw_source_count=1,
+        included_count=1,
+        omitted_count=0,
+        inclusion_reason="nat_prompt_markdown",
+    ).model_dump(mode="json")
+    finalized["budget_report"] = budget_report
+    for _ in range(3):
+        report = _nat_budget_report_for_json(
+            finalized,
+            budget=_DEFAULT_NAT_PROMPT_METADATA_BUDGET,
+            raw_source_count=max(1, len(finalized)),
+            included_count=max(1, len(finalized)),
+            omitted_count=0,
+            inclusion_reason="nat_prompt_metadata_context_pack_and_contract_refs",
+        )
+        finalized["budget_report"] = {
+            **dict(finalized.get("budget_report") or {}),
+            "prompt_metadata": report.model_dump(mode="json"),
+        }
+    _assert_nat_budget_within_limits(
+        "prompt_markdown",
+        DiscoveryContextBudgetReport.model_validate(
+            finalized["budget_report"]["prompt_markdown"]
+        ),
+    )
+    _assert_nat_budget_within_limits(
+        "prompt_metadata",
+        DiscoveryContextBudgetReport.model_validate(
+            finalized["budget_report"]["prompt_metadata"]
+        ),
+    )
+    return finalized
+
+
+def _assert_nat_text_has_no_hidden_seed_leaks(
+    text: str,
+    *,
+    hidden_seed_ids: list[int],
+    artifact_name: str,
+) -> None:
+    leaked = find_seed_id_leaks(text, hidden_seed_ids)
+    if leaked:
+        raise ValueError(f"{artifact_name} leaked hidden promotion seed IDs: {leaked}")
+
+
+def _assert_nat_budget_within_limits(
+    section_name: str,
+    report: DiscoveryContextBudgetReport,
+) -> None:
+    failures: list[str] = []
+    if report.included_count > report.max_items:
+        failures.append(f"items {report.included_count} > {report.max_items}")
+    if report.emitted_chars > report.max_total_chars:
+        failures.append(f"chars {report.emitted_chars} > {report.max_total_chars}")
+    if report.max_bytes is not None and report.emitted_bytes > report.max_bytes:
+        failures.append(f"bytes {report.emitted_bytes} > {report.max_bytes}")
+    if failures:
+        raise ValueError(f"{section_name} exceeds configured NAT artifact budget: {failures}")
 
 
 def _review_record_from_nat_payload(
@@ -1719,23 +2017,34 @@ async def register_write_prompt_artifact(
     _builder: Builder,
 ) -> Any:
     async def _run(payload: NatPromptArtifactInput) -> NatPromptArtifactOutput:
-        prompt_dir = Path(payload.run_dir) / "prompts"
-        prompt_dir.mkdir(parents=True, exist_ok=True)
+        store = DiscoveryArtifactStore(Path(payload.run_dir))
+        hidden_seed_ids = _hidden_seed_ids_for_payload(payload)
+        context_pack_ref, context_pack_budget_report = _nat_context_pack_reference(payload)
         prompt_text = payload.prompt_markdown + "\n"
         prompt_hash = _prompt_markdown_artifact_hash(prompt_text)
-        (prompt_dir / f"{payload.prompt_id}.md").write_text(prompt_text, encoding="utf-8")
-        (prompt_dir / f"{payload.prompt_id}.json").write_text(
-            json.dumps(
-                {
-                    **payload.prompt_metadata,
-                    "prompt_id": payload.prompt_id,
-                    "prompt_hash": prompt_hash,
-                },
-                indent=2,
-                sort_keys=True,
-            )
-            + "\n",
-            encoding="utf-8",
+        _assert_nat_text_has_no_hidden_seed_leaks(
+            prompt_text,
+            hidden_seed_ids=hidden_seed_ids,
+            artifact_name=f"{payload.prompt_id}.md",
+        )
+        prompt_metadata = _finalize_nat_prompt_metadata(
+            prompt_text=prompt_text,
+            prompt_metadata={
+                **payload.prompt_metadata,
+                "prompt_id": payload.prompt_id,
+                "prompt_hash": prompt_hash,
+            },
+            context_pack_ref=context_pack_ref,
+            context_pack_budget_report=context_pack_budget_report,
+        )
+        prompt_path = store.path_for(Path("prompts") / f"{payload.prompt_id}.md")
+        prompt_path.parent.mkdir(parents=True, exist_ok=True)
+        prompt_path.write_text(prompt_text, encoding="utf-8")
+        store.write_json(
+            Path("prompts") / f"{payload.prompt_id}.json",
+            prompt_metadata,
+            hidden_seed_ids=hidden_seed_ids,
+            scan_for_seed_leaks=True,
         )
         return NatPromptArtifactOutput(
             prompt_id=payload.prompt_id,

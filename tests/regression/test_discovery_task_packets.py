@@ -112,6 +112,47 @@ def test_plan_candidates_writes_prompt_and_task_packet(tmp_path: Path) -> None:
         result.selector_decision.selector_decision_id
     )
     assert result.task_packet_bundle.task_packet.ablation_plan_id is not None
+    prompt_metadata = json.loads(
+        result.task_packet_bundle.prompt_metadata_path.read_text(encoding="utf-8")
+    )
+    prompt_markdown = result.task_packet_bundle.prompt_path.read_text(encoding="utf-8")
+    task_packet_json = json.loads(
+        result.task_packet_bundle.task_packet_path.read_text(encoding="utf-8")
+    )
+    assert "context" not in prompt_metadata
+    assert "idea_catalog" not in prompt_metadata
+    assert "candidate_evidence" not in prompt_metadata
+    assert prompt_metadata["context_pack_ref"]["context_pack_hash"] == result.context_pack_hash
+    assert prompt_metadata["input_artifact_hashes"]["context/context_pack.json"] == (
+        result.context_pack_hash
+    )
+    assert task_packet_json["context_pack_ref"]["context_pack_hash"] == result.context_pack_hash
+    assert task_packet_json["input_artifact_hashes"]["context/context_pack.json"] == (
+        result.context_pack_hash
+    )
+    assert task_packet_json["context_pack_budget_report"]["context_pack"]["emitted_chars"] <= (
+        task_packet_json["context_pack_budget_report"]["context_pack"]["max_total_chars"]
+    )
+    assert prompt_metadata["budget_report"]["prompt_markdown"]["emitted_chars"] <= (
+        prompt_metadata["budget_report"]["prompt_markdown"]["max_total_chars"]
+    )
+    assert prompt_metadata["budget_report"]["prompt_metadata"]["emitted_chars"] <= (
+        prompt_metadata["budget_report"]["prompt_metadata"]["max_total_chars"]
+    )
+    assert task_packet_json["budget_report"]["task_packet"]["emitted_chars"] <= (
+        task_packet_json["budget_report"]["task_packet"]["max_total_chars"]
+    )
+    assert len(prompt_markdown) <= prompt_metadata["budget_report"]["prompt_markdown"][
+        "max_total_chars"
+    ]
+    for contract_name, contract_ref in task_packet_json["contract_refs"].items():
+        assert contract_ref["version"].endswith(".v1")
+        assert len(contract_ref["hash"]) == 64
+        assert contract_name in {
+            "candidate_api_contract",
+            "governance_constraints",
+            "evaluation_plan",
+        }
 
 
 def test_task_packet_seed_scan_rejects_hidden_seed_in_prompt_context(

@@ -15,10 +15,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from inventory_lab.config.discovery import DiscoveryConfig
+from inventory_lab.config.discovery import DiscoveryConfig, DiscoveryContextBudgetConfig
 
 from .artifacts import DiscoveryArtifactSeedLeakError, DiscoveryArtifactStore
-from .models import BaselineEvidencePack, IdeaRecord, SelectorDecision
+from .models import (
+    BaselineEvidencePack,
+    DiscoveryContextBudgetReport,
+    IdeaRecord,
+    SelectorDecision,
+)
 from .reproducibility import gate_action_shape, gate_target
 from .seed_visibility import find_seed_id_leaks
 
@@ -33,6 +38,20 @@ class CodingPromptArtifact:
     prompt_hash: str
 
 
+_DEFAULT_PROMPT_MARKDOWN_BUDGET = DiscoveryContextBudgetConfig(
+    max_items=16,
+    max_chars_per_item=1500,
+    max_total_chars=9000,
+    max_bytes=48 * 1024,
+)
+_DEFAULT_PROMPT_METADATA_BUDGET = DiscoveryContextBudgetConfig(
+    max_items=16,
+    max_chars_per_item=1200,
+    max_total_chars=8000,
+    max_bytes=48 * 1024,
+)
+
+
 def build_coding_prompt_artifact(
     discovery_config: DiscoveryConfig,
     *,
@@ -41,11 +60,41 @@ def build_coding_prompt_artifact(
     baseline_pack: BaselineEvidencePack | None,
     baseline_pack_path: Path | None,
     input_artifact_hashes: Mapping[str, str],
+    context_pack_ref: Mapping[str, Any] | None = None,
+    context_pack_budget_report: Mapping[str, Any] | None = None,
 ) -> CodingPromptArtifact:
     """Build one deterministic candidate-visible coding prompt artifact."""
     if not ideas:
         raise ValueError("at least one selected idea is required to build a prompt")
 
+    markdown_budget = _context_budget(
+        discovery_config,
+        "prompt_markdown",
+        _DEFAULT_PROMPT_MARKDOWN_BUDGET,
+    )
+    metadata_budget = _context_budget(
+        discovery_config,
+        "prompt_metadata",
+        _DEFAULT_PROMPT_METADATA_BUDGET,
+    )
+    if len(ideas) > markdown_budget.max_items:
+        raise ValueError(
+            "selected ideas exceed prompt_markdown max_items budget: "
+            f"{len(ideas)} > {markdown_budget.max_items}"
+        )
+    api_contract = candidate_api_contract(discovery_config)
+    constraints = governance_constraints(discovery_config)
+    evaluation_plan = prompt_evaluation_plan(discovery_config)
+    contract_refs = prompt_contract_refs(
+        candidate_api=api_contract,
+        governance=constraints,
+        evaluation=evaluation_plan,
+    )
+    selected_idea_summaries = [
+        _idea_prompt_summary(idea, max_chars=markdown_budget.max_chars_per_item)
+        for idea in ideas
+    ]
+    context_pack = _compact_context_pack_ref(context_pack_ref)
     context = {
         "schema_version": 1,
         "scenario": discovery_config.target.scenario,
@@ -56,16 +105,36 @@ def build_coding_prompt_artifact(
         "allowed_imports": list(discovery_config.candidate.allowed_imports),
         "allowed_mutation_surface": list(discovery_config.candidate.mutation_scope),
         "baseline": _baseline_summary(baseline_pack, baseline_pack_path),
-        "selected_ideas": [_idea_prompt_summary(idea) for idea in ideas],
+        "selected_ideas": selected_idea_summaries,
         "selector": _selector_prompt_summary(selector_decision),
-        "candidate_api_contract": candidate_api_contract(discovery_config),
-        "governance_constraints": governance_constraints(discovery_config),
-        "evaluation_plan": prompt_evaluation_plan(discovery_config),
+        "candidate_api_contract": api_contract,
+        "governance_constraints": constraints,
+        "evaluation_plan": evaluation_plan,
+        "context_pack_ref": context_pack,
+        "contract_refs": contract_refs,
         "input_artifact_hashes": dict(sorted(input_artifact_hashes.items())),
     }
     markdown = render_coding_prompt(context)
+    markdown_report = _budget_report_for_text(
+        markdown,
+        budget=markdown_budget,
+        raw_source_count=len(ideas),
+        included_count=len(ideas),
+        omitted_count=0,
+        inclusion_reason="selected_idea_details_and_contract_references",
+    )
+    _assert_budget_within_limits("prompt_markdown", markdown_report)
     prompt_hash = stable_hash({"markdown": markdown})
     prompt_id = f"prompt_{prompt_hash[:12]}"
+    selected_context = {
+        "idea_ids": [idea.idea_id for idea in ideas],
+        "selector_decision_id": selector_decision.selector_decision_id,
+        "baseline_pack_id": (
+            baseline_pack.baseline_pack_id
+            if baseline_pack is not None
+            else "baseline_pack_pending"
+        ),
+    }
     metadata = {
         "schema_version": 1,
         "prompt_id": prompt_id,
@@ -77,9 +146,22 @@ def build_coding_prompt_artifact(
             "promotion_per_seed_traces": "withheld",
         },
         "input_artifact_hashes": dict(sorted(input_artifact_hashes.items())),
-        "context": context,
+        "context_pack_ref": context_pack,
+        "context_pack_budget_report": _json_ready_mapping(context_pack_budget_report),
+        "selected_context": selected_context,
+        "contract_refs": contract_refs,
+        "budget_report": {
+            "prompt_markdown": markdown_report.model_dump(mode="json"),
+        },
         "markdown_path": f"prompts/{prompt_id}.md",
     }
+    metadata = _finalize_prompt_metadata_budget(
+        metadata,
+        budget=metadata_budget,
+        raw_source_count=len(metadata),
+        included_count=len(metadata),
+        omitted_count=0,
+    )
     return CodingPromptArtifact(
         prompt_id=prompt_id,
         markdown=markdown,
@@ -104,6 +186,10 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
         f"- Candidate family: {context['candidate_family']}",
         f"- Supported representations: {', '.join(context['representations'])}",
         f"- Action shape: {context['action_shape']}",
+        "",
+        "## Context Pack",
+        "",
+        *_context_pack_prompt_lines(context["context_pack_ref"]),
         "",
         "## Baseline Evidence",
         "",
@@ -137,6 +223,7 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
     api = context["candidate_api_contract"]
     constraints = context["governance_constraints"]
     evaluation = context["evaluation_plan"]
+    contract_refs = context["contract_refs"]
     lines.extend(
         [
             "## Candidate API Contract",
@@ -160,6 +247,24 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
             f"- Visible gates: {json.dumps(evaluation['candidate_visible_gates'], sort_keys=True)}",
             f"- Withheld gates: {json.dumps(evaluation['withheld_gate_policy'], sort_keys=True)}",
             f"- Final ranking: {evaluation['final_ranking']}",
+            "",
+            "## Contract References",
+            "",
+            (
+                "- Candidate API: "
+                f"{contract_refs['candidate_api_contract']['version']} "
+                f"{contract_refs['candidate_api_contract']['hash']}"
+            ),
+            (
+                "- Governance: "
+                f"{contract_refs['governance_constraints']['version']} "
+                f"{contract_refs['governance_constraints']['hash']}"
+            ),
+            (
+                "- Evaluation plan: "
+                f"{contract_refs['evaluation_plan']['version']} "
+                f"{contract_refs['evaluation_plan']['hash']}"
+            ),
             "",
             "## Expected Output",
             "",
@@ -326,6 +431,29 @@ def prompt_evaluation_plan(discovery_config: DiscoveryConfig) -> dict[str, Any]:
     }
 
 
+def prompt_contract_refs(
+    *,
+    candidate_api: Mapping[str, Any],
+    governance: Mapping[str, Any],
+    evaluation: Mapping[str, Any],
+) -> dict[str, dict[str, str]]:
+    """Return compact version/hash references for shared prompt contracts."""
+    return {
+        "candidate_api_contract": {
+            "version": "candidate_api_contract.v1",
+            "hash": stable_hash(candidate_api),
+        },
+        "governance_constraints": {
+            "version": "governance_constraints.v1",
+            "hash": stable_hash(governance),
+        },
+        "evaluation_plan": {
+            "version": "evaluation_plan.v1",
+            "hash": stable_hash(evaluation),
+        },
+    }
+
+
 def stable_hash(payload: Mapping[str, Any]) -> str:
     """Return a stable SHA-256 hash for JSON-compatible payloads."""
     return hashlib.sha256(
@@ -356,8 +484,8 @@ def _baseline_summary(
     }
 
 
-def _idea_prompt_summary(idea: IdeaRecord) -> dict[str, Any]:
-    return {
+def _idea_prompt_summary(idea: IdeaRecord, *, max_chars: int) -> dict[str, Any]:
+    summary = {
         "idea_id": idea.idea_id,
         "mechanism": idea.mechanism,
         "expected_kpi_impact": idea.expected_kpi_impact,
@@ -370,6 +498,27 @@ def _idea_prompt_summary(idea: IdeaRecord) -> dict[str, Any]:
             idea.mdp_grounding.model_dump(mode="json") if idea.mdp_grounding is not None else None
         ),
     }
+    chars, _ = _json_size(summary)
+    if chars <= max_chars:
+        return summary
+    compact = {
+        "idea_id": idea.idea_id,
+        "mechanism": _truncate_text(idea.mechanism, max(200, max_chars // 3)),
+        "expected_kpi_impact": _truncate_json(idea.expected_kpi_impact, max(120, max_chars // 5)),
+        "novelty_diversity_tag": idea.novelty_diversity_tag,
+        "risk": _truncate_text(idea.risk, max(120, max_chars // 6)),
+        "mutation_surface": list(idea.mutation_surface),
+        "prior_evidence_artifact_ids": list(idea.prior_evidence_artifact_ids),
+        "ablation_requirements": list(idea.ablation_requirements),
+        "mdp_grounding": None,
+        "truncation_reason": "max_chars_per_item",
+    }
+    chars, _ = _json_size(compact)
+    if chars > max_chars:
+        compact["mechanism"] = _truncate_text(str(compact["mechanism"]), max(80, max_chars // 5))
+        compact["expected_kpi_impact"] = "[truncated]"
+        compact["risk"] = _truncate_text(str(compact["risk"]), 80)
+    return compact
 
 
 def _selector_prompt_summary(selector_decision: SelectorDecision) -> dict[str, Any]:
@@ -386,6 +535,206 @@ def _selector_prompt_summary(selector_decision: SelectorDecision) -> dict[str, A
         "combination_plan_id": selector_decision.combination_plan_id,
         "ablation_plan": selector_decision.ablation_plan,
     }
+
+
+def _context_budget(
+    discovery_config: DiscoveryConfig,
+    section_name: str,
+    default: DiscoveryContextBudgetConfig,
+) -> DiscoveryContextBudgetConfig:
+    return discovery_config.context_budgets.get(section_name, default)
+
+
+def _compact_context_pack_ref(context_pack_ref: Mapping[str, Any] | None) -> dict[str, Any]:
+    if context_pack_ref is None:
+        return {}
+    allowed = {
+        "context_pack_artifact_id",
+        "context_pack_id",
+        "context_pack_hash",
+        "hash_basis",
+        "selected_idea_ids",
+        "candidate_evidence_pack_hashes",
+        "candidate_evidence_section_count",
+    }
+    return {
+        key: value
+        for key, value in dict(context_pack_ref).items()
+        if key in allowed and value not in (None, [], {}, "")
+    }
+
+
+def _context_pack_prompt_lines(context_pack_ref: Mapping[str, Any]) -> list[str]:
+    if not context_pack_ref:
+        return ["- Context pack: not available for this legacy direct task."]
+    return [
+        f"- Artifact: {context_pack_ref.get('context_pack_artifact_id')}",
+        f"- Context pack ID: {context_pack_ref.get('context_pack_id')}",
+        f"- Context pack hash: {context_pack_ref.get('context_pack_hash')}",
+        (
+            "- Selected idea IDs: "
+            f"{', '.join(str(item) for item in context_pack_ref.get('selected_idea_ids', []))}"
+        ),
+        (
+            "- Candidate evidence packs: "
+            + ", ".join(
+                str(item) for item in context_pack_ref.get("candidate_evidence_pack_hashes", [])
+            )
+        ),
+    ]
+
+
+def _json_ready_mapping(payload: Mapping[str, Any] | None) -> dict[str, Any]:
+    if payload is None:
+        return {}
+    ready: dict[str, Any] = {}
+    for key, value in payload.items():
+        if hasattr(value, "model_dump"):
+            ready[key] = value.model_dump(mode="json")
+        else:
+            ready[key] = value
+    return ready
+
+
+def _finalize_prompt_metadata_budget(
+    metadata: dict[str, Any],
+    *,
+    budget: DiscoveryContextBudgetConfig,
+    raw_source_count: int,
+    included_count: int,
+    omitted_count: int,
+) -> dict[str, Any]:
+    finalized = dict(metadata)
+    for _ in range(3):
+        report = _budget_report_for_json(
+            finalized,
+            budget=budget,
+            raw_source_count=raw_source_count,
+            included_count=included_count,
+            omitted_count=omitted_count,
+            inclusion_reason="prompt_metadata_context_pack_and_contract_refs",
+        )
+        finalized["budget_report"] = {
+            **dict(finalized.get("budget_report", {})),
+            "prompt_metadata": report.model_dump(mode="json"),
+        }
+    prompt_metadata_report = DiscoveryContextBudgetReport.model_validate(
+        finalized["budget_report"]["prompt_metadata"]
+    )
+    _assert_budget_within_limits("prompt_metadata", prompt_metadata_report)
+    return finalized
+
+
+def _budget_report_for_text(
+    text: str,
+    *,
+    budget: DiscoveryContextBudgetConfig,
+    raw_source_count: int,
+    included_count: int,
+    omitted_count: int,
+    inclusion_reason: str,
+) -> DiscoveryContextBudgetReport:
+    return _budget_report(
+        emitted_chars=len(text),
+        emitted_bytes=len(text.encode("utf-8")),
+        budget=budget,
+        raw_source_count=raw_source_count,
+        included_count=included_count,
+        omitted_count=omitted_count,
+        inclusion_reason=inclusion_reason,
+    )
+
+
+def _budget_report_for_json(
+    payload: Any,
+    *,
+    budget: DiscoveryContextBudgetConfig,
+    raw_source_count: int,
+    included_count: int,
+    omitted_count: int,
+    inclusion_reason: str,
+) -> DiscoveryContextBudgetReport:
+    emitted_chars, emitted_bytes = _json_size(payload)
+    return _budget_report(
+        emitted_chars=emitted_chars,
+        emitted_bytes=emitted_bytes,
+        budget=budget,
+        raw_source_count=raw_source_count,
+        included_count=included_count,
+        omitted_count=omitted_count,
+        inclusion_reason=inclusion_reason,
+    )
+
+
+def _budget_report(
+    *,
+    emitted_chars: int,
+    emitted_bytes: int,
+    budget: DiscoveryContextBudgetConfig,
+    raw_source_count: int,
+    included_count: int,
+    omitted_count: int,
+    inclusion_reason: str,
+) -> DiscoveryContextBudgetReport:
+    truncation_reason: str | None = None
+    if included_count > budget.max_items:
+        truncation_reason = _append_reason(truncation_reason, "max_items")
+    if emitted_chars > budget.max_total_chars:
+        truncation_reason = _append_reason(truncation_reason, "max_total_chars")
+    if budget.max_bytes is not None and emitted_bytes > budget.max_bytes:
+        truncation_reason = _append_reason(truncation_reason, "max_bytes")
+    return DiscoveryContextBudgetReport(
+        max_items=budget.max_items,
+        max_chars_per_item=budget.max_chars_per_item,
+        max_total_chars=budget.max_total_chars,
+        max_bytes=budget.max_bytes,
+        raw_source_count=raw_source_count,
+        included_count=included_count,
+        omitted_count=omitted_count,
+        emitted_chars=emitted_chars,
+        emitted_bytes=emitted_bytes,
+        truncation_reason=truncation_reason,
+        inclusion_reason=inclusion_reason,
+    )
+
+
+def _assert_budget_within_limits(
+    section_name: str,
+    report: DiscoveryContextBudgetReport,
+) -> None:
+    failures: list[str] = []
+    if report.included_count > report.max_items:
+        failures.append(f"items {report.included_count} > {report.max_items}")
+    if report.emitted_chars > report.max_total_chars:
+        failures.append(f"chars {report.emitted_chars} > {report.max_total_chars}")
+    if report.max_bytes is not None and report.emitted_bytes > report.max_bytes:
+        failures.append(f"bytes {report.emitted_bytes} > {report.max_bytes}")
+    if failures:
+        raise ValueError(f"{section_name} exceeds configured budget: {', '.join(failures)}")
+
+
+def _json_size(payload: Any) -> tuple[int, int]:
+    rendered = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return len(rendered), len(rendered.encode("utf-8"))
+
+
+def _append_reason(existing: str | None, reason: str) -> str:
+    if existing is None:
+        return reason
+    if reason in existing.split("+"):
+        return existing
+    return f"{existing}+{reason}"
+
+
+def _truncate_text(value: str, max_chars: int) -> str:
+    if len(value) <= max_chars:
+        return value
+    return value[: max(0, max_chars - 15)].rstrip() + " [truncated]"
+
+
+def _truncate_json(value: Any, max_chars: int) -> str:
+    rendered = json.dumps(value, sort_keys=True, default=str)
+    return _truncate_text(rendered, max_chars)
 
 
 def _preferred_representation(
@@ -449,6 +798,7 @@ __all__ = [
     "candidate_api_contract",
     "candidate_metadata_template",
     "governance_constraints",
+    "prompt_contract_refs",
     "prompt_evaluation_plan",
     "render_coding_prompt",
     "stable_hash",

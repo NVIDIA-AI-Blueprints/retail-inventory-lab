@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 4 - Prompt And Task Packet Compaction
+**Current Phase:** Phase 5 - Analysis, Docs, And Operations Hardening
 
 **Status:** pending
 
-**Next Phase:** Phase 5 - Analysis, Docs, And Operations Hardening
+**Next Phase:** None
 
-**Approval Gate:** Phase 4 is pending. It may be launched by explicit human
-approval or by a parent `/implement-whole-plan` coordinator; this Phase 3
+**Approval Gate:** Phase 5 is pending. It may be launched by explicit human
+approval or by a parent `/implement-whole-plan` coordinator; this Phase 4
 closeout does not start it.
 
 This roadmap fixes discovery LLM context growth by separating append-only
@@ -287,7 +287,7 @@ summaries.
 **Goal:** Stop duplicating large boilerplate and full context in candidate-facing
 artifacts.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

@@ -115,6 +115,24 @@ def _default_context_budgets() -> dict[str, DiscoveryContextBudgetConfig]:
             max_total_chars=8000,
             max_bytes=48 * 1024,
         ),
+        "prompt_markdown": DiscoveryContextBudgetConfig(
+            max_items=16,
+            max_chars_per_item=1500,
+            max_total_chars=9000,
+            max_bytes=48 * 1024,
+        ),
+        "prompt_metadata": DiscoveryContextBudgetConfig(
+            max_items=16,
+            max_chars_per_item=1200,
+            max_total_chars=8000,
+            max_bytes=48 * 1024,
+        ),
+        "task_packet": DiscoveryContextBudgetConfig(
+            max_items=16,
+            max_chars_per_item=1500,
+            max_total_chars=12000,
+            max_bytes=64 * 1024,
+        ),
     }
 
 
