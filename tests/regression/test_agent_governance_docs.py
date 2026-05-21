@@ -4,12 +4,22 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 GOVERNANCE_DOC = REPO_ROOT / "docs" / "agent_governance.md"
 README = REPO_ROOT / "README.md"
 ROOT_STUBS = [REPO_ROOT / "CLAUDE.md", REPO_ROOT / "AGENTS.md"]
+
+
+def _skill(name: str) -> Path:
+    return REPO_ROOT / ".cursor" / "skills" / name / "SKILL.md"
+
+
 WORKFLOW_SKILLS = {
-    "start-phase": REPO_ROOT / ".cursor" / "skills" / "start-phase" / "SKILL.md",
-    "finish-phase": REPO_ROOT / ".cursor" / "skills" / "finish-phase" / "SKILL.md",
-    "verify-env": REPO_ROOT / ".cursor" / "skills" / "verify-env" / "SKILL.md",
-    "code-review": REPO_ROOT / ".cursor" / "skills" / "code-review" / "SKILL.md",
-    "code-fix": REPO_ROOT / ".cursor" / "skills" / "code-fix" / "SKILL.md",
+    "start-phase": _skill("start-phase"),
+    "finish-phase": _skill("finish-phase"),
+    "verify-env": _skill("verify-env"),
+    "code-review": _skill("code-review"),
+    "code-fix": _skill("code-fix"),
+    "terminal-error-fix": _skill("terminal-error-fix"),
+    "run-discovery-workflow-and-repair-errors": _skill(
+        "run-discovery-workflow-and-repair-errors"
+    ),
 }
 
 
@@ -73,3 +83,62 @@ def test_readme_runnable_discovery_commands_avoid_placeholders() -> None:
     assert "candidate_node_id" not in section
     assert "builtin:no_order" in section
     assert "DISCOVERY_CANDIDATE_NODE_ID" in section
+
+
+def test_run_discovery_repair_skill_resolves_all_executable_readme_steps() -> None:
+    skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
+
+    assert "EVERY executable statement" in skill
+    assert "Do not filter by command prefix" in skill
+    assert "context/context_pack.json" in skill
+    assert "analysis_evidence/analysis_evidence_pack.json" in skill
+    assert "Run one resolved step per Shell call" in skill
+    assert "Do not chain README steps" in skill
+    assert "substitute the literal captured node ID" in skill
+
+
+def test_discovery_repair_skills_share_structured_failure_context_contract() -> None:
+    run_skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
+    fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
+
+    assert "CommandFailureContext" in run_skill
+    assert "authoritative failure input" in run_skill
+    assert (
+        "Require it to rerun the failing command from `CommandFailureContext.command`"
+        in run_skill
+    )
+
+    assert "CommandFailureContext" in fix_skill
+    assert "Prefer `CommandFailureContext` when present" in fix_skill
+    assert "do not scan Cursor terminals" in fix_skill
+
+
+def test_run_discovery_repair_skill_bounds_sub_agent_usage() -> None:
+    skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
+
+    assert "Use sub-agents only as isolated repair workers" in skill
+    assert "For each failed command, launch exactly ONE foreground repair sub-agent" in skill
+    assert "Do not launch parallel repair agents" in skill
+    assert "terminal-error-fix` is the only top-level skill for the repair" in skill
+    assert "must not ask a sub-agent to parse README" in skill
+    assert "Parent review gate before restart" in skill
+    assert "stop and ask the user before continuing" in skill.lower()
+
+
+def test_run_discovery_repair_skill_uses_git_as_audit_boundary() -> None:
+    run_skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
+    fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
+
+    assert "Git is an audit and ownership boundary" in run_skill
+    assert "Default to **Audit Mode**" in run_skill
+    assert "Do not commit, push, stash, reset, checkout, clean, or auto-revert" in run_skill
+    assert "Optional Checkpoint Mode" in run_skill
+    assert "Only use Checkpoint Mode when the user explicitly asks" in run_skill
+    assert "git status --porcelain=v1 -uall" in run_skill
+    assert "protected_initial_dirty_files" in run_skill
+    assert "pre_repair_changed_files" in run_skill
+    assert "Commit only files tied to the root cause" in run_skill
+    assert "In Audit Mode, state that no commits were" in run_skill
+
+    assert "protected_initial_dirty_files" in fix_skill
+    assert "explain any such edit in the final report" in fix_skill

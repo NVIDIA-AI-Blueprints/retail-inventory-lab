@@ -1,6 +1,6 @@
 ---
 name: terminal-error-fix
-description: Diagnose a failing command in a Cursor terminal, identify the underlying root cause with cited evidence, reject bandaid patches, then apply and verify a senior-engineer fix. Use when the user explicitly invokes `/terminal-error-fix` or asks to root-cause and fix the most recent terminal failure without bandaids.
+description: Diagnose a failing command from either a structured CommandFailureContext or a Cursor terminal, identify the underlying root cause with cited evidence, reject bandaid patches, then apply and verify a senior-engineer fix. Use when the user explicitly invokes `/terminal-error-fix` or asks to root-cause and fix the most recent command failure without bandaids.
 disable-model-invocation: true
 ---
 
@@ -17,11 +17,48 @@ accept a fix that hides the defect. The skill applies the fix and verifies it
 in this repo. Inventory-lab governance still applies; do not soften simulator,
 discovery, GPU, seed, artifact, or wrapper rules to make an error go away.
 
-## Step 1. Locate the failing terminal
+## Step 1. Locate the failing command
 
-The Cursor session injects a "Terminals folder" path into the agent's system
-context (e.g. `/Users/<user>/.cursor/projects/<workspace-id>/terminals/`).
-Each `<id>.txt` file starts with a metadata header:
+This skill supports two authoritative failure inputs:
+
+1. A structured `CommandFailureContext` supplied by a parent workflow such as
+   `run-discovery-workflow-and-repair-errors`.
+2. A Cursor terminal failure discovered from the terminals folder.
+
+Prefer `CommandFailureContext` when present. It is the ground truth for command,
+cwd, exit code, stdout/stderr tail, run directory, and prior repair attempts;
+do not scan Cursor terminals or replace it with a different terminal failure.
+The expected shape is:
+
+```yaml
+command: <exact command as executed>
+original_readme_step: <optional original logical README command>
+adapted_command: <optional adapted command>
+cwd: <working directory>
+exit_code: <integer>
+stdout_tail: <last relevant stdout lines>
+stderr_tail: <last relevant stderr lines>
+run_dir: <optional discovery run directory>
+attempt: <optional parent attempt number>
+git:
+  mode: audit | checkpoint
+  branch: <optional branch name>
+  base_commit: <optional preflight commit>
+  initial_status: <optional initial porcelain status>
+  protected_initial_dirty_files: [<optional paths>]
+  pre_repair_status: <optional porcelain status before delegation>
+  pre_repair_changed_files: [<optional paths>]
+  pre_repair_diff_stat: <optional diff stat before delegation>
+prior_repairs:
+  - root_cause: <one line>
+    files_changed: [<paths>]
+    validation: <rerun/test summary>
+```
+
+If no `CommandFailureContext` was supplied, use Cursor terminal discovery. The
+Cursor session injects a "Terminals folder" path into the agent's system context
+(e.g. `/Users/<user>/.cursor/projects/<workspace-id>/terminals/`). Each
+`<id>.txt` file starts with a metadata header:
 
 ```
 ---
@@ -49,7 +86,10 @@ last_exit_code: <int>
    `PYTHONFAULTHANDLER=1`, etc.) instead of guessing.
 
 Record the failing command, exit code, cwd, and the last ~50 lines of relevant
-output. These are the only ground truth allowed for the rest of the skill.
+output from whichever authoritative input was selected. These are the only
+ground truth allowed for the rest of the skill. If the context includes a
+`git.protected_initial_dirty_files` list, do not modify those files unless the
+root cause requires it; explain any such edit in the final report.
 
 ## Step 2. Load governing context
 
