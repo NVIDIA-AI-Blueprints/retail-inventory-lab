@@ -3,7 +3,7 @@
 This document is the technical appendix for NeMo Agent Toolkit (NAT) workflow
 shape, diagrams, artifact contracts, and CLI/config integration notes.
 Normative agent policy, remote model routing, NAT/OpenCode boundaries, and
-fail-closed rules live in `docs/agents.md` and `docs/agent_governance.md`.
+fail-closed rules live in `docs/agent_roles_and_routing.md` and `docs/agent_governance.md`.
 `PLAN.md` tracks development status.
 
 Repo anchors:
@@ -124,7 +124,7 @@ flowchart TD
 ## Model Profile Invariants
 
 Canonical model-profile policy and exact OpenCode/code-review routing
-requirements live in `docs/agents.md`, with governing rules in
+requirements live in `docs/agent_roles_and_routing.md`, with governing rules in
 `docs/agent_governance.md`. This appendix only describes where those profile
 strings are recorded in NAT traces, manifests, run records, and review records.
 
@@ -446,5 +446,5 @@ Canonical simulator source-of-truth rules, MDP modeling boundaries, seed
 separation, hidden-promotion redaction, hot-path restrictions, and validation
 expectations live in `docs/agent_governance.md`. Canonical agent policy,
 model-routing requirements, NAT/OpenCode boundaries, and fail-closed behavior
-live in `docs/agents.md`. This appendix applies those rules to the technical
+live in `docs/agent_roles_and_routing.md`. This appendix applies those rules to the technical
 artifact shapes above rather than redefining them.

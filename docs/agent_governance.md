@@ -103,7 +103,7 @@ Forbidden without an explicit simulator-modeling phase:
 
 ## Agent and LLM Rules
 
-- Default remote model profiles are defined in `docs/agents.md`; model names,
+- Default remote model profiles are defined in `docs/agent_roles_and_routing.md`; model names,
   endpoints, credentials, timeouts, retries, and permissions must come from
   config or environment variables.
 - NVIDIA Inference API is the default documented remote path; optional NIM or
@@ -209,7 +209,7 @@ Read the relevant doc before working in that area:
 - `docs/data_contract.md` - node/SKU mappings and broadcasting
 - `docs/simulator_tests.md` - simulator test layers
 - `docs/training_rules.md` - RL/training boundaries
-- `docs/agents.md` - agent model-routing, optional NIM, and NAT boundaries
+- `docs/agent_roles_and_routing.md` - agent model-routing, optional NIM, and NAT boundaries
 - `docs/multi_node.md` - multi-node/DDP runbook
 - `configs/networks/COMPILED_GRAPH_SPEC.md` - compiled graph schema
 

@@ -96,7 +96,7 @@ simulator semantics, scientific claims, and final promotion.
   summarizing it.
 - Maintain a concise research journal in artifacts or MLflow, not in chat only.
 - Use the routed large, small, coding, and code-review model profiles in
-  `docs/agents.md` for discovery-agent idea generation, critique, review
+  `docs/agent_roles_and_routing.md` for discovery-agent idea generation, critique, review
   assistance, and write-up drafting.
 - Keep final write-ups human-reviewed and clearly label AI-generated material.
 

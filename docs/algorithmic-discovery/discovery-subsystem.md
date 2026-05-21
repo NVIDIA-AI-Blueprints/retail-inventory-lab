@@ -606,7 +606,7 @@ Phase 0 is complete only when:
 - `PLAN.md` names this spec and Phase 0 acceptance traces to its sections.
 - `PLAN.md` records the OpenCode/NAT harness roadmap, current-phase source, and
   exact `coding_agent_profile` and `review_agent_profile`.
-- `docs/agents.md` describes OpenCode as the repo-harness coding profile, not a
+- `docs/agent_roles_and_routing.md` describes OpenCode as the repo-harness coding profile, not a
   simulator or evaluator authority.
 - This spec documents the candidate workspace and artifact handoff contract.
 - `README.md`, `docs/README.md`, and `docs/config_schema.md` mention the

@@ -45,7 +45,7 @@ surface:
 
 - Discovery/evaluator/candidates/artifacts/seeds:
   `docs/algorithmic-discovery/discovery-subsystem.md`,
-  `docs/config_schema.md`, and `docs/agents.md`.
+  `docs/config_schema.md`, and `docs/agent_roles_and_routing.md`.
 - Simulator-facing actions, observations, costs, rewards, KPIs, rollout, or
   policies: `docs/math_appendix.md` and `docs/simulator_tests.md`.
 - Training, trainable candidates, reward shaping, or curricula:

@@ -107,7 +107,7 @@ training recipes; the GPU simulator and validation stack decide what survives.
 - Keep a held-out scenario/seed set invisible to the search prompt.
 - Prefer diversity-preserving selection over only keeping the current best score.
 - Use the routed large, small, coding, and code-review model profiles in
-  `docs/agents.md` for LLM-backed proposal, mutation, critique, or promotion
+  `docs/agent_roles_and_routing.md` for LLM-backed proposal, mutation, critique, or promotion
   drafting.
 - Add hints only after observing repeated failure patterns.
 - Penalize complexity unless it produces clear, reproducible KPI gains.
