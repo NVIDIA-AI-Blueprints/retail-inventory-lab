@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -15,12 +16,17 @@ from inventory_lab.discovery.combination import (
     plan_idea_combination,
     write_combination_plan,
 )
-from inventory_lab.discovery.ideas import create_idea_record, write_idea_records
+from inventory_lab.discovery.ideas import (
+    _load_indexed_idea_records,
+    create_idea_record,
+    write_idea_records,
+)
 from inventory_lab.discovery.models import IdeaRecord, SelectorDecision
 from inventory_lab.discovery.planning import run_discover_plan_candidates
 from inventory_lab.discovery.selector import (
     EvidenceBackedSelector,
     SelectorCandidateEvidence,
+    candidate_evidence_from_runner_node,
     write_selector_decision,
 )
 from inventory_lab.run import run_discover_suggest
@@ -256,6 +262,65 @@ def _candidate(
         failure_category=failure,
         artifact_ids=[f"evaluations/{candidate_id}/score.json"],
     )
+
+
+def test_candidate_evidence_omits_directory_run_dir_from_artifact_ids() -> None:
+    node = SimpleNamespace(
+        node_id="cand_0000_no_order_seed_9140b420",
+        status="passed",
+        family="direct_policy",
+        representation="no_order",
+        hypothesis="Never ordering seed baseline.",
+        primary_metric=10.0,
+        runtime_sec=1.0,
+        failure_category=None,
+        diversity_key="no_order",
+        score_path="evaluations/cand_0000_no_order_seed_9140b420/score.json",
+        candidate_record_path=(
+            "evaluations/cand_0000_no_order_seed_9140b420/candidate_record.json"
+        ),
+        run_dir="evaluations/cand_0000_no_order_seed_9140b420",
+    )
+
+    evidence = candidate_evidence_from_runner_node(node)
+
+    assert evidence.artifact_ids == [
+        "evaluations/cand_0000_no_order_seed_9140b420/score.json",
+        "evaluations/cand_0000_no_order_seed_9140b420/candidate_record.json",
+    ]
+
+
+def test_indexed_idea_records_resolve_relative_paths_under_run_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run_dir = tmp_path / "run"
+    stale_cwd_dir = tmp_path / "ideas"
+    run_ideas_dir = run_dir / "ideas"
+    stale_cwd_dir.mkdir(parents=True)
+    run_ideas_dir.mkdir(parents=True)
+    fresh = _idea("idea_relative_path", tag="fresh")
+    stale = _idea("idea_stale_cwd_shadow", tag="stale")
+    target_name = "idea_relative_path.json"
+    (run_ideas_dir / target_name).write_text(
+        json.dumps(fresh.model_dump(mode="json"), sort_keys=True),
+        encoding="utf-8",
+    )
+    (stale_cwd_dir / target_name).write_text(
+        json.dumps(stale.model_dump(mode="json"), sort_keys=True),
+        encoding="utf-8",
+    )
+    index_path = run_ideas_dir / "index.jsonl"
+    index_path.write_text(
+        json.dumps({"idea_id": fresh.idea_id, "path": f"ideas/{target_name}"}) + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+
+    ideas, paths = _load_indexed_idea_records(run_dir, index_path)
+
+    assert [idea.idea_id for idea in ideas] == [fresh.idea_id]
+    assert paths == [run_ideas_dir / target_name]
 
 
 def _write_yaml(path: Path, payload: dict) -> Path:

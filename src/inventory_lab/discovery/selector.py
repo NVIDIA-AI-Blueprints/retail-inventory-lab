@@ -300,7 +300,6 @@ def candidate_evidence_from_runner_node(node: Any) -> SelectorCandidateEvidence:
         for value in (
             getattr(node, "score_path", None),
             getattr(node, "candidate_record_path", None),
-            getattr(node, "run_dir", None),
         )
         if value is not None
     ]

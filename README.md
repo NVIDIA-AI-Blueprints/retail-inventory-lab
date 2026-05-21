@@ -326,25 +326,25 @@ uv run inventory-lab discover-plan-candidates \
   --interactive \
   --nat-workflow-config configs/discovery/nat/plan_candidates.yaml
 
-# Review one implemented candidate before simulation.
+# Review a trusted built-in candidate before simulation.
 uv run inventory-lab discover-review \
   configs/discovery/baseline.yaml \
-  --candidate path/to/candidate.py \
-  --task-packet-id task_packet_id \
-  --output artifacts/discovery/ts1_run/reviews/candidate_review.json
+  --candidate builtin:no_order \
+  --task-packet-id legacy_direct_evaluate \
+  --output artifacts/discovery/ts1_run/reviews/builtin_no_order_review.json
 
-# Evaluate one reviewed candidate through the configured gate cascade.
+# Evaluate the reviewed built-in candidate through the configured gate cascade.
 uv run inventory-lab discover-evaluate \
   configs/discovery/baseline.yaml \
-  --candidate path/to/candidate.py \
-  --output artifacts/discovery/ts1_run/evaluations/candidate_id
+  --candidate builtin:no_order \
+  --output artifacts/discovery/ts1_run/evaluations/builtin_no_order
 
 # Run a finalist TS2 scaled stress check explicitly.
 uv run inventory-lab discover-evaluate \
   configs/discovery/baseline.yaml \
-  --candidate path/to/candidate.py \
+  --candidate builtin:no_order \
   --gate ts2_scaled_stress \
-  --output artifacts/discovery/ts1_run/ts2_stress/candidate_id
+  --output artifacts/discovery/ts1_run/ts2_stress/builtin_no_order
 
 # Run the configured discovery loop; it invokes NAT planning/analysis from config.
 uv run inventory-lab discover-run configs/discovery/baseline.yaml \
@@ -358,16 +358,18 @@ uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
   --all-evaluated \
   --nat-workflow-config configs/discovery/nat/analyze.yaml
 
+DISCOVERY_CANDIDATE_NODE_ID=$(uv run python -c "import json; from pathlib import Path; nodes=json.loads(Path('artifacts/discovery/ts1_run/candidate_store.json').read_text()); passed=[n for n in nodes if n.get('status') == 'passed']; evaluated=[n for n in nodes if n.get('status') in ('passed', 'failed')]; print((passed or evaluated or nodes)[0]['node_id'])")
+
 # Build a human-review package for a champion candidate.
 uv run inventory-lab discover-promote \
   artifacts/discovery/ts1_run \
-  candidate_node_id \
+  "$DISCOVERY_CANDIDATE_NODE_ID" \
   --nat-workflow-config configs/discovery/nat/promote.yaml
 
 # Record an explicit human accept/reject decision after reviewing the package.
 uv run inventory-lab discover-human-decision \
   artifacts/discovery/ts1_run \
-  candidate_node_id \
+  "$DISCOVERY_CANDIDATE_NODE_ID" \
   --decision accepted \
   --reviewer local_reviewer \
   --rationale "Accepted after reviewing held-out aggregate evidence."

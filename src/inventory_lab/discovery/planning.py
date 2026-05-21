@@ -214,7 +214,10 @@ def _load_latest_task_packet_bundle(run_dir: Path) -> TaskPacketArtifactBundle:
     task_packet_paths = sorted(task_packet_dir.glob("task_*.json"))
     if not task_packet_paths:
         raise ValueError("NAT plan workflow succeeded without a CodingTaskPacket")
-    task_packet_path = task_packet_paths[-1]
+    task_packet_path = max(
+        task_packet_paths,
+        key=lambda path: (path.stat().st_mtime_ns, path.name),
+    )
     task_packet = read_json_artifact(task_packet_path, CodingTaskPacket)
     prompt_path = run_dir / "prompts" / f"{task_packet.prompt_id}.md"
     prompt_metadata_path = run_dir / "prompts" / f"{task_packet.prompt_id}.json"

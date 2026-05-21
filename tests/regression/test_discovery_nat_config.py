@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ import yaml
 from pydantic import BaseModel, ValidationError, model_validator
 
 import inventory_lab.discovery.nat_register as nat_register
+import inventory_lab.discovery.planning as discovery_planning
 from inventory_lab.config.discovery import DiscoveryConfig
 from inventory_lab.discovery.artifacts import (
     DiscoveryArtifactSeedLeakError,
@@ -33,11 +35,17 @@ from inventory_lab.discovery.models import (
     OpenCodeRunRecord,
 )
 from inventory_lab.discovery.nat_register import (
+    _analysis_report_from_nat_payload,
     _artifact_refs,
     _build_model_prompt,
+    _champion_promotion_from_nat_payload,
     _idea_records_from_nat_payload,
     _opencode_manifest_from_nat_payload,
     _read_redacted_artifacts_for_payload,
+    _review_record_from_nat_payload,
+    _selector_decision_from_nat_payload,
+    _task_packet_from_nat_payload,
+    _trace_record_from_nat_payload,
     _validation_error_summary,
     _validation_feedback,
 )
@@ -50,8 +58,16 @@ from inventory_lab.discovery.nat_runner import (
 )
 from inventory_lab.discovery.nat_tools import (
     NAT_HIDDEN_SEED_IDS_ENV,
+    NatAnalysisReportInput,
+    NatEvaluationCommandIntent,
+    NatEvaluationIntentInput,
     NatOpenCodeJobManifestInput,
+    NatPromotionDraftInput,
     NatReadRedactedArtifactsInput,
+    NatReviewRecordInput,
+    NatSelectorDecisionInput,
+    NatTaskPacketInput,
+    NatTraceWriteInput,
     NatWorkflowConfig,
     NatWriteIdeaRecordInput,
     create_nat_trace_record,
@@ -603,6 +619,76 @@ def test_nat_idea_record_input_rejects_policy_agent_contamination(tmp_path: Path
         )
 
 
+def test_nat_idea_record_input_allows_inventory_node_coordination_risk(
+    tmp_path: Path,
+) -> None:
+    payload = NatWriteIdeaRecordInput(
+        run_dir=str(tmp_path),
+        input_artifacts=[
+            {
+                "artifact_id": "baseline/baseline_evidence_pack.json",
+                "artifact_kind": "baseline_evidence_pack",
+                "path": "baseline/baseline_evidence_pack.json",
+            }
+        ],
+        output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+        idea_records=[
+            {
+                "mechanism": (
+                    "let each warehouse MLP emit nonnegative edge-SKU shipment requests "
+                    "from on-hand inventory and pipeline features"
+                ),
+                "expected_kpi_impact": {"mean_total_cost": "decrease"},
+                "novelty_diversity_tag": "decentralized_mlp",
+                "risk": (
+                    "The lack of explicit coordination between nodes may lead to "
+                    "suboptimal replenishment under high demand variability."
+                ),
+                "mutation_surface": ["candidate_policy"],
+                "evaluation_cost_estimate": {"gate": "search"},
+                "state_features": ["on-hand inventory I[n,k]", "pipeline inventory P[e,k,tau]"],
+                "action_mapping": (
+                    "emit nonnegative edge-SKU shipment requests a[e,k] over eligible "
+                    "pairs F with shape (B, |F|)"
+                ),
+                "objective_kpi_hypothesis": {"objective": "minimize simulator total cost"},
+                "evaluation_plan": ["compare against configured sS baseline"],
+            }
+        ],
+    )
+
+    assert "coordination between nodes" in payload.idea_records[0].risk
+
+
+def test_nat_idea_record_input_rejects_agent_coordination_risk(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError, match="inventory-control MDP policies"):
+        NatWriteIdeaRecordInput(
+            run_dir=str(tmp_path),
+            input_artifacts=[
+                {
+                    "artifact_id": "baseline/baseline_evidence_pack.json",
+                    "artifact_kind": "baseline_evidence_pack",
+                    "path": "baseline/baseline_evidence_pack.json",
+                }
+            ],
+            output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+            idea_records=[
+                {
+                    "mechanism": "prioritize edge-SKU replenishment from inventory position",
+                    "expected_kpi_impact": {"mean_total_cost": "decrease"},
+                    "novelty_diversity_tag": "centralized_mlp",
+                    "risk": "agent coordination may be brittle under stochastic demand",
+                    "mutation_surface": ["candidate_policy"],
+                    "evaluation_cost_estimate": {"gate": "search"},
+                    "state_features": ["on-hand inventory I[n,k]"],
+                    "action_mapping": "emit nonnegative edge-SKU shipment requests",
+                    "objective_kpi_hypothesis": {"mean_total_cost": "decrease"},
+                    "evaluation_plan": ["compare against sS baseline"],
+                }
+            ],
+        )
+
+
 def test_nat_idea_record_input_rejects_unsupported_backorder_state(tmp_path: Path) -> None:
     with pytest.raises(ValidationError, match="unsupported backorder state"):
         NatWriteIdeaRecordInput(
@@ -646,6 +732,692 @@ def test_nat_idea_record_schema_exposes_proposal_contract() -> None:
     assert "idea_hash" not in proposal
     assert "created_at" not in proposal
     assert "status" not in proposal
+
+
+def _nat_selector_proposal_payload() -> dict[str, Any]:
+    """Return a minimal valid LLM-authored selector proposal payload."""
+    return {
+        "exploration_weight": 0.4,
+        "exploitation_weight": 0.6,
+        "selected_idea_ids": ["idea_alpha", "idea_beta"],
+        "selected_candidate_ids": [],
+        "rationale": "diversify novelty buckets while exploiting the prior near-miss baseline",
+        "diversity_coverage": {"idea_tags": {"centralized_mlp": 1, "gnn_policy": 1}},
+        "pareto_context": {"candidate_ids": [], "basis": "no scored candidates yet"},
+        "near_miss_context": {"candidate_ids": [], "tolerance": 0.1},
+        "interesting_failure_context": {"candidate_ids": [], "failure_categories": {}},
+        "user_preferences": {"prefer_tags": ["centralized_mlp"]},
+        "next_actions": ["write_task_packet"],
+        "rejected_alternatives": ["idea_gamma"],
+        "combination_plan_id": None,
+        "ablation_plan": None,
+        "stop_condition_status": "continue",
+    }
+
+
+def test_nat_selector_proposals_materialize_repo_owned_decision_metadata(
+    tmp_path: Path,
+) -> None:
+    """The repo, not the LLM, must produce SelectorDecision IDs/hashes/timestamps.
+
+    Regression for the discover-plan-candidates failure where
+    ``NatSelectorDecisionInput.selector_decision`` was typed as ``dict[str, Any]``,
+    so the LLM produced a free-form dict (``selected_hypotheses`` / ``combination_plan``)
+    that escaped the prompt-repair loop and exploded inside ``_run`` against the
+    strict ``SelectorDecision`` contract. Pinning the proposal shape here ensures
+    the audit metadata is computed deterministically by inventory-lab.
+    """
+    payload = NatSelectorDecisionInput(
+        run_dir=str(tmp_path),
+        input_artifacts=[
+            {
+                "artifact_id": "summaries/redacted_artifact_summary.json",
+                "artifact_kind": "redacted_artifact_summary",
+                "path": "summaries/redacted_artifact_summary.json",
+            }
+        ],
+        output_artifact_ids=["selector/latest", "nat_trace"],
+        selector_decision=_nat_selector_proposal_payload(),
+    )
+
+    decision = _selector_decision_from_nat_payload(payload)
+
+    assert decision.selector_decision_id.startswith("selector_")
+    assert decision.candidate_pool_snapshot_id.startswith("pool_")
+    assert decision.input_pool_hash and len(decision.input_pool_hash) == 64
+    assert decision.decision_hash and len(decision.decision_hash) == 64
+    assert decision.input_artifact_ids == ["summaries/redacted_artifact_summary.json"]
+    assert decision.created_at
+    assert decision.selected_idea_ids == ["idea_alpha", "idea_beta"]
+    assert decision.rationale.startswith("diversify novelty buckets")
+    assert decision.next_actions == ["write_task_packet"]
+    assert decision.exploration_weight == 0.4
+    assert decision.exploitation_weight == 0.6
+    assert decision.stop_condition_status == "continue"
+
+
+def test_nat_selector_decision_input_rejects_legacy_dict_payload_shape(
+    tmp_path: Path,
+) -> None:
+    """The exact LLM payload from the failing terminal must now fail upfront.
+
+    Before the proposal model was introduced, ``selector_decision: dict[str, Any]``
+    accepted ``{"selected_hypotheses": [...], "combination_plan": None}`` and
+    only crashed deep inside ``register_select_hypotheses._run``. Strict typing
+    routes that mismatch through the prompt-repair loop instead.
+    """
+    with pytest.raises(ValidationError) as excinfo:
+        NatSelectorDecisionInput(
+            run_dir=str(tmp_path),
+            input_artifacts=[
+                {
+                    "artifact_id": "summaries/redacted_artifact_summary.json",
+                    "artifact_kind": "redacted_artifact_summary",
+                    "path": "summaries/redacted_artifact_summary.json",
+                }
+            ],
+            output_artifact_ids=["selector/latest", "nat_trace"],
+            selector_decision={
+                "selected_hypotheses": ["idea_base_stock_policy_76d1f69f387d"],
+                "combination_plan": None,
+            },
+        )
+    rendered = str(excinfo.value)
+    assert "selector_decision" in rendered
+    assert "exploration_weight" in rendered or "rationale" in rendered
+
+
+def test_nat_selector_decision_input_rejects_extra_keys_on_proposal(
+    tmp_path: Path,
+) -> None:
+    """``NatSelectorDecisionProposal`` is ``extra='forbid'`` — typos must fail."""
+    payload = _nat_selector_proposal_payload()
+    payload["selected_hypotheses"] = ["idea_alpha"]
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        NatSelectorDecisionInput(
+            run_dir=str(tmp_path),
+            input_artifacts=[
+                {
+                    "artifact_id": "summaries/redacted_artifact_summary.json",
+                    "artifact_kind": "redacted_artifact_summary",
+                    "path": "summaries/redacted_artifact_summary.json",
+                }
+            ],
+            output_artifact_ids=["selector/latest", "nat_trace"],
+            selector_decision=payload,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Type-erasure follow-up: every NAT input that previously typed an artifact
+# field as ``dict[str, Any]`` now binds the strict artifact model. These
+# regressions pin both halves of the contract: (a) the prompt schema for the
+# LLM exposes the real artifact's required fields, and (b) the legacy untyped
+# dict payload that bypassed the prompt-repair loop is rejected upfront. See
+# the SelectorDecision regressions above for the original failure pattern.
+# ---------------------------------------------------------------------------
+
+
+def _nat_input_artifact_refs() -> list[dict[str, Any]]:
+    return [
+        {
+            "artifact_id": "summaries/redacted_artifact_summary.json",
+            "artifact_kind": "redacted_artifact_summary",
+            "path": "summaries/redacted_artifact_summary.json",
+        }
+    ]
+
+
+def test_nat_task_packet_input_rejects_untyped_legacy_payload(tmp_path: Path) -> None:
+    """``NatTaskPacketInput.task_packet`` must enforce the proposal contract upfront."""
+    with pytest.raises(ValidationError):
+        NatTaskPacketInput(
+            run_dir=str(tmp_path),
+            input_artifacts=_nat_input_artifact_refs(),
+            output_artifact_ids=["task_packets/latest", "nat_trace"],
+            task_packet={"task_packet_id": "task_001", "freeform": True},
+        )
+
+
+def test_nat_task_packet_input_schema_exposes_proposal_contract() -> None:
+    """The prompt schema must surface LLM-author-able task-packet fields only.
+
+    Mirrors the SelectorDecision regression: typing ``task_packet`` as the
+    strict ``CodingTaskPacket`` model would force the LLM to author repo-owned
+    audit metadata (``task_packet_id``, ``created_at``, ``task_packet_hash``)
+    that the repo must own. Promoting to ``NatCodingTaskPacketProposal``
+    exposes only the operational content while keeping audit metadata in
+    ``_task_packet_from_nat_payload``.
+    """
+    schema = NatTaskPacketInput.model_json_schema()
+    proposal = schema["$defs"]["NatCodingTaskPacketProposal"]["properties"]
+    required = set(schema["$defs"]["NatCodingTaskPacketProposal"].get("required", []))
+
+    for field in (
+        "prompt_id",
+        "idea_ids",
+        "selector_decision_id",
+        "baseline_pack_id",
+        "allowed_mutation_surface",
+        "candidate_api_contract",
+        "candidate_metadata_template",
+        "expected_outputs",
+        "artifact_output_dir",
+        "review_gate_requirements",
+        "evaluation_plan",
+        "governance_constraints",
+        "prompt_hash",
+        "input_artifact_hashes",
+    ):
+        assert field in proposal, f"task packet proposal must advertise {field!r}"
+        assert field in required, f"{field!r} must be required for the LLM to produce"
+    for repo_owned in ("task_packet_id", "created_at", "task_packet_hash"):
+        assert repo_owned not in proposal, (
+            f"{repo_owned!r} is repo-owned audit metadata and must not be exposed to the LLM"
+        )
+
+
+def _nat_task_packet_proposal_payload() -> dict[str, Any]:
+    """Return a minimal valid LLM-authored task-packet proposal payload."""
+    return {
+        "prompt_id": "prompt_xyz",
+        "idea_ids": ["idea_alpha", "idea_beta"],
+        "selector_decision_id": "selector_zzz",
+        "baseline_pack_id": "baseline_pack_001",
+        "allowed_mutation_surface": ["candidate_policy"],
+        "candidate_api_contract": {"action_shape": "(B, |F|)"},
+        "candidate_metadata_template": {"family": "direct_policy"},
+        "expected_outputs": {"candidate_file": "candidate.py"},
+        "artifact_output_dir": "candidates/task_xyz",
+        "review_gate_requirements": {"static_scan": True},
+        "evaluation_plan": {"gate": "static_scan"},
+        "governance_constraints": {"no_simulator_semantic_changes": True},
+        "prompt_hash": "abc123",
+        "input_artifact_hashes": {"task_packets/task_xyz.json": "hash-x"},
+        "coding_agent_profile": OPENCODE_REQUIRED_CODING_PROFILE,
+    }
+
+
+def test_nat_task_packet_proposals_materialize_repo_owned_metadata(
+    tmp_path: Path,
+) -> None:
+    """The repo, not the LLM, must produce CodingTaskPacket IDs/hashes/timestamps.
+
+    Mirrors ``test_nat_selector_proposals_materialize_repo_owned_decision_metadata``:
+    pinning the proposal shape here ensures the audit metadata is computed
+    deterministically by ``_task_packet_from_nat_payload`` instead of asking
+    the model to invent it alongside content.
+    """
+    payload = NatTaskPacketInput(
+        run_dir=str(tmp_path),
+        input_artifacts=_nat_input_artifact_refs(),
+        output_artifact_ids=["task_packets/latest", "nat_trace"],
+        task_packet=_nat_task_packet_proposal_payload(),
+    )
+
+    task_packet = _task_packet_from_nat_payload(payload)
+
+    assert task_packet.task_packet_id.startswith("task_")
+    assert task_packet.created_at
+    assert task_packet.task_packet_hash and len(task_packet.task_packet_hash) == 64
+    assert task_packet.prompt_id == "prompt_xyz"
+    assert task_packet.idea_ids == ["idea_alpha", "idea_beta"]
+    assert task_packet.selector_decision_id == "selector_zzz"
+    assert task_packet.coding_agent_profile == OPENCODE_REQUIRED_CODING_PROFILE
+    assert task_packet.prompt_hash == "abc123"
+    assert task_packet.input_artifact_hashes == {"task_packets/task_xyz.json": "hash-x"}
+
+
+def test_nat_task_packet_input_rejects_null_coding_agent_profile(tmp_path: Path) -> None:
+    payload = _nat_task_packet_proposal_payload()
+    payload["coding_agent_profile"] = None
+
+    with pytest.raises(ValidationError, match=r"openai/openai/gpt-5\.5"):
+        NatTaskPacketInput(
+            run_dir=str(tmp_path),
+            input_artifacts=_nat_input_artifact_refs(),
+            output_artifact_ids=["task_packets/latest", "nat_trace"],
+            task_packet=payload,
+        )
+
+
+def test_nat_review_record_input_rejects_untyped_legacy_payload(tmp_path: Path) -> None:
+    """``NatReviewRecordInput.review_record`` must enforce the proposal contract upfront."""
+    with pytest.raises(ValidationError):
+        NatReviewRecordInput(
+            run_dir=str(tmp_path),
+            input_artifacts=_nat_input_artifact_refs(),
+            output_artifact_ids=["reviews/latest", "nat_trace"],
+            review_record={"review_id": "rev_1", "approved": True},
+        )
+
+
+def test_nat_review_record_input_schema_exposes_proposal_contract() -> None:
+    """The prompt schema must surface LLM-author-able review fields only."""
+    schema = NatReviewRecordInput.model_json_schema()
+    proposal = schema["$defs"]["NatReviewRecordProposal"]["properties"]
+    required = set(schema["$defs"]["NatReviewRecordProposal"].get("required", []))
+
+    for field in (
+        "candidate_id",
+        "task_packet_id",
+        "review_status",
+        "check_results",
+        "candidate_metadata_complete",
+        "no_simulator_semantic_changes",
+        "no_evaluator_loopholes",
+        "no_hidden_seed_access",
+        "no_hidden_cpu_sync",
+        "side_effect_boundary_status",
+        "reviewed_artifact_paths",
+        "candidate_code_hash",
+        "candidate_config_hash",
+        "metadata_hash",
+    ):
+        assert field in proposal, f"review proposal must advertise {field!r}"
+        assert field in required, f"{field!r} must be required for the LLM to produce"
+    for repo_owned in ("review_id", "created_at", "review_hash"):
+        assert repo_owned not in proposal, (
+            f"{repo_owned!r} is repo-owned audit metadata and must not be exposed to the LLM"
+        )
+
+
+def _nat_review_proposal_payload() -> dict[str, Any]:
+    return {
+        "candidate_id": "candidate_xyz",
+        "task_packet_id": "task_xyz",
+        "review_status": "accepted",
+        "check_results": {"static_scan": "passed"},
+        "candidate_metadata_complete": True,
+        "no_simulator_semantic_changes": True,
+        "no_evaluator_loopholes": True,
+        "no_hidden_seed_access": True,
+        "no_hidden_cpu_sync": True,
+        "side_effect_boundary_status": "passed",
+        "reviewed_artifact_paths": {"candidate": "candidates/task_xyz/candidate.py"},
+        "candidate_code_hash": "hash-code",
+        "candidate_config_hash": "hash-config",
+        "metadata_hash": "hash-metadata",
+    }
+
+
+def test_nat_review_record_proposals_materialize_repo_owned_metadata(
+    tmp_path: Path,
+) -> None:
+    """The repo must produce ReviewRecord IDs/hashes/timestamps, not the LLM."""
+    payload = NatReviewRecordInput(
+        run_dir=str(tmp_path),
+        input_artifacts=_nat_input_artifact_refs(),
+        output_artifact_ids=["reviews/latest", "nat_trace"],
+        review_record=_nat_review_proposal_payload(),
+    )
+
+    review = _review_record_from_nat_payload(payload)
+
+    assert review.review_id.startswith("review_")
+    assert review.created_at
+    assert review.review_hash and len(review.review_hash) == 64
+    assert review.candidate_id == "candidate_xyz"
+    assert review.task_packet_id == "task_xyz"
+    assert review.review_status == "accepted"
+    assert review.candidate_code_hash == "hash-code"
+
+
+def test_nat_analysis_report_input_rejects_untyped_legacy_payload(tmp_path: Path) -> None:
+    """``NatAnalysisReportInput.analysis_report`` must enforce the proposal contract upfront."""
+    with pytest.raises(ValidationError):
+        NatAnalysisReportInput(
+            run_dir=str(tmp_path),
+            input_artifacts=_nat_input_artifact_refs(),
+            output_artifact_ids=["analysis/latest", "nat_trace"],
+            analysis_report={"analysis_report_id": "ar_1", "summary": "looks ok"},
+        )
+
+
+def test_nat_analysis_report_input_schema_exposes_proposal_contract() -> None:
+    """The prompt schema must surface LLM-author-able analysis fields only."""
+    schema = NatAnalysisReportInput.model_json_schema()
+    proposal = schema["$defs"]["NatAnalysisReportProposal"]["properties"]
+    required = set(schema["$defs"]["NatAnalysisReportProposal"].get("required", []))
+
+    for field in (
+        "candidate_id",
+        "hypothesis",
+        "implementation_summary",
+        "mdp_effects_declaration",
+        "baseline_comparison",
+        "kpi_movement",
+        "statistical_reproducibility_notes",
+        "guardrail_status",
+        "runtime_memory",
+        "mechanism_plausibility",
+        "candidate_status",
+        "credible_scientific_improvement",
+        "artifact_citations",
+        "input_score_hashes",
+        "input_review_hash",
+        "candidate_record_hash",
+    ):
+        assert field in proposal, f"analysis proposal must advertise {field!r}"
+        assert field in required, f"{field!r} must be required for the LLM to produce"
+    for repo_owned in ("analysis_report_id", "created_at", "analysis_hash"):
+        assert repo_owned not in proposal, (
+            f"{repo_owned!r} is repo-owned audit metadata and must not be exposed to the LLM"
+        )
+
+
+def _nat_analysis_proposal_payload() -> dict[str, Any]:
+    return {
+        "candidate_id": "candidate_xyz",
+        "hypothesis": "demand-buffer policy reduces stockouts",
+        "implementation_summary": "scale base-stock target by recent demand variance",
+        "mdp_effects_declaration": {"state_variables": "unchanged"},
+        "baseline_comparison": {"sS_baseline": "improved"},
+        "kpi_movement": {"mean_total_cost": "decrease"},
+        "statistical_reproducibility_notes": "ran across all search seeds with CRN",
+        "guardrail_status": "passed",
+        "runtime_memory": {"runtime_sec": 12.3, "peak_memory_bytes": 1024},
+        "mechanism_plausibility": "plausible given demand variance signal",
+        "candidate_status": "search_win",
+        "credible_scientific_improvement": True,
+        "artifact_citations": ["analysis/candidate_xyz/score.json"],
+        "input_score_hashes": {"score_a": "hash-score-a"},
+        "input_review_hash": "hash-review",
+        "candidate_record_hash": "hash-record",
+    }
+
+
+def test_nat_analysis_report_proposals_materialize_repo_owned_metadata(
+    tmp_path: Path,
+) -> None:
+    """The repo must produce AnalysisReport IDs/hashes/timestamps, not the LLM."""
+    payload = NatAnalysisReportInput(
+        run_dir=str(tmp_path),
+        input_artifacts=_nat_input_artifact_refs(),
+        output_artifact_ids=["analysis/latest", "nat_trace"],
+        analysis_report=_nat_analysis_proposal_payload(),
+    )
+
+    report = _analysis_report_from_nat_payload(payload)
+
+    assert report.analysis_report_id.startswith("analysis_")
+    assert report.created_at
+    assert report.analysis_hash and len(report.analysis_hash) == 64
+    assert report.candidate_id == "candidate_xyz"
+    assert report.candidate_status == "search_win"
+    assert report.input_score_hashes == {"score_a": "hash-score-a"}
+
+
+def test_nat_promotion_draft_input_rejects_untyped_legacy_payload(tmp_path: Path) -> None:
+    """``NatPromotionDraftInput.champion_review`` must enforce the proposal contract upfront."""
+    with pytest.raises(ValidationError):
+        NatPromotionDraftInput(
+            run_dir=str(tmp_path),
+            input_artifacts=_nat_input_artifact_refs(),
+            output_artifact_ids=["promotion/champion_review.json", "nat_trace"],
+            champion_review={
+                "promotion_review_id": "promo_1",
+                "approve": True,
+            },
+            champion_pr_markdown="# Champion PR draft",
+        )
+
+
+def test_nat_promotion_draft_input_schema_exposes_proposal_contract() -> None:
+    """The prompt schema must surface LLM-author-able promotion fields only."""
+    schema = NatPromotionDraftInput.model_json_schema()
+    proposal = schema["$defs"]["NatChampionPromotionProposal"]["properties"]
+    required = set(schema["$defs"]["NatChampionPromotionProposal"].get("required", []))
+
+    for field in (
+        "status",
+        "candidate_node_id",
+        "algorithm_summary",
+        "mdp_effects",
+        "seed_policy",
+        "kpi_decomposition",
+        "baseline_comparisons",
+        "runtime_memory",
+        "evidence",
+        "validation_commands",
+        "failure_modes",
+        "risks",
+        "automated_review",
+        "source_artifacts",
+    ):
+        assert field in proposal, f"champion proposal must advertise {field!r}"
+        assert field in required, f"{field!r} must be required for the LLM to produce"
+    for repo_owned in (
+        "run_dir",
+        "output_dir",
+        "human_review_required",
+        "human_decision_required",
+        "approval_authority",
+        "automation_approval_allowed",
+    ):
+        assert repo_owned not in proposal, (
+            f"{repo_owned!r} is repo-owned audit metadata and must not be exposed to the LLM"
+        )
+
+
+def _nat_champion_proposal_payload() -> dict[str, Any]:
+    return {
+        "status": "needs_human_review",
+        "candidate_node_id": "candidate_xyz",
+        "evaluator_candidate_id": None,
+        "algorithm_summary": {"candidate_ref": "candidates/task_xyz"},
+        "mdp_effects": {"summary": "no MDP changes declared", "declared_changes": []},
+        "seed_policy": {"evidence_seed_splits": ["promotion"]},
+        "kpi_decomposition": {"mean_total_cost": 12.3},
+        "baseline_comparisons": [{"baseline_id": "sS_baseline", "delta_mean_total_cost": -1.0}],
+        "runtime_memory": {"total_runtime_sec": 100.0},
+        "evidence": [
+            {
+                "node_id": "node_a",
+                "node_type": "main_run",
+                "status": "passed",
+                "metrics": {"mean_total_cost": 12.3},
+                "baseline_comparisons": [],
+                "kpi_guardrails": {},
+                "artifact_paths": {},
+            }
+        ],
+        "validation_commands": ['uv run python -m pytest -m "not gpu and not slow"'],
+        "failure_modes": [],
+        "risks": ["Human review is required before merge."],
+        "promotion_findings": [],
+        "automated_review": {"status": "accepted", "findings": []},
+        "source_artifacts": {"candidate_store": "candidate_store.json"},
+    }
+
+
+def test_nat_champion_promotion_proposals_materialize_repo_owned_metadata(
+    tmp_path: Path,
+) -> None:
+    """The repo must inject ChampionPromotionArtifact audit fields, not the LLM.
+
+    The literal-pinned approval flags (``human_review_required``,
+    ``human_decision_required``, ``approval_authority``,
+    ``automation_approval_allowed``) and the workflow context (``run_dir``,
+    ``output_dir``) are repo-owned and must not be asked of the LLM.
+    """
+    payload = NatPromotionDraftInput(
+        run_dir=str(tmp_path),
+        input_artifacts=_nat_input_artifact_refs(),
+        output_artifact_ids=["promotion/champion_review.json", "nat_trace"],
+        champion_review=_nat_champion_proposal_payload(),
+        champion_pr_markdown="# Champion PR",
+        output_dir=str(tmp_path / "promotion"),
+    )
+
+    artifact = _champion_promotion_from_nat_payload(
+        payload,
+        output_dir=tmp_path / "promotion",
+    )
+
+    assert artifact.status == "needs_human_review"
+    assert artifact.candidate_node_id == "candidate_xyz"
+    assert artifact.run_dir == str(tmp_path)
+    assert artifact.output_dir == str(tmp_path / "promotion")
+    assert artifact.human_review_required is True
+    assert artifact.human_decision_required is True
+    assert artifact.approval_authority == "explicit_human_decision_only"
+    assert artifact.automation_approval_allowed is False
+
+
+def test_nat_evaluation_intent_input_rejects_untyped_legacy_payload(tmp_path: Path) -> None:
+    """``NatEvaluationIntentInput.command_intent`` must enforce the strict intent upfront."""
+    with pytest.raises(ValidationError):
+        NatEvaluationIntentInput(
+            run_dir=str(tmp_path),
+            input_artifacts=_nat_input_artifact_refs(),
+            output_artifact_ids=["evaluation/command_intent.json", "nat_trace"],
+            command_intent={"freeform_command": "evaluate everything"},
+        )
+
+
+def test_nat_evaluation_command_intent_pins_repo_evaluator_authority(
+    tmp_path: Path,
+) -> None:
+    """The intent must always declare ``discover-evaluate`` and ``repo_evaluator``."""
+    intent = NatEvaluationCommandIntent(
+        command_name="discover-evaluate",
+        discovery_config_path="configs/discovery/baseline.yaml",
+        candidate_id_or_path="candidates/task_001",
+        candidate_record_artifact_id="candidates/task_001/candidate.json",
+        selector_decision_artifact_id="selector/selector_xyz.json",
+        rationale="needs gate run on configured TS1 search seeds",
+    )
+    payload = NatEvaluationIntentInput(
+        run_dir=str(tmp_path),
+        input_artifacts=_nat_input_artifact_refs(),
+        output_artifact_ids=["evaluation/command_intent.json", "nat_trace"],
+        command_intent=intent,
+    )
+
+    assert payload.command_intent.authority == "repo_evaluator"
+    assert payload.command_intent.command_name == "discover-evaluate"
+    with pytest.raises(ValidationError):
+        NatEvaluationCommandIntent(
+            command_name="discover-promote",  # type: ignore[arg-type]
+            discovery_config_path="configs/discovery/baseline.yaml",
+            candidate_id_or_path="candidates/task_001",
+            candidate_record_artifact_id="candidates/task_001/candidate.json",
+            selector_decision_artifact_id="selector/selector_xyz.json",
+            rationale="should fail because command is not discover-evaluate",
+        )
+
+
+def test_nat_trace_write_input_rejects_untyped_legacy_payload(tmp_path: Path) -> None:
+    """``NatTraceWriteInput.trace_record`` must enforce the proposal contract upfront."""
+    with pytest.raises(ValidationError):
+        NatTraceWriteInput(
+            run_dir=str(tmp_path),
+            input_artifacts=_nat_input_artifact_refs(),
+            output_artifact_ids=["nat_trace"],
+            trace_record={"trace_id": "t_1"},
+        )
+
+
+def test_nat_trace_write_input_schema_exposes_proposal_contract() -> None:
+    """The prompt schema must surface LLM-author-able trace fields only."""
+    schema = NatTraceWriteInput.model_json_schema()
+    proposal = schema["$defs"]["NatTraceRecordProposal"]["properties"]
+    required = set(schema["$defs"]["NatTraceRecordProposal"].get("required", []))
+
+    for field in (
+        "agent_role",
+        "endpoint_class",
+        "workflow_config_path",
+        "function_name",
+        "input_artifact_ids",
+        "proposed_command_or_task",
+        "permissions",
+        "status",
+    ):
+        assert field in proposal, f"trace proposal must advertise {field!r}"
+        assert field in required, f"{field!r} must be required for the LLM to produce"
+    for repo_owned in ("trace_id", "timestamp", "prompt_hash", "response_hash"):
+        assert repo_owned not in proposal, (
+            f"{repo_owned!r} is repo-owned audit metadata and must not be exposed to the LLM"
+        )
+
+
+def _nat_trace_proposal_payload() -> dict[str, Any]:
+    return {
+        "agent_role": "hypothesis_agent",
+        "endpoint_class": "nim",
+        "workflow_config_path": "configs/discovery/nat/suggest.yaml",
+        "function_name": "write_idea_record",
+        "input_artifact_ids": ["baseline/baseline_evidence_pack.json"],
+        "output_artifact_ids": ["ideas/index.jsonl", "nat_trace"],
+        "proposed_command_or_task": "discover-suggest",
+        "permissions": ["write_artifacts", "write_ideas", "write_trace"],
+        "status": "succeeded",
+        "redaction_status": "passed",
+        "telemetry": {"hint": "diagnostic-only"},
+    }
+
+
+def test_nat_trace_record_proposals_materialize_repo_owned_metadata(
+    tmp_path: Path,
+) -> None:
+    """The repo must produce NatTraceRecord IDs/hashes/timestamps, not the LLM."""
+    payload = NatTraceWriteInput(
+        run_dir=str(tmp_path),
+        input_artifacts=_nat_input_artifact_refs(),
+        output_artifact_ids=["nat_trace"],
+        trace_record=_nat_trace_proposal_payload(),
+    )
+
+    trace = _trace_record_from_nat_payload(payload)
+
+    assert trace.trace_id.startswith("nat_trace_")
+    assert trace.timestamp
+    assert trace.prompt_hash and len(trace.prompt_hash) == 64
+    assert trace.response_hash and len(trace.response_hash) == 64
+    assert trace.agent_role == "hypothesis_agent"
+    assert trace.function_name == "write_idea_record"
+    assert trace.status == "succeeded"
+
+
+def test_nat_selector_decision_schema_exposes_proposal_contract() -> None:
+    """The prompt schema must surface the LLM-authored fields, not opaque object.
+
+    This is the precondition that the original ``dict[str, Any]`` typing
+    violated: ``model_json_schema()`` reduced ``selector_decision`` to
+    ``{"type": "object"}``, hiding the contract from the prompt and the
+    repair loop. Promoting it to a Pydantic model surfaces the real shape
+    while keeping repo-owned audit fields out of the LLM's hands.
+    """
+    schema = NatSelectorDecisionInput.model_json_schema()
+    proposal = schema["$defs"]["NatSelectorDecisionProposal"]["properties"]
+    required = set(schema["$defs"]["NatSelectorDecisionProposal"].get("required", []))
+
+    for field in (
+        "exploration_weight",
+        "exploitation_weight",
+        "rationale",
+        "diversity_coverage",
+        "pareto_context",
+        "near_miss_context",
+        "interesting_failure_context",
+        "user_preferences",
+        "next_actions",
+    ):
+        assert field in proposal, f"proposal must advertise {field!r}"
+        assert field in required, f"{field!r} must be required for the LLM to produce"
+    for repo_owned in (
+        "selector_decision_id",
+        "created_at",
+        "candidate_pool_snapshot_id",
+        "input_pool_hash",
+        "decision_hash",
+        "input_artifact_ids",
+    ):
+        assert repo_owned not in proposal, (
+            f"{repo_owned!r} is repo-owned audit metadata and must not be exposed to the LLM"
+        )
 
 
 def test_prepare_opencode_manifest_uses_explicit_task_packet_and_required_profile(
@@ -864,6 +1636,7 @@ def test_step_payload_repairs_invalid_mdp_proposal_response(
 
 def test_step_payload_reports_schema_paths_after_failed_repairs(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     profile = load_nat_workflow_config(NAT_CONFIG_DIR / "suggest.yaml").llms["hypothesis_agent"]
     invalid_response = json.dumps(
@@ -889,6 +1662,7 @@ def test_step_payload_reports_schema_paths_after_failed_repairs(
 
     monkeypatch.setattr(nat_register, "_invoke_model_profile", _fake_invoke)
 
+    run_dir = tmp_path / "ts1_run"
     with pytest.raises(ValueError, match="evaluation_plan"):
         asyncio.run(
             nat_register._build_step_payload(
@@ -902,7 +1676,7 @@ def test_step_payload_reports_schema_paths_after_failed_repairs(
                 input_model_name="NatWriteIdeaRecordInput",
                 base_payload={
                     "schema_version": 1,
-                    "run_dir": "artifacts/discovery/ts1_run",
+                    "run_dir": str(run_dir),
                     "input_artifacts": [],
                     "output_artifact_ids": ["ideas/index.jsonl", "nat_trace"],
                     "hidden_seed_ids_redacted": True,
@@ -911,6 +1685,168 @@ def test_step_payload_reports_schema_paths_after_failed_repairs(
                 previous_outputs={},
             )
         )
+
+    failures_dir = run_dir / "nat" / "failures"
+    diagnostics = sorted(failures_dir.glob("*.json"))
+    assert diagnostics, "expected a forensic diagnostic JSON to be written on failure"
+    diagnostic = json.loads(diagnostics[0].read_text(encoding="utf-8"))
+    assert diagnostic["workflow_name"] == "discovery_nat_suggest"
+    assert diagnostic["step_name"] == "propose_ideas"
+    assert diagnostic["input_model_name"] == "NatWriteIdeaRecordInput"
+    assert "idea_records[0].evaluation_plan" in diagnostic["missing_required_paths_union"]
+    assert diagnostic["attempt_count"] == profile.retries + 1
+    assert diagnostic["attempt_history"]
+    assert (
+        "evaluation_plan"
+        in diagnostic["attempt_history"][0]["raw_response_text"]
+        + diagnostic["attempt_history"][0]["error_summary"]
+    )
+
+
+# ---------------------------------------------------------------------------
+# Senior-dev regressions: focus the model on missing required fields and
+# preserve diagnostics even when NAT's framework logger crashes on
+# ``json.dumps(<ValueError>)``. These tests pin in the behaviors that resolve
+# the original ``discover-suggest`` failure where the NVIDIA inference API
+# ``guided_json`` mode advisedly produced records missing
+# ``evaluation_cost_estimate`` on every attempt.
+# ---------------------------------------------------------------------------
+
+
+def _invalid_idea_record_response_missing(missing_field: str) -> str:
+    """Build a fake LLM response that omits ``missing_field`` from one idea_record."""
+    record: dict[str, Any] = {
+        "mechanism": "prioritize edge-SKU replenishment from inventory position",
+        "expected_kpi_impact": {"mean_total_cost": "decrease"},
+        "novelty_diversity_tag": "centralized_mlp",
+        "risk": "medium",
+        "mutation_surface": ["candidate_policy"],
+        "evaluation_cost_estimate": {"gate": "search"},
+        "state_features": ["on-hand inventory I[n,k]"],
+        "action_mapping": "emit nonnegative edge-SKU shipment requests",
+        "objective_kpi_hypothesis": {"mean_total_cost": "decrease"},
+        "evaluation_plan": ["compare against configured sS baseline"],
+    }
+    record.pop(missing_field, None)
+    return json.dumps({"idea_records": [record]})
+
+
+def test_validation_feedback_enumerates_missing_required_field_paths_first() -> None:
+    response_text = _invalid_idea_record_response_missing("evaluation_cost_estimate")
+    try:
+        NatWriteIdeaRecordInput.model_validate(
+            {
+                "schema_version": 1,
+                "run_dir": "artifacts/discovery/ts1_run",
+                "input_artifacts": [],
+                "output_artifact_ids": ["ideas/index.jsonl", "nat_trace"],
+                "hidden_seed_ids_redacted": True,
+                **json.loads(response_text),
+            }
+        )
+    except ValidationError as exc:
+        feedback = _validation_feedback(response_text, exc)
+    else:  # pragma: no cover - guarded fixture
+        pytest.fail("expected ValidationError for omitted evaluation_cost_estimate")
+
+    preamble_header = (
+        "REQUIRED FIELDS YOU OMITTED (you must include ALL of these in the next response"
+    )
+    assert preamble_header in feedback
+    missing_index = feedback.index(preamble_header)
+    validation_error_index = feedback.index("Validation error:")
+    assert missing_index < validation_error_index, (
+        "missing-field preamble must appear before the verbose pydantic dump so the "
+        "repair shot is focused on the specific omissions"
+    )
+    assert "- idea_records[0].evaluation_cost_estimate" in feedback
+
+
+def test_validation_feedback_omits_preamble_when_no_fields_are_missing() -> None:
+    feedback = _validation_feedback("not relevant", ValueError("manual schema rejection"))
+    assert "REQUIRED FIELDS YOU OMITTED" not in feedback
+    assert "Validation error: ValueError: manual schema rejection" in feedback
+
+
+def test_build_model_prompt_enumerates_top_level_and_per_def_required_fields() -> None:
+    input_schema = NatWriteIdeaRecordInput.model_json_schema()
+    prompt = _build_model_prompt(
+        workflow_name="discovery_nat_suggest",
+        workflow_purpose="suggest",
+        step_name="propose_ideas",
+        agent_role="hypothesis_agent",
+        function_name="write_idea_record",
+        input_model="NatWriteIdeaRecordInput",
+        input_schema=input_schema,
+        base_payload={
+            "schema_version": 1,
+            "run_dir": "artifacts/discovery/ts1_run",
+            "input_artifacts": [],
+            "output_artifact_ids": ["ideas/index.jsonl", "nat_trace"],
+            "hidden_seed_ids_redacted": True,
+        },
+        runtime_inputs={"idea_budget": 2},
+        previous_outputs={},
+    )
+
+    required_section_header = "Required schema fields"
+    assert required_section_header in prompt
+    required_section_idx = prompt.index(required_section_header)
+    target_schema_idx = prompt.index("Target input schema JSON:")
+    assert required_section_idx < target_schema_idx, (
+        "required-field summary must appear before the verbose schema dump"
+    )
+    required_block = prompt[required_section_idx:target_schema_idx]
+    assert "NatWriteIdeaRecordInput" in required_block
+    assert "NatIdeaProposal" in required_block
+    for required_field in (
+        "mechanism",
+        "expected_kpi_impact",
+        "evaluation_cost_estimate",
+        "objective_kpi_hypothesis",
+        "evaluation_plan",
+    ):
+        assert required_field in required_block, (
+            f"required field {required_field!r} must be listed under NatIdeaProposal"
+        )
+
+
+def test_record_step_payload_failure_is_best_effort_on_filesystem_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Diagnostic capture must never mask the original modeling failure."""
+    target_dir = tmp_path / "ro_run"
+    target_dir.mkdir()
+
+    def _boom(self: Path, *args: object, **kwargs: object) -> None:
+        raise OSError("simulated filesystem failure")
+
+    monkeypatch.setattr(Path, "mkdir", _boom)
+    caplog.set_level("ERROR", logger="inventory_lab.discovery.nat_register")
+    nat_register._record_step_payload_failure(
+        run_dir=str(target_dir),
+        workflow_name="discovery_nat_suggest",
+        workflow_purpose="suggest",
+        step_name="propose_ideas",
+        function_name="write_idea_record",
+        input_model_name="NatWriteIdeaRecordInput",
+        input_schema=NatWriteIdeaRecordInput.model_json_schema(),
+        attempt_history=[
+            {
+                "attempt": 0,
+                "error_type": "ValidationError",
+                "error_summary": "fake summary",
+                "missing_required_paths": ["idea_records[0].evaluation_cost_estimate"],
+                "raw_response_text": "{}",
+            }
+        ],
+        final_error_summary="fake final summary",
+    )
+    assert any(
+        "could not be persisted" in record.getMessage() for record in caplog.records
+    ), "best-effort diagnostic must log filesystem failure rather than raising"
 
 
 def test_nat_model_profile_invocation_uses_configured_endpoint_and_env(
@@ -1340,6 +2276,62 @@ def test_discover_suggest_and_plan_candidates_require_executor_artifacts(
     assert all(trace.status == "succeeded" for trace in plan.nat_result.traces)
     assert plan.selector_decision_path.exists()
     assert plan.task_packet_bundle is not None
+
+
+def test_discover_suggest_budget_counts_refreshed_index_not_stale_idea_files(
+    tmp_path: Path,
+) -> None:
+    run_dir = tmp_path / "run"
+    store = DiscoveryArtifactStore(run_dir)
+    stale = create_idea_record(
+        idea_id="idea_stale_from_previous_attempt",
+        created_at=NOW,
+        source="stale_previous_attempt",
+        mechanism="old edge-SKU priority idea from a previous suggest attempt",
+        expected_kpi_impact={"mean_total_cost": "decrease"},
+        novelty_diversity_tag="stale_priority",
+        risk="low",
+        mutation_surface=["candidate_policy"],
+        evaluation_cost_estimate={"gate": "search"},
+    )
+    write_idea_records(store, [stale])
+
+    suggest = run_discover_suggest(
+        BASELINE_DISCOVERY_CONFIG,
+        output=run_dir,
+        idea_budget=2,
+        nat_executor=MockNatExecutor(),
+    )
+
+    assert (run_dir / "ideas" / "idea_stale_from_previous_attempt.json").exists()
+    assert [idea.idea_id for idea in suggest.ideas] == ["idea_mock_0", "idea_mock_1"]
+    assert len(suggest.idea_paths) == 2
+
+
+def test_plan_candidates_loads_newest_task_packet_not_lexicographic_last(
+    tmp_path: Path,
+) -> None:
+    store = DiscoveryArtifactStore(tmp_path)
+    prompt_dir = tmp_path / "prompts"
+    prompt_dir.mkdir(parents=True)
+    (prompt_dir / "prompt_001.md").write_text("prompt\n", encoding="utf-8")
+    (prompt_dir / "prompt_001.json").write_text('{"prompt_id":"prompt_001"}\n', encoding="utf-8")
+
+    stale_path = store.write_json(
+        "task_packets/task_zzzz_stale.json",
+        _nat_test_task_packet("task_zzzz_stale"),
+    )
+    fresh_path = store.write_json(
+        "task_packets/task_1111_fresh.json",
+        _nat_test_task_packet("task_1111_fresh"),
+    )
+    os.utime(stale_path, ns=(1, 1))
+    os.utime(fresh_path, ns=(2, 2))
+
+    bundle = discovery_planning._load_latest_task_packet_bundle(tmp_path)
+
+    assert bundle.task_packet.task_packet_id == "task_1111_fresh"
+    assert bundle.task_packet_path == fresh_path
 
 
 def test_discovery_config_accepts_mandatory_nat_and_rejects_forbidden_permission() -> None:

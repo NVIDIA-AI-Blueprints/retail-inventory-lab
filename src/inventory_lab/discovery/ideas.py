@@ -81,20 +81,20 @@ def collect_nat_suggest_result(
 ) -> DiscoverySuggestResult:
     """Load and validate schema-bound ideas after a mocked or live NAT run."""
     store = DiscoveryArtifactStore(output)
-    ideas = load_idea_records(output)
+    index_path = store.path_for("ideas/index.jsonl")
+    if not index_path.exists():
+        raise ValueError("NAT suggest workflow did not produce ideas/index.jsonl")
+    ideas, idea_paths = _load_indexed_idea_records(output, index_path)
     if not ideas:
         raise ValueError("NAT suggest workflow did not produce idea artifacts")
     if len(ideas) > idea_budget:
         raise ValueError(
             f"NAT suggest workflow wrote {len(ideas)} ideas, exceeding budget {idea_budget}"
         )
-    index_path = store.path_for("ideas/index.jsonl")
-    if not index_path.exists():
-        raise ValueError("NAT suggest workflow did not produce ideas/index.jsonl")
     return DiscoverySuggestResult(
         run_dir=output,
         ideas=ideas,
-        idea_paths=[store.path_for(idea_record_path(idea)) for idea in ideas],
+        idea_paths=idea_paths,
         index_path=index_path,
         nat_result=nat_result,
     )
@@ -309,6 +309,34 @@ def load_idea_records(root: Path) -> list[IdeaRecord]:
         raw = json.loads(path.read_text(encoding="utf-8"))
         records.append(IdeaRecord.model_validate(raw))
     return records
+
+
+def _load_indexed_idea_records(root: Path, index_path: Path) -> tuple[list[IdeaRecord], list[Path]]:
+    """Load idea records referenced by the refreshed suggest-step index."""
+    records: list[IdeaRecord] = []
+    paths: list[Path] = []
+    for line_number, line in enumerate(index_path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        entry = json.loads(line)
+        raw_path = entry.get("path")
+        if not isinstance(raw_path, str) or not raw_path:
+            raise ValueError(f"ideas/index.jsonl line {line_number} is missing a path")
+        path = Path(raw_path)
+        if not path.is_absolute():
+            path = root / path
+        if not path.exists():
+            raise ValueError(f"ideas/index.jsonl line {line_number} references missing {raw_path}")
+        record = IdeaRecord.model_validate(json.loads(path.read_text(encoding="utf-8")))
+        indexed_id = entry.get("idea_id")
+        if indexed_id is not None and indexed_id != record.idea_id:
+            raise ValueError(
+                f"ideas/index.jsonl line {line_number} references {indexed_id!r} "
+                f"but {path} contains {record.idea_id!r}"
+            )
+        records.append(record)
+        paths.append(path)
+    return records, paths
 
 
 def _stable_hash(payload: dict[str, Any]) -> str:

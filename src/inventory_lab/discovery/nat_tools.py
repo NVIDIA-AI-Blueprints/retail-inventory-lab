@@ -23,11 +23,17 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .artifacts import DiscoveryArtifactStore, append_jsonl_artifact
 from .constants import OPENCODE_REQUIRED_CODING_PROFILE, REQUIRED_REVIEW_AGENT_PROFILE
 from .models import (
+    CandidateStatus,
+    FailureCategory,
     NatEndpointClass,
     NatRedactionStatus,
     NatTraceRecord,
     NatTraceStatus,
     OpenCodeRunStatus,
+    PromotionEvidenceNode,
+    PromotionFinding,
+    PromotionStatus,
+    ReviewRecordStatus,
 )
 
 NatTelemetryMode = Literal["metadata_only"]
@@ -67,8 +73,9 @@ _FORBIDDEN_POLICY_LANGUAGE = (
         r"\bmulti[-\s]?agent\b",
         r"\bagents?\b",
         r"\bagent\s+interactions?\b",
+        r"\bagent\s+coordination\b",
+        r"\bcoordination\s+(?:between|among|across|of)\s+agents?\b",
         r"\bcooperative\s+strateg(?:y|ies)\b",
-        r"\bcoordination\b",
         r"\bbackorders?\b",
     )
 )
@@ -278,11 +285,160 @@ class NatWriteIdeaRecordOutput(BaseModel):
     redaction_status: NatRedactionStatus
 
 
-class NatSelectorDecisionInput(NatToolInputBase):
-    """Structured NAT input for selector decisions and related planning."""
+class NatSelectorDecisionProposal(BaseModel):
+    """LLM-authored selector content materialized into a ``SelectorDecision``.
 
-    selector_decision: dict[str, Any]
-    combination_plan: dict[str, Any] | None = None
+    Mirrors the ``NatIdeaProposal`` → ``IdeaRecord`` boundary for ideas: the
+    LLM provides only the deliberation content (which IDs were selected, why,
+    and the evidence context it considered), while repo-owned audit metadata
+    (``selector_decision_id``, ``created_at``, ``candidate_pool_snapshot_id``,
+    ``input_pool_hash``, ``decision_hash``) is computed deterministically by
+    ``nat_register._selector_decision_from_nat_payload``. Exposing this strict
+    shape on ``NatSelectorDecisionInput`` is what makes the prompt schema
+    visible to ``selector_agent`` and lets ``_build_step_payload``'s repair
+    loop catch shape drift before it reaches the strict ``SelectorDecision``
+    contract.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    exploration_weight: float = Field(
+        description=(
+            "Non-negative weight on novelty / coverage when balancing the next "
+            "candidate batch. ``exploration_weight`` and ``exploitation_weight`` "
+            "must not both be zero."
+        )
+    )
+    exploitation_weight: float = Field(
+        description=(
+            "Non-negative weight on exploiting the strongest existing evidence. "
+            "Combined with ``exploration_weight`` to satisfy the ``SelectorDecision`` "
+            "weight contract."
+        )
+    )
+    selected_idea_ids: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Idea IDs the selector chose for the next batch. Use the redacted "
+            "artifact summary input; do not invent new idea IDs."
+        ),
+    )
+    selected_candidate_ids: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Candidate node IDs the selector chose. Empty when no prior "
+            "evaluator candidates exist for this run."
+        ),
+    )
+    rationale: str = Field(
+        description=(
+            "Concise non-empty explanation tying the selection back to "
+            "redacted-artifact evidence (idea diversity, prior scores, near "
+            "misses, interesting failures, user preferences)."
+        )
+    )
+    diversity_coverage: dict[str, Any] = Field(
+        description=(
+            "Bucketed diversity summary observed in the inputs (e.g., counts "
+            "by ``novelty_diversity_tag`` or representation family)."
+        )
+    )
+    pareto_context: dict[str, Any] = Field(
+        description=(
+            "Pareto-frontier context for the candidates considered; empty "
+            "mappings are allowed when no scored candidates are visible."
+        )
+    )
+    near_miss_context: dict[str, Any] = Field(
+        description="Near-miss candidate context derived from the redacted summaries."
+    )
+    interesting_failure_context: dict[str, Any] = Field(
+        description=(
+            "Interesting-failure context (categories, IDs) derived from the "
+            "redacted summaries."
+        )
+    )
+    user_preferences: dict[str, Any] = Field(
+        description=(
+            "Selector view of user preferences passed via the workflow input "
+            "(prefer_tags, avoid_tags, interactive selection markers, …). "
+            "Use ``{}`` when no preferences apply."
+        )
+    )
+    next_actions: list[str] = Field(
+        description=(
+            "Non-empty ordered list of next workflow actions, e.g. "
+            "``write_task_packet``, ``plan_combination_ablation``, "
+            "``evaluate_combination``."
+        )
+    )
+    rejected_alternatives: list[str] = Field(
+        default_factory=list,
+        description="Idea IDs visible in the inputs that were not selected.",
+    )
+    combination_plan_id: str | None = Field(
+        default=None,
+        description=(
+            "Existing combination plan ID this decision targets, or ``null`` "
+            "when no combination is in flight."
+        ),
+    )
+    ablation_plan: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "Optional ablation plan companion to the combination plan; "
+            "``null`` when no ablation is required."
+        ),
+    )
+    stop_condition_status: str | None = Field(
+        default=None,
+        description=(
+            "Optional discovery-loop stop signal (``continue``, ``blocked``, …)."
+        ),
+    )
+
+    @field_validator("rationale")
+    @classmethod
+    def rationale_is_not_empty(cls, value: str) -> str:
+        return _non_empty(value, "selector rationale")
+
+    @field_validator("next_actions")
+    @classmethod
+    def next_actions_not_empty(cls, value: list[str]) -> list[str]:
+        if not value:
+            raise ValueError("next_actions must not be empty")
+        return [_non_empty(item, "next_actions item") for item in value]
+
+    @field_validator("selected_idea_ids", "selected_candidate_ids", "rejected_alternatives")
+    @classmethod
+    def id_lists_have_unique_non_empty_entries(cls, value: list[str]) -> list[str]:
+        cleaned = [_non_empty(item, "selector ID list item") for item in value]
+        if len(set(cleaned)) != len(cleaned):
+            raise ValueError("selector ID lists must not contain duplicates")
+        return cleaned
+
+    @model_validator(mode="after")
+    def weights_are_valid(self) -> NatSelectorDecisionProposal:
+        if self.exploration_weight < 0 or self.exploitation_weight < 0:
+            raise ValueError("selector weights must be non-negative")
+        if self.exploration_weight == 0 and self.exploitation_weight == 0:
+            raise ValueError("at least one selector weight must be positive")
+        return self
+
+
+class NatSelectorDecisionInput(NatToolInputBase):
+    """Structured NAT input for selector decisions.
+
+    ``selector_decision`` carries the strict ``NatSelectorDecisionProposal``
+    LLM payload. Repo-owned audit fields (IDs, hashes, timestamps) are
+    materialized in ``register_select_hypotheses``; the LLM never authors
+    them. Typing this field as a Pydantic model (rather than ``dict[str, Any]``)
+    is what surfaces the real selector contract in the prompt schema and lets
+    ``_build_step_payload`` repair shape drift before it reaches the strict
+    ``SelectorDecision`` artifact validator.
+    """
+
+    selector_decision: NatSelectorDecisionProposal
 
 
 class NatSelectorDecisionOutput(BaseModel):
@@ -315,10 +471,143 @@ class NatPromptArtifactOutput(BaseModel):
     redaction_status: NatRedactionStatus
 
 
-class NatTaskPacketInput(NatToolInputBase):
-    """Structured NAT input for coding task packet artifacts."""
+class NatCodingTaskPacketProposal(BaseModel):
+    """LLM-authored task-packet content materialized into a ``CodingTaskPacket``.
 
-    task_packet: dict[str, Any]
+    Mirrors ``NatIdeaProposal`` / ``NatSelectorDecisionProposal`` for task
+    packets: the LLM authors only the operational task content the workflow
+    needs (prompt and idea references, evaluator plan, governance constraints,
+    referenced input-artifact hashes), while repo-owned audit metadata
+    (``task_packet_id``, ``created_at``, ``task_packet_hash``) is computed
+    deterministically by
+    ``nat_register._task_packet_from_nat_payload``. This keeps the prompt
+    schema and ``_build_step_payload`` repair loop aligned with the actual
+    LLM-author-able surface instead of asking the model to produce stable
+    hashes and IDs alongside content.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    prompt_id: str = Field(description="Prompt artifact ID this task packet executes against.")
+    idea_ids: list[str] = Field(
+        description="Non-empty list of idea IDs the packet implements."
+    )
+    selector_decision_id: str = Field(
+        description="Selector decision ID that produced this packet's plan."
+    )
+    baseline_pack_id: str = Field(
+        description="Baseline evidence pack ID anchoring evaluator comparisons."
+    )
+    allowed_mutation_surface: list[str] = Field(
+        description=(
+            "Non-empty list of candidate-local mutation surfaces (e.g., "
+            "``candidate_policy``, ``candidate_config``). Must not include "
+            "simulator, evaluator, reward, or graph surfaces."
+        )
+    )
+    candidate_api_contract: dict[str, Any] = Field(
+        description="API contract the candidate module must satisfy."
+    )
+    candidate_metadata_template: dict[str, Any] = Field(
+        description="Required candidate metadata fields and template values."
+    )
+    expected_outputs: dict[str, Any] = Field(
+        description="Expected candidate workspace outputs (files, metadata, logs)."
+    )
+    artifact_output_dir: str = Field(
+        description="Repo-relative directory the candidate writes its outputs into."
+    )
+    review_gate_requirements: dict[str, Any] = Field(
+        description="Pre-simulation review checklist requirements for the candidate."
+    )
+    evaluation_plan: dict[str, Any] = Field(
+        description="Evaluator plan (gate, seeds, baseline comparison) for the candidate."
+    )
+    governance_constraints: dict[str, Any] = Field(
+        description="Governance constraints that the candidate must respect."
+    )
+    prompt_hash: str = Field(
+        description=(
+            "Stable hash of the referenced prompt artifact. References the "
+            "input artifact; the LLM does not invent this value."
+        )
+    )
+    input_artifact_hashes: dict[str, str] = Field(
+        description=(
+            "Mapping of input artifact paths to their stable hashes. References "
+            "the previously written artifacts; the LLM does not invent these values."
+        )
+    )
+    human_approval_id: str | None = Field(
+        default=None,
+        description="Explicit human-approval ID when present; ``null`` otherwise.",
+    )
+    coding_agent_profile: Literal[OPENCODE_REQUIRED_CODING_PROFILE] = Field(
+        default=OPENCODE_REQUIRED_CODING_PROFILE,
+        description=(
+            "Required OpenCode coding agent profile. Must be exactly "
+            f"{OPENCODE_REQUIRED_CODING_PROFILE!r}; do not use aliases, "
+            "provider-shortened names, fallback models, or null."
+        ),
+    )
+    repair_context: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional repair context for retry attempts.",
+    )
+    ablation_plan_id: str | None = Field(
+        default=None,
+        description="Optional ablation plan ID this packet is tied to.",
+    )
+    combination_parent_ids: list[str] = Field(
+        default_factory=list,
+        description="Parent idea IDs when the packet realizes a combination plan.",
+    )
+
+    @field_validator(
+        "prompt_id",
+        "selector_decision_id",
+        "baseline_pack_id",
+        "artifact_output_dir",
+        "prompt_hash",
+    )
+    @classmethod
+    def required_text_is_not_empty(cls, value: str) -> str:
+        return _non_empty(value, "task packet text field")
+
+    @field_validator("idea_ids", "allowed_mutation_surface")
+    @classmethod
+    def required_lists_are_not_empty(cls, value: list[str]) -> list[str]:
+        if not value:
+            raise ValueError("task packet required lists must not be empty")
+        return [_non_empty(item, "task packet list item") for item in value]
+
+    @field_validator("input_artifact_hashes")
+    @classmethod
+    def input_artifact_hashes_are_not_empty(cls, value: dict[str, str]) -> dict[str, str]:
+        if not value:
+            raise ValueError("input_artifact_hashes must not be empty")
+        return {
+            _non_empty(key, "input_artifact_hashes key"): _non_empty(
+                val, "input_artifact_hashes value"
+            )
+            for key, val in value.items()
+        }
+
+
+class NatTaskPacketInput(NatToolInputBase):
+    """Structured NAT input for coding task packet artifacts.
+
+    ``task_packet`` carries the strict ``NatCodingTaskPacketProposal`` LLM
+    payload. Repo-owned audit fields (``task_packet_id``, ``created_at``,
+    ``task_packet_hash``) are materialized in ``register_write_task_packet``
+    via ``_task_packet_from_nat_payload``; the LLM never authors them. Typing
+    this field as the proposal Pydantic model surfaces the real
+    ``CodingTaskPacket`` contract in the prompt schema and lets
+    ``_build_step_payload`` repair shape drift before it reaches the strict
+    ``CodingTaskPacket`` artifact validator.
+    """
+
+    task_packet: NatCodingTaskPacketProposal
 
 
 class NatTaskPacketOutput(BaseModel):
@@ -436,10 +725,98 @@ class NatOpenCodeHarnessResultOutput(BaseModel):
     redaction_status: NatRedactionStatus
 
 
-class NatReviewRecordInput(NatToolInputBase):
-    """Structured NAT input for code review artifacts."""
+class NatReviewRecordProposal(BaseModel):
+    """LLM-authored review content materialized into a ``ReviewRecord``.
 
-    review_record: dict[str, Any]
+    Mirrors the proposal pattern used for ideas, selectors, and task packets:
+    the LLM authors the review judgement and the candidate-input hashes it
+    relied on, while repo-owned audit fields (``review_id``, ``created_at``,
+    ``review_hash``) are computed deterministically by
+    ``nat_register._review_record_from_nat_payload``. This keeps the prompt
+    schema and ``_build_step_payload`` repair loop aligned with the actual
+    LLM-author-able surface.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    candidate_id: str = Field(description="Candidate ID under review.")
+    task_packet_id: str = Field(description="Task packet that produced the candidate.")
+    review_status: ReviewRecordStatus = Field(description="Review verdict.")
+    check_results: dict[str, Any] = Field(
+        description="Per-check results from the review (static scan, metadata, etc.)."
+    )
+    failure_categories: list[FailureCategory] = Field(
+        default_factory=list,
+        description="Failure categories observed during review.",
+    )
+    candidate_metadata_complete: bool
+    no_simulator_semantic_changes: bool
+    no_evaluator_loopholes: bool
+    no_hidden_seed_access: bool
+    no_hidden_cpu_sync: bool
+    side_effect_boundary_status: str = Field(
+        description="Side-effect boundary check status (e.g., ``passed``, ``failed``)."
+    )
+    reviewed_artifact_paths: dict[str, str] = Field(
+        description="Mapping of reviewed artifact roles to repo-relative paths."
+    )
+    candidate_code_hash: str = Field(
+        description="Stable hash of the reviewed candidate code artifact."
+    )
+    candidate_config_hash: str = Field(
+        description="Stable hash of the reviewed candidate config artifact."
+    )
+    metadata_hash: str = Field(
+        description="Stable hash of the reviewed candidate metadata artifact."
+    )
+    review_agent_profile: str = Field(
+        default=REQUIRED_REVIEW_AGENT_PROFILE,
+        description=(
+            "Review agent model profile. Must equal "
+            f"{REQUIRED_REVIEW_AGENT_PROFILE!r}."
+        ),
+    )
+    static_findings: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Static-scan findings included in the review.",
+    )
+    human_notes: str | None = None
+    repair_recommendation: dict[str, Any] | None = None
+    waiver_request_id: str | None = None
+
+    @field_validator(
+        "candidate_id",
+        "task_packet_id",
+        "side_effect_boundary_status",
+        "candidate_code_hash",
+        "candidate_config_hash",
+        "metadata_hash",
+        "review_agent_profile",
+    )
+    @classmethod
+    def required_text_is_not_empty(cls, value: str) -> str:
+        return _non_empty(value, "review record text field")
+
+    @field_validator("review_agent_profile")
+    @classmethod
+    def review_agent_profile_is_pinned(cls, value: str) -> str:
+        if value != REQUIRED_REVIEW_AGENT_PROFILE:
+            raise ValueError(
+                f"review records require review_agent_profile={REQUIRED_REVIEW_AGENT_PROFILE!r}"
+            )
+        return value
+
+
+class NatReviewRecordInput(NatToolInputBase):
+    """Structured NAT input for code review artifacts.
+
+    ``review_record`` carries the strict ``NatReviewRecordProposal`` LLM
+    payload. Repo-owned audit fields (``review_id``, ``created_at``,
+    ``review_hash``) are materialized in ``register_write_review_record`` via
+    ``_review_record_from_nat_payload``; the LLM never authors them.
+    """
+
+    review_record: NatReviewRecordProposal
 
 
 class NatReviewRecordOutput(BaseModel):
@@ -453,10 +830,51 @@ class NatReviewRecordOutput(BaseModel):
     redaction_status: NatRedactionStatus
 
 
-class NatEvaluationIntentInput(NatToolInputBase):
-    """Structured NAT input for evaluation command intent artifacts."""
+class NatEvaluationCommandIntent(BaseModel):
+    """Strict evaluator command-intent artifact written by ``schedule_evaluation_command``.
 
-    command_intent: dict[str, Any]
+    The intent is operational provenance only: the agent declares which
+    repo-owned evaluator command will be invoked (``discover-evaluate``) and
+    against which candidate. The intent must not redefine simulator,
+    evaluator, scoring, or seed semantics; the repo evaluator remains the
+    sole authority for those.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    command_name: Literal["discover-evaluate"]
+    discovery_config_path: str
+    candidate_id_or_path: str
+    candidate_record_artifact_id: str
+    selector_decision_artifact_id: str
+    rationale: str
+    additional_args: list[str] = Field(default_factory=list)
+    authority: Literal["repo_evaluator"] = "repo_evaluator"
+
+    @field_validator(
+        "discovery_config_path",
+        "candidate_id_or_path",
+        "candidate_record_artifact_id",
+        "selector_decision_artifact_id",
+        "rationale",
+    )
+    @classmethod
+    def required_text_is_not_empty(cls, value: str) -> str:
+        return _non_empty(value, "evaluator command intent text field")
+
+
+class NatEvaluationIntentInput(NatToolInputBase):
+    """Structured NAT input for evaluation command intent artifacts.
+
+    ``command_intent`` is typed as the strict ``NatEvaluationCommandIntent``
+    model so the LLM receives the full contract in the prompt schema and the
+    repair loop can catch shape drift upfront instead of letting an opaque
+    dict escape into the persisted ``evaluation/command_intent.json``
+    artifact.
+    """
+
+    command_intent: NatEvaluationCommandIntent
 
 
 class NatEvaluationIntentOutput(BaseModel):
@@ -469,10 +887,104 @@ class NatEvaluationIntentOutput(BaseModel):
     redaction_status: NatRedactionStatus
 
 
-class NatAnalysisReportInput(NatToolInputBase):
-    """Structured NAT input for analysis report artifacts."""
+class NatAnalysisReportProposal(BaseModel):
+    """LLM-authored analysis content materialized into an ``AnalysisReport``.
 
-    analysis_report: dict[str, Any]
+    Mirrors the other Nat proposal models: the LLM authors only the analytic
+    content (hypothesis, KPI movement, mechanism plausibility, candidate
+    status) and the input-artifact hashes it relied on, while repo-owned
+    audit fields (``analysis_report_id``, ``created_at``, ``analysis_hash``)
+    are computed deterministically by
+    ``nat_register._analysis_report_from_nat_payload``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    candidate_id: str = Field(description="Candidate the analysis pertains to.")
+    hypothesis: str = Field(description="Restated candidate hypothesis under analysis.")
+    implementation_summary: str = Field(
+        description="Short description of how the candidate is implemented."
+    )
+    mdp_effects_declaration: dict[str, Any] = Field(
+        description="Reviewer-facing declaration of candidate MDP effects."
+    )
+    baseline_comparison: dict[str, Any] = Field(
+        description="Baseline comparison summary (CRN, deltas, scenarios)."
+    )
+    kpi_movement: dict[str, Any] = Field(
+        description="KPI movements observed for the candidate vs. baselines."
+    )
+    statistical_reproducibility_notes: str = Field(
+        description="Notes on seed coverage, replications, statistical caveats."
+    )
+    guardrail_status: str = Field(
+        description="Guardrail status summary (e.g., passed/violated)."
+    )
+    runtime_memory: dict[str, Any] = Field(
+        description="Runtime and memory summary from evaluator gates."
+    )
+    failure_modes: list[str] = Field(
+        default_factory=list,
+        description="Observed failure modes worth recording.",
+    )
+    scientific_diagnosis: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Scientific diagnosis of why the candidate performed the way it did.",
+    )
+    mechanism_plausibility: str = Field(
+        description="Whether the proposed mechanism plausibly explains observed deltas."
+    )
+    candidate_status: CandidateStatus = Field(description="Status decision for the candidate.")
+    credible_scientific_improvement: bool
+    artifact_citations: list[str] = Field(
+        description="Non-empty list of artifact citations supporting the analysis."
+    )
+    input_score_hashes: dict[str, str] = Field(
+        description="Score-artifact hashes the analysis relied on."
+    )
+    input_review_hash: str = Field(description="Review-artifact hash the analysis relied on.")
+    candidate_record_hash: str = Field(
+        description="Candidate-record hash the analysis was performed against."
+    )
+    plots: list[str] = Field(default_factory=list, description="Referenced plot artifact paths.")
+    ablation_summary: dict[str, Any] | None = None
+    review_feedback_summary: dict[str, Any] | None = None
+    human_notes: str | None = None
+    next_experiment_recommendations: list[str] = Field(default_factory=list)
+    repair_recommendation: dict[str, Any] | None = None
+
+    @field_validator(
+        "candidate_id",
+        "hypothesis",
+        "implementation_summary",
+        "statistical_reproducibility_notes",
+        "guardrail_status",
+        "mechanism_plausibility",
+        "input_review_hash",
+        "candidate_record_hash",
+    )
+    @classmethod
+    def required_text_is_not_empty(cls, value: str) -> str:
+        return _non_empty(value, "analysis report text field")
+
+    @field_validator("artifact_citations")
+    @classmethod
+    def artifact_citations_not_empty(cls, value: list[str]) -> list[str]:
+        if not value:
+            raise ValueError("artifact_citations must not be empty")
+        return [_non_empty(item, "artifact_citations item") for item in value]
+
+
+class NatAnalysisReportInput(NatToolInputBase):
+    """Structured NAT input for analysis report artifacts.
+
+    ``analysis_report`` carries the strict ``NatAnalysisReportProposal`` LLM
+    payload. Repo-owned audit fields (``analysis_report_id``, ``created_at``,
+    ``analysis_hash``) are materialized in ``register_write_analysis_report``
+    via ``_analysis_report_from_nat_payload``; the LLM never authors them.
+    """
+
+    analysis_report: NatAnalysisReportProposal
 
 
 class NatAnalysisReportOutput(BaseModel):
@@ -486,10 +998,70 @@ class NatAnalysisReportOutput(BaseModel):
     redaction_status: NatRedactionStatus
 
 
-class NatPromotionDraftInput(NatToolInputBase):
-    """Structured NAT input for promotion draft artifacts."""
+class NatChampionPromotionProposal(BaseModel):
+    """LLM-authored champion-review content materialized into a ``ChampionPromotionArtifact``.
 
-    champion_review: dict[str, Any]
+    Mirrors the other Nat proposal models: the LLM authors only the review
+    content (status, candidate metadata, MDP effects, evidence, baselines,
+    KPIs, risks, automated review reference, source artifact map), while
+    repo-owned audit fields (the literal-pinned ``human_review_required``,
+    ``human_decision_required``, ``approval_authority``,
+    ``automation_approval_allowed`` flags, plus ``run_dir`` / ``output_dir``
+    drawn from the workflow context) are injected by
+    ``nat_register._champion_promotion_from_nat_payload``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: PromotionStatus = Field(
+        description="Promotion package status (``blocked`` or ``needs_human_review``)."
+    )
+    candidate_node_id: str = Field(description="Candidate node ID under promotion review.")
+    evaluator_candidate_id: str | None = None
+    algorithm_summary: dict[str, Any] = Field(description="Algorithm summary for the candidate.")
+    mdp_effects: dict[str, Any] = Field(description="MDP effects declared by the candidate.")
+    seed_policy: dict[str, Any] = Field(description="Seed-policy summary for the package.")
+    kpi_decomposition: dict[str, float] = Field(description="KPI decomposition values.")
+    baseline_comparisons: list[dict[str, Any]] = Field(
+        description="Baseline comparison records."
+    )
+    runtime_memory: dict[str, Any] = Field(description="Runtime and memory summary.")
+    evidence: list[PromotionEvidenceNode] = Field(
+        description="Experiment-tree evidence node summaries."
+    )
+    validation_commands: list[str] = Field(description="Validation commands reviewers should run.")
+    failure_modes: list[str] = Field(description="Observed failure modes in evidence.")
+    risks: list[str] = Field(description="Risks called out for human review.")
+    promotion_findings: list[PromotionFinding] = Field(
+        default_factory=list,
+        description="Promotion-specific gate findings.",
+    )
+    automated_review: dict[str, Any] = Field(
+        description="Automated review report summary (status, findings)."
+    )
+    source_artifacts: dict[str, str] = Field(
+        description="Mapping of source artifact roles to repo-relative paths."
+    )
+
+    @field_validator("candidate_node_id")
+    @classmethod
+    def required_text_is_not_empty(cls, value: str) -> str:
+        return _non_empty(value, "promotion proposal text field")
+
+
+class NatPromotionDraftInput(NatToolInputBase):
+    """Structured NAT input for promotion draft artifacts.
+
+    ``champion_review`` carries the strict ``NatChampionPromotionProposal``
+    LLM payload. Repo-owned audit fields (the literal-pinned approval flags
+    and ``run_dir`` / ``output_dir`` drawn from the workflow context) are
+    materialized in ``register_draft_promotion_package`` via
+    ``_champion_promotion_from_nat_payload``; the LLM never authors them.
+    The resulting artifact remains review evidence only — it cannot approve a
+    candidate or merge code.
+    """
+
+    champion_review: NatChampionPromotionProposal
     champion_pr_markdown: str
     output_dir: str | None = None
 
@@ -505,10 +1077,74 @@ class NatPromotionDraftOutput(BaseModel):
     redaction_status: NatRedactionStatus
 
 
-class NatTraceWriteInput(NatToolInputBase):
-    """Structured NAT input for writing a trace record."""
+class NatTraceRecordProposal(BaseModel):
+    """LLM-authored trace content materialized into a ``NatTraceRecord``.
 
-    trace_record: dict[str, Any]
+    Mirrors the other Nat proposal models: the LLM authors only the
+    operational trace context (agent role, function name, workflow config
+    path, artifact IDs, proposed command, permissions, status, telemetry),
+    while repo-owned audit fields (``trace_id``, ``timestamp``,
+    ``prompt_hash``, ``response_hash``) are computed deterministically by
+    ``nat_register._trace_record_from_nat_payload``. The production runner
+    uses ``create_nat_trace_record`` directly; this path remains available
+    for direct NAT-callable trace writes.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent_role: str = Field(description="NAT workflow agent role recording the trace.")
+    model_profile: str | None = None
+    endpoint_class: NatEndpointClass = Field(description="Endpoint class for the model profile.")
+    workflow_config_path: str = Field(
+        description="Workflow config path the trace was recorded under."
+    )
+    function_name: str = Field(description="NAT function name the trace covers.")
+    input_artifact_ids: list[str] = Field(
+        description="Non-empty input artifact IDs referenced by the traced step."
+    )
+    output_artifact_ids: list[str] = Field(default_factory=list)
+    proposed_command_or_task: str = Field(
+        description="Proposed command or task the traced step executed."
+    )
+    permissions: list[str] = Field(
+        description="Non-empty permissions granted to the traced function call."
+    )
+    status: NatTraceStatus = Field(description="Trace status (e.g., succeeded, failed, planned).")
+    redaction_status: NatRedactionStatus = Field(
+        default="passed",
+        description="Redaction status of the traced step.",
+    )
+    telemetry: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator(
+        "agent_role",
+        "workflow_config_path",
+        "function_name",
+        "proposed_command_or_task",
+    )
+    @classmethod
+    def required_text_is_not_empty(cls, value: str) -> str:
+        return _non_empty(value, "trace record text field")
+
+    @field_validator("input_artifact_ids", "permissions")
+    @classmethod
+    def required_lists_not_empty(cls, value: list[str]) -> list[str]:
+        if not value:
+            raise ValueError("trace record required lists must not be empty")
+        return [_non_empty(item, "trace record list item") for item in value]
+
+
+class NatTraceWriteInput(NatToolInputBase):
+    """Structured NAT input for writing a trace record.
+
+    ``trace_record`` carries the strict ``NatTraceRecordProposal`` LLM
+    payload. Repo-owned audit fields (``trace_id``, ``timestamp``,
+    ``prompt_hash``, ``response_hash``) are materialized in
+    ``register_write_nat_trace`` via ``_trace_record_from_nat_payload``; the
+    LLM never authors them.
+    """
+
+    trace_record: NatTraceRecordProposal
 
 
 class NatTraceWriteOutput(BaseModel):
@@ -530,24 +1166,30 @@ _NAT_MODEL_REGISTRY: dict[str, type[BaseModel]] = {
         NatIdeaProposal,
         NatWriteIdeaRecordInput,
         NatWriteIdeaRecordOutput,
+        NatSelectorDecisionProposal,
         NatSelectorDecisionInput,
         NatSelectorDecisionOutput,
         NatPromptArtifactInput,
         NatPromptArtifactOutput,
+        NatCodingTaskPacketProposal,
         NatTaskPacketInput,
         NatTaskPacketOutput,
         NatOpenCodeJobManifestInput,
         NatOpenCodeJobManifestOutput,
         NatOpenCodeHarnessResultInput,
         NatOpenCodeHarnessResultOutput,
+        NatReviewRecordProposal,
         NatReviewRecordInput,
         NatReviewRecordOutput,
         NatEvaluationIntentInput,
         NatEvaluationIntentOutput,
+        NatAnalysisReportProposal,
         NatAnalysisReportInput,
         NatAnalysisReportOutput,
+        NatChampionPromotionProposal,
         NatPromotionDraftInput,
         NatPromotionDraftOutput,
+        NatTraceRecordProposal,
         NatTraceWriteInput,
         NatTraceWriteOutput,
     )
@@ -1238,7 +1880,11 @@ __all__ = [
     "NAT_HIDDEN_SEED_IDS_ENV",
     "NatAnalysisReportInput",
     "NatAnalysisReportOutput",
+    "NatAnalysisReportProposal",
     "NatArtifactRef",
+    "NatChampionPromotionProposal",
+    "NatCodingTaskPacketProposal",
+    "NatEvaluationCommandIntent",
     "NatEvaluationIntentInput",
     "NatEvaluationIntentOutput",
     "NatFunctionConfig",
@@ -1259,13 +1905,16 @@ __all__ = [
     "NatRegisteredFunction",
     "NatReviewRecordInput",
     "NatReviewRecordOutput",
+    "NatReviewRecordProposal",
     "NatSelectorDecisionInput",
     "NatSelectorDecisionOutput",
+    "NatSelectorDecisionProposal",
     "NatStructuredOutputMode",
     "NatTaskPacketInput",
     "NatTaskPacketOutput",
     "NatTelemetryMode",
     "NatToolInputBase",
+    "NatTraceRecordProposal",
     "NatTraceWriteInput",
     "NatTraceWriteOutput",
     "NatWorkflowConfig",

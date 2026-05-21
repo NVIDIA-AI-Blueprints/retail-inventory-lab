@@ -10,9 +10,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
-
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from typing import Any
 
 from inventory_lab.discovery.evaluator import load_discovery_config, load_seed_bundle
 from inventory_lab.discovery.experiment_tree import (
@@ -21,7 +19,13 @@ from inventory_lab.discovery.experiment_tree import (
     ExperimentTreeStore,
     review_experiment_tree,
 )
-from inventory_lab.discovery.models import CandidateRecord
+from inventory_lab.discovery.models import (
+    CandidateRecord,
+    ChampionPromotionArtifact,
+    PromotionEvidenceNode,
+    PromotionFinding,
+    PromotionStatus,
+)
 from inventory_lab.discovery.nat_runner import (
     NatWorkflowExecutionResult,
     NatWorkflowExecutor,
@@ -29,8 +33,6 @@ from inventory_lab.discovery.nat_runner import (
 )
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
 from inventory_lab.discovery.seed_visibility import find_seed_id_leaks
-
-PromotionStatus = Literal["blocked", "needs_human_review"]
 
 _NODE_TYPE_RANK = {
     "viability": 0,
@@ -45,76 +47,6 @@ _DEFAULT_VALIDATION_COMMANDS = (
     "uv run python -m ruff check src/ tests/",
 )
 _TRIVIAL_BASELINE_MARKERS = ("trivial", "no_order", "no-order")
-
-
-class PromotionFinding(BaseModel):
-    """Promotion-specific gate finding."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    severity: Literal["error", "warning"]
-    category: str
-    message: str
-
-
-class PromotionEvidenceNode(BaseModel):
-    """Review-facing summary of one experiment-tree evidence node."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    node_id: str
-    node_type: str
-    status: str
-    gate_name: str | None = None
-    seed_split: str | None = None
-    scenario: str | None = None
-    command: str | None = None
-    metrics: dict[str, float] = Field(default_factory=dict)
-    baseline_comparisons: list[dict[str, Any]] = Field(default_factory=list)
-    kpi_guardrails: dict[str, Any] = Field(default_factory=dict)
-    runtime_sec: float | None = None
-    peak_memory_bytes: int | None = None
-    failure_category: str | None = None
-    failure_reason: str | None = None
-    artifact_paths: dict[str, str] = Field(default_factory=dict)
-
-
-class ChampionPromotionArtifact(BaseModel):
-    """Review JSON written beside the champion PR body draft."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    schema_version: Literal[1] = 1
-    status: PromotionStatus
-    human_review_required: Literal[True] = True
-    human_decision_required: Literal[True] = True
-    approval_authority: Literal["explicit_human_decision_only"] = "explicit_human_decision_only"
-    automation_approval_allowed: Literal[False] = False
-    candidate_node_id: str
-    evaluator_candidate_id: str | None = None
-    run_dir: str
-    output_dir: str
-    algorithm_summary: dict[str, Any]
-    mdp_effects: dict[str, Any]
-    seed_policy: dict[str, Any]
-    kpi_decomposition: dict[str, float]
-    baseline_comparisons: list[dict[str, Any]]
-    runtime_memory: dict[str, Any]
-    evidence: list[PromotionEvidenceNode]
-    validation_commands: list[str]
-    failure_modes: list[str]
-    risks: list[str]
-    promotion_findings: list[PromotionFinding] = Field(default_factory=list)
-    automated_review: dict[str, Any]
-    source_artifacts: dict[str, str]
-
-    @model_validator(mode="after")
-    def review_package_cannot_approve_or_hide_errors(self) -> ChampionPromotionArtifact:
-        if self.status == "needs_human_review" and any(
-            finding.severity == "error" for finding in self.promotion_findings
-        ):
-            raise ValueError("needs_human_review packages cannot contain error promotion findings")
-        return self
 
 
 @dataclass(frozen=True)

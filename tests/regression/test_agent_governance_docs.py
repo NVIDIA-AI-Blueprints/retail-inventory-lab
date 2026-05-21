@@ -2,6 +2,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GOVERNANCE_DOC = REPO_ROOT / "docs" / "agent_governance.md"
+README = REPO_ROOT / "README.md"
 ROOT_STUBS = [REPO_ROOT / "CLAUDE.md", REPO_ROOT / "AGENTS.md"]
 WORKFLOW_SKILLS = {
     "start-phase": REPO_ROOT / ".cursor" / "skills" / "start-phase" / "SKILL.md",
@@ -58,3 +59,17 @@ def test_repo_skills_reference_canonical_governance() -> None:
         assert "CLAUDE.md" not in content
         assert "AGENTS.md" not in content
         assert "docs/agent_governance.md" in content
+
+
+def test_readme_runnable_discovery_commands_avoid_placeholders() -> None:
+    content = _text(README)
+    section = content.split("Runnable discovery commands:", maxsplit=1)[1].split(
+        "Discovery outputs include:",
+        maxsplit=1,
+    )[0]
+
+    assert "path/to/candidate.py" not in section
+    assert "task_packet_id" not in section
+    assert "candidate_node_id" not in section
+    assert "builtin:no_order" in section
+    assert "DISCOVERY_CANDIDATE_NODE_ID" in section

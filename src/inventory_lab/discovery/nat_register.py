@@ -7,7 +7,9 @@ replace live model reasoning.
 
 import asyncio
 import copy
+import hashlib
 import json
+import logging
 import os
 import urllib.request
 from datetime import UTC, datetime
@@ -26,6 +28,7 @@ from .ideas import create_idea_record, write_idea_records
 from .models import (
     AnalysisReport,
     CandidateWorkspaceOutputSummary,
+    ChampionPromotionArtifact,
     CodingTaskPacket,
     IdeaRecord,
     NatTraceRecord,
@@ -71,6 +74,8 @@ from .nat_tools import (
 )
 from .opencode_harness import OpenCodeHarnessConfig, opencode_command_template_hash
 from .selector import write_selector_decision
+
+logger = logging.getLogger(__name__)
 
 
 class _StrictFunctionConfig(FunctionBaseConfig):
@@ -162,6 +167,339 @@ def _read_redacted_artifacts_for_payload(
         hidden_seed_ids=_hidden_seed_ids_for_payload(payload),
         max_chars=payload.max_chars,
     )
+
+
+def _selector_decision_from_nat_payload(
+    payload: NatSelectorDecisionInput,
+    *,
+    now_utc: datetime | None = None,
+) -> SelectorDecision:
+    """Materialize a strict ``SelectorDecision`` from a NAT proposal payload.
+
+    Mirrors ``_idea_records_from_nat_payload`` for ideas: the LLM authors only
+    ``NatSelectorDecisionProposal`` content; the repo owns audit metadata
+    (``selector_decision_id``, ``created_at``, ``candidate_pool_snapshot_id``,
+    ``input_pool_hash``, ``decision_hash``). Centralizing this here keeps the
+    LLM payload schema-aligned with what ``register_select_hypotheses`` will
+    actually persist, instead of failing later inside ``_run`` against a
+    ``dict[str, Any]`` that bypasses the prompt's repair loop.
+    """
+    proposal = payload.selector_decision
+    input_artifact_ids = [
+        artifact.path or artifact.artifact_id for artifact in payload.input_artifacts
+    ]
+    if not input_artifact_ids:
+        raise ValueError(
+            "select_hypotheses requires input artifacts to anchor the selector decision"
+        )
+    pool_payload = {
+        "selected_idea_ids": list(proposal.selected_idea_ids),
+        "selected_candidate_ids": list(proposal.selected_candidate_ids),
+        "input_artifact_ids": list(input_artifact_ids),
+        "user_preferences": dict(proposal.user_preferences),
+        "exploration_weight": proposal.exploration_weight,
+        "exploitation_weight": proposal.exploitation_weight,
+        "rejected_alternatives": list(proposal.rejected_alternatives),
+        "combination_plan_id": proposal.combination_plan_id,
+    }
+    pool_hash = _stable_nat_hash(pool_payload)
+    created_at = (now_utc or datetime.now(UTC)).isoformat()
+    decision_payload: dict[str, Any] = {
+        "selector_decision_id": f"selector_{pool_hash[:12]}",
+        "created_at": created_at,
+        "input_artifact_ids": list(input_artifact_ids),
+        "candidate_pool_snapshot_id": f"pool_{pool_hash[:12]}",
+        "exploration_weight": proposal.exploration_weight,
+        "exploitation_weight": proposal.exploitation_weight,
+        "selected_idea_ids": list(proposal.selected_idea_ids),
+        "selected_candidate_ids": list(proposal.selected_candidate_ids),
+        "rationale": proposal.rationale,
+        "diversity_coverage": dict(proposal.diversity_coverage),
+        "pareto_context": dict(proposal.pareto_context),
+        "near_miss_context": dict(proposal.near_miss_context),
+        "interesting_failure_context": dict(proposal.interesting_failure_context),
+        "user_preferences": dict(proposal.user_preferences),
+        "next_actions": list(proposal.next_actions),
+        "input_pool_hash": pool_hash,
+        "decision_hash": "pending",
+        "rejected_alternatives": list(proposal.rejected_alternatives),
+        "combination_plan_id": proposal.combination_plan_id,
+        "ablation_plan": (
+            dict(proposal.ablation_plan) if proposal.ablation_plan is not None else None
+        ),
+        "stop_condition_status": proposal.stop_condition_status,
+    }
+    decision_payload["decision_hash"] = _stable_nat_hash(decision_payload)
+    return SelectorDecision.model_validate(decision_payload)
+
+
+def _task_packet_from_nat_payload(
+    payload: NatTaskPacketInput,
+    *,
+    now_utc: datetime | None = None,
+) -> CodingTaskPacket:
+    """Materialize a strict ``CodingTaskPacket`` from a NAT proposal payload.
+
+    Mirrors ``_selector_decision_from_nat_payload`` for task packets: the LLM
+    authors only ``NatCodingTaskPacketProposal`` content; repo-owned audit
+    metadata (``task_packet_id``, ``created_at``, ``task_packet_hash``) is
+    computed deterministically. This keeps the LLM-authorable surface aligned
+    with what ``register_write_task_packet`` persists and routes shape drift
+    through ``_build_step_payload``'s repair loop instead of letting it
+    explode inside ``_run`` against the strict ``CodingTaskPacket`` validator.
+    """
+    proposal = payload.task_packet
+    created_at = (now_utc or datetime.now(UTC)).isoformat()
+    id_payload = {
+        "prompt_id": proposal.prompt_id,
+        "idea_ids": list(proposal.idea_ids),
+        "selector_decision_id": proposal.selector_decision_id,
+        "baseline_pack_id": proposal.baseline_pack_id,
+    }
+    id_hash = _stable_nat_hash(id_payload)
+    task_packet_id = f"task_{id_hash[:12]}"
+    task_packet_payload: dict[str, Any] = {
+        "task_packet_id": task_packet_id,
+        "created_at": created_at,
+        "prompt_id": proposal.prompt_id,
+        "idea_ids": list(proposal.idea_ids),
+        "selector_decision_id": proposal.selector_decision_id,
+        "baseline_pack_id": proposal.baseline_pack_id,
+        "allowed_mutation_surface": list(proposal.allowed_mutation_surface),
+        "candidate_api_contract": dict(proposal.candidate_api_contract),
+        "candidate_metadata_template": dict(proposal.candidate_metadata_template),
+        "expected_outputs": dict(proposal.expected_outputs),
+        "artifact_output_dir": proposal.artifact_output_dir,
+        "review_gate_requirements": dict(proposal.review_gate_requirements),
+        "evaluation_plan": dict(proposal.evaluation_plan),
+        "governance_constraints": dict(proposal.governance_constraints),
+        "task_packet_hash": "pending",
+        "prompt_hash": proposal.prompt_hash,
+        "input_artifact_hashes": dict(sorted(proposal.input_artifact_hashes.items())),
+        "human_approval_id": proposal.human_approval_id,
+        "coding_agent_profile": proposal.coding_agent_profile,
+        "repair_context": (
+            dict(proposal.repair_context) if proposal.repair_context is not None else None
+        ),
+        "ablation_plan_id": proposal.ablation_plan_id,
+        "combination_parent_ids": list(proposal.combination_parent_ids),
+    }
+    task_packet_payload["task_packet_hash"] = _stable_nat_hash(task_packet_payload)
+    return CodingTaskPacket.model_validate(task_packet_payload)
+
+
+def _review_record_from_nat_payload(
+    payload: NatReviewRecordInput,
+    *,
+    now_utc: datetime | None = None,
+) -> ReviewRecord:
+    """Materialize a strict ``ReviewRecord`` from a NAT proposal payload.
+
+    Repo-owned audit metadata (``review_id``, ``created_at``,
+    ``review_hash``) is computed deterministically from the proposal's
+    candidate-input hashes; the LLM authors only the verdict and supporting
+    references.
+    """
+    proposal = payload.review_record
+    created_at = (now_utc or datetime.now(UTC)).isoformat()
+    id_payload = {
+        "candidate_id": proposal.candidate_id,
+        "task_packet_id": proposal.task_packet_id,
+        "candidate_code_hash": proposal.candidate_code_hash,
+        "candidate_config_hash": proposal.candidate_config_hash,
+        "metadata_hash": proposal.metadata_hash,
+        "review_agent_profile": proposal.review_agent_profile,
+    }
+    id_hash = _stable_nat_hash(id_payload)
+    review_id = f"review_{id_hash[:12]}"
+    review_payload: dict[str, Any] = {
+        "review_id": review_id,
+        "created_at": created_at,
+        "candidate_id": proposal.candidate_id,
+        "task_packet_id": proposal.task_packet_id,
+        "review_status": proposal.review_status,
+        "check_results": dict(proposal.check_results),
+        "failure_categories": list(proposal.failure_categories),
+        "candidate_metadata_complete": proposal.candidate_metadata_complete,
+        "no_simulator_semantic_changes": proposal.no_simulator_semantic_changes,
+        "no_evaluator_loopholes": proposal.no_evaluator_loopholes,
+        "no_hidden_seed_access": proposal.no_hidden_seed_access,
+        "no_hidden_cpu_sync": proposal.no_hidden_cpu_sync,
+        "side_effect_boundary_status": proposal.side_effect_boundary_status,
+        "reviewed_artifact_paths": dict(proposal.reviewed_artifact_paths),
+        "candidate_code_hash": proposal.candidate_code_hash,
+        "candidate_config_hash": proposal.candidate_config_hash,
+        "metadata_hash": proposal.metadata_hash,
+        "review_hash": "pending",
+        "review_agent_profile": proposal.review_agent_profile,
+        "static_findings": [dict(item) for item in proposal.static_findings],
+        "human_notes": proposal.human_notes,
+        "repair_recommendation": (
+            dict(proposal.repair_recommendation)
+            if proposal.repair_recommendation is not None
+            else None
+        ),
+        "waiver_request_id": proposal.waiver_request_id,
+    }
+    review_payload["review_hash"] = _stable_nat_hash(review_payload)
+    return ReviewRecord.model_validate(review_payload)
+
+
+def _analysis_report_from_nat_payload(
+    payload: NatAnalysisReportInput,
+    *,
+    now_utc: datetime | None = None,
+) -> AnalysisReport:
+    """Materialize a strict ``AnalysisReport`` from a NAT proposal payload.
+
+    Repo-owned audit metadata (``analysis_report_id``, ``created_at``,
+    ``analysis_hash``) is computed deterministically from the proposal's
+    referenced input hashes; the LLM authors only the analytic content.
+    """
+    proposal = payload.analysis_report
+    created_at = (now_utc or datetime.now(UTC)).isoformat()
+    id_payload = {
+        "candidate_id": proposal.candidate_id,
+        "candidate_record_hash": proposal.candidate_record_hash,
+        "input_review_hash": proposal.input_review_hash,
+        "input_score_hashes": dict(sorted(proposal.input_score_hashes.items())),
+    }
+    id_hash = _stable_nat_hash(id_payload)
+    analysis_report_id = f"analysis_{id_hash[:12]}"
+    report_payload: dict[str, Any] = {
+        "analysis_report_id": analysis_report_id,
+        "created_at": created_at,
+        "candidate_id": proposal.candidate_id,
+        "hypothesis": proposal.hypothesis,
+        "implementation_summary": proposal.implementation_summary,
+        "mdp_effects_declaration": dict(proposal.mdp_effects_declaration),
+        "baseline_comparison": dict(proposal.baseline_comparison),
+        "kpi_movement": dict(proposal.kpi_movement),
+        "statistical_reproducibility_notes": proposal.statistical_reproducibility_notes,
+        "guardrail_status": proposal.guardrail_status,
+        "runtime_memory": dict(proposal.runtime_memory),
+        "failure_modes": list(proposal.failure_modes),
+        "scientific_diagnosis": dict(proposal.scientific_diagnosis),
+        "mechanism_plausibility": proposal.mechanism_plausibility,
+        "candidate_status": proposal.candidate_status,
+        "credible_scientific_improvement": proposal.credible_scientific_improvement,
+        "artifact_citations": list(proposal.artifact_citations),
+        "analysis_hash": "pending",
+        "input_score_hashes": dict(sorted(proposal.input_score_hashes.items())),
+        "input_review_hash": proposal.input_review_hash,
+        "candidate_record_hash": proposal.candidate_record_hash,
+        "plots": list(proposal.plots),
+        "ablation_summary": (
+            dict(proposal.ablation_summary)
+            if proposal.ablation_summary is not None
+            else None
+        ),
+        "review_feedback_summary": (
+            dict(proposal.review_feedback_summary)
+            if proposal.review_feedback_summary is not None
+            else None
+        ),
+        "human_notes": proposal.human_notes,
+        "next_experiment_recommendations": list(proposal.next_experiment_recommendations),
+        "repair_recommendation": (
+            dict(proposal.repair_recommendation)
+            if proposal.repair_recommendation is not None
+            else None
+        ),
+    }
+    report_payload["analysis_hash"] = _stable_nat_hash(report_payload)
+    return AnalysisReport.model_validate(report_payload)
+
+
+def _champion_promotion_from_nat_payload(
+    payload: NatPromotionDraftInput,
+    *,
+    output_dir: Path,
+) -> ChampionPromotionArtifact:
+    """Materialize a ``ChampionPromotionArtifact`` from a NAT proposal payload.
+
+    Repo-owned audit fields — the literal-pinned approval flags
+    (``human_review_required``, ``human_decision_required``,
+    ``approval_authority``, ``automation_approval_allowed``) and the workflow
+    context (``run_dir``, ``output_dir``) — are injected here instead of
+    being asked of the LLM. The artifact remains review evidence only and
+    cannot approve a candidate or merge code.
+    """
+    proposal = payload.champion_review
+    artifact_payload: dict[str, Any] = {
+        "status": proposal.status,
+        "candidate_node_id": proposal.candidate_node_id,
+        "evaluator_candidate_id": proposal.evaluator_candidate_id,
+        "run_dir": str(Path(payload.run_dir)),
+        "output_dir": str(output_dir),
+        "algorithm_summary": dict(proposal.algorithm_summary),
+        "mdp_effects": dict(proposal.mdp_effects),
+        "seed_policy": dict(proposal.seed_policy),
+        "kpi_decomposition": dict(proposal.kpi_decomposition),
+        "baseline_comparisons": [dict(item) for item in proposal.baseline_comparisons],
+        "runtime_memory": dict(proposal.runtime_memory),
+        "evidence": [node.model_dump(mode="json") for node in proposal.evidence],
+        "validation_commands": list(proposal.validation_commands),
+        "failure_modes": list(proposal.failure_modes),
+        "risks": list(proposal.risks),
+        "promotion_findings": [
+            finding.model_dump(mode="json") for finding in proposal.promotion_findings
+        ],
+        "automated_review": dict(proposal.automated_review),
+        "source_artifacts": dict(proposal.source_artifacts),
+    }
+    return ChampionPromotionArtifact.model_validate(artifact_payload)
+
+
+def _trace_record_from_nat_payload(
+    payload: NatTraceWriteInput,
+    *,
+    now_utc: datetime | None = None,
+) -> NatTraceRecord:
+    """Materialize a strict ``NatTraceRecord`` from a NAT proposal payload.
+
+    Repo-owned audit metadata (``trace_id``, ``timestamp``, ``prompt_hash``,
+    ``response_hash``) is computed deterministically; the LLM authors only
+    the trace context. The production runner uses ``create_nat_trace_record``
+    directly — this helper handles direct NAT-callable trace writes.
+    """
+    proposal = payload.trace_record
+    timestamp = (now_utc or datetime.now(UTC)).isoformat()
+    hash_payload = {
+        "agent_role": proposal.agent_role,
+        "function_name": proposal.function_name,
+        "input_artifact_ids": list(proposal.input_artifact_ids),
+        "output_artifact_ids": list(proposal.output_artifact_ids),
+        "proposed_command_or_task": proposal.proposed_command_or_task,
+        "status": proposal.status,
+        "timestamp": timestamp,
+    }
+    trace_hash = _stable_nat_hash(hash_payload)
+    compact_ts = timestamp.replace("-", "").replace(":", "").replace(".", "").replace("+", "Z")
+    return NatTraceRecord(
+        trace_id=f"nat_trace_{compact_ts}_{trace_hash[:12]}",
+        agent_role=proposal.agent_role,
+        model_profile=proposal.model_profile,
+        endpoint_class=proposal.endpoint_class,
+        workflow_config_path=proposal.workflow_config_path,
+        function_name=proposal.function_name,
+        input_artifact_ids=list(proposal.input_artifact_ids),
+        output_artifact_ids=list(proposal.output_artifact_ids),
+        proposed_command_or_task=proposal.proposed_command_or_task,
+        permissions=list(proposal.permissions),
+        status=proposal.status,
+        timestamp=timestamp,
+        prompt_hash=_stable_nat_hash({"prompt": hash_payload}),
+        response_hash=_stable_nat_hash({"response": hash_payload}),
+        redaction_status=proposal.redaction_status,
+        telemetry=dict(proposal.telemetry),
+    )
+
+
+def _stable_nat_hash(payload: dict[str, Any]) -> str:
+    """Deterministic SHA-256 over a JSON-compatible NAT payload."""
+    data = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
 def _idea_records_from_nat_payload(payload: NatWriteIdeaRecordInput) -> list[IdeaRecord]:
@@ -572,6 +910,8 @@ def _build_model_prompt(
         function_name=function_name,
         input_model=input_model,
     )
+    required_summary = _summarize_required_schema_fields(input_schema)
+    required_section = f"{required_summary}\n" if required_summary else ""
     feedback_section = (
         "Previous response validation error:\n"
         f"{validation_feedback}\n"
@@ -588,6 +928,7 @@ def _build_model_prompt(
         f"as {input_model}. Preserve the supplied base fields and add only the "
         "function-specific fields needed for this step.\n\n"
         f"{domain_guidance}\n"
+        f"{required_section}"
         f"{feedback_section}"
         f"Workflow: {workflow_name}\n"
         f"Purpose: {workflow_purpose}\n"
@@ -605,6 +946,54 @@ def _build_model_prompt(
     )
 
 
+def _format_validation_error_loc(loc: tuple[Any, ...] | list[Any]) -> str:
+    """Render a Pydantic ValidationError ``loc`` tuple as a JSON-pointer-ish path.
+
+    The model's repair shot is much more likely to succeed when missing fields
+    are named explicitly (e.g., ``idea_records[0].evaluation_cost_estimate``)
+    rather than buried inside the verbose ``ValidationError.json()`` dump.
+    """
+    parts: list[str] = []
+    for token in loc:
+        if isinstance(token, int):
+            parts.append(f"[{token}]")
+        else:
+            text = str(token)
+            parts.append(text if not parts else f".{text}")
+    return "".join(parts) or "<root>"
+
+
+def _extract_missing_required_field_paths(error: Exception) -> list[str]:
+    """Return sorted unique paths of fields the model omitted from its response.
+
+    Returns an empty list for non-``ValidationError`` failures or when the
+    pydantic error list cannot be safely introspected. ``include_input=False``
+    keeps any non-serializable validator context (see ``_validation_error_summary``
+    for the original ``Object of type ValueError is not JSON serializable``
+    bug) out of the surface returned to callers.
+    """
+    if not isinstance(error, ValidationError):
+        return []
+    try:
+        raw_errors = error.errors(include_input=False, include_url=False)
+    except Exception:
+        return []
+    seen: set[str] = set()
+    paths: list[str] = []
+    for entry in raw_errors:
+        if not isinstance(entry, dict) or entry.get("type") != "missing":
+            continue
+        loc = entry.get("loc")
+        if not isinstance(loc, (tuple, list)):
+            continue
+        path = _format_validation_error_loc(loc)
+        if path not in seen:
+            seen.add(path)
+            paths.append(path)
+    paths.sort()
+    return paths
+
+
 def _validation_feedback(response_text: str, error: Exception) -> str:
     # The retry loop in ``_build_step_payload`` only catches
     # ``(ValueError, ValidationError)``. If summarizing the error itself raises
@@ -616,7 +1005,18 @@ def _validation_feedback(response_text: str, error: Exception) -> str:
         summary = _validation_error_summary(error)
     except Exception as summary_exc:
         summary = f"{error!s} (summary unavailable: {summary_exc!r})"
+    missing_paths = _extract_missing_required_field_paths(error)
+    if missing_paths:
+        missing_preamble = (
+            "REQUIRED FIELDS YOU OMITTED (you must include ALL of these in the "
+            "next response, populated with non-empty values that satisfy the schema):\n"
+            + "\n".join(f"- {path}" for path in missing_paths)
+            + "\n"
+        )
+    else:
+        missing_preamble = ""
     return (
+        f"{missing_preamble}"
         f"Validation error: {type(error).__name__}: {summary}\n"
         "Invalid response text:\n"
         f"{response_text.strip()[:4000]}"
@@ -635,6 +1035,44 @@ def _validation_error_summary(error: Exception) -> str:
     if isinstance(error, ValidationError):
         return error.json(include_input=False, include_url=False)
     return str(error)
+
+
+def _summarize_required_schema_fields(input_schema: dict[str, Any]) -> str:
+    """Build a short bulleted list of required fields at the top level and per $def.
+
+    The schema is already included in the prompt verbatim, but the NVIDIA
+    inference API's ``guided_json`` mode is empirically advisory rather than
+    strictly enforced (the ``evaluation_cost_estimate`` field was repeatedly
+    dropped from valid-looking responses). Surfacing required fields by name
+    in plain prose makes them harder for the model to overlook and gives the
+    repair loop a clean signal without weakening the pydantic contract.
+    """
+    lines: list[str] = []
+    top_title = str(input_schema.get("title", "<root>"))
+    top_required = input_schema.get("required")
+    if isinstance(top_required, list) and top_required:
+        lines.append(f"- {top_title}: {', '.join(str(item) for item in top_required)}")
+    defs = input_schema.get("$defs")
+    if isinstance(defs, dict):
+        for def_name in sorted(defs):
+            def_schema = defs[def_name]
+            if not isinstance(def_schema, dict):
+                continue
+            def_required = def_schema.get("required")
+            if not isinstance(def_required, list) or not def_required:
+                continue
+            lines.append(
+                f"- {def_name}: {', '.join(str(item) for item in def_required)}"
+            )
+    if not lines:
+        return ""
+    return (
+        "Required schema fields (every item below MUST be present in the "
+        "response and satisfy the schema; dict and list fields must be "
+        "non-empty where the schema validators require it):\n"
+        + "\n".join(lines)
+        + "\n"
+    )
 
 
 def _response_schema_name(input_model_name: str) -> str:
@@ -719,7 +1157,8 @@ async def _build_step_payload(
     input_schema = input_model.model_json_schema()
     validation_feedback: str | None = None
     last_error: Exception | None = None
-    for _attempt in range(max(1, llm_profile.retries + 1)):
+    attempt_history: list[dict[str, Any]] = []
+    for attempt_index in range(max(1, llm_profile.retries + 1)):
         prompt = _build_model_prompt(
             workflow_name=workflow_name,
             workflow_purpose=workflow_purpose,
@@ -748,11 +1187,122 @@ async def _build_step_payload(
         except (ValueError, ValidationError) as exc:
             last_error = exc
             validation_feedback = _validation_feedback(response_text, exc)
+            attempt_history.append(
+                {
+                    "attempt": attempt_index,
+                    "error_type": type(exc).__name__,
+                    "error_summary": _validation_error_summary(exc),
+                    "missing_required_paths": _extract_missing_required_field_paths(exc),
+                    "raw_response_text": response_text[:8000],
+                }
+            )
     error_summary = _validation_error_summary(last_error) if last_error is not None else "unknown"
+    _record_step_payload_failure(
+        run_dir=base_payload.get("run_dir"),
+        workflow_name=workflow_name,
+        workflow_purpose=workflow_purpose,
+        step_name=step_name,
+        function_name=function_name,
+        input_model_name=input_model_name,
+        input_schema=input_schema,
+        attempt_history=attempt_history,
+        final_error_summary=error_summary,
+    )
     raise ValueError(
         f"NAT LLM response did not validate as {input_model_name} "
         f"after repair attempts: {error_summary}"
     ) from last_error
+
+
+def _record_step_payload_failure(
+    *,
+    run_dir: Any,
+    workflow_name: str,
+    workflow_purpose: str,
+    step_name: str,
+    function_name: str,
+    input_model_name: str,
+    input_schema: dict[str, Any],
+    attempt_history: list[dict[str, Any]],
+    final_error_summary: str,
+) -> None:
+    """Persist a forensic diagnostic before raising, on a best-effort basis.
+
+    The NAT framework log path (``nat.builder.function``) renders raised
+    exceptions through ``json.dumps``, which crashes with
+    ``TypeError: Object of type ValueError is not JSON serializable`` and
+    replaces the real failure with a misleading meta-error in the visible
+    output. We cannot patch NAT here, so we ensure the underlying diagnostic
+    is preserved on disk and in our own logger output before raising. This
+    function MUST NOT raise; a filesystem or serialization failure during
+    diagnostic capture must not mask the original modeling failure.
+    """
+    missing_required_paths = sorted(
+        {path for entry in attempt_history for path in entry.get("missing_required_paths", [])}
+    )
+    diagnostic = {
+        "schema_version": 1,
+        "captured_at_utc": datetime.now(UTC).isoformat(),
+        "workflow_name": workflow_name,
+        "workflow_purpose": workflow_purpose,
+        "step_name": step_name,
+        "function_name": function_name,
+        "input_model_name": input_model_name,
+        "top_level_required": input_schema.get("required", []),
+        "defs_required": _defs_required_summary(input_schema),
+        "attempt_count": len(attempt_history),
+        "missing_required_paths_union": missing_required_paths,
+        "final_error_summary": final_error_summary,
+        "attempt_history": attempt_history,
+    }
+    logger.error(
+        "NAT step %s/%s/%s failed schema validation after %d attempts; "
+        "missing required paths (union): %s; final error: %s",
+        workflow_name,
+        step_name,
+        function_name,
+        len(attempt_history),
+        missing_required_paths or "<none reported>",
+        final_error_summary,
+    )
+    try:
+        if not isinstance(run_dir, (str, Path)):
+            return
+        run_dir_path = Path(run_dir)
+        failures_dir = run_dir_path / "nat" / "failures"
+        failures_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        artifact_path = (
+            failures_dir / f"{workflow_name}__{step_name}__{function_name}__{timestamp}.json"
+        )
+        artifact_path.write_text(
+            json.dumps(diagnostic, indent=2, sort_keys=True, default=str),
+            encoding="utf-8",
+        )
+        logger.error("NAT step failure diagnostic written to %s", artifact_path)
+    except Exception as diag_exc:
+        # Diagnostic capture must never mask the real modeling failure, so we
+        # log the filesystem error and keep going rather than re-raising.
+        logger.error(
+            "NAT step failure diagnostic could not be persisted: %s: %s",
+            type(diag_exc).__name__,
+            diag_exc,
+        )
+
+
+def _defs_required_summary(input_schema: dict[str, Any]) -> dict[str, list[str]]:
+    """Return ``{def_name: required_field_names}`` for every ``$defs`` object."""
+    defs = input_schema.get("$defs")
+    if not isinstance(defs, dict):
+        return {}
+    summary: dict[str, list[str]] = {}
+    for name, def_schema in defs.items():
+        if not isinstance(def_schema, dict):
+            continue
+        required = def_schema.get("required")
+        if isinstance(required, list):
+            summary[str(name)] = [str(item) for item in required]
+    return summary
 
 
 def _build_opencode_manifest_step_payload(
@@ -1032,7 +1582,7 @@ async def register_select_hypotheses(
     async def _run(payload: NatSelectorDecisionInput) -> NatSelectorDecisionOutput:
         store = DiscoveryArtifactStore(Path(payload.run_dir))
         hidden_seed_ids = _hidden_seed_ids_for_payload(payload)
-        decision = SelectorDecision.model_validate(payload.selector_decision)
+        decision = _selector_decision_from_nat_payload(payload)
         write_selector_decision(store, decision, hidden_seed_ids=hidden_seed_ids)
         return NatSelectorDecisionOutput(
             selector_decision_id=decision.selector_decision_id,
@@ -1089,7 +1639,7 @@ async def register_write_task_packet(
     async def _run(payload: NatTaskPacketInput) -> NatTaskPacketOutput:
         store = DiscoveryArtifactStore(Path(payload.run_dir))
         hidden_seed_ids = _hidden_seed_ids_for_payload(payload)
-        task_packet = CodingTaskPacket.model_validate(payload.task_packet)
+        task_packet = _task_packet_from_nat_payload(payload)
         store.write_json(
             Path("task_packets") / f"{task_packet.task_packet_id}.json",
             task_packet,
@@ -1182,7 +1732,7 @@ async def register_write_review_record(
 ) -> Any:
     async def _run(payload: NatReviewRecordInput) -> NatReviewRecordOutput:
         store = DiscoveryArtifactStore(Path(payload.run_dir))
-        review = ReviewRecord.model_validate(payload.review_record)
+        review = _review_record_from_nat_payload(payload)
         store.write_json(Path("reviews") / f"{review.review_id}.json", review)
         return NatReviewRecordOutput(
             review_id=review.review_id,
@@ -1224,7 +1774,7 @@ async def register_write_analysis_report(
 ) -> Any:
     async def _run(payload: NatAnalysisReportInput) -> NatAnalysisReportOutput:
         store = DiscoveryArtifactStore(Path(payload.run_dir))
-        report = AnalysisReport.model_validate(payload.analysis_report)
+        report = _analysis_report_from_nat_payload(payload)
         relative_dir = Path("analysis") / report.candidate_id
         store.write_json(
             relative_dir / "analysis_report.json",
@@ -1255,19 +1805,21 @@ async def register_draft_promotion_package(
 ) -> Any:
     async def _run(payload: NatPromotionDraftInput) -> NatPromotionDraftOutput:
         store = DiscoveryArtifactStore(Path(payload.run_dir))
-        review_id = str(payload.champion_review.get("promotion_review_id", "promotion_review"))
         output_dir = (
             Path(payload.output_dir)
             if payload.output_dir is not None
             else (Path(payload.run_dir) / "promotion")
         )
+        review = _champion_promotion_from_nat_payload(payload, output_dir=output_dir)
+        review_dump = review.model_dump(mode="json")
+        review_id = str(review_dump.get("promotion_review_id", "promotion_review"))
         output_dir.mkdir(parents=True, exist_ok=True)
         review_path = output_dir / "champion_review.json"
         review_path.write_text(
-            json.dumps(payload.champion_review, indent=2, sort_keys=True) + "\n",
+            json.dumps(review_dump, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
-        store.write_json("promotion/champion_review.json", payload.champion_review)
+        store.write_json("promotion/champion_review.json", review)
         pr_path = output_dir / "champion_pr.md"
         pr_path.parent.mkdir(parents=True, exist_ok=True)
         pr_path.write_text(payload.champion_pr_markdown + "\n", encoding="utf-8")
@@ -1291,7 +1843,7 @@ async def register_write_nat_trace(
 ) -> Any:
     async def _run(payload: NatTraceWriteInput) -> NatTraceWriteOutput:
         store = DiscoveryArtifactStore(Path(payload.run_dir))
-        trace = NatTraceRecord.model_validate(payload.trace_record)
+        trace = _trace_record_from_nat_payload(payload)
         store.append_jsonl("nat/traces/runtime.jsonl", trace)
         return NatTraceWriteOutput(
             trace_id=trace.trace_id,
