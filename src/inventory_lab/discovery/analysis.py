@@ -20,6 +20,11 @@ from typing import Any, get_args
 import yaml
 from pydantic import ValidationError
 
+from inventory_lab.config.discovery import DiscoveryContextBudgetConfig
+from inventory_lab.discovery.analysis_evidence import (
+    AnalysisEvidenceMemory,
+    AnalysisEvidencePackBuildResult,
+)
 from inventory_lab.discovery.artifacts import DiscoveryArtifactStore, read_json_artifact
 from inventory_lab.discovery.evaluator import load_discovery_config, load_seed_bundle
 from inventory_lab.discovery.experiment_tree import ExperimentTreeNode, ExperimentTreeStore
@@ -93,6 +98,11 @@ class DiscoveryAnalysisResult:
     candidate_results: list[DiscoveryAnalysisCandidateResult]
     summary_path: Path
     solution_database: SolutionDatabaseWriteResult
+    analysis_evidence_pack_path: Path | None = None
+    analysis_evidence_pack_artifact_id: str | None = None
+    analysis_evidence_pack_id: str | None = None
+    analysis_evidence_pack_hash: str | None = None
+    analysis_evidence_budget_report: dict[str, Any] | None = None
     nat_result: NatWorkflowExecutionResult | None = None
 
     @property
@@ -139,6 +149,11 @@ def run_discover_analyze(
         all_evaluated=all_evaluated,
     )
     hidden_seed_ids = _hidden_promotion_seed_ids(run_dir)
+    analysis_evidence = _analysis_evidence_pack(
+        run_dir,
+        selected_nodes=selected_nodes,
+        hidden_seed_ids=hidden_seed_ids,
+    )
     executor = nat_executor or NatWorkflowExecutor()
     output_artifact_ids = [
         "analysis/latest",
@@ -150,7 +165,7 @@ def run_discover_analyze(
     nat_result = executor.run(
         nat_workflow_config or Path("configs/discovery/nat/analyze.yaml"),
         run_dir=run_dir,
-        input_artifact_ids=_analysis_input_artifact_ids(run_dir, selected_nodes),
+        input_artifact_ids=_analysis_input_artifact_ids(analysis_evidence),
         output_artifact_ids=output_artifact_ids,
         proposed_command_or_task="discover-analyze",
         hidden_seed_ids=hidden_seed_ids,
@@ -158,12 +173,21 @@ def run_discover_analyze(
             "candidate_ids": [node.node_id for node in selected_nodes],
             "all_evaluated": all_evaluated,
             "human_notes": human_notes,
+            "analysis_evidence_pack_ref": _analysis_evidence_pack_ref(analysis_evidence),
+            "analysis_evidence_pack_artifact_id": (
+                analysis_evidence.evidence_pack_artifact_id
+            ),
+            "analysis_evidence_pack_id": analysis_evidence.evidence_pack.evidence_pack_id,
+            "analysis_evidence_pack_hash": analysis_evidence.evidence_pack.evidence_pack_hash,
+            "analysis_evidence_pack_budget_report": analysis_evidence.budget_report,
         },
     )
+    _validate_nat_analysis_evidence_citations(nat_result, analysis_evidence)
     return collect_nat_analysis_result(
         run_dir,
         selected_nodes=selected_nodes,
         nat_result=nat_result,
+        analysis_evidence=analysis_evidence,
     )
 
 
@@ -173,6 +197,7 @@ def _write_analysis_artifacts_for_mock(
     candidate_ids: Iterable[str] | None = None,
     all_evaluated: bool = False,
     human_notes: str | None = None,
+    analysis_evidence_pack_ref: Mapping[str, Any] | None = None,
 ) -> DiscoveryAnalysisResult:
     """Write analysis artifacts from explicit inputs.
 
@@ -201,6 +226,7 @@ def _write_analysis_artifacts_for_mock(
             created_at=created_at,
             hidden_seed_ids=hidden_seed_ids,
             human_notes=human_notes,
+            analysis_evidence_pack_ref=analysis_evidence_pack_ref,
         )
         relative_dir = Path("analysis") / _safe_path_id(node.node_id)
         analysis_report_path = store.write_json(
@@ -225,6 +251,7 @@ def _write_analysis_artifacts_for_mock(
             analysis_report_path=analysis_report_path,
             markdown_report_path=markdown_report_path,
             hidden_seed_ids=hidden_seed_ids,
+            analysis_evidence_pack_ref=analysis_evidence_pack_ref,
         )
         candidate_results.append(
             DiscoveryAnalysisCandidateResult(
@@ -246,6 +273,7 @@ def _write_analysis_artifacts_for_mock(
         candidate_results,
         solution_database,
         hidden_seed_ids=hidden_seed_ids,
+        analysis_evidence_pack_ref=analysis_evidence_pack_ref,
     )
     return DiscoveryAnalysisResult(
         run_dir=run_dir,
@@ -260,6 +288,7 @@ def collect_nat_analysis_result(
     *,
     selected_nodes: list[RunnerNode],
     nat_result: NatWorkflowExecutionResult,
+    analysis_evidence: AnalysisEvidencePackBuildResult | None = None,
 ) -> DiscoveryAnalysisResult:
     """Load NAT-produced analysis artifacts into the public result shape."""
     run_dir = Path(run_dir)
@@ -308,6 +337,27 @@ def collect_nat_analysis_result(
         candidate_results=candidate_results,
         summary_path=summary_path,
         solution_database=solution_database,
+        analysis_evidence_pack_path=(
+            analysis_evidence.evidence_pack_path if analysis_evidence is not None else None
+        ),
+        analysis_evidence_pack_artifact_id=(
+            analysis_evidence.evidence_pack_artifact_id
+            if analysis_evidence is not None
+            else None
+        ),
+        analysis_evidence_pack_id=(
+            analysis_evidence.evidence_pack.evidence_pack_id
+            if analysis_evidence is not None
+            else None
+        ),
+        analysis_evidence_pack_hash=(
+            analysis_evidence.evidence_pack.evidence_pack_hash
+            if analysis_evidence is not None
+            else None
+        ),
+        analysis_evidence_budget_report=(
+            analysis_evidence.budget_report if analysis_evidence is not None else None
+        ),
         nat_result=nat_result,
     )
 
@@ -331,16 +381,95 @@ def _analysis_selection(
     return selected_nodes
 
 
-def _analysis_input_artifact_ids(run_dir: Path, selected_nodes: list[RunnerNode]) -> list[str]:
-    ids = [str(run_dir / "candidate_store.json"), str(run_dir / "run_summary.json")]
-    experiment_tree = run_dir / "experiment_tree.json"
-    if experiment_tree.exists():
-        ids.append(str(experiment_tree))
-    for node in selected_nodes:
-        for value in (node.score_path, node.candidate_record_path, node.run_dir):
-            if value is not None:
-                ids.append(str(value))
-    return sorted(dict.fromkeys(ids))
+def _analysis_input_artifact_ids(
+    analysis_evidence: AnalysisEvidencePackBuildResult,
+) -> list[str]:
+    return [analysis_evidence.evidence_pack_artifact_id]
+
+
+def _analysis_evidence_pack(
+    run_dir: Path,
+    *,
+    selected_nodes: list[RunnerNode],
+    hidden_seed_ids: Iterable[int],
+) -> AnalysisEvidencePackBuildResult:
+    analysis_findings_budget, recent_attempts_budget = _analysis_context_budgets(run_dir)
+    return AnalysisEvidenceMemory(
+        analysis_findings_budget=analysis_findings_budget,
+        recent_attempts_budget=recent_attempts_budget,
+    ).build_and_write(
+        run_dir=run_dir,
+        nodes=selected_nodes,
+        hidden_seed_ids=hidden_seed_ids,
+    )
+
+
+def _analysis_context_budgets(
+    run_dir: Path,
+) -> tuple[DiscoveryContextBudgetConfig, DiscoveryContextBudgetConfig]:
+    fallback_analysis = DiscoveryContextBudgetConfig(
+        max_items=16,
+        max_chars_per_item=1500,
+        max_total_chars=12000,
+        max_bytes=64 * 1024,
+    )
+    fallback_recent = DiscoveryContextBudgetConfig(
+        max_items=16,
+        max_chars_per_item=1000,
+        max_total_chars=8000,
+        max_bytes=48 * 1024,
+    )
+    summary = _load_json_dict(Path(run_dir) / "run_summary.json")
+    config_path = summary.get("discovery_config") if isinstance(summary, Mapping) else None
+    if not isinstance(config_path, str):
+        return fallback_analysis, fallback_recent
+    try:
+        discovery_config = load_discovery_config(Path(config_path))
+    except Exception:
+        return fallback_analysis, fallback_recent
+    budgets = discovery_config.context_budgets
+    return (
+        budgets.get("analysis_findings", fallback_analysis),
+        budgets.get("recent_attempts", fallback_recent),
+    )
+
+
+def _analysis_evidence_pack_ref(
+    analysis_evidence: AnalysisEvidencePackBuildResult,
+) -> dict[str, Any]:
+    pack = analysis_evidence.evidence_pack
+    return {
+        "analysis_evidence_pack_artifact_id": analysis_evidence.evidence_pack_artifact_id,
+        "evidence_pack_id": pack.evidence_pack_id,
+        "evidence_pack_hash": pack.evidence_pack_hash,
+        "hash_basis": pack.hash_basis,
+        "section_count": len(pack.sections),
+        "budget_report": analysis_evidence.budget_report,
+    }
+
+
+def _validate_nat_analysis_evidence_citations(
+    nat_result: NatWorkflowExecutionResult,
+    analysis_evidence: AnalysisEvidencePackBuildResult,
+) -> None:
+    expected_artifact_id = analysis_evidence.evidence_pack_artifact_id
+    expected_id = analysis_evidence.evidence_pack.evidence_pack_id
+    expected_hash = analysis_evidence.evidence_pack.evidence_pack_hash
+    for trace in nat_result.traces:
+        if expected_artifact_id not in trace.input_artifact_ids:
+            raise ValueError(
+                f"NAT analysis trace did not cite analysis evidence pack: {trace.trace_id}"
+            )
+        if trace.telemetry.get("analysis_evidence_pack_id") != expected_id:
+            raise ValueError(
+                f"NAT analysis trace did not cite analysis_evidence_pack_id: "
+                f"{trace.trace_id}"
+            )
+        if trace.telemetry.get("analysis_evidence_pack_hash") != expected_hash:
+            raise ValueError(
+                f"NAT analysis trace did not cite analysis_evidence_pack_hash: "
+                f"{trace.trace_id}"
+            )
 
 
 def _select_nodes(
@@ -404,6 +533,7 @@ def _build_analysis_report(
     created_at: str,
     hidden_seed_ids: Iterable[int],
     human_notes: str | None,
+    analysis_evidence_pack_ref: Mapping[str, Any] | None = None,
 ) -> AnalysisReport:
     node = loaded.node
     score = loaded.score
@@ -413,6 +543,8 @@ def _build_analysis_report(
     credible = _credible_scientific_improvement(loaded, status)
     failure_modes = _failure_modes(loaded, credible=credible)
     artifact_citations = _artifact_citations(loaded)
+    analysis_evidence_hashes = _analysis_evidence_hashes(analysis_evidence_pack_ref)
+    artifact_citations.extend(_analysis_evidence_citations(analysis_evidence_pack_ref))
     diagnosis = _scientific_diagnosis(
         loaded,
         status=status,
@@ -439,7 +571,10 @@ def _build_analysis_report(
         "credible_scientific_improvement": credible,
         "artifact_citations": artifact_citations,
         "analysis_hash": "pending",
-        "input_score_hashes": _input_score_hashes(loaded),
+        "input_score_hashes": {
+            **_input_score_hashes(loaded),
+            **analysis_evidence_hashes,
+        },
         "input_review_hash": _review_hash(loaded.review_record),
         "candidate_record_hash": _candidate_record_hash(record, loaded),
         "review_feedback_summary": _review_feedback_summary(loaded.review_record),
@@ -466,6 +601,7 @@ def _build_solution_record(
     analysis_report_path: Path,
     markdown_report_path: Path,
     hidden_seed_ids: Iterable[int],
+    analysis_evidence_pack_ref: Mapping[str, Any] | None = None,
 ) -> SolutionDatabaseRecord:
     node = loaded.node
     record = loaded.candidate_record
@@ -477,6 +613,10 @@ def _build_solution_record(
         "analysis_report": str(analysis_report_path),
         "analysis_markdown": str(markdown_report_path),
     }
+    if analysis_evidence_pack_ref:
+        artifact_id = analysis_evidence_pack_ref.get("analysis_evidence_pack_artifact_id")
+        if isinstance(artifact_id, str) and artifact_id.strip():
+            artifact_paths["analysis_evidence_pack"] = artifact_id
     solution_record_id = f"solution_{_safe_path_id(node.node_id)}_{_stable_hash(created_at)[:12]}"
     payload: dict[str, Any] = {
         "solution_record_id": solution_record_id,
@@ -519,6 +659,7 @@ def _write_analysis_summary(
     solution_database: SolutionDatabaseWriteResult,
     *,
     hidden_seed_ids: Iterable[int],
+    analysis_evidence_pack_ref: Mapping[str, Any] | None = None,
 ) -> Path:
     status_counts = Counter(result.report.candidate_status for result in candidate_results)
     failure_counts = Counter(
@@ -539,6 +680,7 @@ def _write_analysis_summary(
         "status_counts": dict(sorted(status_counts.items())),
         "failure_category_counts": dict(sorted(failure_counts.items())),
         "candidate_groups": _candidate_groups(candidate_results),
+        "analysis_evidence_pack_ref": dict(analysis_evidence_pack_ref or {}),
     }
     payload = _redact_hidden_details(payload, hidden_seed_ids)
     store = DiscoveryArtifactStore(run_dir)
@@ -776,6 +918,34 @@ def _artifact_citations(loaded: _LoadedCandidateArtifacts) -> list[str]:
     citations.extend(gate.gate_result_id for gate in loaded.gate_results)
     citations.extend(node.node_id for node in loaded.experiment_nodes)
     return sorted(dict.fromkeys(citations or [f"candidate_store:{loaded.node.node_id}"]))
+
+
+def _analysis_evidence_citations(
+    analysis_evidence_pack_ref: Mapping[str, Any] | None,
+) -> list[str]:
+    if not analysis_evidence_pack_ref:
+        return []
+    artifact_id = analysis_evidence_pack_ref.get("analysis_evidence_pack_artifact_id")
+    evidence_hash = analysis_evidence_pack_ref.get("evidence_pack_hash")
+    if not isinstance(artifact_id, str) or not artifact_id.strip():
+        return []
+    if isinstance(evidence_hash, str) and evidence_hash.strip():
+        return [f"{artifact_id}#{evidence_hash}"]
+    return [artifact_id]
+
+
+def _analysis_evidence_hashes(
+    analysis_evidence_pack_ref: Mapping[str, Any] | None,
+) -> dict[str, str]:
+    if not analysis_evidence_pack_ref:
+        return {}
+    artifact_id = analysis_evidence_pack_ref.get("analysis_evidence_pack_artifact_id")
+    evidence_hash = analysis_evidence_pack_ref.get("evidence_pack_hash")
+    if not isinstance(artifact_id, str) or not artifact_id.strip():
+        return {}
+    if not isinstance(evidence_hash, str) or not evidence_hash.strip():
+        return {}
+    return {artifact_id: evidence_hash}
 
 
 def _implementation_summary(loaded: _LoadedCandidateArtifacts) -> str:

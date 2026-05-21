@@ -1,4 +1,4 @@
-"""Phase 4 analysis report and solution-memory tests."""
+"""Analysis report, bounded evidence-pack, and solution-memory tests."""
 
 from __future__ import annotations
 
@@ -15,13 +15,19 @@ from inventory_lab.discovery.models import (
     CandidateBudgets,
     CandidateHashes,
     CandidateRecord,
+    DiscoveryEvidencePack,
     DiscoveryScore,
     EvaluationGateResult,
     GateResult,
     ReviewRecord,
+    SolutionDatabaseRecord,
 )
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
-from inventory_lab.discovery.solution_db import load_solution_database
+from inventory_lab.discovery.solution_db import (
+    append_solution_database_records,
+    load_solution_database,
+    stable_record_hash,
+)
 from tests.regression.test_discovery_nat_config import MockNatExecutor
 
 NOW = "2026-05-07T00:00:00+00:00"
@@ -60,6 +66,18 @@ def test_discover_analyze_distinguishes_better_score_from_credible_improvement(
     assert latest["diagnosis_summary"]["category"] == "preliminary_better_score"
     assert latest["repair_recommendation"]["route"] == "add_missing_evidence_before_claim"
     assert result.summary_path.exists()
+    assert result.analysis_evidence_pack_path is not None
+    assert result.analysis_evidence_pack_hash
+    trace_inputs = {
+        artifact_id
+        for trace in result.nat_result.traces
+        for artifact_id in trace.input_artifact_ids
+    }
+    assert trace_inputs == {"analysis_evidence/analysis_evidence_pack.json"}
+    assert all(
+        trace.telemetry["analysis_evidence_pack_hash"] == result.analysis_evidence_pack_hash
+        for trace in result.nat_result.traces
+    )
 
 
 def test_discover_analyze_records_every_candidate_attempt(tmp_path: Path) -> None:
@@ -168,6 +186,7 @@ def test_discover_analyze_redacts_hidden_promotion_seed_ids(tmp_path: Path) -> N
         result.summary_path,
         result.solution_database.database_path,
         result.solution_database.index_path,
+        result.analysis_evidence_pack_path,
         *result.analysis_report_paths,
         *result.markdown_report_paths,
     ]
@@ -180,6 +199,62 @@ def test_discover_analyze_redacts_hidden_promotion_seed_ids(tmp_path: Path) -> N
         assert f"hidden_promotion_{HIDDEN_SEEDS[0]}" not in text
     assert "[hidden_promotion_seed]" in combined
     assert "[REDACTED_HIDDEN_PATH]" in combined
+
+
+def test_discover_analyze_large_archives_use_bounded_analysis_evidence_pack(
+    tmp_path: Path,
+) -> None:
+    run_dir = _analysis_run(tmp_path)
+    for idx in range(80):
+        _write_candidate_attempt(
+            run_dir,
+            f"candidate_{idx:03d}",
+            seed_split="search" if idx % 3 else "validation",
+            delta_mean_total_cost=float(idx % 11) - 6.0,
+            review_status="accepted",
+            failure_category="timeout" if idx % 10 == 0 else None,
+            failure_reason=(
+                "timeout while preserving simulator-owned semantics " * 10
+                if idx % 10 == 0
+                else None
+            ),
+        )
+    append_solution_database_records(
+        run_dir,
+        [_historical_solution_record(idx) for idx in range(75)],
+        hidden_seed_ids=HIDDEN_SEEDS,
+    )
+
+    result = run_discover_analyze(
+        run_dir,
+        all_evaluated=True,
+        nat_executor=MockNatExecutor(),
+    )
+
+    assert result.analysis_evidence_pack_path is not None
+    pack = DiscoveryEvidencePack.model_validate(
+        json.loads(result.analysis_evidence_pack_path.read_text(encoding="utf-8"))
+    )
+    pack_report = pack.budget_report["analysis_evidence_pack"]
+    assert pack_report.raw_source_count >= 150
+    assert pack_report.included_count <= pack_report.max_items
+    assert pack_report.emitted_chars <= pack_report.max_total_chars
+    assert pack_report.emitted_bytes <= pack_report.max_bytes
+    assert pack.budget_report["analysis_findings"].included_count <= 16
+    assert pack.budget_report["analysis_findings"].omitted_count > 0
+    assert pack.budget_report["recent_attempts"].included_count <= 16
+    assert pack.budget_report["recent_attempts"].omitted_count > 0
+    assert all(
+        trace.input_artifact_ids == ["analysis_evidence/analysis_evidence_pack.json"]
+        for trace in result.nat_result.traces
+    )
+    trace_payload = json.dumps(
+        [trace.model_dump(mode="json") for trace in result.nat_result.traces],
+        sort_keys=True,
+    )
+    assert pack.evidence_pack_hash in trace_payload
+    assert "score.json" not in trace_payload
+    assert "candidate_record.json" not in trace_payload
 
 
 def _analysis_run(tmp_path: Path) -> Path:
@@ -536,6 +611,45 @@ def _write_candidate_node(
             expected_device="cpu",
         )
     )
+
+
+def _historical_solution_record(idx: int) -> SolutionDatabaseRecord:
+    payload = {
+        "solution_record_id": f"solution_historical_{idx:03d}",
+        "candidate_id": f"historical_{idx:03d}",
+        "candidate_status": "valid_but_worse",
+        "family": "direct_policy",
+        "representation": "no_order",
+        "hypothesis": "historical retained negative evidence " * 8,
+        "idea_ids": [f"idea_{idx:03d}"],
+        "lineage": {"parent_ids": [], "mutation_kind": "seed", "idea_ids": []},
+        "prompt_ids": [],
+        "task_packet_id": f"task_historical_{idx:03d}",
+        "review_record_ids": [],
+        "evaluation_gate_result_ids": [],
+        "analysis_report_ids": [f"analysis_historical_{idx:03d}"],
+        "code_config_hashes": {"candidate_code": f"code_{idx}", "candidate_config": f"cfg_{idx}"},
+        "artifact_paths": {"analysis_report": f"analysis/historical_{idx:03d}/analysis.json"},
+        "seed_redacted_summary": {
+            "promotion_seed_ids_visible": False,
+            "hidden_stress_paths_visible": False,
+            "seed_splits_observed": ["search"],
+        },
+        "diagnosis_summary": {
+            "analysis_report_id": f"analysis_historical_{idx:03d}",
+            "category": "valid_but_worse",
+            "repair_route": "retain_negative_evidence",
+        },
+        "created_at": f"2026-05-07T00:{idx % 60:02d}:00+00:00",
+        "updated_at": f"2026-05-07T00:{idx % 60:02d}:30+00:00",
+        "record_hash": "pending",
+        "failure_category": None,
+        "interesting_failure_tags": ["negative_evidence"],
+    }
+    payload["record_hash"] = stable_record_hash(
+        {key: value for key, value in payload.items() if key != "record_hash"}
+    )
+    return SolutionDatabaseRecord.model_validate(payload)
 
 
 def _write_experiment_evidence(run_dir: Path, candidate_id: str) -> None:

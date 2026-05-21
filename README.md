@@ -250,7 +250,7 @@ credential values.
 | Candidate Implementer | `openai/openai/gpt-5.5` through the repo-owned OpenCode harness, or a human-approved manual path | Implements candidate-local code/config under the allowed mutation surface; it cannot edit simulator, evaluator, graph/config, reward, cost, KPI, seed, or promotion logic. |
 | Code Review Agent | `openai/openai/gpt-5.5` | Writes review records and surfaces static/API risks before evaluator execution; it cannot waive hard gates. |
 | Evaluation Orchestrator | `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` through the steward profile | Records evaluator command intent and gate requests; the simulator-owned evaluator performs scoring. |
-| Analysis Agent | `nvidia/nvidia/nemotron-3-super-v3` | Drafts analysis reports from score, review, selector, and experiment-tree artifacts. |
+| Analysis Agent | `nvidia/nvidia/nemotron-3-super-v3` | Drafts analysis reports from bounded analysis evidence packs that cite score, review, selector, experiment-tree, and solution-memory artifacts by hash. |
 | Promotion Drafter | `nvidia/nvidia/nemotron-3-super-v3` | Drafts champion review and PR material from redacted evidence for human review only. |
 
 ## Multi-Agent Policy Discovery
@@ -326,6 +326,9 @@ uv run inventory-lab discover-plan-candidates \
   --interactive \
   --nat-workflow-config configs/discovery/nat/plan_candidates.yaml
 
+# Inspect the bounded planning context consumed by NAT.
+uv run python -c "import json; from pathlib import Path; p=Path('artifacts/discovery/ts1_run/context/context_pack.json'); d=json.loads(p.read_text()); print(d['context_pack_hash']); print(d['budget_report'])"
+
 # Review a trusted built-in candidate before simulation.
 uv run inventory-lab discover-review \
   configs/discovery/baseline.yaml \
@@ -358,6 +361,9 @@ uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
   --all-evaluated \
   --nat-workflow-config configs/discovery/nat/analyze.yaml
 
+# Inspect the bounded analysis context consumed by NAT.
+uv run python -c "import json; from pathlib import Path; p=Path('artifacts/discovery/ts1_run/analysis_evidence/analysis_evidence_pack.json'); d=json.loads(p.read_text()); print(d['evidence_pack_hash']); print(d['budget_report'])"
+
 DISCOVERY_CANDIDATE_NODE_ID=$(uv run python -c "import json; from pathlib import Path; nodes=json.loads(Path('artifacts/discovery/ts1_run/candidate_store.json').read_text()); passed=[n for n in nodes if n.get('status') == 'passed']; evaluated=[n for n in nodes if n.get('status') in ('passed', 'failed')]; print((passed or evaluated or nodes)[0]['node_id'])")
 
 # Build a human-review package for a champion candidate.
@@ -382,6 +388,7 @@ Discovery outputs include:
 - `selector/*.json`
 - `candidate_evidence/candidate_evidence_pack.json`
 - `context/context_pack.json`
+- `analysis_evidence/analysis_evidence_pack.json`
 - `prompts/*.md` and `prompts/*.json`
 - `task_packets/*.json`
 - `reviews/*.json`
@@ -403,6 +410,17 @@ Discovery outputs include:
 - per-gate `gates/*.json` when cascade gate artifacts are emitted
 - per-candidate `analysis_report.json` and `report.md`
 - promotion `champion_review.json` and `champion_pr.md`
+
+For operator inspection, treat append-only archives as provenance and bounded
+packs as NAT working context. Inspect `context/context_pack.json` before
+candidate planning and `analysis_evidence/analysis_evidence_pack.json` before
+analysis. Each pack exposes a hash (`context_pack_hash` or
+`evidence_pack_hash`), `budget_report` entries with item, character, byte,
+inclusion-reason, and omitted-count accounting, and a `redaction_audit` showing
+hidden promotion seeds, hidden stress paths, and per-seed promotion traces are
+absent. NAT traces, run summaries, prompts, task packets, and analysis reports
+should cite the relevant pack hash instead of rebuilding context from raw
+`score.json`, review, candidate-record, or solution-database history.
 
 The first serious ranking target is TS1 (`test_structure_1`). The
 `baseline_structure` scenario is a cheap smoke diagnostic; TS2 is a scaled
@@ -516,7 +534,12 @@ A typical researcher path through the repo:
 
    Before resuming or triaging failures, inspect `manifest.json`,
    `search_controller.json`, `run_summary.json`, `throughput_summary.json`, and
-   `discovery_gate_catalog.json`.
+   `discovery_gate_catalog.json`. Also inspect `ideas/index.jsonl`,
+   `candidate_evidence/candidate_evidence_pack.json`,
+   `context/context_pack.json`, and
+   `analysis_evidence/analysis_evidence_pack.json` for hash citations,
+   budget reports, redaction audits, inclusion reasons, and omitted-count
+   summaries before assuming context is missing.
 
 10. Run TS2 finalist stress evidence explicitly when the claim depends on
     scaled behavior. Omitting `--gate` remains TS1 search ranking.

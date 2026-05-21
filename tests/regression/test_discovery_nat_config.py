@@ -316,6 +316,9 @@ class MockNatExecutor:
                 candidate_ids=(workflow_input or {}).get("candidate_ids", []),
                 all_evaluated=bool((workflow_input or {}).get("all_evaluated", False)),
                 human_notes=(workflow_input or {}).get("human_notes"),
+                analysis_evidence_pack_ref=(workflow_input or {}).get(
+                    "analysis_evidence_pack_ref"
+                ),
             )
         elif config.purpose == "promote":
             from inventory_lab.discovery.promotion import (
@@ -387,15 +390,32 @@ def _write_succeeded_traces(
 
 
 def _context_pack_trace_telemetry(workflow_input: dict[str, Any]) -> dict[str, Any]:
+    telemetry: dict[str, Any] = {}
     context_pack_id = workflow_input.get("context_pack_id")
     context_pack_hash = workflow_input.get("context_pack_hash")
-    if not isinstance(context_pack_id, str) or not isinstance(context_pack_hash, str):
-        return {}
-    return {
-        "context_pack_id": context_pack_id,
-        "context_pack_hash": context_pack_hash,
-        "input_hash": context_pack_hash,
-    }
+    if isinstance(context_pack_id, str) and isinstance(context_pack_hash, str):
+        telemetry.update(
+            {
+                "context_pack_id": context_pack_id,
+                "context_pack_hash": context_pack_hash,
+                "input_hash": context_pack_hash,
+            }
+        )
+    analysis_evidence_pack_id = workflow_input.get("analysis_evidence_pack_id")
+    analysis_evidence_pack_hash = workflow_input.get("analysis_evidence_pack_hash")
+    if isinstance(analysis_evidence_pack_id, str) and isinstance(
+        analysis_evidence_pack_hash,
+        str,
+    ):
+        telemetry.update(
+            {
+                "analysis_evidence_pack_id": analysis_evidence_pack_id,
+                "analysis_evidence_pack_hash": analysis_evidence_pack_hash,
+                "evidence_pack_hash": analysis_evidence_pack_hash,
+                "input_hash": telemetry.get("input_hash", analysis_evidence_pack_hash),
+            }
+        )
+    return telemetry
 
 
 def test_nat_workflow_configs_validate_registered_functions_and_fail_closed() -> None:
@@ -431,9 +451,21 @@ def test_nat_workflow_configs_validate_registered_functions_and_fail_closed() ->
     assert plan.functions["read_redacted_artifacts"].input_artifact_kinds == ["context_pack"]
     assert "idea_record" not in plan.input_artifacts
     assert "candidate_evidence_pack" not in plan.input_artifacts
+    analyze = configs["analyze.yaml"]
+    assert analyze.input_artifacts == ["analysis_evidence_pack"]
+    assert analyze.functions["read_redacted_artifacts"].input_artifact_kinds == [
+        "analysis_evidence_pack"
+    ]
+    assert "score" not in analyze.input_artifacts
+    assert "review_record" not in analyze.input_artifacts
     loop = configs["discovery_loop.yaml"]
     assert "context_pack" in loop.input_artifacts
+    assert "analysis_evidence_pack" in loop.input_artifacts
     assert "candidate_evidence_pack" not in loop.input_artifacts
+    assert "score" not in loop.input_artifacts
+    assert loop.functions["write_analysis_report"].input_artifact_kinds == [
+        "analysis_evidence_pack"
+    ]
     # All `nemotron-3-super-v3` (super) profiles are pinned to the longer 240s
     # timeout so heavy structured-output decodes (select_hypotheses,
     # write_prompt_artifact, write_analysis_report, draft_promotion_package)

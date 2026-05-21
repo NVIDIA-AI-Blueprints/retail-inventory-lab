@@ -5,6 +5,12 @@ from .analysis import (
     DiscoveryAnalysisResult,
     run_discover_analyze,
 )
+from .analysis_evidence import (
+    AnalysisEvidenceMemory,
+    AnalysisEvidencePackBuildResult,
+    assert_analysis_evidence_pack_redacted,
+    validate_analysis_evidence_pack_hash,
+)
 from .artifacts import DiscoveryArtifactStore
 from .baseline import DiscoveryBaselineResult, run_discover_baseline
 from .candidates import CandidateContext, CandidatePolicy
@@ -146,6 +152,8 @@ from .task_packets import (
 __all__ = [
     "OPENCODE_REQUIRED_CODING_PROFILE",
     "REQUIRED_REVIEW_AGENT_PROFILE",
+    "AnalysisEvidenceMemory",
+    "AnalysisEvidencePackBuildResult",
     "AnalysisReport",
     "Analyzer",
     "AutomatedReviewReport",
@@ -217,6 +225,7 @@ __all__ = [
     "TaskPacketBoundaryError",
     "TrainableCandidate",
     "append_solution_database_records",
+    "assert_analysis_evidence_pack_redacted",
     "assert_context_pack_redacted",
     "build_and_write_context_pack",
     "build_champion_promotion_package",
@@ -252,6 +261,7 @@ __all__ = [
     "run_live_opencode_smoke",
     "run_opencode_harness",
     "run_opencode_job",
+    "validate_analysis_evidence_pack_hash",
     "validate_context_pack_hash",
     "validate_nat_permissions",
     "write_combination_plan",

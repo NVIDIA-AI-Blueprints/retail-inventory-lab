@@ -508,6 +508,18 @@ remain in the archive for audit and rerun; planning receives only the bounded
 evidence-pack artifact ID. Promotion-split scores are excluded from planning
 packs, and hidden promotion seed IDs or hidden stress paths fail redaction.
 
+Phase 5 implements analysis evidence with
+`analysis_evidence/analysis_evidence_pack.json`. `discover-analyze` builds this
+bounded pack before invoking NAT and passes it as the only analysis input
+artifact. The pack summarizes selected candidate attempts and existing solution
+database findings under the `analysis_findings` and `recent_attempts` context
+budgets, records inclusion reasons and omitted-count summaries, redacts hidden
+promotion seed IDs and hidden stress paths, and cites full source artifacts by
+hash/path for audit. Analysis NAT configs must consume this pack rather than raw
+full-history `score.json`, review, candidate-record, candidate run directory, or
+solution-database artifacts. NAT analysis traces must cite the pack artifact ID
+and `evidence_pack_hash`.
+
 ### `DiscoveryContextPack`
 
 `DiscoveryContextPack` is the typed boundary between append-only archives and
@@ -713,10 +725,14 @@ and remain governed by `docs/multi_node.md`.
 from existing evaluator, review, experiment-tree, and runner records.
 It creates `analysis/<candidate_id>/analysis_report.json`,
 `analysis/<candidate_id>/report.md`, `analysis_summary.json`, append-only
-`solution_database.jsonl`, and `solution_database_index.json`. The command may
-distinguish a better score from credible scientific improvement, but it cannot
-promote, approve, or redefine simulator semantics. Hidden promotion seed IDs
-and hidden stress details remain redacted.
+`solution_database.jsonl`, and `solution_database_index.json`. Before NAT
+analysis, the command writes
+`analysis_evidence/analysis_evidence_pack.json` as the bounded working context;
+full score, review, candidate-record, experiment-tree, and solution-memory
+archives remain provenance. The command may distinguish a better score from
+credible scientific improvement, but it cannot promote, approve, or redefine
+simulator semantics. Hidden promotion seed IDs and hidden stress details remain
+redacted.
 
 `inventory-lab discover-human-decision <run-dir> <candidate-node-id>` records an
 explicit human accept/reject decision after artifact review. It writes

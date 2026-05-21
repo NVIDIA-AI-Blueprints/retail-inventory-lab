@@ -68,12 +68,30 @@ Before resuming, inspect:
 - `context/context_pack.json` for the bounded planning context consumed by NAT;
   planning traces, `run_summary.json`, and `manifest.json` cite its
   `context_pack_hash`;
+- `analysis_evidence/analysis_evidence_pack.json` for the bounded analysis
+  context consumed by `discover-analyze`; analysis NAT traces cite its
+  `evidence_pack_hash` rather than raw full-history score, review,
+  candidate-record, or solution-database artifacts;
 - `search_controller.json` for stop conditions, batch decisions, and gate
   requests;
 - `throughput_summary.json` for failure rate, timeout rate, GPU visibility, and
   GPU-hours-per-valid-candidate;
 - `discovery_gate_catalog.json` for TS1/TS2 gate order and gate-level target
   overrides.
+
+Quick context inspection:
+
+```bash
+uv run python -c "import json; from pathlib import Path; p=Path('artifacts/discovery/<run_id>/context/context_pack.json'); d=json.loads(p.read_text()); print(d['context_pack_hash']); print(d['budget_report']); print(d['redaction_audit'])"
+uv run python -c "import json; from pathlib import Path; p=Path('artifacts/discovery/<run_id>/analysis_evidence/analysis_evidence_pack.json'); d=json.loads(p.read_text()); print(d['evidence_pack_hash']); print(d['budget_report']); print(d['redaction_audit'])"
+```
+
+When reading `budget_report`, verify `included_count`, `omitted_count`,
+`emitted_chars`, and `emitted_bytes` are within the configured max units. The
+`inclusion_reason` field explains why a section entered working context, while
+section-level `omitted_count` values explain which history was deliberately
+left in append-only provenance. A healthy pack has a non-empty hash, a passed
+redaction audit, and NAT traces whose telemetry cites the same hash.
 
 ## Failure Triage
 
@@ -90,6 +108,17 @@ Use file artifacts as the source of truth:
 4. If `manifest.json` or `discovery_gate_catalog.json` is missing, rerun the
    affected candidate before promotion review; do not infer missing context from
    chat history.
+5. If planning appears stale, inspect `ideas/index.jsonl` first. Active,
+   hash-verified index entries are eligible for planning; stale
+   `ideas/idea_*.json` archives are provenance only.
+6. If planning or analysis context appears too small, inspect the relevant
+   pack's `budget_report`, `inclusion_reason`, and `omitted_count` fields
+   before increasing budgets. Omitted history should stay recoverable through
+   source artifact refs and full append-only archives.
+7. If NAT analysis traces list raw `score.json`, review, candidate-record, or
+   solution-database artifacts as input IDs, treat the run as invalid for
+   Phase 5 and rerun `discover-analyze` after fixing the analysis evidence-pack
+   wiring.
 
 GPU-sensitive failures require checking `runtime_hot_path_gate.json` when
 present and the GPU visibility block in `manifest.json`. Do not add rollout-loop

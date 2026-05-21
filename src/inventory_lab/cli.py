@@ -933,6 +933,8 @@ def discover_analyze(
             f"{len(result.candidate_results)} reports, summary {result.summary_path}"
         )
         console.print(f"Solution database: {result.solution_database.database_path}")
+        if result.analysis_evidence_pack_path is not None:
+            console.print(f"Analysis evidence pack: {result.analysis_evidence_pack_path}")
     except Exception as exc:
         _exit_with_error("[red]Discovery analysis failed:[/red]", exc, verbose=verbose)
 

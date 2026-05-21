@@ -115,7 +115,7 @@ functions:
     permissions: [write_artifacts, write_trace]
     input_model: NatAnalysisReportInput
     output_model: NatAnalysisReportOutput
-    input_artifact_kinds: [score, review_record, selector_decision]
+    input_artifact_kinds: [analysis_evidence_pack]
     output_artifact_kinds: [analysis_report, nat_trace]
 workflow:
   kind: loop
@@ -166,9 +166,9 @@ workflow:
       agent_role: analysis_agent
       function: write_analysis_report
       llm: analysis_agent
-      input_artifacts: [score, review_record, selector_decision]
+      input_artifacts: [analysis_evidence_pack]
       output_artifacts: [analysis_report, nat_trace]
-input_artifacts: [baseline_evidence_pack, context_pack, selector_decision, score]
+input_artifacts: [baseline_evidence_pack, context_pack, selector_decision, analysis_evidence_pack]
 output_artifacts: [idea_record, selector_decision, prompt, coding_task_packet, review_record, command_intent, analysis_report, nat_trace]
 trace_dir: nat/traces
 telemetry_mode: metadata_only

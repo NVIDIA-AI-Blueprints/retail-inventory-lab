@@ -156,6 +156,8 @@ class DiscoveryRunnerResult:
     candidate_evidence_pack_path: Path | None = None
     context_pack_path: Path | None = None
     context_pack_hash: str | None = None
+    analysis_evidence_pack_path: Path | None = None
+    analysis_evidence_pack_hash: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1235,6 +1237,17 @@ def run_discovery_runner(
         "solution_database_path": str(analysis_result.solution_database.database_path),
         "solution_database_index_path": str(analysis_result.solution_database.index_path),
         "analysis_report_paths": [str(path) for path in analysis_result.analysis_report_paths],
+        "analysis_evidence_pack_path": (
+            str(analysis_result.analysis_evidence_pack_path)
+            if analysis_result.analysis_evidence_pack_path is not None
+            else None
+        ),
+        "analysis_evidence_pack_artifact_id": (
+            analysis_result.analysis_evidence_pack_artifact_id
+        ),
+        "analysis_evidence_pack_id": analysis_result.analysis_evidence_pack_id,
+        "analysis_evidence_pack_hash": analysis_result.analysis_evidence_pack_hash,
+        "analysis_evidence_budget_report": analysis_result.analysis_evidence_budget_report,
     }
     summary_payload["analysis_artifacts"] = analysis_artifacts
     manifest_path = output / "manifest.json"
@@ -1265,6 +1278,11 @@ def run_discovery_runner(
             "context_pack": (
                 str(planning_artifacts.context_pack_path)
                 if planning_artifacts.context_pack_path is not None
+                else None
+            ),
+            "analysis_evidence_pack": (
+                str(analysis_result.analysis_evidence_pack_path)
+                if analysis_result.analysis_evidence_pack_path is not None
                 else None
             ),
             "analysis_summary": str(analysis_result.summary_path),
@@ -1303,6 +1321,12 @@ def run_discovery_runner(
                 else None
             ),
             "context_pack_hash": planning_artifacts.context_pack_hash,
+            "analysis_evidence_pack_path": (
+                str(analysis_result.analysis_evidence_pack_path)
+                if analysis_result.analysis_evidence_pack_path is not None
+                else None
+            ),
+            "analysis_evidence_pack_hash": analysis_result.analysis_evidence_pack_hash,
             "analysis_summary_path": str(analysis_result.summary_path),
             "solution_database_path": str(analysis_result.solution_database.database_path),
         },
@@ -1345,6 +1369,8 @@ def run_discovery_runner(
         candidate_evidence_pack_path=planning_artifacts.candidate_evidence_pack_path,
         context_pack_path=planning_artifacts.context_pack_path,
         context_pack_hash=planning_artifacts.context_pack_hash,
+        analysis_evidence_pack_path=analysis_result.analysis_evidence_pack_path,
+        analysis_evidence_pack_hash=analysis_result.analysis_evidence_pack_hash,
     )
 
 
@@ -2585,6 +2611,16 @@ def _write_runner_manifest(
             "prompt_metadata_path": task_packet_artifacts.get("prompt_metadata_path"),
             "analysis_summary_path": analysis_artifacts.get("analysis_summary_path"),
             "analysis_report_paths": analysis_artifacts.get("analysis_report_paths", []),
+            "analysis_evidence_pack_path": analysis_artifacts.get(
+                "analysis_evidence_pack_path"
+            ),
+            "analysis_evidence_pack_artifact_id": analysis_artifacts.get(
+                "analysis_evidence_pack_artifact_id"
+            ),
+            "analysis_evidence_pack_id": analysis_artifacts.get("analysis_evidence_pack_id"),
+            "analysis_evidence_pack_hash": analysis_artifacts.get(
+                "analysis_evidence_pack_hash"
+            ),
         },
         "artifacts": artifact_paths,
         "rerun": {

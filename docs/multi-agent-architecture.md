@@ -169,6 +169,12 @@ Candidate-planning workflows now receive `context/context_pack.json` as the
 single NAT planning input surface. The pack contains compact live-index idea
 entries and references to candidate-evidence sections; traces and runner
 manifests cite its `context_pack_hash` for audit.
+Analysis workflows receive `analysis_evidence/analysis_evidence_pack.json` as
+the single NAT analysis input surface. The pack contains bounded
+`analysis_findings` and `recent_attempts` sections from candidate attempts and
+solution memory; traces cite its `evidence_pack_hash` and do not list raw
+full-history score, review, candidate-record, or solution-database artifacts as
+NAT input IDs.
 
 ### `BaselineEvidencePack`
 
@@ -445,13 +451,16 @@ them additively.
 ### `inventory-lab discover-analyze`
 
 - Inputs: run directory, candidate IDs or `--all-evaluated`, mandatory NAT
-  workflow for agent-authored analysis.
+  workflow for agent-authored analysis, and the run-local bounded
+  `analysis_evidence/analysis_evidence_pack.json` built from selected candidate
+  attempts plus existing solution records.
 - Outputs: `AnalysisReport` JSON/Markdown per candidate and run-level summaries
   of winners, losers, near misses, review rejects, static failures, timeouts,
   memory failures, reward-hacking attempts, and interesting failures.
 - Failure behavior: NAT unavailable, missing analysis traces, non-succeeded
-  traces, failed redaction, missing solution-memory outputs, or schema-invalid
-  reports exit nonzero.
+  traces, missing or hash-mismatched analysis evidence pack, failed redaction,
+  raw full-history artifacts passed as NAT inputs, missing solution-memory
+  outputs, or schema-invalid reports exit nonzero.
 
 ### `inventory-lab discover-promote`
 

@@ -1044,6 +1044,8 @@ def _infer_artifact_kind(artifact_id: str) -> str | None:
     path_text = str(path)
     if name == "context_pack.json":
         return "context_pack"
+    if name == "analysis_evidence_pack.json":
+        return "analysis_evidence_pack"
     if name == "baseline_evidence_pack.json":
         return "baseline_evidence_pack"
     if name == "resolved_discovery_config.json" or (
@@ -1060,17 +1062,39 @@ def _infer_artifact_kind(artifact_id: str) -> str | None:
 
 
 def _context_pack_trace_telemetry(runtime_inputs: dict[str, Any]) -> dict[str, Any]:
+    telemetry: dict[str, Any] = {}
     context_pack_id = runtime_inputs.get("context_pack_id")
     context_pack_hash = runtime_inputs.get("context_pack_hash")
-    if not isinstance(context_pack_id, str) or not context_pack_id.strip():
-        return {}
-    if not isinstance(context_pack_hash, str) or not context_pack_hash.strip():
-        return {}
-    return {
-        "context_pack_id": context_pack_id,
-        "context_pack_hash": context_pack_hash,
-        "input_hash": context_pack_hash,
-    }
+    if (
+        isinstance(context_pack_id, str)
+        and context_pack_id.strip()
+        and isinstance(context_pack_hash, str)
+        and context_pack_hash.strip()
+    ):
+        telemetry.update(
+            {
+                "context_pack_id": context_pack_id,
+                "context_pack_hash": context_pack_hash,
+                "input_hash": context_pack_hash,
+            }
+        )
+    analysis_evidence_pack_id = runtime_inputs.get("analysis_evidence_pack_id")
+    analysis_evidence_pack_hash = runtime_inputs.get("analysis_evidence_pack_hash")
+    if (
+        isinstance(analysis_evidence_pack_id, str)
+        and analysis_evidence_pack_id.strip()
+        and isinstance(analysis_evidence_pack_hash, str)
+        and analysis_evidence_pack_hash.strip()
+    ):
+        telemetry.update(
+            {
+                "analysis_evidence_pack_id": analysis_evidence_pack_id,
+                "analysis_evidence_pack_hash": analysis_evidence_pack_hash,
+                "evidence_pack_hash": analysis_evidence_pack_hash,
+                "input_hash": telemetry.get("input_hash", analysis_evidence_pack_hash),
+            }
+        )
+    return telemetry
 
 
 def _artifact_path_for_run_dir(artifact_id: str, run_dir: Path) -> str:
