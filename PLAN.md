@@ -60,13 +60,31 @@ Every phase must preserve these contracts:
   artifacts must report `max_items`, `max_chars_per_item`, `max_total_chars`,
   optional `max_bytes`, raw source count, included count, omitted count, emitted
   chars/bytes, truncation reason, and inclusion reason.
-- Entry-point coverage is mandatory. Changes that affect planning context must
-  cover standalone `discover-plan-candidates`, the `discover-run --resume` NAT
-  planning path, `discover-analyze`, and the relevant `configs/discovery/nat/*.yaml`
-  workflow configs.
+- LLM/NAT working-context coverage is entry-point specific. Idea-production
+  changes cover `discover-suggest` and `configs/discovery/nat/suggest.yaml`;
+  planning changes cover standalone `discover-plan-candidates`, the
+  `discover-run --resume` NAT planning path, and the relevant planning NAT
+  configs; analysis changes cover `discover-analyze` and
+  `configs/discovery/nat/analyze.yaml`. Shared context-schema changes must
+  cover every affected consumer.
 - Hash-addressed artifacts must hash the exact persisted bytes or canonical JSON
   payload used by downstream consumers, and manifests/traces must cite the
   artifact IDs and hashes they consumed.
+
+Evidence summaries share one canonical contract across planning and analysis
+surfaces. Phase 0 must define this contract before later phases wire behavior.
+Minimum required fields:
+
+- `evidence_pack_id`, `evidence_pack_hash`, `schema_version`, and `created_at`.
+- `source_artifact_refs`: artifact ID, path, kind, hash, candidate-visible flag,
+  and consumed byte or canonical JSON hash basis.
+- `sections`: typed summary sections such as elites, diverse alternatives, near
+  misses, failures, recent attempts, or analysis findings.
+- `budget_report`: the plan-wide budget units for every evidence section.
+- `redaction_audit`: hidden seed IDs absent, hidden stress paths absent,
+  per-seed promotion traces absent, and scanned artifact paths.
+- `consumer_contract`: allowed consumers, fail-closed requirements, and required
+  downstream citation fields.
 
 `DiscoveryContextPack` is the typed boundary between append-only archives and
 LLM/NAT working context. Phase 0 must define it before later phases wire
@@ -76,8 +94,8 @@ behavior. Minimum required fields:
 - `source_artifact_refs`: artifact ID, path, kind, hash, candidate-visible flag.
 - `idea_catalog`: selected compact idea entries with lifecycle status,
   visibility, inclusion reason, omitted counts, and full-record hash/path.
-- `candidate_evidence`: bounded evidence summaries with inclusion reason,
-  omitted-count summaries, and source score/record hashes.
+- `candidate_evidence`: references to canonical evidence-pack sections with
+  inclusion reason, omitted-count summaries, and source score/record hashes.
 - `budget_report`: the budget units listed above for every pack section.
 - `redaction_audit`: hidden seed IDs absent, hidden stress paths absent,
   per-seed promotion traces absent, and scanned artifact paths.
@@ -109,7 +127,7 @@ changing behavior.
 
 - Add the `DiscoveryContextPack` design to discovery docs.
 - Define live idea index semantics, lifecycle status versus catalog visibility,
-  candidate evidence memory, context budgets, inclusion reasons, artifact
+  the shared evidence-pack schema, context budgets, inclusion reasons, artifact
   hashes, and redaction requirements.
 - Add typed config/model fields for `DiscoveryContextPack` and
   `DiscoveryContextBudgetConfig` without wiring behavior yet.
@@ -134,6 +152,8 @@ changing behavior.
   `max_bytes` units.
 - `DiscoveryContextPack` schema is versioned, hash-addressed, seed-redacted, and
   includes source refs, budget report, redaction audit, and consumer contract.
+- The shared evidence-pack schema is versioned, hash-addressed, seed-redacted,
+  budgeted by section, and reusable by both planning and analysis contexts.
 - Docs define idea lifecycle status versus catalog visibility, including legacy
   status mapping and fail-closed explicit `--idea-id` behavior.
 - `uv run python scripts/check_discovery_docs.py`
@@ -159,8 +179,10 @@ changing behavior.
 **Phase-specific reads:**
 
 - `src/inventory_lab/discovery/ideas.py`
+- `src/inventory_lab/discovery/nat_register.py`
 - `src/inventory_lab/discovery/planning.py`
 - `src/inventory_lab/discovery/task_packets.py`
+- `configs/discovery/nat/suggest.yaml`
 - `tests/regression/test_discovery_ideas_selector.py`
 - `tests/regression/test_discovery_nat_config.py`
 
@@ -171,9 +193,12 @@ changing behavior.
 - Explicit `--idea-id` still works and fails closed for inactive or missing IDs.
 - Explicit `--idea-id` also fails closed for index/full-record hash mismatches,
   path traversal, malformed index entries, and inactive superseded ideas.
+- `discover-suggest`, NAT result registration, and `write_idea_record` produce
+  the same lifecycle, visibility, hash, path, and inclusion-reason fields that
+  `IdeaCatalog` consumes.
 - Existing seed-redaction scans remain enforced.
-- Large synthetic idea-pool tests prove NAT planning input cardinality and
-  emitted chars/bytes are bounded.
+- Large synthetic idea-pool tests prove the idea-catalog portion of NAT planning
+  input cardinality and emitted chars/bytes is bounded.
 
 ## Phase 2 - Bounded Candidate Evidence Memory
 
@@ -251,8 +276,8 @@ summaries.
   grow.
 - Context packs are seed-redacted and hash-addressed.
 - NAT traces cite the context pack ID and input hash.
-- Prompt and task-packet builders cite the context pack hash instead of
-  rebuilding planning context from raw archives.
+- Planning workflow traces, manifests, and NAT input metadata cite the context
+  pack hash instead of rebuilding planning context from raw archives.
 - Standalone `discover-plan-candidates` and `discover-run --resume` produce the
   same bounded context-pack shape for equivalent archives.
 - Existing fail-closed NAT behavior remains intact.
@@ -266,7 +291,8 @@ artifacts.
 
 **Scope:**
 
-- Refactor prompt and task-packet builders to consume the context pack.
+- Refactor prompt and task-packet builders to consume context-pack references and
+  validated selected details produced by Phase 3.
 - Keep candidate-visible text focused on objective, selected mechanisms,
   mutation surface, hard constraints, and evaluation intent.
 - Reference shared API, governance, and evaluation contracts by version/hash
