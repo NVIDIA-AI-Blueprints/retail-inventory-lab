@@ -21,7 +21,7 @@ functions:
     input_artifact_kinds: [baseline_evidence_pack, discovery_config]
     output_artifact_kinds: [redacted_artifact_summary]
   write_idea_record:
-    description: Materialize strict inventory-control MDP policy proposals into seed-redacted IdeaRecord artifacts.
+    description: Materialize strict inventory-control MDP policy proposals into seed-redacted immutable IdeaRecord artifacts and live-index catalog entries.
     permissions: [write_artifacts, write_ideas, write_trace]
     input_model: NatWriteIdeaRecordInput
     output_model: NatWriteIdeaRecordOutput

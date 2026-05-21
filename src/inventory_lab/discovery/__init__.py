@@ -5,6 +5,12 @@ from .analysis import (
     DiscoveryAnalysisResult,
     run_discover_analyze,
 )
+from .analysis_evidence import (
+    AnalysisEvidenceMemory,
+    AnalysisEvidencePackBuildResult,
+    assert_analysis_evidence_pack_redacted,
+    validate_analysis_evidence_pack_hash,
+)
 from .artifacts import DiscoveryArtifactStore
 from .baseline import DiscoveryBaselineResult, run_discover_baseline
 from .candidates import CandidateContext, CandidatePolicy
@@ -16,7 +22,14 @@ from .combination import (
     write_combination_plan,
 )
 from .constants import OPENCODE_REQUIRED_CODING_PROFILE, REQUIRED_REVIEW_AGENT_PROFILE
+from .context_pack import (
+    DiscoveryContextPackBuildResult,
+    assert_context_pack_redacted,
+    build_and_write_context_pack,
+    validate_context_pack_hash,
+)
 from .evaluator import DiscoveryEvaluateResult, map_training_failure, run_discover_evaluate
+from .evidence_memory import CandidateEvidenceMemory, CandidateEvidencePackBuildResult
 from .experiment_tree import (
     AutomatedReviewReport,
     ExperimentClaim,
@@ -32,6 +45,10 @@ from .human_interaction import (
 )
 from .ideas import (
     DiscoverySuggestResult,
+    IdeaCatalog,
+    IdeaCatalogEntry,
+    IdeaCatalogSelection,
+    catalog_visibility_for_status,
     create_idea_record,
     load_idea_records,
     run_discover_suggest,
@@ -61,6 +78,8 @@ from .models import (
     CandidateRecord,
     CandidateWorkspaceOutputSummary,
     CodingTaskPacket,
+    DiscoveryContextPack,
+    DiscoveryEvidencePack,
     DiscoveryScore,
     EvaluationGateResult,
     HumanDecisionRecord,
@@ -133,11 +152,15 @@ from .task_packets import (
 __all__ = [
     "OPENCODE_REQUIRED_CODING_PROFILE",
     "REQUIRED_REVIEW_AGENT_PROFILE",
+    "AnalysisEvidenceMemory",
+    "AnalysisEvidencePackBuildResult",
     "AnalysisReport",
     "Analyzer",
     "AutomatedReviewReport",
     "BaselineEvidencePack",
     "CandidateContext",
+    "CandidateEvidenceMemory",
+    "CandidateEvidencePackBuildResult",
     "CandidatePolicy",
     "CandidateRecord",
     "CandidateWorkspaceOutputSummary",
@@ -151,7 +174,10 @@ __all__ = [
     "DiscoveryAnalysisResult",
     "DiscoveryArtifactStore",
     "DiscoveryBaselineResult",
+    "DiscoveryContextPack",
+    "DiscoveryContextPackBuildResult",
     "DiscoveryEvaluateResult",
+    "DiscoveryEvidencePack",
     "DiscoveryImplementCandidateResult",
     "DiscoveryPlanCandidatesResult",
     "DiscoveryReviewResult",
@@ -165,6 +191,9 @@ __all__ = [
     "ExperimentTreeStore",
     "HumanDecisionRecord",
     "HumanDecisionResult",
+    "IdeaCatalog",
+    "IdeaCatalogEntry",
+    "IdeaCatalogSelection",
     "IdeaCombinationPlan",
     "IdeaRecord",
     "LiveNatOpenCodeSmokeResult",
@@ -196,11 +225,15 @@ __all__ = [
     "TaskPacketBoundaryError",
     "TrainableCandidate",
     "append_solution_database_records",
+    "assert_analysis_evidence_pack_redacted",
+    "assert_context_pack_redacted",
+    "build_and_write_context_pack",
     "build_champion_promotion_package",
     "build_coding_task_packet",
     "build_experiment_tree_from_runner",
     "build_opencode_argv",
     "candidate_evidence_from_runner_node",
+    "catalog_visibility_for_status",
     "create_idea_record",
     "create_nat_trace_record",
     "decode_candidate_action",
@@ -228,6 +261,8 @@ __all__ = [
     "run_live_opencode_smoke",
     "run_opencode_harness",
     "run_opencode_job",
+    "validate_analysis_evidence_pack_hash",
+    "validate_context_pack_hash",
     "validate_nat_permissions",
     "write_combination_plan",
     "write_idea_record",

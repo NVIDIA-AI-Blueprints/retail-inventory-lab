@@ -590,6 +590,7 @@ def _validate_manifest_task_pair(
             category="static_check_failed",
             reason="OpenCode manifest prompt_hash does not match the task packet",
         )
+    _validate_task_packet_context_contracts(task_packet)
     if manifest.coding_agent_profile != OPENCODE_REQUIRED_CODING_PROFILE:
         raise OpenCodeHarnessError(
             category="static_check_failed",
@@ -607,6 +608,74 @@ def _validate_manifest_task_pair(
             category="forbidden_side_effect",
             reason="OpenCode workspace_path must equal <run_dir>/opencode/<task_packet_id>",
         )
+
+
+def _validate_task_packet_context_contracts(task_packet: CodingTaskPacket) -> None:
+    context_ref = task_packet.context_pack_ref
+    context_hash = context_ref.get("context_pack_hash") if context_ref else None
+    if not isinstance(context_hash, str) or not context_hash.strip():
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason="CodingTaskPacket is missing a context_pack_ref.context_pack_hash",
+        )
+    recorded_context_hash = task_packet.input_artifact_hashes.get("context/context_pack.json")
+    if recorded_context_hash != context_hash:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason="CodingTaskPacket input_artifact_hashes must cite the context pack hash",
+        )
+    if "task_packet" not in task_packet.budget_report:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason="CodingTaskPacket is missing a task_packet budget report",
+        )
+    task_budget = task_packet.budget_report["task_packet"]
+    if task_budget.emitted_chars > task_budget.max_total_chars:
+        raise OpenCodeHarnessError(
+            category="memory_budget_exceeded",
+            reason="CodingTaskPacket JSON exceeds the configured char budget",
+        )
+    if task_budget.max_bytes is not None and task_budget.emitted_bytes > task_budget.max_bytes:
+        raise OpenCodeHarnessError(
+            category="memory_budget_exceeded",
+            reason="CodingTaskPacket JSON exceeds the configured byte budget",
+        )
+    _validate_contract_ref(
+        task_packet,
+        "candidate_api_contract",
+        task_packet.candidate_api_contract,
+    )
+    _validate_contract_ref(
+        task_packet,
+        "governance_constraints",
+        task_packet.governance_constraints,
+    )
+    _validate_contract_ref(task_packet, "evaluation_plan", task_packet.evaluation_plan)
+
+
+def _validate_contract_ref(
+    task_packet: CodingTaskPacket,
+    name: str,
+    payload: Mapping[str, Any],
+) -> None:
+    ref = task_packet.contract_refs.get(name)
+    if not isinstance(ref, dict):
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=f"CodingTaskPacket is missing contract ref for {name}",
+        )
+    digest = ref.get("hash")
+    if digest != _stable_contract_hash(payload):
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=f"CodingTaskPacket contract hash mismatch for {name}",
+        )
+
+
+def _stable_contract_hash(payload: Mapping[str, Any]) -> str:
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode()
+    ).hexdigest()
 
 
 def _materialize_workspace_inputs(

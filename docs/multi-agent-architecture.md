@@ -156,6 +156,26 @@ Use Pydantic models with `extra="forbid"` by default and serialize to local
 JSON/JSONL. Keep existing `CandidateRecord`, `DiscoveryScore`, `GateResult`, and
 `CandidateStore` compatibility.
 
+Append-only archive artifacts are provenance, not direct LLM prompt input.
+Bounded working context is defined by `DiscoveryEvidencePack` and
+`DiscoveryContextPack` in
+`docs/algorithmic-discovery/discovery-subsystem.md`; NAT workflows consume those
+hash-addressed, seed-redacted packs instead of globbing raw historical archives.
+Planning workflows receive a single
+`candidate_evidence/candidate_evidence_pack.json` reference for prior candidate
+memory. They do not pass unbounded per-candidate score or record paths as NAT
+input artifact IDs.
+Candidate-planning workflows now receive `context/context_pack.json` as the
+single NAT planning input surface. The pack contains compact live-index idea
+entries and references to candidate-evidence sections; traces and runner
+manifests cite its `context_pack_hash` for audit.
+Analysis workflows receive `analysis_evidence/analysis_evidence_pack.json` as
+the single NAT analysis input surface. The pack contains bounded
+`analysis_findings` and `recent_attempts` sections from candidate attempts and
+solution memory; traces cite its `evidence_pack_hash` and do not list raw
+full-history score, review, candidate-record, or solution-database artifacts as
+NAT input IDs.
+
 ### `BaselineEvidencePack`
 
 - Required: `schema_version`, `baseline_pack_id`, `created_at`, `objective`,
@@ -181,7 +201,11 @@ JSON/JSONL. Keep existing `CandidateRecord`, `DiscoveryScore`, `GateResult`, and
 - Optional: `parent_idea_ids`, `compatible_idea_ids`, `conflicting_idea_ids`,
   `ablation_requirements`, `user_preference_tags`, `selector_notes`.
 - Hashes: `idea_hash`.
-- Paths: `ideas/<idea_id>.json`, append summary to `ideas/index.jsonl`.
+- Paths: immutable `ideas/<idea_id>.json`, plus a live `ideas/index.jsonl`
+  catalog entry with lifecycle status, catalog visibility, replacement or
+  supersession metadata, full-record persisted-byte hash, compact-summary hash,
+  and inclusion reason. Planning reads the live index through `IdeaCatalog`
+  rather than globbing all idea archives.
 - Seed redaction: may cite redacted aggregate evidence only; no hidden promotion
   seed IDs or hidden scenario paths.
 
@@ -427,13 +451,16 @@ them additively.
 ### `inventory-lab discover-analyze`
 
 - Inputs: run directory, candidate IDs or `--all-evaluated`, mandatory NAT
-  workflow for agent-authored analysis.
+  workflow for agent-authored analysis, and the run-local bounded
+  `analysis_evidence/analysis_evidence_pack.json` built from selected candidate
+  attempts plus existing solution records.
 - Outputs: `AnalysisReport` JSON/Markdown per candidate and run-level summaries
   of winners, losers, near misses, review rejects, static failures, timeouts,
   memory failures, reward-hacking attempts, and interesting failures.
 - Failure behavior: NAT unavailable, missing analysis traces, non-succeeded
-  traces, failed redaction, missing solution-memory outputs, or schema-invalid
-  reports exit nonzero.
+  traces, missing or hash-mismatched analysis evidence pack, failed redaction,
+  raw full-history artifacts passed as NAT inputs, missing solution-memory
+  outputs, or schema-invalid reports exit nonzero.
 
 ### `inventory-lab discover-promote`
 

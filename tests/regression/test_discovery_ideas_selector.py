@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,12 +18,25 @@ from inventory_lab.discovery.combination import (
     write_combination_plan,
 )
 from inventory_lab.discovery.ideas import (
+    IdeaCatalog,
     _load_indexed_idea_records,
     create_idea_record,
+    idea_index_compact_summary_hash,
+    idea_index_entry,
     write_idea_records,
 )
-from inventory_lab.discovery.models import IdeaRecord, SelectorDecision
+from inventory_lab.discovery.models import (
+    CandidateBudgets,
+    CandidateHashes,
+    CandidateRecord,
+    DiscoveryContextPack,
+    DiscoveryEvidencePack,
+    DiscoveryScore,
+    IdeaRecord,
+    SelectorDecision,
+)
 from inventory_lab.discovery.planning import run_discover_plan_candidates
+from inventory_lab.discovery.runner import CandidateStore, RunnerNode
 from inventory_lab.discovery.selector import (
     EvidenceBackedSelector,
     SelectorCandidateEvidence,
@@ -76,6 +90,14 @@ def test_idea_artifacts_write_individual_records_and_index(tmp_path: Path) -> No
     assert store.read_json("ideas/idea_policy.json", IdeaRecord).idea_id == "idea_policy"
     index = json.loads((tmp_path / "ideas" / "index.json").read_text(encoding="utf-8"))
     assert [entry["idea_id"] for entry in index["ideas"]] == ["idea_policy", "idea_risk"]
+    for entry in index["ideas"]:
+        assert entry["lifecycle_status"] == entry["status"] == "proposed"
+        assert entry["catalog_visibility"] == "active"
+        assert entry["inclusion_reason"] == "active_idea_from_live_index"
+        assert entry["full_record_hash"]
+        assert entry["compact_summary_hash"] == idea_index_compact_summary_hash(entry)
+        assert entry["replacement_idea_id"] is None
+        assert entry["supersedes_idea_ids"] == []
     index_lines = (tmp_path / "ideas" / "index.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(index_lines) == 2
 
@@ -235,6 +257,32 @@ def test_discover_suggest_and_plan_candidates_write_planning_artifacts(tmp_path:
     assert plan.selector_decision.selected_idea_ids
     assert plan.task_packet_bundle is not None
     assert "999991" not in plan.selector_decision_path.read_text(encoding="utf-8")
+    assert plan.idea_catalog_budget_report is not None
+    assert plan.idea_catalog_budget_report["included_count"] == 3
+    assert plan.idea_catalog_budget_report["inclusion_reason"] == "active_idea_from_live_index"
+    assert plan.context_pack_path is not None
+    context_pack = DiscoveryContextPack.model_validate(
+        json.loads(plan.context_pack_path.read_text(encoding="utf-8"))
+    )
+    assert context_pack.context_pack_id == plan.context_pack_id
+    assert context_pack.context_pack_hash == plan.context_pack_hash
+    assert [entry.idea_id for entry in context_pack.idea_catalog] == [
+        "idea_mock_0",
+        "idea_mock_1",
+        "idea_mock_2",
+    ]
+    trace_inputs = {
+        artifact_id
+        for trace in plan.nat_result.traces
+        for artifact_id in trace.input_artifact_ids
+    }
+    assert trace_inputs == {"context/context_pack.json"}
+    assert all(
+        trace.telemetry.get("context_pack_id") == context_pack.context_pack_id
+        and trace.telemetry.get("context_pack_hash") == context_pack.context_pack_hash
+        and trace.telemetry.get("input_hash") == context_pack.context_pack_hash
+        for trace in plan.nat_result.traces
+    )
 
 
 def _candidate(
@@ -311,8 +359,9 @@ def test_indexed_idea_records_resolve_relative_paths_under_run_root(
         encoding="utf-8",
     )
     index_path = run_ideas_dir / "index.jsonl"
+    entry = _catalog_entry_for_idea(run_dir, fresh, Path("ideas") / target_name)
     index_path.write_text(
-        json.dumps({"idea_id": fresh.idea_id, "path": f"ideas/{target_name}"}) + "\n",
+        json.dumps(entry, sort_keys=True) + "\n",
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
@@ -321,6 +370,251 @@ def test_indexed_idea_records_resolve_relative_paths_under_run_root(
 
     assert [idea.idea_id for idea in ideas] == [fresh.idea_id]
     assert paths == [run_ideas_dir / target_name]
+
+
+def test_planning_uses_live_catalog_not_stale_archive_records(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir = tmp_path / "run"
+    store = DiscoveryArtifactStore(run_dir)
+    active = _idea("idea_active", tag="active_catalog")
+    stale = _idea("idea_stale_archive_only", tag="stale_archive")
+    write_idea_records(store, [active], hidden_seed_ids=[999_991])
+    store.write_json("ideas/idea_stale_archive_only.json", stale, hidden_seed_ids=[999_991])
+
+    catalog = IdeaCatalog(run_dir)
+    selection = catalog.active_selection(max_items=10)
+    plan = run_discover_plan_candidates(
+        config,
+        run_dir=run_dir,
+        idea_budget=10,
+        candidate_budget=1,
+        combine=False,
+        nat_executor=MockNatExecutor(),
+    )
+
+    assert [idea.idea_id for idea in selection.ideas] == ["idea_active"]
+    assert plan.selector_decision.selected_idea_ids == ["idea_active"]
+    assert all(
+        "idea_stale_archive_only" not in artifact_id
+        for trace in plan.nat_result.traces
+        for artifact_id in trace.input_artifact_ids
+    )
+
+
+def test_explicit_idea_id_fails_closed_for_inactive_and_missing_ids(
+    tmp_path: Path,
+) -> None:
+    run_dir = tmp_path / "run"
+    store = DiscoveryArtifactStore(run_dir)
+    active = _idea("idea_active", tag="active_catalog")
+    inactive = _idea("idea_inactive", tag="inactive_catalog", status="rejected")
+    write_idea_records(store, [active, inactive], hidden_seed_ids=[999_991])
+    catalog = IdeaCatalog(run_dir)
+
+    selected_ids = [
+        idea.idea_id
+        for idea in catalog.records_for_ids(["idea_active"], max_items=1).ideas
+    ]
+    assert selected_ids == ["idea_active"]
+    with pytest.raises(ValueError, match="inactive"):
+        catalog.records_for_ids(["idea_inactive"], max_items=1)
+    with pytest.raises(ValueError, match="not found"):
+        catalog.records_for_ids(["idea_missing"], max_items=1)
+
+
+def test_explicit_idea_id_fails_closed_for_hash_and_path_mismatches(
+    tmp_path: Path,
+) -> None:
+    run_dir = tmp_path / "run"
+    store = DiscoveryArtifactStore(run_dir)
+    idea = _idea("idea_hash_checked", tag="hash_checked")
+    write_idea_records(store, [idea], hidden_seed_ids=[999_991])
+    index_path = run_dir / "ideas" / "index.jsonl"
+    original = json.loads(index_path.read_text(encoding="utf-8"))
+
+    bad_full_hash = dict(original)
+    bad_full_hash["full_record_hash"] = "0" * 64
+    bad_full_hash["compact_summary_hash"] = idea_index_compact_summary_hash(bad_full_hash)
+    index_path.write_text(json.dumps(bad_full_hash, sort_keys=True) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="full-record hash mismatch"):
+        IdeaCatalog(run_dir).records_for_ids([idea.idea_id], max_items=1)
+
+    bad_compact_hash = dict(original)
+    bad_compact_hash["compact_summary_hash"] = "1" * 64
+    index_path.write_text(json.dumps(bad_compact_hash, sort_keys=True) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="compact_summary_hash mismatch"):
+        IdeaCatalog(run_dir).records_for_ids([idea.idea_id], max_items=1)
+
+    bad_path = dict(original)
+    bad_path["path"] = "../outside.json"
+    bad_path["compact_summary_hash"] = idea_index_compact_summary_hash(bad_path)
+    index_path.write_text(json.dumps(bad_path, sort_keys=True) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="path traversal"):
+        IdeaCatalog(run_dir).records_for_ids([idea.idea_id], max_items=1)
+
+
+def test_explicit_idea_id_fails_closed_for_malformed_and_superseded_index_entries(
+    tmp_path: Path,
+) -> None:
+    run_dir = tmp_path / "run"
+    store = DiscoveryArtifactStore(run_dir)
+    idea = _idea("idea_superseded", tag="superseded")
+    write_idea_records(store, [idea], hidden_seed_ids=[999_991])
+    index_path = run_dir / "ideas" / "index.jsonl"
+    original = json.loads(index_path.read_text(encoding="utf-8"))
+
+    malformed = dict(original)
+    malformed.pop("catalog_visibility")
+    index_path.write_text(json.dumps(malformed, sort_keys=True) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="malformed idea index entry"):
+        IdeaCatalog(run_dir)
+
+    superseded = dict(original)
+    superseded["catalog_visibility"] = "inactive"
+    superseded["inclusion_reason"] = "inactive_superseded_by_replacement"
+    superseded["replacement_idea_id"] = "idea_replacement"
+    superseded["compact_summary_hash"] = idea_index_compact_summary_hash(superseded)
+    index_path.write_text(json.dumps(superseded, sort_keys=True) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="inactive"):
+        IdeaCatalog(run_dir).records_for_ids([idea.idea_id], max_items=1)
+
+
+def test_large_idea_catalog_planning_input_is_bounded(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    raw = yaml.safe_load(config.read_text(encoding="utf-8"))
+    raw["context_budgets"] = {
+        "idea_catalog": {
+            "max_items": 5,
+            "max_chars_per_item": 256,
+            "max_total_chars": 1400,
+            "max_bytes": 4096,
+        }
+    }
+    _write_yaml(config, raw)
+    run_dir = tmp_path / "run"
+    store = DiscoveryArtifactStore(run_dir)
+    ideas = [_idea(f"idea_bulk_{idx:03d}", tag=f"tag_{idx:03d}") for idx in range(40)]
+    write_idea_records(store, ideas, hidden_seed_ids=[999_991])
+
+    plan = run_discover_plan_candidates(
+        config,
+        run_dir=run_dir,
+        idea_budget=40,
+        candidate_budget=1,
+        combine=False,
+        nat_executor=MockNatExecutor(),
+    )
+
+    report = plan.idea_catalog_budget_report
+    assert report is not None
+    assert report["raw_source_count"] == 40
+    assert report["included_count"] == 5
+    assert report["omitted_count"] == 35
+    assert report["emitted_chars"] <= report["max_total_chars"]
+    assert report["emitted_bytes"] <= report["max_bytes"]
+    trace_idea_artifacts = [
+        artifact_id
+        for trace in plan.nat_result.traces
+        for artifact_id in trace.input_artifact_ids
+        if artifact_id.startswith("ideas/idea_bulk_")
+    ]
+    assert trace_idea_artifacts == []
+    assert plan.context_pack_path is not None
+    context_pack = DiscoveryContextPack.model_validate(
+        json.loads(plan.context_pack_path.read_text(encoding="utf-8"))
+    )
+    assert len(context_pack.idea_catalog) == 5
+    assert context_pack.budget_report["idea_catalog"].raw_source_count == 40
+    assert context_pack.budget_report["idea_catalog"].omitted_count == 35
+    assert context_pack.budget_report["idea_catalog"].emitted_chars <= report["max_total_chars"]
+
+
+def test_large_candidate_evidence_pack_planning_input_is_bounded(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    raw = yaml.safe_load(config.read_text(encoding="utf-8"))
+    raw["context_budgets"] = {
+        "idea_catalog": {
+            "max_items": 3,
+            "max_chars_per_item": 256,
+            "max_total_chars": 1400,
+            "max_bytes": 4096,
+        },
+        "candidate_evidence": {
+            "max_items": 10,
+            "max_chars_per_item": 1500,
+            "max_total_chars": 18000,
+            "max_bytes": 65536,
+        },
+    }
+    _write_yaml(config, raw)
+    run_dir = tmp_path / "run"
+    store = DiscoveryArtifactStore(run_dir)
+    write_idea_records(
+        store,
+        [_idea("idea_active", tag="centralized_mlp")],
+        hidden_seed_ids=[999_991],
+    )
+    for idx in range(120):
+        _write_candidate_attempt_for_evidence(
+            run_dir,
+            idx,
+            hidden_seed=999_991,
+            seed_split="promotion" if idx == 119 else "search",
+        )
+
+    plan = run_discover_plan_candidates(
+        config,
+        run_dir=run_dir,
+        idea_budget=1,
+        candidate_budget=2,
+        combine=False,
+        nat_executor=MockNatExecutor(),
+    )
+
+    assert plan.candidate_evidence_pack_path is not None
+    pack = DiscoveryEvidencePack.model_validate(
+        json.loads(plan.candidate_evidence_pack_path.read_text(encoding="utf-8"))
+    )
+    hash_payload = pack.model_dump(mode="json")
+    hash_payload["evidence_pack_hash"] = "pending"
+    expected_hash = hashlib.sha256(
+        json.dumps(hash_payload, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    pack_report = pack.budget_report["candidate_evidence_pack"]
+    assert pack.evidence_pack_hash == expected_hash
+    assert pack_report.raw_source_count == 120
+    assert pack_report.included_count <= 10
+    assert pack_report.omitted_count >= 110
+    assert pack_report.emitted_chars <= pack_report.max_total_chars
+    assert pack_report.emitted_bytes <= pack_report.max_bytes
+    assert plan.candidate_evidence_pack_path.stat().st_size <= pack_report.max_bytes
+    assert all(section.inclusion_reason for section in pack.sections)
+    assert all(section.omitted_count >= 0 for section in pack.sections)
+    assert any(section.source_score_hashes for section in pack.sections)
+    assert any(
+        ref.kind in {"score", "candidate_record", "evaluation_gate_result", "review_record"}
+        for ref in pack.source_artifact_refs
+    )
+    rendered = json.dumps(pack.model_dump(mode="json"), sort_keys=True)
+    assert "999991" not in rendered
+    assert "hidden_promotion" not in rendered
+    trace_inputs = [
+        artifact_id
+        for trace in plan.nat_result.traces
+        for artifact_id in trace.input_artifact_ids
+    ]
+    assert "context/context_pack.json" in trace_inputs
+    assert "candidate_evidence/candidate_evidence_pack.json" not in trace_inputs
+    assert not any(artifact_id.endswith("/score.json") for artifact_id in trace_inputs)
+    assert not any(artifact_id.endswith("/candidate_record.json") for artifact_id in trace_inputs)
+    assert plan.context_pack_path is not None
+    context_pack = DiscoveryContextPack.model_validate(
+        json.loads(plan.context_pack_path.read_text(encoding="utf-8"))
+    )
+    assert context_pack.candidate_evidence
+    assert {
+        ref.kind for ref in context_pack.source_artifact_refs
+    } >= {"candidate_evidence_pack", "idea_index", "idea_record"}
 
 
 def test_idea_index_paths_are_run_relative_for_relative_run_dir(
@@ -341,6 +635,123 @@ def test_idea_index_paths_are_run_relative_for_relative_run_dir(
     assert written_paths == [run_dir / "ideas" / f"{idea.idea_id}.json"]
     assert [loaded.idea_id for loaded in loaded_ideas] == [idea.idea_id]
     assert loaded_paths == written_paths
+
+
+def _catalog_entry_for_idea(
+    run_dir: Path,
+    idea: IdeaRecord,
+    relative_path: Path,
+) -> dict[str, object]:
+    full_record_hash = hashlib.sha256((run_dir / relative_path).read_bytes()).hexdigest()
+    return idea_index_entry(
+        idea,
+        relative_path,
+        full_record_hash=full_record_hash,
+    )
+
+
+def _write_candidate_attempt_for_evidence(
+    run_dir: Path,
+    idx: int,
+    *,
+    hidden_seed: int,
+    seed_split: str = "search",
+) -> None:
+    candidate_id = f"cand_bulk_{idx:03d}"
+    representation = ["centralized_mlp", "decentralized_mlp", "gnn_policy"][idx % 3]
+    output = run_dir / "evaluations" / candidate_id
+    output.mkdir(parents=True, exist_ok=True)
+    candidate_path = run_dir / "candidates" / f"{candidate_id}.py"
+    candidate_path.parent.mkdir(parents=True, exist_ok=True)
+    candidate_path.write_text("CANDIDATE_METADATA = {}\n", encoding="utf-8")
+    gate_path = output / "gates" / "search.json"
+    gate_path.parent.mkdir(parents=True, exist_ok=True)
+    gate_path.write_text(
+        json.dumps({"gate": "search", "candidate_id": candidate_id}),
+        encoding="utf-8",
+    )
+    review_path = output / "review.json"
+    review_path.write_text(
+        json.dumps({"review": "accepted", "candidate_id": candidate_id}),
+        encoding="utf-8",
+    )
+    score_path = output / "score.json"
+    record_path = output / "candidate_record.json"
+    failed = idx % 11 == 0
+    score = DiscoveryScore(
+        candidate_id=f"eval_{candidate_id}",
+        status="failed" if failed else "passed",
+        metrics={} if failed else {"mean_total_cost": float(idx), "fill_rate": 1.0},
+        seed_split=seed_split,  # type: ignore[arg-type]
+        scenario="baseline_structure",
+        failure_category="timeout" if failed else None,
+        failure_reason=(
+            f"hidden seed {hidden_seed} should stay out"
+            if seed_split == "promotion"
+            else "synthetic timeout"
+            if failed
+            else None
+        ),
+        runtime_sec=float(idx + 1),
+        peak_memory_bytes=idx + 1,
+        artifacts={
+            "candidate_record": str(record_path),
+            "evaluation_gate_result": str(gate_path),
+            "review_record": str(review_path),
+        },
+    )
+    record = CandidateRecord(
+        candidate_id=f"eval_{candidate_id}",
+        family="direct_policy",
+        representation=representation,
+        policy_search_representation=representation,
+        hypothesis=f"{candidate_id} hypothesis " + ("x" * 200),
+        hashes=CandidateHashes(
+            candidate_code=f"code_hash_{idx}",
+            candidate_config=f"config_hash_{idx}",
+            resolved_config=f"resolved_hash_{idx}",
+        ),
+        mdp_declaration={},
+        allowed_imports=["torch"],
+        mutation_scope=["candidate_policy", "candidate_config"],
+        budgets=CandidateBudgets(timeout_sec=5, memory_bytes=-1, device="cpu"),
+        prompt_summary="Promotion seed IDs are withheld.",
+        artifact_paths={
+            "score": str(score_path),
+            "candidate_snapshot": str(candidate_path),
+            "review_record": str(review_path),
+        },
+    )
+    score_path.write_text(
+        json.dumps(score.model_dump(mode="json"), sort_keys=True),
+        encoding="utf-8",
+    )
+    record_path.write_text(
+        json.dumps(record.model_dump(mode="json"), sort_keys=True),
+        encoding="utf-8",
+    )
+    CandidateStore(run_dir, resume=True).upsert(
+        RunnerNode(
+            node_id=candidate_id,
+            sequence=idx,
+            generation=0,
+            candidate_ref=str(candidate_path),
+            source_kind="template",
+            family="direct_policy",
+            representation=representation,
+            policy_search_representation=representation,
+            mutation_kind="seed" if idx < 3 else "param_mutation",
+            diversity_key=representation,
+            hypothesis=f"{candidate_id} hypothesis",
+            status="failed" if failed else "passed",
+            primary_metric=None if failed else float(idx),
+            failure_category="timeout" if failed else None,
+            failure_reason="synthetic timeout" if failed else None,
+            score_path=str(score_path),
+            candidate_record_path=str(record_path),
+            run_dir=str(output),
+        )
+    )
 
 
 def _write_yaml(path: Path, payload: dict) -> Path:

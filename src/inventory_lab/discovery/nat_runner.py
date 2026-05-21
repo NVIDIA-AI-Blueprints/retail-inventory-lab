@@ -466,13 +466,18 @@ def _validate_output_artifacts(
             raise NatWorkflowExecutionError(f"NAT output artifact is missing: {path}")
 
     if purpose == "suggest":
-        from .ideas import load_idea_records
+        from .ideas import IdeaCatalog
 
-        ideas = load_idea_records(run_dir)
-        if not ideas:
-            raise NatWorkflowExecutionError("NAT suggest workflow wrote no IdeaRecord artifacts")
         if not (run_dir / "ideas" / "index.jsonl").exists():
             raise NatWorkflowExecutionError("NAT suggest workflow omitted ideas/index.jsonl")
+        try:
+            selection = IdeaCatalog(run_dir).active_selection(max_items=10_000)
+        except ValueError as exc:
+            raise NatWorkflowExecutionError(str(exc)) from exc
+        if not selection.ideas:
+            raise NatWorkflowExecutionError(
+                "NAT suggest workflow wrote no active IdeaRecord artifacts"
+            )
         _scan_paths_for_seed_leaks(
             [*(run_dir / "ideas").glob("*.json"), run_dir / "ideas" / "index.jsonl"],
             hidden_seed_ids=hidden_seed_ids,

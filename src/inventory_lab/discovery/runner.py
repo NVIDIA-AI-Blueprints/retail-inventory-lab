@@ -46,7 +46,7 @@ from .experiment_tree import (
     review_experiment_tree,
     write_automated_review_report,
 )
-from .ideas import load_idea_records
+from .ideas import IdeaCatalog
 from .models import IdeaRecord, SelectorDecision
 from .nat_runner import NatWorkflowExecutorProtocol
 from .reproducibility import (
@@ -153,6 +153,11 @@ class DiscoveryRunnerResult:
     solution_database_index_path: Path | None = None
     manifest_path: Path | None = None
     gate_catalog_path: Path | None = None
+    candidate_evidence_pack_path: Path | None = None
+    context_pack_path: Path | None = None
+    context_pack_hash: str | None = None
+    analysis_evidence_pack_path: Path | None = None
+    analysis_evidence_pack_hash: str | None = None
 
 
 @dataclass(frozen=True)
@@ -166,6 +171,14 @@ class PlanningArtifactBundle:
     combination_plan: IdeaCombinationPlan | None
     combination_plan_path: Path | None
     task_packet_bundle: TaskPacketArtifactBundle | None
+    candidate_evidence_pack_path: Path | None = None
+    candidate_evidence_pack_artifact_id: str | None = None
+    candidate_evidence_budget_report: dict[str, Any] | None = None
+    context_pack_path: Path | None = None
+    context_pack_artifact_id: str | None = None
+    context_pack_id: str | None = None
+    context_pack_hash: str | None = None
+    context_pack_budget_report: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -1190,6 +1203,26 @@ def run_discovery_runner(
                 if planning_artifacts.combination_plan_path is not None
                 else None
             ),
+            "candidate_evidence_pack_path": (
+                str(planning_artifacts.candidate_evidence_pack_path)
+                if planning_artifacts.candidate_evidence_pack_path is not None
+                else None
+            ),
+            "candidate_evidence_pack_artifact_id": (
+                planning_artifacts.candidate_evidence_pack_artifact_id
+            ),
+            "candidate_evidence_budget_report": (
+                planning_artifacts.candidate_evidence_budget_report
+            ),
+            "context_pack_path": (
+                str(planning_artifacts.context_pack_path)
+                if planning_artifacts.context_pack_path is not None
+                else None
+            ),
+            "context_pack_artifact_id": planning_artifacts.context_pack_artifact_id,
+            "context_pack_id": planning_artifacts.context_pack_id,
+            "context_pack_hash": planning_artifacts.context_pack_hash,
+            "context_pack_budget_report": planning_artifacts.context_pack_budget_report,
         },
         "task_packet_artifacts": task_packet_artifacts,
         "automation_controls": automation_controls,
@@ -1204,6 +1237,17 @@ def run_discovery_runner(
         "solution_database_path": str(analysis_result.solution_database.database_path),
         "solution_database_index_path": str(analysis_result.solution_database.index_path),
         "analysis_report_paths": [str(path) for path in analysis_result.analysis_report_paths],
+        "analysis_evidence_pack_path": (
+            str(analysis_result.analysis_evidence_pack_path)
+            if analysis_result.analysis_evidence_pack_path is not None
+            else None
+        ),
+        "analysis_evidence_pack_artifact_id": (
+            analysis_result.analysis_evidence_pack_artifact_id
+        ),
+        "analysis_evidence_pack_id": analysis_result.analysis_evidence_pack_id,
+        "analysis_evidence_pack_hash": analysis_result.analysis_evidence_pack_hash,
+        "analysis_evidence_budget_report": analysis_result.analysis_evidence_budget_report,
     }
     summary_payload["analysis_artifacts"] = analysis_artifacts
     manifest_path = output / "manifest.json"
@@ -1226,6 +1270,21 @@ def run_discovery_runner(
             "experiment_tree": str(experiment_tree.path),
             "automated_review": str(automated_review_path),
             "discovery_gate_catalog": str(gate_catalog_path),
+            "candidate_evidence_pack": (
+                str(planning_artifacts.candidate_evidence_pack_path)
+                if planning_artifacts.candidate_evidence_pack_path is not None
+                else None
+            ),
+            "context_pack": (
+                str(planning_artifacts.context_pack_path)
+                if planning_artifacts.context_pack_path is not None
+                else None
+            ),
+            "analysis_evidence_pack": (
+                str(analysis_result.analysis_evidence_pack_path)
+                if analysis_result.analysis_evidence_pack_path is not None
+                else None
+            ),
             "analysis_summary": str(analysis_result.summary_path),
             "solution_database": str(analysis_result.solution_database.database_path),
             "solution_database_index": str(analysis_result.solution_database.index_path),
@@ -1251,6 +1310,23 @@ def run_discovery_runner(
                 if planning_artifacts.task_packet_bundle is not None
                 else None
             ),
+            "candidate_evidence_pack_path": (
+                str(planning_artifacts.candidate_evidence_pack_path)
+                if planning_artifacts.candidate_evidence_pack_path is not None
+                else None
+            ),
+            "context_pack_path": (
+                str(planning_artifacts.context_pack_path)
+                if planning_artifacts.context_pack_path is not None
+                else None
+            ),
+            "context_pack_hash": planning_artifacts.context_pack_hash,
+            "analysis_evidence_pack_path": (
+                str(analysis_result.analysis_evidence_pack_path)
+                if analysis_result.analysis_evidence_pack_path is not None
+                else None
+            ),
+            "analysis_evidence_pack_hash": analysis_result.analysis_evidence_pack_hash,
             "analysis_summary_path": str(analysis_result.summary_path),
             "solution_database_path": str(analysis_result.solution_database.database_path),
         },
@@ -1290,6 +1366,11 @@ def run_discovery_runner(
         solution_database_index_path=analysis_result.solution_database.index_path,
         manifest_path=manifest_path,
         gate_catalog_path=gate_catalog_path,
+        candidate_evidence_pack_path=planning_artifacts.candidate_evidence_pack_path,
+        context_pack_path=planning_artifacts.context_pack_path,
+        context_pack_hash=planning_artifacts.context_pack_hash,
+        analysis_evidence_pack_path=analysis_result.analysis_evidence_pack_path,
+        analysis_evidence_pack_hash=analysis_result.analysis_evidence_pack_hash,
     )
 
 
@@ -1337,6 +1418,20 @@ def _run_agent_planning_artifacts(
             "selected_candidate_ids": plan_result.selector_decision.selected_candidate_ids,
             "path": str(plan_result.selector_decision_path),
             "trace_path": str(plan_result.nat_result.trace_path),
+            "candidate_evidence_pack_path": (
+                str(plan_result.candidate_evidence_pack_path)
+                if plan_result.candidate_evidence_pack_path is not None
+                else None
+            ),
+            "candidate_evidence_pack_artifact_id": plan_result.candidate_evidence_pack_artifact_id,
+            "context_pack_path": (
+                str(plan_result.context_pack_path)
+                if plan_result.context_pack_path is not None
+                else None
+            ),
+            "context_pack_artifact_id": plan_result.context_pack_artifact_id,
+            "context_pack_id": plan_result.context_pack_id,
+            "context_pack_hash": plan_result.context_pack_hash,
         },
     )
     if plan_result.combination_plan is not None:
@@ -1366,6 +1461,14 @@ def _run_agent_planning_artifacts(
         combination_plan=plan_result.combination_plan,
         combination_plan_path=plan_result.combination_plan_path,
         task_packet_bundle=plan_result.task_packet_bundle,
+        candidate_evidence_pack_path=plan_result.candidate_evidence_pack_path,
+        candidate_evidence_pack_artifact_id=plan_result.candidate_evidence_pack_artifact_id,
+        candidate_evidence_budget_report=plan_result.candidate_evidence_budget_report,
+        context_pack_path=plan_result.context_pack_path,
+        context_pack_artifact_id=plan_result.context_pack_artifact_id,
+        context_pack_id=plan_result.context_pack_id,
+        context_pack_hash=plan_result.context_pack_hash,
+        context_pack_budget_report=plan_result.context_pack_budget_report,
     )
 
 
@@ -1438,7 +1541,17 @@ def _candidate_planning_context_for(
         return CandidatePlanningContext()
 
     combination_plan = load_latest_combination_plan(run_dir)
-    ideas = {idea.idea_id: idea for idea in load_idea_records(run_dir)}
+    selected_ids = list(decision.selected_idea_ids)
+    selected_ideas = (
+        IdeaCatalog(run_dir)
+        .records_for_ids(
+            selected_ids,
+            max_items=max(1, len(selected_ids)),
+            budget=discovery_config.context_budgets.get("idea_catalog"),
+        )
+        .ideas
+    )
+    ideas = {idea.idea_id: idea for idea in selected_ideas}
     idea_ids = tuple(decision.selected_idea_ids[:1])
     combination_plan_id: str | None = None
     ablation_arm_id: str | None = None
@@ -2486,11 +2599,28 @@ def _write_runner_manifest(
             "idea_paths": planning_artifacts.get("idea_paths", []),
             "selector_decision_path": planning_artifacts.get("selector_decision_path"),
             "combination_plan_path": planning_artifacts.get("combination_plan_path"),
+            "candidate_evidence_pack_path": planning_artifacts.get(
+                "candidate_evidence_pack_path"
+            ),
+            "context_pack_path": planning_artifacts.get("context_pack_path"),
+            "context_pack_artifact_id": planning_artifacts.get("context_pack_artifact_id"),
+            "context_pack_id": planning_artifacts.get("context_pack_id"),
+            "context_pack_hash": planning_artifacts.get("context_pack_hash"),
             "task_packet_path": task_packet_artifacts.get("task_packet_path"),
             "prompt_path": task_packet_artifacts.get("prompt_path"),
             "prompt_metadata_path": task_packet_artifacts.get("prompt_metadata_path"),
             "analysis_summary_path": analysis_artifacts.get("analysis_summary_path"),
             "analysis_report_paths": analysis_artifacts.get("analysis_report_paths", []),
+            "analysis_evidence_pack_path": analysis_artifacts.get(
+                "analysis_evidence_pack_path"
+            ),
+            "analysis_evidence_pack_artifact_id": analysis_artifacts.get(
+                "analysis_evidence_pack_artifact_id"
+            ),
+            "analysis_evidence_pack_id": analysis_artifacts.get("analysis_evidence_pack_id"),
+            "analysis_evidence_pack_hash": analysis_artifacts.get(
+                "analysis_evidence_pack_hash"
+            ),
         },
         "artifacts": artifact_paths,
         "rerun": {

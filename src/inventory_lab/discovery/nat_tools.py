@@ -549,6 +549,30 @@ class NatCodingTaskPacketProposal(BaseModel):
             "the previously written artifacts; the LLM does not invent these values."
         )
     )
+    context_pack_ref: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "Compact context-pack reference with context_pack_artifact_id, "
+            "context_pack_id, context_pack_hash, selected idea IDs, and "
+            "candidate evidence pack hashes. Do not copy idea_catalog or "
+            "candidate_evidence payloads here."
+        ),
+    )
+    context_pack_budget_report: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Budget reports copied from the bounded context pack.",
+    )
+    contract_refs: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "Version/hash references for candidate_api_contract, "
+            "governance_constraints, and evaluation_plan."
+        ),
+    )
+    budget_report: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Task-packet budget report using plan-wide budget units.",
+    )
     human_approval_id: str | None = Field(
         default=None,
         description="Explicit human-approval ID when present; ``null`` otherwise.",

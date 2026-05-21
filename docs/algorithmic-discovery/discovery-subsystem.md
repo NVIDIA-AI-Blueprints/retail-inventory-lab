@@ -402,6 +402,163 @@ Gate budget memory semantics are shared by config, records, and artifacts:
 for that gate. Default config examples use `-1` for uncapped gates so `0` is not
 mistaken for a measured zero-byte allocation.
 
+## Archive, Index, And Working Context Contract
+
+Append-only archives are provenance, not LLM prompt input. Full
+`ideas/<idea_id>.json`, raw candidate score artifacts, candidate records,
+selector decisions, task packets, prompts, NAT traces, journals, reports, and
+solution database rows remain durable audit records for rerun and review. NAT
+suggestion, planning, resume, and analysis contexts must not glob those
+archives or pass unbounded historical files directly to prompts. Later phases
+must build bounded, hash-addressed, seed-redacted working-context artifacts from
+reviewed indexes and evidence summaries.
+
+The run-local live idea index is the authoritative planning catalog. The index
+may point to full append-only idea records, but only compact index entries whose
+hash/path checks pass may enter default LLM/NAT working context. An idea's
+lifecycle `status` and catalog `visibility` are separate:
+
+- Lifecycle `status` describes the idea record state, such as `proposed`,
+  `selected`, `rejected`, `combined`, `implemented`, or `archived`.
+- Catalog `visibility` controls default planning eligibility. `active` ideas
+  may enter default planning context. `inactive` ideas remain archived and are
+  excluded unless a reviewed operator flow explicitly allows them.
+- Legacy/default mapping is: `proposed`, `selected`, `combined`, and
+  `implemented` default to `active`; `rejected` and `archived` default to
+  `inactive`. A future `superseded` state must default to `inactive` unless the
+  index explicitly reactivates a replacement.
+- Explicit `--idea-id` requests must fail closed for missing IDs, inactive IDs,
+  malformed index entries, path traversal, full-record hash mismatches,
+  compact-summary hash mismatches, and path/hash disagreement between the index
+  and the full record.
+
+Phase 1 implements this with an `IdeaCatalog` reader over `ideas/index.jsonl`.
+Planning does not glob `ideas/idea_*.json`; stale archive records are ignored
+unless the live index has an active, hash-verified entry for them. Full
+`IdeaRecord` JSON files remain immutable archive records. Live index entries
+carry the current lifecycle status, catalog visibility, replacement or
+supersession metadata, full-record path, full-record persisted-byte hash,
+compact-summary hash, and inclusion reason consumed by planning.
+
+Bounded context budgets are measured in explicit units, never only item counts.
+Every bounded section must report:
+
+- configured `max_items`, `max_chars_per_item`, `max_total_chars`, and optional
+  `max_bytes`;
+- raw source count, included count, omitted count, emitted chars, emitted bytes,
+  truncation reason, and inclusion reason.
+
+Inclusion reasons are part of the artifact contract. Examples include
+`active_idea_from_live_index`, `recent_high_score`, `near_miss_kpi_tradeoff`,
+`interesting_failure_for_repair`, `diversity_slot`, and
+`analysis_finding_selected`.
+
+Hash-addressed context artifacts must hash the exact payload consumed
+downstream. If the artifact is persisted as bytes, the hash basis is the exact
+persisted bytes. If the artifact is materialized from canonical JSON, the hash
+basis is the canonical JSON payload with deterministic key order and separators.
+Source references must record artifact ID, path, kind, hash, candidate-visible
+flag, and the consumed hash basis (`persisted_bytes` or `canonical_json`).
+
+Every prompt-facing context artifact must include a redaction audit proving that
+hidden promotion seed IDs, hidden stress paths, and per-seed promotion traces
+are absent. The audit must record scanned artifact paths and fail closed when a
+scan is missing, failed, or incomplete.
+
+Every downstream artifact that consumes a context artifact must cite the
+context artifact ID and hash. NAT traces, selector decisions, prompts, task
+packets, analysis reports, and manifests must not silently rebuild equivalent
+context from raw archives.
+
+### `DiscoveryEvidencePack`
+
+`DiscoveryEvidencePack` is the shared evidence summary schema for both planning
+and analysis contexts. It is versioned, hash-addressed, budgeted by section,
+and seed-redacted.
+
+- Required: `schema_version`, `evidence_pack_id`, `evidence_pack_hash`,
+  `created_at`, `hash_basis`, `source_artifact_refs`, `sections`,
+  `budget_report`, `redaction_audit`, and `consumer_contract`.
+- `source_artifact_refs`: artifact ID, path, kind, hash, candidate-visible
+  flag, and consumed hash basis.
+- `sections`: typed summaries such as `elites`, `diverse_alternatives`,
+  `near_misses`, `failures`, `recent_attempts`, and `analysis_findings`.
+- `budget_report`: one explicit budget report per section using the units
+  above.
+- `redaction_audit`: hidden seed IDs absent, hidden stress paths absent,
+  per-seed promotion traces absent, and scanned artifact paths.
+- `consumer_contract`: allowed consumers, fail-closed requirements, and required
+  downstream citation fields including `evidence_pack_hash`.
+
+Evidence packs may summarize search and validation evidence only through
+candidate-visible aggregate fields. Promotion seed IDs, hidden stress config
+paths, and per-seed promotion traces must never appear in evidence packs used
+by planning or analysis agents.
+
+Phase 2 implements candidate planning evidence with `CandidateEvidenceMemory`.
+It deterministically builds one run-local
+`candidate_evidence/candidate_evidence_pack.json` artifact instead of passing
+every evaluated candidate score or record path to NAT planning. The pack
+summarizes elites, diverse alternatives, near misses, failures, and recent
+attempts under the configured `candidate_evidence` context budget. Each section
+records inclusion reason, omitted counts, emitted chars/bytes, and compact
+score/record hash references for included candidates. Full evaluator score,
+gate, review, manifest, candidate snapshot, and candidate-record artifacts
+remain in the archive for audit and rerun; planning receives only the bounded
+evidence-pack artifact ID. Promotion-split scores are excluded from planning
+packs, and hidden promotion seed IDs or hidden stress paths fail redaction.
+
+Phase 5 implements analysis evidence with
+`analysis_evidence/analysis_evidence_pack.json`. `discover-analyze` builds this
+bounded pack before invoking NAT and passes it as the only analysis input
+artifact. The pack summarizes selected candidate attempts and existing solution
+database findings under the `analysis_findings` and `recent_attempts` context
+budgets, records inclusion reasons and omitted-count summaries, redacts hidden
+promotion seed IDs and hidden stress paths, and cites full source artifacts by
+hash/path for audit. Analysis NAT configs must consume this pack rather than raw
+full-history `score.json`, review, candidate-record, candidate run directory, or
+solution-database artifacts. NAT analysis traces must cite the pack artifact ID
+and `evidence_pack_hash`.
+
+### `DiscoveryContextPack`
+
+`DiscoveryContextPack` is the typed boundary between append-only archives and
+LLM/NAT working context. It is a compact, versioned, hash-addressed,
+seed-redacted artifact. Later planning phases must pass this pack, not raw
+archive fan-in, to NAT planning and resume workflows.
+
+- Required: `schema_version`, `context_pack_id`, `context_pack_hash`,
+  `created_at`, `hash_basis`, `source_artifact_refs`, `idea_catalog`,
+  `candidate_evidence`, `budget_report`, `redaction_audit`, and
+  `consumer_contract`.
+- `source_artifact_refs`: artifact ID, path, kind, hash, candidate-visible flag,
+  and consumed hash basis.
+- `idea_catalog`: compact entries selected from the live index with `idea_id`,
+  lifecycle status, catalog visibility, inclusion reason, omitted count,
+  full-record path/hash, and compact-summary hash.
+- `candidate_evidence`: references to canonical evidence-pack sections with
+  evidence pack ID/hash, section ID/type, inclusion reason, omitted-count
+  summary, source score hashes, and source record hashes.
+- `budget_report`: one explicit budget report per context section using the
+  units above.
+- `redaction_audit`: hidden seed IDs absent, hidden stress paths absent,
+  per-seed promotion traces absent, and scanned artifact paths.
+- `consumer_contract`: allowed consumers, required fail-closed behavior, and
+  downstream artifact fields that must cite `context_pack_hash`.
+
+Consumers must fail closed for missing packs, hash mismatches, malformed source
+refs, failed redaction audits, budget-report gaps, unknown consumers, and
+missing downstream `context_pack_hash` citations.
+
+Phase 3 planning writes `context/context_pack.json` before NAT candidate
+planning. Standalone `discover-plan-candidates` and the `discover-run --resume`
+planning path pass that pack as the NAT input artifact and require traces,
+workflow input metadata, run summaries, and manifests to cite its
+`context_pack_id` and `context_pack_hash`. Full idea records remain archive
+artifacts; planning hydrates their bodies only after the selector returns idea
+IDs and the live index revalidates path, full-record hash, and compact-summary
+hash against the context pack.
+
 ## Seed Policy
 
 Seed splits are named and owned by evaluator config:
@@ -568,10 +725,14 @@ and remain governed by `docs/multi_node.md`.
 from existing evaluator, review, experiment-tree, and runner records.
 It creates `analysis/<candidate_id>/analysis_report.json`,
 `analysis/<candidate_id>/report.md`, `analysis_summary.json`, append-only
-`solution_database.jsonl`, and `solution_database_index.json`. The command may
-distinguish a better score from credible scientific improvement, but it cannot
-promote, approve, or redefine simulator semantics. Hidden promotion seed IDs
-and hidden stress details remain redacted.
+`solution_database.jsonl`, and `solution_database_index.json`. Before NAT
+analysis, the command writes
+`analysis_evidence/analysis_evidence_pack.json` as the bounded working context;
+full score, review, candidate-record, experiment-tree, and solution-memory
+archives remain provenance. The command may distinguish a better score from
+credible scientific improvement, but it cannot promote, approve, or redefine
+simulator semantics. Hidden promotion seed IDs and hidden stress details remain
+redacted.
 
 `inventory-lab discover-human-decision <run-dir> <candidate-node-id>` records an
 explicit human accept/reject decision after artifact review. It writes

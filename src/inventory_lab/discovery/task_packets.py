@@ -9,22 +9,34 @@ graph, demand, lead-time, or ranking semantics.
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from inventory_lab.config.discovery import DiscoveryConfig, DiscoveryContextBudgetConfig
+
 from .artifacts import DiscoveryArtifactStore, read_json_artifact
 from .constants import OPENCODE_REQUIRED_CODING_PROFILE
+from .context_pack import assert_context_pack_redacted, validate_context_pack_hash
 from .evaluator import load_discovery_config, load_seed_bundle
-from .ideas import idea_record_path, load_idea_records
-from .models import BaselineEvidencePack, CodingTaskPacket, IdeaRecord, SelectorDecision
+from .ideas import IdeaCatalog, idea_record_path
+from .models import (
+    BaselineEvidencePack,
+    CodingTaskPacket,
+    DiscoveryContextBudgetReport,
+    DiscoveryContextPack,
+    IdeaRecord,
+    SelectorDecision,
+)
 from .prompts import (
     build_coding_prompt_artifact,
     candidate_api_contract,
     candidate_metadata_template,
     governance_constraints,
+    prompt_contract_refs,
     prompt_evaluation_plan,
     stable_hash,
     write_prompt_artifacts,
@@ -46,6 +58,15 @@ class TaskPacketArtifactBundle:
     prompt_metadata_path: Path
 
 
+_CONTEXT_PACK_ARTIFACT_ID = Path("context") / "context_pack.json"
+_DEFAULT_TASK_PACKET_BUDGET = DiscoveryContextBudgetConfig(
+    max_items=16,
+    max_chars_per_item=1500,
+    max_total_chars=12000,
+    max_bytes=64 * 1024,
+)
+
+
 def write_task_packet_for_selector_decision(
     discovery_config_path: Path,
     *,
@@ -61,7 +82,14 @@ def write_task_packet_for_selector_decision(
     hidden_seed_ids = load_seed_bundle(discovery_config.seeds.promotion).seed_ids
     store = DiscoveryArtifactStore(run_dir)
     decision = selector_decision or _require_latest_selector_decision(run_dir)
-    available_ideas = list(ideas) if ideas is not None else load_idea_records(run_dir)
+    if ideas is not None:
+        available_ideas = list(ideas)
+    else:
+        available_ideas = IdeaCatalog(run_dir).records_for_ids(
+            decision.selected_idea_ids,
+            max_items=max(1, len(decision.selected_idea_ids)),
+            budget=discovery_config.context_budgets.get("idea_catalog"),
+        ).ideas
     selected_ideas = _selected_ideas_for_decision(available_ideas, decision)
     _validate_candidate_local_boundary(
         selected_ideas,
@@ -74,11 +102,18 @@ def write_task_packet_for_selector_decision(
         if resolved_baseline_path is not None and resolved_baseline_path.exists()
         else None
     )
+    context_pack_ref, context_pack_budget_report = _context_pack_reference_for_task(
+        run_dir,
+        selected_ideas=selected_ideas,
+        selector_decision=decision,
+        hidden_seed_ids=hidden_seed_ids,
+    )
     input_artifact_hashes = _input_artifact_hashes(
         run_dir=run_dir,
         selected_ideas=selected_ideas,
         selector_decision=decision,
         baseline_pack_path=resolved_baseline_path,
+        context_pack_ref=context_pack_ref,
     )
     prompt = build_coding_prompt_artifact(
         discovery_config,
@@ -87,6 +122,8 @@ def write_task_packet_for_selector_decision(
         baseline_pack=baseline_pack,
         baseline_pack_path=resolved_baseline_path,
         input_artifact_hashes=input_artifact_hashes,
+        context_pack_ref=context_pack_ref,
+        context_pack_budget_report=context_pack_budget_report,
     )
     prompt_path, prompt_metadata_path = write_prompt_artifacts(
         store,
@@ -102,6 +139,8 @@ def write_task_packet_for_selector_decision(
         prompt_id=prompt.prompt_id,
         prompt_hash=prompt.prompt_hash,
         input_artifact_hashes=input_artifact_hashes,
+        context_pack_ref=context_pack_ref,
+        context_pack_budget_report=context_pack_budget_report,
         created_at=created_at,
         coding_agent_profile=coding_agent_profile,
     )
@@ -120,7 +159,7 @@ def write_task_packet_for_selector_decision(
 
 
 def build_coding_task_packet(
-    discovery_config: Any,
+    discovery_config: DiscoveryConfig,
     *,
     ideas: Sequence[IdeaRecord],
     selector_decision: SelectorDecision,
@@ -128,6 +167,8 @@ def build_coding_task_packet(
     prompt_id: str,
     prompt_hash: str,
     input_artifact_hashes: Mapping[str, str],
+    context_pack_ref: Mapping[str, Any] | None = None,
+    context_pack_budget_report: Mapping[str, Any] | None = None,
     created_at: str | None = None,
     coding_agent_profile: str | None = OPENCODE_REQUIRED_CODING_PROFILE,
 ) -> CodingTaskPacket:
@@ -147,6 +188,14 @@ def build_coding_task_packet(
         }
     )
     task_packet_id = f"task_{id_hash[:12]}"
+    api_contract = candidate_api_contract(discovery_config)
+    constraints = governance_constraints(discovery_config)
+    evaluation_plan = _task_packet_evaluation_plan(discovery_config, selector_decision)
+    contract_refs = prompt_contract_refs(
+        candidate_api=api_contract,
+        governance=constraints,
+        evaluation=evaluation_plan,
+    )
     candidate_metadata = candidate_metadata_template(discovery_config, ideas)
     candidate_metadata.update(
         {
@@ -164,23 +213,30 @@ def build_coding_task_packet(
         "selector_decision_id": selector_decision.selector_decision_id,
         "baseline_pack_id": baseline_pack_id,
         "allowed_mutation_surface": list(discovery_config.candidate.mutation_scope),
-        "candidate_api_contract": candidate_api_contract(discovery_config),
+        "candidate_api_contract": api_contract,
         "candidate_metadata_template": candidate_metadata,
         "expected_outputs": _expected_outputs(task_packet_id),
         "artifact_output_dir": f"candidates/{task_packet_id}",
         "review_gate_requirements": _review_gate_requirements(),
-        "evaluation_plan": _task_packet_evaluation_plan(discovery_config, selector_decision),
-        "governance_constraints": governance_constraints(discovery_config),
+        "evaluation_plan": evaluation_plan,
+        "governance_constraints": constraints,
         "task_packet_hash": "pending",
         "prompt_hash": prompt_hash,
         "input_artifact_hashes": dict(sorted(input_artifact_hashes.items())),
+        "context_pack_ref": _json_ready_mapping(context_pack_ref),
+        "context_pack_budget_report": _json_ready_mapping(context_pack_budget_report),
+        "contract_refs": contract_refs,
+        "budget_report": {},
         "human_approval_id": None,
         "coding_agent_profile": coding_agent_profile,
         "repair_context": _repair_context(selector_decision),
         "ablation_plan_id": _ablation_plan_id(selector_decision),
         "combination_parent_ids": _combination_parent_ids(selector_decision),
     }
-    payload["task_packet_hash"] = stable_hash(payload)
+    payload = _finalize_task_packet_budget_and_hash(
+        payload,
+        budget=discovery_config.context_budgets.get("task_packet", _DEFAULT_TASK_PACKET_BUDGET),
+    )
     return CodingTaskPacket.model_validate(payload)
 
 
@@ -264,12 +320,61 @@ def _resolve_baseline_pack_path(
     return None
 
 
+def _context_pack_reference_for_task(
+    run_dir: Path,
+    *,
+    selected_ideas: Sequence[IdeaRecord],
+    selector_decision: SelectorDecision,
+    hidden_seed_ids: Iterable[int],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    context_path = run_dir / _CONTEXT_PACK_ARTIFACT_ID
+    if not context_path.exists():
+        return {}, {}
+    pack = read_json_artifact(context_path, DiscoveryContextPack)
+    validate_context_pack_hash(pack)
+    assert_context_pack_redacted(pack, hidden_seed_ids=hidden_seed_ids)
+    selected_ids = {idea.idea_id for idea in selected_ideas}
+    selected_ids.update(selector_decision.selected_idea_ids)
+    context_ids = {entry.idea_id for entry in pack.idea_catalog}
+    missing = sorted(selected_ids - context_ids)
+    if missing:
+        raise ValueError(
+            "selected idea IDs are not present in the validated context pack: "
+            f"{missing}"
+        )
+    evidence_hashes = sorted({ref.evidence_pack_hash for ref in pack.candidate_evidence})
+    ref = {
+        "context_pack_artifact_id": _CONTEXT_PACK_ARTIFACT_ID.as_posix(),
+        "context_pack_id": pack.context_pack_id,
+        "context_pack_hash": pack.context_pack_hash,
+        "hash_basis": pack.hash_basis,
+        "selected_idea_ids": sorted(selected_ids),
+        "candidate_evidence_pack_hashes": evidence_hashes,
+        "candidate_evidence_section_count": len(pack.candidate_evidence),
+    }
+    budget_report = {
+        section: report.model_dump(mode="json")
+        for section, report in pack.budget_report.items()
+    }
+    return ref, budget_report
+
+
+def _context_pack_hash_from_ref(context_pack_ref: Mapping[str, Any] | None) -> str | None:
+    if not context_pack_ref:
+        return None
+    value = context_pack_ref.get("context_pack_hash")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
 def _input_artifact_hashes(
     *,
     run_dir: Path,
     selected_ideas: Sequence[IdeaRecord],
     selector_decision: SelectorDecision,
     baseline_pack_path: Path | None,
+    context_pack_ref: Mapping[str, Any] | None,
 ) -> dict[str, str]:
     paths: dict[str, Path] = {}
     if baseline_pack_path is not None:
@@ -282,6 +387,9 @@ def _input_artifact_hashes(
         if path.exists():
             paths[str(path)] = path
     hashes = {name: _hash_path(path) for name, path in sorted(paths.items())}
+    context_hash = _context_pack_hash_from_ref(context_pack_ref)
+    if context_hash is not None:
+        hashes[_CONTEXT_PACK_ARTIFACT_ID.as_posix()] = context_hash
     if not hashes:
         hashes["selector_decision"] = stable_hash(selector_decision.model_dump(mode="json"))
     return hashes
@@ -291,6 +399,110 @@ def _hash_path(path: Path) -> str:
     if not path.exists():
         return hashlib.sha256(str(path).encode()).hexdigest()
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _finalize_task_packet_budget_and_hash(
+    payload: dict[str, Any],
+    *,
+    budget: DiscoveryContextBudgetConfig,
+) -> dict[str, Any]:
+    finalized = dict(payload)
+    source_count = (
+        len(finalized.get("idea_ids", []))
+        + (1 if finalized.get("context_pack_ref") else 0)
+        + len(finalized.get("contract_refs", {}))
+    )
+    source_count = max(1, source_count)
+    for _ in range(3):
+        report = _budget_report_for_json(
+            finalized,
+            budget=budget,
+            raw_source_count=source_count,
+            included_count=source_count,
+            omitted_count=0,
+            inclusion_reason="compact_task_packet_context_pack_and_contract_refs",
+        )
+        finalized["budget_report"] = {"task_packet": report.model_dump(mode="json")}
+        hash_payload = dict(finalized)
+        hash_payload["task_packet_hash"] = "pending"
+        finalized["task_packet_hash"] = stable_hash(hash_payload)
+    task_packet_report = DiscoveryContextBudgetReport.model_validate(
+        finalized["budget_report"]["task_packet"]
+    )
+    _assert_budget_within_limits("task_packet", task_packet_report)
+    return finalized
+
+
+def _budget_report_for_json(
+    payload: Any,
+    *,
+    budget: DiscoveryContextBudgetConfig,
+    raw_source_count: int,
+    included_count: int,
+    omitted_count: int,
+    inclusion_reason: str,
+) -> DiscoveryContextBudgetReport:
+    emitted_chars, emitted_bytes = _json_size(payload)
+    truncation_reason: str | None = None
+    if included_count > budget.max_items:
+        truncation_reason = _append_reason(truncation_reason, "max_items")
+    if emitted_chars > budget.max_total_chars:
+        truncation_reason = _append_reason(truncation_reason, "max_total_chars")
+    if budget.max_bytes is not None and emitted_bytes > budget.max_bytes:
+        truncation_reason = _append_reason(truncation_reason, "max_bytes")
+    return DiscoveryContextBudgetReport(
+        max_items=budget.max_items,
+        max_chars_per_item=budget.max_chars_per_item,
+        max_total_chars=budget.max_total_chars,
+        max_bytes=budget.max_bytes,
+        raw_source_count=raw_source_count,
+        included_count=included_count,
+        omitted_count=omitted_count,
+        emitted_chars=emitted_chars,
+        emitted_bytes=emitted_bytes,
+        truncation_reason=truncation_reason,
+        inclusion_reason=inclusion_reason,
+    )
+
+
+def _assert_budget_within_limits(
+    section_name: str,
+    report: DiscoveryContextBudgetReport,
+) -> None:
+    failures: list[str] = []
+    if report.included_count > report.max_items:
+        failures.append(f"items {report.included_count} > {report.max_items}")
+    if report.emitted_chars > report.max_total_chars:
+        failures.append(f"chars {report.emitted_chars} > {report.max_total_chars}")
+    if report.max_bytes is not None and report.emitted_bytes > report.max_bytes:
+        failures.append(f"bytes {report.emitted_bytes} > {report.max_bytes}")
+    if failures:
+        raise ValueError(f"{section_name} exceeds configured budget: {', '.join(failures)}")
+
+
+def _json_size(payload: Any) -> tuple[int, int]:
+    rendered = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return len(rendered), len(rendered.encode("utf-8"))
+
+
+def _append_reason(existing: str | None, reason: str) -> str:
+    if existing is None:
+        return reason
+    if reason in existing.split("+"):
+        return existing
+    return f"{existing}+{reason}"
+
+
+def _json_ready_mapping(payload: Mapping[str, Any] | None) -> dict[str, Any]:
+    if payload is None:
+        return {}
+    ready: dict[str, Any] = {}
+    for key, value in payload.items():
+        if hasattr(value, "model_dump"):
+            ready[key] = value.model_dump(mode="json")
+        else:
+            ready[key] = value
+    return ready
 
 
 def _expected_outputs(task_packet_id: str) -> dict[str, Any]:

@@ -2,15 +2,13 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 0 - Discovery Context Contract
+**Current Phase:** None - all phases complete
 
-**Status:** in_progress
+**Status:** complete
 
-**Next Phase:** Phase 1 - Index-Driven Idea Catalog
+**Next Phase:** None
 
-**Approval Gate:** Phase 0 is approved for implementation. Later phases require
-explicit human approval or a parent `/implement-whole-plan` coordinator to launch
-them sequentially.
+**Approval Gate:** No further roadmap phase.
 
 This roadmap fixes discovery LLM context growth by separating append-only
 provenance from bounded, seed-redacted LLM working context. Each phase is scoped
@@ -121,7 +119,7 @@ Idea lifecycle status and catalog visibility are separate concepts:
 **Goal:** Define the archive, index, and LLM working-context contract before
 changing behavior.
 
-**Status:** in_progress
+**Status:** complete
 
 **Scope:**
 
@@ -163,7 +161,7 @@ changing behavior.
 
 **Goal:** Make idea visibility explicit and deterministic.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -205,7 +203,7 @@ changing behavior.
 **Goal:** Replace raw all-candidate artifact fan-in with deterministic evidence
 summaries.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -245,7 +243,7 @@ summaries.
 
 **Goal:** Make `DiscoveryContextPack` the only NAT planning input surface.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -287,7 +285,7 @@ summaries.
 **Goal:** Stop duplicating large boilerplate and full context in candidate-facing
 artifacts.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -319,7 +317,7 @@ artifacts.
 
 **Goal:** Extend bounded context to analysis and document the new operator flow.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

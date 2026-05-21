@@ -33,6 +33,10 @@ for ranking or promotion.
 | `score.json` | Discovery evaluator | Candidate status, primary metric, KPI guardrails, baseline comparisons, gates, failure category, runtime, memory, hardware, artifact links. |
 | `candidate_record.json` | Discovery evaluator | Family, representation, hypothesis, lineage, hashes, MDP declaration, allowed imports, mutation scope, budgets, prompt summary, artifact paths. |
 | `candidate_store.json` | Discovery runner | Candidate inventory, node status, score path, record path, lineage and run directory links. |
+| `ideas/index.jsonl` | Discovery idea catalog | Live idea eligibility, lifecycle status, catalog visibility, full-record hashes, compact-summary hashes, inclusion reasons. |
+| `candidate_evidence/candidate_evidence_pack.json` | Discovery planning memory | Bounded candidate-evidence sections, source refs, budget reports, redaction audit, omitted-count summaries for planning. |
+| `context/context_pack.json` | Discovery planning context | Bounded NAT planning context, live-index idea summaries, candidate-evidence refs, context-pack hash, budget reports, redaction audit. |
+| `analysis_evidence/analysis_evidence_pack.json` | Discovery analysis memory | Bounded NAT analysis context, analysis findings, recent attempts, evidence-pack hash, inclusion reasons, omitted-count summaries, redaction audit. |
 | `journal.jsonl` | Discovery runner | Append-only run decisions, evaluator outcomes, repairs, resumes, and orchestration events. |
 | `discovery_gate_catalog.json` | Discovery evaluator/runner | TS1/TS2 gate order, gate-level targets, budgets, seed split visibility, and decision role. |
 | `experiment_tree.json` | Discovery experiment tree | Viability, tuning, main-run, ablation, replication, and aggregation evidence nodes. |
@@ -93,7 +97,7 @@ aggregate review findings.
 | KPI dashboard integration | Read-only | `summary.json`, `episodes.parquet`, `node_sku_kpis.parquet`, optional `trajectories/*.pt`, `manifest.json`, `score.json`, `candidate_record.json`. |
 | Discovery workbench | Read-only | `candidate_store.json`, `score.json`, `candidate_record.json`, `journal.jsonl`, `experiment_tree.json`, `automated_review.json`, `run_summary.json`. |
 | Config composer and launch preview | Preview first; launch only after explicit approval | Discovery configs, seed bundle configs, resolved configs, candidate records, command previews, dry-run results, launch audit records. |
-| Artifact-grounded agent copilot | Draft/action-card only | Selected artifact IDs, redacted summaries, candidate records, score JSON, manifests, experiment-tree nodes, promotion packages, audit records. |
+| Artifact-grounded agent copilot | Draft/action-card only | Selected artifact IDs, bounded context/evidence packs, redacted summaries, candidate records, score JSON, manifests, experiment-tree nodes, promotion packages, audit records. |
 | Promotion review room | Read-only review | `champion_review.json`, `champion_pr.md`, `candidate_record.json`, `score.json`, `manifest.json`, `resolved_config.json`, `experiment_tree.json`, validation commands. |
 | Ops and throughput view | Read-only until launch phase | `throughput_summary.json`, `run_summary.json`, optional `scheduler_summary.json` / `queue_summary.json`, gate timings from `score.json`, hardware metadata, launch audits, NAT/model telemetry audit artifacts. |
 

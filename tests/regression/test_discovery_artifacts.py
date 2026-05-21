@@ -26,7 +26,16 @@ from inventory_lab.discovery.models import (
     CandidateRecord,
     CandidateWorkspaceOutputSummary,
     CodingTaskPacket,
+    DiscoveryCandidateEvidenceRef,
+    DiscoveryConsumerContract,
+    DiscoveryContextBudgetReport,
+    DiscoveryContextPack,
+    DiscoveryEvidencePack,
+    DiscoveryEvidenceSection,
+    DiscoveryIdeaCatalogEntry,
+    DiscoveryRedactionAudit,
     DiscoveryScore,
+    DiscoverySourceArtifactRef,
     EvaluationGateResult,
     GateResult,
     IdeaRecord,
@@ -85,6 +94,53 @@ def _baseline_pack() -> BaselineEvidencePack:
         score_hash="hash-score",
         pack_hash="hash-pack",
         known_limitations=["TS1 baseline calibration pending."],
+    )
+
+
+def _source_artifact_ref() -> DiscoverySourceArtifactRef:
+    return DiscoverySourceArtifactRef(
+        artifact_id="ideas/index.jsonl",
+        path="ideas/index.jsonl",
+        kind="idea_index",
+        hash="hash-index",
+        candidate_visible=True,
+        hash_basis="persisted_bytes",
+    )
+
+
+def _context_budget_report() -> DiscoveryContextBudgetReport:
+    return DiscoveryContextBudgetReport(
+        max_items=4,
+        max_chars_per_item=512,
+        max_total_chars=2048,
+        max_bytes=4096,
+        raw_source_count=5,
+        included_count=4,
+        omitted_count=1,
+        emitted_chars=1200,
+        emitted_bytes=1300,
+        truncation_reason="max_items",
+        inclusion_reason="top active idea summaries",
+    )
+
+
+def _redaction_audit() -> DiscoveryRedactionAudit:
+    return DiscoveryRedactionAudit(
+        hidden_seed_ids_absent=True,
+        hidden_stress_paths_absent=True,
+        promotion_per_seed_traces_absent=True,
+        scanned_artifact_paths=["ideas/index.jsonl"],
+    )
+
+
+def _consumer_contract(*, citation_field: str) -> DiscoveryConsumerContract:
+    return DiscoveryConsumerContract(
+        allowed_consumers=["discover-plan-candidates", "discover-analyze"],
+        fail_closed_requirements=[
+            "reject missing context artifact",
+            "reject failed redaction audit",
+        ],
+        required_downstream_citation_fields=[citation_field],
     )
 
 
@@ -465,6 +521,136 @@ def test_phase1_models_forbid_unknown_fields() -> None:
 
     with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
         IdeaRecord.model_validate(payload)
+
+
+def test_discovery_evidence_pack_schema_is_hash_addressed_budgeted_and_redacted() -> None:
+    section = DiscoveryEvidenceSection(
+        section_id="elites",
+        section_type="elites",
+        entries=[{"candidate_id": "candidate_001", "summary": "lower cost"}],
+        inclusion_reason="best search score",
+        source_score_hashes={"evaluations/candidate_001/score.json": "hash-score"},
+        source_record_hashes={"candidates/candidate_001.json": "hash-record"},
+    )
+
+    pack = DiscoveryEvidencePack(
+        evidence_pack_id="evidence_pack_001",
+        evidence_pack_hash="hash-evidence-pack",
+        created_at=NOW,
+        source_artifact_refs=[_source_artifact_ref()],
+        sections=[section],
+        budget_report={"elites": _context_budget_report()},
+        redaction_audit=_redaction_audit(),
+        consumer_contract=_consumer_contract(citation_field="evidence_pack_hash"),
+    )
+
+    assert pack.schema_version == 1
+    assert pack.hash_basis == "canonical_json"
+    assert pack.redaction_audit.hidden_seed_ids_absent is True
+    assert pack.budget_report["elites"].omitted_count == 1
+
+
+def test_discovery_evidence_pack_requires_downstream_hash_citation() -> None:
+    payload = {
+        "evidence_pack_id": "evidence_pack_001",
+        "evidence_pack_hash": "hash-evidence-pack",
+        "created_at": NOW,
+        "source_artifact_refs": [_source_artifact_ref().model_dump(mode="json")],
+        "sections": [
+            DiscoveryEvidenceSection(
+                section_id="failures",
+                section_type="failures",
+                entries=[],
+                inclusion_reason="interesting failures",
+            ).model_dump(mode="json")
+        ],
+        "budget_report": {"failures": _context_budget_report().model_dump(mode="json")},
+        "redaction_audit": _redaction_audit().model_dump(mode="json"),
+        "consumer_contract": _consumer_contract(citation_field="context_pack_hash").model_dump(
+            mode="json"
+        ),
+    }
+
+    with pytest.raises(ValidationError, match="evidence_pack_hash citation"):
+        DiscoveryEvidencePack.model_validate(payload)
+
+
+def test_discovery_context_pack_schema_is_hash_addressed_budgeted_and_redacted() -> None:
+    pack = DiscoveryContextPack(
+        context_pack_id="context_pack_001",
+        context_pack_hash="hash-context-pack",
+        created_at=NOW,
+        source_artifact_refs=[_source_artifact_ref()],
+        idea_catalog=[
+            DiscoveryIdeaCatalogEntry(
+                idea_id="idea_001",
+                lifecycle_status="proposed",
+                catalog_visibility="active",
+                inclusion_reason="active idea from live index",
+                omitted_count=0,
+                full_record_hash="hash-idea",
+                full_record_path="ideas/idea_001.json",
+                compact_summary_hash="hash-idea-summary",
+            )
+        ],
+        candidate_evidence=[
+            DiscoveryCandidateEvidenceRef(
+                evidence_pack_id="evidence_pack_001",
+                evidence_pack_hash="hash-evidence-pack",
+                section_id="elites",
+                section_type="elites",
+                inclusion_reason="strongest candidate evidence",
+                omitted_count_summary={"elites": 0},
+                source_score_hashes={"evaluations/candidate_001/score.json": "hash-score"},
+                source_record_hashes={"candidates/candidate_001.json": "hash-record"},
+            )
+        ],
+        budget_report={"idea_catalog": _context_budget_report()},
+        redaction_audit=_redaction_audit(),
+        consumer_contract=_consumer_contract(citation_field="context_pack_hash"),
+    )
+
+    assert pack.schema_version == 1
+    assert pack.hash_basis == "canonical_json"
+    assert pack.idea_catalog[0].catalog_visibility == "active"
+    assert pack.candidate_evidence[0].evidence_pack_hash == "hash-evidence-pack"
+
+
+def test_discovery_context_pack_fails_closed_on_redaction_or_citation_gaps() -> None:
+    payload = DiscoveryContextPack(
+        context_pack_id="context_pack_001",
+        context_pack_hash="hash-context-pack",
+        created_at=NOW,
+        source_artifact_refs=[_source_artifact_ref()],
+        idea_catalog=[
+            DiscoveryIdeaCatalogEntry(
+                idea_id="idea_001",
+                lifecycle_status="proposed",
+                catalog_visibility="active",
+                inclusion_reason="active idea from live index",
+                omitted_count=0,
+                full_record_hash="hash-idea",
+                full_record_path="ideas/idea_001.json",
+                compact_summary_hash="hash-idea-summary",
+            )
+        ],
+        budget_report={"idea_catalog": _context_budget_report()},
+        redaction_audit=_redaction_audit(),
+        consumer_contract=_consumer_contract(citation_field="context_pack_hash"),
+    ).model_dump(mode="json")
+
+    missing_hash_citation = dict(payload)
+    missing_hash_citation["consumer_contract"] = _consumer_contract(
+        citation_field="evidence_pack_hash"
+    ).model_dump(mode="json")
+    with pytest.raises(ValidationError, match="context_pack_hash citation"):
+        DiscoveryContextPack.model_validate(missing_hash_citation)
+
+    failed_redaction = dict(payload)
+    failed_redaction["redaction_audit"] = dict(payload["redaction_audit"])
+    failed_redaction["redaction_audit"]["hidden_seed_ids_absent"] = False
+    with pytest.raises(ValidationError):
+        DiscoveryContextPack.model_validate(failed_redaction)
 
 
 def test_opencode_manifest_requires_redacted_allowlisted_outputs() -> None:

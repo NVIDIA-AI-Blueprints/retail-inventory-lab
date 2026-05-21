@@ -633,6 +633,8 @@ def discover_plan_candidates(
         console.print(
             f"[green]Discovery candidate plan written:[/green] {result.selector_decision_path}"
         )
+        if result.context_pack_path is not None:
+            console.print(f"Context pack: {result.context_pack_path}")
         if result.combination_plan_path is not None:
             console.print(f"Combination plan: {result.combination_plan_path}")
         if result.task_packet_bundle is not None:
@@ -651,11 +653,11 @@ def discover_plan_candidates(
 def _interactive_idea_ids(run_dir: Path, idea_ids: list[str] | None) -> list[str]:
     if idea_ids:
         return idea_ids
-    from inventory_lab.discovery.ideas import load_idea_records
+    from inventory_lab.discovery.ideas import IdeaCatalog
 
-    ideas = load_idea_records(run_dir)
+    ideas = IdeaCatalog(run_dir).active_selection(max_items=10_000).ideas
     if not ideas:
-        raise ValueError(f"no idea artifacts found under {run_dir / 'ideas'}")
+        raise ValueError(f"no active ideas found in live index under {run_dir / 'ideas'}")
     console.print("Available ideas:")
     for idea in ideas:
         console.print(f"- {idea.idea_id}: {idea.novelty_diversity_tag}")
@@ -931,6 +933,8 @@ def discover_analyze(
             f"{len(result.candidate_results)} reports, summary {result.summary_path}"
         )
         console.print(f"Solution database: {result.solution_database.database_path}")
+        if result.analysis_evidence_pack_path is not None:
+            console.print(f"Analysis evidence pack: {result.analysis_evidence_pack_path}")
     except Exception as exc:
         _exit_with_error("[red]Discovery analysis failed:[/red]", exc, verbose=verbose)
 

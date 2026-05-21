@@ -14,11 +14,11 @@ llms:
     structured_output: guided_json
 functions:
   read_redacted_artifacts:
-    description: Read score, review, and selector artifacts with promotion details redacted.
+    description: Read the bounded analysis evidence pack with promotion details redacted.
     permissions: [read_artifacts]
     input_model: NatReadRedactedArtifactsInput
     output_model: NatRedactedArtifactsOutput
-    input_artifact_kinds: [score, review_record, selector_decision]
+    input_artifact_kinds: [analysis_evidence_pack]
     output_artifact_kinds: [redacted_artifact_summary]
   write_analysis_report:
     description: Draft analysis artifacts that cite simulator-backed evidence only.
@@ -34,7 +34,7 @@ workflow:
       agent_role: analysis_agent
       function: read_redacted_artifacts
       llm: analysis_agent
-      input_artifacts: [score, review_record, selector_decision]
+      input_artifacts: [analysis_evidence_pack]
       output_artifacts: [redacted_artifact_summary]
     - name: draft_analysis
       agent_role: analysis_agent
@@ -42,7 +42,7 @@ workflow:
       llm: analysis_agent
       input_artifacts: [redacted_artifact_summary]
       output_artifacts: [analysis_report, nat_trace]
-input_artifacts: [score, review_record, selector_decision]
+input_artifacts: [analysis_evidence_pack]
 output_artifacts: [analysis_report, nat_trace]
 trace_dir: nat/traces
 telemetry_mode: metadata_only
