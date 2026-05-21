@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 3 - Context-Pack Planning Flow
+**Current Phase:** Phase 4 - Prompt And Task Packet Compaction
 
 **Status:** pending
 
-**Next Phase:** Phase 4 - Prompt And Task Packet Compaction
+**Next Phase:** Phase 5 - Analysis, Docs, And Operations Hardening
 
-**Approval Gate:** Phase 3 is pending. It may be launched by explicit human
-approval or by a parent `/implement-whole-plan` coordinator; this Phase 2
+**Approval Gate:** Phase 4 is pending. It may be launched by explicit human
+approval or by a parent `/implement-whole-plan` coordinator; this Phase 3
 closeout does not start it.
 
 This roadmap fixes discovery LLM context growth by separating append-only
@@ -245,7 +245,7 @@ summaries.
 
 **Goal:** Make `DiscoveryContextPack` the only NAT planning input surface.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

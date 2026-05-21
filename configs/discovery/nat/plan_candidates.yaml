@@ -30,11 +30,11 @@ llms:
     structured_output: guided_json
 functions:
   read_redacted_artifacts:
-    description: Read candidate-visible ideas, selector context, and bounded candidate evidence packs.
+    description: Read the bounded discovery context pack for candidate planning.
     permissions: [read_artifacts]
     input_model: NatReadRedactedArtifactsInput
     output_model: NatRedactedArtifactsOutput
-    input_artifact_kinds: [idea_record, candidate_evidence_pack, selector_context]
+    input_artifact_kinds: [context_pack]
     output_artifact_kinds: [redacted_artifact_summary]
   select_hypotheses:
     description: Write selector decisions from artifact IDs without changing evaluator rules.
@@ -48,7 +48,7 @@ functions:
     permissions: [write_artifacts, write_prompts, write_trace]
     input_model: NatPromptArtifactInput
     output_model: NatPromptArtifactOutput
-    input_artifact_kinds: [selector_decision, idea_record, candidate_evidence_pack, redacted_artifact_summary]
+    input_artifact_kinds: [selector_decision, context_pack, redacted_artifact_summary]
     output_artifact_kinds: [prompt, nat_trace]
   write_task_packet:
     description: Write CodingTaskPacket artifacts from selected ideas and prompts.
@@ -64,7 +64,7 @@ workflow:
       agent_role: selector_agent
       function: read_redacted_artifacts
       llm: selector_agent
-      input_artifacts: [idea_record, candidate_evidence_pack]
+      input_artifacts: [context_pack]
       output_artifacts: [redacted_artifact_summary]
     - name: select_candidate_plan
       agent_role: selector_agent
@@ -76,7 +76,7 @@ workflow:
       agent_role: prompt_agent
       function: write_prompt_artifact
       llm: prompt_agent
-      input_artifacts: [selector_decision, idea_record, candidate_evidence_pack, redacted_artifact_summary]
+      input_artifacts: [selector_decision, context_pack, redacted_artifact_summary]
       output_artifacts: [prompt, nat_trace]
     - name: write_coding_task_packet
       agent_role: coding_task_packet_agent
@@ -84,7 +84,7 @@ workflow:
       llm: coding_task_packet_agent
       input_artifacts: [selector_decision, prompt]
       output_artifacts: [coding_task_packet, nat_trace]
-input_artifacts: [idea_record, candidate_evidence_pack]
+input_artifacts: [context_pack]
 output_artifacts: [selector_decision, prompt, coding_task_packet, nat_trace]
 trace_dir: nat/traces
 telemetry_mode: metadata_only

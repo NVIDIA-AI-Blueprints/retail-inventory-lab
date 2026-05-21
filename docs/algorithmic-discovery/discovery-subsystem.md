@@ -538,6 +538,15 @@ Consumers must fail closed for missing packs, hash mismatches, malformed source
 refs, failed redaction audits, budget-report gaps, unknown consumers, and
 missing downstream `context_pack_hash` citations.
 
+Phase 3 planning writes `context/context_pack.json` before NAT candidate
+planning. Standalone `discover-plan-candidates` and the `discover-run --resume`
+planning path pass that pack as the NAT input artifact and require traces,
+workflow input metadata, run summaries, and manifests to cite its
+`context_pack_id` and `context_pack_hash`. Full idea records remain archive
+artifacts; planning hydrates their bodies only after the selector returns idea
+IDs and the live index revalidates path, full-record hash, and compact-summary
+hash against the context pack.
+
 ## Seed Policy
 
 Seed splits are named and owned by evaluator config:

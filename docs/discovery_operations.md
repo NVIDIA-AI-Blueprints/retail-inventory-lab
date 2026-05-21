@@ -65,6 +65,9 @@ Before resuming, inspect:
 - `candidate_evidence/candidate_evidence_pack.json` for bounded candidate
   memory; planning NAT traces should cite this pack rather than every
   per-candidate score or record path;
+- `context/context_pack.json` for the bounded planning context consumed by NAT;
+  planning traces, `run_summary.json`, and `manifest.json` cite its
+  `context_pack_hash`;
 - `search_controller.json` for stop conditions, batch decisions, and gate
   requests;
 - `throughput_summary.json` for failure rate, timeout rate, GPU visibility, and

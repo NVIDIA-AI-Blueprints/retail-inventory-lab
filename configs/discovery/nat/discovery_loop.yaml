@@ -62,11 +62,11 @@ llms:
     structured_output: guided_json
 functions:
   read_redacted_artifacts:
-    description: Read search-visible artifacts and bounded candidate evidence packs.
+    description: Read search-visible artifacts and bounded context packs.
     permissions: [read_artifacts]
     input_model: NatReadRedactedArtifactsInput
     output_model: NatRedactedArtifactsOutput
-    input_artifact_kinds: [baseline_evidence_pack, idea_record, selector_decision, candidate_evidence_pack]
+    input_artifact_kinds: [baseline_evidence_pack, context_pack, selector_decision]
     output_artifact_kinds: [redacted_artifact_summary]
   write_idea_record:
     description: Materialize strict inventory-control MDP policy proposals into seed-redacted IdeaRecord artifacts.
@@ -87,7 +87,7 @@ functions:
     permissions: [write_artifacts, write_prompts, write_trace]
     input_model: NatPromptArtifactInput
     output_model: NatPromptArtifactOutput
-    input_artifact_kinds: [selector_decision, idea_record, redacted_artifact_summary]
+    input_artifact_kinds: [selector_decision, context_pack, redacted_artifact_summary]
     output_artifact_kinds: [prompt, nat_trace]
   write_task_packet:
     description: Write CodingTaskPacket artifacts from selected ideas and prompts.
@@ -124,7 +124,7 @@ workflow:
       agent_role: baseline_steward
       function: read_redacted_artifacts
       llm: steward
-      input_artifacts: [baseline_evidence_pack, idea_record, selector_decision, candidate_evidence_pack]
+      input_artifacts: [baseline_evidence_pack, context_pack, selector_decision]
       output_artifacts: [redacted_artifact_summary]
     - name: propose_ideas
       agent_role: hypothesis_agent
@@ -142,7 +142,7 @@ workflow:
       agent_role: prompt_agent
       function: write_prompt_artifact
       llm: prompt_agent
-      input_artifacts: [selector_decision, idea_record, redacted_artifact_summary]
+      input_artifacts: [selector_decision, context_pack, redacted_artifact_summary]
       output_artifacts: [prompt, nat_trace]
     - name: write_coding_task_packet
       agent_role: coding_task_packet_agent
@@ -168,7 +168,7 @@ workflow:
       llm: analysis_agent
       input_artifacts: [score, review_record, selector_decision]
       output_artifacts: [analysis_report, nat_trace]
-input_artifacts: [baseline_evidence_pack, idea_record, selector_decision, candidate_evidence_pack, score]
+input_artifacts: [baseline_evidence_pack, context_pack, selector_decision, score]
 output_artifacts: [idea_record, selector_decision, prompt, coding_task_packet, review_record, command_intent, analysis_report, nat_trace]
 trace_dir: nat/traces
 telemetry_mode: metadata_only

@@ -29,6 +29,7 @@ from inventory_lab.discovery.models import (
     CandidateBudgets,
     CandidateHashes,
     CandidateRecord,
+    DiscoveryContextPack,
     DiscoveryEvidencePack,
     DiscoveryScore,
     IdeaRecord,
@@ -259,6 +260,29 @@ def test_discover_suggest_and_plan_candidates_write_planning_artifacts(tmp_path:
     assert plan.idea_catalog_budget_report is not None
     assert plan.idea_catalog_budget_report["included_count"] == 3
     assert plan.idea_catalog_budget_report["inclusion_reason"] == "active_idea_from_live_index"
+    assert plan.context_pack_path is not None
+    context_pack = DiscoveryContextPack.model_validate(
+        json.loads(plan.context_pack_path.read_text(encoding="utf-8"))
+    )
+    assert context_pack.context_pack_id == plan.context_pack_id
+    assert context_pack.context_pack_hash == plan.context_pack_hash
+    assert [entry.idea_id for entry in context_pack.idea_catalog] == [
+        "idea_mock_0",
+        "idea_mock_1",
+        "idea_mock_2",
+    ]
+    trace_inputs = {
+        artifact_id
+        for trace in plan.nat_result.traces
+        for artifact_id in trace.input_artifact_ids
+    }
+    assert trace_inputs == {"context/context_pack.json"}
+    assert all(
+        trace.telemetry.get("context_pack_id") == context_pack.context_pack_id
+        and trace.telemetry.get("context_pack_hash") == context_pack.context_pack_hash
+        and trace.telemetry.get("input_hash") == context_pack.context_pack_hash
+        for trace in plan.nat_result.traces
+    )
 
 
 def _candidate(
@@ -494,7 +518,15 @@ def test_large_idea_catalog_planning_input_is_bounded(tmp_path: Path) -> None:
         for artifact_id in trace.input_artifact_ids
         if artifact_id.startswith("ideas/idea_bulk_")
     ]
-    assert len(set(trace_idea_artifacts)) == 5
+    assert trace_idea_artifacts == []
+    assert plan.context_pack_path is not None
+    context_pack = DiscoveryContextPack.model_validate(
+        json.loads(plan.context_pack_path.read_text(encoding="utf-8"))
+    )
+    assert len(context_pack.idea_catalog) == 5
+    assert context_pack.budget_report["idea_catalog"].raw_source_count == 40
+    assert context_pack.budget_report["idea_catalog"].omitted_count == 35
+    assert context_pack.budget_report["idea_catalog"].emitted_chars <= report["max_total_chars"]
 
 
 def test_large_candidate_evidence_pack_planning_input_is_bounded(tmp_path: Path) -> None:
@@ -571,9 +603,18 @@ def test_large_candidate_evidence_pack_planning_input_is_bounded(tmp_path: Path)
         for trace in plan.nat_result.traces
         for artifact_id in trace.input_artifact_ids
     ]
-    assert "candidate_evidence/candidate_evidence_pack.json" in trace_inputs
+    assert "context/context_pack.json" in trace_inputs
+    assert "candidate_evidence/candidate_evidence_pack.json" not in trace_inputs
     assert not any(artifact_id.endswith("/score.json") for artifact_id in trace_inputs)
     assert not any(artifact_id.endswith("/candidate_record.json") for artifact_id in trace_inputs)
+    assert plan.context_pack_path is not None
+    context_pack = DiscoveryContextPack.model_validate(
+        json.loads(plan.context_pack_path.read_text(encoding="utf-8"))
+    )
+    assert context_pack.candidate_evidence
+    assert {
+        ref.kind for ref in context_pack.source_artifact_refs
+    } >= {"candidate_evidence_pack", "idea_index", "idea_record"}
 
 
 def test_idea_index_paths_are_run_relative_for_relative_run_dir(

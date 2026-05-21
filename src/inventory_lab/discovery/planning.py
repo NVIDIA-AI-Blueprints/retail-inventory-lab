@@ -13,10 +13,15 @@ from .combination import (
     IdeaCombinationPlan,
     load_latest_combination_plan,
 )
+from .context_pack import (
+    DiscoveryContextPackBuildResult,
+    build_and_write_context_pack,
+    validate_context_pack_hash,
+)
 from .evaluator import load_discovery_config, load_seed_bundle
 from .evidence_memory import CandidateEvidenceMemory, CandidateEvidencePackBuildResult
-from .ideas import IdeaCatalog, IdeaCatalogSelection
-from .models import CodingTaskPacket, IdeaRecord, SelectorDecision
+from .ideas import IdeaCatalog, IdeaCatalogEntry, IdeaCatalogSelection
+from .models import CodingTaskPacket, DiscoveryContextPack, IdeaRecord, SelectorDecision
 from .nat_runner import (
     NatWorkflowExecutionResult,
     NatWorkflowExecutor,
@@ -44,6 +49,11 @@ class DiscoveryPlanCandidatesResult:
     candidate_evidence_pack_path: Path | None = None
     candidate_evidence_pack_artifact_id: str | None = None
     candidate_evidence_budget_report: dict[str, Any] | None = None
+    context_pack_path: Path | None = None
+    context_pack_artifact_id: str | None = None
+    context_pack_id: str | None = None
+    context_pack_hash: str | None = None
+    context_pack_budget_report: dict[str, Any] | None = None
 
 
 def run_discover_plan_candidates(
@@ -75,13 +85,19 @@ def run_discover_plan_candidates(
         idea_budget=idea_budget,
         context_budget=discovery_config.context_budgets.get("idea_catalog"),
     )
-    ideas = idea_selection.ideas
     candidate_evidence = _candidate_evidence_pack(
         run_dir,
         discovery_config=discovery_config,
         hidden_seed_ids=hidden_seed_ids,
     )
-    input_artifact_ids = _input_artifact_ids(idea_selection, candidate_evidence)
+    context_pack = _context_pack(
+        run_dir,
+        idea_selection=idea_selection,
+        candidate_evidence=candidate_evidence,
+        discovery_config=discovery_config,
+        hidden_seed_ids=hidden_seed_ids,
+    )
+    input_artifact_ids = _input_artifact_ids(context_pack)
     executor = nat_executor or NatWorkflowExecutor()
     nat_result = executor.run(
         nat_workflow_config or Path("configs/discovery/nat/plan_candidates.yaml"),
@@ -97,7 +113,11 @@ def run_discover_plan_candidates(
         hidden_seed_ids=hidden_seed_ids,
         workflow_input={
             "discovery_config_path": str(discovery_config_path),
-            "idea_ids": [idea.idea_id for idea in ideas],
+            "context_pack_artifact_id": context_pack.context_pack_artifact_id,
+            "context_pack_id": context_pack.context_pack.context_pack_id,
+            "context_pack_hash": context_pack.context_pack.context_pack_hash,
+            "context_pack_path": context_pack.context_pack_artifact_id,
+            "idea_ids": [entry.idea_id for entry in context_pack.context_pack.idea_catalog],
             "idea_budget": idea_budget,
             "candidate_budget": candidate_budget,
             "combine": combine,
@@ -105,15 +125,18 @@ def run_discover_plan_candidates(
             "user_preference_tags": user_preference_tags or [],
             "baseline_pack": str(baseline_pack) if baseline_pack is not None else None,
             "idea_catalog_budget_report": idea_selection.budget_report,
-            "candidate_evidence_pack_id": candidate_evidence.evidence_pack.evidence_pack_id,
-            "candidate_evidence_pack_hash": (
-                candidate_evidence.evidence_pack.evidence_pack_hash
-            ),
-            "candidate_evidence_pack_path": candidate_evidence.evidence_pack_artifact_id,
-            "candidate_evidence_budget_report": candidate_evidence.budget_report,
+            "context_pack_budget_report": context_pack.budget_report,
         },
     )
+    _validate_nat_context_pack_citations(nat_result, context_pack)
     decision = _require_nat_selector_decision(run_dir)
+    selected_entries = _hydrate_selected_idea_entries(
+        run_dir,
+        decision,
+        context_pack.context_pack,
+        context_budget=discovery_config.context_budgets.get("idea_catalog"),
+    )
+    ideas = [entry.idea for entry in selected_entries]
     _validate_selected_ideas_exist(ideas, decision)
     combination_plan = load_latest_combination_plan(run_dir)
     combination_plan_path = _combination_plan_path(run_dir, combination_plan)
@@ -143,6 +166,11 @@ def run_discover_plan_candidates(
         candidate_evidence_pack_path=candidate_evidence.evidence_pack_path,
         candidate_evidence_pack_artifact_id=candidate_evidence.evidence_pack_artifact_id,
         candidate_evidence_budget_report=candidate_evidence.budget_report,
+        context_pack_path=context_pack.context_pack_path,
+        context_pack_artifact_id=context_pack.context_pack_artifact_id,
+        context_pack_id=context_pack.context_pack.context_pack_id,
+        context_pack_hash=context_pack.context_pack.context_pack_hash,
+        context_pack_budget_report=context_pack.budget_report,
     )
 
 
@@ -197,13 +225,99 @@ def _candidate_evidence_pack(
     )
 
 
-def _input_artifact_ids(
+def _context_pack(
+    run_dir: Path,
+    *,
     idea_selection: IdeaCatalogSelection,
     candidate_evidence: CandidateEvidencePackBuildResult,
-) -> list[str]:
-    ids: list[str] = [candidate_evidence.evidence_pack_artifact_id]
-    ids.extend(idea_selection.artifact_ids)
-    return sorted(dict.fromkeys(ids))
+    discovery_config: Any,
+    hidden_seed_ids: list[int],
+) -> DiscoveryContextPackBuildResult:
+    idea_budget = discovery_config.context_budgets.get("idea_catalog") or (
+        DiscoveryContextBudgetConfig(
+            max_items=24,
+            max_chars_per_item=1200,
+            max_total_chars=12000,
+            max_bytes=64 * 1024,
+        )
+    )
+    candidate_budget = discovery_config.context_budgets.get("candidate_evidence") or (
+        DiscoveryContextBudgetConfig(
+            max_items=32,
+            max_chars_per_item=1500,
+            max_total_chars=20000,
+            max_bytes=96 * 1024,
+        )
+    )
+    return build_and_write_context_pack(
+        run_dir=run_dir,
+        idea_selection=idea_selection,
+        candidate_evidence=candidate_evidence,
+        idea_budget=idea_budget,
+        candidate_evidence_budget=candidate_budget,
+        hidden_seed_ids=hidden_seed_ids,
+    )
+
+
+def _input_artifact_ids(context_pack: DiscoveryContextPackBuildResult) -> list[str]:
+    return [context_pack.context_pack_artifact_id]
+
+
+def _validate_nat_context_pack_citations(
+    nat_result: NatWorkflowExecutionResult,
+    context_pack: DiscoveryContextPackBuildResult,
+) -> None:
+    expected_id = context_pack.context_pack.context_pack_id
+    expected_hash = context_pack.context_pack.context_pack_hash
+    for trace in nat_result.traces:
+        if context_pack.context_pack_artifact_id not in trace.input_artifact_ids:
+            raise ValueError(
+                "NAT plan trace did not cite the context pack input artifact: "
+                f"{trace.trace_id}"
+            )
+        if trace.telemetry.get("context_pack_id") != expected_id:
+            raise ValueError(f"NAT plan trace did not cite context_pack_id: {trace.trace_id}")
+        if trace.telemetry.get("context_pack_hash") != expected_hash:
+            raise ValueError(f"NAT plan trace did not cite context_pack_hash: {trace.trace_id}")
+
+
+def _hydrate_selected_idea_entries(
+    run_dir: Path,
+    decision: SelectorDecision,
+    context_pack: DiscoveryContextPack,
+    *,
+    context_budget: Any | None,
+) -> list[IdeaCatalogEntry]:
+    validate_context_pack_hash(context_pack)
+    catalog_by_id = {entry.idea_id: entry for entry in context_pack.idea_catalog}
+    missing_from_pack = sorted(
+        idea_id for idea_id in decision.selected_idea_ids if idea_id not in catalog_by_id
+    )
+    if missing_from_pack:
+        raise ValueError(
+            "NAT selector decision references idea IDs outside the context pack: "
+            f"{missing_from_pack}"
+        )
+    selection = IdeaCatalog(run_dir).records_for_ids(
+        decision.selected_idea_ids,
+        max_items=max(1, len(decision.selected_idea_ids)),
+        budget=context_budget,
+    )
+    for entry in selection.entries:
+        packed = catalog_by_id[entry.idea_id]
+        mismatches: list[str] = []
+        if entry.relative_path.as_posix() != packed.full_record_path:
+            mismatches.append("full_record_path")
+        if entry.full_record_hash != packed.full_record_hash:
+            mismatches.append("full_record_hash")
+        if entry.compact_summary_hash != packed.compact_summary_hash:
+            mismatches.append("compact_summary_hash")
+        if mismatches:
+            raise ValueError(
+                f"live idea index no longer matches context pack for {entry.idea_id}: "
+                f"{mismatches}"
+            )
+    return selection.entries
 
 
 def _write_interactive_selection(

@@ -744,6 +744,8 @@ def _infer_artifact_kind(artifact_id: str) -> str | None:
     path = Path(artifact_id)
     name = path.name
     path_text = str(path)
+    if name == "context_pack.json":
+        return "context_pack"
     if name == "baseline_evidence_pack.json":
         return "baseline_evidence_pack"
     if name == "resolved_discovery_config.json" or (
@@ -757,6 +759,20 @@ def _infer_artifact_kind(artifact_id: str) -> str | None:
     if name == "candidate_store.json":
         return "selector_context"
     return None
+
+
+def _context_pack_trace_telemetry(runtime_inputs: dict[str, Any]) -> dict[str, Any]:
+    context_pack_id = runtime_inputs.get("context_pack_id")
+    context_pack_hash = runtime_inputs.get("context_pack_hash")
+    if not isinstance(context_pack_id, str) or not context_pack_id.strip():
+        return {}
+    if not isinstance(context_pack_hash, str) or not context_pack_hash.strip():
+        return {}
+    return {
+        "context_pack_id": context_pack_id,
+        "context_pack_hash": context_pack_hash,
+        "input_hash": context_pack_hash,
+    }
 
 
 def _artifact_path_for_run_dir(artifact_id: str, run_dir: Path) -> str:
@@ -1606,6 +1622,7 @@ async def register_inventory_lab_discovery_workflow(
                     endpoint_class=profile.endpoint_class if profile is not None else "nat",
                     permissions=function_config.permissions,
                     redaction_status=redaction_status,
+                    telemetry=_context_pack_trace_telemetry(runtime_inputs),
                 )
                 write_nat_trace_record(
                     store,

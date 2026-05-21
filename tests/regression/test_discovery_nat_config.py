@@ -30,6 +30,7 @@ from inventory_lab.discovery.ideas import (
 from inventory_lab.discovery.models import (
     CandidateWorkspaceOutputSummary,
     CodingTaskPacket,
+    DiscoveryContextPack,
     NatTraceRecord,
     OpenCodeJobManifest,
     OpenCodeRunRecord,
@@ -215,9 +216,15 @@ class MockNatExecutor:
     ) -> NatWorkflowExecutionResult:
         config = load_nat_workflow_config(workflow_config_path)
         hidden = hidden_seed_ids or []
+        store = DiscoveryArtifactStore(run_dir)
+        trace_path = store.path_for(nat_trace_log_path(config))
+        trace_start_index = (
+            sum(1 for line in trace_path.read_text(encoding="utf-8").splitlines() if line.strip())
+            if trace_path.exists()
+            else 0
+        )
         if config.purpose == "suggest":
             idea_budget = int((workflow_input or {}).get("idea_budget", 2))
-            store = DiscoveryArtifactStore(run_dir)
             ideas = [
                 create_idea_record(
                     idea_id=f"idea_mock_{idx}",
@@ -237,18 +244,21 @@ class MockNatExecutor:
         elif config.purpose == "plan_candidates":
             from inventory_lab.discovery.ideas import IdeaCatalog
 
-            store = DiscoveryArtifactStore(run_dir)
-            requested = list((workflow_input or {}).get("idea_ids", []))
+            context_pack_artifact_id = str(
+                (workflow_input or {}).get("context_pack_artifact_id")
+                or input_artifact_ids[0]
+            )
+            context_pack = store.read_json(context_pack_artifact_id, DiscoveryContextPack)
+            requested = list(
+                (workflow_input or {}).get("idea_ids")
+                or [entry.idea_id for entry in context_pack.idea_catalog]
+            )
             catalog = IdeaCatalog(run_dir)
-            if requested:
-                ideas = catalog.records_for_ids(
-                    requested,
-                    max_items=max(1, len(requested)),
-                ).ideas
-            else:
-                ideas = catalog.active_selection(
-                    max_items=int((workflow_input or {}).get("idea_budget", 2)),
-                ).ideas
+            selected_ids = requested[: int((workflow_input or {}).get("idea_budget", 2))]
+            ideas = catalog.records_for_ids(
+                selected_ids,
+                max_items=max(1, len(selected_ids)),
+            ).ideas
             user_preferences: dict[str, Any] = {
                 "prefer_tags": (workflow_input or {}).get("user_preference_tags", [])
             }
@@ -297,7 +307,6 @@ class MockNatExecutor:
                 discovery_config_path,
                 run_dir=run_dir,
                 selector_decision=decision,
-                ideas=ideas,
             )
         elif config.purpose == "analyze":
             from inventory_lab.discovery.analysis import _write_analysis_artifacts_for_mock
@@ -328,6 +337,7 @@ class MockNatExecutor:
             output_artifact_ids=output_artifact_ids,
             proposed_command_or_task=proposed_command_or_task,
             hidden_seed_ids=hidden,
+            workflow_input=workflow_input or {},
         )
         return collect_validated_nat_result(
             config,
@@ -335,6 +345,7 @@ class MockNatExecutor:
             run_dir=run_dir,
             output_artifact_ids=output_artifact_ids,
             hidden_seed_ids=hidden,
+            trace_start_index=trace_start_index,
         )
 
 
@@ -346,6 +357,7 @@ def _write_succeeded_traces(
     output_artifact_ids: list[str],
     proposed_command_or_task: str,
     hidden_seed_ids: list[int],
+    workflow_input: dict[str, Any] | None = None,
 ) -> list[NatTraceRecord]:
     config = load_nat_workflow_config(workflow_config_path)
     store = DiscoveryArtifactStore(run_dir)
@@ -367,10 +379,23 @@ def _write_succeeded_traces(
             endpoint_class=profile.endpoint_class if profile is not None else "nat",
             permissions=function_config.permissions,
             redaction_status="passed",
+            telemetry=_context_pack_trace_telemetry(workflow_input or {}),
         )
         write_nat_trace_record(store, config, trace, hidden_seed_ids=hidden_seed_ids)
         traces.append(trace)
     return traces
+
+
+def _context_pack_trace_telemetry(workflow_input: dict[str, Any]) -> dict[str, Any]:
+    context_pack_id = workflow_input.get("context_pack_id")
+    context_pack_hash = workflow_input.get("context_pack_hash")
+    if not isinstance(context_pack_id, str) or not isinstance(context_pack_hash, str):
+        return {}
+    return {
+        "context_pack_id": context_pack_id,
+        "context_pack_hash": context_pack_hash,
+        "input_hash": context_pack_hash,
+    }
 
 
 def test_nat_workflow_configs_validate_registered_functions_and_fail_closed() -> None:
@@ -402,6 +427,13 @@ def test_nat_workflow_configs_validate_registered_functions_and_fail_closed() ->
     # is used so structured outputs are never truncated by a low repo cap.
     for profile in plan.llms.values():
         assert profile.max_tokens is None
+    assert plan.input_artifacts == ["context_pack"]
+    assert plan.functions["read_redacted_artifacts"].input_artifact_kinds == ["context_pack"]
+    assert "idea_record" not in plan.input_artifacts
+    assert "candidate_evidence_pack" not in plan.input_artifacts
+    loop = configs["discovery_loop.yaml"]
+    assert "context_pack" in loop.input_artifacts
+    assert "candidate_evidence_pack" not in loop.input_artifacts
     # All `nemotron-3-super-v3` (super) profiles are pinned to the longer 240s
     # timeout so heavy structured-output decodes (select_hypotheses,
     # write_prompt_artifact, write_analysis_report, draft_promotion_package)

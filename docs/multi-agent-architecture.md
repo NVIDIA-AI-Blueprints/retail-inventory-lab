@@ -165,6 +165,10 @@ Planning workflows receive a single
 `candidate_evidence/candidate_evidence_pack.json` reference for prior candidate
 memory. They do not pass unbounded per-candidate score or record paths as NAT
 input artifact IDs.
+Candidate-planning workflows now receive `context/context_pack.json` as the
+single NAT planning input surface. The pack contains compact live-index idea
+entries and references to candidate-evidence sections; traces and runner
+manifests cite its `context_pack_hash` for audit.
 
 ### `BaselineEvidencePack`
 

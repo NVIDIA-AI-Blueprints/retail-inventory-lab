@@ -16,6 +16,12 @@ from .combination import (
     write_combination_plan,
 )
 from .constants import OPENCODE_REQUIRED_CODING_PROFILE, REQUIRED_REVIEW_AGENT_PROFILE
+from .context_pack import (
+    DiscoveryContextPackBuildResult,
+    assert_context_pack_redacted,
+    build_and_write_context_pack,
+    validate_context_pack_hash,
+)
 from .evaluator import DiscoveryEvaluateResult, map_training_failure, run_discover_evaluate
 from .evidence_memory import CandidateEvidenceMemory, CandidateEvidencePackBuildResult
 from .experiment_tree import (
@@ -161,6 +167,7 @@ __all__ = [
     "DiscoveryArtifactStore",
     "DiscoveryBaselineResult",
     "DiscoveryContextPack",
+    "DiscoveryContextPackBuildResult",
     "DiscoveryEvaluateResult",
     "DiscoveryEvidencePack",
     "DiscoveryImplementCandidateResult",
@@ -210,6 +217,8 @@ __all__ = [
     "TaskPacketBoundaryError",
     "TrainableCandidate",
     "append_solution_database_records",
+    "assert_context_pack_redacted",
+    "build_and_write_context_pack",
     "build_champion_promotion_package",
     "build_coding_task_packet",
     "build_experiment_tree_from_runner",
@@ -243,6 +252,7 @@ __all__ = [
     "run_live_opencode_smoke",
     "run_opencode_harness",
     "run_opencode_job",
+    "validate_context_pack_hash",
     "validate_nat_permissions",
     "write_combination_plan",
     "write_idea_record",

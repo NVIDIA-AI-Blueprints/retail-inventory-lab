@@ -633,6 +633,8 @@ def discover_plan_candidates(
         console.print(
             f"[green]Discovery candidate plan written:[/green] {result.selector_decision_path}"
         )
+        if result.context_pack_path is not None:
+            console.print(f"Context pack: {result.context_pack_path}")
         if result.combination_plan_path is not None:
             console.print(f"Combination plan: {result.combination_plan_path}")
         if result.task_packet_bundle is not None:
