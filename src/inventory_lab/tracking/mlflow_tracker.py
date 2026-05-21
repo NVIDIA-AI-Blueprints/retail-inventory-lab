@@ -99,9 +99,9 @@ class MLflowTracker:
     def active_run_id(self) -> str | None:
         """Return the active MLflow run id, or ``None`` if no run is active.
 
-        Used by the sweep orchestrator (Phase 5) to capture a parent
-        run id and propagate it as ``mlflow.parentRunId`` to child
-        trial runs running in separate Ray worker processes.
+        Used by the sweep orchestrator to capture a parent run id and
+        propagate it as ``mlflow.parentRunId`` to child trial runs running
+        in separate Ray worker processes.
         """
         if self._run is None:
             return None

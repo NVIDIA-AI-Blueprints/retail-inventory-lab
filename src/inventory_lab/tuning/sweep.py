@@ -238,12 +238,11 @@ def run_sweep(
     storage_path = output_dir or tuning_config.output_dir
     experiment_name = tuning_config.name or f"sweep_{base_config.metadata.name}"
 
-    # Phase 5: start a parent MLflow run that summarizes the sweep, so
-    # the N child trial runs (each in its own Ray worker process) can
-    # nest under it via the ``mlflow.parentRunId`` tag. The parent run
-    # also captures the search-space spec, scheduler config, and
-    # selection criteria as params so the sweep is reproducible from
-    # the registry alone.
+    # Start a parent MLflow run that summarizes the sweep, so the N child
+    # trial runs (each in its own Ray worker process) can nest under it via
+    # the ``mlflow.parentRunId`` tag. The parent run also captures the
+    # search-space spec, scheduler config, and selection criteria as params
+    # so the sweep is reproducible from the registry alone.
     parent_config = base_config
     if fixed_overrides:
         parent_config = ExperimentConfig.model_validate(

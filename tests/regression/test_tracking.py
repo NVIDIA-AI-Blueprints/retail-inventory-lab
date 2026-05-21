@@ -1,4 +1,4 @@
-"""Tests for experiment tracking (Phase 4B).
+"""Tests for experiment tracking.
 
 Covers:
 - TrackingConfig: Pydantic validation, defaults
@@ -401,7 +401,7 @@ class TestMLflowTracker:
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Phase 3: ``MLFLOW_TRACKING_URI`` (snapshotted at module import)
+        """``MLFLOW_TRACKING_URI`` (snapshotted at module import)
         overrides ``MLflowConfig.tracking_uri`` at construction.
 
         The snapshot pattern (see ``mlflow_tracker._INITIAL_TRACKING_URI``)
@@ -470,15 +470,15 @@ class TestMLflowTracker:
         cfg = MLflowConfig(
             enabled=True,
             tracking_uri="http://team:5000",
-            experiment_name="phase3-exp",
+            experiment_name="tracking-exp",
         )
         tracker = self._mod.MLflowTracker(cfg)
         assert tracker.artifact_location == "s3://bucket/artifacts"
         self._mock.create_experiment.assert_called_once_with(
-            "phase3-exp",
+            "tracking-exp",
             artifact_location="s3://bucket/artifacts",
         )
-        self._mock.set_experiment.assert_called_with("phase3-exp")
+        self._mock.set_experiment.assert_called_with("tracking-exp")
 
     def test_artifact_uri_skips_create_when_experiment_exists(
         self,
@@ -495,11 +495,11 @@ class TestMLflowTracker:
         cfg = MLflowConfig(
             enabled=True,
             tracking_uri="http://team:5000",
-            experiment_name="phase3-exp",
+            experiment_name="tracking-exp",
         )
         self._mod.MLflowTracker(cfg)
         self._mock.create_experiment.assert_not_called()
-        self._mock.set_experiment.assert_called_with("phase3-exp")
+        self._mock.set_experiment.assert_called_with("tracking-exp")
 
     def test_artifact_location_yaml_default(
         self,
@@ -581,7 +581,7 @@ class TestExperimentConfigTracking:
     """ExperimentConfig with optional tracking field."""
 
     def test_shipped_experiments_enable_both_backends(self) -> None:
-        """Phase 1: every shipped experiment YAML must wire both TensorBoard
+        """Every shipped experiment YAML must wire both TensorBoard
         and MLflow via the reference tracking config."""
         from inventory_lab.config.experiment import load_experiment
         from inventory_lab.tracking.tensorboard_tracker import TensorBoardTracker
@@ -593,15 +593,11 @@ class TestExperimentConfigTracking:
 
         for yaml_file in yaml_files:
             config = load_experiment(yaml_file)
-            assert config.tracking is not None, (
-                f"{yaml_file.name} must declare a `tracking:` key (Phase 1)"
-            )
+            assert config.tracking is not None, f"{yaml_file.name} must declare a `tracking:` key"
             assert config.tracking.tensorboard.enabled is True, (
                 f"{yaml_file.name} must keep TensorBoard enabled (invariant)"
             )
-            assert config.tracking.mlflow.enabled is True, (
-                f"{yaml_file.name} must enable MLflow (Phase 1)"
-            )
+            assert config.tracking.mlflow.enabled is True, f"{yaml_file.name} must enable MLflow"
 
             ct = create_tracker(config.tracking)
             backend_types = {type(t).__name__ for t in ct.trackers}
@@ -716,10 +712,9 @@ class TestRunBaselineTracking:
         assert len(runs) >= 1
 
 
-class TestPhase2ArtifactPropagation:
-    """Phase 2: artifacts (checkpoints, eval JSON, resolved config) are
-    propagated via ``tracker.log_artifact`` while local-disk persistence
-    is unchanged."""
+class TestArtifactPropagation:
+    """Artifacts are propagated via ``tracker.log_artifact`` while
+    local-disk persistence is unchanged."""
 
     def test_ppo_checkpoint_calls_log_artifact(
         self,
@@ -939,15 +934,15 @@ class TestReportingLogToTensorboard:
 
 
 # ---------------------------------------------------------------------------
-# Phase 4: Model Registry
+# Model Registry
 # ---------------------------------------------------------------------------
 
 
-class TestPhase4ModelRegistry:
-    """Phase 4: ``mlflow.pytorch.log_model`` is invoked from PPO checkpoint
-    saves; ``run_register_policy`` promotes a run's logged model into the
-    registry; ``run_evaluate(model_uri=...)`` loads policies from registry
-    URIs without losing the local-checkpoint code path."""
+class TestModelRegistry:
+    """``mlflow.pytorch.log_model`` is invoked from PPO checkpoint saves;
+    ``run_register_policy`` promotes a run's logged model into the registry;
+    ``run_evaluate(model_uri=...)`` loads policies from registry URIs without
+    losing the local-checkpoint code path."""
 
     def test_ppo_checkpoint_calls_log_model(
         self,
@@ -1295,12 +1290,12 @@ class TestPhase4ModelRegistry:
 
 
 # ---------------------------------------------------------------------------
-# Phase 5: sweeps and nested runs
+# Sweeps and nested runs
 # ---------------------------------------------------------------------------
 
 
-class TestPhase5SweepsNestedRuns:
-    """Phase 5: Ray Tune sweeps emit one parent MLflow run plus N child
+class TestSweepNestedRuns:
+    """Ray Tune sweeps emit one parent MLflow run plus N child
     trial runs (linked via the ``mlflow.parentRunId`` tag) while each
     trial keeps writing its own TensorBoard event file."""
 

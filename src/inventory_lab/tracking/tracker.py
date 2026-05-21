@@ -39,8 +39,8 @@ class Tracker(Protocol):
         MLflow). Backends without a native tag concept (e.g. TensorBoard)
         accept the argument and ignore it. The reserved MLflow tag
         ``"mlflow.parentRunId"`` is honored to express parent/child run
-        relationships across processes — used by the Ray Tune sweep
-        orchestrator (Phase 5) so each trial appears as a nested run
+        relationships across processes. The Ray Tune sweep orchestrator
+        uses this so each trial appears as a nested run
         under a single parent sweep run.
         """
         ...

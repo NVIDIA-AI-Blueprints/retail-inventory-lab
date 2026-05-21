@@ -671,7 +671,8 @@ def _load_policy_from_registry(
     ``policy_state.pt`` extras (obs_normalizer, log_std). Mirrors the
     local-checkpoint branch so business semantics stay identical.
 
-    Used by Phase 4: ``inventory-lab evaluate --model-uri models:/<name>/Production``.
+    Used by registry-backed evaluation:
+    ``inventory-lab evaluate --model-uri models:/<name>/Production``.
     """
     import mlflow
     import mlflow.artifacts
@@ -743,7 +744,7 @@ def run_evaluate(
 
     Policy source precedence: ``model_uri`` > ``checkpoint`` > ``(s, S)``
     baseline. ``model_uri`` accepts any URI ``mlflow.pytorch.load_model``
-    understands (Phase 4): ``runs:/<run_id>/policy``,
+    understands: ``runs:/<run_id>/policy``,
     ``models:/<name>/<version>``, ``models:/<name>/<stage>``.
 
     Returns
@@ -956,7 +957,7 @@ def run_discover_review(
     gate: str | None = None,
     task_packet_id: str | None = None,
 ) -> Any:
-    """Run the Phase 6 pre-simulation discovery review gate."""
+    """Run the pre-simulation discovery review gate."""
     from inventory_lab.discovery.review import run_discover_review as _run
 
     return _run(
@@ -999,7 +1000,7 @@ def run_discovery_runner(
     automation_overrides: dict[str, Any] | None = None,
     nat_executor: Any | None = None,
 ) -> Any:
-    """Run the discovery candidate loop and Phase 4 experiment-tree artifacts."""
+    """Run the discovery candidate loop and experiment-tree artifacts."""
     from inventory_lab.discovery.runner import run_discovery_runner as _run
 
     return _run(
@@ -1134,7 +1135,7 @@ def run_discover_human_decision(
     reviewer: str,
     rationale: str,
 ) -> Any:
-    """Record an explicit Phase 5 human accept/reject decision."""
+    """Record an explicit human accept/reject decision."""
     from inventory_lab.discovery.human_interaction import record_human_decision
 
     if decision not in ("accepted", "rejected"):
@@ -1176,7 +1177,7 @@ def run_discovery_promote(
 
 
 # ---------------------------------------------------------------------------
-# register-policy (Phase 4: MLflow Model Registry promotion)
+# register-policy (MLflow Model Registry promotion)
 # ---------------------------------------------------------------------------
 
 
@@ -1212,7 +1213,7 @@ def run_register_policy(
 ) -> dict[str, Any]:
     """Register a run's logged policy into the MLflow Model Registry.
 
-    Resolves ``runs:/<run_id>/<artifact_path>`` (logged by Phase 4
+    Resolves ``runs:/<run_id>/<artifact_path>`` (logged by
     ``PPOTrainer.save_checkpoint``), creates a new version under
     ``name`` (auto-derived from run params when omitted), and transitions
     it to ``stage``.

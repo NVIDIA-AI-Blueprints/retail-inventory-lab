@@ -1,4 +1,4 @@
-"""Phase 5 explicit human-decision artifacts.
+"""Explicit human-decision artifacts for discovery promotion review.
 
 Human decisions are persisted as review provenance and solution-memory updates.
 They do not execute code, approve simulator-modeling changes, or bypass

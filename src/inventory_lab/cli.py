@@ -408,7 +408,7 @@ def discover_evaluate(
         bool,
         typer.Option(
             "--legacy-review-compatibility",
-            help="Bypass the Phase 6 accepted-review requirement for legacy diagnostics.",
+            help="Bypass the accepted-review requirement for legacy diagnostics.",
         ),
     ] = False,
     single_gate: Annotated[
@@ -480,7 +480,7 @@ def discover_review(
     ] = None,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Write a Phase 6 pre-simulation review record for a discovery candidate."""
+    """Write a pre-simulation review record for a discovery candidate."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discover_review
 
@@ -856,7 +856,7 @@ def discover_run(
     ] = True,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Run discovery candidates and write Phase 4 experiment-tree artifacts."""
+    """Run discovery candidates and write experiment-tree artifacts."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discovery_runner
 
@@ -952,7 +952,7 @@ def discover_human_decision(
     ],
     verbose: VerboseOpt = False,
 ) -> None:
-    """Record an explicit Phase 5 human accept/reject decision."""
+    """Record an explicit human accept/reject decision."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discover_human_decision
 
@@ -1078,7 +1078,7 @@ def artifact_browser(
 
 
 # ---------------------------------------------------------------------------
-# register-policy (Phase 4: MLflow Model Registry promotion)
+# register-policy (MLflow Model Registry promotion)
 # ---------------------------------------------------------------------------
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the Phase 5 live NAT CLI plus OpenCode candidate-generation smoke."""
+"""Run the live NAT CLI plus OpenCode candidate-generation smoke."""
 
 from __future__ import annotations
 

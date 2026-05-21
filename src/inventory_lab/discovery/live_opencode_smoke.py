@@ -1,4 +1,4 @@
-"""Live OpenCode smoke helper for Phase 5 readiness validation.
+"""Live OpenCode smoke helper for the candidate harness path.
 
 This module builds a minimal candidate implementation job and runs the real
 OpenCode subprocess through the repo harness. It proves that the implementation

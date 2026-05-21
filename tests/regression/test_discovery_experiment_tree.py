@@ -1,4 +1,4 @@
-"""Phase 4 staged experiment-tree tests."""
+"""Staged discovery experiment-tree tests."""
 
 from __future__ import annotations
 
@@ -76,9 +76,9 @@ def _discovery_config(tmp_path: Path) -> Path:
         seeds=[999_991, 999_992],
     )
     return _write_yaml(
-        tmp_path / "discovery_phase4.yaml",
+        tmp_path / "discovery_experiment_tree.yaml",
         {
-            "name": "discovery_phase4_test",
+            "name": "discovery_experiment_tree_test",
             "schema_version": 1,
             "artifact_root": "artifacts/discovery",
             "target": {
@@ -256,7 +256,7 @@ def test_runner_tree_uses_promotion_split_for_promotion_stage_nodes(tmp_path: Pa
             },
         }
     )
-    config = _write_yaml(tmp_path / "discovery_phase4_promotion.yaml", raw)
+    config = _write_yaml(tmp_path / "discovery_experiment_tree_promotion.yaml", raw)
 
     result = run_discovery_runner(
         config,

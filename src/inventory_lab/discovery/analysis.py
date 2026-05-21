@@ -1,4 +1,4 @@
-"""Phase 4 candidate analysis and solution-memory generation.
+"""Candidate analysis and solution-memory generation.
 
 Analysis reads immutable discovery artifacts and writes reports plus solution
 database records. It does not construct simulators, run rollouts, alter

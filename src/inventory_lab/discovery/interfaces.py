@@ -1,4 +1,4 @@
-"""Phase 2 discovery candidate protocols.
+"""Discovery candidate protocols.
 
 These protocols describe candidate-side extension points only. The evaluator
 continues to own simulator construction, rollout, scoring, seeds, baselines,

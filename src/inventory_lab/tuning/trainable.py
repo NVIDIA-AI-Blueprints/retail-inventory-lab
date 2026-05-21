@@ -56,9 +56,9 @@ def ppo_trainable(config: dict[str, Any]) -> None:
     # Fixed overrides are not part of the search space but force specific
     # config values (e.g., tiny total_steps for testing).
     fixed_overrides: dict[str, Any] = config.pop("_fixed_overrides", {})
-    # Phase 5: parent sweep run id + sweep name. The parent id is set
-    # as the ``mlflow.parentRunId`` tag on this trial's MLflow run so
-    # the trial nests under the sweep parent across processes.
+    # Parent sweep run id + sweep name. The parent id is set as the
+    # ``mlflow.parentRunId`` tag on this trial's MLflow run so the trial
+    # nests under the sweep parent across processes.
     mlflow_parent_run_id: str | None = config.pop("_mlflow_parent_run_id", None)
     sweep_name: str | None = config.pop("_sweep_name", None)
 
@@ -400,7 +400,7 @@ def _build_trial_start_kwargs(
 ) -> dict[str, Any]:
     """Build the ``tracker.start_run`` kwargs for a sweep trial.
 
-    Phase 5 contract:
+    Sweep nesting contract:
 
     - ``mlflow.parentRunId`` tag links the child trial run to the parent
       sweep run across processes (Ray workers don't share the driver's

@@ -202,43 +202,57 @@ JSON/JSONL. Keep existing `CandidateRecord`, `DiscoveryScore`, `GateResult`, and
 
 ### `OpenCodeJobManifest`
 
-- Required: `schema_version`, `job_manifest_id`, `task_packet_id`,
-  `prompt_hash`, `input_artifact_hashes`, `coding_agent_profile`,
-  `run_directory`, `workspace_path`, `timeout_sec`, `command_template_hash`,
-  `redaction_status`, `allowed_output_paths`, `required_outputs`,
-  `environment_allowlist`, `created_at`.
+- Required: `schema_version`, `manifest_id`, `created_at`, `task_packet_id`,
+  `prompt_hash`, `input_artifact_hashes`, `coding_agent_profile`, `run_dir`,
+  `workspace_path`, `timeout_sec`, `command_template_hash`,
+  `redaction_status`, `required_outputs`, `allowed_output_paths`,
+  `validation_intent`, `opencode_session_output_required`.
+- Optional: `output_hashes` is empty before execution and populated only after
+  the manifest is finalized with passed redaction.
 - Model profile: `coding_agent_profile` must be the exact string
   `openai/openai/gpt-5.5`.
-- Paths: `nat/opencode_jobs/<job_manifest_id>.json`.
+- Paths: `<run_dir>/opencode/jobs/opencode_job_<task_packet_id>.json` unless a
+  registered NAT payload supplies an explicit manifest artifact id.
 - Seed redaction: manifests may reference only candidate-visible prompt and
   task-packet artifacts; hidden promotion seed IDs, hidden stress paths,
   credentials, and candidate-invisible paths are forbidden.
 
 ### `OpenCodeRunRecord`
 
-- Required: `schema_version`, `opencode_run_id`, `job_manifest_id`,
-  `task_packet_id`, `coding_agent_profile`, `command_template_hash`,
-  `exit_status`, `timeout_status`, `redaction_status`, `workspace_path`,
-  `accepted_output_hashes`, `rejected_output_paths`, `run_log_path`,
-  `opencode_session_reference`, `started_at`, `finished_at`, `status`.
+- Required: `schema_version`, `run_record_id`, `manifest_id`,
+  `task_packet_id`, `prompt_hash`, `input_artifact_hashes`,
+  `coding_agent_profile`, `run_dir`, `workspace_path`, `timeout_sec`,
+  `command_template_hash`, `redaction_status`, `status`, `started_at`,
+  `completed_at`, `run_log_path`, `file_hash_manifest_path`,
+  `opencode_session_output_reference`, `opencode_session_output_hash`,
+  `validation_intent`.
+- Optional: `exit_code`, `timeout_exceeded`, `accepted_output_paths`,
+  `output_hashes`, `output_summary`, `failure_category`, `failure_reason`.
+  Succeeded runs require `exit_code=0`, `timeout_exceeded=false`,
+  `redaction_status=passed`, non-empty accepted outputs and hashes, and a
+  matching `output_summary`.
 - Model profile: `coding_agent_profile` must remain
   `openai/openai/gpt-5.5`.
-- Paths: `nat/opencode_runs/<opencode_run_id>.json`, plus harness-captured logs.
+- Paths: `<run_dir>/opencode/runs/<run_record_id>.json`, plus
+  harness-captured logs and the accepted output summary when present.
 - Failure behavior: nonzero exits, missing outputs, forbidden imports, path
   traversal, symlinks, hidden seed leaks, source-tree side effects, or model
   mismatch fail closed.
 
 ### `CandidateWorkspaceOutputSummary`
 
-- Required: `schema_version`, `candidate_id`, `task_packet_id`,
-  `opencode_run_id`, `coding_agent_profile`, `candidate_module_path`,
-  `candidate_metadata_path`, `file_hash_manifest_path`, `accepted_files`,
-  `output_hashes`, `validation_intent`, `status`.
+- Required: `schema_version`, `output_summary_id`, `task_packet_id`,
+  `prompt_hash`, `input_artifact_hashes`, `coding_agent_profile`, `run_dir`,
+  `workspace_path`, `timeout_sec`, `command_template_hash`,
+  `redaction_status`, `candidate_module_path`, `candidate_metadata_path`,
+  `run_log_path`, `file_hash_manifest_path`,
+  `opencode_session_output_reference`, `opencode_session_output_hash`,
+  `validation_intent`, `accepted_output_paths`, `output_hashes`.
 - Model profile: `coding_agent_profile` must remain
   `openai/openai/gpt-5.5`.
-- Paths: copied accepted outputs under
-  `artifacts/discovery/<run_id>/<candidate_id>/` before local review and
-  evaluator handoff.
+- Paths: summary JSON at `<run_dir>/opencode/runs/<output_summary_id>.json`;
+  copied accepted outputs under the task packet's `artifact_output_dir` before
+  local review and evaluator handoff.
 
 ### `ReviewRecord`
 

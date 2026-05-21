@@ -845,18 +845,18 @@ class PPOTrainer:
             ckpt["rng"]["torch_cuda"] = torch.cuda.get_rng_state(self.device)
         torch.save(ckpt, path)
         logger.info("Checkpoint saved: %s", path)
-        # Phase 2: propagate the checkpoint to the experiment tracker
-        # (e.g. MLflow artifacts).  CompositeTracker isolates per-backend
-        # failures, so a misconfigured/unreachable MLflow server cannot
-        # affect local-disk persistence above.
+        # Propagate the checkpoint to the experiment tracker (e.g. MLflow
+        # artifacts). CompositeTracker isolates per-backend failures, so a
+        # misconfigured/unreachable MLflow server cannot affect local-disk
+        # persistence above.
         if self._tracker is not None:
             self._tracker.log_artifact(path)
-            # Phase 4: also log the policy as a Registry-compatible model
-            # under a stable artifact path so ``inventory-lab register-policy``
-            # and ``mlflow.pytorch.load_model("runs:/<id>/policy")`` can
-            # consume it. Subsequent checkpoints overwrite ``policy/`` so
-            # the run's registered model always reflects the latest weights;
-            # the raw ``checkpoint_*.pt`` files preserve per-step history.
+            # Also log the policy as a Registry-compatible model under a
+            # stable artifact path so ``inventory-lab register-policy`` and
+            # ``mlflow.pytorch.load_model("runs:/<id>/policy")`` can consume
+            # it. Subsequent checkpoints overwrite ``policy/`` so the run's
+            # registered model always reflects the latest weights; the raw
+            # ``checkpoint_*.pt`` files preserve per-step history.
             extra_state: dict[str, Any] = {
                 "obs_dim": self._raw_policy.obs_dim,
                 "action_dim": self._raw_policy.action_dim,

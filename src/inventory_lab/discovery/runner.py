@@ -314,7 +314,7 @@ _PROMOTION_GATE_KINDS = {"held_out_promotion", "champion_bakeoff"}
 
 
 class DeterministicSearchController:
-    """Deterministic Phase 2 controller for local discovery orchestration.
+    """Deterministic search controller for local discovery orchestration.
 
     The controller only selects candidate order, mutation operators, stopping
     points, and optional evaluator gate requests. It never constructs a

@@ -1,4 +1,4 @@
-"""Phase 2 discovery interface and mutation-scope tests."""
+"""Discovery search-controller interface and mutation-scope tests."""
 
 from __future__ import annotations
 

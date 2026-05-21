@@ -1,4 +1,4 @@
-"""Phase 5 champion promotion package and human-gate tests."""
+"""Champion promotion package and human-gate tests."""
 
 from __future__ import annotations
 
@@ -71,9 +71,9 @@ def _discovery_config(tmp_path: Path) -> Path:
         seeds=[999_991, 999_992],
     )
     return _write_yaml(
-        tmp_path / "discovery_phase5.yaml",
+        tmp_path / "discovery_promotion.yaml",
         {
-            "name": "discovery_phase5_test",
+            "name": "discovery_promotion_test",
             "schema_version": 1,
             "artifact_root": "artifacts/discovery",
             "target": {
@@ -122,7 +122,7 @@ def _discovery_config(tmp_path: Path) -> Path:
 
 
 def test_promotion_package_rejects_missing_promotion_stage_evidence(tmp_path: Path) -> None:
-    run_dir, candidate_id = _phase5_run(tmp_path, held_out=False)
+    run_dir, candidate_id = _promotion_run(tmp_path, held_out=False)
 
     with pytest.raises(ValueError, match="no promotion-split replication or aggregation"):
         build_champion_promotion_package(
@@ -133,12 +133,14 @@ def test_promotion_package_rejects_missing_promotion_stage_evidence(tmp_path: Pa
 
 
 def test_promotion_package_writes_review_ready_pr_body(tmp_path: Path) -> None:
-    run_dir, candidate_id = _phase5_run(tmp_path, held_out=True)
+    run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
 
     result = build_champion_promotion_package(
         run_dir,
         candidate_node_id=candidate_id,
-        validation_commands=["uv run python -m pytest tests/regression/test_discovery_phase5.py"],
+        validation_commands=[
+            "uv run python -m pytest tests/regression/test_discovery_promotion.py"
+        ],
         risks=["Operator must verify champion artifact paths before opening the PR."],
         nat_executor=MockNatExecutor(),
     )
@@ -175,7 +177,7 @@ def test_promotion_package_writes_review_ready_pr_body(tmp_path: Path) -> None:
 def test_promotion_package_blocks_missing_trivial_policy_comparison(
     tmp_path: Path,
 ) -> None:
-    run_dir, candidate_id = _phase5_run(
+    run_dir, candidate_id = _promotion_run(
         tmp_path,
         held_out=True,
         include_trivial_baseline=False,
@@ -197,7 +199,7 @@ def test_promotion_package_blocks_missing_trivial_policy_comparison(
 def test_promotion_package_rejects_nat_status_that_bypasses_gates(
     tmp_path: Path,
 ) -> None:
-    run_dir, candidate_id = _phase5_run(
+    run_dir, candidate_id = _promotion_run(
         tmp_path,
         held_out=True,
         include_trivial_baseline=False,
@@ -216,7 +218,7 @@ def test_promotion_package_rejects_nat_status_that_bypasses_gates(
             "candidate_ref": "builtin:no_order",
             "family": "direct_policy",
             "representation": "no_order",
-            "hypothesis": "phase 5 malicious NAT fixture",
+            "hypothesis": "promotion malicious NAT fixture",
         },
         mdp_effects={
             "summary": "candidate metadata declares no MDP changes",
@@ -266,7 +268,7 @@ def test_promotion_package_rejects_nat_status_that_bypasses_gates(
 
 
 def test_promotion_package_blocks_non_crn_baseline_without_reason(tmp_path: Path) -> None:
-    run_dir, candidate_id = _phase5_run(
+    run_dir, candidate_id = _promotion_run(
         tmp_path,
         held_out=True,
         common_random_numbers=False,
@@ -288,7 +290,7 @@ def test_promotion_package_blocks_non_crn_baseline_without_reason(tmp_path: Path
 def test_promotion_package_allows_documented_non_crn_baseline_reason(
     tmp_path: Path,
 ) -> None:
-    run_dir, candidate_id = _phase5_run(
+    run_dir, candidate_id = _promotion_run(
         tmp_path,
         held_out=True,
         common_random_numbers=False,
@@ -308,7 +310,7 @@ def test_promotion_package_allows_documented_non_crn_baseline_reason(
 def test_promotion_package_requires_run_summary_for_hidden_seed_redaction(
     tmp_path: Path,
 ) -> None:
-    run_dir, candidate_id = _phase5_run(tmp_path, held_out=True)
+    run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
     (run_dir / "run_summary.json").unlink()
 
     with pytest.raises(ValueError, match=r"without run_summary\.json"):
@@ -319,7 +321,7 @@ def test_promotion_package_requires_run_summary_for_hidden_seed_redaction(
         )
 
 
-def _phase5_run(
+def _promotion_run(
     tmp_path: Path,
     *,
     held_out: bool,
@@ -356,7 +358,7 @@ def _write_candidate_record(run_dir: Path, candidate_id: str) -> Path:
         family="direct_policy",
         representation="no_order",
         policy_search_representation="no_order",
-        hypothesis="phase 5 champion fixture",
+        hypothesis="promotion champion fixture",
         hashes=CandidateHashes(
             candidate_code="candidate_hash",
             candidate_config="config_hash",
@@ -399,7 +401,7 @@ def _write_candidate_store(run_dir: Path, candidate_id: str, record_path: Path) 
             policy_search_representation="no_order",
             mutation_kind="seed",
             diversity_key="no_order",
-            hypothesis="phase 5 champion fixture",
+            hypothesis="promotion champion fixture",
             status="passed",
             primary_metric=95.0,
             evaluator_candidate_id="eval_champion",

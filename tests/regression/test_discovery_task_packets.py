@@ -34,7 +34,7 @@ NOW = "2026-05-06T00:00:00+00:00"
 
 def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> None:
     config = _discovery_config(tmp_path)
-    run_dir = tmp_path / "phase5_run"
+    run_dir = tmp_path / "promotion_run"
     baseline_path = _write_baseline_pack(run_dir)
     ideas, decision = _write_ideas_and_selector(run_dir)
 
@@ -300,9 +300,9 @@ def _discovery_config(tmp_path: Path) -> Path:
         seeds=[999_991, 999_992],
     )
     return _write_yaml(
-        tmp_path / "discovery_phase5.yaml",
+        tmp_path / "discovery_promotion.yaml",
         {
-            "name": "discovery_phase5_test",
+            "name": "discovery_promotion_test",
             "schema_version": 1,
             "artifact_root": "artifacts/discovery",
             "target": {

@@ -124,7 +124,7 @@ class BaselineComparison(BaseModel):
 
 
 class DiscoveryScore(BaseModel):
-    """Minimum Phase 1 evaluator score JSON."""
+    """Minimum evaluator score JSON for the discovery cascade."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -201,7 +201,7 @@ class MDPDeclaration(BaseModel):
     """Candidate MDP declaration.
 
     Non-empty ``changes`` entries are modeling proposals, not evaluator
-    candidates, and are rejected by Phase 2 metadata validation.
+    candidates, and are rejected by discovery metadata validation.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -229,7 +229,7 @@ class MDPDeclaration(BaseModel):
 
 
 class CandidateMetadata(BaseModel):
-    """Normalized Phase 2 candidate metadata."""
+    """Normalized discovery candidate metadata."""
 
     model_config = ConfigDict(extra="allow")
 

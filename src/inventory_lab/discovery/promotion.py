@@ -1,4 +1,4 @@
-"""Phase 5 champion promotion package generation.
+"""Champion promotion package generation.
 
 Promotion packages are review artifacts built from evaluator and experiment-tree
 outputs. They do not construct simulators, run rollouts, approve candidates, or
@@ -48,7 +48,7 @@ _TRIVIAL_BASELINE_MARKERS = ("trivial", "no_order", "no-order")
 
 
 class PromotionFinding(BaseModel):
-    """Phase 5 promotion-specific gate finding."""
+    """Promotion-specific gate finding."""
 
     model_config = ConfigDict(extra="forbid")
 
