@@ -99,7 +99,7 @@ class TestCLIHelp:
         assert "baseline" in result.stdout.lower()
 
     def test_discover_run_help(self) -> None:
-        result = runner.invoke(app, ["discover-run", "--help"], env={"COLUMNS": "200"})
+        result = runner.invoke(app, ["discover-run", "--help"])
         assert result.exit_code == 0
         assert "max-candidates" in result.stdout.lower()
         assert "candidate-budget" in result.stdout.lower()

@@ -16,6 +16,7 @@ metadata:
   seed: 42
 
 network: configs/networks/test_structure_1
+compute: configs/runtime/compute.yaml
 demand: configs/demand/normal_iid_ts1.yaml
 lead_time: configs/lead_times/stochastic_ts1.yaml
 cost: configs/costs/ts1_costs.yaml

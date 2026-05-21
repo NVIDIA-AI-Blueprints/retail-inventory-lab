@@ -1,5 +1,5 @@
 name: gpu_batched_ts2
-device: cuda:0
+device_source: experiment_compute  # device picked by configs/runtime/compute.yaml
 dtype: float32
 num_envs: 64
 episode_horizon: 90

@@ -32,7 +32,6 @@ action:
   scale: 30.0
   round_to_int: true
 runtime:
-  device: cuda:0
   mixed_precision: true
   checkpoint_every_updates: 100
   log_every_updates: 2

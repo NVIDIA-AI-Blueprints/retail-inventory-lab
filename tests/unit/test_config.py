@@ -17,6 +17,7 @@ import yaml
 from pydantic import ValidationError
 
 from inventory_lab.config import (
+    ComputeConfig,
     CostConfig,
     DemandConfig,
     DiscoveryAutomationConfig,
@@ -31,7 +32,13 @@ from inventory_lab.config import (
     SSPolicyConfig,
     SSSkuParams,
     TrainingConfig,
+    load_compute_config,
     load_experiment,
+)
+from inventory_lab.config.compute import (
+    DEFAULT_COMPUTE_CONFIG_PATH,
+    DEVICE_SOURCE_SENTINEL,
+    resolve_device_sentinel,
 )
 from inventory_lab.config.experiment import validate_experiment_consistency
 from inventory_lab.config.simulator import resolve_device
@@ -134,7 +141,10 @@ class TestExistingYAMLs:
     def test_simulator_gpu_batched(self) -> None:
         raw = _load_yaml(CONFIGS_DIR / "simulator" / "gpu_batched.yaml")
         cfg = SimulatorConfig(**raw)
-        assert isinstance(cfg.device, str) and len(cfg.device) > 0
+        # gpu_batched.yaml inherits its device from configs/runtime/compute.yaml
+        # via the device_source sentinel; load_experiment() resolves it.
+        assert cfg.device is None
+        assert cfg.device_source == "experiment_compute"
         assert cfg.dtype in ("float32", "float64")
         assert cfg.num_envs > 0
         assert cfg.episode_horizon > 0
@@ -620,6 +630,179 @@ class TestResolveDevice:
         monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
         with pytest.raises(RuntimeError, match="CUDA is not available"):
             resolve_device("cuda:0")
+
+
+# ---------------------------------------------------------------------------
+# ComputeConfig and device_source sentinel resolution
+# ---------------------------------------------------------------------------
+
+
+def _sim_data_with_source() -> dict:
+    """Simulator dict using the experiment_compute sentinel."""
+    return {
+        "name": "test_sim",
+        "device_source": DEVICE_SOURCE_SENTINEL,
+        "dtype": "float32",
+        "num_envs": 8,
+        "episode_horizon": 10,
+        "reset_mode": "masked_batched_reset",
+        "on_device_metrics": False,
+        "profile_step_timing": False,
+        "strict_determinism": False,
+    }
+
+
+class TestComputeConfig:
+    """Compute config loads and validates the device string."""
+
+    def test_default_compute_yaml_loads(self) -> None:
+        cfg = load_compute_config(REPO_ROOT / DEFAULT_COMPUTE_CONFIG_PATH)
+        assert cfg.name
+        assert cfg.device in ("cpu", "cuda") or cfg.device.startswith("cuda:")
+
+    def test_rejects_invalid_device(self) -> None:
+        with pytest.raises(ValidationError, match="Invalid device string"):
+            ComputeConfig(name="bad", device="gpu:0")
+
+    def test_rejects_extra_fields(self) -> None:
+        with pytest.raises(ValidationError):
+            ComputeConfig(name="x", device="cpu", extra="nope")  # type: ignore[call-arg]
+
+
+class TestSimulatorDeviceSource:
+    """SimulatorConfig must require exactly one of device or device_source."""
+
+    def test_device_source_only_allows_none_device(self) -> None:
+        cfg = SimulatorConfig(**_sim_data_with_source())
+        assert cfg.device is None
+        assert cfg.device_source == "experiment_compute"
+
+    def test_literal_device_only_allows_none_source(self) -> None:
+        data = _sim_data_with_source()
+        data.pop("device_source")
+        data["device"] = "cpu"
+        cfg = SimulatorConfig(**data)
+        assert cfg.device == "cpu"
+        assert cfg.device_source is None
+
+    def test_rejects_both_device_and_device_source(self) -> None:
+        data = _sim_data_with_source()
+        data["device"] = "cpu"
+        with pytest.raises(ValidationError, match="must not set both"):
+            SimulatorConfig(**data)
+
+    def test_rejects_neither_device_nor_device_source(self) -> None:
+        data = _sim_data_with_source()
+        data.pop("device_source")
+        with pytest.raises(ValidationError, match="exactly one of"):
+            SimulatorConfig(**data)
+
+    def test_rejects_unknown_device_source(self) -> None:
+        data = _sim_data_with_source()
+        data["device_source"] = "system_env"
+        with pytest.raises(ValidationError):
+            SimulatorConfig(**data)
+
+
+class TestResolveDeviceSentinel:
+    """resolve_device_sentinel substitutes the compute device in raw dicts."""
+
+    def _compute(self, device: str = "cuda:0") -> ComputeConfig:
+        return ComputeConfig(name="t", device=device)
+
+    def test_substitutes_compute_device_when_sentinel_present(self) -> None:
+        raw = {"device_source": DEVICE_SOURCE_SENTINEL, "timeout_sec": 10}
+        out = resolve_device_sentinel(raw, self._compute("cuda:3"), context="t")
+        assert out["device"] == "cuda:3"
+        assert "device_source" not in out
+
+    def test_leaves_explicit_literal_device_untouched(self) -> None:
+        raw = {"device": "cpu", "timeout_sec": 10}
+        out = resolve_device_sentinel(raw, self._compute("cuda:0"), context="t")
+        assert out["device"] == "cpu"
+
+    def test_rejects_both_device_and_device_source(self) -> None:
+        raw = {"device": "cpu", "device_source": DEVICE_SOURCE_SENTINEL}
+        with pytest.raises(ValueError, match="both 'device' and 'device_source'"):
+            resolve_device_sentinel(raw, self._compute(), context="t")
+
+    def test_rejects_unknown_source(self) -> None:
+        raw = {"device_source": "random"}
+        with pytest.raises(ValueError, match="unknown device_source"):
+            resolve_device_sentinel(raw, self._compute(), context="t")
+
+
+class TestExperimentLoaderResolvesDevice:
+    """load_experiment must hand downstream code a literal simulator device."""
+
+    def test_baseline_experiment_resolves_simulator_device(self) -> None:
+        exp = load_experiment(
+            CONFIGS_DIR / "experiments" / "baseline_experiment.yaml",
+            base_dir=REPO_ROOT,
+        )
+        assert exp.simulator.device == exp.compute.device
+        assert exp.simulator.device_source is None
+        assert isinstance(exp.simulator.device, str)
+
+    def test_explicit_compute_path_overrides_default(self, tmp_path: Path) -> None:
+        compute_path = tmp_path / "cpu_compute.yaml"
+        compute_path.write_text("name: cpu_only\ndevice: cpu\n", encoding="utf-8")
+        baseline_raw = _load_yaml(CONFIGS_DIR / "experiments" / "baseline_experiment.yaml")
+        # Reference the override compute file with an absolute path so it
+        # resolves regardless of base_dir (Path("/abs") / "x" == Path("/abs")).
+        baseline_raw["compute"] = str(compute_path)
+        exp_path = tmp_path / "exp.yaml"
+        exp_path.write_text(yaml.safe_dump(baseline_raw), encoding="utf-8")
+        exp = load_experiment(exp_path, base_dir=REPO_ROOT)
+        assert exp.compute.device == "cpu"
+        assert exp.simulator.device == "cpu"
+
+
+class TestDiscoveryGateDeviceSource:
+    """Discovery gate budgets must accept device_source and resolve via loader."""
+
+    def _baseline_raw(self) -> dict:
+        return deepcopy(_load_yaml(CONFIGS_DIR / "discovery" / "baseline.yaml"))
+
+    def test_static_scan_keeps_explicit_cpu_opt_out(self) -> None:
+        raw = self._baseline_raw()
+        cfg = DiscoveryConfig(**raw)
+        static_gate = next(g for g in cfg.gates if g.name == "static_scan")
+        assert static_gate.budget.device == "cpu"
+        assert static_gate.budget.device_source is None
+
+    def test_other_gates_use_device_source_sentinel(self) -> None:
+        raw = self._baseline_raw()
+        cfg = DiscoveryConfig(**raw)
+        for gate in cfg.gates:
+            if gate.name == "static_scan":
+                continue
+            assert gate.budget.device is None
+            assert gate.budget.device_source == "experiment_compute"
+
+    def test_gate_budget_rejects_both_device_and_device_source(self) -> None:
+        raw = self._baseline_raw()
+        raw["gates"][0]["budget"]["device"] = "cpu"
+        raw["gates"][0]["budget"]["device_source"] = DEVICE_SOURCE_SENTINEL
+        with pytest.raises(ValidationError, match="must not set both"):
+            DiscoveryConfig(**raw)
+
+    def test_gate_budget_rejects_neither_device_nor_device_source(self) -> None:
+        raw = self._baseline_raw()
+        raw["gates"][0]["budget"].pop("device", None)
+        raw["gates"][0]["budget"].pop("device_source", None)
+        with pytest.raises(ValidationError, match="exactly one of"):
+            DiscoveryConfig(**raw)
+
+
+class TestRuntimeConfigDeviceFieldRemoved:
+    """training.runtime no longer carries a device field."""
+
+    def test_runtime_config_rejects_legacy_device_field(self) -> None:
+        raw = _load_yaml(CONFIGS_DIR / "training" / "ppo_small_ts1.yaml")
+        raw["runtime"]["device"] = "cuda:0"  # simulate a legacy override
+        with pytest.raises(ValidationError, match="Extra inputs"):
+            TrainingConfig(**raw)
 
 
 # ---------------------------------------------------------------------------

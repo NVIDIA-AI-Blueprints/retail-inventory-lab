@@ -16,6 +16,12 @@ if TYPE_CHECKING:
 import yaml
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
+from .compute import (
+    DEFAULT_COMPUTE_CONFIG_PATH,
+    ComputeConfig,
+    find_repo_root,
+    resolve_device_sentinel,
+)
 from .cost import CostConfig
 from .demand import DemandConfig
 from .evaluation import EvaluationConfig
@@ -64,12 +70,19 @@ class ExperimentConfig(BaseModel):
     All sub-config fields hold parsed Pydantic objects (not path strings).
     The network field holds a Path to either a compiled graph directory
     (for Phase 1B+) or a network YAML file.
+
+    The ``compute`` field is the single authoritative source for the
+    execution device. ``load_experiment`` resolves any
+    ``device_source: experiment_compute`` sentinels in the simulator and
+    discovery gate sub-configs against ``compute.device`` so downstream code
+    always reads a literal device string.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     metadata: MetadataConfig
     network: Path
+    compute: ComputeConfig
     demand: DemandConfig
     lead_time: LeadTimeConfig
     cost: CostConfig
@@ -87,23 +100,6 @@ class ExperimentConfig(BaseModel):
         if not v.exists():
             raise ValueError(f"Network path does not exist: {v}")
         return v
-
-
-def _find_repo_root(start: Path) -> Path:
-    """Walk up from start to find the repo root (directory containing pyproject.toml)."""
-    current = start.resolve()
-    if not current.is_dir():
-        current = current.parent
-    for _ in range(12):
-        if (current / "pyproject.toml").exists():
-            return current
-        parent = current.parent
-        if parent == current:
-            break
-        current = parent
-    raise FileNotFoundError(
-        f"Could not find repository root (pyproject.toml not found above {start})"
-    )
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
@@ -132,6 +128,11 @@ def load_experiment(
     are resolved relative to ``base_dir``. If ``base_dir`` is None, it is auto-detected
     as the repository root (the nearest ancestor directory containing ``pyproject.toml``).
 
+    The ``compute`` field is required and points at a ``ComputeConfig`` YAML
+    (default: ``configs/runtime/compute.yaml``). Its ``device`` value is
+    substituted into any ``device_source: experiment_compute`` sentinel in the
+    simulator or discovery gate sub-configs before validation.
+
     Args:
         path: Path to the experiment YAML file.
         base_dir: Base directory for resolving sub-config paths. Defaults to
@@ -149,7 +150,7 @@ def load_experiment(
         raise FileNotFoundError(f"Experiment config not found: {path}")
 
     if base_dir is None:
-        base_dir = _find_repo_root(path)
+        base_dir = find_repo_root(path)
     base_dir = Path(base_dir)
 
     raw = _load_yaml(path)
@@ -162,18 +163,28 @@ def load_experiment(
     network_ref = raw["network"]
     network_path = (base_dir / network_ref).resolve()
 
-    # Resolve and parse each sub-config
+    # Resolve compute config (single authoritative source for device).
+    compute_ref = raw.get("compute") or DEFAULT_COMPUTE_CONFIG_PATH
+    compute = ComputeConfig(**_resolve_sub_config(compute_ref, base_dir))
+
+    raw_simulator = resolve_device_sentinel(
+        _resolve_sub_config(raw["simulator"], base_dir),
+        compute,
+        context=f"Simulator config under experiment '{path}'",
+    )
+
     demand = DemandConfig(**_resolve_sub_config(raw["demand"], base_dir))
     lead_time = LeadTimeConfig(**_resolve_sub_config(raw["lead_time"], base_dir))
     cost = CostConfig(**_resolve_sub_config(raw["cost"], base_dir))
     policy = SSPolicyConfig(**_resolve_sub_config(raw["policy"], base_dir))
-    simulator = SimulatorConfig(**_resolve_sub_config(raw["simulator"], base_dir))
+    simulator = SimulatorConfig(**raw_simulator)
     training = TrainingConfig(**_resolve_sub_config(raw["training"], base_dir))
     evaluation = EvaluationConfig(**_resolve_sub_config(raw["evaluation"], base_dir))
 
     resolved: dict[str, Any] = {
         "metadata": raw["metadata"],
         "network": network_path,
+        "compute": compute,
         "demand": demand,
         "lead_time": lead_time,
         "cost": cost,

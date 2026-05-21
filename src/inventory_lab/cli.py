@@ -40,6 +40,7 @@ app = typer.Typer(
     help="GPU-native tensorized simulator for multi-echelon inventory control.",
     add_completion=False,
     no_args_is_help=True,
+    rich_markup_mode=None,
 )
 
 console = Console()

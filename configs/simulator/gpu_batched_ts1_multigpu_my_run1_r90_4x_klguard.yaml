@@ -1,5 +1,5 @@
 name: gpu_batched_ts1_multigpu_my_run1_r90_4x_klguard
-device: cuda:0
+device_source: experiment_compute  # device picked by configs/runtime/compute.yaml
 dtype: float32
 num_envs: 65536
 # 4x r90 global-batch follow-up: 8192 envs/rank * 8 ranks.

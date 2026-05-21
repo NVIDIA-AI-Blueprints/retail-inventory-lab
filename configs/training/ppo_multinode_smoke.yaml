@@ -35,7 +35,6 @@ action:
   round_to_int: true
 
 runtime:
-  device: cuda:0
   mixed_precision: false
   checkpoint_every_updates: 5
   log_every_updates: 1

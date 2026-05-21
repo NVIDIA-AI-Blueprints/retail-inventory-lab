@@ -120,11 +120,15 @@ class ActionConfig(BaseModel):
 
 
 class RuntimeConfig(BaseModel):
-    """Training runtime and logging settings."""
+    """Training runtime and logging settings.
+
+    Device placement is owned by the experiment compute config
+    (``configs/runtime/compute.yaml``) and flows through ``simulator.device``;
+    the training runtime does not carry its own device knob.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
-    device: str
     mixed_precision: bool = False
     checkpoint_every_updates: int | None = None
     log_every_updates: int | None = None

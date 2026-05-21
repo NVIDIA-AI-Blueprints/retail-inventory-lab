@@ -55,12 +55,18 @@ class SimulatorConfig(BaseModel):
 
     Controls device placement, dtype, parallelism, episode length,
     and GPU performance settings.
+
+    Device selection is normally inherited from the experiment-level compute
+    config via ``device_source: experiment_compute``. Standalone uses (tests,
+    ad-hoc scripts) may pass an explicit ``device`` literal instead. Exactly
+    one of ``device`` or ``device_source`` must be set.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     name: str
-    device: str
+    device: str | None = None
+    device_source: Literal["experiment_compute"] | None = None
     dtype: str
     num_envs: int
     episode_horizon: int
@@ -75,7 +81,9 @@ class SimulatorConfig(BaseModel):
 
     @field_validator("device")
     @classmethod
-    def valid_device_string(cls, v: str) -> str:
+    def valid_device_string(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
         if not _DEVICE_RE.match(v):
             raise ValueError(
                 f"Invalid device string '{v}'. "
@@ -116,6 +124,23 @@ class SimulatorConfig(BaseModel):
                 "strict_determinism=true is not yet implemented. Set to false or omit the field."
             )
         return v
+
+    @model_validator(mode="after")
+    def exactly_one_device_source(self) -> SimulatorConfig:
+        """Exactly one of ``device`` or ``device_source`` must be set."""
+        if self.device is None and self.device_source is None:
+            raise ValueError(
+                "SimulatorConfig requires exactly one of 'device' (literal "
+                "like 'cpu' or 'cuda:0') or 'device_source' (e.g. "
+                "'experiment_compute' to inherit from configs/runtime/compute.yaml)."
+            )
+        if self.device is not None and self.device_source is not None:
+            raise ValueError(
+                "SimulatorConfig must not set both 'device' and 'device_source'. "
+                "Use a literal device for standalone fixtures or 'device_source: "
+                "experiment_compute' when loaded as part of an experiment."
+            )
+        return self
 
     @model_validator(mode="after")
     def warn_unimplemented_fields(self) -> SimulatorConfig:

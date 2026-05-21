@@ -10,6 +10,12 @@ Usage::
     experiment = load_experiment("configs/experiments/baseline_experiment.yaml")
 """
 
+from .compute import (
+    DEFAULT_COMPUTE_CONFIG_PATH,
+    DEVICE_SOURCE_SENTINEL,
+    ComputeConfig,
+    load_compute_config,
+)
 from .cost import AccountingConfig, CostConfig, ShippingCostConfig, VariableOrderCostConfig
 from .demand import DemandConfig, DemandSamplingConfig, DemandSkuParams, TargetNodeDemandParams
 from .discovery import (
@@ -48,11 +54,14 @@ from .training import (
 from .tuning import SchedulerConfig, SearchDimension, TuningConfig
 
 __all__ = [
+    "DEFAULT_COMPUTE_CONFIG_PATH",
+    "DEVICE_SOURCE_SENTINEL",
     "AccountingConfig",
     "AggregationConfig",
     "AutomationLevel",
     "CandidateFamily",
     "CandidateVisibleSplit",
+    "ComputeConfig",
     "CostConfig",
     "DemandConfig",
     "DemandSamplingConfig",
@@ -99,5 +108,6 @@ __all__ = [
     "TrainingParams",
     "TuningConfig",
     "VariableOrderCostConfig",
+    "load_compute_config",
     "load_experiment",
 ]

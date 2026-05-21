@@ -12,6 +12,7 @@ metadata:
   seed: 42
 
 network: configs/networks/baseline_structure
+compute: configs/runtime/compute.yaml
 demand: configs/demand/normal_iid.yaml
 lead_time: configs/lead_times/stochastic.yaml
 cost: configs/costs/baseline_costs.yaml

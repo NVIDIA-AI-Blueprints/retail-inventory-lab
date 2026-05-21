@@ -1,6 +1,5 @@
 name: gpu_batched_default
-#device: cuda:0
-device: cpu
+device_source: experiment_compute  # device picked by configs/runtime/compute.yaml
 dtype: float32
 #num_envs: 1096
 num_envs: 256

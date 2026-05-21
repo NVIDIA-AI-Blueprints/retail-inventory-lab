@@ -106,7 +106,7 @@ gates:
     budget:
       timeout_sec: 120
       memory_bytes: -1
-      device: cuda:0
+      device_source: experiment_compute
       num_envs: 32
       episode_horizon: 10
   - name: baseline_smoke
@@ -115,7 +115,7 @@ gates:
     budget:
       timeout_sec: 180
       memory_bytes: -1
-      device: cuda:0
+      device_source: experiment_compute
       num_envs: 64
       episode_horizon: 20
   - name: runtime_gpu_hot_path
@@ -124,7 +124,7 @@ gates:
     budget:
       timeout_sec: 120
       memory_bytes: -1
-      device: cuda:0
+      device_source: experiment_compute
       num_envs: 64
       episode_horizon: 10
       act_timing_warmup: 3
@@ -136,7 +136,7 @@ gates:
     budget:
       timeout_sec: 600
       memory_bytes: -1
-      device: cuda:0
+      device_source: experiment_compute
       num_envs: 1024
       episode_horizon: 90
       target_wall_clock_sec: 60
@@ -146,7 +146,7 @@ gates:
     budget:
       timeout_sec: 1200
       memory_bytes: -1
-      device: cuda:0
+      device_source: experiment_compute
       num_envs: 4096
       episode_horizon: 90
   - name: ts2_scaled_stress
@@ -159,7 +159,7 @@ gates:
     budget:
       timeout_sec: 900
       memory_bytes: -1
-      device: cuda:0
+      device_source: experiment_compute
       num_envs: 64
       episode_horizon: 10
       target_wall_clock_sec: 120
@@ -169,7 +169,7 @@ gates:
     budget:
       timeout_sec: 1800
       memory_bytes: -1
-      device: cuda:0
+      device_source: experiment_compute
       num_envs: 8192
       episode_horizon: 90
   - name: champion_bakeoff
@@ -178,7 +178,7 @@ gates:
     budget:
       timeout_sec: 1800
       memory_bytes: -1
-      device: cuda:0
+      device_source: experiment_compute
       num_envs: 8192
       episode_horizon: 90
 

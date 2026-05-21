@@ -15,6 +15,11 @@ from typing import Any
 import torch
 import yaml
 
+from inventory_lab.config.compute import (
+    DEFAULT_COMPUTE_CONFIG_PATH,
+    load_compute_config,
+    resolve_device_sentinel,
+)
 from inventory_lab.config.discovery import (
     DiscoveryConfig,
     DiscoveryGateConfig,
@@ -608,12 +613,61 @@ def _write_review_if_needed(
     return review_record, review_path
 
 
-def load_discovery_config(path: Path) -> DiscoveryConfig:
-    """Load and validate a discovery YAML config."""
+def _gate_budgets_with_sentinel(raw: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """Return ``(gate_name, budget_dict)`` for every gate using the sentinel."""
+    out: list[tuple[str, dict[str, Any]]] = []
+    for idx, gate in enumerate(raw.get("gates") or []):
+        budget = gate.get("budget")
+        if not isinstance(budget, dict):
+            continue
+        if budget.get("device_source") is not None:
+            out.append((gate.get("name", f"gate[{idx}]"), budget))
+    return out
+
+
+def _default_compute_config_path() -> Path:
+    """Resolve ``configs/runtime/compute.yaml`` under the installed repo root.
+
+    Walks up from this package's ``__file__`` so resolution still works when
+    the active working directory is a tmp dir (e.g. inside pytest fixtures).
+    """
+    from inventory_lab.config.compute import find_repo_root
+
+    return find_repo_root(Path(__file__)) / DEFAULT_COMPUTE_CONFIG_PATH
+
+
+def load_discovery_config(
+    path: Path,
+    *,
+    compute_config_path: Path | str | None = None,
+) -> DiscoveryConfig:
+    """Load and validate a discovery YAML config.
+
+    Gate budgets that use ``device_source: experiment_compute`` are resolved
+    against ``compute_config_path`` (default: ``configs/runtime/compute.yaml``
+    under the repo root) so downstream gate logic always sees a literal device
+    string. Discovery configs whose gates all pin a literal ``device`` (e.g.
+    test fixtures) are loaded without touching the compute config.
+    """
     with path.open(encoding="utf-8") as f:
         raw = yaml.safe_load(f)
     if not isinstance(raw, dict):
         raise ValueError(f"discovery config must be a YAML mapping: {path}")
+
+    sentinel_budgets = _gate_budgets_with_sentinel(raw)
+    if sentinel_budgets:
+        compute_path = (
+            Path(compute_config_path) if compute_config_path is not None
+            else _default_compute_config_path()
+        )
+        compute = load_compute_config(compute_path)
+        for gate_name, budget in sentinel_budgets:
+            resolve_device_sentinel(
+                budget,
+                compute,
+                context=f"Discovery gate '{gate_name}' under '{path}'",
+            )
+
     return DiscoveryConfig(**raw)
 
 

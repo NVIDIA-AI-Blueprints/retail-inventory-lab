@@ -1,5 +1,5 @@
 name: gpu_batched_multinode_smoke
-device: cuda:0
+device_source: experiment_compute  # device picked by configs/runtime/compute.yaml
 dtype: float32
 num_envs: 4
 episode_horizon: 5

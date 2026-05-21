@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 import yaml
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError, model_validator
 
 import inventory_lab.discovery.nat_register as nat_register
 from inventory_lab.config.discovery import DiscoveryConfig
@@ -38,6 +38,8 @@ from inventory_lab.discovery.nat_register import (
     _idea_records_from_nat_payload,
     _opencode_manifest_from_nat_payload,
     _read_redacted_artifacts_for_payload,
+    _validation_error_summary,
+    _validation_feedback,
 )
 from inventory_lab.discovery.nat_runner import (
     NatWorkflowExecutionError,
@@ -1403,3 +1405,92 @@ def test_registered_read_redacted_artifacts_uses_trusted_hidden_seed_context(
 
     assert summaries[0]["redacted"] is True
     assert "2101" not in rendered
+
+
+# ---------------------------------------------------------------------------
+# Regression: NAT validation-summary serialization must survive Pydantic
+# ``ValidationError`` whose ``ctx`` holds a live ``ValueError`` instance.
+# Previously this path called ``json.dumps(error.errors(include_input=False))``
+# which raised ``TypeError: Object of type ValueError is not JSON serializable``
+# and killed the entire NAT workflow before the retry loop could run.
+# See ``_validation_error_summary`` / ``_validation_feedback`` in
+# ``src/inventory_lab/discovery/nat_register.py``.
+# ---------------------------------------------------------------------------
+
+
+class _ModelWithValidatorRaisingValueError(BaseModel):
+    """Test model whose ``@model_validator`` raises ``ValueError``.
+
+    Pydantic v2 places the originating ``ValueError`` in
+    ``errors()[i]["ctx"]["error"]``. The stdlib ``json`` encoder cannot
+    serialize that, so any code that does ``json.dumps(error.errors(...))``
+    will crash. This fixture lets the regression tests reproduce that exact
+    shape.
+    """
+
+    x: int
+
+    @model_validator(mode="after")
+    def _x_must_be_nonneg(self) -> _ModelWithValidatorRaisingValueError:
+        if self.x < 0:
+            raise ValueError("x must be nonneg")
+        return self
+
+
+def _validation_error_with_value_error_ctx() -> ValidationError:
+    try:
+        _ModelWithValidatorRaisingValueError.model_validate({"x": -1})
+    except ValidationError as exc:
+        return exc
+    raise AssertionError("expected ValidationError")
+
+
+def test_validation_error_summary_survives_validator_value_error_ctx() -> None:
+    error = _validation_error_with_value_error_ctx()
+
+    raw_errors = error.errors(include_input=False)
+    assert raw_errors and isinstance(raw_errors[0].get("ctx", {}).get("error"), ValueError), (
+        "regression precondition: Pydantic must still place a live ValueError "
+        "instance in errors()[0]['ctx']['error']"
+    )
+
+    summary = _validation_error_summary(error)
+
+    parsed = json.loads(summary)
+    assert isinstance(parsed, list) and parsed
+    assert parsed[0]["type"] == "value_error"
+    assert "x must be nonneg" in parsed[0]["msg"]
+    ctx_error = parsed[0].get("ctx", {}).get("error")
+    assert isinstance(ctx_error, str)
+    assert "x must be nonneg" in ctx_error
+
+
+def test_validation_error_summary_passes_through_non_validation_errors() -> None:
+    assert _validation_error_summary(ValueError("boom")) == "boom"
+    assert _validation_error_summary(RuntimeError("nope")) == "nope"
+
+
+def test_validation_feedback_never_breaks_when_summary_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _explode(_error: Exception) -> str:
+        raise RuntimeError("summarizer regressed")
+
+    monkeypatch.setattr(nat_register, "_validation_error_summary", _explode)
+
+    feedback = _validation_feedback("invalid response body", ValueError("upstream"))
+
+    assert "Validation error: ValueError" in feedback
+    assert "summarizer regressed" in feedback
+    assert "upstream" in feedback
+    assert "invalid response body" in feedback
+
+
+def test_validation_feedback_uses_canonical_summary_on_validation_error() -> None:
+    error = _validation_error_with_value_error_ctx()
+    feedback = _validation_feedback("the offending llm json", error)
+
+    assert feedback.startswith("Validation error: ValidationError:")
+    assert "x must be nonneg" in feedback
+    assert "the offending llm json" in feedback
+    assert "summary unavailable" not in feedback

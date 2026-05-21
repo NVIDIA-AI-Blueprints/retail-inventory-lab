@@ -34,6 +34,8 @@ A config must make it obvious which element it changes.
 
 ```text
 configs/
+  runtime/
+    compute.yaml
   networks/
     paper_reference.yaml
     arbitrary_multiechelon.yaml
@@ -73,6 +75,7 @@ Each experiment config should compose the following sections:
 
 - `metadata`
 - `network`
+- `compute`
 - `demand`
 - `lead_time`
 - `cost`
@@ -93,6 +96,7 @@ metadata:
   seed: 1234
 
 network: configs/networks/paper_reference.yaml
+compute: configs/runtime/compute.yaml
 demand: configs/demand/normal_iid.yaml
 lead_time: configs/lead_times/fixed.yaml
 cost: configs/costs/baseline_costs.yaml
@@ -192,6 +196,68 @@ edges:
 - lost sales and backorders may not both be enabled unless explicitly supported
 - initial inventory must not exceed storage capacity where capacity is defined
 - all demand-bearing nodes must exist in `nodes`
+
+---
+
+## Compute Config Schema
+
+`configs/runtime/compute.yaml` is the single authoritative source for the
+execution device used by every experiment. Flipping a host between GPU and CPU
+should require editing this one file.
+
+Every experiment YAML references it via:
+
+```yaml
+compute: configs/runtime/compute.yaml
+```
+
+Simulator and discovery gate sub-configs do not hard-code a device. Instead
+they use the sentinel:
+
+```yaml
+device_source: experiment_compute
+```
+
+`load_experiment()` resolves the sentinel against `compute.device` before
+returning, so downstream simulator, training, evaluator, and discovery code
+always sees a literal device string. The training runtime config has no
+device field; PPO uses the resolved simulator device.
+
+### Required concepts
+
+- single `device` string consumed by every experiment that references this file
+- explicit opt-out for sub-configs that pin a different literal device
+
+### Example
+
+```yaml
+name: compute_default
+device: cuda:0   # set to 'cpu' for CPU-only hosts; 'cuda:N' to target a specific GPU
+```
+
+### Sub-config opt-outs
+
+A sub-config may pin a literal `device` instead of using the sentinel. This is
+the only mechanism for intentional per-component overrides:
+
+```yaml
+# configs/discovery/baseline.yaml (excerpt)
+gates:
+  - name: static_scan
+    budget:
+      device: cpu        # explicit opt-out: static scan is always CPU
+  - name: ts1_search_ranking
+    budget:
+      device_source: experiment_compute   # follows compute.yaml
+```
+
+### Validation rules
+
+- `device` must be `cpu`, `cuda`, or `cuda:<N>`
+- a sub-config that supports the sentinel must set exactly one of `device` or
+  `device_source` (never both, never neither)
+- `device_source` must be the literal string `experiment_compute`; no other
+  values are accepted
 
 ---
 
@@ -484,7 +550,7 @@ This config defines batched execution behavior.
 
 ### Required concepts
 
-- device
+- device selection (literal `device` or `device_source: experiment_compute`)
 - dtype
 - number of parallel environments
 - episode horizon
@@ -493,11 +559,11 @@ This config defines batched execution behavior.
 - on-device metric settings
 - profiling toggles
 
-### Example
+### Example (experiment-driven device)
 
 ```yaml
 name: gpu_batched_default
-device: cuda:0
+device_source: experiment_compute   # inherits from configs/runtime/compute.yaml
 dtype: float32
 num_envs: 4096
 episode_horizon: 365
@@ -507,9 +573,25 @@ profile_step_timing: true
 strict_determinism: false
 ```
 
+### Example (standalone fixture with explicit device)
+
+```yaml
+name: gpu_batched_test
+device: cpu
+dtype: float32
+num_envs: 8
+episode_horizon: 32
+reset_mode: masked_batched_reset
+on_device_metrics: false
+profile_step_timing: false
+strict_determinism: false
+```
+
 ### Validation rules
 
-- device string must be valid
+- exactly one of `device` or `device_source` must be set
+- `device`, when set, must be `cpu`, `cuda`, or `cuda:<N>`
+- `device_source`, when set, must be `experiment_compute`
 - dtype must be supported by simulator kernels
 - horizon and env count must be positive
 - deterministic flags must be compatible with enabled features
@@ -531,7 +613,9 @@ This config defines the neural-control training path.
 - update epochs
 - discounting and advantage parameters
 - checkpoint cadence
-- device placement
+
+Device placement is owned by `configs/runtime/compute.yaml` and flows through
+the simulator config. The training runtime config has no device knob.
 
 ### Example
 
@@ -685,13 +769,13 @@ gates:
     budget:
       timeout_sec: 30
       memory_bytes: -1
-      device: cpu
+      device: cpu                       # explicit opt-out: scan is always CPU
   - name: tiny_invariant_rollout
     seed_split: search
     budget:
       timeout_sec: 120
       memory_bytes: -1
-      device: cuda:0
+      device_source: experiment_compute
       num_envs: 32
       episode_horizon: 10
   - name: ts1_search_ranking
@@ -700,7 +784,7 @@ gates:
     budget:
       timeout_sec: 600
       memory_bytes: -1
-      device: cuda:0
+      device_source: experiment_compute
       num_envs: 1024
       episode_horizon: 90
   - name: ts2_scaled_stress
@@ -713,7 +797,7 @@ gates:
     budget:
       timeout_sec: 900
       memory_bytes: -1
-      device: cuda:0
+      device_source: experiment_compute
       num_envs: 64
       episode_horizon: 10
       target_wall_clock_sec: 120
@@ -743,7 +827,10 @@ gates:
 - Gate budgets must define timeout and memory behavior before candidate import:
   `memory_bytes > 0` is a hard peak-memory cap, while `memory_bytes <= 0` means
   no enforced cap for that gate.
-- Gate budget devices must be `cpu`, `cuda`, or `cuda:<idx>`.
+- Gate budgets must set exactly one of `device` (literal `cpu`, `cuda`, or
+  `cuda:<idx>`) or `device_source: experiment_compute`. The literal form is
+  the explicit opt-out for gates that intentionally diverge from the
+  experiment-wide device (e.g. `static_scan` stays on CPU).
 - Seed bundles must name the split, seed IDs, candidate visibility, CRN support,
   env count, and horizon. Promotion bundles must be marked hidden and must not
   appear in candidate-visible summaries.

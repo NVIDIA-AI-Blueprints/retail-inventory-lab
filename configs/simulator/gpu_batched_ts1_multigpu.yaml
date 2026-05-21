@@ -1,5 +1,5 @@
 name: gpu_batched_ts1_multigpu
-device: cuda:0
+device_source: experiment_compute  # device picked by configs/runtime/compute.yaml
 dtype: float32
 num_envs: 229376
 # 8-GPU default: 28672 envs/rank * 8 ranks.

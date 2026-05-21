@@ -1,5 +1,5 @@
 name: gpu_batched_ts1_multigpu_my_run1_repro
-device: cuda:0
+device_source: experiment_compute  # device picked by configs/runtime/compute.yaml
 dtype: float32
 num_envs: 16384
 # 8-GPU exact optimizer-dynamics reproduction: 2048 envs/rank * 8 ranks.

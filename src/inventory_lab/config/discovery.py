@@ -284,7 +284,13 @@ class DiscoverySeedsConfig(BaseModel):
 
 
 class DiscoveryGateBudgetConfig(BaseModel):
-    """Per-gate runtime, memory, device, and rollout budget."""
+    """Per-gate runtime, memory, device, and rollout budget.
+
+    Device selection is normally inherited from the experiment-level compute
+    config via ``device_source: experiment_compute``. A gate may pin a literal
+    device (e.g. ``device: cpu`` on ``static_scan``) as an explicit opt-out.
+    Exactly one of ``device`` or ``device_source`` must be set.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -295,7 +301,8 @@ class DiscoveryGateBudgetConfig(BaseModel):
             "disable memory-cap enforcement for this gate."
         )
     )
-    device: str
+    device: str | None = None
+    device_source: Literal["experiment_compute"] | None = None
     num_envs: int | None = None
     episode_horizon: int | None = None
     target_wall_clock_sec: float | None = None
@@ -312,7 +319,9 @@ class DiscoveryGateBudgetConfig(BaseModel):
 
     @field_validator("device")
     @classmethod
-    def device_is_recognized(cls, value: str) -> str:
+    def device_is_recognized(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
         device = value.strip()
         if device == "cpu" or device == "cuda" or re.fullmatch(r"cuda:\d+", device):
             return device
@@ -345,6 +354,23 @@ class DiscoveryGateBudgetConfig(BaseModel):
         if value is not None and value <= 0:
             raise ValueError(f"max_act_time_ratio must be positive, got {value}")
         return value
+
+    @model_validator(mode="after")
+    def exactly_one_device_source(self) -> DiscoveryGateBudgetConfig:
+        """Exactly one of ``device`` or ``device_source`` must be set."""
+        if self.device is None and self.device_source is None:
+            raise ValueError(
+                "gate budget requires exactly one of 'device' (literal like "
+                "'cpu' or 'cuda:0') or 'device_source' (e.g. "
+                "'experiment_compute' to inherit from configs/runtime/compute.yaml)."
+            )
+        if self.device is not None and self.device_source is not None:
+            raise ValueError(
+                "gate budget must not set both 'device' and 'device_source'. "
+                "Use 'device_source: experiment_compute' by default and pin a "
+                "literal 'device' only when the gate intentionally overrides."
+            )
+        return self
 
 
 class DiscoveryGateConfig(BaseModel):

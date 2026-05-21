@@ -606,16 +606,34 @@ def _build_model_prompt(
 
 
 def _validation_feedback(response_text: str, error: Exception) -> str:
+    # The retry loop in ``_build_step_payload`` only catches
+    # ``(ValueError, ValidationError)``. If summarizing the error itself raises
+    # (e.g., a future regression in ``_validation_error_summary``), that
+    # ``TypeError``/``Exception`` would bubble out of the loop and kill the
+    # entire workflow instead of feeding the model a repair prompt. Guarding
+    # here keeps the feedback path exception-free by contract.
+    try:
+        summary = _validation_error_summary(error)
+    except Exception as summary_exc:
+        summary = f"{error!s} (summary unavailable: {summary_exc!r})"
     return (
-        f"Validation error: {type(error).__name__}: {_validation_error_summary(error)}\n"
+        f"Validation error: {type(error).__name__}: {summary}\n"
         "Invalid response text:\n"
         f"{response_text.strip()[:4000]}"
     )
 
 
 def _validation_error_summary(error: Exception) -> str:
+    # Use Pydantic's canonical ``ValidationError.json()`` rather than
+    # ``json.dumps(error.errors(...))``. Pydantic v2 puts the originating
+    # Python exception (often a ``ValueError`` from a ``@model_validator`` or
+    # ``@field_validator``) in ``errors()[i]['ctx']['error']``, which the
+    # stdlib ``json`` encoder cannot serialize and which previously crashed
+    # the workflow with ``TypeError: Object of type ValueError is not JSON
+    # serializable``. ``error.json()`` is the Pydantic-owned serializer and
+    # already coerces those contexts to strings.
     if isinstance(error, ValidationError):
-        return json.dumps(error.errors(include_input=False), sort_keys=True)
+        return error.json(include_input=False, include_url=False)
     return str(error)
 
 
