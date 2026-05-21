@@ -11,6 +11,11 @@ after acceptance checks pass; it does not approve starting the next phase. Stop
 before merging, creating a PR, or starting the next phase unless the user
 explicitly approves that action.
 
+When invoked by `.cursor/skills/implement-whole-plan/SKILL.md`, the parent
+coordinator owns git checkpointing. The phase sub-agent must validate and report
+the phase, but must not stage, commit, push, create a PR, merge, stash, rebase,
+reset, or revert files.
+
 ## 1. Re-read governing context and identify the target phase
 
 Read:
@@ -20,10 +25,24 @@ Read:
 
 Record:
 
-- Target phase from the user request, or the current phase from `PLAN.md`.
-- Phase status and phase-advance gate.
+- Target phase from the user request, or the top current phase from `PLAN.md`.
+- Top current phase name, status, next phase, and approval gate.
 - Phase goal, required bullets, and acceptance text.
-- Whether the phase is already marked complete.
+- Target roadmap section status and whether the phase is already marked complete.
+
+The top `## Current Phase` block must use this shared phase-state contract:
+
+- `Current Phase` names the next actionable incomplete phase, not the most
+  recently completed phase.
+- `Status` is `pending`, `in_progress`, or `blocked` when a phase exists.
+- `Next Phase` names the following roadmap phase, or `None`.
+- `Approval Gate` states whether the current phase is approved, waiting for
+  human approval, blocked, or approved only through an `implement-whole-plan`
+  parent coordinator.
+
+Each roadmap section such as `## Phase 0 - ...` must include
+`**Status:** pending|in_progress|complete|blocked`. If these fields are missing
+or inconsistent, fix `PLAN.md` bookkeeping before marking a phase complete.
 
 If the requested closeout targets a future phase and `PLAN.md` still requires
 explicit approval to work on that phase, stop unless the user clearly granted
@@ -37,6 +56,7 @@ Run:
 ```bash
 git status -sb
 git diff --stat
+git diff
 git log --oneline main..HEAD
 ```
 
@@ -51,6 +71,10 @@ Classify changed files by surface:
 Confirm the diff belongs to the target phase. If unrelated user changes are
 present, do not stage or revert them; call out the mixed worktree and ask before
 continuing with commit or PR steps.
+
+If running under `implement-whole-plan`, also identify the exact files that the
+parent coordinator should include in the phase checkpoint commit after closeout
+passes. Do not stage them yourself.
 
 ## 3. Run focused diagnostics by changed surface
 
@@ -165,6 +189,8 @@ Draft the PR body or closeout report with these sections:
 - **Phase boundary** - the exact `PLAN.md` phase marker update: what phase is
   complete, what the next phase is, and whether the next phase is waiting for
   human approval or explicitly approved to start.
+- **Git checkpoint** - whether this phase is ready for a parent-owned checkpoint
+  commit, the phase-owned files to include, and a suggested terse commit message.
 
 Do not push, create a PR, merge, or start the next phase unless the user
 explicitly asked for that action.
@@ -175,10 +201,17 @@ After acceptance criteria pass, update `PLAN.md` as the phase source of truth
 when the user asks to finish, complete, close out, or perform phase
 bookkeeping:
 
-- To mark a phase complete, update both the top `Current Phase` marker and the
-  matching roadmap section status.
-- The top `Current Phase` block must name the completed phase, mark it
-  complete, and state the next roadmap phase that is waiting for human approval.
+- To mark a phase complete, update the matching roadmap section status to
+  `complete` and move the top `Current Phase` marker to the next actionable
+  incomplete phase.
+- The top `Current Phase` block must name that next incomplete phase, set
+  `Status` to `pending` unless it is already `in_progress` or `blocked`, and
+  set `Approval Gate` to either waiting for human approval or approved for the
+  parent `implement-whole-plan` coordinator. Do not describe this as starting
+  the next phase.
+- If no phases remain, set `Current Phase` to `None - all phases complete`,
+  `Status` to `complete`, `Next Phase` to `None`, and `Approval Gate` to
+  `No further roadmap phase`.
 - To start the next phase, update `PLAN.md` only when the human explicitly
   approves moving to that phase; then set the top marker and roadmap status for
   that phase consistently.
@@ -188,7 +221,9 @@ bookkeeping:
   `docs/future-work.md`.
 
 Commit bookkeeping only when the user asks for a commit, using the repo commit
-attribution hook and a terse phase message.
+attribution hook and a terse phase message. Under `implement-whole-plan`, do not
+commit from the phase sub-agent; return the recommended checkpoint message to the
+parent coordinator instead.
 
 ## 9. Present final status
 
@@ -199,6 +234,7 @@ Print:
 - Validation commands and results.
 - Acceptance checklist with PASS/FAIL/DEFERRED.
 - PR title/body or closeout report.
+- Git checkpoint readiness, phase-owned files, and suggested commit message.
 - Any phase-gated, modeling, GPU, seed, artifact, or follow-up risks.
 
 Then stop. Do not start the next phase without explicit approval.

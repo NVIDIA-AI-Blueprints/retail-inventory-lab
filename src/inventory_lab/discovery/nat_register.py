@@ -503,6 +503,11 @@ def _stable_nat_hash(payload: dict[str, Any]) -> str:
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
+def _prompt_markdown_artifact_hash(markdown_text: str) -> str:
+    """Hash the exact prompt markdown artifact text persisted for NAT handoff."""
+    return _stable_nat_hash({"markdown": markdown_text})
+
+
 def _idea_records_from_nat_payload(payload: NatWriteIdeaRecordInput) -> list[IdeaRecord]:
     """Materialize strict NAT proposals into repo-owned IdeaRecord artifacts."""
     input_artifact_ids = [
@@ -1139,6 +1144,91 @@ def _require_all_object_properties(schema: Any) -> None:
         _require_all_object_properties(value)
 
 
+def _bind_task_packet_prompt_reference(
+    payload: dict[str, Any],
+    previous_outputs: dict[str, Any],
+) -> dict[str, Any]:
+    """Bind task-packet prompt provenance to the prompt artifact just written."""
+    prompt_output = _previous_prompt_output(previous_outputs)
+    if prompt_output is None:
+        return payload
+    task_packet = payload.get("task_packet")
+    if not isinstance(task_packet, dict):
+        return payload
+
+    prompt_id = _required_previous_prompt_text(prompt_output, "prompt_id")
+    artifact_prompt_hash = _prompt_hash_from_written_artifact(
+        payload.get("run_dir"),
+        prompt_id,
+    )
+    output_prompt_hash = _optional_previous_prompt_text(prompt_output, "prompt_hash")
+    if output_prompt_hash is not None and output_prompt_hash != artifact_prompt_hash:
+        raise ValueError(
+            "NAT prompt output hash does not match the written prompt artifact "
+            f"for prompt_id={prompt_id!r}"
+        )
+
+    updated = copy.deepcopy(payload)
+    updated_task_packet = dict(task_packet)
+    updated_task_packet["prompt_id"] = prompt_id
+    updated_task_packet["prompt_hash"] = output_prompt_hash or artifact_prompt_hash
+    updated["task_packet"] = updated_task_packet
+    return updated
+
+
+def _previous_prompt_output(previous_outputs: dict[str, Any]) -> dict[str, Any] | None:
+    for output in reversed(list(previous_outputs.values())):
+        if isinstance(output, dict) and _optional_previous_prompt_text(output, "prompt_id"):
+            return output
+    return None
+
+
+def _required_previous_prompt_text(output: dict[str, Any], field_name: str) -> str:
+    value = _optional_previous_prompt_text(output, field_name)
+    if value is None:
+        raise ValueError(f"NAT previous prompt output omitted {field_name}")
+    return value
+
+
+def _optional_previous_prompt_text(output: dict[str, Any], field_name: str) -> str | None:
+    value = output.get(field_name)
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
+def _prompt_hash_from_written_artifact(run_dir: Any, prompt_id: str) -> str:
+    if not isinstance(run_dir, (str, Path)):
+        raise ValueError("NAT task packet prompt binding requires run_dir")
+    prompt_dir = Path(run_dir) / "prompts"
+    prompt_path = prompt_dir / f"{prompt_id}.md"
+    prompt_meta_path = prompt_dir / f"{prompt_id}.json"
+    if not prompt_path.exists() or not prompt_meta_path.exists():
+        raise ValueError(
+            "NAT task packet references a prompt output whose artifacts are missing: "
+            f"{prompt_path}, {prompt_meta_path}"
+        )
+    try:
+        metadata = json.loads(prompt_meta_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"NAT prompt metadata artifact is invalid JSON: {prompt_meta_path}"
+        ) from exc
+    if not isinstance(metadata, dict):
+        raise ValueError(f"NAT prompt metadata artifact must be a JSON object: {prompt_meta_path}")
+    metadata_prompt_id = metadata.get("prompt_id")
+    if metadata_prompt_id is not None and metadata_prompt_id != prompt_id:
+        raise ValueError(
+            "NAT prompt metadata prompt_id does not match the written prompt artifact: "
+            f"{metadata_prompt_id!r} != {prompt_id!r}"
+        )
+    metadata_prompt_hash = metadata.get("prompt_hash")
+    if isinstance(metadata_prompt_hash, str) and metadata_prompt_hash.strip():
+        return metadata_prompt_hash.strip()
+    return _prompt_markdown_artifact_hash(prompt_path.read_text(encoding="utf-8"))
+
+
 async def _build_step_payload(
     *,
     builder: Builder,
@@ -1189,6 +1279,8 @@ async def _build_step_payload(
         try:
             generated = _extract_json_object(response_text)
             merged = {**base_payload, **generated}
+            if input_model_name == "NatTaskPacketInput":
+                merged = _bind_task_packet_prompt_reference(merged, previous_outputs)
             validated = input_model.model_validate(merged)
             return validated.model_dump(mode="json")
         except (ValueError, ValidationError) as exc:
@@ -1612,13 +1704,16 @@ async def register_write_prompt_artifact(
     async def _run(payload: NatPromptArtifactInput) -> NatPromptArtifactOutput:
         prompt_dir = Path(payload.run_dir) / "prompts"
         prompt_dir.mkdir(parents=True, exist_ok=True)
-        (prompt_dir / f"{payload.prompt_id}.md").write_text(
-            payload.prompt_markdown + "\n",
-            encoding="utf-8",
-        )
+        prompt_text = payload.prompt_markdown + "\n"
+        prompt_hash = _prompt_markdown_artifact_hash(prompt_text)
+        (prompt_dir / f"{payload.prompt_id}.md").write_text(prompt_text, encoding="utf-8")
         (prompt_dir / f"{payload.prompt_id}.json").write_text(
             json.dumps(
-                {**payload.prompt_metadata, "prompt_id": payload.prompt_id},
+                {
+                    **payload.prompt_metadata,
+                    "prompt_id": payload.prompt_id,
+                    "prompt_hash": prompt_hash,
+                },
                 indent=2,
                 sort_keys=True,
             )
@@ -1627,6 +1722,7 @@ async def register_write_prompt_artifact(
         )
         return NatPromptArtifactOutput(
             prompt_id=payload.prompt_id,
+            prompt_hash=prompt_hash,
             output_artifact_ids=payload.output_artifact_ids,
             redaction_status="passed",
         )

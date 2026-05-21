@@ -1695,6 +1695,71 @@ def test_step_payload_repairs_invalid_mdp_proposal_response(
     ]
 
 
+def test_task_packet_step_binds_prompt_reference_from_previous_prompt_artifact(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    profile = load_nat_workflow_config(NAT_CONFIG_DIR / "plan_candidates.yaml").llms[
+        "coding_task_packet_agent"
+    ]
+    prompt_text = "candidate-visible prompt\n"
+    prompt_hash = nat_register._prompt_markdown_artifact_hash(prompt_text)
+    prompt_dir = tmp_path / "prompts"
+    prompt_dir.mkdir()
+    (prompt_dir / "prompt_real.md").write_text(prompt_text, encoding="utf-8")
+    (prompt_dir / "prompt_real.json").write_text(
+        json.dumps({"prompt_id": "prompt_real", "prompt_hash": prompt_hash}),
+        encoding="utf-8",
+    )
+    model_response = json.dumps(
+        {
+            "task_packet": {
+                **_nat_task_packet_proposal_payload(),
+                "prompt_id": "prompt_invented_by_model",
+                "prompt_hash": "hash-invented-by-model",
+            }
+        }
+    )
+
+    def _fake_invoke(_profile: Any, _prompt: str, **_kwargs: Any) -> str:
+        return model_response
+
+    monkeypatch.setattr(nat_register, "_invoke_model_profile", _fake_invoke)
+
+    payload = asyncio.run(
+        nat_register._build_step_payload(
+            builder=object(),  # type: ignore[arg-type]
+            llm_profile=profile,
+            workflow_name="discovery_nat_plan_candidates",
+            workflow_purpose="plan_candidates",
+            step_name="write_coding_task_packet",
+            agent_role="coding_task_packet_agent",
+            function_name="write_task_packet",
+            input_model_name="NatTaskPacketInput",
+            base_payload={
+                "schema_version": 1,
+                "run_dir": str(tmp_path),
+                "input_artifacts": _nat_input_artifact_refs(),
+                "output_artifact_ids": ["task_packets/latest", "nat_trace"],
+                "hidden_seed_ids_redacted": True,
+            },
+            runtime_inputs={},
+            previous_outputs={
+                "write_candidate_prompt": {
+                    "schema_version": 1,
+                    "prompt_id": "prompt_real",
+                    "prompt_hash": prompt_hash,
+                    "output_artifact_ids": ["prompts/latest", "nat_trace"],
+                    "redaction_status": "passed",
+                }
+            },
+        )
+    )
+
+    assert payload["task_packet"]["prompt_id"] == "prompt_real"
+    assert payload["task_packet"]["prompt_hash"] == prompt_hash
+
+
 def test_step_payload_reports_schema_paths_after_failed_repairs(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -2445,6 +2510,64 @@ def test_plan_candidates_loads_newest_task_packet_not_lexicographic_last(
 
     assert bundle.task_packet.task_packet_id == "task_1111_fresh"
     assert bundle.task_packet_path == fresh_path
+
+
+def test_collect_plan_candidates_validates_newest_task_packet_not_lexicographic_last(
+    tmp_path: Path,
+) -> None:
+    config_path = NAT_CONFIG_DIR / "plan_candidates.yaml"
+    config = load_nat_workflow_config(config_path)
+    store = DiscoveryArtifactStore(tmp_path)
+    selector_payload = NatSelectorDecisionInput(
+        run_dir=str(tmp_path),
+        input_artifacts=_nat_input_artifact_refs(),
+        output_artifact_ids=["selector/latest", "nat_trace"],
+        selector_decision=_nat_selector_proposal_payload(),
+    )
+    write_selector_decision(store, _selector_decision_from_nat_payload(selector_payload))
+    prompt_dir = tmp_path / "prompts"
+    prompt_dir.mkdir(parents=True)
+    (prompt_dir / "prompt_001.md").write_text("prompt\n", encoding="utf-8")
+    (prompt_dir / "prompt_001.json").write_text(
+        '{"prompt_hash":"hash-prompt","prompt_id":"prompt_001"}\n',
+        encoding="utf-8",
+    )
+    stale = _nat_test_task_packet("task_zzzz_stale").model_copy(
+        update={"prompt_id": "prompt_stale", "prompt_hash": "hash-stale"}
+    )
+    fresh = _nat_test_task_packet("task_1111_fresh")
+    stale_path = store.write_json("task_packets/task_zzzz_stale.json", stale)
+    fresh_path = store.write_json("task_packets/task_1111_fresh.json", fresh)
+    os.utime(stale_path, ns=(1, 1))
+    os.utime(fresh_path, ns=(2, 2))
+    _write_succeeded_traces(
+        config_path,
+        run_dir=tmp_path,
+        input_artifact_ids=["summaries/redacted_artifact_summary.json"],
+        output_artifact_ids=[
+            "selector/latest",
+            "prompts/latest",
+            "task_packets/latest",
+            "nat_trace",
+        ],
+        proposed_command_or_task="discover-plan-candidates",
+        hidden_seed_ids=[],
+    )
+
+    result = collect_validated_nat_result(
+        config,
+        workflow_config_path=config_path,
+        run_dir=tmp_path,
+        output_artifact_ids=[
+            "selector/latest",
+            "prompts/latest",
+            "task_packets/latest",
+            "nat_trace",
+        ],
+        hidden_seed_ids=[],
+    )
+
+    assert result.trace_path.name == "discovery_nat_plan_candidates.jsonl"
 
 
 def test_discovery_config_accepts_mandatory_nat_and_rejects_forbidden_permission() -> None:

@@ -477,6 +477,7 @@ class NatPromptArtifactOutput(BaseModel):
 
     schema_version: Literal[1] = 1
     prompt_id: str
+    prompt_hash: str
     output_artifact_ids: list[str]
     redaction_status: NatRedactionStatus
 

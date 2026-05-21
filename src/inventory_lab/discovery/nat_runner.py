@@ -482,20 +482,21 @@ def _validate_output_artifacts(
 
         if load_latest_selector_decision(run_dir) is None:
             raise NatWorkflowExecutionError("NAT plan workflow wrote no SelectorDecision")
-        task_paths = sorted((run_dir / "task_packets").glob("task_*.json"))
-        if not task_paths:
+        task_packet_path = _latest_task_packet_path(run_dir)
+        if task_packet_path is None:
             raise NatWorkflowExecutionError("NAT plan workflow wrote no CodingTaskPacket")
-        task_packet = read_json_artifact(task_paths[-1], CodingTaskPacket)
+        task_packet = read_json_artifact(task_packet_path, CodingTaskPacket)
         prompt_path = run_dir / "prompts" / f"{task_packet.prompt_id}.md"
         prompt_meta_path = run_dir / "prompts" / f"{task_packet.prompt_id}.json"
         if not prompt_path.exists() or not prompt_meta_path.exists():
             raise NatWorkflowExecutionError(
                 "NAT plan workflow omitted prompt markdown or metadata artifact"
             )
+        _validate_task_packet_prompt_metadata(task_packet, prompt_meta_path)
         _scan_paths_for_seed_leaks(
             [
                 *sorted((run_dir / "selector").glob("selector_*.json")),
-                *task_paths,
+                task_packet_path,
                 prompt_path,
                 prompt_meta_path,
             ],
@@ -566,6 +567,37 @@ def _validate_output_artifacts(
         _scan_paths_for_seed_leaks(
             [*review_paths, *pr_paths],
             hidden_seed_ids=hidden_seed_ids,
+        )
+
+
+def _latest_task_packet_path(run_dir: Path) -> Path | None:
+    task_paths = sorted((run_dir / "task_packets").glob("task_*.json"))
+    if not task_paths:
+        return None
+    return max(task_paths, key=lambda path: (path.stat().st_mtime_ns, path.name))
+
+
+def _validate_task_packet_prompt_metadata(
+    task_packet: CodingTaskPacket,
+    prompt_meta_path: Path,
+) -> None:
+    try:
+        metadata = json.loads(prompt_meta_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise NatWorkflowExecutionError(
+            f"NAT plan workflow wrote invalid prompt metadata: {prompt_meta_path}"
+        ) from exc
+    if not isinstance(metadata, dict):
+        raise NatWorkflowExecutionError(
+            f"NAT plan workflow prompt metadata is not an object: {prompt_meta_path}"
+        )
+    if metadata.get("prompt_id") != task_packet.prompt_id:
+        raise NatWorkflowExecutionError(
+            "NAT plan workflow task packet prompt_id does not match prompt metadata"
+        )
+    if metadata.get("prompt_hash") != task_packet.prompt_hash:
+        raise NatWorkflowExecutionError(
+            "NAT plan workflow task packet prompt_hash does not match prompt metadata"
         )
 
 

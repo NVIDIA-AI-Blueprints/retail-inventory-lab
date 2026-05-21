@@ -16,20 +16,34 @@ Read:
 1. `docs/agent_governance.md`
 2. `PLAN.md`
 
-From `PLAN.md`, record:
+From the top `## Current Phase` block in `PLAN.md`, record these required
+fields:
 
 - Current phase name.
-- Current phase status.
-- Any explicit sentence gating work on the next phase.
+- Status: one of `pending`, `in_progress`, or `blocked` when a phase exists.
+- Next phase.
+- Approval gate.
 - Target phase requested by the user, if any.
+
+Each roadmap section such as `## Phase 0 - ...` must also include
+`**Status:** pending|in_progress|complete|blocked`. If the top block or target
+roadmap section lacks parseable status or gate fields, stop and ask to align
+`PLAN.md` before implementation unless the user explicitly asked only to update
+phase bookkeeping.
 
 Phase boundary rules:
 
-- If the current phase is not complete, start only that current phase unless the
-  user explicitly approves an exception.
-- If the current phase is complete and `PLAN.md` says the next phase needs human
-  approval, treat a clear user request such as "start Phase 1" as that approval.
-  If the request is ambiguous, stop and ask.
+- The top `Current Phase` marker means the next actionable incomplete phase, not
+  the most recently completed phase. Completed phases live only in their roadmap
+  section status. If the top marker names a completed phase while later phases
+  remain, stop and ask to align `PLAN.md`.
+- Start only the top current phase unless the user explicitly approves another
+  phase, or an `implement-whole-plan` parent assigned the next sequential phase.
+- If the current phase status is `blocked`, proceed only when the user request is
+  to unblock or repair that phase; otherwise stop and surface the blocker.
+- If the approval gate says the target phase needs human approval, treat a clear
+  user request such as "start Phase 1" or an `implement-whole-plan` parent
+  assignment as that approval. If the request is ambiguous, stop and ask.
 - Do not mark a phase complete, advance `PLAN.md`, or begin implementation for a
   future phase as a side effect of a generic setup request.
 - If `PLAN.md` lacks a current-phase marker, stop and ask the user to designate
@@ -160,13 +174,17 @@ git branch --show-current
 
 Then:
 
+- If invoked by `.cursor/skills/implement-whole-plan/SKILL.md`, treat the
+  parent coordinator as git owner. Do not create a new branch for the phase, and
+  do not stage, stash, commit, push, merge, rebase, reset, or revert files. Only
+  confirm that the current branch and dirty diff match the assigned phase.
 - If starting from `main`, update it with `git pull --ff-only origin main` and
   create `phase-<n>-<short-title>`, for example
   `phase-1-deterministic-evaluator`.
 - If resuming an existing branch, confirm the branch name and diff match the
   target phase. If they do not, stop and ask before continuing.
-- Never stage, commit, push, or merge during start-up unless the user explicitly
-  asks.
+- Never stage, stash, commit, push, merge, rebase, reset, or revert during
+  start-up unless the user explicitly asks.
 
 ## 8. Print the phase startup summary
 
@@ -174,7 +192,8 @@ Output one block containing:
 
 - Target phase, status, and approval basis.
 - Phase goal and phase bullets or acceptance text from `PLAN.md`.
-- Branch name and whether newly created or resumed.
+- Branch name, whether newly created or resumed, and whether git is owned by the
+  current phase agent or by an `implement-whole-plan` parent coordinator.
 - Files or directories expected to change.
 - References and repo skills read.
 - Implementation contract from step 4.
