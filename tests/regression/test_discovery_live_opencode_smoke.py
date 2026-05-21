@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +13,7 @@ from inventory_lab.discovery.live_opencode_smoke import (
     _live_task_packet,
     _scoped_credential_from_env_file,
     run_live_nat_opencode_smoke,
+    run_live_opencode_hello_world_smoke,
     run_live_opencode_smoke,
 )
 from inventory_lab.discovery.prompts import stable_hash
@@ -80,6 +83,49 @@ def test_live_opencode_smoke_generates_candidate_source(tmp_path: Path) -> None:
     assert result.harness_result.run_record.status == "succeeded"
     assert "CANDIDATE_GENERATED_BY_OPENCODE" in candidate_source
     assert "class CandidatePolicy" in candidate_source
+    assert result.generated_code_hash
+    assert result.status_path.exists()
+
+
+@pytest.mark.live
+@pytest.mark.smoke
+@pytest.mark.skipif(
+    os.environ.get("INVENTORY_LAB_RUN_LIVE_OPENCODE_HELLO_WORLD") != "1",
+    reason=(
+        "set INVENTORY_LAB_RUN_LIVE_OPENCODE_HELLO_WORLD=1 to run the real "
+        "OpenCode hello-world smoke"
+    ),
+)
+def test_live_opencode_hello_world_smoke_writes_program_at_workspace_root(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+
+    result = run_live_opencode_hello_world_smoke(
+        run_dir=tmp_path / "run",
+        repo_root=repo_root,
+        env_file=Path(".env"),
+        timeout_sec=180,
+    )
+
+    program_source = result.workspace_program_path.read_text(encoding="utf-8")
+    completed = subprocess.run(
+        [sys.executable, str(result.workspace_program_path)],
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=5,
+    )
+
+    assert result.harness_result.run_record.status == "succeeded"
+    assert result.workspace_program_path.parent == Path(
+        result.harness_result.manifest.workspace_path
+    )
+    assert result.workspace_program_path.name == "hello-world.py"
+    assert result.accepted_program_path.exists()
+    assert "HELLO_WORLD_GENERATED_BY_OPENCODE" in program_source
+    assert completed.stdout.strip() == "hello world"
     assert result.generated_code_hash
     assert result.status_path.exists()
 

@@ -39,6 +39,10 @@ from .prompts import stable_hash
 _LIVE_TASK_PACKET_ID = "live_opencode_smoke"
 _LIVE_PROMPT_ID = "live_opencode_smoke_prompt"
 _GENERATION_MARKER = "CANDIDATE_GENERATED_BY_OPENCODE"
+_HELLO_WORLD_TASK_PACKET_ID = "live_opencode_hello_world_smoke"
+_HELLO_WORLD_PROMPT_ID = "live_opencode_hello_world_smoke_prompt"
+_HELLO_WORLD_PROGRAM_PATH = "hello-world.py"
+_HELLO_WORLD_MARKER = "HELLO_WORLD_GENERATED_BY_OPENCODE"
 
 
 @dataclass(frozen=True)
@@ -48,6 +52,18 @@ class LiveOpenCodeSmokeResult:
     status_path: Path
     harness_result: OpenCodeHarnessResult
     candidate_path: Path
+    generated_code_hash: str
+    nat_runtime_available: bool
+
+
+@dataclass(frozen=True)
+class LiveOpenCodeHelloWorldSmokeResult:
+    """Result payload for a live OpenCode hello-world smoke run."""
+
+    status_path: Path
+    harness_result: OpenCodeHarnessResult
+    workspace_program_path: Path
+    accepted_program_path: Path
     generated_code_hash: str
     nat_runtime_available: bool
 
@@ -154,6 +170,107 @@ def run_live_opencode_smoke(
         status_path=status_path,
         harness_result=harness_result,
         candidate_path=candidate_path,
+        generated_code_hash=generated_code_hash,
+        nat_runtime_available=nat_package_available(),
+    )
+
+
+def run_live_opencode_hello_world_smoke(
+    *,
+    run_dir: Path,
+    repo_root: Path,
+    discovery_config_path: Path = Path("configs/discovery/baseline.yaml"),
+    env_file: Path = Path(".env"),
+    opencode_executable: str = "opencode",
+    timeout_sec: int = 180,
+) -> LiveOpenCodeHelloWorldSmokeResult:
+    """Run a live OpenCode smoke that writes ``hello-world.py`` at workspace root."""
+    resolved_executable = shutil.which(opencode_executable)
+    if resolved_executable is None:
+        raise RuntimeError(f"OpenCode executable is unavailable: {opencode_executable}")
+
+    resolved_run_dir = run_dir.resolve()
+    resolved_run_dir.mkdir(parents=True, exist_ok=True)
+    runtime_config = OpenCodeHarnessConfig(
+        opencode_executable=resolved_executable,
+        opencode_home=resolved_run_dir / "opencode_home",
+    )
+    created_at = datetime.now(UTC).isoformat()
+    prompt_text = _hello_world_prompt()
+    prompt_hash = _sha256_text(prompt_text)
+    task_packet = _hello_world_task_packet(created_at=created_at, prompt_hash=prompt_hash)
+    manifest = _hello_world_manifest(
+        run_dir=resolved_run_dir,
+        task_packet=task_packet,
+        created_at=created_at,
+        runtime_config=runtime_config,
+        timeout_sec=timeout_sec,
+    )
+    hidden_seed_ids = _hidden_seed_ids(discovery_config_path)
+    manifest_path = resolved_run_dir / "opencode" / "jobs" / f"{manifest.manifest_id}.json"
+    write_json_artifact(
+        manifest_path,
+        manifest,
+        hidden_seed_ids=hidden_seed_ids,
+        scan_for_seed_leaks=True,
+    )
+
+    with _scoped_credential_from_env_file(env_file, "inf_key"):
+        harness_result = run_opencode_harness(
+            manifest=manifest,
+            task_packet=task_packet,
+            prompt_text=prompt_text,
+            hidden_seed_ids=hidden_seed_ids,
+            repo_root=repo_root,
+            runtime_config=runtime_config,
+            manifest_path=manifest_path,
+        )
+    if harness_result.run_record.status != "succeeded":
+        raise RuntimeError(
+            "live OpenCode hello-world smoke did not produce accepted outputs: "
+            f"{harness_result.run_record.failure_category}: "
+            f"{harness_result.run_record.failure_reason}"
+        )
+    if harness_result.accepted_artifact_dir is None or harness_result.output_summary is None:
+        raise RuntimeError("live OpenCode hello-world smoke succeeded without accepted artifacts")
+
+    workspace_program_path = (
+        Path(harness_result.manifest.workspace_path) / _HELLO_WORLD_PROGRAM_PATH
+    )
+    accepted_program_path = harness_result.accepted_artifact_dir / _HELLO_WORLD_PROGRAM_PATH
+    program_source = workspace_program_path.read_text(encoding="utf-8")
+    if _HELLO_WORLD_MARKER not in program_source:
+        raise RuntimeError("live OpenCode hello-world program is missing generation marker")
+
+    generated_code_hash = _sha256_text(program_source)
+    status_payload = {
+        "schema_version": 1,
+        "status": "succeeded",
+        "created_at": datetime.now(UTC).isoformat(),
+        "task_packet_id": task_packet.task_packet_id,
+        "coding_agent_profile": OPENCODE_REQUIRED_CODING_PROFILE,
+        "opencode_executable": resolved_executable,
+        "manifest_path": str(manifest_path),
+        "run_record_path": str(harness_result.run_record_path),
+        "output_summary_path": str(harness_result.output_summary_path),
+        "workspace_program_path": str(workspace_program_path),
+        "accepted_program_path": str(accepted_program_path),
+        "generated_code_hash": generated_code_hash,
+        "generated_code_marker": _HELLO_WORLD_MARKER,
+        "nat_runtime_available": nat_package_available(),
+        "simulator_evidence": "not_run_live_opencode_hello_world_smoke_only",
+    }
+    status_path = write_json_artifact(
+        resolved_run_dir / "opencode" / "live_hello_world_smoke_status.json",
+        status_payload,
+        hidden_seed_ids=hidden_seed_ids,
+        scan_for_seed_leaks=True,
+    )
+    return LiveOpenCodeHelloWorldSmokeResult(
+        status_path=status_path,
+        harness_result=harness_result,
+        workspace_program_path=workspace_program_path,
+        accepted_program_path=accepted_program_path,
         generated_code_hash=generated_code_hash,
         nat_runtime_available=nat_package_available(),
     )
@@ -318,6 +435,45 @@ def _live_task_packet(*, created_at: str, prompt_hash: str) -> CodingTaskPacket:
     return CodingTaskPacket.model_validate(task_packet_payload)
 
 
+def _hello_world_task_packet(*, created_at: str, prompt_hash: str) -> CodingTaskPacket:
+    metadata = _hello_world_candidate_metadata()
+    task_packet_payload = {
+        "task_packet_id": _HELLO_WORLD_TASK_PACKET_ID,
+        "created_at": created_at,
+        "prompt_id": _HELLO_WORLD_PROMPT_ID,
+        "idea_ids": ["live_opencode_hello_world_smoke_idea"],
+        "selector_decision_id": "live_opencode_hello_world_smoke_selector",
+        "baseline_pack_id": "live_opencode_hello_world_smoke_baseline_pack",
+        "allowed_mutation_surface": ["smoke_program"],
+        "candidate_api_contract": {
+            "program_path": _HELLO_WORLD_PROGRAM_PATH,
+            "action_shape": "(B, |F|)",
+        },
+        "candidate_metadata_template": metadata,
+        "expected_outputs": {"program_file": _HELLO_WORLD_PROGRAM_PATH},
+        "artifact_output_dir": "candidates/live_opencode_hello_world_smoke",
+        "review_gate_requirements": {"static_scan": True},
+        "evaluation_plan": {"gate": "static_scan"},
+        "governance_constraints": {
+            "no_simulator_semantic_changes": True,
+            "hidden_promotion_seeds_redacted": True,
+        },
+        "task_packet_hash": "pending",
+        "prompt_hash": prompt_hash,
+        "input_artifact_hashes": {
+            "candidate_metadata_template.json": _sha256_json(metadata),
+            "prompt.md": prompt_hash,
+        },
+        "human_approval_id": None,
+        "coding_agent_profile": OPENCODE_REQUIRED_CODING_PROFILE,
+        "repair_context": None,
+        "ablation_plan_id": None,
+        "combination_parent_ids": [],
+    }
+    task_packet_payload["task_packet_hash"] = stable_hash(task_packet_payload)
+    return CodingTaskPacket.model_validate(task_packet_payload)
+
+
 def _live_manifest(
     *,
     run_dir: Path,
@@ -352,6 +508,40 @@ def _live_manifest(
     )
 
 
+def _hello_world_manifest(
+    *,
+    run_dir: Path,
+    task_packet: CodingTaskPacket,
+    created_at: str,
+    runtime_config: OpenCodeHarnessConfig,
+    timeout_sec: int,
+) -> OpenCodeJobManifest:
+    workspace_path = run_dir / "opencode" / task_packet.task_packet_id
+    required_outputs = {
+        "candidate_module": _HELLO_WORLD_PROGRAM_PATH,
+        "candidate_metadata": "candidate_metadata.json",
+        "run_log": "run/opencode.log",
+        "file_hash_manifest": "run/file_hashes.json",
+    }
+    return OpenCodeJobManifest(
+        manifest_id=f"opencode_job_{task_packet.task_packet_id}",
+        created_at=created_at,
+        task_packet_id=task_packet.task_packet_id,
+        prompt_hash=task_packet.prompt_hash,
+        input_artifact_hashes=task_packet.input_artifact_hashes,
+        coding_agent_profile=OPENCODE_REQUIRED_CODING_PROFILE,
+        run_dir=str(run_dir),
+        workspace_path=str(workspace_path),
+        timeout_sec=timeout_sec,
+        command_template_hash=opencode_command_template_hash(runtime_config),
+        redaction_status="not_scanned",
+        required_outputs=required_outputs,
+        allowed_output_paths=[*required_outputs.values(), "notes.md"],
+        output_hashes={},
+        validation_intent={"smoke": "opencode_hello_world_no_simulator_rollout"},
+    )
+
+
 def _live_candidate_metadata() -> dict[str, Any]:
     return {
         "family": "direct_policy",
@@ -380,6 +570,34 @@ def _live_candidate_metadata() -> dict[str, Any]:
         "idea_ids": ["live_opencode_smoke_idea"],
         "selector_decision_id": "live_opencode_smoke_selector",
         "artifact_output_dir": "candidates/live_opencode_smoke",
+    }
+
+
+def _hello_world_candidate_metadata() -> dict[str, Any]:
+    return {
+        "family": "direct_policy",
+        "representation": "hello_world_program",
+        "policy_search_representation": "direct_policy",
+        "hypothesis": "Live OpenCode smoke writes a hello-world program only.",
+        "mdp_declaration": {
+            "state_variables": {"reads": [], "changes": []},
+            "decision_variables": {"emits": [], "changes": []},
+            "exogenous_information": {"reads": [], "changes": []},
+            "transition_function": {"reads": [], "changes": []},
+            "objective_function": {
+                "training_proxy": None,
+                "final_metric": "mean_total_cost",
+                "changes": [],
+            },
+        },
+        "allowed_imports": ["math"],
+        "mutation_scope": ["smoke_program"],
+        "device": "cpu",
+        "budgets": {"timeout_sec": 30, "memory_bytes": -1, "device": "cpu"},
+        "task_packet_id": _HELLO_WORLD_TASK_PACKET_ID,
+        "idea_ids": ["live_opencode_hello_world_smoke_idea"],
+        "selector_decision_id": "live_opencode_hello_world_smoke_selector",
+        "artifact_output_dir": "candidates/live_opencode_hello_world_smoke",
     }
 
 
@@ -417,6 +635,41 @@ class CandidatePolicy:
             dtype=torch.float32,
             device=observation.device,
         )
+```
+
+`candidate_metadata.json` must contain this JSON object:
+
+```json
+{metadata_json}
+```
+
+Do not import simulator, evaluator, filesystem, process, network, random, or
+configuration modules. Do not read `.env`. Do not change simulator semantics.
+"""
+
+
+def _hello_world_prompt() -> str:
+    metadata_json = json.dumps(_hello_world_candidate_metadata(), indent=2, sort_keys=True)
+    return f"""# Live OpenCode Hello World Smoke
+
+Write exactly these candidate-local outputs and do not edit any other files:
+
+1. `{_HELLO_WORLD_PROGRAM_PATH}` at the workspace root
+2. `candidate_metadata.json` at the workspace root
+3. optional `notes.md`
+
+`{_HELLO_WORLD_PROGRAM_PATH}` must contain this Python program:
+
+```python
+{_HELLO_WORLD_MARKER} = True
+
+
+def main() -> None:
+    print("hello world")
+
+
+if __name__ == "__main__":
+    main()
 ```
 
 `candidate_metadata.json` must contain this JSON object:
@@ -491,7 +744,9 @@ def _sha256_text(text: str) -> str:
 
 __all__ = [
     "LiveNatOpenCodeSmokeResult",
+    "LiveOpenCodeHelloWorldSmokeResult",
     "LiveOpenCodeSmokeResult",
     "run_live_nat_opencode_smoke",
+    "run_live_opencode_hello_world_smoke",
     "run_live_opencode_smoke",
 ]
