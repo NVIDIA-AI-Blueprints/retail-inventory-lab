@@ -235,15 +235,16 @@ def write_idea_record(
     hidden_seed_ids: Iterable[int] = (),
 ) -> Path:
     """Write one idea and append its compact index entry."""
+    relative_path = idea_record_path(idea)
     path = store.write_json(
-        idea_record_path(idea),
+        relative_path,
         idea,
         hidden_seed_ids=hidden_seed_ids,
         scan_for_seed_leaks=True,
     )
     store.append_jsonl(
         "ideas/index.jsonl",
-        idea_index_entry(idea, path),
+        idea_index_entry(idea, relative_path),
         hidden_seed_ids=hidden_seed_ids,
         scan_for_seed_leaks=True,
     )
@@ -258,16 +259,22 @@ def write_idea_records(
 ) -> list[Path]:
     """Write ideas and refresh the run-local idea index."""
     paths: list[Path] = []
+    relative_paths: list[Path] = []
     for idea in ideas:
+        relative_path = idea_record_path(idea)
         path = store.write_json(
-            idea_record_path(idea),
+            relative_path,
             idea,
             hidden_seed_ids=hidden_seed_ids,
             scan_for_seed_leaks=True,
         )
         paths.append(path)
+        relative_paths.append(relative_path)
 
-    index_entries = [idea_index_entry(idea, path) for idea, path in zip(ideas, paths, strict=True)]
+    index_entries = [
+        idea_index_entry(idea, relative_path)
+        for idea, relative_path in zip(ideas, relative_paths, strict=True)
+    ]
     store.write_json(
         "ideas/index.json",
         {"schema_version": 1, "ideas": index_entries},

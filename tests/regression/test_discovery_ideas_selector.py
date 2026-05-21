@@ -323,6 +323,26 @@ def test_indexed_idea_records_resolve_relative_paths_under_run_root(
     assert paths == [run_ideas_dir / target_name]
 
 
+def test_idea_index_paths_are_run_relative_for_relative_run_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    run_dir = Path("artifacts/discovery/ts1_run")
+    store = DiscoveryArtifactStore(run_dir)
+    idea = _idea("idea_relative_run_dir", tag="relative_run_dir")
+
+    written_paths = write_idea_records(store, [idea], hidden_seed_ids=[999_991])
+
+    index_path = run_dir / "ideas" / "index.jsonl"
+    entry = json.loads(index_path.read_text(encoding="utf-8"))
+    loaded_ideas, loaded_paths = _load_indexed_idea_records(run_dir, index_path)
+    assert entry["path"] == f"ideas/{idea.idea_id}.json"
+    assert written_paths == [run_dir / "ideas" / f"{idea.idea_id}.json"]
+    assert [loaded.idea_id for loaded in loaded_ideas] == [idea.idea_id]
+    assert loaded_paths == written_paths
+
+
 def _write_yaml(path: Path, payload: dict) -> Path:
     path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
     return path

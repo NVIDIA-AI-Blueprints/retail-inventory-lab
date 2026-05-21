@@ -1,0 +1,172 @@
+---
+name: run-discovery-workflow-and-repair-errors
+description: Run the README.md "Runnable discovery commands" sequence end-to-end and, when any command fails, delegate the fix to a sub-agent terminal-error-fix run so the parent context window stays clean. After every successful fix, restart the sequence from the first command and continue until the entire sequence completes. Use when the user invokes `/run-discovery-workflow-and-repair-errors`, or asks to execute the README discovery commands while auto-repairing terminal errors.
+disable-model-invocation: true
+---
+
+# Run Discovery Workflow and Repair Errors
+
+User intent (verbatim):
+
+> the README.md file contains a section Runnable discovery commands: which has a
+> bunch of discovery commands that should be run in sequence. Run the commands
+> in the given sequence. If there is an error run the terminal-error-fix skill
+> to fix the bug. Run the terminal-error-fix skill with a sub-agent to ensure
+> the context window doesn't get bloated. Once the bug is fixed start at the
+> beggining of the commands and run them again. Continue this process until you
+> are able to execute all the commands in sequence that are in the Runnable
+> discovery commands. Ask any clarifying questions before getting started. If
+> you get stuck and need advice ask questions don't assume. Questions should
+> only be about code or architecture, if there is a candidate you need to
+> select just select one option without my input.
+
+Inventory-lab governance still applies on every repair: do not soften
+simulator, discovery, GPU, seed, artifact, or wrapper contracts to make a
+command exit zero. The terminal-error-fix sub-agent enforces this; the parent
+must not undercut it.
+
+## Step 1. Load governing context
+
+Read in order:
+
+1. `docs/agent_governance.md`.
+2. The `## Multi-Agent Policy Discovery` section of `README.md`, specifically
+   the fenced bash block under **"Runnable discovery commands:"**. That block
+   is the AUTHORITATIVE command sequence. Do not hardcode the sequence into
+   this skill; re-read it every run so README edits propagate.
+
+If the section is missing or the fenced bash block does not parse, stop and
+ask the user.
+
+## Step 2. Resolve the command sequence
+
+Walk the bash block top-to-bottom. Each `uv run inventory-lab ...` invocation
+and the inline `DISCOVERY_CANDIDATE_NODE_ID=$(...)` shell assignment is one
+"step". Comments (`# ...`) mark step boundaries; preserve original order.
+
+### `discover-plan-candidates --interactive` adaptation
+
+The README's `discover-plan-candidates` step passes `--interactive`, which
+prompts on stdin for explicit idea selection (`_interactive_idea_ids` in
+`src/inventory_lab/cli.py`). That will hang under this skill. Adapt the step:
+
+1. Drop `--interactive` from the command line.
+2. Read the FIRST line of `artifacts/discovery/ts1_run/ideas/index.jsonl`,
+   parse its `idea_id`, and append exactly one `--idea-id <id>` to the
+   command. Do not pass multiple `--idea-id` flags even though the CLI option
+   is repeatable.
+3. If `index.jsonl` does not exist yet (e.g., `discover-suggest` has not
+   produced it), run `discover-plan-candidates` without `--interactive` and
+   without `--idea-id`. NAT will select ideas. If that downstream step then
+   fails, the repair loop in Step 4 handles it.
+
+No other commands in the README need adaptation. Run everything else verbatim,
+including `--resume` on `discover-run` and `--gate ts2_scaled_stress` on the
+finalist stress evaluation.
+
+### Candidate selection autonomy
+
+Whenever the workflow surfaces multiple candidate options (idea IDs, node
+IDs, gate names, etc.), select exactly ONE option — the first available —
+and proceed. Do not pass multiple values, do not fan out, and do not ask the
+user. Architecture and code questions still go to the user (Step 8).
+
+## Step 3. Execute the sequence
+
+Initialize:
+
+```
+attempt = 1
+MAX_ATTEMPTS = 5
+```
+
+For each attempt, run the resolved sequence in order from the repo root:
+
+- Use the Shell tool, working directory at the repo root.
+- The `DISCOVERY_CANDIDATE_NODE_ID=$(...)` line, the `discover-promote` step,
+  and the `discover-human-decision` step must share a shell session so the
+  variable is available. Chain them in one Shell call with `&&`, or run them
+  sequentially in the same persistent shell.
+- After each Shell call, inspect the exit code:
+  - Exit code `0` and no fatal stderr: continue to the next step.
+  - Non-zero exit code: go to Step 4.
+- Treat an empty `DISCOVERY_CANDIDATE_NODE_ID` after the python `-c` line as a
+  failure (no candidate produced); fall through to Step 4.
+
+If every step in the resolved sequence exits zero in a single attempt, go to
+Step 6.
+
+## Step 4. Delegate the fix to a sub-agent
+
+When a step fails:
+
+1. Capture the failing command exactly as run, the exit code, the cwd, and
+   the last ~50 lines of stdout/stderr.
+2. Increment `attempt`. If `attempt > MAX_ATTEMPTS`, jump to Step 7.
+3. Launch ONE `generalPurpose` sub-agent (Task tool, foreground, not
+   background). The sub-agent prompt must:
+   - State that the parent is iterating the README "Runnable discovery
+     commands" sequence and a step just failed.
+   - Instruct it to read and follow
+     `.cursor/skills/terminal-error-fix/SKILL.md` end to end (Steps 1-8).
+   - Pre-populate the failing command, cwd, exit code, and the captured
+     output tail so the sub-agent does not need to scan the terminals folder.
+   - Forbid `git commit`, `git push`, or PR creation.
+   - Require a short structured report back: root cause (one line), files
+     changed (paths only), regression test added (path/name), rerun result
+     (exit code), and any `PARTIALLY VALIDATED` flag.
+4. When the sub-agent returns, record only its structured report. Do not paste
+   its full transcript into the parent context.
+
+If the sub-agent reports that the failure is an environment issue it cannot
+fix (no GPU, missing dependency outside repo scope, etc.) and that no code
+change was made, jump to Step 7.
+
+## Step 5. Restart from the beginning
+
+After a successful sub-agent fix, return to Step 3 and re-run the resolved
+sequence from the first command. Do not skip already-passed steps; the user's
+intent is to confirm the whole sequence is green in a single uninterrupted
+run. Partial artifacts from prior attempts are acceptable because the
+discovery commands write deterministic outputs to known paths.
+
+If the README's "Runnable discovery commands" section was edited by the fix,
+re-resolve the sequence (Step 2) before re-running.
+
+## Step 6. Success report
+
+When the full sequence exits zero in one attempt, report to the user:
+
+- Total attempts taken and a one-line summary of each repair sub-agent's root
+  cause + files changed.
+- The artifact tree produced under `artifacts/discovery/ts1_run/` (top-level
+  paths, e.g. `baseline/`, `ideas/`, `selector/`, `task_packets/`,
+  `evaluations/`, `human_decisions/`).
+- Reminder: this skill does not commit. Ask the user before staging or
+  committing.
+
+## Step 7. Stop on cap or unfixable failure
+
+If `attempt > MAX_ATTEMPTS` or the sub-agent reported an unfixable failure:
+
+- Print the last failing command, exit code, and the captured output tail.
+- Summarize each prior repair attempt: root cause, files changed, why the
+  sequence still failed afterward.
+- Ask the user how to proceed. Do not silently retry past the cap.
+
+## Step 8. When to ask the user
+
+Ask a code or architecture question only when blocked. Acceptable triggers:
+
+- The README "Runnable discovery commands" block is missing, malformed, or
+  ambiguous and Step 2 cannot resolve a sequence.
+- A failure straddles two contracts (e.g., simulator + discovery) and only
+  the user can pick which side to repair.
+- A sub-agent reports two distinct candidate root causes with comparable
+  evidence and you must pick one to apply.
+
+Never ask:
+
+- Which idea / node / candidate to choose — pick the first one.
+- Whether to proceed to the next command — proceed.
+- Whether to retry after a fix — retry.
