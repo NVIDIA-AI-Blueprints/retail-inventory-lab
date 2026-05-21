@@ -370,6 +370,8 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert result.prompt_path.exists()
     assert result.prompt_metadata_path is not None
     assert result.prompt_metadata_path.exists()
+    assert result.candidate_evidence_pack_path is not None
+    assert result.candidate_evidence_pack_path.exists()
     assert result.analysis_summary_path is not None
     assert result.analysis_summary_path.exists()
     assert result.solution_database_path is not None
@@ -404,6 +406,19 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert summary["planning_artifacts"]["selector_decision_path"] == str(
         result.selector_decision_path
     )
+    assert summary["planning_artifacts"]["candidate_evidence_pack_path"] == str(
+        result.candidate_evidence_pack_path
+    )
+    assert (
+        summary["planning_artifacts"]["candidate_evidence_pack_artifact_id"]
+        == "candidate_evidence/candidate_evidence_pack.json"
+    )
+    assert (
+        summary["planning_artifacts"]["candidate_evidence_budget_report"][
+            "candidate_evidence_pack"
+        ]["raw_source_count"]
+        == 100
+    )
     assert summary["task_packet_artifacts"]["task_packet_path"] == str(result.task_packet_path)
     assert summary["task_packet_artifacts"]["prompt_path"] == str(result.prompt_path)
     assert summary["analysis_artifacts"]["analysis_summary_path"] == str(
@@ -425,6 +440,12 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert manifest["seeds"]["promotion"]["seed_ids"] == "<hidden>"
     assert manifest["artifacts"]["run_summary"] == str(result.summary_path)
     assert manifest["prompts_traces_reports"]["prompt_path"] == str(result.prompt_path)
+    assert manifest["prompts_traces_reports"]["candidate_evidence_pack_path"] == str(
+        result.candidate_evidence_pack_path
+    )
+    assert manifest["artifacts"]["candidate_evidence_pack"] == str(
+        result.candidate_evidence_pack_path
+    )
     assert manifest["governance_contract"]["ts1_first_ranking_target"] is True
     assert "999991" not in json.dumps(manifest, sort_keys=True)
     assert "999992" not in json.dumps(manifest, sort_keys=True)

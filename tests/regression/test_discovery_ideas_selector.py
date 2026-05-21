@@ -25,8 +25,17 @@ from inventory_lab.discovery.ideas import (
     idea_index_entry,
     write_idea_records,
 )
-from inventory_lab.discovery.models import IdeaRecord, SelectorDecision
+from inventory_lab.discovery.models import (
+    CandidateBudgets,
+    CandidateHashes,
+    CandidateRecord,
+    DiscoveryEvidencePack,
+    DiscoveryScore,
+    IdeaRecord,
+    SelectorDecision,
+)
 from inventory_lab.discovery.planning import run_discover_plan_candidates
+from inventory_lab.discovery.runner import CandidateStore, RunnerNode
 from inventory_lab.discovery.selector import (
     EvidenceBackedSelector,
     SelectorCandidateEvidence,
@@ -488,6 +497,85 @@ def test_large_idea_catalog_planning_input_is_bounded(tmp_path: Path) -> None:
     assert len(set(trace_idea_artifacts)) == 5
 
 
+def test_large_candidate_evidence_pack_planning_input_is_bounded(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    raw = yaml.safe_load(config.read_text(encoding="utf-8"))
+    raw["context_budgets"] = {
+        "idea_catalog": {
+            "max_items": 3,
+            "max_chars_per_item": 256,
+            "max_total_chars": 1400,
+            "max_bytes": 4096,
+        },
+        "candidate_evidence": {
+            "max_items": 10,
+            "max_chars_per_item": 1500,
+            "max_total_chars": 18000,
+            "max_bytes": 65536,
+        },
+    }
+    _write_yaml(config, raw)
+    run_dir = tmp_path / "run"
+    store = DiscoveryArtifactStore(run_dir)
+    write_idea_records(
+        store,
+        [_idea("idea_active", tag="centralized_mlp")],
+        hidden_seed_ids=[999_991],
+    )
+    for idx in range(120):
+        _write_candidate_attempt_for_evidence(
+            run_dir,
+            idx,
+            hidden_seed=999_991,
+            seed_split="promotion" if idx == 119 else "search",
+        )
+
+    plan = run_discover_plan_candidates(
+        config,
+        run_dir=run_dir,
+        idea_budget=1,
+        candidate_budget=2,
+        combine=False,
+        nat_executor=MockNatExecutor(),
+    )
+
+    assert plan.candidate_evidence_pack_path is not None
+    pack = DiscoveryEvidencePack.model_validate(
+        json.loads(plan.candidate_evidence_pack_path.read_text(encoding="utf-8"))
+    )
+    hash_payload = pack.model_dump(mode="json")
+    hash_payload["evidence_pack_hash"] = "pending"
+    expected_hash = hashlib.sha256(
+        json.dumps(hash_payload, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    pack_report = pack.budget_report["candidate_evidence_pack"]
+    assert pack.evidence_pack_hash == expected_hash
+    assert pack_report.raw_source_count == 120
+    assert pack_report.included_count <= 10
+    assert pack_report.omitted_count >= 110
+    assert pack_report.emitted_chars <= pack_report.max_total_chars
+    assert pack_report.emitted_bytes <= pack_report.max_bytes
+    assert plan.candidate_evidence_pack_path.stat().st_size <= pack_report.max_bytes
+    assert all(section.inclusion_reason for section in pack.sections)
+    assert all(section.omitted_count >= 0 for section in pack.sections)
+    assert any(section.source_score_hashes for section in pack.sections)
+    assert any(
+        ref.kind in {"score", "candidate_record", "evaluation_gate_result", "review_record"}
+        for ref in pack.source_artifact_refs
+    )
+    rendered = json.dumps(pack.model_dump(mode="json"), sort_keys=True)
+    assert "999991" not in rendered
+    assert "hidden_promotion" not in rendered
+    trace_inputs = [
+        artifact_id
+        for trace in plan.nat_result.traces
+        for artifact_id in trace.input_artifact_ids
+    ]
+    assert "candidate_evidence/candidate_evidence_pack.json" in trace_inputs
+    assert not any(artifact_id.endswith("/score.json") for artifact_id in trace_inputs)
+    assert not any(artifact_id.endswith("/candidate_record.json") for artifact_id in trace_inputs)
+
+
 def test_idea_index_paths_are_run_relative_for_relative_run_dir(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -518,6 +606,110 @@ def _catalog_entry_for_idea(
         idea,
         relative_path,
         full_record_hash=full_record_hash,
+    )
+
+
+def _write_candidate_attempt_for_evidence(
+    run_dir: Path,
+    idx: int,
+    *,
+    hidden_seed: int,
+    seed_split: str = "search",
+) -> None:
+    candidate_id = f"cand_bulk_{idx:03d}"
+    representation = ["centralized_mlp", "decentralized_mlp", "gnn_policy"][idx % 3]
+    output = run_dir / "evaluations" / candidate_id
+    output.mkdir(parents=True, exist_ok=True)
+    candidate_path = run_dir / "candidates" / f"{candidate_id}.py"
+    candidate_path.parent.mkdir(parents=True, exist_ok=True)
+    candidate_path.write_text("CANDIDATE_METADATA = {}\n", encoding="utf-8")
+    gate_path = output / "gates" / "search.json"
+    gate_path.parent.mkdir(parents=True, exist_ok=True)
+    gate_path.write_text(
+        json.dumps({"gate": "search", "candidate_id": candidate_id}),
+        encoding="utf-8",
+    )
+    review_path = output / "review.json"
+    review_path.write_text(
+        json.dumps({"review": "accepted", "candidate_id": candidate_id}),
+        encoding="utf-8",
+    )
+    score_path = output / "score.json"
+    record_path = output / "candidate_record.json"
+    failed = idx % 11 == 0
+    score = DiscoveryScore(
+        candidate_id=f"eval_{candidate_id}",
+        status="failed" if failed else "passed",
+        metrics={} if failed else {"mean_total_cost": float(idx), "fill_rate": 1.0},
+        seed_split=seed_split,  # type: ignore[arg-type]
+        scenario="baseline_structure",
+        failure_category="timeout" if failed else None,
+        failure_reason=(
+            f"hidden seed {hidden_seed} should stay out"
+            if seed_split == "promotion"
+            else "synthetic timeout"
+            if failed
+            else None
+        ),
+        runtime_sec=float(idx + 1),
+        peak_memory_bytes=idx + 1,
+        artifacts={
+            "candidate_record": str(record_path),
+            "evaluation_gate_result": str(gate_path),
+            "review_record": str(review_path),
+        },
+    )
+    record = CandidateRecord(
+        candidate_id=f"eval_{candidate_id}",
+        family="direct_policy",
+        representation=representation,
+        policy_search_representation=representation,
+        hypothesis=f"{candidate_id} hypothesis " + ("x" * 200),
+        hashes=CandidateHashes(
+            candidate_code=f"code_hash_{idx}",
+            candidate_config=f"config_hash_{idx}",
+            resolved_config=f"resolved_hash_{idx}",
+        ),
+        mdp_declaration={},
+        allowed_imports=["torch"],
+        mutation_scope=["candidate_policy", "candidate_config"],
+        budgets=CandidateBudgets(timeout_sec=5, memory_bytes=-1, device="cpu"),
+        prompt_summary="Promotion seed IDs are withheld.",
+        artifact_paths={
+            "score": str(score_path),
+            "candidate_snapshot": str(candidate_path),
+            "review_record": str(review_path),
+        },
+    )
+    score_path.write_text(
+        json.dumps(score.model_dump(mode="json"), sort_keys=True),
+        encoding="utf-8",
+    )
+    record_path.write_text(
+        json.dumps(record.model_dump(mode="json"), sort_keys=True),
+        encoding="utf-8",
+    )
+    CandidateStore(run_dir, resume=True).upsert(
+        RunnerNode(
+            node_id=candidate_id,
+            sequence=idx,
+            generation=0,
+            candidate_ref=str(candidate_path),
+            source_kind="template",
+            family="direct_policy",
+            representation=representation,
+            policy_search_representation=representation,
+            mutation_kind="seed" if idx < 3 else "param_mutation",
+            diversity_key=representation,
+            hypothesis=f"{candidate_id} hypothesis",
+            status="failed" if failed else "passed",
+            primary_metric=None if failed else float(idx),
+            failure_category="timeout" if failed else None,
+            failure_reason="synthetic timeout" if failed else None,
+            score_path=str(score_path),
+            candidate_record_path=str(record_path),
+            run_dir=str(output),
+        )
     )
 
 

@@ -380,6 +380,7 @@ Discovery outputs include:
 - `baseline/baseline_evidence_pack.json`
 - immutable `ideas/*.json` archives and the live `ideas/index.jsonl` catalog
 - `selector/*.json`
+- `candidate_evidence/candidate_evidence_pack.json`
 - `prompts/*.md` and `prompts/*.json`
 - `task_packets/*.json`
 - `reviews/*.json`

@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 2 - Bounded Candidate Evidence Memory
+**Current Phase:** Phase 3 - Context-Pack Planning Flow
 
 **Status:** pending
 
-**Next Phase:** Phase 3 - Context-Pack Planning Flow
+**Next Phase:** Phase 4 - Prompt And Task Packet Compaction
 
-**Approval Gate:** Phase 2 is pending. It may be launched by explicit human
-approval or by a parent `/implement-whole-plan` coordinator; this Phase 1
+**Approval Gate:** Phase 3 is pending. It may be launched by explicit human
+approval or by a parent `/implement-whole-plan` coordinator; this Phase 2
 closeout does not start it.
 
 This roadmap fixes discovery LLM context growth by separating append-only
@@ -205,7 +205,7 @@ changing behavior.
 **Goal:** Replace raw all-candidate artifact fan-in with deterministic evidence
 summaries.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

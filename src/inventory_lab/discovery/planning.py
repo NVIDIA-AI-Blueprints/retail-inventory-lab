@@ -6,12 +6,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from inventory_lab.config.discovery import DiscoveryContextBudgetConfig
+
 from .artifacts import DiscoveryArtifactStore, read_json_artifact
 from .combination import (
     IdeaCombinationPlan,
     load_latest_combination_plan,
 )
 from .evaluator import load_discovery_config, load_seed_bundle
+from .evidence_memory import CandidateEvidenceMemory, CandidateEvidencePackBuildResult
 from .ideas import IdeaCatalog, IdeaCatalogSelection
 from .models import CodingTaskPacket, IdeaRecord, SelectorDecision
 from .nat_runner import (
@@ -20,10 +23,7 @@ from .nat_runner import (
     NatWorkflowExecutorProtocol,
 )
 from .runner import CandidateStore
-from .selector import (
-    candidate_evidence_from_runner_node,
-    load_latest_selector_decision,
-)
+from .selector import load_latest_selector_decision
 from .task_packets import TaskPacketArtifactBundle
 
 
@@ -41,6 +41,9 @@ class DiscoveryPlanCandidatesResult:
     nat_result: NatWorkflowExecutionResult
     interactive_selection_path: Path | None = None
     idea_catalog_budget_report: dict[str, Any] | None = None
+    candidate_evidence_pack_path: Path | None = None
+    candidate_evidence_pack_artifact_id: str | None = None
+    candidate_evidence_budget_report: dict[str, Any] | None = None
 
 
 def run_discover_plan_candidates(
@@ -73,8 +76,12 @@ def run_discover_plan_candidates(
         context_budget=discovery_config.context_budgets.get("idea_catalog"),
     )
     ideas = idea_selection.ideas
-    candidates = _candidate_evidence(run_dir)
-    input_artifact_ids = _input_artifact_ids(run_dir, idea_selection, candidates)
+    candidate_evidence = _candidate_evidence_pack(
+        run_dir,
+        discovery_config=discovery_config,
+        hidden_seed_ids=hidden_seed_ids,
+    )
+    input_artifact_ids = _input_artifact_ids(idea_selection, candidate_evidence)
     executor = nat_executor or NatWorkflowExecutor()
     nat_result = executor.run(
         nat_workflow_config or Path("configs/discovery/nat/plan_candidates.yaml"),
@@ -98,6 +105,12 @@ def run_discover_plan_candidates(
             "user_preference_tags": user_preference_tags or [],
             "baseline_pack": str(baseline_pack) if baseline_pack is not None else None,
             "idea_catalog_budget_report": idea_selection.budget_report,
+            "candidate_evidence_pack_id": candidate_evidence.evidence_pack.evidence_pack_id,
+            "candidate_evidence_pack_hash": (
+                candidate_evidence.evidence_pack.evidence_pack_hash
+            ),
+            "candidate_evidence_pack_path": candidate_evidence.evidence_pack_artifact_id,
+            "candidate_evidence_budget_report": candidate_evidence.budget_report,
         },
     )
     decision = _require_nat_selector_decision(run_dir)
@@ -127,6 +140,9 @@ def run_discover_plan_candidates(
         interactive_selection_path=interactive_selection_path,
         idea_catalog_budget_report=idea_selection.budget_report,
         nat_result=nat_result,
+        candidate_evidence_pack_path=candidate_evidence.evidence_pack_path,
+        candidate_evidence_pack_artifact_id=candidate_evidence.evidence_pack_artifact_id,
+        candidate_evidence_budget_report=candidate_evidence.budget_report,
     )
 
 
@@ -154,26 +170,39 @@ def _selected_ideas(
     return selection
 
 
-def _candidate_evidence(run_dir: Path) -> list[Any]:
+def _candidate_evidence_pack(
+    run_dir: Path,
+    *,
+    discovery_config: Any,
+    hidden_seed_ids: list[int],
+) -> CandidateEvidencePackBuildResult:
     store_path = run_dir / "candidate_store.json"
-    if not store_path.exists():
-        return []
-    store = CandidateStore(run_dir, resume=True)
-    return [candidate_evidence_from_runner_node(node) for node in store.nodes if node.evaluated]
+    nodes = [] if not store_path.exists() else list(CandidateStore(run_dir, resume=True).nodes)
+    budget = discovery_config.context_budgets.get("candidate_evidence") or (
+        DiscoveryContextBudgetConfig(
+            max_items=32,
+            max_chars_per_item=1500,
+            max_total_chars=20000,
+            max_bytes=96 * 1024,
+        )
+    )
+    memory = CandidateEvidenceMemory(
+        budget=budget,
+        candidate_visible_seed_splits=discovery_config.seeds.candidate_visible_splits,
+    )
+    return memory.build_and_write(
+        run_dir=run_dir,
+        nodes=nodes,
+        hidden_seed_ids=hidden_seed_ids,
+    )
 
 
 def _input_artifact_ids(
-    run_dir: Path,
     idea_selection: IdeaCatalogSelection,
-    candidates: list[Any],
+    candidate_evidence: CandidateEvidencePackBuildResult,
 ) -> list[str]:
-    ids: list[str] = []
-    store_path = run_dir / "candidate_store.json"
-    if store_path.exists():
-        ids.append(str(store_path))
+    ids: list[str] = [candidate_evidence.evidence_pack_artifact_id]
     ids.extend(idea_selection.artifact_ids)
-    for candidate in candidates:
-        ids.extend(candidate.artifact_ids)
     return sorted(dict.fromkeys(ids))
 
 

@@ -161,6 +161,10 @@ Bounded working context is defined by `DiscoveryEvidencePack` and
 `DiscoveryContextPack` in
 `docs/algorithmic-discovery/discovery-subsystem.md`; NAT workflows consume those
 hash-addressed, seed-redacted packs instead of globbing raw historical archives.
+Planning workflows receive a single
+`candidate_evidence/candidate_evidence_pack.json` reference for prior candidate
+memory. They do not pass unbounded per-candidate score or record paths as NAT
+input artifact IDs.
 
 ### `BaselineEvidencePack`
 

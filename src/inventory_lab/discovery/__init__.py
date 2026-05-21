@@ -17,6 +17,7 @@ from .combination import (
 )
 from .constants import OPENCODE_REQUIRED_CODING_PROFILE, REQUIRED_REVIEW_AGENT_PROFILE
 from .evaluator import DiscoveryEvaluateResult, map_training_failure, run_discover_evaluate
+from .evidence_memory import CandidateEvidenceMemory, CandidateEvidencePackBuildResult
 from .experiment_tree import (
     AutomatedReviewReport,
     ExperimentClaim,
@@ -144,6 +145,8 @@ __all__ = [
     "AutomatedReviewReport",
     "BaselineEvidencePack",
     "CandidateContext",
+    "CandidateEvidenceMemory",
+    "CandidateEvidencePackBuildResult",
     "CandidatePolicy",
     "CandidateRecord",
     "CandidateWorkspaceOutputSummary",

@@ -495,6 +495,19 @@ candidate-visible aggregate fields. Promotion seed IDs, hidden stress config
 paths, and per-seed promotion traces must never appear in evidence packs used
 by planning or analysis agents.
 
+Phase 2 implements candidate planning evidence with `CandidateEvidenceMemory`.
+It deterministically builds one run-local
+`candidate_evidence/candidate_evidence_pack.json` artifact instead of passing
+every evaluated candidate score or record path to NAT planning. The pack
+summarizes elites, diverse alternatives, near misses, failures, and recent
+attempts under the configured `candidate_evidence` context budget. Each section
+records inclusion reason, omitted counts, emitted chars/bytes, and compact
+score/record hash references for included candidates. Full evaluator score,
+gate, review, manifest, candidate snapshot, and candidate-record artifacts
+remain in the archive for audit and rerun; planning receives only the bounded
+evidence-pack artifact ID. Promotion-split scores are excluded from planning
+packs, and hidden promotion seed IDs or hidden stress paths fail redaction.
+
 ### `DiscoveryContextPack`
 
 `DiscoveryContextPack` is the typed boundary between append-only archives and

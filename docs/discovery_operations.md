@@ -62,6 +62,9 @@ Before resuming, inspect:
   list, failures, prompts, traces, reports, and validation commands;
 - `ideas/index.jsonl` for the live idea catalog; planning uses active,
   hash-verified index entries and ignores stale `ideas/idea_*.json` archives;
+- `candidate_evidence/candidate_evidence_pack.json` for bounded candidate
+  memory; planning NAT traces should cite this pack rather than every
+  per-candidate score or record path;
 - `search_controller.json` for stop conditions, batch decisions, and gate
   requests;
 - `throughput_summary.json` for failure rate, timeout rate, GPU visibility, and
