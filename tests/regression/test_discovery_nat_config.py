@@ -1970,6 +1970,58 @@ def test_live_nat_executor_invokes_materialized_native_config(tmp_path: Path) ->
     assert native["workflow"]["_type"] == "inventory_lab_discovery_workflow"
 
 
+def test_live_nat_executor_loads_dotenv_credentials_without_serializing_secret(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("inf_key", raising=False)
+    secret_value = "nvapi-dotenv-secret"
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"inf_key={secret_value}\n", encoding="utf-8")
+    capture_path = tmp_path / "capture.json"
+    fake_nat = tmp_path / "nat"
+    fake_nat.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json\n"
+        "import os\n"
+        "import sys\n"
+        "from pathlib import Path\n"
+        "Path(os.environ['INVENTORY_LAB_TEST_CAPTURE']).write_text(json.dumps({\n"
+        "    'argv': sys.argv,\n"
+        "    'credential_loaded': os.environ.get('inf_key') == 'nvapi-dotenv-secret',\n"
+        "}))\n"
+        "sys.exit(7)\n",
+        encoding="utf-8",
+    )
+    fake_nat.chmod(0o755)
+    executor = NatWorkflowExecutor(
+        nat_command=str(fake_nat),
+        env={"INVENTORY_LAB_TEST_CAPTURE": str(capture_path)},
+        credential_env_file=env_file,
+    )
+
+    with pytest.raises(NatWorkflowExecutionError) as exc_info:
+        executor.run(
+            NAT_CONFIG_DIR / "suggest.yaml",
+            run_dir=tmp_path / "run",
+            input_artifact_ids=["baseline/baseline_evidence_pack.json"],
+            output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+            proposed_command_or_task="discover-suggest",
+        )
+
+    captured = json.loads(capture_path.read_text(encoding="utf-8"))
+    argv = captured["argv"]
+    native_config_path = Path(argv[argv.index("--config_file") + 1])
+    native_text = native_config_path.read_text(encoding="utf-8")
+    native = yaml.safe_load(native_text)
+
+    assert captured["credential_loaded"] is True
+    assert native["llms"]["hypothesis_agent"]["api_key"] == "${inf_key}"
+    assert secret_value not in native_text
+    assert secret_value not in json.dumps(argv)
+    assert secret_value not in str(exc_info.value)
+
+
 def test_nat_trace_record_round_trips_and_seed_scan_fails_closed(tmp_path: Path) -> None:
     config = load_nat_workflow_config(NAT_CONFIG_DIR / "suggest.yaml")
     store = DiscoveryArtifactStore(tmp_path)

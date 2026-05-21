@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import os
@@ -79,10 +80,12 @@ class NatWorkflowExecutor:
         nat_command: str | None = None,
         cwd: Path | None = None,
         env: dict[str, str] | None = None,
+        credential_env_file: Path | None = Path(".env"),
     ) -> None:
         self.nat_command = nat_command or "nat"
         self.cwd = cwd
         self.env = env
+        self.credential_env_file = credential_env_file
 
     def run(
         self,
@@ -118,6 +121,11 @@ class NatWorkflowExecutor:
         env = dict(os.environ)
         if self.env:
             env.update(self.env)
+        env = _env_with_credentials_from_file(
+            config,
+            env=env,
+            env_file=_resolve_credential_env_file(self.cwd, self.credential_env_file),
+        )
         nat_env = {
             "INVENTORY_LAB_DISCOVERY_RUN_DIR": str(run_dir),
             "INVENTORY_LAB_NAT_INPUT": json.dumps(payload, sort_keys=True),
@@ -206,6 +214,64 @@ def _existing_trace_count(config: NatWorkflowConfig, run_dir: Path) -> int:
     if not trace_path.exists():
         return 0
     return sum(1 for line in trace_path.read_text(encoding="utf-8").splitlines() if line.strip())
+
+
+def _resolve_credential_env_file(cwd: Path | None, env_file: Path | None) -> Path | None:
+    if env_file is None:
+        return None
+    if env_file.is_absolute():
+        return env_file
+    return (cwd or Path.cwd()) / env_file
+
+
+def _env_with_credentials_from_file(
+    config: NatWorkflowConfig,
+    *,
+    env: dict[str, str],
+    env_file: Path | None,
+) -> dict[str, str]:
+    if env_file is None:
+        return env
+    missing_names = sorted(
+        {
+            profile.credential_env
+            for profile in config.llms.values()
+            if profile.credential_env and not env.get(profile.credential_env)
+        }
+    )
+    if not missing_names or not env_file.exists():
+        return env
+    loaded = _load_dotenv_values(env_file, missing_names)
+    if not loaded:
+        return env
+    updated = dict(env)
+    for name, value in loaded.items():
+        if value:
+            updated[name] = value
+    return updated
+
+
+def _load_dotenv_values(env_file: Path, names: list[str]) -> dict[str, str]:
+    wanted = set(names)
+    values: dict[str, str] = {}
+    for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line.removeprefix("export ").lstrip()
+        name, raw_value = line.split("=", 1)
+        name = name.strip()
+        if name not in wanted:
+            continue
+        value = raw_value.strip()
+        if value and value[0] in {"'", '"'}:
+            try:
+                value = ast.literal_eval(value)
+            except (SyntaxError, ValueError):
+                value = value.strip("'\"")
+        values[name] = value
+    return values
 
 
 def nat_package_available() -> bool:

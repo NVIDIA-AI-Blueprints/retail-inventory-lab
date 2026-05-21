@@ -51,10 +51,10 @@ prompts on stdin for explicit idea selection (`_interactive_idea_ids` in
 `src/inventory_lab/cli.py`). That will hang under this skill. Adapt the step:
 
 1. Drop `--interactive` from the command line.
-2. Read the FIRST line of `artifacts/discovery/ts1_run/ideas/index.jsonl`,
-   parse its `idea_id`, and append exactly one `--idea-id <id>` to the
-   command. Do not pass multiple `--idea-id` flags even though the CLI option
-   is repeatable.
+2. Parse `artifacts/discovery/ts1_run/ideas/index.jsonl` and pick exactly
+   ONE `idea_id` using the simplicity rule below. Append a single
+   `--idea-id <id>` flag. Do not pass multiple `--idea-id` flags even though
+   the CLI option is repeatable.
 3. If `index.jsonl` does not exist yet (e.g., `discover-suggest` has not
    produced it), run `discover-plan-candidates` without `--interactive` and
    without `--idea-id`. NAT will select ideas. If that downstream step then
@@ -64,12 +64,33 @@ No other commands in the README need adaptation. Run everything else verbatim,
 including `--resume` on `discover-run` and `--gate ts2_scaled_stress` on the
 finalist stress evaluation.
 
-### Candidate selection autonomy
+### Candidate selection autonomy: simplest-for-testing rule
 
 Whenever the workflow surfaces multiple candidate options (idea IDs, node
-IDs, gate names, etc.), select exactly ONE option — the first available —
-and proceed. Do not pass multiple values, do not fan out, and do not ask the
-user. Architecture and code questions still go to the user (Step 8).
+IDs, gate names, etc.), select exactly ONE option and proceed. Do not pass
+multiple values, do not fan out, and do not ask the user. Bias selection
+toward the SIMPLEST option that exercises the command — the goal is to keep
+the test loop fast and reduce the surface area where failures can originate.
+
+Apply this priority order, picking the first non-empty tier:
+
+1. Closed-form / non-trainable policies: ideas whose `novelty_diversity_tag`
+   contains `base_stock`, `s_s`, `ss_policy`, or any `builtin:` candidate
+   referenced by the README (e.g. `builtin:no_order`). These need no
+   training, so a failure is almost certainly a real bug, not a training
+   artifact.
+2. Centralized neural baselines: tags containing `centralized_mlp` or
+   `mlp_policy` (single network, simplest neural option).
+3. Decentralized neural variants: tags containing `decentralized_mlp`.
+4. Graph neural networks: tags containing `gnn_policy` or `gnn` (most
+   complex, slowest to evaluate; last resort).
+5. None of the above match: pick the FIRST line of the relevant index
+   (`index.jsonl`, `candidate_store.json`, etc.) deterministically.
+
+Within a tier, break ties by lexicographic `idea_id` / `node_id` so
+selection is reproducible across reruns.
+
+Architecture and code questions still go to the user (Step 8).
 
 ## Step 3. Execute the sequence
 
