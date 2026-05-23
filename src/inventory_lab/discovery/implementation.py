@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from inventory_lab.config.discovery import GateExecutionMode
+
 from .artifacts import DiscoveryArtifactStore, read_json_artifact
 from .evaluator import load_discovery_config, load_seed_bundle, run_discover_evaluate
 from .models import CodingTaskPacket, OpenCodeJobManifest
@@ -56,6 +58,7 @@ def run_discover_implement_candidate(
     task_packet: str | Path,
     gate_name: str | None = None,
     legacy_review_compatibility: bool = False,
+    gate_execution_mode: GateExecutionMode | None = None,
     cascade: bool | None = None,
     nat_workflow_config: Path | None = None,
     nat_executor: NatWorkflowExecutorProtocol | None = None,
@@ -125,6 +128,7 @@ def run_discover_implement_candidate(
         candidate_path=candidate_path,
         gate_name=gate_name,
         legacy_review_compatibility=legacy_review_compatibility,
+        gate_execution_mode=gate_execution_mode,
         cascade=cascade,
     )
     evaluation_skipped_reason: str | None = None
@@ -144,6 +148,7 @@ def run_discover_implement_candidate(
                 output=resolved_run_dir,
                 gate_name=gate_name,
                 legacy_review_compatibility=legacy_review_compatibility,
+                gate_execution_mode=gate_execution_mode,
                 cascade=cascade,
             )
         else:
@@ -262,6 +267,7 @@ def _evaluation_command(
     candidate_path: Path | None,
     gate_name: str | None,
     legacy_review_compatibility: bool,
+    gate_execution_mode: GateExecutionMode | None,
     cascade: bool | None,
 ) -> list[str] | None:
     if candidate_path is None:
@@ -279,7 +285,7 @@ def _evaluation_command(
         command.extend(["--gate", gate_name])
     if legacy_review_compatibility:
         command.append("--legacy-review-compatibility")
-    if cascade is False:
+    if gate_execution_mode == "single_gate" or (gate_execution_mode is None and cascade is False):
         command.append("--single-gate")
     return command
 

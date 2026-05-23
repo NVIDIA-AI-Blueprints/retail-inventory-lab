@@ -237,6 +237,51 @@ class _FakeEvaluator:
         )
 
 
+class _GateModeAwareFakeEvaluator(_FakeEvaluator):
+    def __init__(self) -> None:
+        super().__init__()
+        self.gate_execution_modes: list[str | None] = []
+        self.cascade_values: list[bool | None] = []
+        self.gate_names: list[str | None] = []
+
+    def __call__(
+        self,
+        discovery_config_path: Path,
+        *,
+        candidate: str,
+        output: Path,
+        gate_name: str | None = None,
+        gate_execution_mode: str | None = None,
+        cascade: bool | None = None,
+    ) -> DiscoveryEvaluateResult:
+        self.gate_execution_modes.append(gate_execution_mode)
+        self.cascade_values.append(cascade)
+        self.gate_names.append(gate_name)
+        result = super().__call__(
+            discovery_config_path,
+            candidate=candidate,
+            output=output,
+            gate_name=gate_name,
+        )
+        seed_split = (
+            "promotion"
+            if gate_name == "held_out_promotion" and gate_execution_mode == "single_gate"
+            else "search"
+        )
+        score = result.score.model_copy(update={"seed_split": seed_split})
+        result.score_path.write_text(
+            json.dumps(score.model_dump(mode="json"), sort_keys=True),
+            encoding="utf-8",
+        )
+        return DiscoveryEvaluateResult(
+            score=score,
+            candidate_record=result.candidate_record,
+            run_dir=result.run_dir,
+            score_path=result.score_path,
+            candidate_record_path=result.candidate_record_path,
+        )
+
+
 class _ConcurrentFakeEvaluator:
     def __init__(self, *, delay_sec: float = 0.02) -> None:
         self.calls: list[str] = []
@@ -457,9 +502,7 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert manifest["prompts_traces_reports"]["candidate_evidence_pack_path"] == str(
         result.candidate_evidence_pack_path
     )
-    assert manifest["prompts_traces_reports"]["context_pack_path"] == str(
-        result.context_pack_path
-    )
+    assert manifest["prompts_traces_reports"]["context_pack_path"] == str(result.context_pack_path)
     assert manifest["prompts_traces_reports"]["context_pack_hash"] == result.context_pack_hash
     assert manifest["artifacts"]["candidate_evidence_pack"] == str(
         result.candidate_evidence_pack_path
@@ -617,9 +660,63 @@ def test_runner_records_explicit_hidden_promotion_gate_requests(tmp_path: Path) 
     controller = json.loads(result.search_controller_path.read_text(encoding="utf-8"))
     gate_decision = controller["candidate_decisions"][0]["gate_decision"]
     assert gate_decision["requested_gate"] == "held_out_promotion"
+    assert gate_decision["gate_execution_mode"] == "cascade"
     assert gate_decision["promotion_gate"] is True
     assert gate_decision["promotion_allowed"] is False
     assert controller["promotion_blocking"]["automated_promotion_gates_blocked"] is True
+
+
+def test_runner_single_gate_promotion_request_stores_promotion_score(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path, include_promotion_gate=True)
+    evaluator = _GateModeAwareFakeEvaluator()
+
+    result = run_discovery_runner(
+        config,
+        output=tmp_path / "explicit_single_gate_promotion_runner",
+        max_candidates=1,
+        gate_name="held_out_promotion",
+        gate_execution_mode="single_gate",
+        evaluate_fn=evaluator,
+        nat_executor=MockNatExecutor(),
+    )
+
+    assert evaluator.gate_execution_modes == ["single_gate"]
+    assert evaluator.cascade_values == [False]
+    candidate = result.nodes[0]
+    assert candidate.score_path is not None
+    score = json.loads(Path(candidate.score_path).read_text(encoding="utf-8"))
+    assert score["seed_split"] == "promotion"
+
+    controller = json.loads(result.search_controller_path.read_text(encoding="utf-8"))
+    gate_decision = controller["candidate_decisions"][0]["gate_decision"]
+    assert gate_decision["gate_execution_mode"] == "single_gate"
+    assert controller["gate_execution_mode"] == "single_gate"
+
+    tree_path = tmp_path / "explicit_single_gate_promotion_runner" / "experiment_tree.json"
+    tree = json.loads(tree_path.read_text(encoding="utf-8"))
+    aggregation = [node for node in tree["nodes"] if node["node_type"] == "aggregation"]
+    assert aggregation
+    assert {node["seed_split"] for node in aggregation} == {"promotion"}
+
+
+def test_runner_default_gate_execution_mode_remains_cascade(tmp_path: Path) -> None:
+    evaluator = _GateModeAwareFakeEvaluator()
+
+    result = run_discovery_runner(
+        _discovery_config(tmp_path),
+        output=tmp_path / "default_cascade_runner",
+        max_candidates=1,
+        gate_name="tiny_invariant_rollout",
+        evaluate_fn=evaluator,
+        nat_executor=MockNatExecutor(),
+    )
+
+    assert evaluator.gate_execution_modes == ["cascade"]
+    assert evaluator.cascade_values == [None]
+    summary = json.loads(result.summary_path.read_text(encoding="utf-8"))
+    assert summary["gate_execution_mode"] == "cascade"
 
 
 def test_runner_forwards_cascade_override_to_evaluator(tmp_path: Path) -> None:
@@ -658,6 +755,39 @@ def test_runner_forwards_cascade_override_to_evaluator(tmp_path: Path) -> None:
     )
 
     assert evaluator.cascade_values == [False]
+
+
+def test_runner_process_pool_carries_single_gate_mode(tmp_path: Path) -> None:
+    run_dir = tmp_path / "process_single_gate_runner"
+
+    result = run_discovery_runner(
+        _discovery_config(tmp_path, include_promotion_gate=True, promotion_seeds=[2101]),
+        output=run_dir,
+        max_candidates=1,
+        gate_name="held_out_promotion",
+        gate_execution_mode="single_gate",
+        max_workers=2,
+        nat_executor=MockNatExecutor(),
+    )
+
+    throughput = json.loads(result.throughput_path.read_text(encoding="utf-8"))
+    assert throughput["execution"]["executor_type"] == "process"
+    assert len(result.nodes) == 1
+    assert result.nodes[0].score_path is not None
+    score = json.loads(Path(result.nodes[0].score_path).read_text(encoding="utf-8"))
+    assert score["seed_split"] == "promotion"
+    manifest_path = Path(result.nodes[0].run_dir or "") / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["gate"]["execution_mode"] == "single_gate"
+    journal_events = [
+        json.loads(line) for line in result.journal_path.read_text(encoding="utf-8").splitlines()
+    ]
+    started = [
+        event["payload"]
+        for event in journal_events
+        if event["event_type"] == "candidate_evaluation_started"
+    ]
+    assert started and started[0]["gate_execution_mode"] == "single_gate"
 
 
 def test_runner_uses_configured_automation_policy_budget(tmp_path: Path) -> None:

@@ -576,8 +576,7 @@ class DiscoveryCandidateEvidenceRef(BaseModel):
                 _non_empty_text(value)
         if not self.source_score_hashes and not self.source_record_hashes:
             raise ValueError(
-                "candidate evidence references require source_score_hashes or "
-                "source_record_hashes"
+                "candidate evidence references require source_score_hashes or source_record_hashes"
             )
         return self
 
@@ -1430,6 +1429,7 @@ class ChampionPromotionArtifact(BaseModel):
     validation_commands: list[str]
     failure_modes: list[str]
     risks: list[str]
+    drafting_prose: dict[str, str] = Field(default_factory=dict)
     promotion_findings: list[PromotionFinding] = Field(default_factory=list)
     automated_review: dict[str, Any]
     source_artifacts: dict[str, str]

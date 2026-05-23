@@ -24,6 +24,7 @@ from inventory_lab.config.discovery import (
     DiscoveryConfig,
     DiscoveryGateConfig,
     DiscoverySeedBundleConfig,
+    GateExecutionMode,
 )
 from inventory_lab.config.experiment import ExperimentConfig, load_experiment
 from inventory_lab.envs.actions import NonNegativityMethod
@@ -122,13 +123,22 @@ def run_discover_evaluate(
     output: Path,
     gate_name: str | None = None,
     legacy_review_compatibility: bool = False,
+    gate_execution_mode: GateExecutionMode | None = None,
     cascade: bool | None = None,
 ) -> DiscoveryEvaluateResult:
     """Evaluate one discovery candidate and write score/record artifacts."""
     wall_start = time.perf_counter()
     discovery_config = load_discovery_config(discovery_config_path)
     selected_gate = _select_gate(discovery_config, gate_name)
-    cascade_enabled = discovery_config.cascade.enabled if cascade is None else cascade
+    resolved_gate_execution_mode = _resolve_gate_execution_mode(
+        gate_execution_mode=gate_execution_mode,
+        cascade=cascade,
+    )
+    cascade_enabled = _cascade_enabled(
+        discovery_config,
+        gate_execution_mode=resolved_gate_execution_mode,
+        legacy_cascade=cascade,
+    )
     if cascade_enabled and _should_run_cascade(discovery_config, selected_gate):
         return _run_discover_evaluate_cascade(
             discovery_config_path,
@@ -137,6 +147,7 @@ def run_discover_evaluate(
             output=output,
             target_gate=selected_gate,
             legacy_review_compatibility=legacy_review_compatibility,
+            gate_execution_mode=resolved_gate_execution_mode,
         )
     seed_bundle = load_seed_bundle(_seed_bundle_path(discovery_config, selected_gate.seed_split))
 
@@ -545,6 +556,7 @@ def run_discover_evaluate(
         run_dir=run_dir,
         score=score,
         gate=selected_gate,
+        gate_execution_mode=resolved_gate_execution_mode,
     )
     score.artifacts.setdefault("evaluation_diagnosis", str(diagnosis_path))
     manifest_path = _write_evaluation_manifest(
@@ -557,6 +569,7 @@ def run_discover_evaluate(
         gate=selected_gate,
         score_path=score_path,
         record_path=record_path,
+        gate_execution_mode=resolved_gate_execution_mode,
     )
     score.artifacts.setdefault("manifest", str(manifest_path))
     _write_json(score_path, score.model_dump(mode="json"))
@@ -657,7 +670,8 @@ def load_discovery_config(
     sentinel_budgets = _gate_budgets_with_sentinel(raw)
     if sentinel_budgets:
         compute_path = (
-            Path(compute_config_path) if compute_config_path is not None
+            Path(compute_config_path)
+            if compute_config_path is not None
             else _default_compute_config_path()
         )
         compute = load_compute_config(compute_path)
@@ -680,6 +694,35 @@ def load_seed_bundle(path: Path) -> DiscoverySeedBundleConfig:
     return DiscoverySeedBundleConfig(**raw)
 
 
+def _resolve_gate_execution_mode(
+    *,
+    gate_execution_mode: GateExecutionMode | None,
+    cascade: bool | None,
+) -> GateExecutionMode:
+    """Resolve the typed gate mode while keeping the legacy cascade hook compatible."""
+    if gate_execution_mode is None:
+        return "single_gate" if cascade is False else "cascade"
+    if cascade is not None:
+        cascade_mode: GateExecutionMode = "cascade" if cascade else "single_gate"
+        if cascade_mode != gate_execution_mode:
+            raise ValueError(
+                "gate_execution_mode conflicts with legacy cascade override: "
+                f"{gate_execution_mode!r} vs cascade={cascade!r}"
+            )
+    return gate_execution_mode
+
+
+def _cascade_enabled(
+    discovery_config: DiscoveryConfig,
+    *,
+    gate_execution_mode: GateExecutionMode,
+    legacy_cascade: bool | None,
+) -> bool:
+    if gate_execution_mode == "single_gate":
+        return False
+    return discovery_config.cascade.enabled if legacy_cascade is None else legacy_cascade
+
+
 def _should_run_cascade(config: DiscoveryConfig, target_gate: DiscoveryGateConfig) -> bool:
     cascade_gates = _cascade_target_gates(config, target_gate)
     return len(cascade_gates) > 1
@@ -693,6 +736,7 @@ def _run_discover_evaluate_cascade(
     output: Path,
     target_gate: DiscoveryGateConfig,
     legacy_review_compatibility: bool,
+    gate_execution_mode: GateExecutionMode,
 ) -> DiscoveryEvaluateResult:
     """Run configured gates in order until a hard stop or the target gate passes."""
     cascade_start = time.perf_counter()
@@ -714,7 +758,7 @@ def _run_discover_evaluate_cascade(
             output=gate_run_dir,
             gate_name=gate.name,
             legacy_review_compatibility=legacy_review_compatibility,
-            cascade=False,
+            gate_execution_mode="single_gate",
         )
         final_result = result
         next_gate = cascade_gates[idx + 1] if idx + 1 < len(cascade_gates) else None
@@ -825,6 +869,7 @@ def _run_discover_evaluate_cascade(
         run_dir=run_dir,
         score=final_score,
         gate=target_gate,
+        gate_execution_mode=gate_execution_mode,
     )
     final_score = final_score.model_copy(
         update={
@@ -840,6 +885,7 @@ def _run_discover_evaluate_cascade(
             "schema_version": 1,
             "candidate_id": final_score.candidate_id,
             "target_gate": target_gate.name,
+            "gate_execution_mode": gate_execution_mode,
             "status": final_score.status,
             "primary_metric": final_score.primary_metric,
             "final_seed_split": final_score.seed_split,
@@ -857,6 +903,7 @@ def _run_discover_evaluate_cascade(
         gate=target_gate,
         score_path=score_path,
         record_path=record_path,
+        gate_execution_mode=gate_execution_mode,
     )
     final_score = final_score.model_copy(
         update={"artifacts": {**final_score.artifacts, "manifest": str(manifest_path)}}
@@ -1626,6 +1673,7 @@ def _write_evaluation_diagnosis(
     run_dir: Path,
     score: DiscoveryScore,
     gate: DiscoveryGateConfig,
+    gate_execution_mode: GateExecutionMode,
 ) -> Path:
     comparisons = [comparison.model_dump(mode="json") for comparison in score.baseline_comparisons]
     configured = [
@@ -1651,6 +1699,7 @@ def _write_evaluation_diagnosis(
         "candidate_id": score.candidate_id,
         "gate_name": gate.name,
         "gate_kind": _gate_kind(gate),
+        "gate_execution_mode": gate_execution_mode,
         "status": score.status,
         "seed_split": score.seed_split,
         "scenario": score.scenario,
@@ -1740,6 +1789,7 @@ def _write_evaluation_manifest(
     gate: DiscoveryGateConfig,
     score_path: Path,
     record_path: Path,
+    gate_execution_mode: GateExecutionMode,
 ) -> Path:
     seed_bundle = load_seed_bundle(_seed_bundle_path(discovery_config, gate.seed_split))
     artifact_paths = {
@@ -1748,6 +1798,21 @@ def _write_evaluation_manifest(
         "score": str(score_path),
         "candidate_record": str(record_path),
     }
+    rerun_argv = [
+        "uv",
+        "run",
+        "inventory-lab",
+        "discover-evaluate",
+        str(discovery_config_path),
+        "--candidate",
+        candidate_ref,
+        "--gate",
+        gate.name,
+        "--output",
+        str(run_dir),
+    ]
+    if gate_execution_mode == "single_gate":
+        rerun_argv.append("--single-gate")
     payload = {
         "schema_version": 1,
         "artifact_type": "discovery_evaluation_manifest",
@@ -1766,6 +1831,7 @@ def _write_evaluation_manifest(
         "gate": {
             "name": gate.name,
             "kind": _gate_kind(gate),
+            "execution_mode": gate_execution_mode,
             "seed_split": gate.seed_split,
             "target": gate_target(discovery_config, gate),
             "action_shape": gate_action_shape(discovery_config, gate),
@@ -1801,19 +1867,7 @@ def _write_evaluation_manifest(
         "artifacts": artifact_paths,
         "prompts_traces_reports": _prompt_trace_report_artifacts(artifact_paths),
         "rerun": {
-            "argv": [
-                "uv",
-                "run",
-                "inventory-lab",
-                "discover-evaluate",
-                str(discovery_config_path),
-                "--candidate",
-                candidate_ref,
-                "--gate",
-                gate.name,
-                "--output",
-                str(run_dir),
-            ],
+            "argv": rerun_argv,
             "requires_repo_checkout": True,
             "requires_hidden_seed_config_for_promotion_gates": gate.seed_split == "promotion",
         },

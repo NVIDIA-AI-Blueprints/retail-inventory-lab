@@ -7,6 +7,7 @@ change inventory semantics.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +21,7 @@ from inventory_lab.discovery.experiment_tree import (
     review_experiment_tree,
 )
 from inventory_lab.discovery.models import (
+    AnalysisReport,
     CandidateRecord,
     ChampionPromotionArtifact,
     PromotionEvidenceNode,
@@ -31,8 +33,10 @@ from inventory_lab.discovery.nat_runner import (
     NatWorkflowExecutor,
     NatWorkflowExecutorProtocol,
 )
+from inventory_lab.discovery.nat_tools import NatArtifactRef, NatPromotionDraftProse
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
 from inventory_lab.discovery.seed_visibility import find_seed_id_leaks
+from inventory_lab.discovery.selector import promotion_review_preflight_findings
 
 _NODE_TYPE_RANK = {
     "viability": 0,
@@ -61,6 +65,24 @@ class ChampionPromotionResult:
     nat_result: NatWorkflowExecutionResult | None = None
 
 
+class PromotionArtifactPreflightError(ValueError):
+    """Raised when promotion NAT input artifacts fail typed preflight."""
+
+    def __init__(self, findings: list[PromotionFinding]) -> None:
+        self.findings = tuple(findings)
+        rendered = "; ".join(f"{finding.category}: {finding.message}" for finding in findings)
+        super().__init__(f"promotion NAT input preflight failed: {rendered}")
+
+
+@dataclass(frozen=True)
+class _DeterministicPromotionState:
+    nodes: list[ExperimentTreeNode]
+    automated_review: AutomatedReviewReport
+    promotion_findings: list[PromotionFinding]
+    status: PromotionStatus
+    artifact: ChampionPromotionArtifact
+
+
 def build_champion_promotion_package(
     run_dir: Path,
     *,
@@ -79,17 +101,36 @@ def build_champion_promotion_package(
     run_dir = Path(run_dir)
     output_dir = Path(output) if output is not None else run_dir / candidate_node_id
     _validate_promotion_inputs(run_dir, candidate_node_id)
+    eligibility_findings = promotion_review_preflight_findings(run_dir, candidate_node_id)
+    if eligibility_findings:
+        raise PromotionArtifactPreflightError(eligibility_findings)
     hidden_seed_ids = _promotion_seed_ids(run_dir)
-    review_artifact_path = output_dir / "champion_review.json"
-    pr_body_path = output_dir / "champion_pr.md"
+    deterministic_state = _deterministic_promotion_state(
+        run_dir,
+        candidate_node_id=candidate_node_id,
+        output_dir=output_dir,
+        validation_commands=validation_commands,
+        risks=risks,
+    )
+    state_artifact_path = _write_deterministic_promotion_state(
+        run_dir,
+        candidate_node_id=candidate_node_id,
+        artifact=deterministic_state.artifact,
+    )
+    input_artifact_refs = _promotion_nat_input_artifact_refs(
+        run_dir,
+        candidate_node_id,
+        deterministic_state_artifact_path=state_artifact_path,
+    )
+    input_artifact_ids = [artifact.artifact_id for artifact in input_artifact_refs]
+    draft_artifact_id = _promotion_draft_artifact_id(candidate_node_id)
     executor = nat_executor or NatWorkflowExecutor()
     nat_result = executor.run(
         nat_workflow_config or Path("configs/discovery/nat/promote.yaml"),
         run_dir=run_dir,
-        input_artifact_ids=_promotion_input_artifact_ids(run_dir, candidate_node_id),
+        input_artifact_ids=input_artifact_ids,
         output_artifact_ids=[
-            _run_relative_artifact_id(run_dir, review_artifact_path),
-            _run_relative_artifact_id(run_dir, pr_body_path),
+            draft_artifact_id,
             "nat_trace",
         ],
         proposed_command_or_task="discover-promote",
@@ -97,6 +138,17 @@ def build_champion_promotion_package(
         workflow_input={
             "candidate_node_id": candidate_node_id,
             "output_dir": str(output_dir),
+            "deterministic_promotion_state_artifact_id": _run_relative_artifact_id(
+                run_dir,
+                state_artifact_path,
+            ),
+            "promotion_input_artifacts": [
+                artifact.model_dump(mode="json") for artifact in input_artifact_refs
+            ],
+            "promotion_input_artifact_hashes": {
+                artifact.artifact_id: artifact.hash for artifact in input_artifact_refs
+            },
+            "deterministic_status": deterministic_state.status,
             "validation_commands": validation_commands or [],
             "risks": risks or [],
         },
@@ -106,6 +158,8 @@ def build_champion_promotion_package(
         candidate_node_id=candidate_node_id,
         output_dir=output_dir,
         nat_result=nat_result,
+        validation_commands=validation_commands,
+        risks=risks,
     )
 
 
@@ -117,73 +171,42 @@ def _write_champion_promotion_artifacts_for_mock(
     validation_commands: list[str] | None = None,
     risks: list[str] | None = None,
 ) -> ChampionPromotionResult:
-    """Write promotion artifacts from explicit inputs.
+    """Write prose-only NAT draft output for regression executor mocks.
 
     This helper is intended for regression executor mocks. Public discovery
     commands must use :func:`build_champion_promotion_package`, which fails
     closed unless a NAT workflow succeeds first.
     """
     run_dir = Path(run_dir)
-    tree_store = ExperimentTreeStore(run_dir)
-    candidate_store = CandidateStore(run_dir)
-    candidate = candidate_store.get(candidate_node_id)
-    if candidate is None:
-        raise ValueError(f"unknown candidate node id {candidate_node_id!r}")
-
-    nodes = _candidate_nodes(tree_store, candidate_node_id)
-    if not nodes:
-        raise ValueError(f"candidate {candidate_node_id!r} has no experiment-tree evidence")
-    _assert_promotion_stage_evidence(nodes, candidate_node_id)
-
-    nodes, automated_review, promotion_findings, status = _deterministic_review_state(
-        run_dir,
-        candidate_node_id,
-    )
     output_dir = Path(output) if output is not None else run_dir / candidate_node_id
-    record = _load_candidate_record(candidate.candidate_record_path)
-    evidence = [_evidence_node(node) for node in nodes]
-    all_validation_commands = _validation_commands(nodes, validation_commands)
-    all_risks = _risks(
-        scenario=_scenario(nodes),
-        automated_review=automated_review,
-        promotion_findings=promotion_findings,
-        user_risks=risks,
-    )
-    artifact = ChampionPromotionArtifact(
-        status=status,
+    state = _deterministic_promotion_state(
+        run_dir,
         candidate_node_id=candidate_node_id,
-        evaluator_candidate_id=candidate.evaluator_candidate_id,
-        run_dir=str(run_dir),
-        output_dir=str(output_dir),
-        algorithm_summary=_algorithm_summary(candidate, record),
-        mdp_effects=_mdp_effects(record),
-        seed_policy=_seed_policy(nodes),
-        kpi_decomposition=_kpi_decomposition(nodes),
-        baseline_comparisons=_baseline_comparisons(nodes),
-        runtime_memory=_runtime_memory(nodes),
-        evidence=evidence,
-        validation_commands=all_validation_commands,
-        failure_modes=_failure_modes(nodes, automated_review, promotion_findings),
-        risks=all_risks,
-        promotion_findings=promotion_findings,
-        automated_review=automated_review.model_dump(mode="json"),
-        source_artifacts=_source_artifacts(run_dir, candidate, tree_store),
-    )
-    review_json = json.dumps(artifact.model_dump(mode="json"), indent=2, sort_keys=True)
-    pr_body = _render_pr_body(artifact)
-    _assert_hidden_promotion_seeds_not_leaked(run_dir, review_json + "\n" + pr_body)
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-    review_artifact_path = output_dir / "champion_review.json"
-    pr_body_path = output_dir / "champion_pr.md"
-    review_artifact_path.write_text(review_json + "\n", encoding="utf-8")
-    pr_body_path.write_text(pr_body, encoding="utf-8")
-    return ChampionPromotionResult(
-        run_dir=run_dir,
         output_dir=output_dir,
-        review_artifact_path=review_artifact_path,
-        pr_body_path=pr_body_path,
-        artifact=artifact,
+        validation_commands=validation_commands,
+        risks=risks,
+    )
+    draft = NatPromotionDraftProse(
+        review_summary=(
+            f"Draft promotion notes for {candidate_node_id}; deterministic status is "
+            f"{state.status}."
+        ),
+        risk_wording=["Human review remains required before policy promotion."],
+        pr_body_markdown=(
+            f"Mock NAT draft for {candidate_node_id}. Deterministic status: {state.status}."
+        ),
+    )
+    draft_path = run_dir / _promotion_draft_artifact_id(candidate_node_id)
+    draft_path.parent.mkdir(parents=True, exist_ok=True)
+    draft_path.write_text(
+        json.dumps(draft.model_dump(mode="json"), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    return _write_final_champion_promotion_artifacts(
+        run_dir,
+        output_dir=output_dir,
+        artifact=state.artifact.model_copy(update={"drafting_prose": _drafting_prose(draft)}),
+        draft=draft,
     )
 
 
@@ -193,38 +216,34 @@ def collect_nat_promotion_result(
     candidate_node_id: str,
     output_dir: Path,
     nat_result: NatWorkflowExecutionResult,
+    validation_commands: list[str] | None = None,
+    risks: list[str] | None = None,
 ) -> ChampionPromotionResult:
-    """Load NAT-produced promotion artifacts into the public result shape."""
-    review_artifact_path = output_dir / "champion_review.json"
-    pr_body_path = output_dir / "champion_pr.md"
-    if not review_artifact_path.exists():
-        raise ValueError(f"NAT promotion omitted review artifact: {review_artifact_path}")
-    if not pr_body_path.exists():
-        raise ValueError(f"NAT promotion omitted PR draft: {pr_body_path}")
-    raw = json.loads(review_artifact_path.read_text(encoding="utf-8"))
-    artifact = ChampionPromotionArtifact.model_validate(raw)
-    if artifact.candidate_node_id != candidate_node_id:
-        raise ValueError(
-            "NAT promotion artifact candidate does not match requested candidate: "
-            f"{artifact.candidate_node_id!r} != {candidate_node_id!r}"
-        )
-    _assert_nat_package_matches_deterministic_gates(
+    """Reconstruct final promotion artifacts from deterministic state plus NAT prose."""
+    draft = _load_nat_promotion_draft(
+        run_dir,
+        output_artifact_ids=nat_result.output_artifact_ids,
+    )
+    state = _deterministic_promotion_state(
         run_dir,
         candidate_node_id=candidate_node_id,
-        artifact=artifact,
+        output_dir=output_dir,
+        validation_commands=validation_commands,
+        risks=risks,
+        drafting_prose=_drafting_prose(draft),
     )
-    _assert_hidden_promotion_seeds_not_leaked(
+    result = _write_final_champion_promotion_artifacts(
         run_dir,
-        review_artifact_path.read_text(encoding="utf-8")
-        + "\n"
-        + pr_body_path.read_text(encoding="utf-8"),
+        output_dir=output_dir,
+        artifact=state.artifact,
+        draft=draft,
     )
     return ChampionPromotionResult(
         run_dir=run_dir,
         output_dir=output_dir,
-        review_artifact_path=review_artifact_path,
-        pr_body_path=pr_body_path,
-        artifact=artifact,
+        review_artifact_path=result.review_artifact_path,
+        pr_body_path=result.pr_body_path,
+        artifact=result.artifact,
         nat_result=nat_result,
     )
 
@@ -237,7 +256,150 @@ def _validate_promotion_inputs(run_dir: Path, candidate_node_id: str) -> None:
     nodes = _candidate_nodes(tree_store, candidate_node_id)
     if not nodes:
         raise ValueError(f"candidate {candidate_node_id!r} has no experiment-tree evidence")
-    _deterministic_review_state(run_dir, candidate_node_id)
+
+
+def _deterministic_promotion_state(
+    run_dir: Path,
+    *,
+    candidate_node_id: str,
+    output_dir: Path,
+    validation_commands: list[str] | None = None,
+    risks: list[str] | None = None,
+    drafting_prose: dict[str, str] | None = None,
+) -> _DeterministicPromotionState:
+    tree_store = ExperimentTreeStore(run_dir)
+    candidate_store = CandidateStore(run_dir)
+    candidate = candidate_store.get(candidate_node_id)
+    if candidate is None:
+        raise ValueError(f"unknown candidate node id {candidate_node_id!r}")
+    nodes, automated_review, promotion_findings, status = _deterministic_review_state(
+        run_dir,
+        candidate_node_id,
+    )
+    record = _load_candidate_record(candidate.candidate_record_path)
+    analysis_reports = _load_analysis_reports(run_dir, candidate_node_id)
+    artifact = ChampionPromotionArtifact(
+        status=status,
+        candidate_node_id=candidate_node_id,
+        evaluator_candidate_id=candidate.evaluator_candidate_id,
+        run_dir=str(run_dir),
+        output_dir=str(output_dir),
+        algorithm_summary=_algorithm_summary(candidate, record),
+        mdp_effects=_mdp_effects(record),
+        seed_policy=_seed_policy(nodes),
+        kpi_decomposition=_kpi_decomposition(nodes),
+        baseline_comparisons=_baseline_comparisons(nodes),
+        runtime_memory=_runtime_memory(nodes),
+        evidence=[_evidence_node(node) for node in nodes],
+        validation_commands=_validation_commands(nodes, validation_commands),
+        failure_modes=_failure_modes(
+            nodes,
+            automated_review,
+            promotion_findings,
+            analysis_reports=analysis_reports,
+        ),
+        risks=_risks(
+            scenario=_scenario(nodes),
+            automated_review=automated_review,
+            promotion_findings=promotion_findings,
+            user_risks=risks,
+            analysis_reports=analysis_reports,
+        ),
+        drafting_prose=dict(drafting_prose or {}),
+        promotion_findings=promotion_findings,
+        automated_review=automated_review.model_dump(mode="json"),
+        source_artifacts=_source_artifacts(
+            run_dir,
+            candidate,
+            tree_store,
+            analysis_reports=analysis_reports,
+        ),
+    )
+    return _DeterministicPromotionState(
+        nodes=nodes,
+        automated_review=automated_review,
+        promotion_findings=promotion_findings,
+        status=status,
+        artifact=artifact,
+    )
+
+
+def _write_deterministic_promotion_state(
+    run_dir: Path,
+    *,
+    candidate_node_id: str,
+    artifact: ChampionPromotionArtifact,
+) -> Path:
+    state_path = run_dir / candidate_node_id / "promotion_deterministic_state.json"
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_json = json.dumps(artifact.model_dump(mode="json"), indent=2, sort_keys=True)
+    _assert_hidden_promotion_seeds_not_leaked(run_dir, state_json)
+    state_path.write_text(state_json + "\n", encoding="utf-8")
+    return state_path
+
+
+def _write_final_champion_promotion_artifacts(
+    run_dir: Path,
+    *,
+    output_dir: Path,
+    artifact: ChampionPromotionArtifact,
+    draft: NatPromotionDraftProse,
+) -> ChampionPromotionResult:
+    review_json = json.dumps(artifact.model_dump(mode="json"), indent=2, sort_keys=True)
+    pr_body = _render_pr_body(artifact, draft=draft)
+    ChampionPromotionArtifact.model_validate(json.loads(review_json))
+    _assert_hidden_promotion_seeds_not_leaked(run_dir, review_json + "\n" + pr_body)
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    review_artifact_path = output_dir / "champion_review.json"
+    pr_body_path = output_dir / "champion_pr.md"
+    review_artifact_path.write_text(review_json + "\n", encoding="utf-8")
+    pr_body_path.write_text(pr_body, encoding="utf-8")
+    final_artifact = ChampionPromotionArtifact.model_validate(
+        json.loads(review_artifact_path.read_text(encoding="utf-8"))
+    )
+    _assert_hidden_promotion_seeds_not_leaked(
+        run_dir,
+        review_artifact_path.read_text(encoding="utf-8")
+        + "\n"
+        + pr_body_path.read_text(encoding="utf-8"),
+    )
+    return ChampionPromotionResult(
+        run_dir=run_dir,
+        output_dir=output_dir,
+        review_artifact_path=review_artifact_path,
+        pr_body_path=pr_body_path,
+        artifact=final_artifact,
+    )
+
+
+def _promotion_draft_artifact_id(candidate_node_id: str) -> str:
+    return str(Path(candidate_node_id) / "promotion_draft.json")
+
+
+def _load_nat_promotion_draft(
+    run_dir: Path,
+    *,
+    output_artifact_ids: list[str],
+) -> NatPromotionDraftProse:
+    for artifact_id in output_artifact_ids:
+        if Path(artifact_id).name != "promotion_draft.json":
+            continue
+        draft_path = Path(artifact_id)
+        if not draft_path.is_absolute():
+            draft_path = run_dir / draft_path
+        raw = json.loads(draft_path.read_text(encoding="utf-8"))
+        return NatPromotionDraftProse.model_validate(raw)
+    raise ValueError("NAT promotion result omitted prose-only promotion_draft.json")
+
+
+def _drafting_prose(draft: NatPromotionDraftProse) -> dict[str, str]:
+    prose = {
+        "review_summary": draft.review_summary,
+    }
+    if draft.risk_wording:
+        prose["risk_wording"] = "\n".join(draft.risk_wording)
+    return prose
 
 
 def _deterministic_review_state(
@@ -259,6 +421,7 @@ def _deterministic_review_state(
         promotion_candidate_ids=[candidate_node_id],
     )
     promotion_findings = _promotion_findings(nodes)
+    promotion_findings.extend(_promotion_score_metadata_findings(run_dir, candidate_node_id))
     status: PromotionStatus = (
         "blocked"
         if automated_review.status == "rejected"
@@ -268,55 +431,284 @@ def _deterministic_review_state(
     return nodes, automated_review, promotion_findings, status
 
 
-def _assert_nat_package_matches_deterministic_gates(
-    run_dir: Path,
-    *,
-    candidate_node_id: str,
-    artifact: ChampionPromotionArtifact,
-) -> None:
-    _, automated_review, promotion_findings, expected_status = _deterministic_review_state(
-        run_dir,
-        candidate_node_id,
-    )
-    if artifact.status != expected_status:
-        raise ValueError(
-            "NAT promotion artifact status does not match deterministic gates: "
-            f"{artifact.status!r} != {expected_status!r}"
-        )
-    expected_error_categories = {
-        finding.category for finding in promotion_findings if finding.severity == "error"
-    }
-    artifact_error_categories = {
-        finding.category for finding in artifact.promotion_findings if finding.severity == "error"
-    }
-    missing_categories = sorted(expected_error_categories - artifact_error_categories)
-    if missing_categories:
-        raise ValueError(
-            "NAT promotion artifact omitted deterministic blocking finding categories: "
-            f"{missing_categories}"
-        )
-    artifact_review_status = artifact.automated_review.get("status")
-    if automated_review.status == "rejected" and artifact_review_status != "rejected":
-        raise ValueError("NAT promotion artifact omitted rejected automated review status")
-
-
 def _promotion_input_artifact_ids(run_dir: Path, candidate_node_id: str) -> list[str]:
-    ids = [
-        str(run_dir / "candidate_store.json"),
-        str(run_dir / "experiment_tree.json"),
-        str(run_dir / "run_summary.json"),
+    return [
+        artifact.artifact_id
+        for artifact in _promotion_nat_input_artifact_refs(run_dir, candidate_node_id)
+    ]
+
+
+def _promotion_nat_input_artifact_refs(
+    run_dir: Path,
+    candidate_node_id: str,
+    *,
+    deterministic_state_artifact_path: Path | None = None,
+) -> list[NatArtifactRef]:
+    specs: list[tuple[str, Path | str | None, str]] = []
+    if deterministic_state_artifact_path is not None:
+        specs.append(
+            (
+                "promotion_state",
+                deterministic_state_artifact_path,
+                "deterministic promotion state",
+            )
+        )
+    specs.extend(_promotion_input_artifact_specs(run_dir, candidate_node_id))
+    refs, findings = _build_typed_promotion_artifact_refs(run_dir, specs)
+    findings.extend(_promotion_artifact_ref_findings(run_dir, refs))
+    findings.extend(_promotion_score_metadata_findings(run_dir, candidate_node_id))
+    if findings:
+        raise PromotionArtifactPreflightError(findings)
+    return refs
+
+
+def _promotion_input_artifact_specs(
+    run_dir: Path,
+    candidate_node_id: str,
+) -> list[tuple[str, Path | str | None, str]]:
+    specs: list[tuple[str, Path | str | None, str]] = [
+        ("gate_summary", run_dir / "candidate_store.json", "candidate store"),
+        ("gate_summary", run_dir / "experiment_tree.json", "experiment tree"),
+        ("gate_summary", run_dir / "run_summary.json", "run summary"),
     ]
     candidate = CandidateStore(run_dir).get(candidate_node_id)
-    if candidate is not None:
-        ids.extend(
-            str(value)
-            for value in (candidate.score_path, candidate.candidate_record_path)
-            if value is not None
-        )
+    if candidate is None:
+        specs.append(("gate_summary", None, "candidate store entry"))
+        return specs
+    specs.extend(
+        [
+            ("gate_summary", candidate.score_path, "candidate score"),
+            ("gate_summary", candidate.candidate_record_path, "candidate record"),
+        ]
+    )
     analysis_dir = run_dir / "analysis" / candidate_node_id
     if analysis_dir.exists():
-        ids.extend(str(path) for path in sorted(analysis_dir.glob("*")))
-    return sorted(dict.fromkeys(ids))
+        specs.extend(
+            ("analysis_report", path, f"analysis artifact {path.name}")
+            for path in sorted(analysis_dir.glob("*"))
+        )
+    return specs
+
+
+def _build_typed_promotion_artifact_refs(
+    run_dir: Path,
+    specs: list[tuple[str, Path | str | None, str]],
+) -> tuple[list[NatArtifactRef], list[PromotionFinding]]:
+    refs: list[NatArtifactRef] = []
+    findings: list[PromotionFinding] = []
+    seen: set[str] = set()
+    for artifact_kind, raw_path, label in specs:
+        ref, finding = _typed_promotion_artifact_ref(
+            run_dir,
+            raw_path,
+            artifact_kind=artifact_kind,
+            label=label,
+        )
+        if finding is not None:
+            findings.append(finding)
+            continue
+        if ref is None:
+            continue
+        if ref.artifact_id in seen:
+            continue
+        seen.add(ref.artifact_id)
+        refs.append(ref)
+    return refs, findings
+
+
+def _typed_promotion_artifact_ref(
+    run_dir: Path,
+    raw_path: Path | str | None,
+    *,
+    artifact_kind: str,
+    label: str,
+) -> tuple[NatArtifactRef | None, PromotionFinding | None]:
+    if raw_path is None or not str(raw_path).strip():
+        return None, _promotion_artifact_preflight_finding(
+            "malformed_reference",
+            f"promotion NAT input {label} has no artifact path",
+        )
+    raw = Path(str(raw_path))
+    if ".." in raw.parts:
+        return None, _promotion_artifact_preflight_finding(
+            "malformed_reference",
+            f"promotion NAT input {label} contains path traversal: {raw_path}",
+        )
+    path = _resolve_promotion_artifact_path(run_dir, raw)
+    try:
+        relative_path = path.resolve().relative_to(run_dir.resolve()).as_posix()
+    except ValueError:
+        return None, _promotion_artifact_preflight_finding(
+            "malformed_reference",
+            f"promotion NAT input {label} is outside run_dir: {raw_path}",
+        )
+    if not path.exists():
+        return None, _promotion_artifact_preflight_finding(
+            "missing_file",
+            f"promotion NAT input {label} is missing: {relative_path}",
+        )
+    if path.is_dir():
+        return None, _promotion_artifact_preflight_finding(
+            "directory_input",
+            f"promotion NAT input {label} is a directory: {relative_path}",
+        )
+    if not path.is_file():
+        return None, _promotion_artifact_preflight_finding(
+            "malformed_reference",
+            f"promotion NAT input {label} is not a regular file: {relative_path}",
+        )
+    return (
+        NatArtifactRef(
+            artifact_id=relative_path,
+            artifact_kind=artifact_kind,
+            path=relative_path,
+            artifact_type="file",
+            candidate_visible=False,
+            hash_basis="persisted_bytes",
+            hash=_file_sha256(path),
+        ),
+        None,
+    )
+
+
+def _resolve_promotion_artifact_path(run_dir: Path, raw_path: Path) -> Path:
+    if raw_path.is_absolute():
+        return raw_path
+    candidates = [run_dir / raw_path, raw_path]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return candidates[0]
+
+
+def _promotion_artifact_ref_findings(
+    run_dir: Path,
+    refs: list[NatArtifactRef],
+) -> list[PromotionFinding]:
+    findings: list[PromotionFinding] = []
+    for ref in refs:
+        if ref.artifact_type != "file":
+            findings.append(
+                _promotion_artifact_preflight_finding(
+                    "directory_input",
+                    f"promotion NAT input {ref.artifact_id} is not declared as a file",
+                )
+            )
+            continue
+        raw_path = ref.path or ref.artifact_id
+        try:
+            path = (run_dir / raw_path).resolve()
+            relative_path = path.relative_to(run_dir.resolve()).as_posix()
+        except ValueError:
+            findings.append(
+                _promotion_artifact_preflight_finding(
+                    "malformed_reference",
+                    f"promotion NAT input {ref.artifact_id} is outside run_dir",
+                )
+            )
+            continue
+        if not path.exists():
+            findings.append(
+                _promotion_artifact_preflight_finding(
+                    "missing_file",
+                    f"promotion NAT input {ref.artifact_id} is missing: {relative_path}",
+                )
+            )
+            continue
+        if path.is_dir():
+            findings.append(
+                _promotion_artifact_preflight_finding(
+                    "directory_input",
+                    f"promotion NAT input {ref.artifact_id} is a directory: {relative_path}",
+                )
+            )
+            continue
+        actual_hash = _file_sha256(path)
+        if ref.hash is not None and ref.hash != actual_hash:
+            findings.append(
+                _promotion_artifact_preflight_finding(
+                    "hash_mismatch",
+                    (
+                        f"promotion NAT input {ref.artifact_id} hash mismatch: "
+                        f"expected {ref.hash}, got {actual_hash}"
+                    ),
+                )
+            )
+    return findings
+
+
+def _promotion_score_metadata_findings(
+    run_dir: Path,
+    candidate_node_id: str,
+) -> list[PromotionFinding]:
+    candidate = CandidateStore(run_dir).get(candidate_node_id)
+    if candidate is None or candidate.score_path is None:
+        return []
+    score_path = _resolve_promotion_artifact_path(run_dir, Path(candidate.score_path))
+    if not score_path.exists() or not score_path.is_file():
+        return []
+    try:
+        raw = json.loads(score_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return [
+            _promotion_artifact_preflight_finding(
+                "malformed_score_metadata",
+                f"promotion score metadata is not valid JSON: {exc}",
+            )
+        ]
+    if not isinstance(raw, dict):
+        return [
+            _promotion_artifact_preflight_finding(
+                "malformed_score_metadata",
+                "promotion score metadata must be a JSON object",
+            )
+        ]
+
+    seed_split = raw.get("seed_split")
+    status = raw.get("status")
+    metrics = raw.get("metrics")
+    findings: list[PromotionFinding] = []
+    if seed_split != "promotion":
+        findings.append(
+            _promotion_artifact_preflight_finding(
+                "non_promotion_score_metadata",
+                (
+                    "promotion package requires stored score metadata "
+                    f"seed_split='promotion', got {seed_split!r}"
+                ),
+            )
+        )
+    if status != "passed":
+        findings.append(
+            _promotion_artifact_preflight_finding(
+                "non_passing_score_metadata",
+                f"promotion package requires stored score status='passed', got {status!r}",
+            )
+        )
+    if not isinstance(metrics, dict) or "mean_total_cost" not in metrics:
+        findings.append(
+            _promotion_artifact_preflight_finding(
+                "missing_score_metric",
+                "promotion score metadata must include original mean_total_cost",
+            )
+        )
+    return findings
+
+
+def _promotion_artifact_preflight_finding(category: str, message: str) -> PromotionFinding:
+    return PromotionFinding(
+        severity="error",
+        category=f"promotion_input_{category}",
+        message=message,
+    )
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _run_relative_artifact_id(run_dir: Path, artifact_path: Path) -> str:
@@ -346,6 +738,20 @@ def _load_candidate_record(path: str | None) -> CandidateRecord | None:
     if not isinstance(raw, dict):
         return None
     return CandidateRecord(**raw)
+
+
+def _load_analysis_reports(run_dir: Path, candidate_node_id: str) -> list[AnalysisReport]:
+    report_paths = sorted((run_dir / "analysis").glob("*/analysis_report.json"))
+    reports: list[AnalysisReport] = []
+    for report_path in report_paths:
+        try:
+            raw = json.loads(report_path.read_text(encoding="utf-8"))
+            report = AnalysisReport.model_validate(raw)
+        except Exception:
+            continue
+        if report.candidate_id == candidate_node_id:
+            reports.append(report)
+    return reports
 
 
 def _evidence_node(node: ExperimentTreeNode) -> PromotionEvidenceNode:
@@ -661,6 +1067,8 @@ def _failure_modes(
     nodes: list[ExperimentTreeNode],
     automated_review: AutomatedReviewReport,
     promotion_findings: list[PromotionFinding],
+    *,
+    analysis_reports: list[AnalysisReport] | None = None,
 ) -> list[str]:
     messages: list[str] = []
     for node in nodes:
@@ -671,6 +1079,12 @@ def _failure_modes(
             )
     messages.extend(finding.message for finding in automated_review.findings)
     messages.extend(finding.message for finding in promotion_findings)
+    for report in analysis_reports or []:
+        messages.extend(report.failure_modes)
+        if not report.credible_scientific_improvement:
+            messages.append(
+                "Analysis report does not mark this candidate as a credible scientific improvement."
+            )
     if not messages:
         messages.append("No failure modes were recorded in reviewed evidence artifacts.")
     return list(dict.fromkeys(messages))
@@ -682,6 +1096,7 @@ def _risks(
     automated_review: AutomatedReviewReport,
     promotion_findings: list[PromotionFinding],
     user_risks: list[str] | None,
+    analysis_reports: list[AnalysisReport] | None = None,
 ) -> list[str]:
     risks = ["Human review is required before merge or policy promotion."]
     if scenario == "test_structure_1":
@@ -693,6 +1108,11 @@ def _risks(
         finding.message for finding in automated_review.findings if finding.severity == "warning"
     )
     risks.extend(finding.message for finding in promotion_findings if finding.severity == "warning")
+    for report in analysis_reports or []:
+        if report.guardrail_status:
+            risks.append(f"Analysis guardrail status: {report.guardrail_status}")
+        if not report.credible_scientific_improvement:
+            risks.append("Analysis did not mark the evidence as a credible scientific improvement.")
     if user_risks:
         risks.extend(user_risks)
     return list(dict.fromkeys(risks))
@@ -709,6 +1129,8 @@ def _source_artifacts(
     run_dir: Path,
     candidate: RunnerNode,
     tree_store: ExperimentTreeStore,
+    *,
+    analysis_reports: list[AnalysisReport] | None = None,
 ) -> dict[str, str]:
     artifacts = {
         "candidate_store": str(run_dir / "candidate_store.json"),
@@ -723,6 +1145,14 @@ def _source_artifacts(
         artifacts["candidate_record"] = candidate.candidate_record_path
     if candidate.run_dir is not None:
         artifacts["candidate_eval_dir"] = candidate.run_dir
+    for idx, report in enumerate(analysis_reports or []):
+        suffix = "" if idx == 0 else f"_{idx + 1}"
+        report_path = run_dir / "analysis" / report.candidate_id / "analysis_report.json"
+        markdown_path = run_dir / "analysis" / report.candidate_id / "report.md"
+        if report_path.exists():
+            artifacts[f"analysis_report{suffix}"] = str(report_path)
+        if markdown_path.exists():
+            artifacts[f"analysis_markdown{suffix}"] = str(markdown_path)
     return artifacts
 
 
@@ -755,7 +1185,11 @@ def _promotion_seed_ids(run_dir: Path) -> list[int]:
     return promotion_bundle.seed_ids
 
 
-def _render_pr_body(artifact: ChampionPromotionArtifact) -> str:
+def _render_pr_body(
+    artifact: ChampionPromotionArtifact,
+    *,
+    draft: NatPromotionDraftProse | None = None,
+) -> str:
     lines = [
         f"# Champion Promotion: {artifact.candidate_node_id}",
         "",
@@ -823,6 +1257,19 @@ def _render_pr_body(artifact: ChampionPromotionArtifact) -> str:
     lines.extend(f"- {message}" for message in artifact.failure_modes)
     lines.extend(f"- Risk: {risk}" for risk in artifact.risks)
 
+    if draft is not None:
+        lines.extend(
+            [
+                "",
+                "## Drafted Review Prose",
+                draft.review_summary,
+            ]
+        )
+        if draft.risk_wording:
+            lines.extend(["", "### Drafted Risk Wording"])
+            lines.extend(f"- {risk}" for risk in draft.risk_wording)
+        lines.extend(["", "### Drafted PR Notes", draft.pr_body_markdown])
+
     lines.extend(["", "## Source Artifacts"])
     for name, path in artifact.source_artifacts.items():
         lines.append(f"- {name}: `{path}`")
@@ -833,6 +1280,7 @@ def _render_pr_body(artifact: ChampionPromotionArtifact) -> str:
 __all__ = [
     "ChampionPromotionArtifact",
     "ChampionPromotionResult",
+    "PromotionArtifactPreflightError",
     "PromotionEvidenceNode",
     "PromotionFinding",
     "PromotionStatus",

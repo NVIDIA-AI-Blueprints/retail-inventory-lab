@@ -2,14 +2,13 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 0 - Deterministic Promotion State Authority
+**Current Phase:** None - all phases complete
 
-**Status:** pending
+**Status:** complete
 
-**Next Phase:** Phase 1 - Typed Promotion Artifact Inputs
+**Next Phase:** None
 
-**Approval Gate:** Phase 0 validation must prove repo-owned promotion status and
-findings cannot be changed by NAT output.
+**Approval Gate:** No further roadmap phase.
 
 This roadmap addresses the unresolved promotion-review issues surfaced by the
 runnable discovery workflow repair pass. The prior bounded-context roadmap is
@@ -82,7 +81,7 @@ Every phase must preserve these contracts:
 
 **Goal:** Remove model ownership from promotion status and findings.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -119,7 +118,7 @@ Every phase must preserve these contracts:
 
 **Goal:** Make the promotion NAT handoff file-only, typed, and fail-closed.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -155,7 +154,7 @@ Every phase must preserve these contracts:
 
 **Goal:** Ensure promotion gate requests generate promotion-split evidence.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -191,7 +190,7 @@ Every phase must preserve these contracts:
 
 **Goal:** Replace README candidate-selection shell glue with a typed selector.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -230,7 +229,7 @@ Every phase must preserve these contracts:
 
 **Goal:** Split runnable workflows by purpose and preserve human authority.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

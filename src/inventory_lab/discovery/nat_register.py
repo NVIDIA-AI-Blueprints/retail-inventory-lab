@@ -31,7 +31,6 @@ from .ideas import create_idea_record, write_idea_records
 from .models import (
     AnalysisReport,
     CandidateWorkspaceOutputSummary,
-    ChampionPromotionArtifact,
     CodingTaskPacket,
     DiscoveryContextBudgetReport,
     DiscoveryContextPack,
@@ -74,7 +73,7 @@ from .nat_tools import (
     create_nat_trace_record,
     load_nat_workflow_config,
     nat_function_model_registry,
-    read_redacted_artifacts,
+    read_redacted_artifact_refs,
     resolve_hidden_seed_ids_for_nat_payload,
     write_nat_trace_record,
 )
@@ -190,9 +189,9 @@ def _read_redacted_artifacts_for_payload(
     payload: NatReadRedactedArtifactsInput,
 ) -> list[dict[str, Any]]:
     store = DiscoveryArtifactStore(Path(payload.run_dir))
-    return read_redacted_artifacts(
+    return read_redacted_artifact_refs(
         store,
-        [artifact.path or artifact.artifact_id for artifact in payload.input_artifacts],
+        payload.input_artifacts,
         hidden_seed_ids=_hidden_seed_ids_for_payload(payload),
         max_chars=payload.max_chars,
         max_total_chars=payload.max_total_chars,
@@ -367,8 +366,7 @@ def _nat_context_pack_reference(
         "candidate_evidence_section_count": len(pack.candidate_evidence),
     }
     budget_report = {
-        section: report.model_dump(mode="json")
-        for section, report in pack.budget_report.items()
+        section: report.model_dump(mode="json") for section, report in pack.budget_report.items()
     }
     return context_ref, budget_report
 
@@ -549,15 +547,11 @@ def _finalize_nat_prompt_metadata(
         }
     _assert_nat_budget_within_limits(
         "prompt_markdown",
-        DiscoveryContextBudgetReport.model_validate(
-            finalized["budget_report"]["prompt_markdown"]
-        ),
+        DiscoveryContextBudgetReport.model_validate(finalized["budget_report"]["prompt_markdown"]),
     )
     _assert_nat_budget_within_limits(
         "prompt_metadata",
-        DiscoveryContextBudgetReport.model_validate(
-            finalized["budget_report"]["prompt_metadata"]
-        ),
+        DiscoveryContextBudgetReport.model_validate(finalized["budget_report"]["prompt_metadata"]),
     )
     return finalized
 
@@ -690,9 +684,7 @@ def _analysis_report_from_nat_payload(
         "candidate_record_hash": proposal.candidate_record_hash,
         "plots": list(proposal.plots),
         "ablation_summary": (
-            dict(proposal.ablation_summary)
-            if proposal.ablation_summary is not None
-            else None
+            dict(proposal.ablation_summary) if proposal.ablation_summary is not None else None
         ),
         "review_feedback_summary": (
             dict(proposal.review_feedback_summary)
@@ -729,8 +721,7 @@ def _analysis_evidence_pack_ref_from_payload(
             "hash_basis": pack.hash_basis,
             "section_count": len(pack.sections),
             "budget_report": {
-                key: value.model_dump(mode="json")
-                for key, value in pack.budget_report.items()
+                key: value.model_dump(mode="json") for key, value in pack.budget_report.items()
             },
         }
     return {}
@@ -840,46 +831,6 @@ def _nat_analysis_candidate_results_from_reports(
             )
         )
     return results
-
-
-def _champion_promotion_from_nat_payload(
-    payload: NatPromotionDraftInput,
-    *,
-    output_dir: Path,
-) -> ChampionPromotionArtifact:
-    """Materialize a ``ChampionPromotionArtifact`` from a NAT proposal payload.
-
-    Repo-owned audit fields — the literal-pinned approval flags
-    (``human_review_required``, ``human_decision_required``,
-    ``approval_authority``, ``automation_approval_allowed``) and the workflow
-    context (``run_dir``, ``output_dir``) — are injected here instead of
-    being asked of the LLM. The artifact remains review evidence only and
-    cannot approve a candidate or merge code.
-    """
-    proposal = payload.champion_review
-    artifact_payload: dict[str, Any] = {
-        "status": proposal.status,
-        "candidate_node_id": proposal.candidate_node_id,
-        "evaluator_candidate_id": proposal.evaluator_candidate_id,
-        "run_dir": str(Path(payload.run_dir)),
-        "output_dir": str(output_dir),
-        "algorithm_summary": dict(proposal.algorithm_summary),
-        "mdp_effects": dict(proposal.mdp_effects),
-        "seed_policy": dict(proposal.seed_policy),
-        "kpi_decomposition": dict(proposal.kpi_decomposition),
-        "baseline_comparisons": [dict(item) for item in proposal.baseline_comparisons],
-        "runtime_memory": dict(proposal.runtime_memory),
-        "evidence": [node.model_dump(mode="json") for node in proposal.evidence],
-        "validation_commands": list(proposal.validation_commands),
-        "failure_modes": list(proposal.failure_modes),
-        "risks": list(proposal.risks),
-        "promotion_findings": [
-            finding.model_dump(mode="json") for finding in proposal.promotion_findings
-        ],
-        "automated_review": dict(proposal.automated_review),
-        "source_artifacts": dict(proposal.source_artifacts),
-    }
-    return ChampionPromotionArtifact.model_validate(artifact_payload)
 
 
 def _trace_record_from_nat_payload(
@@ -1142,14 +1093,23 @@ def _artifact_refs(
     artifact_kinds: list[str],
     *,
     run_dir: Path,
-) -> list[dict[str, str]]:
-    refs: list[dict[str, str]] = []
+    candidate_visible: bool = True,
+) -> list[dict[str, Any]]:
+    refs: list[dict[str, Any]] = []
     for idx, artifact_id in enumerate(artifact_ids):
+        artifact_path = _artifact_path_for_run_dir(artifact_id, run_dir)
+        resolved_path = run_dir / artifact_path
+        artifact_type = "directory" if resolved_path.is_dir() else "file"
+        artifact_hash = _file_sha256(resolved_path) if resolved_path.is_file() else None
         refs.append(
             {
-                "artifact_id": artifact_id,
+                "artifact_id": artifact_path,
                 "artifact_kind": _artifact_kind_for_id(artifact_id, artifact_kinds, idx),
-                "path": _artifact_path_for_run_dir(artifact_id, run_dir),
+                "path": artifact_path,
+                "artifact_type": artifact_type,
+                "candidate_visible": candidate_visible,
+                "hash_basis": "persisted_bytes",
+                "hash": artifact_hash,
             }
         )
     return refs
@@ -1226,6 +1186,31 @@ def _context_pack_trace_telemetry(runtime_inputs: dict[str, Any]) -> dict[str, A
                 "input_hash": telemetry.get("input_hash", analysis_evidence_pack_hash),
             }
         )
+    promotion_input_artifacts = runtime_inputs.get("promotion_input_artifacts")
+    if isinstance(promotion_input_artifacts, list):
+        normalized: list[dict[str, Any]] = []
+        for item in promotion_input_artifacts:
+            if not isinstance(item, dict):
+                continue
+            artifact_id = item.get("artifact_id")
+            artifact_hash = item.get("hash")
+            if isinstance(artifact_id, str) and artifact_id.strip():
+                normalized.append(
+                    {
+                        "artifact_id": artifact_id,
+                        "hash": artifact_hash if isinstance(artifact_hash, str) else None,
+                        "hash_basis": item.get("hash_basis"),
+                        "artifact_kind": item.get("artifact_kind"),
+                        "candidate_visible": item.get("candidate_visible"),
+                    }
+                )
+        if normalized:
+            telemetry["promotion_input_artifacts"] = normalized
+            telemetry["input_artifact_hashes"] = {
+                item["artifact_id"]: item["hash"]
+                for item in normalized
+                if isinstance(item.get("hash"), str)
+            }
     return telemetry
 
 
@@ -1243,6 +1228,14 @@ def _artifact_path_for_run_dir(artifact_id: str, run_dir: Path) -> str:
         return str(raw_path.resolve().relative_to(run_dir.resolve()))
     except ValueError:
         return artifact_id
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _load_hidden_seed_ids_from_env() -> list[int]:
@@ -1400,7 +1393,7 @@ def _domain_guidance_for_step(
             "hashes, set input_review_hash and candidate_record_hash to "
             "runtime_inputs.analysis_evidence_pack_hash rather than an empty "
             "string. Use literal JSON strings only; never expressions like "
-            "`\"a\" * 64`.\n"
+            '`"a" * 64`.\n'
         )
     if function_name == "prepare_opencode_job_manifest":
         return (
@@ -1554,7 +1547,7 @@ def _validation_feedback(response_text: str, error: Exception) -> str:
         f"{missing_preamble}"
         f"Validation error: {type(error).__name__}: {summary}\n"
         "Return strict JSON with literal values only; do not use Python-style "
-        "expressions such as \"a\" * 64.\n"
+        'expressions such as "a" * 64.\n'
         "Invalid response text:\n"
         f"{response_text.strip()[:4000]}"
     )
@@ -1598,17 +1591,13 @@ def _summarize_required_schema_fields(input_schema: dict[str, Any]) -> str:
             def_required = def_schema.get("required")
             if not isinstance(def_required, list) or not def_required:
                 continue
-            lines.append(
-                f"- {def_name}: {', '.join(str(item) for item in def_required)}"
-            )
+            lines.append(f"- {def_name}: {', '.join(str(item) for item in def_required)}")
     if not lines:
         return ""
     return (
         "Required schema fields (every item below MUST be present in the "
         "response and satisfy the schema; dict and list fields must be "
-        "non-empty where the schema validators require it):\n"
-        + "\n".join(lines)
-        + "\n"
+        "non-empty where the schema validators require it):\n" + "\n".join(lines) + "\n"
     )
 
 
@@ -1744,6 +1733,13 @@ def _bind_runtime_owned_promotion_output_dir(
     updated = dict(payload)
     updated["output_dir"] = str(output_dir)
     return updated
+
+
+def _promotion_draft_output_artifact_id(output_artifact_ids: list[str]) -> str:
+    for artifact_id in output_artifact_ids:
+        if Path(artifact_id).name == "promotion_draft.json":
+            return artifact_id
+    return "promotion/promotion_draft.json"
 
 
 def _previous_prompt_output(previous_outputs: dict[str, Any]) -> dict[str, Any] | None:
@@ -2140,6 +2136,7 @@ async def register_inventory_lab_discovery_workflow(
                     input_artifact_ids,
                     step.input_artifacts or workflow_config.input_artifacts,
                     run_dir=run_dir,
+                    candidate_visible=workflow_config.purpose != "promote",
                 ),
                 "output_artifact_ids": output_artifact_ids,
                 "hidden_seed_ids_redacted": True,
@@ -2489,33 +2486,17 @@ async def register_draft_promotion_package(
 ) -> Any:
     async def _run(payload: NatPromotionDraftInput) -> NatPromotionDraftOutput:
         store = DiscoveryArtifactStore(Path(payload.run_dir))
-        output_dir = (
-            Path(payload.output_dir)
-            if payload.output_dir is not None
-            else (Path(payload.run_dir) / "promotion")
-        )
-        review = _champion_promotion_from_nat_payload(payload, output_dir=output_dir)
-        review_dump = review.model_dump(mode="json")
-        review_id = str(review_dump.get("promotion_review_id", "promotion_review"))
-        output_dir.mkdir(parents=True, exist_ok=True)
-        review_path = output_dir / "champion_review.json"
-        review_path.write_text(
-            json.dumps(review_dump, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
-        store.write_json("promotion/champion_review.json", review)
-        pr_path = output_dir / "champion_pr.md"
-        pr_path.parent.mkdir(parents=True, exist_ok=True)
-        pr_path.write_text(payload.champion_pr_markdown + "\n", encoding="utf-8")
+        draft_artifact_id = _promotion_draft_output_artifact_id(payload.output_artifact_ids)
+        store.write_json(draft_artifact_id, payload.draft)
         return NatPromotionDraftOutput(
-            promotion_review_id=review_id,
+            promotion_review_id=draft_artifact_id,
             output_artifact_ids=payload.output_artifact_ids,
             redaction_status="passed",
         )
 
     yield FunctionInfo.from_fn(
         _run,
-        description="Write promotion draft artifacts supplied by NAT.",
+        description="Write prose-only promotion draft fields supplied by NAT.",
         input_schema=NatPromotionDraftInput,
     )
 

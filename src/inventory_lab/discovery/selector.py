@@ -13,12 +13,36 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .artifacts import DiscoveryArtifactStore
-from .models import CandidateStatus, IdeaRecord, SelectorDecision
+from .evaluator import load_discovery_config, load_seed_bundle
+from .experiment_tree import ExperimentTreeNode, ExperimentTreeStore
+from .models import (
+    AnalysisReport,
+    CandidateStatus,
+    DiscoveryScore,
+    IdeaRecord,
+    PromotionFinding,
+    SelectorDecision,
+    SolutionDatabaseRecord,
+)
+from .seed_visibility import find_seed_id_leaks
+from .solution_db import load_solution_database
 
 _CHAMPION_STATUSES = {"champion", "human_accepted", "promotion_candidate"}
 _NEAR_MISS_STATUSES = {"valid_but_worse", "search_win", "validation_win", "stress_win"}
 _INTERESTING_FAILURE_STATUSES = {"interesting_failure"}
 _RISK_PENALTY = {"low": 0.0, "medium": 0.15, "high": 0.35}
+_PROMOTION_STAGE_NODE_TYPES = {"replication", "aggregation"}
+_TRIVIAL_BASELINE_MARKERS = ("trivial", "no_order", "no-order")
+_KPI_METRIC_KEYS = {
+    "fill_rate",
+    "service_level",
+    "lost_sales",
+    "stockout_events",
+    "inventory_turns",
+    "working_capital",
+    "var_95",
+    "cvar_95",
+}
 
 
 class SelectorCandidateEvidence(BaseModel):
@@ -52,6 +76,80 @@ class SelectorCandidateEvidence(BaseModel):
             if not str(value).strip():
                 raise ValueError("candidate evidence text fields must not be empty")
         return self
+
+
+class PromotionEligibilityArtifactRef(BaseModel):
+    """Run-relative artifact reference used by promotion eligibility selection."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: str
+    path: str
+    hash: str | None = None
+    hash_basis: str = "persisted_bytes"
+    node_ids: list[str] = Field(default_factory=list)
+    record_ids: list[str] = Field(default_factory=list)
+
+
+class PromotionCandidateRejectionReason(BaseModel):
+    """One fail-closed reason for rejecting a candidate from promotion selection."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    category: str
+    message: str
+    artifact_refs: list[str] = Field(default_factory=list)
+
+
+class PromotionCandidateEligibility(BaseModel):
+    """Eligibility assessment for one candidate-store entry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    candidate_node_id: str
+    eligible: bool
+    explanation: list[str] = Field(default_factory=list)
+    rejection_reasons: list[PromotionCandidateRejectionReason] = Field(default_factory=list)
+    artifact_refs: list[PromotionEligibilityArtifactRef] = Field(default_factory=list)
+    primary_metric: float | None = None
+
+
+class PromotionEligibilitySelection(BaseModel):
+    """Promotion-reviewed candidate selector output."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: int = 1
+    eligibility: str = "promotion-reviewed"
+    selected_candidate_id: str
+    explanation: list[str]
+    selected_candidate_artifacts: list[PromotionEligibilityArtifactRef]
+    rejected_candidates: list[PromotionCandidateEligibility] = Field(default_factory=list)
+
+
+class PromotionEligibilitySelectionError(ValueError):
+    """Raised when promotion candidate selection must fail closed."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        candidates: Sequence[PromotionCandidateEligibility],
+    ) -> None:
+        self.candidates = tuple(candidates)
+        super().__init__(message)
+
+
+class _PromotionSelectorCandidateNode(BaseModel):
+    """Typed subset of a candidate-store runner node used by the selector."""
+
+    model_config = ConfigDict(extra="allow")
+
+    node_id: str
+    status: str
+    score_path: str | None = None
+    candidate_record_path: str | None = None
+    primary_metric: float | None = None
 
 
 class EvidenceBackedSelector:
@@ -347,6 +445,784 @@ def load_latest_selector_decision(root: Path) -> SelectorDecision | None:
     return SelectorDecision.model_validate(raw)
 
 
+def select_promotion_review_candidate(run_dir: Path) -> PromotionEligibilitySelection:
+    """Select the single candidate eligible for promotion review.
+
+    Eligibility is derived from persisted artifacts only. Search-only,
+    validation-only, missing, or ambiguous evidence fails closed.
+    """
+    candidates = evaluate_promotion_review_candidates(run_dir)
+    eligible = [candidate for candidate in candidates if candidate.eligible]
+    if not eligible:
+        raise PromotionEligibilitySelectionError(
+            "no promotion-reviewed eligible candidate found",
+            candidates=candidates,
+        )
+    if len(eligible) > 1:
+        candidate_ids = ", ".join(candidate.candidate_node_id for candidate in eligible)
+        raise PromotionEligibilitySelectionError(
+            f"ambiguous promotion-reviewed candidates: {candidate_ids}",
+            candidates=candidates,
+        )
+    selected = eligible[0]
+    return PromotionEligibilitySelection(
+        selected_candidate_id=selected.candidate_node_id,
+        explanation=selected.explanation,
+        selected_candidate_artifacts=selected.artifact_refs,
+        rejected_candidates=[candidate for candidate in candidates if not candidate.eligible],
+    )
+
+
+def evaluate_promotion_review_candidates(run_dir: Path) -> list[PromotionCandidateEligibility]:
+    """Return promotion-review eligibility for every candidate-store entry."""
+    run_dir = Path(run_dir)
+    candidate_nodes = _load_promotion_selector_candidate_nodes(run_dir)
+    tree_store = ExperimentTreeStore(run_dir)
+    solution_records = load_solution_database(run_dir)
+    hidden_seed_ids, hidden_seed_error = _promotion_hidden_seed_ids(run_dir)
+    candidate_store_ref = _artifact_ref(
+        run_dir,
+        Path("candidate_store.json"),
+        kind="candidate_store",
+    )
+    solution_database_ref = _artifact_ref(
+        run_dir,
+        Path("solution_database.jsonl"),
+        kind="solution_memory",
+        record_ids=[record.solution_record_id for record in solution_records],
+    )
+    return [
+        _promotion_candidate_eligibility(
+            run_dir,
+            candidate,
+            tree_store=tree_store,
+            candidate_store_ref=candidate_store_ref,
+            solution_records=solution_records,
+            solution_database_ref=solution_database_ref,
+            hidden_seed_ids=hidden_seed_ids,
+            hidden_seed_error=hidden_seed_error,
+        )
+        for candidate in sorted(candidate_nodes, key=lambda item: item.node_id)
+    ]
+
+
+def promotion_review_preflight_findings(
+    run_dir: Path,
+    candidate_node_id: str,
+) -> list[PromotionFinding]:
+    """Return pre-NAT promotion prerequisite findings for one candidate."""
+    candidates = evaluate_promotion_review_candidates(run_dir)
+    candidate = next(
+        (item for item in candidates if item.candidate_node_id == candidate_node_id),
+        None,
+    )
+    if candidate is None:
+        return [
+            PromotionFinding(
+                severity="error",
+                category="promotion_input_unknown_candidate",
+                message=(f"candidate {candidate_node_id!r} is absent from candidate_store.json"),
+            )
+        ]
+    if candidate.eligible:
+        return []
+    return [
+        PromotionFinding(
+            severity="error",
+            category=f"promotion_input_{reason.category}",
+            message=_preflight_reason_message(candidate.candidate_node_id, reason),
+        )
+        for reason in candidate.rejection_reasons
+    ]
+
+
+def _promotion_candidate_eligibility(
+    run_dir: Path,
+    candidate: _PromotionSelectorCandidateNode,
+    *,
+    tree_store: ExperimentTreeStore,
+    candidate_store_ref: PromotionEligibilityArtifactRef | None,
+    solution_records: Sequence[SolutionDatabaseRecord],
+    solution_database_ref: PromotionEligibilityArtifactRef | None,
+    hidden_seed_ids: Sequence[int] | None,
+    hidden_seed_error: str | None,
+) -> PromotionCandidateEligibility:
+    artifact_refs: list[PromotionEligibilityArtifactRef] = []
+    reasons: list[PromotionCandidateRejectionReason] = []
+    if candidate_store_ref is not None:
+        artifact_refs.append(candidate_store_ref)
+    if candidate.status != "passed":
+        reasons.append(
+            _reason(
+                "candidate_store_not_passed",
+                (
+                    "candidate_store status must be 'passed' for promotion-reviewed "
+                    f"eligibility, got {candidate.status!r}"
+                ),
+                [candidate_store_ref],
+            )
+        )
+
+    score, score_ref, score_reason = _load_promotion_score(run_dir, candidate)
+    if score_ref is not None:
+        artifact_refs.append(score_ref)
+    if score_reason is not None:
+        reasons.append(score_reason)
+    primary_metric = None
+    if score is not None:
+        primary_metric = score.metrics.get("mean_total_cost")
+        reasons.extend(_score_rejection_reasons(score, score_ref))
+
+    candidate_nodes = tree_store.nodes_for_candidate(candidate.node_id)
+    promotion_stage_nodes = _promotion_stage_nodes(candidate_nodes)
+    experiment_tree_ref = _artifact_ref(
+        run_dir,
+        Path("experiment_tree.json"),
+        kind="experiment_tree",
+        node_ids=[node.node_id for node in promotion_stage_nodes or candidate_nodes],
+    )
+    if experiment_tree_ref is not None:
+        artifact_refs.append(experiment_tree_ref)
+    reasons.extend(
+        _experiment_tree_rejection_reasons(
+            candidate.node_id,
+            candidate_nodes,
+            promotion_stage_nodes,
+            score=score,
+            experiment_tree_ref=experiment_tree_ref,
+        )
+    )
+
+    analysis_reports, analysis_refs, analysis_reasons = _analysis_reports_for_candidate(
+        run_dir,
+        candidate.node_id,
+    )
+    artifact_refs.extend(analysis_refs)
+    reasons.extend(analysis_reasons)
+    if analysis_reports:
+        reasons.extend(_analysis_rejection_reasons(analysis_reports, analysis_refs))
+
+    candidate_solution_records = [
+        record for record in solution_records if record.candidate_id == candidate.node_id
+    ]
+    solution_ref = (
+        solution_database_ref.model_copy(
+            update={
+                "record_ids": [record.solution_record_id for record in candidate_solution_records]
+            }
+        )
+        if solution_database_ref is not None
+        else _artifact_ref(
+            run_dir,
+            Path("solution_database.jsonl"),
+            kind="solution_memory",
+            record_ids=[record.solution_record_id for record in candidate_solution_records],
+        )
+    )
+    if solution_ref is not None:
+        artifact_refs.append(solution_ref)
+    reasons.extend(_solution_memory_rejection_reasons(candidate_solution_records, solution_ref))
+
+    if hidden_seed_error is not None:
+        reasons.append(
+            _reason(
+                "missing_redaction_context",
+                hidden_seed_error,
+                artifact_refs,
+            )
+        )
+    elif hidden_seed_ids is not None:
+        reasons.extend(_redaction_rejection_reasons(run_dir, artifact_refs, hidden_seed_ids))
+
+    deduped_reasons = _dedupe_reasons(reasons)
+    deduped_refs = _dedupe_artifact_refs(artifact_refs)
+    eligible = not deduped_reasons
+    explanation = (
+        [
+            (
+                "Candidate has passed promotion-split score metadata, promotion-stage "
+                "experiment-tree evidence, configured and trivial baseline comparisons, "
+                "KPI evidence, analysis record, solution-memory record, and hidden-seed "
+                "redaction checks."
+            )
+        ]
+        if eligible
+        else []
+    )
+    return PromotionCandidateEligibility(
+        candidate_node_id=candidate.node_id,
+        eligible=eligible,
+        explanation=explanation,
+        rejection_reasons=deduped_reasons,
+        artifact_refs=deduped_refs,
+        primary_metric=primary_metric,
+    )
+
+
+def _load_promotion_selector_candidate_nodes(
+    run_dir: Path,
+) -> list[_PromotionSelectorCandidateNode]:
+    candidate_store_path = run_dir / "candidate_store.json"
+    if not candidate_store_path.exists():
+        return []
+    raw = json.loads(candidate_store_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        raise ValueError(f"candidate store must contain a JSON list: {candidate_store_path}")
+    return [_PromotionSelectorCandidateNode.model_validate(item) for item in raw]
+
+
+def _load_promotion_score(
+    run_dir: Path,
+    candidate: _PromotionSelectorCandidateNode,
+) -> tuple[
+    DiscoveryScore | None,
+    PromotionEligibilityArtifactRef | None,
+    PromotionCandidateRejectionReason | None,
+]:
+    if candidate.score_path is None or not str(candidate.score_path).strip():
+        return (
+            None,
+            _artifact_ref(
+                run_dir,
+                Path("evaluations") / candidate.node_id / "score.json",
+                kind="score",
+            ),
+            _reason("missing_score_artifact", "candidate has no score_path", []),
+        )
+    score_ref = _artifact_ref(run_dir, Path(candidate.score_path), kind="score")
+    score_path = _resolve_run_artifact_path(run_dir, Path(candidate.score_path))
+    if score_path is None or not score_path.exists() or score_path.is_dir():
+        return (
+            None,
+            score_ref,
+            _reason(
+                "missing_file",
+                f"score artifact is missing or unreadable: {candidate.score_path}",
+                [score_ref],
+            ),
+        )
+    try:
+        raw = json.loads(score_path.read_text(encoding="utf-8"))
+        score = DiscoveryScore.model_validate(raw)
+    except Exception as exc:
+        return (
+            None,
+            score_ref,
+            _reason(
+                "malformed_score_metadata",
+                f"score artifact is not valid DiscoveryScore metadata: {exc}",
+                [score_ref],
+            ),
+        )
+    return score, score_ref, None
+
+
+def _score_rejection_reasons(
+    score: DiscoveryScore,
+    score_ref: PromotionEligibilityArtifactRef | None,
+) -> list[PromotionCandidateRejectionReason]:
+    reasons: list[PromotionCandidateRejectionReason] = []
+    if score.status != "passed":
+        reasons.append(
+            _reason(
+                "non_passing_score_metadata",
+                f"stored score status must be 'passed', got {score.status!r}",
+                [score_ref],
+            )
+        )
+    if score.seed_split != "promotion":
+        reasons.append(
+            _reason(
+                "non_promotion_score_metadata",
+                (f"stored score seed_split must be 'promotion', got {score.seed_split!r}"),
+                [score_ref],
+            )
+        )
+    if "mean_total_cost" not in score.metrics:
+        reasons.append(
+            _reason(
+                "missing_score_metric",
+                "stored score metrics must include mean_total_cost",
+                [score_ref],
+            )
+        )
+    return reasons
+
+
+def _experiment_tree_rejection_reasons(
+    candidate_node_id: str,
+    candidate_nodes: Sequence[ExperimentTreeNode],
+    promotion_stage_nodes: Sequence[ExperimentTreeNode],
+    *,
+    score: DiscoveryScore | None,
+    experiment_tree_ref: PromotionEligibilityArtifactRef | None,
+) -> list[PromotionCandidateRejectionReason]:
+    reasons: list[PromotionCandidateRejectionReason] = []
+    if not candidate_nodes:
+        return [
+            _reason(
+                "missing_experiment_tree_evidence",
+                f"candidate {candidate_node_id!r} has no experiment-tree evidence",
+                [experiment_tree_ref],
+            )
+        ]
+    if not promotion_stage_nodes:
+        reasons.append(
+            _reason(
+                "missing_promotion_stage_evidence",
+                (
+                    "candidate has no passed promotion-split replication or "
+                    "aggregation experiment-tree node"
+                ),
+                [experiment_tree_ref],
+            )
+        )
+        return reasons
+    metric_nodes = [node for node in promotion_stage_nodes if "mean_total_cost" in node.metrics]
+    if not metric_nodes:
+        reasons.append(
+            _reason(
+                "missing_held_out_evidence",
+                ("promotion-stage experiment-tree nodes must include original mean_total_cost"),
+                [experiment_tree_ref],
+            )
+        )
+    comparisons = [
+        comparison for node in promotion_stage_nodes for comparison in node.baseline_comparisons
+    ]
+    if not comparisons:
+        reasons.append(
+            _reason(
+                "missing_baseline_comparison",
+                "promotion-stage evidence must include baseline comparisons",
+                [experiment_tree_ref],
+            )
+        )
+    else:
+        if not any(not _is_trivial_baseline_comparison(item) for item in comparisons):
+            reasons.append(
+                _reason(
+                    "missing_configured_baseline_comparison",
+                    "promotion-stage evidence must compare against the configured baseline",
+                    [experiment_tree_ref],
+                )
+            )
+        if not any(_is_trivial_baseline_comparison(item) for item in comparisons):
+            reasons.append(
+                _reason(
+                    "missing_trivial_policy_comparison",
+                    "promotion-stage evidence must compare against a trivial policy",
+                    [experiment_tree_ref],
+                )
+            )
+        if any(not _baseline_comparison_has_crn_or_reason(item) for item in comparisons):
+            reasons.append(
+                _reason(
+                    "missing_common_random_numbers",
+                    "baseline comparisons must use CRN or record a non-CRN reason",
+                    [experiment_tree_ref],
+                )
+            )
+        if not any(_improves_configured_baseline(item) for item in comparisons):
+            reasons.append(
+                _reason(
+                    "missing_held_out_baseline_improvement",
+                    "promotion evidence must improve mean_total_cost over a configured baseline",
+                    [experiment_tree_ref],
+                )
+            )
+    if not _has_kpi_evidence(score, promotion_stage_nodes):
+        reasons.append(
+            _reason(
+                "missing_kpi_evidence",
+                "promotion evidence must include KPI metrics or guardrail evidence",
+                [experiment_tree_ref],
+            )
+        )
+    return reasons
+
+
+def _analysis_reports_for_candidate(
+    run_dir: Path,
+    candidate_node_id: str,
+) -> tuple[
+    list[AnalysisReport],
+    list[PromotionEligibilityArtifactRef],
+    list[PromotionCandidateRejectionReason],
+]:
+    reports: list[AnalysisReport] = []
+    refs: list[PromotionEligibilityArtifactRef] = []
+    reasons: list[PromotionCandidateRejectionReason] = []
+    report_paths = sorted((run_dir / "analysis").glob("*/analysis_report.json"))
+    for report_path in report_paths:
+        ref = _artifact_ref(run_dir, report_path, kind="analysis")
+        try:
+            raw = json.loads(report_path.read_text(encoding="utf-8"))
+            report = AnalysisReport.model_validate(raw)
+        except Exception:
+            continue
+        if report.candidate_id != candidate_node_id:
+            continue
+        if ref is not None:
+            refs.append(ref.model_copy(update={"record_ids": [report.analysis_report_id]}))
+        reports.append(report)
+    if not reports:
+        expected_ref = _artifact_ref(
+            run_dir,
+            Path("analysis") / candidate_node_id / "analysis_report.json",
+            kind="analysis",
+        )
+        if expected_ref is not None:
+            refs.append(expected_ref)
+        reasons.append(
+            _reason(
+                "missing_analysis_record",
+                "candidate has no typed analysis_report.json record",
+                [expected_ref],
+            )
+        )
+    return reports, refs, reasons
+
+
+def _analysis_rejection_reasons(
+    reports: Sequence[AnalysisReport],
+    refs: Sequence[PromotionEligibilityArtifactRef],
+) -> list[PromotionCandidateRejectionReason]:
+    allowed_statuses = {"promotion_candidate", "champion", "human_accepted"}
+    reasons: list[PromotionCandidateRejectionReason] = []
+    if any(_analysis_report_supports_promotion(report) for report in reports):
+        return reasons
+
+    statuses = sorted({str(report.candidate_status) for report in reports})
+    if not any(report.candidate_status in allowed_statuses for report in reports):
+        reasons.append(
+            _reason(
+                "analysis_not_promotion_candidate",
+                (
+                    "analysis record must classify the candidate as promotion_candidate, "
+                    f"champion, or human_accepted; got {statuses}"
+                ),
+                refs,
+            )
+        )
+    if not any(report.credible_scientific_improvement for report in reports):
+        reasons.append(
+            _reason(
+                "analysis_not_credible_scientific_improvement",
+                "analysis record must mark the evidence as a credible scientific improvement",
+                refs,
+            )
+        )
+    if not any(_analysis_has_required_baseline_evidence(report) for report in reports):
+        reasons.append(
+            _reason(
+                "analysis_missing_baseline_or_trivial_anchor",
+                (
+                    "analysis record must cite configured-baseline and trivial-policy "
+                    "promotion evidence"
+                ),
+                refs,
+            )
+        )
+    if not any(_analysis_has_kpi_evidence(report) for report in reports):
+        reasons.append(
+            _reason(
+                "analysis_missing_kpi_evidence",
+                "analysis record must include KPI movement evidence",
+                refs,
+            )
+        )
+    if not any(_analysis_guardrails_permit_promotion(report) for report in reports):
+        reasons.append(
+            _reason(
+                "analysis_guardrail_not_passing",
+                "analysis guardrail status must permit promotion review",
+                refs,
+            )
+        )
+    if not reasons:
+        reasons.append(
+            _reason(
+                "analysis_not_promotion_ready",
+                "no single analysis record satisfies all promotion-review prerequisites",
+                refs,
+            )
+        )
+    return reasons
+
+
+def _analysis_report_supports_promotion(report: AnalysisReport) -> bool:
+    allowed_statuses = {"promotion_candidate", "champion", "human_accepted"}
+    return (
+        report.candidate_status in allowed_statuses
+        and report.credible_scientific_improvement
+        and _analysis_has_required_baseline_evidence(report)
+        and _analysis_has_kpi_evidence(report)
+        and _analysis_guardrails_permit_promotion(report)
+    )
+
+
+def _analysis_has_required_baseline_evidence(report: AnalysisReport) -> bool:
+    baseline = report.baseline_comparison
+    configured = baseline.get("configured_baseline_comparisons")
+    trivial = baseline.get("trivial_policy_comparisons")
+    return (
+        baseline.get("status") == "present"
+        and baseline.get("better_than_baseline") is True
+        and bool(configured)
+        and bool(trivial)
+    )
+
+
+def _analysis_has_kpi_evidence(report: AnalysisReport) -> bool:
+    metrics = report.kpi_movement.get("metrics")
+    return (
+        any(key in report.kpi_movement for key in _KPI_METRIC_KEYS)
+        or (isinstance(metrics, Mapping) and any(key in metrics for key in _KPI_METRIC_KEYS))
+        or report.kpi_movement.get("primary_metric_value") is not None
+    )
+
+
+def _analysis_guardrails_permit_promotion(report: AnalysisReport) -> bool:
+    status = report.guardrail_status.strip().lower()
+    return bool(status) and not (status.startswith("failed") or status.startswith("blocked"))
+
+
+def _solution_memory_rejection_reasons(
+    records: Sequence[SolutionDatabaseRecord],
+    solution_ref: PromotionEligibilityArtifactRef | None,
+) -> list[PromotionCandidateRejectionReason]:
+    if not records:
+        return [
+            _reason(
+                "missing_solution_memory_record",
+                "candidate has no typed solution_database.jsonl record",
+                [solution_ref],
+            )
+        ]
+    allowed_statuses = {"promotion_candidate", "champion", "human_accepted"}
+    reasons: list[PromotionCandidateRejectionReason] = []
+    if not any(record.candidate_status in allowed_statuses for record in records):
+        statuses = sorted({str(record.candidate_status) for record in records})
+        reasons.append(
+            _reason(
+                "solution_memory_not_promotion_candidate",
+                (
+                    "solution memory must classify the candidate as promotion_candidate, "
+                    f"champion, or human_accepted; got {statuses}"
+                ),
+                [solution_ref],
+            )
+        )
+    if not any(record.analysis_report_ids for record in records):
+        reasons.append(
+            _reason(
+                "solution_memory_missing_analysis_link",
+                "solution memory must cite the analysis report used for promotion review",
+                [solution_ref],
+            )
+        )
+    return reasons
+
+
+def _redaction_rejection_reasons(
+    run_dir: Path,
+    artifact_refs: Sequence[PromotionEligibilityArtifactRef],
+    hidden_seed_ids: Sequence[int],
+) -> list[PromotionCandidateRejectionReason]:
+    reasons: list[PromotionCandidateRejectionReason] = []
+    for ref in artifact_refs:
+        if ref.hash is None:
+            continue
+        path = run_dir / ref.path
+        if not path.exists() or path.is_dir():
+            continue
+        leaked = find_seed_id_leaks(
+            path.read_text(encoding="utf-8", errors="ignore"),
+            hidden_seed_ids,
+        )
+        if leaked:
+            reasons.append(
+                _reason(
+                    "redaction_check_failed",
+                    f"artifact {ref.path} leaks hidden promotion seed IDs: {leaked}",
+                    [ref],
+                )
+            )
+    return reasons
+
+
+def _promotion_hidden_seed_ids(run_dir: Path) -> tuple[list[int] | None, str | None]:
+    run_summary = run_dir / "run_summary.json"
+    if not run_summary.exists():
+        return None, "cannot verify hidden promotion seed redaction without run_summary.json"
+    try:
+        raw = json.loads(run_summary.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return None, f"cannot verify hidden promotion seed redaction: {exc}"
+    if not isinstance(raw, dict) or not isinstance(raw.get("discovery_config"), str):
+        return None, "cannot verify hidden promotion seed redaction without discovery_config"
+    config_path = Path(raw["discovery_config"])
+    if not config_path.exists():
+        fallback = run_dir / config_path
+        if not fallback.exists():
+            return None, "cannot verify hidden promotion seed redaction without discovery config"
+        config_path = fallback
+    discovery_config = load_discovery_config(config_path)
+    promotion_bundle = load_seed_bundle(discovery_config.seeds.promotion)
+    return promotion_bundle.seed_ids, None
+
+
+def _promotion_stage_nodes(
+    nodes: Sequence[ExperimentTreeNode],
+) -> list[ExperimentTreeNode]:
+    return [
+        node
+        for node in nodes
+        if node.status == "passed"
+        and node.seed_split == "promotion"
+        and node.node_type in _PROMOTION_STAGE_NODE_TYPES
+    ]
+
+
+def _has_kpi_evidence(
+    score: DiscoveryScore | None,
+    nodes: Sequence[ExperimentTreeNode],
+) -> bool:
+    if score is not None and any(key in score.metrics for key in _KPI_METRIC_KEYS):
+        return True
+    return any(
+        node.kpi_guardrails or any(key in node.metrics for key in _KPI_METRIC_KEYS)
+        for node in nodes
+    )
+
+
+def _is_trivial_baseline_comparison(comparison: Mapping[str, Any]) -> bool:
+    baseline_id = str(comparison.get("baseline_id", "")).lower()
+    return any(marker in baseline_id for marker in _TRIVIAL_BASELINE_MARKERS)
+
+
+def _baseline_comparison_has_crn_or_reason(comparison: Mapping[str, Any]) -> bool:
+    if comparison.get("common_random_numbers") is True:
+        return True
+    reason = comparison.get("reason")
+    return (
+        comparison.get("common_random_numbers") is False
+        and isinstance(reason, str)
+        and bool(reason.strip())
+    )
+
+
+def _improves_configured_baseline(comparison: Mapping[str, Any]) -> bool:
+    if _is_trivial_baseline_comparison(comparison):
+        return False
+    if not _baseline_comparison_has_crn_or_reason(comparison):
+        return False
+    delta = comparison.get("delta_mean_total_cost")
+    return isinstance(delta, int | float) and float(delta) < 0.0
+
+
+def _artifact_ref(
+    run_dir: Path,
+    path: Path,
+    *,
+    kind: str,
+    node_ids: Sequence[str] = (),
+    record_ids: Sequence[str] = (),
+) -> PromotionEligibilityArtifactRef | None:
+    resolved = _resolve_run_artifact_path(run_dir, path)
+    if resolved is None:
+        return PromotionEligibilityArtifactRef(
+            kind=kind,
+            path=path.as_posix(),
+            node_ids=list(node_ids),
+            record_ids=list(record_ids),
+        )
+    try:
+        relative = resolved.resolve().relative_to(run_dir.resolve()).as_posix()
+    except ValueError:
+        return PromotionEligibilityArtifactRef(
+            kind=kind,
+            path=path.as_posix(),
+            node_ids=list(node_ids),
+            record_ids=list(record_ids),
+        )
+    file_hash = _file_sha256(resolved) if resolved.exists() and resolved.is_file() else None
+    return PromotionEligibilityArtifactRef(
+        kind=kind,
+        path=relative,
+        hash=file_hash,
+        node_ids=list(node_ids),
+        record_ids=list(record_ids),
+    )
+
+
+def _resolve_run_artifact_path(run_dir: Path, path: Path) -> Path | None:
+    candidates = [path] if path.is_absolute() else [run_dir / path, path]
+    for candidate in candidates:
+        try:
+            candidate.resolve().relative_to(run_dir.resolve())
+        except ValueError:
+            continue
+        if candidate.exists():
+            return candidate
+    first = candidates[0]
+    try:
+        first.resolve().relative_to(run_dir.resolve())
+    except ValueError:
+        return None
+    return first
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _reason(
+    category: str,
+    message: str,
+    refs: Sequence[PromotionEligibilityArtifactRef | None],
+) -> PromotionCandidateRejectionReason:
+    return PromotionCandidateRejectionReason(
+        category=category,
+        message=message,
+        artifact_refs=[ref.path for ref in refs if ref is not None],
+    )
+
+
+def _preflight_reason_message(
+    candidate_node_id: str,
+    reason: PromotionCandidateRejectionReason,
+) -> str:
+    cited = f" Artifacts: {', '.join(reason.artifact_refs)}." if reason.artifact_refs else ""
+    return f"{candidate_node_id}: {reason.message}{cited}"
+
+
+def _dedupe_reasons(
+    reasons: Sequence[PromotionCandidateRejectionReason],
+) -> list[PromotionCandidateRejectionReason]:
+    by_key = {
+        (
+            reason.category,
+            reason.message,
+            tuple(reason.artifact_refs),
+        ): reason
+        for reason in reasons
+    }
+    return [by_key[key] for key in sorted(by_key)]
+
+
+def _dedupe_artifact_refs(
+    refs: Sequence[PromotionEligibilityArtifactRef],
+) -> list[PromotionEligibilityArtifactRef]:
+    by_key = {(ref.kind, ref.path, tuple(ref.node_ids), tuple(ref.record_ids)): ref for ref in refs}
+    return [by_key[key] for key in sorted(by_key)]
+
+
 def _candidate_status_from_runner(node: Any) -> str:
     if getattr(node, "failure_category", None) is not None:
         return "interesting_failure"
@@ -469,8 +1345,16 @@ def _stable_hash(payload: Mapping[str, Any]) -> str:
 
 __all__ = [
     "EvidenceBackedSelector",
+    "PromotionCandidateEligibility",
+    "PromotionCandidateRejectionReason",
+    "PromotionEligibilityArtifactRef",
+    "PromotionEligibilitySelection",
+    "PromotionEligibilitySelectionError",
     "SelectorCandidateEvidence",
     "candidate_evidence_from_runner_node",
+    "evaluate_promotion_review_candidates",
     "load_latest_selector_decision",
+    "promotion_review_preflight_findings",
+    "select_promotion_review_candidate",
     "write_selector_decision",
 ]

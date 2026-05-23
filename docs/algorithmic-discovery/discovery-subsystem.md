@@ -740,7 +740,10 @@ explicit human accept/reject decision after artifact review. It writes
 `human_rejected` solution database record. The decision is provenance only: it
 does not approve simulator-modeling changes or bypass held-out evidence,
 baseline, KPI guardrail, reproducibility, ablation, or promotion-review
-requirements.
+requirements. Accepted decisions additionally require deterministic
+promotion-review eligibility, a promotion-review artifact reference, and an
+explicit human action; unattended automation must omit acceptance or record a
+rejection for unresolved findings.
 
 A champion can be proposed for a normal PR only when it has:
 

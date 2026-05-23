@@ -9,15 +9,29 @@ import pytest
 import yaml
 
 from inventory_lab.discovery.experiment_tree import ExperimentTreeNode, ExperimentTreeStore
-from inventory_lab.discovery.models import CandidateBudgets, CandidateHashes, CandidateRecord
+from inventory_lab.discovery.models import (
+    AnalysisReport,
+    CandidateBudgets,
+    CandidateHashes,
+    CandidateRecord,
+    SolutionDatabaseRecord,
+)
 from inventory_lab.discovery.nat_runner import NatWorkflowExecutionResult
+from inventory_lab.discovery.nat_tools import NatArtifactRef
 from inventory_lab.discovery.promotion import (
     ChampionPromotionArtifact,
+    PromotionArtifactPreflightError,
+    _promotion_artifact_ref_findings,
     _promotion_input_artifact_ids,
+    _promotion_nat_input_artifact_refs,
     build_champion_promotion_package,
     collect_nat_promotion_result,
 )
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
+from inventory_lab.discovery.selector import (
+    PromotionEligibilitySelectionError,
+    select_promotion_review_candidate,
+)
 from tests.regression.test_discovery_nat_config import MockNatExecutor
 
 
@@ -125,12 +139,16 @@ def _discovery_config(tmp_path: Path) -> Path:
 def test_promotion_package_rejects_missing_promotion_stage_evidence(tmp_path: Path) -> None:
     run_dir, candidate_id = _promotion_run(tmp_path, held_out=False)
 
-    with pytest.raises(ValueError, match="no promotion-split replication or aggregation"):
+    with pytest.raises(PromotionArtifactPreflightError) as exc_info:
         build_champion_promotion_package(
             run_dir,
             candidate_node_id=candidate_id,
             nat_executor=MockNatExecutor(),
         )
+
+    assert {finding.category for finding in exc_info.value.findings} >= {
+        "promotion_input_missing_promotion_stage_evidence"
+    }
 
 
 def test_promotion_package_writes_review_ready_pr_body(tmp_path: Path) -> None:
@@ -149,10 +167,17 @@ def test_promotion_package_writes_review_ready_pr_body(tmp_path: Path) -> None:
     assert result.output_dir == run_dir / candidate_id
     assert result.nat_result is not None
     assert result.nat_result.output_artifact_ids == [
-        f"{candidate_id}/champion_review.json",
-        f"{candidate_id}/champion_pr.md",
+        f"{candidate_id}/promotion_draft.json",
         "nat_trace",
     ]
+    promotion_trace_refs = result.nat_result.traces[0].telemetry["promotion_input_artifacts"]
+    assert [ref["artifact_id"] for ref in promotion_trace_refs] == (
+        result.nat_result.traces[0].input_artifact_ids
+    )
+    assert all(not Path(ref["artifact_id"]).is_absolute() for ref in promotion_trace_refs)
+    assert all(ref["hash"] and len(ref["hash"]) == 64 for ref in promotion_trace_refs)
+    assert all(ref["hash_basis"] == "persisted_bytes" for ref in promotion_trace_refs)
+    assert all(ref["candidate_visible"] is False for ref in promotion_trace_refs)
     assert result.artifact.status == "needs_human_review"
     review = json.loads(result.review_artifact_path.read_text(encoding="utf-8"))
     assert review["human_review_required"] is True
@@ -189,21 +214,22 @@ def test_promotion_package_blocks_missing_trivial_policy_comparison(
         held_out=True,
         include_trivial_baseline=False,
     )
+    executor = _NoStartNatExecutor()
 
-    result = build_champion_promotion_package(
-        run_dir,
-        candidate_node_id=candidate_id,
-        nat_executor=MockNatExecutor(),
-    )
+    with pytest.raises(PromotionArtifactPreflightError) as exc_info:
+        build_champion_promotion_package(
+            run_dir,
+            candidate_node_id=candidate_id,
+            nat_executor=executor,
+        )
 
-    assert result.artifact.status == "blocked"
-    assert {finding.category for finding in result.artifact.promotion_findings} >= {
-        "missing_trivial_policy_comparison"
+    assert executor.called is False
+    assert {finding.category for finding in exc_info.value.findings} >= {
+        "promotion_input_missing_trivial_policy_comparison"
     }
-    assert result.artifact.automated_review["status"] == "rejected"
 
 
-def test_promotion_package_rejects_nat_status_that_bypasses_gates(
+def test_promotion_package_reconstructs_status_when_nat_contradicts_gates(
     tmp_path: Path,
 ) -> None:
     run_dir, candidate_id = _promotion_run(
@@ -253,25 +279,44 @@ def test_promotion_package_rejects_nat_status_that_bypasses_gates(
         json.dumps(malicious.model_dump(mode="json"), indent=2, sort_keys=True),
         encoding="utf-8",
     )
-    pr_path.write_text(
-        "# Champion Promotion\n\nPromotion seed IDs: hidden and redacted.\n",
+    draft_path = run_dir / candidate_id / "promotion_draft.json"
+    draft_path.write_text(
+        json.dumps(
+            {
+                "review_summary": "NAT claims this is ready, but repo gates disagree.",
+                "risk_wording": ["NAT prose is not promotion authority."],
+                "pr_body_markdown": "# Draft\n\nNAT prose-only draft.",
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
         encoding="utf-8",
     )
+    pr_path.write_text("# Stale NAT PR\n", encoding="utf-8")
     nat_result = NatWorkflowExecutionResult(
         workflow_config_path=Path("configs/discovery/nat/promote.yaml"),
         run_dir=run_dir,
-        output_artifact_ids=[str(review_path), str(pr_path), "nat_trace"],
+        output_artifact_ids=[f"{candidate_id}/promotion_draft.json", "nat_trace"],
         traces=[],
         trace_path=run_dir / "nat_trace.jsonl",
     )
 
-    with pytest.raises(ValueError, match="does not match deterministic gates"):
-        collect_nat_promotion_result(
-            run_dir,
-            candidate_node_id=candidate_id,
-            output_dir=output_dir,
-            nat_result=nat_result,
-        )
+    result = collect_nat_promotion_result(
+        run_dir,
+        candidate_node_id=candidate_id,
+        output_dir=output_dir,
+        nat_result=nat_result,
+    )
+
+    assert result.artifact.status == "blocked"
+    assert {finding.category for finding in result.artifact.promotion_findings} >= {
+        "missing_trivial_policy_comparison"
+    }
+    final_review = json.loads(review_path.read_text(encoding="utf-8"))
+    assert final_review["status"] == "blocked"
+    assert final_review["source_artifacts"] != malicious.source_artifacts
+    assert final_review["drafting_prose"]["review_summary"].startswith("NAT claims")
 
 
 def test_promotion_package_blocks_non_crn_baseline_without_reason(tmp_path: Path) -> None:
@@ -280,17 +325,19 @@ def test_promotion_package_blocks_non_crn_baseline_without_reason(tmp_path: Path
         held_out=True,
         common_random_numbers=False,
     )
+    executor = _NoStartNatExecutor()
 
-    result = build_champion_promotion_package(
-        run_dir,
-        candidate_node_id=candidate_id,
-        nat_executor=MockNatExecutor(),
-    )
+    with pytest.raises(PromotionArtifactPreflightError) as exc_info:
+        build_champion_promotion_package(
+            run_dir,
+            candidate_node_id=candidate_id,
+            nat_executor=executor,
+        )
 
-    assert result.artifact.status == "blocked"
-    assert {finding.category for finding in result.artifact.promotion_findings} >= {
-        "missing_common_random_numbers",
-        "missing_held_out_baseline_improvement",
+    assert executor.called is False
+    assert {finding.category for finding in exc_info.value.findings} >= {
+        "promotion_input_missing_common_random_numbers",
+        "promotion_input_missing_held_out_baseline_improvement",
     }
 
 
@@ -320,11 +367,52 @@ def test_promotion_package_requires_run_summary_for_hidden_seed_redaction(
     run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
     (run_dir / "run_summary.json").unlink()
 
-    with pytest.raises(ValueError, match=r"without run_summary\.json"):
+    with pytest.raises(PromotionArtifactPreflightError) as exc_info:
         build_champion_promotion_package(
             run_dir,
             candidate_node_id=candidate_id,
             nat_executor=MockNatExecutor(),
+        )
+
+    assert {finding.category for finding in exc_info.value.findings} >= {
+        "promotion_input_missing_redaction_context"
+    }
+
+
+def test_promotion_final_reconstructed_artifact_rejects_nat_seed_leak(
+    tmp_path: Path,
+) -> None:
+    run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
+    output_dir = run_dir / candidate_id
+    output_dir.mkdir(parents=True, exist_ok=True)
+    draft_path = run_dir / candidate_id / "promotion_draft.json"
+    draft_path.write_text(
+        json.dumps(
+            {
+                "review_summary": "Draft summary without hidden IDs.",
+                "risk_wording": [],
+                "pr_body_markdown": "This leaked hidden seed 999991 in final prose.",
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    nat_result = NatWorkflowExecutionResult(
+        workflow_config_path=Path("configs/discovery/nat/promote.yaml"),
+        run_dir=run_dir,
+        output_artifact_ids=[f"{candidate_id}/promotion_draft.json", "nat_trace"],
+        traces=[],
+        trace_path=run_dir / "nat_trace.jsonl",
+    )
+
+    with pytest.raises(ValueError, match="leaked hidden promotion seed IDs"):
+        collect_nat_promotion_result(
+            run_dir,
+            candidate_node_id=candidate_id,
+            output_dir=output_dir,
+            nat_result=nat_result,
         )
 
 
@@ -335,8 +423,225 @@ def test_promotion_nat_input_artifacts_are_readable_files(tmp_path: Path) -> Non
     artifact_ids = _promotion_input_artifact_ids(run_dir, candidate_id)
 
     assert str(candidate_eval_dir) not in artifact_ids
+    assert str(candidate_eval_dir.relative_to(run_dir)) not in artifact_ids
     assert artifact_ids
-    assert all(Path(artifact_id).is_file() for artifact_id in artifact_ids)
+    assert all(not Path(artifact_id).is_absolute() for artifact_id in artifact_ids)
+    assert all((run_dir / artifact_id).is_file() for artifact_id in artifact_ids)
+
+
+def test_promotion_nat_preflight_rejects_missing_file_before_startup(
+    tmp_path: Path,
+) -> None:
+    run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
+    candidate = CandidateStore(run_dir).get(candidate_id)
+    assert candidate is not None and candidate.score_path is not None
+    Path(candidate.score_path).unlink()
+    executor = _NoStartNatExecutor()
+
+    with pytest.raises(PromotionArtifactPreflightError) as exc_info:
+        build_champion_promotion_package(
+            run_dir,
+            candidate_node_id=candidate_id,
+            nat_executor=executor,
+        )
+
+    assert executor.called is False
+    assert {finding.category for finding in exc_info.value.findings} == {
+        "promotion_input_missing_file"
+    }
+
+
+def test_promotion_nat_preflight_rejects_directory_before_startup(
+    tmp_path: Path,
+) -> None:
+    run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
+    analysis_dir = run_dir / "analysis" / candidate_id
+    (analysis_dir / "nested").mkdir(parents=True)
+    executor = _NoStartNatExecutor()
+
+    with pytest.raises(PromotionArtifactPreflightError) as exc_info:
+        build_champion_promotion_package(
+            run_dir,
+            candidate_node_id=candidate_id,
+            nat_executor=executor,
+        )
+
+    assert executor.called is False
+    assert {finding.category for finding in exc_info.value.findings} == {
+        "promotion_input_directory_input"
+    }
+
+
+def test_promotion_nat_preflight_reports_hash_mismatch(tmp_path: Path) -> None:
+    run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
+    refs = _promotion_nat_input_artifact_refs(run_dir, candidate_id)
+    tampered = NatArtifactRef.model_validate({**refs[0].model_dump(mode="json"), "hash": "0" * 64})
+
+    findings = _promotion_artifact_ref_findings(run_dir, [tampered])
+
+    assert [finding.category for finding in findings] == ["promotion_input_hash_mismatch"]
+
+
+def test_promotion_nat_preflight_rejects_non_promotion_score_metadata(
+    tmp_path: Path,
+) -> None:
+    run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
+    candidate = CandidateStore(run_dir).get(candidate_id)
+    assert candidate is not None and candidate.score_path is not None
+    score_path = Path(candidate.score_path)
+    score = json.loads(score_path.read_text(encoding="utf-8"))
+    score["seed_split"] = "search"
+    score_path.write_text(json.dumps(score, indent=2, sort_keys=True), encoding="utf-8")
+    executor = _NoStartNatExecutor()
+
+    with pytest.raises(PromotionArtifactPreflightError) as exc_info:
+        build_champion_promotion_package(
+            run_dir,
+            candidate_node_id=candidate_id,
+            nat_executor=executor,
+        )
+
+    assert executor.called is False
+    assert {finding.category for finding in exc_info.value.findings} == {
+        "promotion_input_non_promotion_score_metadata"
+    }
+
+
+def test_promotion_review_selector_rejects_search_and_validation_candidates(
+    tmp_path: Path,
+) -> None:
+    run_dir, eligible_id = _promotion_run(tmp_path, held_out=True)
+    _append_candidate_attempt(run_dir, "candidate_search_only", seed_split="search")
+    _append_candidate_attempt(run_dir, "candidate_validation_only", seed_split="validation")
+
+    result = select_promotion_review_candidate(run_dir)
+
+    assert result.selected_candidate_id == eligible_id
+    rejected = {candidate.candidate_node_id: candidate for candidate in result.rejected_candidates}
+    assert {reason.category for reason in rejected["candidate_search_only"].rejection_reasons} >= {
+        "non_promotion_score_metadata"
+    }
+    assert {
+        reason.category for reason in rejected["candidate_validation_only"].rejection_reasons
+    } >= {"non_promotion_score_metadata"}
+    for candidate in rejected.values():
+        cited_paths = {
+            path for reason in candidate.rejection_reasons for path in reason.artifact_refs
+        }
+        assert any(path.endswith("score.json") for path in cited_paths)
+        assert "experiment_tree.json" in cited_paths
+
+
+def test_promotion_review_selector_is_independent_of_candidate_store_order(
+    tmp_path: Path,
+) -> None:
+    run_dir, eligible_id = _promotion_run(tmp_path, held_out=True)
+    _append_candidate_attempt(run_dir, "candidate_validation_only", seed_split="validation")
+    store_path = run_dir / "candidate_store.json"
+    original = json.loads(store_path.read_text(encoding="utf-8"))
+    store_path.write_text(
+        json.dumps(list(reversed(original)), indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+
+    result = select_promotion_review_candidate(run_dir)
+
+    assert result.selected_candidate_id == eligible_id
+
+
+def test_promotion_review_selector_fails_closed_for_ambiguous_candidates(
+    tmp_path: Path,
+) -> None:
+    run_dir, _ = _promotion_run(tmp_path, held_out=True)
+    ambiguous_id = "candidate_second_champion"
+    _append_candidate_attempt(
+        run_dir,
+        ambiguous_id,
+        seed_split="promotion",
+        held_out=True,
+        with_analysis=True,
+        with_solution_memory=True,
+    )
+
+    with pytest.raises(PromotionEligibilitySelectionError, match="ambiguous"):
+        select_promotion_review_candidate(run_dir)
+
+
+def test_promotion_review_selector_fails_closed_when_no_candidate_is_eligible(
+    tmp_path: Path,
+) -> None:
+    run_dir, _ = _promotion_run(tmp_path, held_out=False)
+
+    with pytest.raises(PromotionEligibilitySelectionError, match="no promotion-reviewed"):
+        select_promotion_review_candidate(run_dir)
+
+
+def test_promotion_preflight_reports_missing_analysis_before_nat(
+    tmp_path: Path,
+) -> None:
+    run_dir, candidate_id = _promotion_run(
+        tmp_path,
+        held_out=True,
+        with_analysis=False,
+        with_solution_memory=False,
+    )
+    executor = _NoStartNatExecutor()
+
+    with pytest.raises(PromotionArtifactPreflightError) as exc_info:
+        build_champion_promotion_package(
+            run_dir,
+            candidate_node_id=candidate_id,
+            nat_executor=executor,
+        )
+
+    assert executor.called is False
+    assert {finding.category for finding in exc_info.value.findings} >= {
+        "promotion_input_missing_analysis_record",
+        "promotion_input_missing_solution_memory_record",
+    }
+
+
+def test_promotion_review_selector_rejects_analysis_that_is_not_credible(
+    tmp_path: Path,
+) -> None:
+    run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
+    analysis_path = run_dir / "analysis" / candidate_id / "analysis_report.json"
+    analysis = json.loads(analysis_path.read_text(encoding="utf-8"))
+    analysis["candidate_status"] = "promotion_candidate"
+    analysis["credible_scientific_improvement"] = False
+    analysis_path.write_text(json.dumps(analysis, indent=2, sort_keys=True), encoding="utf-8")
+    executor = _NoStartNatExecutor()
+
+    with pytest.raises(PromotionEligibilitySelectionError) as select_exc:
+        select_promotion_review_candidate(run_dir)
+
+    assert {
+        reason.category
+        for candidate in select_exc.value.candidates
+        if candidate.candidate_node_id == candidate_id
+        for reason in candidate.rejection_reasons
+    } >= {"analysis_not_credible_scientific_improvement"}
+
+    with pytest.raises(PromotionArtifactPreflightError) as promote_exc:
+        build_champion_promotion_package(
+            run_dir,
+            candidate_node_id=candidate_id,
+            nat_executor=executor,
+        )
+
+    assert executor.called is False
+    assert {finding.category for finding in promote_exc.value.findings} >= {
+        "promotion_input_analysis_not_credible_scientific_improvement"
+    }
+
+
+class _NoStartNatExecutor:
+    def __init__(self) -> None:
+        self.called = False
+
+    def run(self, *args: object, **kwargs: object) -> NatWorkflowExecutionResult:
+        self.called = True
+        raise AssertionError("NAT executor should not start after preflight failure")
 
 
 def _promotion_run(
@@ -346,6 +651,8 @@ def _promotion_run(
     common_random_numbers: bool = True,
     baseline_reason: str | None = None,
     include_trivial_baseline: bool = True,
+    with_analysis: bool = True,
+    with_solution_memory: bool = True,
 ) -> tuple[Path, str]:
     run_dir = tmp_path / "run"
     candidate_id = "candidate_champion"
@@ -356,7 +663,7 @@ def _promotion_run(
         encoding="utf-8",
     )
     record_path = _write_candidate_record(run_dir, candidate_id)
-    _write_candidate_store(run_dir, candidate_id, record_path)
+    _write_candidate_store(run_dir, candidate_id, record_path, held_out=held_out)
     _write_experiment_tree(
         run_dir,
         candidate_id,
@@ -365,7 +672,51 @@ def _promotion_run(
         baseline_reason=baseline_reason,
         include_trivial_baseline=include_trivial_baseline,
     )
+    if with_analysis:
+        _write_analysis_and_solution_memory(
+            run_dir,
+            candidate_id,
+            record_path=record_path,
+            with_solution_memory=with_solution_memory,
+        )
     return run_dir, candidate_id
+
+
+def _append_candidate_attempt(
+    run_dir: Path,
+    candidate_id: str,
+    *,
+    seed_split: str,
+    held_out: bool = False,
+    with_analysis: bool = False,
+    with_solution_memory: bool = False,
+) -> None:
+    record_path = _write_candidate_record(run_dir, candidate_id)
+    _write_candidate_store(
+        run_dir,
+        candidate_id,
+        record_path,
+        held_out=held_out,
+        seed_split=seed_split,
+        resume=True,
+    )
+    _write_experiment_tree(
+        run_dir,
+        candidate_id,
+        held_out=held_out,
+        common_random_numbers=True,
+        baseline_reason=None,
+        include_trivial_baseline=True,
+        seed_split=seed_split,
+        resume=True,
+    )
+    if with_analysis:
+        _write_analysis_and_solution_memory(
+            run_dir,
+            candidate_id,
+            record_path=record_path,
+            with_solution_memory=with_solution_memory,
+        )
 
 
 def _write_candidate_record(run_dir: Path, candidate_id: str) -> Path:
@@ -403,10 +754,50 @@ def _write_candidate_record(run_dir: Path, candidate_id: str) -> Path:
     return path
 
 
-def _write_candidate_store(run_dir: Path, candidate_id: str, record_path: Path) -> None:
+def _write_candidate_store(
+    run_dir: Path,
+    candidate_id: str,
+    record_path: Path,
+    *,
+    held_out: bool,
+    seed_split: str | None = None,
+    resume: bool = False,
+) -> None:
+    actual_seed_split = seed_split or ("promotion" if held_out else "validation")
     score_path = record_path.parent / "score.json"
-    score_path.write_text("{}", encoding="utf-8")
-    store = CandidateStore(run_dir, resume=False)
+    score_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "candidate_id": "eval_champion",
+                "status": "passed",
+                "primary_metric": "mean_total_cost",
+                "metrics": {
+                    "mean_total_cost": 95.0,
+                    "fill_rate": 0.99,
+                    "service_level": 0.98,
+                },
+                "baseline_comparisons": _baseline_comparisons(
+                    common_random_numbers=True,
+                    reason=None,
+                    include_trivial_baseline=True,
+                ),
+                "seed_split": actual_seed_split,
+                "scenario": "baseline_structure",
+                "failure_category": None,
+                "failure_reason": None,
+                "runtime_sec": 1.0,
+                "peak_memory_bytes": 2048,
+                "gates": [],
+                "hardware": {},
+                "artifacts": {},
+            },
+            indent=2,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    store = CandidateStore(run_dir, resume=resume)
     store.upsert(
         RunnerNode(
             node_id=candidate_id,
@@ -442,10 +833,14 @@ def _write_experiment_tree(
     common_random_numbers: bool,
     baseline_reason: str | None,
     include_trivial_baseline: bool,
+    seed_split: str | None = None,
+    resume: bool = False,
 ) -> None:
-    store = ExperimentTreeStore(run_dir, resume=False)
+    store = ExperimentTreeStore(run_dir, resume=resume)
     for node_type in ("viability", "main_run", "ablation", "replication", "aggregation"):
-        seed_split = "promotion" if held_out and node_type == "aggregation" else "validation"
+        node_seed_split = seed_split or (
+            "promotion" if held_out and node_type == "aggregation" else "validation"
+        )
         store.upsert(
             ExperimentTreeNode(
                 node_id=f"exp_{node_type}_{candidate_id}",
@@ -459,8 +854,10 @@ def _write_experiment_tree(
                     "inventory-lab discover-evaluate configs/discovery/baseline.yaml "
                     "--candidate builtin:no_order"
                 ),
-                gate_name="held_out_promotion" if seed_split == "promotion" else "validation",
-                seed_split=seed_split,
+                gate_name=(
+                    "held_out_promotion" if node_seed_split == "promotion" else "validation"
+                ),
+                seed_split=node_seed_split,
                 scenario="baseline_structure",
                 metrics={
                     "mean_total_cost": 95.0,
@@ -473,13 +870,104 @@ def _write_experiment_tree(
                     include_trivial_baseline=include_trivial_baseline,
                 ),
                 kpi_guardrails={"fill_rate": {"status": "preserved"}}
-                if seed_split == "promotion"
+                if node_seed_split == "promotion"
                 else {},
                 runtime_sec=1.0,
                 peak_memory_bytes=2048,
                 artifact_paths={"score": str(run_dir / "score.json")},
             )
         )
+
+
+def _write_analysis_and_solution_memory(
+    run_dir: Path,
+    candidate_id: str,
+    *,
+    record_path: Path,
+    with_solution_memory: bool,
+) -> None:
+    analysis_dir = run_dir / "analysis" / candidate_id
+    analysis_dir.mkdir(parents=True, exist_ok=True)
+    score_path = record_path.parent / "score.json"
+    analysis = AnalysisReport(
+        analysis_report_id=f"analysis_{candidate_id}",
+        created_at="2026-05-22T00:00:00+00:00",
+        candidate_id=candidate_id,
+        hypothesis="promotion champion fixture",
+        implementation_summary="Built-in candidate promotion fixture.",
+        mdp_effects_declaration={
+            "state_variables": {"changes": []},
+            "decision_variables": {"changes": []},
+            "exogenous_information": {"changes": []},
+            "transition_function": {"changes": []},
+            "objective_function": {"changes": []},
+        },
+        baseline_comparison={
+            "status": "present",
+            "better_than_baseline": True,
+            "configured_baseline_comparisons": [_baseline(common_random_numbers=True, reason=None)],
+            "trivial_policy_comparisons": [_trivial_baseline()],
+        },
+        kpi_movement={
+            "status": "passed",
+            "primary_metric": "mean_total_cost",
+            "primary_metric_value": 95.0,
+            "metrics": {"fill_rate": 0.99, "service_level": 0.98},
+        },
+        statistical_reproducibility_notes="Promotion evidence is artifact-backed.",
+        guardrail_status="preserved",
+        runtime_memory={"runtime_sec": 1.0, "peak_memory_bytes": 2048},
+        mechanism_plausibility="Fixture mechanism is plausible for tests.",
+        candidate_status="promotion_candidate",
+        credible_scientific_improvement=True,
+        artifact_citations=[
+            "candidate_store.json",
+            "experiment_tree.json",
+            str(score_path),
+        ],
+        analysis_hash="analysis_hash",
+        input_score_hashes={str(score_path): "score_hash"},
+        input_review_hash="review_hash",
+        candidate_record_hash="candidate_record_hash",
+    )
+    analysis_path = analysis_dir / "analysis_report.json"
+    markdown_path = analysis_dir / "report.md"
+    analysis_path.write_text(
+        json.dumps(analysis.model_dump(mode="json"), indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    markdown_path.write_text("# Analysis\n\nPromotion fixture.\n", encoding="utf-8")
+    if not with_solution_memory:
+        return
+    record = SolutionDatabaseRecord(
+        solution_record_id=f"solution_{candidate_id}",
+        candidate_id=candidate_id,
+        candidate_status="promotion_candidate",
+        family="direct_policy",
+        representation="no_order",
+        hypothesis="promotion champion fixture",
+        lineage={"parent_ids": [], "mutation_kind": "seed"},
+        task_packet_id="legacy_direct_evaluate",
+        analysis_report_ids=[analysis.analysis_report_id],
+        code_config_hashes={
+            "candidate_code_hash": "candidate_hash",
+            "candidate_config_hash": "config_hash",
+            "resolved_config_hash": "resolved_hash",
+        },
+        artifact_paths={
+            "score": str(score_path),
+            "candidate_record": str(record_path),
+            "analysis_report": str(analysis_path),
+            "analysis_markdown": str(markdown_path),
+        },
+        seed_redacted_summary={"promotion_seed_ids_hidden": True},
+        created_at="2026-05-22T00:00:00+00:00",
+        updated_at="2026-05-22T00:00:00+00:00",
+        record_hash="solution_record_hash",
+    )
+    database_path = run_dir / "solution_database.jsonl"
+    with database_path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record.model_dump(mode="json"), sort_keys=True) + "\n")
 
 
 def _baseline(
