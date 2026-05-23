@@ -314,14 +314,15 @@ def build_experiment_tree_from_runner(
     gate = _select_gate(discovery_config, gate_name)
     runner_nodes = list(nodes)
     selected_ids = {node.node_id for node in selected}
-    stage_candidate_ids = set(selected_ids)
     if gate.seed_split == "promotion":
-        stage_candidate_ids.update(
+        stage_candidate_ids = {
             runner_node.node_id
             for runner_node in runner_nodes
             if runner_node.status == "passed"
             and _runner_score_seed_split(runner_node) == "promotion"
-        )
+        }
+    else:
+        stage_candidate_ids = set(selected_ids)
 
     for runner_node in runner_nodes:
         if not getattr(runner_node, "evaluated", False):
@@ -399,7 +400,12 @@ def _ensure_stage_chain(
     runner_node: Any,
 ) -> None:
     parent_id = _tree_node_id(runner_node.node_id, "viability")
+    score_payload = _load_score_payload(getattr(runner_node, "score_path", None))
+    score_seed_split = score_payload.get("seed_split")
+    if not isinstance(score_seed_split, str):
+        score_seed_split = None
     for node_type in _STAGE_CHAIN:
+        stage_seed_split = _stage_seed_split(node_type, gate, score_seed_split=score_seed_split)
         status: ExperimentNodeStatus = "planned" if node_type == "tuning" else "blocked"
         node = ExperimentTreeNode(
             node_id=_tree_node_id(runner_node.node_id, node_type),
@@ -416,9 +422,10 @@ def _ensure_stage_chain(
                 node_type,
                 runner_node,
                 gate,
+                seed_split=stage_seed_split,
             ),
             gate_name=gate.name,
-            seed_split=_stage_seed_split(node_type, gate),
+            seed_split=stage_seed_split,
             scenario=discovery_config.target.scenario,
             budget=_budget_from_gate(gate),
             stopping_criteria=_stopping_criteria(node_type),
@@ -677,9 +684,14 @@ def _stage_hypothesis(node_type: ExperimentNodeType, runner_node: Any) -> str:
     return runner_node.hypothesis
 
 
-def _stage_seed_split(node_type: ExperimentNodeType, gate: DiscoveryGateConfig) -> str:
+def _stage_seed_split(
+    node_type: ExperimentNodeType,
+    gate: DiscoveryGateConfig,
+    *,
+    score_seed_split: str | None = None,
+) -> str:
     if node_type in {"replication", "aggregation"}:
-        if gate.seed_split == "promotion":
+        if score_seed_split == "promotion":
             return "promotion"
         return "validation"
     return gate.seed_split
@@ -691,16 +703,18 @@ def _stage_command(
     node_type: ExperimentNodeType,
     runner_node: Any,
     gate: DiscoveryGateConfig,
+    seed_split: str | None = None,
 ) -> str:
     config_ref = (
         str(discovery_config_path) if discovery_config_path is not None else discovery_config.name
     )
+    single_gate = " --single-gate" if seed_split == "promotion" else ""
     if node_type == "aggregation":
-        return f"inventory-lab discover-run {config_ref} --resume --gate {gate.name}"
+        return f"inventory-lab discover-run {config_ref} --resume --gate {gate.name}{single_gate}"
     candidate_ref = getattr(runner_node, "candidate_ref", "<candidate>")
     return (
         f"inventory-lab discover-evaluate {config_ref} --candidate {candidate_ref} "
-        f"--gate {gate.name}"
+        f"--gate {gate.name}{single_gate}"
     )
 
 

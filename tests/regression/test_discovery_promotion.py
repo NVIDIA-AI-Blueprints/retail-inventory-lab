@@ -463,6 +463,31 @@ def test_promotion_nat_preflight_reports_hash_mismatch(tmp_path: Path) -> None:
     assert [finding.category for finding in findings] == ["promotion_input_hash_mismatch"]
 
 
+def test_promotion_nat_preflight_rejects_non_promotion_score_metadata(
+    tmp_path: Path,
+) -> None:
+    run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
+    candidate = CandidateStore(run_dir).get(candidate_id)
+    assert candidate is not None and candidate.score_path is not None
+    score_path = Path(candidate.score_path)
+    score = json.loads(score_path.read_text(encoding="utf-8"))
+    score["seed_split"] = "search"
+    score_path.write_text(json.dumps(score, indent=2, sort_keys=True), encoding="utf-8")
+    executor = _NoStartNatExecutor()
+
+    with pytest.raises(PromotionArtifactPreflightError) as exc_info:
+        build_champion_promotion_package(
+            run_dir,
+            candidate_node_id=candidate_id,
+            nat_executor=executor,
+        )
+
+    assert executor.called is False
+    assert {
+        finding.category for finding in exc_info.value.findings
+    } == {"promotion_input_non_promotion_score_metadata"}
+
+
 class _NoStartNatExecutor:
     def __init__(self) -> None:
         self.called = False
@@ -489,7 +514,7 @@ def _promotion_run(
         encoding="utf-8",
     )
     record_path = _write_candidate_record(run_dir, candidate_id)
-    _write_candidate_store(run_dir, candidate_id, record_path)
+    _write_candidate_store(run_dir, candidate_id, record_path, held_out=held_out)
     _write_experiment_tree(
         run_dir,
         candidate_id,
@@ -536,9 +561,46 @@ def _write_candidate_record(run_dir: Path, candidate_id: str) -> Path:
     return path
 
 
-def _write_candidate_store(run_dir: Path, candidate_id: str, record_path: Path) -> None:
+def _write_candidate_store(
+    run_dir: Path,
+    candidate_id: str,
+    record_path: Path,
+    *,
+    held_out: bool,
+) -> None:
     score_path = record_path.parent / "score.json"
-    score_path.write_text("{}", encoding="utf-8")
+    score_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "candidate_id": "eval_champion",
+                "status": "passed",
+                "primary_metric": "mean_total_cost",
+                "metrics": {
+                    "mean_total_cost": 95.0,
+                    "fill_rate": 0.99,
+                    "service_level": 0.98,
+                },
+                "baseline_comparisons": _baseline_comparisons(
+                    common_random_numbers=True,
+                    reason=None,
+                    include_trivial_baseline=True,
+                ),
+                "seed_split": "promotion" if held_out else "validation",
+                "scenario": "baseline_structure",
+                "failure_category": None,
+                "failure_reason": None,
+                "runtime_sec": 1.0,
+                "peak_memory_bytes": 2048,
+                "gates": [],
+                "hardware": {},
+                "artifacts": {},
+            },
+            indent=2,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
     store = CandidateStore(run_dir, resume=False)
     store.upsert(
         RunnerNode(

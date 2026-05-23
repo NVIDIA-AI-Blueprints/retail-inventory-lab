@@ -36,6 +36,7 @@ DiscoveryGateKind = Literal[
     "champion_bakeoff",
 ]
 AutomationLevel = Literal["manual", "assisted", "adaptive"]
+GateExecutionMode = Literal["cascade", "single_gate"]
 
 _PROMOTION_PERMISSION_FIELDS = (
     "allow_hidden_promotion_gates",

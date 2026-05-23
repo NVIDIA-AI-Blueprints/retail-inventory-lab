@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 2 - Explicit Gate Execution Mode
+**Current Phase:** Phase 3 - Promotion Eligibility Selector
 
 **Status:** pending
 
-**Next Phase:** Phase 3 - Promotion Eligibility Selector
+**Next Phase:** Phase 4 - Workflow Tiers And Human Decision Boundary
 
 **Approval Gate:** Waiting for parent coordinator assignment/approval before
-Phase 2 implementation.
+Phase 3 implementation.
 
 This roadmap addresses the unresolved promotion-review issues surfaced by the
 runnable discovery workflow repair pass. The prior bounded-context roadmap is
@@ -155,7 +155,7 @@ Every phase must preserve these contracts:
 
 **Goal:** Ensure promotion gate requests generate promotion-split evidence.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

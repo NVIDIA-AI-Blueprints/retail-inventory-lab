@@ -420,6 +420,7 @@ def _deterministic_review_state(
         promotion_candidate_ids=[candidate_node_id],
     )
     promotion_findings = _promotion_findings(nodes)
+    promotion_findings.extend(_promotion_score_metadata_findings(run_dir, candidate_node_id))
     status: PromotionStatus = (
         "blocked"
         if automated_review.status == "rejected"
@@ -454,6 +455,7 @@ def _promotion_nat_input_artifact_refs(
     specs.extend(_promotion_input_artifact_specs(run_dir, candidate_node_id))
     refs, findings = _build_typed_promotion_artifact_refs(run_dir, specs)
     findings.extend(_promotion_artifact_ref_findings(run_dir, refs))
+    findings.extend(_promotion_score_metadata_findings(run_dir, candidate_node_id))
     if findings:
         raise PromotionArtifactPreflightError(findings)
     return refs
@@ -631,6 +633,64 @@ def _promotion_artifact_ref_findings(
                     ),
                 )
             )
+    return findings
+
+
+def _promotion_score_metadata_findings(
+    run_dir: Path,
+    candidate_node_id: str,
+) -> list[PromotionFinding]:
+    candidate = CandidateStore(run_dir).get(candidate_node_id)
+    if candidate is None or candidate.score_path is None:
+        return []
+    score_path = _resolve_promotion_artifact_path(run_dir, Path(candidate.score_path))
+    if not score_path.exists() or not score_path.is_file():
+        return []
+    try:
+        raw = json.loads(score_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return [
+            _promotion_artifact_preflight_finding(
+                "malformed_score_metadata",
+                f"promotion score metadata is not valid JSON: {exc}",
+            )
+        ]
+    if not isinstance(raw, dict):
+        return [
+            _promotion_artifact_preflight_finding(
+                "malformed_score_metadata",
+                "promotion score metadata must be a JSON object",
+            )
+        ]
+
+    seed_split = raw.get("seed_split")
+    status = raw.get("status")
+    metrics = raw.get("metrics")
+    findings: list[PromotionFinding] = []
+    if seed_split != "promotion":
+        findings.append(
+            _promotion_artifact_preflight_finding(
+                "non_promotion_score_metadata",
+                (
+                    "promotion package requires stored score metadata "
+                    f"seed_split='promotion', got {seed_split!r}"
+                ),
+            )
+        )
+    if status != "passed":
+        findings.append(
+            _promotion_artifact_preflight_finding(
+                "non_passing_score_metadata",
+                f"promotion package requires stored score status='passed', got {status!r}",
+            )
+        )
+    if not isinstance(metrics, dict) or "mean_total_cost" not in metrics:
+        findings.append(
+            _promotion_artifact_preflight_finding(
+                "missing_score_metric",
+                "promotion score metadata must include original mean_total_cost",
+            )
+        )
     return findings
 
 

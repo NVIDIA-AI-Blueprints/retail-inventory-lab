@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import torch
 
+from inventory_lab.config.discovery import GateExecutionMode
 from inventory_lab.config.experiment import (
     ExperimentConfig,
     load_experiment,
@@ -934,6 +935,7 @@ def run_discover_evaluate(
     output: str | Path,
     gate: str | None = None,
     legacy_review_compatibility: bool = False,
+    gate_execution_mode: GateExecutionMode | None = None,
     cascade: bool | None = None,
 ) -> Any:
     """Run the discovery evaluator and configured gate cascade."""
@@ -945,6 +947,7 @@ def run_discover_evaluate(
         output=Path(output),
         gate_name=gate,
         legacy_review_compatibility=legacy_review_compatibility,
+        gate_execution_mode=gate_execution_mode,
         cascade=cascade,
     )
 
@@ -995,6 +998,7 @@ def run_discovery_runner(
     output: str | Path,
     max_candidates: int | None = None,
     gate: str | None = None,
+    gate_execution_mode: GateExecutionMode | None = None,
     cascade: bool | None = None,
     resume: bool = True,
     max_workers: int = 1,
@@ -1009,6 +1013,7 @@ def run_discovery_runner(
         output=Path(output),
         max_candidates=max_candidates,
         gate_name=gate,
+        gate_execution_mode=gate_execution_mode,
         cascade=cascade,
         resume=resume,
         max_workers=max_workers,
@@ -1080,6 +1085,7 @@ def run_discover_implement_candidate(
     task_packet: str | Path,
     gate: str | None = None,
     legacy_review_compatibility: bool = False,
+    gate_execution_mode: GateExecutionMode | None = None,
     cascade: bool | None = None,
     nat_workflow_config: str | Path | None = None,
     nat_executor: Any | None = None,
@@ -1098,6 +1104,7 @@ def run_discover_implement_candidate(
         task_packet=task_packet,
         gate_name=gate,
         legacy_review_compatibility=legacy_review_compatibility,
+        gate_execution_mode=gate_execution_mode,
         cascade=cascade,
         nat_workflow_config=Path(nat_workflow_config) if nat_workflow_config else None,
         nat_executor=nat_executor,

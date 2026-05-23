@@ -266,7 +266,8 @@ class TestDiscoverRunCommand:
         assert mock_run.call_args.kwargs["output"] == tmp_path / "run"
         assert mock_run.call_args.kwargs["max_candidates"] == 7
         assert mock_run.call_args.kwargs["gate"] == "held_out_promotion"
-        assert mock_run.call_args.kwargs["cascade"] is False
+        assert mock_run.call_args.kwargs["gate_execution_mode"] == "single_gate"
+        assert "cascade" not in mock_run.call_args.kwargs
         assert mock_run.call_args.kwargs["max_workers"] == 2
         assert mock_run.call_args.kwargs["resume"] is False
         assert mock_run.call_args.kwargs["automation_overrides"] == {
@@ -470,7 +471,8 @@ class TestDiscoverEvaluateCLI:
         assert result.exit_code == 0
         assert mock_run.called
         assert mock_run.call_args.kwargs["gate"] == "tiny_invariant_rollout"
-        assert mock_run.call_args.kwargs["cascade"] is False
+        assert mock_run.call_args.kwargs["gate_execution_mode"] == "single_gate"
+        assert "cascade" not in mock_run.call_args.kwargs
 
 
 class TestDiscoverImplementCandidateCLI:
@@ -515,7 +517,8 @@ class TestDiscoverImplementCandidateCLI:
         assert mock_run.call_args.kwargs["run_dir"] == run_dir
         assert mock_run.call_args.kwargs["task_packet"] == "task_001"
         assert mock_run.call_args.kwargs["gate"] == "tiny_invariant_rollout"
-        assert mock_run.call_args.kwargs["cascade"] is False
+        assert mock_run.call_args.kwargs["gate_execution_mode"] == "single_gate"
+        assert "cascade" not in mock_run.call_args.kwargs
 
 
 # ---------------------------------------------------------------------------

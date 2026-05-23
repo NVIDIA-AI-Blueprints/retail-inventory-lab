@@ -432,7 +432,7 @@ def discover_evaluate(
             output=output,
             gate=gate,
             legacy_review_compatibility=legacy_review_compatibility,
-            cascade=False if single_gate else None,
+            gate_execution_mode="single_gate" if single_gate else "cascade",
         )
         if result.score.status == "passed":
             console.print(f"[green]Discovery evaluation passed:[/green] {result.score_path}")
@@ -721,7 +721,7 @@ def discover_implement_candidate(
             task_packet=task_packet,
             gate=gate,
             legacy_review_compatibility=legacy_review_compatibility,
-            cascade=False if single_gate else None,
+            gate_execution_mode="single_gate" if single_gate else "cascade",
             nat_workflow_config=nat_workflow_config,
         )
         if result.opencode_result.run_record.status != "succeeded":
@@ -890,7 +890,7 @@ def discover_run(
             output=output,
             max_candidates=max_candidates,
             gate=gate,
-            cascade=False if single_gate else None,
+            gate_execution_mode="single_gate" if single_gate else "cascade",
             resume=resume,
             max_workers=max_workers,
             automation_overrides=automation_overrides or None,

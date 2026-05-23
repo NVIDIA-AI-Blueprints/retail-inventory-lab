@@ -29,7 +29,11 @@ from typing import Any, Literal, Protocol
 import torch
 from pydantic import BaseModel, ConfigDict, Field
 
-from inventory_lab.config.discovery import DiscoveryAutomationConfig, DiscoveryConfig
+from inventory_lab.config.discovery import (
+    DiscoveryAutomationConfig,
+    DiscoveryConfig,
+    GateExecutionMode,
+)
 
 from .combination import (
     IdeaCombinationPlan,
@@ -223,6 +227,7 @@ class SearchGateDecision(BaseModel):
 
     schema_version: Literal[1] = 1
     requested_gate: str | None
+    gate_execution_mode: GateExecutionMode = "cascade"
     reason: str
     gate_kind: str | None = None
     expensive_gate: bool = False
@@ -341,11 +346,13 @@ class DeterministicSearchController:
         discovery_config: DiscoveryConfig,
         automation_policy: DiscoveryAutomationConfig,
         gate_name: str | None,
+        gate_execution_mode: GateExecutionMode,
         started_at: float,
     ) -> None:
         self.discovery_config = discovery_config
         self.automation_policy = automation_policy
         self.gate_name = gate_name
+        self.gate_execution_mode = gate_execution_mode
         self.started_at = started_at
         self.batch_plans: list[SearchBatchPlan] = []
         self.candidate_decisions: list[SearchCandidateDecision] = []
@@ -460,6 +467,7 @@ class DeterministicSearchController:
         if self.gate_name is None:
             return SearchGateDecision(
                 requested_gate=None,
+                gate_execution_mode=self.gate_execution_mode,
                 reason=(
                     "no explicit gate override; evaluator owns the configured cascade and "
                     "expensive-gate eligibility"
@@ -470,6 +478,7 @@ class DeterministicSearchController:
         gate_kind = _gate_kind_for_name(self.discovery_config, self.gate_name)
         return SearchGateDecision(
             requested_gate=self.gate_name,
+            gate_execution_mode=self.gate_execution_mode,
             reason="explicit runner gate override; not autonomously selected by controller",
             gate_kind=gate_kind,
             expensive_gate=gate_kind in _EXPENSIVE_GATE_KINDS,
@@ -589,6 +598,7 @@ class DeterministicSearchController:
         return {
             "schema_version": 1,
             "mode": "deterministic_search_controller",
+            "gate_execution_mode": self.gate_execution_mode,
             "runtime_sec": runtime_sec,
             "batches_planned": len(self.batch_plans),
             "candidate_decisions": len(self.candidate_decisions),
@@ -606,6 +616,7 @@ class DeterministicSearchController:
         return {
             "schema_version": 1,
             "mode": "deterministic_search_controller",
+            "gate_execution_mode": self.gate_execution_mode,
             "automation_policy": self.automation_policy.model_dump(mode="json"),
             "budgets": {
                 "candidate_budget": self.automation_policy.candidate_budget,
@@ -1010,12 +1021,42 @@ def _resolve_automation_policy(
     return DiscoveryAutomationConfig(**raw)
 
 
+def _resolve_gate_execution_mode(
+    *,
+    gate_execution_mode: GateExecutionMode | None,
+    cascade: bool | None,
+) -> GateExecutionMode:
+    if gate_execution_mode is None:
+        return "single_gate" if cascade is False else "cascade"
+    if cascade is not None:
+        cascade_mode: GateExecutionMode = "cascade" if cascade else "single_gate"
+        if cascade_mode != gate_execution_mode:
+            raise ValueError(
+                "gate_execution_mode conflicts with legacy cascade override: "
+                f"{gate_execution_mode!r} vs cascade={cascade!r}"
+            )
+    return gate_execution_mode
+
+
+def _legacy_cascade_override(
+    *,
+    gate_execution_mode: GateExecutionMode,
+    cascade: bool | None,
+) -> bool | None:
+    if cascade is not None:
+        return cascade
+    if gate_execution_mode == "single_gate":
+        return False
+    return None
+
+
 def run_discovery_runner(
     discovery_config_path: Path,
     *,
     output: Path,
     max_candidates: int | None = None,
     gate_name: str | None = None,
+    gate_execution_mode: GateExecutionMode | None = None,
     cascade: bool | None = None,
     resume: bool = True,
     max_workers: int = 1,
@@ -1043,6 +1084,14 @@ def run_discovery_runner(
         max_candidates=max_candidates,
         automation_overrides=automation_overrides,
     )
+    resolved_gate_execution_mode = _resolve_gate_execution_mode(
+        gate_execution_mode=gate_execution_mode,
+        cascade=cascade,
+    )
+    legacy_cascade_override = _legacy_cascade_override(
+        gate_execution_mode=resolved_gate_execution_mode,
+        cascade=cascade,
+    )
     candidate_budget = automation_policy.candidate_budget
     store = CandidateStore(output, resume=resume)
     journal = DiscoveryJournal(output / "journal.jsonl")
@@ -1052,6 +1101,7 @@ def run_discovery_runner(
         discovery_config=discovery_config,
         automation_policy=automation_policy,
         gate_name=gate_name,
+        gate_execution_mode=resolved_gate_execution_mode,
         started_at=start,
     )
     existing_evaluated = store.evaluated_count()
@@ -1063,7 +1113,8 @@ def run_discovery_runner(
             "max_candidates": candidate_budget,
             "automation_policy": automation_policy.model_dump(mode="json"),
             "gate_name": gate_name,
-            "cascade": cascade,
+            "gate_execution_mode": resolved_gate_execution_mode,
+            "cascade": legacy_cascade_override,
             "resume": resume,
             "max_workers": max_workers,
             "existing_evaluated": existing_evaluated,
@@ -1082,7 +1133,8 @@ def run_discovery_runner(
         selector=active_selector,
         mutation_engine=active_mutation_engine,
         evaluate_fn=evaluate_fn,
-        cascade=cascade,
+        gate_execution_mode=resolved_gate_execution_mode,
+        cascade=legacy_cascade_override,
     )
 
     selected = active_selector.select(store.nodes)
@@ -1176,6 +1228,7 @@ def run_discovery_runner(
         "run_dir": str(output),
         "max_candidates": candidate_budget,
         "automation_policy": automation_policy.model_dump(mode="json"),
+        "gate_execution_mode": resolved_gate_execution_mode,
         "evaluated_count": store.evaluated_count(),
         "passed_count": sum(1 for node in store.nodes if node.status == "passed"),
         "failed_count": sum(1 for node in store.nodes if node.status == "failed"),
@@ -1743,6 +1796,7 @@ def _run_local_evaluation_loop(
     selector: DiversitySelector,
     mutation_engine: CandidateMutationEngine,
     evaluate_fn: EvaluateCandidateFn,
+    gate_execution_mode: GateExecutionMode,
     cascade: bool | None,
 ) -> str:
     if max_workers == 1:
@@ -1756,6 +1810,7 @@ def _run_local_evaluation_loop(
             selector=selector,
             mutation_engine=mutation_engine,
             evaluate_fn=evaluate_fn,
+            gate_execution_mode=gate_execution_mode,
             cascade=cascade,
         )
         return "serial"
@@ -1818,6 +1873,7 @@ def _run_local_evaluation_loop(
                         node.candidate_ref,
                         store.evaluation_dir(node),
                         candidate_gate_name,
+                        batch_plan.gate_decision.gate_execution_mode,
                         cascade,
                     )
                 else:
@@ -1828,6 +1884,10 @@ def _run_local_evaluation_loop(
                     }
                     if _callable_accepts_keyword(evaluate_fn, "cascade"):
                         kwargs["cascade"] = cascade
+                    if _callable_accepts_keyword(evaluate_fn, "gate_execution_mode"):
+                        kwargs["gate_execution_mode"] = (
+                            batch_plan.gate_decision.gate_execution_mode
+                        )
                     future = pool.submit(evaluate_fn, discovery_config_path, **kwargs)
                 futures[future] = (node, candidate_gate_name)
                 journal.append(
@@ -1837,6 +1897,7 @@ def _run_local_evaluation_loop(
                         "candidate_ref": node.candidate_ref,
                         "evaluation_dir": str(store.evaluation_dir(node)),
                         "gate_name": candidate_gate_name,
+                        "gate_execution_mode": batch_plan.gate_decision.gate_execution_mode,
                         "search_batch_index": batch_plan.batch_index,
                     },
                 )
@@ -1873,6 +1934,7 @@ def _run_serial_evaluation_loop(
     selector: DiversitySelector,
     mutation_engine: CandidateMutationEngine,
     evaluate_fn: EvaluateCandidateFn,
+    gate_execution_mode: GateExecutionMode,
     cascade: bool | None,
 ) -> None:
     del max_candidates
@@ -1909,6 +1971,7 @@ def _run_serial_evaluation_loop(
                 "candidate_ref": node.candidate_ref,
                 "evaluation_dir": str(store.evaluation_dir(node)),
                 "gate_name": candidate_gate_name,
+                "gate_execution_mode": batch_plan.gate_decision.gate_execution_mode,
                 "search_batch_index": batch_plan.batch_index,
             },
         )
@@ -1920,6 +1983,8 @@ def _run_serial_evaluation_loop(
             }
             if _callable_accepts_keyword(evaluate_fn, "cascade"):
                 kwargs["cascade"] = cascade
+            if _callable_accepts_keyword(evaluate_fn, "gate_execution_mode"):
+                kwargs["gate_execution_mode"] = batch_plan.gate_decision.gate_execution_mode
             result = evaluate_fn(discovery_config_path, **kwargs)
         except Exception as exc:
             _record_evaluation_exception(
@@ -1938,6 +2003,7 @@ def _evaluate_candidate_job(
     candidate: str,
     output: Path,
     gate_name: str | None,
+    gate_execution_mode: GateExecutionMode,
     cascade: bool | None,
 ) -> DiscoveryEvaluateResult:
     return run_discover_evaluate(
@@ -1945,6 +2011,7 @@ def _evaluate_candidate_job(
         candidate=candidate,
         output=output,
         gate_name=gate_name,
+        gate_execution_mode=gate_execution_mode,
         cascade=cascade,
     )
 
