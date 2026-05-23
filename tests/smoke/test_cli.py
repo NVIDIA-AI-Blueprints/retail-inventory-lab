@@ -229,6 +229,7 @@ class TestDiscoverRunCommand:
 
     def test_discovery_baseline_uses_explicit_smoke_probe_contract(self) -> None:
         from inventory_lab.discovery.evaluator import load_discovery_config
+        from inventory_lab.discovery.models import BaselineEvidencePack
 
         config = load_discovery_config(DISCOVERY_YAML)
 
@@ -239,6 +240,65 @@ class TestDiscoverRunCommand:
         assert config.trainable.enabled is True
         assert config.trainable.stages["trainable_smoke"].ranking_eligible is False
         assert config.trainable.stages["ts1_ranking_training"].ranking_eligible is True
+        assert config.baseline_evidence["baseline_smoke"].ranking_eligible is False
+        assert (
+            config.baseline_evidence["baseline_smoke"].candidate_context_role
+            == "non_ranking_smoke_wiring_evidence"
+        )
+        assert config.baseline_evidence["ts1_search_ranking"].ranking_eligible is True
+        assert (
+            config.baseline_evidence["ts1_search_ranking"].candidate_context_role
+            == "ts1_search_ranking_baseline_context"
+        )
+
+        smoke_pack = BaselineEvidencePack.model_validate(
+            {
+                "baseline_pack_id": "baseline_pack_smoke",
+                "created_at": "2026-05-23T00:00:00Z",
+                "objective": {"primary_metric": "mean_total_cost"},
+                "constraints": {"simulator_source_of_truth": True},
+                "scenario": "test_structure_1",
+                "scenario_config_snapshot_path": "baseline/resolved_config.json",
+                "baseline_policy_ref": "configs/policies/ss_policy.yaml",
+                "baseline_policy_kind": "sS",
+                "allowed_mutation_surface": ["candidate_policy"],
+                "evaluation_budget": {
+                    "gate": "baseline_smoke",
+                    "gate_kind": "baseline_smoke",
+                },
+                "seed_split_summaries": {"search": {"candidate_visible": True}},
+                "metrics": {"mean_total_cost": 1.0},
+                "component_kpis": {"fill_rate": 1.0},
+                "commands": [{"name": "discover-baseline"}],
+                "artifact_paths": {"score": "baseline/score.json"},
+                "baseline_policy_hash": "hash-baseline",
+                "resolved_config_hash": "hash-config",
+                "score_hash": "hash-score",
+                "pack_hash": "hash-pack",
+            }
+        )
+        assert smoke_pack.gate_name == "baseline_smoke"
+        assert smoke_pack.ranking_eligible is False
+        assert smoke_pack.candidate_context_role == "non_ranking_smoke_wiring_evidence"
+
+        ts1_payload = smoke_pack.model_dump(mode="json")
+        ts1_payload.update(
+            {
+                "baseline_pack_id": "baseline_pack_ts1",
+                "evaluation_budget": {
+                    "gate": "ts1_search_ranking",
+                    "gate_kind": "ts1_search_ranking",
+                },
+                "gate_name": "",
+                "purpose": "",
+                "candidate_context_role": "",
+            }
+        )
+        ts1_payload.pop("ranking_eligible")
+        ts1_pack = BaselineEvidencePack.model_validate(ts1_payload)
+        assert ts1_pack.gate_name == "ts1_search_ranking"
+        assert ts1_pack.ranking_eligible is True
+        assert ts1_pack.candidate_context_role == "ts1_search_ranking_baseline_context"
 
     def test_discover_run_passes_automation_overrides(self, tmp_path: Path) -> None:
         with patch("inventory_lab.run.run_discovery_runner") as mock_run:

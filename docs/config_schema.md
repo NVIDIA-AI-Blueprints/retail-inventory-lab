@@ -712,6 +712,8 @@ support, deterministic replay support, env count, and horizon.
 - mutation scope and allowed imports
 - evaluator target scenario and referenced experiment config
 - baselines and trivial policies for comparison
+- baseline evidence roles, including `purpose`, `gate_name`,
+  `ranking_eligible`, and `candidate_context_role`
 - primary metric (`mean_total_cost`) and KPI guardrails
 - search, validation, and promotion seed split names
 - common-random-number policy
@@ -771,6 +773,26 @@ automation:
   allow_pr_creation: false
   allow_champion_status: false
   allow_human_decision_synthesis: false
+
+baseline_evidence:
+  baseline_smoke:
+    evidence_tier: smoke
+    purpose: Cheap baseline wiring smoke for CLI and evaluator diagnostics.
+    gate_name: baseline_smoke
+    ranking_eligible: false
+    candidate_context_role: non_ranking_smoke_wiring_evidence
+  ts1_search_ranking:
+    evidence_tier: ranking
+    purpose: Seed-redacted TS1 search baseline context for planning and ranking.
+    gate_name: ts1_search_ranking
+    ranking_eligible: true
+    candidate_context_role: ts1_search_ranking_baseline_context
+  held_out_promotion:
+    evidence_tier: promotion
+    purpose: Hidden held-out promotion baseline context for human review only.
+    gate_name: held_out_promotion
+    ranking_eligible: true
+    candidate_context_role: hidden_promotion_review_baseline_context
 
 context_budgets:
   idea_catalog:
@@ -850,6 +872,10 @@ gates:
 - Promotion automation permissions must remain false in Discovery Mode:
   `allow_hidden_promotion_gates`, `allow_pr_creation`,
   `allow_champion_status`, and `allow_human_decision_synthesis`.
+- `BaselineEvidencePack` artifacts must expose `purpose`, `gate_name`,
+  `ranking_eligible`, and `candidate_context_role`. `baseline_smoke` must stay
+  non-ranking smoke wiring evidence. TS1 planning examples must cite a
+  ranking-eligible `ts1_search_ranking` baseline pack, not only a smoke pack.
 - `discover-run` writes `search_controller.json` for deterministic search
   orchestration. This artifact is runner-owned and must not redefine simulator,
   evaluator, rollout, seed, score, KPI, or promotion semantics.

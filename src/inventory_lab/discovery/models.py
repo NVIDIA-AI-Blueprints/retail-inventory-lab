@@ -96,6 +96,23 @@ _FORBIDDEN_ANALYSIS_KPI_KEYS = frozenset(
         "generic_compute_overhead",
     }
 )
+_BASELINE_NON_RANKING_GATE_KINDS = frozenset(
+    {
+        "static_scan",
+        "toy_invariant_rollout",
+        "baseline_smoke",
+        "runtime_gpu_hot_path",
+    }
+)
+_BASELINE_RANKING_GATE_KINDS = frozenset(
+    {
+        "ts1_search_ranking",
+        "ts1_validation_ranking",
+        "ts2_scaled_ranking",
+        "held_out_promotion",
+        "champion_bakeoff",
+    }
+)
 
 
 def _non_empty_text(value: str) -> str:
@@ -148,6 +165,60 @@ def _assert_inventory_kpi_domain_keys(value: Any, field_name: str) -> None:
     elif isinstance(value, list):
         for item in value:
             _assert_inventory_kpi_domain_keys(item, field_name)
+
+
+def _baseline_gate_name(evaluation_budget: dict[str, Any]) -> str:
+    value = evaluation_budget.get("gate_name") or evaluation_budget.get("gate") or ""
+    return str(value).strip() or "baseline_smoke"
+
+
+def _baseline_gate_kind(evaluation_budget: dict[str, Any], gate_name: str) -> str:
+    value = evaluation_budget.get("gate_kind") or gate_name
+    return str(value).strip()
+
+
+def _baseline_ranking_eligible(gate_kind: str) -> bool:
+    return gate_kind in _BASELINE_RANKING_GATE_KINDS
+
+
+def _baseline_context_role(gate_kind: str) -> str:
+    if gate_kind == "baseline_smoke":
+        return "non_ranking_smoke_wiring_evidence"
+    if gate_kind == "ts1_search_ranking":
+        return "ts1_search_ranking_baseline_context"
+    if gate_kind == "ts1_validation_ranking":
+        return "ts1_validation_baseline_context"
+    if gate_kind == "ts2_scaled_ranking":
+        return "ts2_scaled_stress_baseline_context"
+    if gate_kind in {"held_out_promotion", "champion_bakeoff"}:
+        return "hidden_promotion_review_baseline_context"
+    return "non_ranking_gate_diagnostic_context"
+
+
+def _baseline_purpose(gate_kind: str, scenario: str) -> str:
+    if gate_kind == "baseline_smoke":
+        return (
+            "Cheap non-ranking baseline wiring evidence for smoke diagnostics; "
+            "not sufficient for TS1 ranking or promotion readiness."
+        )
+    if gate_kind == "ts1_search_ranking":
+        return (
+            f"Seed-redacted {scenario} search baseline evidence for ranking-eligible "
+            "TS1 planning context."
+        )
+    if gate_kind == "ts1_validation_ranking":
+        return (
+            f"Seed-redacted {scenario} validation baseline evidence for "
+            "candidate-visible ranking checks."
+        )
+    if gate_kind == "ts2_scaled_ranking":
+        return "Scaled TS2 finalist stress baseline context for explicit stress claims."
+    if gate_kind in {"held_out_promotion", "champion_bakeoff"}:
+        return (
+            "Hidden held-out promotion baseline context for deterministic human-review "
+            "packages; not candidate-visible planning context."
+        )
+    return "Non-ranking baseline diagnostic context for evaluator gate triage."
 
 
 class GateResult(BaseModel):
@@ -399,6 +470,10 @@ class BaselineEvidencePack(BaseModel):
     created_at: str
     objective: dict[str, Any]
     constraints: dict[str, Any]
+    purpose: str = ""
+    gate_name: str = ""
+    ranking_eligible: bool = False
+    candidate_context_role: str = ""
     scenario: str
     scenario_config_snapshot_path: str
     baseline_policy_ref: str
@@ -425,9 +500,44 @@ class BaselineEvidencePack(BaseModel):
 
     @model_validator(mode="after")
     def required_text_is_not_empty(self) -> BaselineEvidencePack:
+        budget_gate_name = _baseline_gate_name(self.evaluation_budget)
+        if self.gate_name.strip():
+            if budget_gate_name and self.gate_name != budget_gate_name:
+                raise ValueError(
+                    "gate_name must match evaluation_budget.gate when both are present"
+                )
+        else:
+            self.gate_name = budget_gate_name
+        gate_kind = _baseline_gate_kind(self.evaluation_budget, self.gate_name)
+        expected_ranking_eligible = _baseline_ranking_eligible(gate_kind)
+        if "ranking_eligible" not in self.__pydantic_fields_set__:
+            self.ranking_eligible = expected_ranking_eligible
+        if gate_kind in _BASELINE_NON_RANKING_GATE_KINDS and self.ranking_eligible:
+            raise ValueError(
+                f"{gate_kind} baseline evidence is non-ranking and cannot be ranking_eligible"
+            )
+        if gate_kind == "ts1_search_ranking" and not self.ranking_eligible:
+            raise ValueError("TS1 search baseline evidence must be ranking_eligible")
+        if not self.purpose.strip():
+            self.purpose = _baseline_purpose(gate_kind, self.scenario)
+        if not self.candidate_context_role.strip():
+            self.candidate_context_role = _baseline_context_role(gate_kind)
+        if (
+            gate_kind == "baseline_smoke"
+            and self.candidate_context_role != "non_ranking_smoke_wiring_evidence"
+        ):
+            raise ValueError(
+                "baseline_smoke evidence must use candidate_context_role "
+                "'non_ranking_smoke_wiring_evidence'"
+            )
+        if self.ranking_eligible and self.candidate_context_role.startswith("non_ranking"):
+            raise ValueError("ranking-eligible baseline evidence cannot use a non-ranking role")
         for value in (
             self.baseline_pack_id,
             self.created_at,
+            self.purpose,
+            self.gate_name,
+            self.candidate_context_role,
             self.scenario,
             self.scenario_config_snapshot_path,
             self.baseline_policy_ref,

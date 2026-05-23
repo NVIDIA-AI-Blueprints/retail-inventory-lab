@@ -28,11 +28,18 @@ candidate prompts, manifests, logs, summaries, or review packages.
 
 Use the smallest tier that answers the operational question.
 
+| Tier | Runtime and hardware | Candidate budget | Evidence boundary |
+| --- | --- | --- | --- |
+| Discovery smoke | Minutes on CPU or a single visible GPU. | One reviewed built-in candidate, `baseline_smoke` only. | Non-ranking wiring evidence; no TS1 ranking or promotion claims. |
+| TS1 search | GPU-visible search, typically hours for a complete batch. | Default discovery budget is 100 candidates with `ts1_search_ranking`. | Planning context must use ranking-eligible baseline evidence and must redact promotion seeds. |
+| Trainable/checkpoint search | GPU training plus evaluator rollout, commonly multi-hour per ranking candidate. | `trainable.ts1_ranking_training` for ranking; `trainable_smoke` only for wiring. | Checkpoint hashes and training config hashes are evidence; training curves alone are not. |
+| Promotion review | Long-running GPU-visible held-out evaluation. | One selected eligible finalist at a time. | Hidden held-out summaries only, deterministic package, explicit human review. |
+
 ### Discovery Smoke
 
 The everyday runnable smoke tier verifies documentation hygiene and a cheap
-reviewed built-in candidate gate. It does not require full TS1 search budgets or
-hidden promotion budgets.
+reviewed built-in candidate gate. It is non-ranking wiring evidence and does
+not require full TS1 search budgets or hidden promotion budgets.
 
 ```bash
 uv run python scripts/check_discovery_docs.py
@@ -49,17 +56,20 @@ uv run inventory-lab discover-evaluate configs/discovery/baseline.yaml \
   --output artifacts/discovery/smoke/evaluations/builtin_no_order
 ```
 
-### TS1 Search Workflow
+### TS1 Search
 
 The TS1 search workflow is the normal unattended discovery workflow. It writes
-baseline evidence, NAT planning artifacts, candidate evaluations, analysis
-reports, run manifests, and append-only search-controller state. It may produce
-promotion candidates, but it does not run hidden promotion gates or record human
-acceptance.
+ranking-eligible baseline evidence, NAT planning artifacts, reviewed
+implementation handoff artifacts, candidate evaluations, analysis reports, run
+manifests, and append-only search-controller state. It may produce promotion
+candidates, but it does not run hidden promotion gates or record human
+acceptance. Do not feed `baseline_smoke` packs into TS1 planning; generate the
+baseline pack with `--gate ts1_search_ranking`.
 
 ```bash
 uv run inventory-lab discover-baseline configs/discovery/baseline.yaml \
-  --output artifacts/discovery/<run_id>
+  --output artifacts/discovery/<run_id> \
+  --gate ts1_search_ranking
 
 uv run inventory-lab discover-suggest configs/discovery/baseline.yaml \
   --output artifacts/discovery/<run_id> \
@@ -71,6 +81,11 @@ uv run inventory-lab discover-plan-candidates configs/discovery/baseline.yaml \
   --baseline-pack artifacts/discovery/<run_id>/baseline/baseline_evidence_pack.json \
   --interactive \
   --nat-workflow-config configs/discovery/nat/plan_candidates.yaml
+
+uv run inventory-lab discover-implement-candidate configs/discovery/baseline.yaml \
+  --run-dir artifacts/discovery/<run_id> \
+  --task-packet <task_packet_id> \
+  --gate ts1_search_ranking
 
 uv run inventory-lab discover-run configs/discovery/baseline.yaml \
   --output artifacts/discovery/<run_id> \
@@ -92,6 +107,27 @@ uv run inventory-lab discover-evaluate configs/discovery/baseline.yaml \
   --gate ts2_scaled_stress \
   --output artifacts/discovery/<run_id>/ts2_stress/<candidate_id>
 ```
+
+### Trainable/Checkpoint Search
+
+Use this tier when a TS1 claim depends on a trained neural policy or a selected
+checkpoint. `trainable_smoke` is a cheap checkpoint-wiring diagnostic and is
+not ranking evidence. Ranking-quality trainable evidence uses
+`trainable.ts1_ranking_training`, records training config and checkpoint hashes,
+and then flows through the evaluator-owned `ts1_search_ranking` score path.
+
+```bash
+uv run inventory-lab train configs/experiments/ts1_experiment.yaml
+
+uv run inventory-lab discover-evaluate configs/discovery/baseline.yaml \
+  --candidate <checkpoint_backed_candidate_ref> \
+  --gate ts1_search_ranking \
+  --output artifacts/discovery/<run_id>/checkpoints/<candidate_id>
+```
+
+Do not use loss curves, smoke checkpoint fixtures, or search-only evidence as
+promotion readiness. Promotion still requires hidden held-out evaluation and
+human review.
 
 ### Promotion Review Workflow
 

@@ -30,6 +30,7 @@ for ranking or promotion.
 | `trajectories/*.pt` | Optional evaluation trajectory export | Read-only inventory, demand, lost-sales, cost, and action trajectories. |
 | `manifest.json` | Evaluation or discovery manifest | Config snapshot, code revision or candidate hashes, seed summaries, hardware, runtime environment, rerun commands, prompts/traces/reports, and artifact links. |
 | `resolved_config.json` | Run snapshot | Exact config used for train/evaluate/discovery execution. |
+| `baseline/baseline_evidence_pack.json` | `discover-baseline` | Baseline policy, purpose, gate name, ranking eligibility, candidate context role, seed-redacted split summaries, baseline/trivial comparisons, TS1 readiness notes, and source hashes. |
 | `score.json` | Discovery evaluator | Candidate status, primary metric, KPI guardrails, baseline comparisons, gates, failure category, runtime, memory, hardware, artifact links. |
 | `candidate_record.json` | Discovery evaluator | Family, representation, hypothesis, lineage, hashes, MDP declaration, allowed imports, mutation scope, budgets, prompt summary, artifact paths. |
 | `candidate_store.json` | Discovery runner | Candidate inventory, node status, score path, record path, lineage and run directory links. |
@@ -87,6 +88,13 @@ Every surface that combines splits must preserve the split label in navigation,
 visual grouping, exported summaries, and agent context assembly. Promotion
 evidence cannot be copied into future candidate prompts except as redacted
 aggregate review findings.
+
+Baseline evidence surfaces must show `purpose`, `gate_name`,
+`ranking_eligible`, and `candidate_context_role` next to the metrics. A
+`baseline_smoke` pack is displayed as non-ranking wiring evidence. TS1 planning
+views should warn when the selected baseline pack is not ranking eligible, and
+promotion-review rooms must keep hidden held-out baseline context out of
+candidate-visible prompts.
 
 ## Planned UI Surfaces
 

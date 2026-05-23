@@ -51,6 +51,7 @@ GateExecutionMode = Literal["cascade", "single_gate"]
 TrainableEvidenceTier = Literal["smoke", "ranking", "promotion"]
 RuntimeSyncPolicy = Literal["cpu_diagnostic", "cuda_required"]
 Ts1ClaimMode = Literal["interface_only", "representation_ranking"]
+BaselineEvidenceTier = Literal["smoke", "ranking", "promotion"]
 
 _PROMOTION_PERMISSION_FIELDS = (
     "allow_hidden_promotion_gates",
@@ -700,6 +701,46 @@ class DiscoveryTrainableConfig(BaseModel):
         return self
 
 
+class DiscoveryBaselineEvidenceConfig(BaseModel):
+    """Baseline evidence role metadata for planning and review context.
+
+    These fields classify a baseline evidence pack. They do not redefine
+    simulator, rollout, seed, score, baseline, KPI, or promotion semantics.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    evidence_tier: BaselineEvidenceTier
+    purpose: str
+    gate_name: str
+    ranking_eligible: bool
+    candidate_context_role: str
+
+    @field_validator("purpose", "gate_name", "candidate_context_role")
+    @classmethod
+    def text_fields_non_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("baseline evidence text fields must not be empty")
+        return value
+
+    @model_validator(mode="after")
+    def ranking_flag_matches_tier(self) -> DiscoveryBaselineEvidenceConfig:
+        if self.evidence_tier == "smoke" and self.ranking_eligible:
+            raise ValueError("smoke baseline evidence cannot be ranking_eligible")
+        if self.evidence_tier in {"ranking", "promotion"} and not self.ranking_eligible:
+            raise ValueError(
+                "ranking and promotion baseline evidence must be ranking_eligible"
+            )
+        if self.gate_name == "baseline_smoke" and (
+            self.ranking_eligible
+            or self.candidate_context_role != "non_ranking_smoke_wiring_evidence"
+        ):
+            raise ValueError(
+                "baseline_smoke must remain non-ranking smoke wiring evidence"
+            )
+        return self
+
+
 class DiscoveryCascadeConfig(BaseModel):
     """Progressive gate escalation settings."""
 
@@ -931,6 +972,9 @@ class DiscoveryConfig(BaseModel):
     gates: list[DiscoveryGateConfig]
     cascade: DiscoveryCascadeConfig = Field(default_factory=DiscoveryCascadeConfig)
     scoring: DiscoveryScoringConfig = Field(default_factory=DiscoveryScoringConfig)
+    baseline_evidence: dict[str, DiscoveryBaselineEvidenceConfig] = Field(
+        default_factory=dict
+    )
     trainable: DiscoveryTrainableConfig = Field(default_factory=DiscoveryTrainableConfig)
     automation: DiscoveryAutomationConfig = Field(default_factory=DiscoveryAutomationConfig)
     context_budgets: dict[str, DiscoveryContextBudgetConfig] = Field(
@@ -1014,6 +1058,39 @@ class DiscoveryConfig(BaseModel):
                     "ts2_scaled_ranking gates on non-TS2 discovery configs must declare "
                     "target.scenario='test_structure_2'"
                 )
+        if self.baseline_evidence:
+            gates_by_name = {gate.name: gate for gate in self.gates}
+            for key, evidence in self.baseline_evidence.items():
+                if key != evidence.gate_name:
+                    raise ValueError(
+                        "baseline_evidence entries must be keyed by their gate_name"
+                    )
+                gate = gates_by_name.get(evidence.gate_name)
+                if gate is None:
+                    raise ValueError(
+                        f"baseline_evidence.{key} does not match a configured gate"
+                    )
+                kind = _gate_kind(gate)
+                if kind in {
+                    "static_scan",
+                    "toy_invariant_rollout",
+                    "baseline_smoke",
+                    "runtime_gpu_hot_path",
+                } and evidence.ranking_eligible:
+                    raise ValueError(
+                        f"baseline_evidence.{key} is a non-ranking gate and cannot "
+                        "be ranking_eligible"
+                    )
+                if kind == "ts1_search_ranking" and not evidence.ranking_eligible:
+                    raise ValueError(
+                        "baseline_evidence.ts1_search_ranking must be ranking_eligible"
+                    )
+                if kind in {"held_out_promotion", "champion_bakeoff"} and (
+                    "hidden" not in evidence.candidate_context_role
+                ):
+                    raise ValueError(
+                        f"baseline_evidence.{key} must label hidden promotion context"
+                    )
         scoring_metric_sets = [
             set(self.scoring.lower_is_better),
             set(self.scoring.higher_is_better),
@@ -1032,11 +1109,13 @@ def _gate_kind(gate: DiscoveryGateConfig) -> str:
 
 __all__ = [
     "AutomationLevel",
+    "BaselineEvidenceTier",
     "CandidateActionFormat",
     "CandidateFamily",
     "CandidateImplementationMechanism",
     "CandidateVisibleSplit",
     "DiscoveryAutomationConfig",
+    "DiscoveryBaselineEvidenceConfig",
     "DiscoveryCandidateConfig",
     "DiscoveryCascadeConfig",
     "DiscoveryConfig",

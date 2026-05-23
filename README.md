@@ -305,10 +305,16 @@ flowchart LR
 
 Runnable discovery commands:
 
-The commands are split by purpose. The smoke tier is the everyday check; it
-intentionally avoids hidden promotion and champion budgets. TS1 search is the
-normal unattended discovery workflow. Promotion review is a separate
-long-running workflow for human review packages.
+The commands are split by purpose. Use the tier whose evidence matches the
+claim; smoke evidence is non-ranking wiring evidence, search evidence is not
+promotion readiness, and unattended automation cannot accept a champion.
+
+| Tier | Evidence purpose | Expected runtime and hardware | Candidate budget | Hidden boundary |
+| --- | --- | --- | --- | --- |
+| Discovery smoke | Cheap docs, review, and baseline wiring diagnostics only. | Minutes on CPU or a single visible GPU. | One reviewed built-in candidate and the `baseline_smoke` single gate. | No hidden promotion gates; not ranking evidence. |
+| TS1 search | Ranking-eligible TS1 planning and search evidence. | GPU-visible run, typically hours for a full batch. | Configured default is 100 candidates with TS1 search budgets. | Candidate-visible search/validation summaries only; no hidden promotion seeds. |
+| Trainable/checkpoint search | Checkpoint-backed neural-policy evidence. | GPU training, commonly multi-hour per candidate for ranking-quality budgets. | Use `trainable.ts1_ranking_training`; smoke checkpoint wiring remains non-ranking. | Training curves and checkpoint hashes are visible; promotion seeds stay hidden. |
+| Promotion review | Deterministic held-out package for human review. | Long-running GPU-visible held-out evaluation. | One selected eligible finalist at a time. | Hidden held-out and champion gates remain redacted and human-reviewed. |
 
 Discovery smoke tier:
 
@@ -338,7 +344,8 @@ TS1 search workflow:
 # Establish a NAT-free baseline evidence pack for discovery prompts and gates.
 uv run inventory-lab discover-baseline \
   configs/discovery/baseline.yaml \
-  --output artifacts/discovery/ts1_run
+  --output artifacts/discovery/ts1_run \
+  --gate ts1_search_ranking
 
 # Ask NAT to produce seed-redacted ideas.
 uv run inventory-lab discover-suggest \
@@ -355,14 +362,21 @@ uv run inventory-lab discover-plan-candidates \
   --interactive \
   --nat-workflow-config configs/discovery/nat/plan_candidates.yaml
 
+# Convert one selected task packet into reviewed candidate-local code.
+uv run inventory-lab discover-implement-candidate \
+  configs/discovery/baseline.yaml \
+  --run-dir artifacts/discovery/ts1_run \
+  --task-packet <task_packet_id> \
+  --gate ts1_search_ranking
+
 # Inspect the bounded planning context consumed by NAT.
 uv run python -c "import json; from pathlib import Path; p=Path('artifacts/discovery/ts1_run/context/context_pack.json'); d=json.loads(p.read_text()); print(d['context_pack_hash']); print(d['budget_report'])"
 
 # Run the configured discovery loop; it invokes NAT planning/analysis from config.
 uv run inventory-lab discover-run configs/discovery/baseline.yaml \
   --output artifacts/discovery/ts1_run \
-  --max-candidates 20 \
-  --max-workers 2 \
+  --max-candidates 100 \
+  --max-workers 1 \
   --resume
 
 # Analyze retained candidates and append solution memory.
@@ -380,6 +394,26 @@ uv run inventory-lab discover-evaluate \
   --candidate builtin:no_order \
   --gate ts2_scaled_stress \
   --output artifacts/discovery/ts1_run/ts2_stress/builtin_no_order
+```
+
+Trainable/checkpoint search tier:
+
+Use this tier when the candidate claim depends on a trained policy rather than
+OpenCode-authored direct policy code. The cheap `trainable_smoke` stage proves
+checkpoint wiring only. TS1 ranking claims require the configured
+`ts1_ranking_training` stage, checkpoint hashes, training config hashes, and a
+normal evaluator score against the configured baselines.
+
+```bash
+# Run the committed TS1 training experiment; keep checkpoints and config hashes.
+uv run inventory-lab train configs/experiments/ts1_experiment.yaml
+
+# Evaluate a checkpoint-backed candidate through the discovery evaluator.
+uv run inventory-lab discover-evaluate \
+  configs/discovery/baseline.yaml \
+  --candidate <checkpoint_backed_candidate_ref> \
+  --gate ts1_search_ranking \
+  --output artifacts/discovery/ts1_run/checkpoints/<candidate_id>
 ```
 
 Promotion review workflow, long-running:
@@ -571,7 +605,8 @@ A typical researcher path through the repo:
 
    ```bash
    uv run inventory-lab discover-baseline configs/discovery/baseline.yaml \
-     --output artifacts/discovery/ts1_run
+     --output artifacts/discovery/ts1_run \
+     --gate ts1_search_ranking
 
    uv run inventory-lab discover-suggest configs/discovery/baseline.yaml \
      --output artifacts/discovery/ts1_run \
@@ -584,10 +619,15 @@ A typical researcher path through the repo:
      --interactive \
      --nat-workflow-config configs/discovery/nat/plan_candidates.yaml
 
+   uv run inventory-lab discover-implement-candidate configs/discovery/baseline.yaml \
+     --run-dir artifacts/discovery/ts1_run \
+     --task-packet <task_packet_id> \
+     --gate ts1_search_ranking
+
    uv run inventory-lab discover-run configs/discovery/baseline.yaml \
      --output artifacts/discovery/ts1_run \
-     --max-candidates 20 \
-     --max-workers 2 \
+     --max-candidates 100 \
+     --max-workers 1 \
      --resume
 
    uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
@@ -603,6 +643,10 @@ A typical researcher path through the repo:
    `analysis_evidence/analysis_evidence_pack.json` for hash citations,
    budget reports, redaction audits, inclusion reasons, and omitted-count
    summaries before assuming context is missing.
+
+   For trainable/checkpoint search, use the ranking-quality
+   `trainable.ts1_ranking_training` budget rather than `trainable_smoke` before
+   making TS1 ranking claims.
 
 10. Run TS2 finalist stress evidence explicitly when the claim depends on
     scaled behavior. Omitting `--gate` remains TS1 search ranking.

@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 7 - Workflow Docs, Baseline Context, And Budgets
+**Current Phase:** Final Closeout
 
 **Status:** pending
 
-**Next Phase:** Final Closeout
+**Next Phase:** None
 
-**Approval Gate:** Waiting for parent coordinator checkpoint and explicit
-approval before starting Phase 7.
+**Approval Gate:** Phase 7 complete; parent coordinator should run final
+closeout review and validation.
 
 This roadmap replaces the completed promotion-review roadmap. It addresses the
 root-cause issues recorded in `discover-loop-issues.md`: TS1 discovery is
@@ -659,7 +659,7 @@ uv run python scripts/check_discovery_docs.py
 **Goal:** Align runnable workflows, baseline context, and budgets with the fixed
 discovery contracts.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

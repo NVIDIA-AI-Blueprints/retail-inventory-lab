@@ -79,6 +79,44 @@ scoring:
   user_preference_weights: {}
   max_percent_delta_for_escalation: 0.0
 
+baseline_evidence:
+  baseline_smoke:
+    evidence_tier: smoke
+    purpose: Cheap baseline wiring smoke for CLI and evaluator diagnostics; not ranking evidence.
+    gate_name: baseline_smoke
+    ranking_eligible: false
+    candidate_context_role: non_ranking_smoke_wiring_evidence
+  ts1_search_ranking:
+    evidence_tier: ranking
+    purpose: Seed-redacted TS1 search baseline context for candidate planning and ranking.
+    gate_name: ts1_search_ranking
+    ranking_eligible: true
+    candidate_context_role: ts1_search_ranking_baseline_context
+  ts1_validation_ranking:
+    evidence_tier: ranking
+    purpose: Seed-redacted TS1 validation baseline context for finalist checks.
+    gate_name: ts1_validation_ranking
+    ranking_eligible: true
+    candidate_context_role: ts1_validation_baseline_context
+  ts2_scaled_stress:
+    evidence_tier: ranking
+    purpose: Explicit TS2 scaled finalist stress baseline context.
+    gate_name: ts2_scaled_stress
+    ranking_eligible: true
+    candidate_context_role: ts2_scaled_stress_baseline_context
+  held_out_promotion:
+    evidence_tier: promotion
+    purpose: Hidden held-out promotion baseline context for human-review packages only.
+    gate_name: held_out_promotion
+    ranking_eligible: true
+    candidate_context_role: hidden_promotion_review_baseline_context
+  champion_bakeoff:
+    evidence_tier: promotion
+    purpose: Hidden champion bakeoff baseline context for final human review only.
+    gate_name: champion_bakeoff
+    ranking_eligible: true
+    candidate_context_role: hidden_promotion_review_baseline_context
+
 trainable:
   enabled: true
   default_stage: trainable_smoke
