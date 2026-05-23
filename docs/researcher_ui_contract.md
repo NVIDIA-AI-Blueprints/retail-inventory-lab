@@ -234,6 +234,67 @@ Schema additions are additive. Browser and ops readers must tolerate older
 records that do not yet include `replay_command`, `command_meta`,
 `service_endpoint`, `allow_blocked`, or redaction fields.
 
+### Persistent Launch Reservations
+
+Approved batch launches use the durable runner registry rooted at
+`<artifact_root>/ui_launches/<launch_id>/`. The reservation is created before
+`subprocess.Popen`, so a browser refresh or UI restart can reattach to a launch
+even when the intended output directory has not been created yet. For batch
+commands, `intended_output_root` is the preview-supplied output root and equals
+`produced_output_root`.
+
+Each reservation contains:
+
+- `latest_state.json`: materialized state with `record_kind:
+  ui_launch_latest_state`, `launch_id`, `reservation_status`,
+  `execution_status`, intended and produced output roots, redacted
+  `command_preview`, sealed `replay_command`, command metadata, approval event,
+  environment summary, process metadata, output offsets, journal offsets,
+  artifact heartbeat, typed validator results, redaction summary,
+  `leak_scan_status`, `allow_blocked`, and any structured `blocked_reason`.
+- `events.jsonl`: append-only, hash-linked transition and selection events.
+- `event_head.json`: the latest event hash.
+- `process.pid`: recorded after process spawn when a child PID exists.
+
+The registry also contains `index/by_intended_output/<sha256>.json` axis-1 UI
+reservation locks keyed by intended output root.
+
+The reservation lifecycle is:
+
+```text
+reserved -> spawning -> running -> passed|failed|cancelled
+reserved|spawning -> abandoned
+reserved|spawning -> failed  # pre-spawn preview, readiness, or lock block
+```
+
+Reattach treats `reserved` or `spawning` reservations older than the configured
+threshold and without a PID as `abandoned`, records the reason in `events.jsonl`,
+and releases the axis-1 intended-output lock.
+
+Execution locking has two axes:
+
+- Axis 1 blocks UI-vs-UI collisions through the intended-output index under
+  `ui_launches/`.
+- Axis 2 runs immediately before spawn and inspects the intended output root for
+  active PID sentinels, recent `journal.jsonl` writes, in-progress
+  `experiment_tree.json` nodes, and persisted journal offset rewind conditions.
+
+Either axis records a structured `blocked_reason` and fails the reservation
+before spawning. Legacy `launch_audits/ui_launch_*.json` records remain readable
+as non-reattachable provenance; only `ui_launches/<launch_id>/latest_state.json`
+is runner state.
+
+Completion status is derived from the Phase 1 typed output validators, not from
+process exit alone. Exit code 0 with missing or invalid expected artifacts is a
+failed launch. For `discover-promote --allow-blocked`, a written
+`champion_review.json` with `package_status` / `status` of `blocked` is still a
+failed execution and surfaces blocker findings for human review.
+
+Non-interactive UI selections are explicit audit events in the same reservation
+log. Idea selections and promotion-candidate selections record selected IDs,
+source artifact refs, and source artifact hashes; stdout-only helper commands
+are not treated as artifact-producing selection truth.
+
 Minimum `agent_action_card` fields:
 
 ```json

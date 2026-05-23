@@ -915,9 +915,13 @@ def _launch_records_for_ops(
 ) -> tuple[OpsLaunchRecord, ...]:
     records: list[OpsLaunchRecord] = []
     for artifact in artifacts:
-        if not artifact.exists or not _is_ops_launch_artifact_name(artifact.name):
+        if not artifact.exists:
             continue
         payload = artifact.content if isinstance(artifact.content, Mapping) else {}
+        if not _is_ops_launch_artifact_name(artifact.name) and not _is_ui_launch_state_payload(
+            payload
+        ):
+            continue
         command_preview = payload.get("command_preview")
         replay_command = payload.get("replay_command")
         expected_outputs = payload.get("expected_outputs")
@@ -928,14 +932,24 @@ def _launch_records_for_ops(
             OpsLaunchRecord(
                 source_name=artifact.name,
                 source_path=artifact.path,
-                audit_id=str(payload.get("audit_id") or Path(artifact.name).stem),
+                audit_id=str(
+                    payload.get("audit_id")
+                    or payload.get("launch_id")
+                    or Path(artifact.name).stem
+                ),
                 surface=_str_or_none(payload.get("surface")),
                 command_kind=_str_or_none(payload.get("command_kind")),
                 command_preview=tuple(_strings(command_preview)),
                 permission_state=str(payload.get("permission_state") or "unknown"),
                 dry_run_status=str(payload.get("dry_run_status") or "unknown"),
                 execution_status=str(payload.get("execution_status") or "unknown"),
-                output_root=_str_or_none(payload.get("output_root")),
+                output_root=_str_or_none(
+                    _first_present(
+                        payload.get("output_root"),
+                        payload.get("produced_output_root"),
+                        payload.get("intended_output_root"),
+                    )
+                ),
                 expected_outputs=tuple(_strings(expected_outputs)),
                 replay_command=tuple(_strings(replay_command)),
                 launch_kind=_str_or_none(payload.get("launch_kind") or meta.get("launch_kind")),
@@ -1714,6 +1728,11 @@ def _iter_ops_artifact_paths(run_dir: Path) -> list[Path]:
                 continue
             paths.append(path)
             seen.add(path)
+    for path in _iter_ui_launch_latest_state_paths(run_dir):
+        if path in seen:
+            continue
+        paths.append(path)
+        seen.add(path)
     return paths
 
 
@@ -1731,6 +1750,46 @@ def _is_ops_telemetry_artifact_name(name: str) -> bool:
 def _is_ops_launch_artifact_name(name: str) -> bool:
     filename = Path(name).name
     return filename.endswith(".json") and filename.startswith("ui_launch_")
+
+
+def _is_ui_launch_state_payload(payload: Mapping[str, Any]) -> bool:
+    return payload.get("record_kind") == "ui_launch_latest_state"
+
+
+def _iter_ui_launch_latest_state_paths(run_dir: Path) -> list[Path]:
+    paths: list[Path] = []
+    registries = (
+        run_dir / "ui_launches",
+        run_dir.parent / "ui_launches",
+        run_dir.parent.parent / "ui_launches",
+    )
+    seen_registries: set[Path] = set()
+    for registry in registries:
+        resolved = registry.resolve(strict=False)
+        if resolved in seen_registries or not registry.is_dir():
+            continue
+        seen_registries.add(resolved)
+        for path in sorted(registry.glob("*/latest_state.json")):
+            if _ui_launch_state_matches_run(path, run_dir):
+                paths.append(path)
+    return paths
+
+
+def _ui_launch_state_matches_run(path: Path, run_dir: Path) -> bool:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    if not isinstance(payload, Mapping) or not _is_ui_launch_state_payload(payload):
+        return False
+    run_resolved = run_dir.resolve(strict=False)
+    for key in ("produced_output_root", "intended_output_root", "output_root"):
+        value = payload.get(key)
+        if not isinstance(value, str) or not value:
+            continue
+        if Path(value).resolve(strict=False) == run_resolved:
+            return True
+    return False
 
 
 def _iter_discovery_run_dirs(root: Path) -> list[Path]:

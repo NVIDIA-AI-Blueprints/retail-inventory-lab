@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 2 - Persistent Step Runner And Audit Lifecycle
+**Current Phase:** Phase 3 - Discovery Console UI Integration
 
 **Status:** pending
 
-**Next Phase:** Phase 3 - Discovery Console UI Integration
+**Next Phase:** Phase 4 - Runner, Dashboard Service, Promotion, And Hidden-Seed Safety
 
 **Approval Gate:** Waiting for parent `implement-whole-plan` checkpoint after
-Phase 1. The Phase 1 sub-agent must not start Phase 2.
+Phase 2. The Phase 2 sub-agent must not start Phase 3.
 
 This roadmap replaces the completed TS1 discovery repair roadmap. It is the
 self-contained executable implementation contract for the Discovery Loop Console
@@ -484,7 +484,7 @@ uv run python scripts/check_discovery_docs.py
 **Goal:** Add real launch execution with durable state, process control, output
 tailing, artifact heartbeat, and redaction-safe audit records.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
