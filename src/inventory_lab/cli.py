@@ -853,6 +853,13 @@ def discover_run(
         str | None,
         typer.Option("--gate", help="Optional evaluator gate name for each candidate."),
     ] = None,
+    single_gate: Annotated[
+        bool,
+        typer.Option(
+            "--single-gate",
+            help="Run only the selected evaluator gate instead of the configured cascade.",
+        ),
+    ] = False,
     resume: Annotated[
         bool,
         typer.Option("--resume/--no-resume", help="Resume an existing runner store if present."),
@@ -883,6 +890,7 @@ def discover_run(
             output=output,
             max_candidates=max_candidates,
             gate=gate,
+            cascade=False if single_gate else None,
             resume=resume,
             max_workers=max_workers,
             automation_overrides=automation_overrides or None,
@@ -985,6 +993,16 @@ def discover_promote(
     validation_command: ValidationCommandOpt = None,
     risk: PromotionRiskOpt = None,
     nat_workflow_config: NatWorkflowConfigOpt = None,
+    allow_blocked: Annotated[
+        bool,
+        typer.Option(
+            "--allow-blocked",
+            help=(
+                "Exit zero after writing a blocked promotion package. This does not "
+                "approve or promote the candidate."
+            ),
+        ),
+    ] = False,
     verbose: VerboseOpt = False,
 ) -> None:
     """Run mandatory NAT champion promotion drafting."""
@@ -1007,9 +1025,11 @@ def discover_promote(
             )
         else:
             console.print(
-                f"[red]Champion promotion package blocked:[/red] {result.review_artifact_path}"
+                f"[yellow]Champion promotion package blocked:[/yellow] "
+                f"{result.review_artifact_path}"
             )
-            raise typer.Exit(code=1)
+            if not allow_blocked:
+                raise typer.Exit(code=1)
     except typer.Exit:
         raise
     except Exception as exc:

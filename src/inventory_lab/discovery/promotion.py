@@ -88,8 +88,8 @@ def build_champion_promotion_package(
         run_dir=run_dir,
         input_artifact_ids=_promotion_input_artifact_ids(run_dir, candidate_node_id),
         output_artifact_ids=[
-            str(review_artifact_path),
-            str(pr_body_path),
+            _run_relative_artifact_id(run_dir, review_artifact_path),
+            _run_relative_artifact_id(run_dir, pr_body_path),
             "nat_trace",
         ],
         proposed_command_or_task="discover-promote",
@@ -310,13 +310,20 @@ def _promotion_input_artifact_ids(run_dir: Path, candidate_node_id: str) -> list
     if candidate is not None:
         ids.extend(
             str(value)
-            for value in (candidate.score_path, candidate.candidate_record_path, candidate.run_dir)
+            for value in (candidate.score_path, candidate.candidate_record_path)
             if value is not None
         )
     analysis_dir = run_dir / "analysis" / candidate_node_id
     if analysis_dir.exists():
         ids.extend(str(path) for path in sorted(analysis_dir.glob("*")))
     return sorted(dict.fromkeys(ids))
+
+
+def _run_relative_artifact_id(run_dir: Path, artifact_path: Path) -> str:
+    try:
+        return str(artifact_path.resolve().relative_to(run_dir.resolve()))
+    except ValueError:
+        return str(artifact_path)
 
 
 def _candidate_nodes(

@@ -13,6 +13,7 @@ from inventory_lab.discovery.models import CandidateBudgets, CandidateHashes, Ca
 from inventory_lab.discovery.nat_runner import NatWorkflowExecutionResult
 from inventory_lab.discovery.promotion import (
     ChampionPromotionArtifact,
+    _promotion_input_artifact_ids,
     build_champion_promotion_package,
     collect_nat_promotion_result,
 )
@@ -146,6 +147,12 @@ def test_promotion_package_writes_review_ready_pr_body(tmp_path: Path) -> None:
     )
 
     assert result.output_dir == run_dir / candidate_id
+    assert result.nat_result is not None
+    assert result.nat_result.output_artifact_ids == [
+        f"{candidate_id}/champion_review.json",
+        f"{candidate_id}/champion_pr.md",
+        "nat_trace",
+    ]
     assert result.artifact.status == "needs_human_review"
     review = json.loads(result.review_artifact_path.read_text(encoding="utf-8"))
     assert review["human_review_required"] is True
@@ -319,6 +326,17 @@ def test_promotion_package_requires_run_summary_for_hidden_seed_redaction(
             candidate_node_id=candidate_id,
             nat_executor=MockNatExecutor(),
         )
+
+
+def test_promotion_nat_input_artifacts_are_readable_files(tmp_path: Path) -> None:
+    run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
+    candidate_eval_dir = run_dir / "evaluations" / candidate_id
+
+    artifact_ids = _promotion_input_artifact_ids(run_dir, candidate_id)
+
+    assert str(candidate_eval_dir) not in artifact_ids
+    assert artifact_ids
+    assert all(Path(artifact_id).is_file() for artifact_id in artifact_ids)
 
 
 def _promotion_run(

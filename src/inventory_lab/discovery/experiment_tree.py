@@ -312,16 +312,25 @@ def build_experiment_tree_from_runner(
     """Create or update Phase 4 experiment-tree records from runner nodes."""
     store = ExperimentTreeStore(root, resume=resume)
     gate = _select_gate(discovery_config, gate_name)
+    runner_nodes = list(nodes)
     selected_ids = {node.node_id for node in selected}
+    stage_candidate_ids = set(selected_ids)
+    if gate.seed_split == "promotion":
+        stage_candidate_ids.update(
+            runner_node.node_id
+            for runner_node in runner_nodes
+            if runner_node.status == "passed"
+            and _runner_score_seed_split(runner_node) == "promotion"
+        )
 
-    for runner_node in nodes:
+    for runner_node in runner_nodes:
         if not getattr(runner_node, "evaluated", False):
             continue
         viability = _viability_node(discovery_config, discovery_config_path, gate, runner_node)
         store.upsert(viability, replace=True)
 
-    for runner_node in nodes:
-        if runner_node.node_id not in selected_ids or runner_node.status != "passed":
+    for runner_node in runner_nodes:
+        if runner_node.node_id not in stage_candidate_ids or runner_node.status != "passed":
             continue
         _ensure_stage_chain(store, discovery_config, discovery_config_path, gate, runner_node)
 
@@ -702,6 +711,12 @@ def _runner_artifact_paths(runner_node: Any) -> dict[str, str]:
         if value is not None:
             paths[key.removesuffix("_path")] = str(value)
     return paths
+
+
+def _runner_score_seed_split(runner_node: Any) -> str | None:
+    score_payload = _load_score_payload(getattr(runner_node, "score_path", None))
+    value = score_payload.get("seed_split")
+    return value if isinstance(value, str) else None
 
 
 def _load_score_payload(score_path: str | Path | None) -> dict[str, Any]:

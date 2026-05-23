@@ -162,27 +162,31 @@ def run_discover_analyze(
         "solution_database_index.json",
         "nat_trace",
     ]
-    nat_result = executor.run(
-        nat_workflow_config or Path("configs/discovery/nat/analyze.yaml"),
-        run_dir=run_dir,
-        input_artifact_ids=_analysis_input_artifact_ids(analysis_evidence),
-        output_artifact_ids=output_artifact_ids,
-        proposed_command_or_task="discover-analyze",
-        hidden_seed_ids=hidden_seed_ids,
-        workflow_input={
-            "candidate_ids": [node.node_id for node in selected_nodes],
-            "all_evaluated": all_evaluated,
-            "human_notes": human_notes,
-            "analysis_evidence_pack_ref": _analysis_evidence_pack_ref(analysis_evidence),
-            "analysis_evidence_pack_artifact_id": (
-                analysis_evidence.evidence_pack_artifact_id
-            ),
-            "analysis_evidence_pack_id": analysis_evidence.evidence_pack.evidence_pack_id,
-            "analysis_evidence_pack_hash": analysis_evidence.evidence_pack.evidence_pack_hash,
-            "analysis_evidence_pack_budget_report": analysis_evidence.budget_report,
-        },
-    )
-    _validate_nat_analysis_evidence_citations(nat_result, analysis_evidence)
+    nat_results: list[NatWorkflowExecutionResult] = []
+    for node in selected_nodes:
+        nat_result = executor.run(
+            nat_workflow_config or Path("configs/discovery/nat/analyze.yaml"),
+            run_dir=run_dir,
+            input_artifact_ids=_analysis_input_artifact_ids(analysis_evidence),
+            output_artifact_ids=output_artifact_ids,
+            proposed_command_or_task="discover-analyze",
+            hidden_seed_ids=hidden_seed_ids,
+            workflow_input={
+                "candidate_ids": [node.node_id],
+                "all_evaluated": all_evaluated,
+                "human_notes": human_notes,
+                "analysis_evidence_pack_ref": _analysis_evidence_pack_ref(analysis_evidence),
+                "analysis_evidence_pack_artifact_id": (
+                    analysis_evidence.evidence_pack_artifact_id
+                ),
+                "analysis_evidence_pack_id": analysis_evidence.evidence_pack.evidence_pack_id,
+                "analysis_evidence_pack_hash": analysis_evidence.evidence_pack.evidence_pack_hash,
+                "analysis_evidence_pack_budget_report": analysis_evidence.budget_report,
+            },
+        )
+        _validate_nat_analysis_evidence_citations(nat_result, analysis_evidence)
+        nat_results.append(nat_result)
+    nat_result = _merge_nat_analysis_results(nat_results)
     return collect_nat_analysis_result(
         run_dir,
         selected_nodes=selected_nodes,
@@ -470,6 +474,22 @@ def _validate_nat_analysis_evidence_citations(
                 f"NAT analysis trace did not cite analysis_evidence_pack_hash: "
                 f"{trace.trace_id}"
             )
+
+
+def _merge_nat_analysis_results(
+    nat_results: list[NatWorkflowExecutionResult],
+) -> NatWorkflowExecutionResult:
+    if not nat_results:
+        raise ValueError("NAT analysis produced no workflow results")
+    first = nat_results[0]
+    traces = [trace for result in nat_results for trace in result.traces]
+    return NatWorkflowExecutionResult(
+        workflow_config_path=first.workflow_config_path,
+        run_dir=first.run_dir,
+        output_artifact_ids=list(first.output_artifact_ids),
+        traces=traces,
+        trace_path=nat_results[-1].trace_path,
+    )
 
 
 def _select_nodes(

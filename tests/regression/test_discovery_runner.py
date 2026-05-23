@@ -622,6 +622,44 @@ def test_runner_records_explicit_hidden_promotion_gate_requests(tmp_path: Path) 
     assert controller["promotion_blocking"]["automated_promotion_gates_blocked"] is True
 
 
+def test_runner_forwards_cascade_override_to_evaluator(tmp_path: Path) -> None:
+    class CascadeAwareEvaluator(_FakeEvaluator):
+        def __init__(self) -> None:
+            super().__init__()
+            self.cascade_values: list[bool | None] = []
+
+        def __call__(
+            self,
+            discovery_config_path: Path,
+            *,
+            candidate: str,
+            output: Path,
+            gate_name: str | None = None,
+            cascade: bool | None = None,
+        ) -> DiscoveryEvaluateResult:
+            self.cascade_values.append(cascade)
+            return super().__call__(
+                discovery_config_path,
+                candidate=candidate,
+                output=output,
+                gate_name=gate_name,
+            )
+
+    evaluator = CascadeAwareEvaluator()
+
+    run_discovery_runner(
+        _discovery_config(tmp_path, include_promotion_gate=True),
+        output=tmp_path / "single_gate_runner",
+        max_candidates=1,
+        gate_name="held_out_promotion",
+        cascade=False,
+        evaluate_fn=evaluator,
+        nat_executor=MockNatExecutor(),
+    )
+
+    assert evaluator.cascade_values == [False]
+
+
 def test_runner_uses_configured_automation_policy_budget(tmp_path: Path) -> None:
     config = _discovery_config(
         tmp_path,

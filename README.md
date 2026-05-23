@@ -361,24 +361,40 @@ uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
   --all-evaluated \
   --nat-workflow-config configs/discovery/nat/analyze.yaml
 
+# Run one explicit held-out promotion gate before building promotion material.
+uv run inventory-lab discover-run configs/discovery/baseline.yaml \
+  --output artifacts/discovery/ts1_run \
+  --max-candidates 21 \
+  --max-workers 1 \
+  --gate held_out_promotion \
+  --single-gate \
+  --resume
+
+# Refresh analysis and solution memory after the promotion-split evidence.
+uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
+  --all-evaluated \
+  --nat-workflow-config configs/discovery/nat/analyze.yaml
+
 # Inspect the bounded analysis context consumed by NAT.
 uv run python -c "import json; from pathlib import Path; p=Path('artifacts/discovery/ts1_run/analysis_evidence/analysis_evidence_pack.json'); d=json.loads(p.read_text()); print(d['evidence_pack_hash']); print(d['budget_report'])"
 
-DISCOVERY_CANDIDATE_NODE_ID=$(uv run python -c "import json; from pathlib import Path; nodes=json.loads(Path('artifacts/discovery/ts1_run/candidate_store.json').read_text()); passed=[n for n in nodes if n.get('status') == 'passed']; evaluated=[n for n in nodes if n.get('status') in ('passed', 'failed')]; print((passed or evaluated or nodes)[0]['node_id'])")
+DISCOVERY_CANDIDATE_NODE_ID=$(uv run python -c "import json, math; from pathlib import Path; run=Path('artifacts/discovery/ts1_run'); nodes=json.loads((run/'candidate_store.json').read_text()); tree=json.loads((run/'experiment_tree.json').read_text()); staged={n['candidate_node_id'] for n in tree.get('nodes', []) if n.get('seed_split') == 'promotion' and n.get('node_type') in ('replication', 'aggregation')}; promotion=[]; fallback=[]; [promotion.append(n) if n.get('status') == 'passed' and n.get('node_id') in staged and n.get('score_path') and json.loads(Path(n['score_path']).read_text()).get('seed_split') == 'promotion' else fallback.append(n) for n in nodes if n.get('status') in ('passed', 'failed')]; key=lambda n: (n.get('primary_metric') if isinstance(n.get('primary_metric'), (int, float)) else math.inf, n.get('node_id', '')); print(sorted(promotion or [n for n in fallback if n.get('status') == 'passed'] or fallback or nodes, key=key)[0]['node_id'])")
 
-# Build a human-review package for a champion candidate.
+# Build a human-review package for a promotion-evaluated candidate. The package
+# may be blocked; that is a valid artifact-backed review outcome, not approval.
 uv run inventory-lab discover-promote \
   artifacts/discovery/ts1_run \
   "$DISCOVERY_CANDIDATE_NODE_ID" \
-  --nat-workflow-config configs/discovery/nat/promote.yaml
+  --nat-workflow-config configs/discovery/nat/promote.yaml \
+  --allow-blocked
 
-# Record an explicit human accept/reject decision after reviewing the package.
+# Record an explicit human decision after reviewing the package.
 uv run inventory-lab discover-human-decision \
   artifacts/discovery/ts1_run \
   "$DISCOVERY_CANDIDATE_NODE_ID" \
-  --decision accepted \
+  --decision rejected \
   --reviewer local_reviewer \
-  --rationale "Accepted after reviewing held-out aggregate evidence."
+  --rationale "Rejected until promotion findings are resolved by human review."
 ```
 
 Discovery outputs include:
@@ -557,19 +573,28 @@ A typical researcher path through the repo:
     explicit human decision after reviewing the promotion package.
 
     ```bash
+    uv run inventory-lab discover-run configs/discovery/baseline.yaml \
+      --output artifacts/discovery/ts1_run \
+      --max-candidates 21 \
+      --max-workers 1 \
+      --gate held_out_promotion \
+      --single-gate \
+      --resume
+
     uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
       --all-evaluated \
       --nat-workflow-config configs/discovery/nat/analyze.yaml
 
     uv run inventory-lab discover-promote artifacts/discovery/ts1_run \
       candidate_node_id \
-      --nat-workflow-config configs/discovery/nat/promote.yaml
+      --nat-workflow-config configs/discovery/nat/promote.yaml \
+      --allow-blocked
 
     uv run inventory-lab discover-human-decision \
       artifacts/discovery/ts1_run candidate_node_id \
-      --decision accepted \
+      --decision rejected \
       --reviewer local_reviewer \
-      --rationale "Accepted after reviewing held-out aggregate evidence."
+      --rationale "Rejected until promotion findings are resolved by human review."
     ```
 
 When writing up results, cite `manifest.json`, `discovery_gate_catalog.json`,

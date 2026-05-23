@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import yaml
 
+from inventory_lab.config.discovery import DiscoveryContextBudgetConfig
 from inventory_lab.discovery.artifacts import DiscoveryArtifactSeedLeakError, DiscoveryArtifactStore
 from inventory_lab.discovery.combination import (
     CombinationConflictError,
@@ -17,6 +19,7 @@ from inventory_lab.discovery.combination import (
     plan_idea_combination,
     write_combination_plan,
 )
+from inventory_lab.discovery.evidence_memory import CandidateEvidenceMemory
 from inventory_lab.discovery.ideas import (
     IdeaCatalog,
     _load_indexed_idea_records,
@@ -41,6 +44,7 @@ from inventory_lab.discovery.selector import (
     EvidenceBackedSelector,
     SelectorCandidateEvidence,
     candidate_evidence_from_runner_node,
+    load_latest_selector_decision,
     write_selector_decision,
 )
 from inventory_lab.run import run_discover_suggest
@@ -169,6 +173,39 @@ def test_selector_decision_covers_diversity_pareto_near_miss_and_failures(
         "decentralized_mlp": 1,
         "gnn_policy": 1,
     }
+
+
+def test_load_latest_selector_decision_uses_write_time_not_hash_filename(
+    tmp_path: Path,
+) -> None:
+    store = DiscoveryArtifactStore(tmp_path)
+    base = EvidenceBackedSelector(idea_budget=1, candidate_budget=1).select(
+        ideas=[_idea("idea_current", tag="centralized_mlp")],
+        input_artifact_ids=["context/context_pack.json"],
+        created_at=NOW,
+    )
+    stale = base.model_copy(
+        update={
+            "selector_decision_id": "selector_z_stale",
+            "selected_idea_ids": ["idea_stale"],
+        }
+    )
+    current = base.model_copy(
+        update={
+            "selector_decision_id": "selector_a_current",
+            "selected_idea_ids": ["idea_current"],
+        }
+    )
+    stale_path = write_selector_decision(store, stale)
+    current_path = write_selector_decision(store, current)
+    os.utime(stale_path, (100, 100))
+    os.utime(current_path, (200, 200))
+
+    loaded = load_latest_selector_decision(tmp_path)
+
+    assert loaded is not None
+    assert loaded.selector_decision_id == "selector_a_current"
+    assert loaded.selected_idea_ids == ["idea_current"]
 
 
 def test_combination_plan_records_lineage_and_ablation_plan(tmp_path: Path) -> None:
@@ -615,6 +652,40 @@ def test_large_candidate_evidence_pack_planning_input_is_bounded(tmp_path: Path)
     assert {
         ref.kind for ref in context_pack.source_artifact_refs
     } >= {"candidate_evidence_pack", "idea_index", "idea_record"}
+
+
+def test_candidate_evidence_empty_store_snapshot_works_with_relative_run_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    run_dir = Path("artifacts/discovery/relative_run")
+
+    result = CandidateEvidenceMemory(
+        budget=DiscoveryContextBudgetConfig(
+            max_items=4,
+            max_chars_per_item=512,
+            max_total_chars=4096,
+            max_bytes=16 * 1024,
+        )
+    ).build_and_write(
+        run_dir=run_dir,
+        nodes=[],
+        hidden_seed_ids=[999_991],
+        created_at=NOW,
+    )
+
+    pack = result.evidence_pack
+    assert result.evidence_pack_path == (
+        run_dir / "candidate_evidence" / "candidate_evidence_pack.json"
+    )
+    assert [
+        ref.path for ref in pack.source_artifact_refs
+    ] == ["candidate_evidence/candidate_evidence_sources.json"]
+    assert pack.redaction_audit.scanned_artifact_paths == [
+        "candidate_evidence/candidate_evidence_sources.json"
+    ]
+    assert pack.budget_report["candidate_evidence_pack"].raw_source_count == 0
 
 
 def test_idea_index_paths_are_run_relative_for_relative_run_dir(

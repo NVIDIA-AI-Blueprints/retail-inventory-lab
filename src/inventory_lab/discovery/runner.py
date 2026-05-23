@@ -1016,6 +1016,7 @@ def run_discovery_runner(
     output: Path,
     max_candidates: int | None = None,
     gate_name: str | None = None,
+    cascade: bool | None = None,
     resume: bool = True,
     max_workers: int = 1,
     automation_overrides: dict[str, Any] | None = None,
@@ -1062,6 +1063,7 @@ def run_discovery_runner(
             "max_candidates": candidate_budget,
             "automation_policy": automation_policy.model_dump(mode="json"),
             "gate_name": gate_name,
+            "cascade": cascade,
             "resume": resume,
             "max_workers": max_workers,
             "existing_evaluated": existing_evaluated,
@@ -1080,6 +1082,7 @@ def run_discovery_runner(
         selector=active_selector,
         mutation_engine=active_mutation_engine,
         evaluate_fn=evaluate_fn,
+        cascade=cascade,
     )
 
     selected = active_selector.select(store.nodes)
@@ -1740,6 +1743,7 @@ def _run_local_evaluation_loop(
     selector: DiversitySelector,
     mutation_engine: CandidateMutationEngine,
     evaluate_fn: EvaluateCandidateFn,
+    cascade: bool | None,
 ) -> str:
     if max_workers == 1:
         _run_serial_evaluation_loop(
@@ -1752,6 +1756,7 @@ def _run_local_evaluation_loop(
             selector=selector,
             mutation_engine=mutation_engine,
             evaluate_fn=evaluate_fn,
+            cascade=cascade,
         )
         return "serial"
 
@@ -1813,15 +1818,17 @@ def _run_local_evaluation_loop(
                         node.candidate_ref,
                         store.evaluation_dir(node),
                         candidate_gate_name,
+                        cascade,
                     )
                 else:
-                    future = pool.submit(
-                        evaluate_fn,
-                        discovery_config_path,
-                        candidate=node.candidate_ref,
-                        output=store.evaluation_dir(node),
-                        gate_name=candidate_gate_name,
-                    )
+                    kwargs: dict[str, Any] = {
+                        "candidate": node.candidate_ref,
+                        "output": store.evaluation_dir(node),
+                        "gate_name": candidate_gate_name,
+                    }
+                    if _callable_accepts_keyword(evaluate_fn, "cascade"):
+                        kwargs["cascade"] = cascade
+                    future = pool.submit(evaluate_fn, discovery_config_path, **kwargs)
                 futures[future] = (node, candidate_gate_name)
                 journal.append(
                     "candidate_evaluation_started",
@@ -1866,6 +1873,7 @@ def _run_serial_evaluation_loop(
     selector: DiversitySelector,
     mutation_engine: CandidateMutationEngine,
     evaluate_fn: EvaluateCandidateFn,
+    cascade: bool | None,
 ) -> None:
     del max_candidates
     scheduled_ids: set[str] = set()
@@ -1905,12 +1913,14 @@ def _run_serial_evaluation_loop(
             },
         )
         try:
-            result = evaluate_fn(
-                discovery_config_path,
-                candidate=node.candidate_ref,
-                output=store.evaluation_dir(node),
-                gate_name=candidate_gate_name,
-            )
+            kwargs: dict[str, Any] = {
+                "candidate": node.candidate_ref,
+                "output": store.evaluation_dir(node),
+                "gate_name": candidate_gate_name,
+            }
+            if _callable_accepts_keyword(evaluate_fn, "cascade"):
+                kwargs["cascade"] = cascade
+            result = evaluate_fn(discovery_config_path, **kwargs)
         except Exception as exc:
             _record_evaluation_exception(
                 store,
@@ -1928,12 +1938,14 @@ def _evaluate_candidate_job(
     candidate: str,
     output: Path,
     gate_name: str | None,
+    cascade: bool | None,
 ) -> DiscoveryEvaluateResult:
     return run_discover_evaluate(
         discovery_config_path,
         candidate=candidate,
         output=output,
         gate_name=gate_name,
+        cascade=cascade,
     )
 
 

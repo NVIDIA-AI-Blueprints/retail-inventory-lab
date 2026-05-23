@@ -378,8 +378,11 @@ class CandidateEvidenceMemory:
             candidate_visible=False,
         )
         if store_ref is None:
-            snapshot_path = store.write_json(
-                Path("candidate_evidence") / "candidate_evidence_sources.json",
+            snapshot_relative_path = (
+                Path("candidate_evidence") / "candidate_evidence_sources.json"
+            )
+            store.write_json(
+                snapshot_relative_path,
                 {
                     "schema_version": 1,
                     "source": "candidate_store",
@@ -392,7 +395,7 @@ class CandidateEvidenceMemory:
             )
             store_ref = _artifact_ref(
                 run_dir,
-                snapshot_path,
+                snapshot_relative_path,
                 kind="candidate_evidence_source_snapshot",
                 candidate_visible=False,
             )
