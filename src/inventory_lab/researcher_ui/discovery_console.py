@@ -52,6 +52,16 @@ from inventory_lab.researcher_ui.launch_preview import (
     CommandKind,
     CommandMeta,
     IdeaSelectionEvent,
+    LaunchPreview,
+    LaunchPreviewIssue,
+    build_discover_analyze_preview,
+    build_discover_baseline_preview,
+    build_discover_evaluate_preview,
+    build_discover_implement_candidate_preview,
+    build_discover_plan_candidates_preview_from_selection,
+    build_discover_review_preview,
+    build_discover_suggest_preview,
+    build_idea_selection_event,
     command_meta_for,
     validate_discovery_config,
 )
@@ -108,6 +118,7 @@ _DEFAULT_WORKFLOW_CONFIGS: dict[CommandKind, Path] = {
 }
 _PROMOTION_READY_STATUSES = {"needs_human_review"}
 _PROMOTION_BLOCKED_STATUSES = {"blocked"}
+PHASE3_WORKFLOWS: frozenset[BlueprintWorkflow] = frozenset({"smoke", "ts1_step_through"})
 
 
 @dataclass(frozen=True)
@@ -279,6 +290,17 @@ class PromotionSelectionResolution:
     findings: tuple[CheckFinding, ...]
     eligibility: PromotionEligibilitySelection | None = None
     candidate_findings: tuple[Mapping[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
+class ConsoleStepLaunchSpec:
+    """Resolved UI launch preview and runner context for one console card."""
+
+    blueprint: StepBlueprint
+    context: StepContext
+    readiness: StepReadiness
+    preview: LaunchPreview
+    selection_events: tuple[Mapping[str, Any], ...] = ()
 
 
 DISCOVERY_CONSOLE_BLUEPRINTS: tuple[StepBlueprint, ...] = (
@@ -462,6 +484,203 @@ def blueprint_by_id(step_id: str) -> StepBlueprint:
         if blueprint.step_id == step_id:
             return blueprint
     raise KeyError(f"unknown discovery console step: {step_id}")
+
+
+def phase3_console_blueprints() -> tuple[StepBlueprint, ...]:
+    """Return only the smoke and TS1 step-through cards enabled in Phase 3."""
+    return tuple(
+        blueprint
+        for blueprint in DISCOVERY_CONSOLE_BLUEPRINTS
+        if blueprint.workflow in PHASE3_WORKFLOWS
+    )
+
+
+def build_phase3_step_launch_spec(
+    blueprint: str | StepBlueprint,
+    context: StepContext,
+    *,
+    selected_idea_ids: Sequence[str] = (),
+    task_packet: str | Path | None = None,
+    actor: str = "local_user_or_service_identity",
+) -> ConsoleStepLaunchSpec:
+    """Build the preview/readiness bundle used by the Dash console.
+
+    The function renders documented non-interactive CLI previews only. It does
+    not launch a subprocess; the Dash callback passes the returned preview and
+    readiness to ``StepRunner`` after explicit approval.
+    """
+    step = blueprint_by_id(blueprint) if isinstance(blueprint, str) else blueprint
+    if step.workflow not in PHASE3_WORKFLOWS:
+        raise ValueError(f"{step.step_id} is outside Phase 3 console scope")
+
+    base_context, selection_payloads = _phase3_context_with_controls(
+        step,
+        context,
+        selected_idea_ids=selected_idea_ids,
+        task_packet=task_packet,
+        actor=actor,
+    )
+    readiness = resolve_step_readiness(step, base_context)
+    preview = _phase3_step_preview(step, base_context, task_packet=task_packet)
+    return ConsoleStepLaunchSpec(
+        blueprint=step,
+        context=base_context,
+        readiness=readiness,
+        preview=preview,
+        selection_events=selection_payloads,
+    )
+
+
+def _phase3_context_with_controls(
+    step: StepBlueprint,
+    context: StepContext,
+    *,
+    selected_idea_ids: Sequence[str],
+    task_packet: str | Path | None,
+    actor: str,
+) -> tuple[StepContext, tuple[Mapping[str, Any], ...]]:
+    idea_event = context.idea_selection_event
+    selection_payloads: list[Mapping[str, Any]] = []
+    cleaned_idea_ids = tuple(
+        str(value).strip() for value in selected_idea_ids if str(value).strip()
+    )
+    if step.explicit_idea_selection_required and idea_event is None:
+        idea_event = build_idea_selection_event(
+            run_dir=context.run_dir or "",
+            selected_idea_ids=cleaned_idea_ids,
+            actor=actor,
+            source_artifact_ids=(
+                (
+                    (context.run_dir / "ideas" / "index.jsonl").as_posix()
+                    if context.run_dir is not None
+                    else "ideas/index.jsonl"
+                ),
+            ),
+        )
+        selection_payloads.append(idea_event.audit_payload())
+
+    task_packet_path = context.task_packet_path
+    if step.step_id == "ts1-implement-candidate" and task_packet is not None:
+        task_packet_path = Path(task_packet)
+
+    next_context = StepContext(
+        run_dir=context.run_dir,
+        artifact_root=context.artifact_root,
+        discovery_config_path=context.discovery_config_path,
+        output_root=context.output_root,
+        candidate_node_id=context.candidate_node_id,
+        candidate_id=context.candidate_id,
+        expected_gate=context.expected_gate,
+        score_path=context.score_path,
+        candidate_record_path=context.candidate_record_path,
+        review_path=context.review_path,
+        task_packet_path=task_packet_path,
+        workflow_config_paths=context.workflow_config_paths,
+        idea_selection_event=idea_event,
+        env=context.env,
+        executable_resolver=context.executable_resolver,
+    )
+    return next_context, tuple(selection_payloads)
+
+
+def _phase3_step_preview(
+    step: StepBlueprint,
+    context: StepContext,
+    *,
+    task_packet: str | Path | None,
+) -> LaunchPreview:
+    config_path = context.discovery_config_path
+    run_dir = context.run_dir
+    if config_path is None or run_dir is None:
+        return _missing_launch_preview(step, "Discovery config and run directory are required.")
+
+    workflow_config = _workflow_config_path(context, step.command_kind)
+    if step.step_id == "smoke-review-builtin":
+        return build_discover_review_preview(
+            config_path,
+            candidate="builtin:no_order",
+            task_packet_id="legacy_direct_evaluate",
+            output=run_dir / "reviews" / "builtin_no_order_review.json",
+        )
+    if step.step_id == "smoke-evaluate-baseline-gate":
+        return build_discover_evaluate_preview(
+            config_path,
+            candidate="builtin:no_order",
+            gate="baseline_smoke",
+            single_gate=True,
+            output=run_dir / "evaluations" / "builtin_no_order",
+        )
+    if step.step_id == "ts1-baseline-pack":
+        return build_discover_baseline_preview(
+            config_path,
+            output=run_dir,
+            gate="ts1_search_ranking",
+        )
+    if step.step_id == "ts1-suggest-ideas":
+        return build_discover_suggest_preview(
+            config_path,
+            output=run_dir,
+            baseline_pack=run_dir / "baseline" / "baseline_evidence_pack.json",
+            nat_workflow_config=workflow_config,
+        )
+    if step.step_id == "ts1-plan-candidates":
+        if context.idea_selection_event is None:
+            return build_discover_plan_candidates_preview_from_selection(
+                config_path,
+                selection_event=build_idea_selection_event(
+                    run_dir=run_dir,
+                    selected_idea_ids=(),
+                    source_artifact_ids=(str(run_dir / "ideas" / "index.jsonl"),),
+                ),
+                baseline_pack=run_dir / "baseline" / "baseline_evidence_pack.json",
+                nat_workflow_config=workflow_config,
+            )
+        return build_discover_plan_candidates_preview_from_selection(
+            config_path,
+            selection_event=context.idea_selection_event,
+            baseline_pack=run_dir / "baseline" / "baseline_evidence_pack.json",
+            nat_workflow_config=workflow_config,
+        )
+    if step.step_id == "ts1-implement-candidate":
+        selected_packet = task_packet or context.task_packet_path or ""
+        return build_discover_implement_candidate_preview(
+            config_path,
+            run_dir=run_dir,
+            task_packet=selected_packet,
+            gate="ts1_search_ranking",
+            single_gate=True,
+            nat_workflow_config=workflow_config,
+        )
+    if step.step_id == "ts1-analyze":
+        return build_discover_analyze_preview(
+            run_dir,
+            all_evaluated=True,
+            nat_workflow_config=workflow_config,
+        )
+    return _missing_launch_preview(step, f"{step.step_id} is not launchable in Phase 3.")
+
+
+def _missing_launch_preview(step: StepBlueprint, message: str) -> LaunchPreview:
+    meta = step.command_meta
+    return LaunchPreview(
+        command_kind=step.command_kind,
+        label=step.title,
+        command_preview=("inventory-lab", step.command_kind),
+        replay_command=(),
+        command_meta=meta,
+        launch_kind=meta.launch_kind,
+        persistent_output_required=meta.persistent_output_required,
+        dry_run_status="failed",
+        output_root=None,
+        expected_outputs=meta.output_checks,
+        issues=(
+            LaunchPreviewIssue(
+                "error",
+                message,
+                field="discovery_console_context",
+            ),
+        ),
+    )
 
 
 def resolve_step_readiness(
@@ -2864,9 +3083,11 @@ def _hidden_seed_leak_findings(path: Path, context: StepContext, kind: str) -> l
 
 __all__ = [
     "DISCOVERY_CONSOLE_BLUEPRINTS",
+    "PHASE3_WORKFLOWS",
     "ArtifactEvidence",
     "CheckFinding",
     "CheckStatus",
+    "ConsoleStepLaunchSpec",
     "InputCheck",
     "OutputCheck",
     "PreflightCheck",
@@ -2875,6 +3096,8 @@ __all__ = [
     "StepContext",
     "StepReadiness",
     "blueprint_by_id",
+    "build_phase3_step_launch_spec",
+    "phase3_console_blueprints",
     "promotion_candidate_node_id_for_preview",
     "resolve_all_step_readiness",
     "resolve_input_check",

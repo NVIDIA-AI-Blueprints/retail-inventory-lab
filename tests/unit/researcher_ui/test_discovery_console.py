@@ -11,6 +11,8 @@ from inventory_lab.discovery.artifacts import DiscoveryArtifactStore
 from inventory_lab.discovery.ideas import create_idea_record, write_idea_records
 from inventory_lab.researcher_ui.discovery_console import (
     StepContext,
+    build_phase3_step_launch_spec,
+    phase3_console_blueprints,
     promotion_candidate_node_id_for_preview,
     resolve_step_readiness,
     validate_idea_selection_event,
@@ -353,6 +355,57 @@ def test_explicit_idea_selection_preview_is_non_interactive(tmp_path: Path) -> N
     assert "--interactive" not in preview.command_preview
     assert preview.command_preview.count("--idea-id") == 2
     assert preview.dry_run_status == "passed"
+
+
+def test_phase3_blueprints_are_limited_to_smoke_and_ts1_step_through() -> None:
+    blueprints = phase3_console_blueprints()
+
+    assert {blueprint.workflow for blueprint in blueprints} == {"smoke", "ts1_step_through"}
+    assert "ts1-one-click-runner" not in {blueprint.step_id for blueprint in blueprints}
+    assert "promotion-build-package" not in {blueprint.step_id for blueprint in blueprints}
+
+
+def test_phase3_plan_candidates_spec_uses_explicit_noninteractive_selection(
+    tmp_path: Path,
+) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = tmp_path / "discovery" / "phase3-plan"
+    _write_ts1_baseline(run_dir)
+    _write_valid_ideas(run_dir, ["idea_alpha", "idea_beta"])
+
+    spec = build_phase3_step_launch_spec(
+        "ts1-plan-candidates",
+        _context(run_dir, config_path),
+        selected_idea_ids=("idea_alpha", "idea_beta"),
+    )
+    explicit_selection = next(
+        check
+        for check in spec.readiness.input_checks
+        if check.check_id == "explicit_idea_selection"
+    )
+
+    assert spec.preview.dry_run_status == "passed"
+    assert "--interactive" not in spec.preview.command_preview
+    assert spec.preview.command_preview.count("--idea-id") == 2
+    assert explicit_selection.status == "passed"
+    assert spec.readiness.launch_ready is True
+    assert spec.selection_events
+
+
+def test_phase3_implement_candidate_requires_explicit_task_packet_selection(
+    tmp_path: Path,
+) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = tmp_path / "discovery" / "phase3-implement"
+    run_dir.mkdir(parents=True)
+
+    spec = build_phase3_step_launch_spec(
+        "ts1-implement-candidate",
+        _context(run_dir, config_path),
+    )
+
+    assert spec.preview.dry_run_status == "failed"
+    assert any("task_packet" in issue.message for issue in spec.preview.issues)
 
 
 def test_nat_opencode_preflight_blocks_missing_local_prerequisites(tmp_path: Path) -> None:
