@@ -1113,6 +1113,11 @@ def _normalize_candidate_metadata(
     raw.setdefault("family", discovery_config.candidate.family)
     raw.setdefault("representation", "direct_policy")
     raw.setdefault("policy_search_representation", raw.get("representation", "direct_policy"))
+    raw.setdefault("action_format", "simulator_action")
+    raw.setdefault(
+        "implementation_mechanism",
+        "builtin_policy" if loaded_candidate.source_kind == "builtin" else "manual_candidate",
+    )
     raw.setdefault("hypothesis", "candidate policy")
     raw.setdefault("mdp_declaration", _default_mdp_declaration())
     raw.setdefault("allowed_imports", discovery_config.candidate.allowed_imports)
@@ -1143,6 +1148,40 @@ def _validate_candidate_metadata(
             f"{candidate_metadata.family!r} does not match discovery config family "
             f"{discovery_config.candidate.family!r}",
         )
+
+    if (
+        candidate_metadata.implementation_mechanism
+        not in discovery_config.candidate.implementation_mechanisms
+    ):
+        raise CandidateExecutionError(
+            "invalid_interface",
+            "candidate implementation_mechanism "
+            f"{candidate_metadata.implementation_mechanism!r} is not allowed by "
+            "discovery config"
+        )
+    if candidate_metadata.action_format not in discovery_config.candidate.action_formats:
+        raise CandidateExecutionError(
+            "invalid_interface",
+            f"candidate action_format {candidate_metadata.action_format!r} is not allowed "
+            "by discovery config"
+        )
+    if candidate_metadata.implementation_mechanism != "builtin_policy":
+        if candidate_metadata.representation not in discovery_config.candidate.representations:
+            raise CandidateExecutionError(
+                "invalid_interface",
+                f"candidate representation {candidate_metadata.representation!r} is not "
+                "allowed by discovery config"
+            )
+        if (
+            candidate_metadata.policy_search_representation
+            not in discovery_config.candidate.policy_search_representations
+        ):
+            raise CandidateExecutionError(
+                "invalid_interface",
+                "candidate policy_search_representation "
+                f"{candidate_metadata.policy_search_representation!r} is not allowed by "
+                "discovery config"
+            )
 
     configured_imports = set(discovery_config.candidate.allowed_imports)
     extra_imports = sorted(set(candidate_metadata.allowed_imports) - configured_imports)
@@ -2162,6 +2201,8 @@ def _build_candidate_record(
         family=candidate_metadata.family,
         representation=candidate_metadata.representation,
         policy_search_representation=candidate_metadata.policy_search_representation,
+        action_format=candidate_metadata.action_format,
+        implementation_mechanism=candidate_metadata.implementation_mechanism,
         hypothesis=candidate_metadata.hypothesis,
         lineage=CandidateLineage(
             **(metadata.get("lineage") if isinstance(metadata.get("lineage"), dict) else {})

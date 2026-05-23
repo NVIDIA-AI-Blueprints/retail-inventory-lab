@@ -22,6 +22,17 @@ CandidateFamily = Literal[
     "analyzer",
     "bounded_optimizer",
 ]
+CandidateActionFormat = Literal["simulator_action", "raw_representation"]
+CandidateImplementationMechanism = Literal[
+    "builtin_policy",
+    "manual_candidate",
+    "opencode_candidate",
+    "trainable_module",
+    "trained_checkpoint",
+    "bounded_optimizer",
+    "smoke_template",
+    "action_scale_probe",
+]
 SeedSplit = Literal["search", "validation", "promotion"]
 CandidateVisibleSplit = Literal["search", "validation"]
 DiscoveryGateKind = Literal[
@@ -143,10 +154,26 @@ _KNOWN_ACTION_DIMS = {
     "test_structure_1": 375,
     "test_structure_2": 7740,
 }
+_NEURAL_POLICY_REPRESENTATIONS = frozenset(
+    {"centralized_mlp", "decentralized_mlp", "gnn_policy"}
+)
+_SMOKE_ONLY_REPRESENTATIONS = frozenset({"smoke_template", "action_scale_probe"})
+_SMOKE_IMPLEMENTATION_MECHANISMS = frozenset({"smoke_template", "action_scale_probe"})
+_NEURAL_IMPLEMENTATION_MECHANISMS = frozenset(
+    {"opencode_candidate", "trainable_module", "trained_checkpoint"}
+)
 
 
 def _default_candidate_visible_splits() -> list[CandidateVisibleSplit]:
     return ["search", "validation"]
+
+
+def _default_candidate_implementation_mechanisms() -> list[CandidateImplementationMechanism]:
+    return ["manual_candidate", "builtin_policy"]
+
+
+def _default_candidate_action_formats() -> list[CandidateActionFormat]:
+    return ["simulator_action"]
 
 
 def _action_shape_num_actions(value: str) -> int | None:
@@ -190,16 +217,39 @@ class DiscoveryCandidateConfig(BaseModel):
 
     family: CandidateFamily
     representations: list[str] = Field(default_factory=list)
+    policy_search_representations: list[str] = Field(default_factory=list)
+    implementation_mechanisms: list[CandidateImplementationMechanism] = Field(
+        default_factory=_default_candidate_implementation_mechanisms
+    )
+    action_formats: list[CandidateActionFormat] = Field(
+        default_factory=_default_candidate_action_formats
+    )
     action_shape: str
     allowed_imports: list[str]
     mutation_scope: list[str]
 
-    @field_validator("allowed_imports", "mutation_scope")
+    @field_validator(
+        "representations",
+        "allowed_imports",
+        "mutation_scope",
+        "implementation_mechanisms",
+        "action_formats",
+    )
     @classmethod
     def non_empty_list(cls, value: list[str]) -> list[str]:
         if not value:
             raise ValueError("must not be empty")
         return value
+
+    @field_validator("representations")
+    @classmethod
+    def representation_names_must_be_explicit(cls, value: list[str]) -> list[str]:
+        normalized = [item.strip() for item in value]
+        if any(not item for item in normalized):
+            raise ValueError("representation entries must not be empty")
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("representation entries must be unique")
+        return normalized
 
     @field_validator("action_shape")
     @classmethod
@@ -222,6 +272,64 @@ class DiscoveryCandidateConfig(BaseModel):
         if found:
             raise ValueError(f"forbidden candidate import(s): {found}")
         return normalized
+
+    @field_validator("implementation_mechanisms", "action_formats")
+    @classmethod
+    def list_entries_must_be_unique(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("candidate contract list entries must be unique")
+        return value
+
+    @model_validator(mode="after")
+    def representation_contract_is_consistent(self) -> DiscoveryCandidateConfig:
+        if not self.policy_search_representations:
+            self.policy_search_representations = list(self.representations)
+        else:
+            normalized = [item.strip() for item in self.policy_search_representations]
+            if any(not item for item in normalized):
+                raise ValueError("policy_search_representations entries must not be empty")
+            if len(set(normalized)) != len(normalized):
+                raise ValueError("policy_search_representations entries must be unique")
+            self.policy_search_representations = normalized
+        smoke_representations = set(self.representations).intersection(
+            _SMOKE_ONLY_REPRESENTATIONS
+        )
+        neural_representations = (
+            set(self.representations).union(self.policy_search_representations)
+        ).intersection(_NEURAL_POLICY_REPRESENTATIONS)
+        smoke_mechanisms = set(self.implementation_mechanisms).intersection(
+            _SMOKE_IMPLEMENTATION_MECHANISMS
+        )
+        neural_mechanisms = set(self.implementation_mechanisms).intersection(
+            _NEURAL_IMPLEMENTATION_MECHANISMS
+        )
+        if smoke_representations and not smoke_mechanisms:
+            raise ValueError(
+                "smoke-only representations require an explicit smoke implementation "
+                f"mechanism, got representations={sorted(smoke_representations)}"
+            )
+        if smoke_mechanisms and not smoke_representations:
+            raise ValueError(
+                "smoke implementation mechanisms require an explicit smoke-only "
+                "representation such as 'smoke_template' or 'action_scale_probe'"
+            )
+        if neural_representations and not neural_mechanisms:
+            raise ValueError(
+                "centralized_mlp, decentralized_mlp, and gnn_policy require an "
+                "implementation mechanism such as trainable_module, trained_checkpoint, "
+                "or opencode_candidate"
+            )
+        if neural_representations and smoke_mechanisms and not neural_mechanisms:
+            raise ValueError(
+                "centralized_mlp, decentralized_mlp, and gnn_policy cannot be backed "
+                "only by smoke implementation mechanisms"
+            )
+        if smoke_representations and "raw_representation" not in self.action_formats:
+            raise ValueError(
+                "smoke/action-scale probe representations must allow raw_representation "
+                "so evaluator-owned decoding is explicit"
+            )
+        return self
 
 
 class DiscoverySeedBundleConfig(BaseModel):
@@ -762,7 +870,9 @@ def _gate_kind(gate: DiscoveryGateConfig) -> str:
 
 __all__ = [
     "AutomationLevel",
+    "CandidateActionFormat",
     "CandidateFamily",
+    "CandidateImplementationMechanism",
     "CandidateVisibleSplit",
     "DiscoveryAutomationConfig",
     "DiscoveryCandidateConfig",

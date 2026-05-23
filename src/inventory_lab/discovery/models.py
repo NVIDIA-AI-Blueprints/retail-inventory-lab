@@ -261,6 +261,7 @@ class CandidateMetadata(BaseModel):
     device: str
     budgets: CandidateBudgets
     action_format: Literal["simulator_action", "raw_representation"] = "simulator_action"
+    implementation_mechanism: str = "manual_candidate"
     training_config: dict[str, Any] | None = None
     training_config_path: str | None = None
 
@@ -282,6 +283,8 @@ class CandidateRecord(BaseModel):
     family: str
     representation: str
     policy_search_representation: str = "direct_policy"
+    action_format: Literal["simulator_action", "raw_representation"] = "simulator_action"
+    implementation_mechanism: str = "manual_candidate"
     hypothesis: str
     lineage: CandidateLineage = Field(default_factory=CandidateLineage)
     hashes: CandidateHashes

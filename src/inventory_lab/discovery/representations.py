@@ -11,7 +11,27 @@ from inventory_lab.envs.actions import NonNegativityMethod, decode_actions
 from inventory_lab.graph.types import CompiledGraph
 
 PolicySearchRepresentation = Literal["centralized_mlp", "decentralized_mlp", "gnn_policy"]
+SmokeOnlyRepresentation = Literal["smoke_template", "action_scale_probe"]
 CandidateActionFormat = Literal["simulator_action", "raw_representation"]
+CandidateImplementationMechanism = Literal[
+    "builtin_policy",
+    "manual_candidate",
+    "opencode_candidate",
+    "trainable_module",
+    "trained_checkpoint",
+    "bounded_optimizer",
+    "smoke_template",
+    "action_scale_probe",
+]
+
+NEURAL_POLICY_REPRESENTATIONS = frozenset(
+    {"centralized_mlp", "decentralized_mlp", "gnn_policy"}
+)
+SMOKE_ONLY_REPRESENTATIONS = frozenset({"smoke_template", "action_scale_probe"})
+SMOKE_IMPLEMENTATION_MECHANISMS = frozenset({"smoke_template", "action_scale_probe"})
+NEURAL_IMPLEMENTATION_MECHANISMS = frozenset(
+    {"opencode_candidate", "trainable_module", "trained_checkpoint"}
+)
 
 
 def decode_candidate_action(
@@ -56,7 +76,12 @@ def _flatten_representation_action(
     graph: CompiledGraph,
     representation: str,
 ) -> Tensor:
-    if representation in {"centralized_mlp", "decentralized_mlp"}:
+    if representation in {
+        "centralized_mlp",
+        "decentralized_mlp",
+        "smoke_template",
+        "action_scale_probe",
+    }:
         if action.ndim != 2 or action.shape[1] != graph.num_actions:
             raise ValueError(
                 f"{representation} raw action must have shape (B, {graph.num_actions}), "
@@ -113,8 +138,14 @@ def validate_decoded_action(
 
 
 __all__ = [
+    "NEURAL_IMPLEMENTATION_MECHANISMS",
+    "NEURAL_POLICY_REPRESENTATIONS",
+    "SMOKE_IMPLEMENTATION_MECHANISMS",
+    "SMOKE_ONLY_REPRESENTATIONS",
     "CandidateActionFormat",
+    "CandidateImplementationMechanism",
     "PolicySearchRepresentation",
+    "SmokeOnlyRepresentation",
     "decode_candidate_action",
     "validate_decoded_action",
 ]

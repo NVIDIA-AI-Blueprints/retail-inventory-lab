@@ -227,6 +227,16 @@ class TestCLIHelp:
 class TestDiscoverRunCommand:
     """discover-run forwards additive automation controls to the runner."""
 
+    def test_discovery_baseline_uses_explicit_smoke_probe_contract(self) -> None:
+        from inventory_lab.discovery.evaluator import load_discovery_config
+
+        config = load_discovery_config(DISCOVERY_YAML)
+
+        assert config.candidate.policy_search_representations == ["action_scale_probe"]
+        assert "action_scale_probe" in config.candidate.representations
+        assert "action_scale_probe" in config.candidate.implementation_mechanisms
+        assert "raw_representation" in config.candidate.action_formats
+
     def test_discover_run_passes_automation_overrides(self, tmp_path: Path) -> None:
         with patch("inventory_lab.run.run_discovery_runner") as mock_run:
             mock_run.return_value = SimpleNamespace(

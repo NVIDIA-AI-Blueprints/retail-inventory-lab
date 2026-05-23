@@ -53,6 +53,7 @@ from .experiment_tree import (
 from .ideas import IdeaCatalog
 from .models import IdeaRecord, SelectorDecision
 from .nat_runner import NatWorkflowExecutorProtocol
+from .representations import SMOKE_ONLY_REPRESENTATIONS
 from .reproducibility import (
     build_gate_catalog,
     seed_split_summaries,
@@ -83,6 +84,8 @@ class RunnerNode(BaseModel):
     family: str
     representation: str
     policy_search_representation: str
+    action_format: str = "simulator_action"
+    implementation_mechanism: str = "manual_candidate"
     mutation_kind: str
     parent_ids: list[str] = Field(default_factory=list)
     diversity_key: str
@@ -121,6 +124,8 @@ class CandidatePlan:
     family: str
     representation: str
     policy_search_representation: str
+    action_format: str
+    implementation_mechanism: str
     mutation_kind: str
     parent_ids: list[str]
     diversity_key: str
@@ -311,9 +316,7 @@ _BUILTIN_SEEDS: tuple[tuple[str, str, str], ...] = (
     ("builtin:ss_policy", "ss_policy_adapter", "Configured (s, S) baseline adapter seed."),
 )
 _POLICY_TEMPLATE_REPRESENTATIONS = (
-    "centralized_mlp",
-    "decentralized_mlp",
-    "gnn_policy",
+    "action_scale_probe",
 )
 _MUTATION_KINDS = (
     "param_mutation",
@@ -513,7 +516,12 @@ class DeterministicSearchController:
         if bootstrap is not None:
             return bootstrap
 
-        representations = self.discovery_config.candidate.representations or ["direct_policy"]
+        representations = (
+            _runner_smoke_template_representations(self.discovery_config)
+            or self.discovery_config.candidate.policy_search_representations
+            or self.discovery_config.candidate.representations
+            or ["direct_policy"]
+        )
         latest_unrepaired_failure = _latest_unrepaired_failure(store.nodes)
         if latest_unrepaired_failure is not None:
             representation = _allowed_or_default_representation(
@@ -796,7 +804,7 @@ class DiversitySelector:
 
 
 class StubMutationEngine:
-    """Deterministic local mutation engine used until external LLM edits are wired."""
+    """Deterministic smoke-template engine for explicitly smoke-only discovery tiers."""
 
     def make_candidate(
         self,
@@ -818,6 +826,8 @@ class StubMutationEngine:
                 family=discovery_config.candidate.family,
                 representation=representation,
                 policy_search_representation=representation,
+                action_format="simulator_action",
+                implementation_mechanism="builtin_policy",
                 mutation_kind="seed",
                 parent_ids=[],
                 diversity_key=representation,
@@ -825,8 +835,15 @@ class StubMutationEngine:
             )
 
         template_idx = sequence - len(_BUILTIN_SEEDS)
-        if template_idx < len(_POLICY_TEMPLATE_REPRESENTATIONS):
-            representation = _POLICY_TEMPLATE_REPRESENTATIONS[template_idx]
+        smoke_representations = _runner_smoke_template_representations(discovery_config)
+        if not smoke_representations:
+            raise ValueError(
+                "default discovery runner cannot generate non-smoke TS1 candidates; "
+                "provide accepted OpenCode/trained candidate artifacts or use an "
+                "explicit smoke representation such as action_scale_probe"
+            )
+        if template_idx < len(smoke_representations):
+            representation = smoke_representations[template_idx]
             return self._write_candidate(
                 sequence=sequence,
                 generation=0,
@@ -839,8 +856,8 @@ class StubMutationEngine:
                 hypothesis=f"Seed {representation} template emitting evaluator-decoded actions.",
             )
 
-        mutation_idx = template_idx - len(_POLICY_TEMPLATE_REPRESENTATIONS)
-        representations = discovery_config.candidate.representations or ["direct_policy"]
+        mutation_idx = template_idx - len(smoke_representations)
+        representations = smoke_representations
         planning_context = _candidate_planning_context_for(
             discovery_config,
             store.root,
@@ -929,10 +946,14 @@ class StubMutationEngine:
     ) -> CandidatePlan:
         node_id = _node_id(sequence, representation, mutation_kind)
         path = store.candidates_dir / f"{node_id}.py"
-        action_format = (
-            "raw_representation"
-            if representation in _POLICY_TEMPLATE_REPRESENTATIONS
-            else "simulator_action"
+        if representation not in SMOKE_ONLY_REPRESENTATIONS:
+            raise ValueError(
+                "default discovery runner can only render smoke-only representations; "
+                f"got {representation!r}"
+            )
+        action_format = "raw_representation"
+        implementation_mechanism = (
+            "action_scale_probe" if representation == "action_scale_probe" else "smoke_template"
         )
         action_value = (
             raw_action_value
@@ -944,6 +965,7 @@ class StubMutationEngine:
             "representation": representation,
             "policy_search_representation": representation,
             "action_format": action_format,
+            "implementation_mechanism": implementation_mechanism,
             "hypothesis": hypothesis,
             "mdp_declaration": _candidate_mdp_declaration(),
             "allowed_imports": discovery_config.candidate.allowed_imports,
@@ -968,6 +990,7 @@ class StubMutationEngine:
             "candidate_config": {
                 "action_value": action_value,
                 "action_format": action_format,
+                "implementation_mechanism": implementation_mechanism,
                 "mutation_kind": mutation_kind,
                 "idea_ids": idea_ids or [],
                 "selector_decision_id": selector_decision_id,
@@ -993,6 +1016,8 @@ class StubMutationEngine:
             family=discovery_config.candidate.family,
             representation=representation,
             policy_search_representation=representation,
+            action_format=action_format,
+            implementation_mechanism=implementation_mechanism,
             mutation_kind=mutation_kind,
             parent_ids=parent_ids,
             diversity_key=representation,
@@ -1702,6 +1727,9 @@ def build_prompt_context(
         "primary_metric": discovery_config.target.primary_metric,
         "candidate_family": discovery_config.candidate.family,
         "representations": discovery_config.candidate.representations,
+        "policy_search_representations": discovery_config.candidate.policy_search_representations,
+        "implementation_mechanisms": discovery_config.candidate.implementation_mechanisms,
+        "action_formats": discovery_config.candidate.action_formats,
         "action_shape": discovery_config.candidate.action_shape,
         "mutation_scope": discovery_config.candidate.mutation_scope,
         "allowed_imports": discovery_config.candidate.allowed_imports,
@@ -1723,7 +1751,8 @@ def build_prompt_context(
     text = (
         f"Scenario {discovery_config.target.scenario}; optimize mean_total_cost; "
         f"action shape {discovery_config.candidate.action_shape}; "
-        f"representations {', '.join(discovery_config.candidate.representations)}. "
+        "policy-search representations "
+        f"{', '.join(discovery_config.candidate.policy_search_representations)}. "
         "Use only candidate-local policy/config mutations. Promotion seed IDs and hidden "
         "stress scenarios are withheld."
     )
@@ -1742,6 +1771,8 @@ def _node_from_plan(plan: CandidatePlan) -> RunnerNode:
         family=plan.family,
         representation=plan.representation,
         policy_search_representation=plan.policy_search_representation,
+        action_format=plan.action_format,
+        implementation_mechanism=plan.implementation_mechanism,
         mutation_kind=plan.mutation_kind,
         parent_ids=plan.parent_ids,
         diversity_key=plan.diversity_key,
@@ -1770,6 +1801,8 @@ def _node_with_result(node: RunnerNode, result: DiscoveryEvaluateResult) -> Runn
             "score_path": str(result.score_path),
             "candidate_record_path": str(result.candidate_record_path),
             "run_dir": str(result.run_dir),
+            "action_format": result.candidate_record.action_format,
+            "implementation_mechanism": result.candidate_record.implementation_mechanism,
             "prompt_summary": result.candidate_record.prompt_summary,
             "runtime_sec": score.runtime_sec,
             "peak_memory_bytes": score.peak_memory_bytes,
@@ -2122,6 +2155,9 @@ def _next_node_for_evaluation(
             "node_id": node.node_id,
             "candidate_ref": node.candidate_ref,
             "representation": node.representation,
+            "policy_search_representation": node.policy_search_representation,
+            "implementation_mechanism": node.implementation_mechanism,
+            "action_format": node.action_format,
             "mutation_kind": node.mutation_kind,
             "parent_ids": node.parent_ids,
             "search_controller_plan": controller_plan.model_dump(mode="json"),
@@ -2389,7 +2425,22 @@ def _gate_kind_for_name(discovery_config: DiscoveryConfig, gate_name: str) -> st
 def _allowed_or_default_representation(representation: str, allowed: list[str]) -> str:
     if representation in allowed:
         return representation
-    return allowed[0]
+    if allowed:
+        return allowed[0]
+    return representation
+
+
+def _runner_smoke_template_representations(discovery_config: DiscoveryConfig) -> list[str]:
+    """Concrete smoke representations the deterministic renderer may emit."""
+    candidates = (
+        discovery_config.candidate.policy_search_representations
+        or discovery_config.candidate.representations
+    )
+    return [
+        representation
+        for representation in candidates
+        if representation in SMOKE_ONLY_REPRESENTATIONS
+    ]
 
 
 def _node_rank_key(node: RunnerNode) -> tuple[int, float, int]:
@@ -2502,6 +2553,9 @@ def _prompt_candidate_summary(node: RunnerNode) -> dict[str, Any]:
         "node_id": node.node_id,
         "status": node.status,
         "representation": node.representation,
+        "policy_search_representation": node.policy_search_representation,
+        "implementation_mechanism": node.implementation_mechanism,
+        "action_format": node.action_format,
         "mutation_kind": node.mutation_kind,
         "primary_metric": node.primary_metric,
         "failure_category": node.failure_category,
@@ -2581,6 +2635,8 @@ def _write_runner_manifest(
                 "family": node.family,
                 "representation": node.representation,
                 "policy_search_representation": node.policy_search_representation,
+                "action_format": node.action_format,
+                "implementation_mechanism": node.implementation_mechanism,
                 "mutation_kind": node.mutation_kind,
                 "parent_ids": node.parent_ids,
                 "idea_ids": node.idea_ids,

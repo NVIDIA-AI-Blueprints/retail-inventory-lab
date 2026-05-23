@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 0 - Representation Contract And Smoke Isolation
+**Current Phase:** Phase 1 - Artifact Reference And Evidence Integrity
 
 **Status:** pending
 
-**Next Phase:** Phase 1 - Artifact Reference And Evidence Integrity
+**Next Phase:** Phase 2 - Deterministic Analysis And Status Ownership
 
-**Approval Gate:** Complete Phase 0 acceptance checks before moving the Current
-Phase marker.
+**Approval Gate:** Waiting for parent coordinator checkpoint and explicit
+approval before starting Phase 1.
 
 This roadmap replaces the completed promotion-review roadmap. It addresses the
 root-cause issues recorded in `discover-loop-issues.md`: TS1 discovery is
@@ -121,7 +121,7 @@ simulated success paths to satisfy the plan.
 **Goal:** Stop representing constant-action smoke templates as MLP/GNN discovery
 candidates.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

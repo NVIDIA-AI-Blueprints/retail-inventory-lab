@@ -72,6 +72,7 @@ def _discovery_config(
     promotion_seeds: list[int] | None = None,
     automation: dict | None = None,
     include_promotion_gate: bool = False,
+    candidate: dict | None = None,
 ) -> Path:
     search = _seed_bundle(
         tmp_path,
@@ -94,6 +95,22 @@ def _discovery_config(
         visible=False,
         seeds=promotion_seeds or [999_991, 999_992],
     )
+    candidate_config = candidate or {
+        "family": "direct_policy",
+        "representations": [
+            "no_order",
+            "base_stock",
+            "dynamic_threshold",
+            "ss_policy_adapter",
+            "action_scale_probe",
+        ],
+        "policy_search_representations": ["action_scale_probe"],
+        "implementation_mechanisms": ["builtin_policy", "action_scale_probe"],
+        "action_formats": ["simulator_action", "raw_representation"],
+        "action_shape": action_shape,
+        "allowed_imports": ["torch"],
+        "mutation_scope": ["candidate_policy", "candidate_config"],
+    }
     raw = {
         "name": f"discovery_{scenario}_runner_test",
         "schema_version": 1,
@@ -103,13 +120,7 @@ def _discovery_config(
             "experiment": experiment,
             "primary_metric": "mean_total_cost",
         },
-        "candidate": {
-            "family": "direct_policy",
-            "representations": ["centralized_mlp", "decentralized_mlp", "gnn_policy"],
-            "action_shape": action_shape,
-            "allowed_imports": ["torch"],
-            "mutation_scope": ["candidate_policy", "candidate_config"],
-        },
+        "candidate": candidate_config,
         "seeds": {
             "search": str(search),
             "validation": str(validation),
@@ -201,6 +212,10 @@ class _FakeEvaluator:
             representation=str(metadata.get("representation", "stub")),
             policy_search_representation=str(
                 metadata.get("policy_search_representation", metadata.get("representation", "stub"))
+            ),
+            action_format=str(metadata.get("action_format", "simulator_action")),
+            implementation_mechanism=str(
+                metadata.get("implementation_mechanism", "manual_candidate")
             ),
             hypothesis=str(metadata.get("hypothesis", "fake evaluator record")),
             lineage=CandidateLineage(**lineage),
@@ -436,8 +451,10 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert {"param_mutation", "template_mutation", "config_search", "repair", "llm_edit"} <= (
         mutation_kinds
     )
-    representations = {node.policy_search_representation for node in result.nodes}
-    assert {"centralized_mlp", "decentralized_mlp", "gnn_policy"} <= representations
+    generated = [node for node in result.nodes if node.source_kind in {"template", "mutation"}]
+    assert generated
+    assert {node.policy_search_representation for node in generated} == {"action_scale_probe"}
+    assert {node.implementation_mechanism for node in generated} == {"action_scale_probe"}
 
     journal_events = [
         json.loads(line)["event_type"]
@@ -509,6 +526,7 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     )
     assert manifest["artifacts"]["context_pack"] == str(result.context_pack_path)
     assert manifest["governance_contract"]["ts1_first_ranking_target"] is True
+    assert all("implementation_mechanism" in item for item in manifest["candidates"])
     assert "999991" not in json.dumps(manifest, sort_keys=True)
     assert "999992" not in json.dumps(manifest, sort_keys=True)
 
@@ -962,7 +980,7 @@ def test_diversity_selector_retains_best_per_representation() -> None:
     assert {node.node_id for node in selected} == {"b", "c", "d"}
 
 
-def test_runner_ts1_policy_family_templates_smoke_rollout(tmp_path: Path) -> None:
+def test_runner_ts1_action_scale_probe_template_smoke_rollout(tmp_path: Path) -> None:
     config = _discovery_config(
         tmp_path,
         scenario="test_structure_1",
@@ -973,16 +991,17 @@ def test_runner_ts1_policy_family_templates_smoke_rollout(tmp_path: Path) -> Non
     result = run_discovery_runner(
         config,
         output=tmp_path / "ts1_runner",
-        max_candidates=7,
+        max_candidates=5,
         gate_name="tiny_invariant_rollout",
         nat_executor=MockNatExecutor(),
     )
 
     template_nodes = [node for node in result.nodes if node.source_kind == "template"]
     assert {node.policy_search_representation for node in template_nodes} == {
-        "centralized_mlp",
-        "decentralized_mlp",
-        "gnn_policy",
+        "action_scale_probe"
+    }
+    assert {node.implementation_mechanism for node in template_nodes} == {
+        "action_scale_probe"
     }
     assert all(node.status == "passed" for node in template_nodes)
     for node in template_nodes:
@@ -990,6 +1009,39 @@ def test_runner_ts1_policy_family_templates_smoke_rollout(tmp_path: Path) -> Non
         score = json.loads(Path(node.score_path).read_text(encoding="utf-8"))
         assert score["status"] == "passed"
         assert score["artifacts"]["ts1_readiness"].endswith("ts1_readiness.json")
+
+
+def test_runner_blocks_non_smoke_ts1_template_generation(tmp_path: Path) -> None:
+    config = _discovery_config(
+        tmp_path,
+        scenario="test_structure_1",
+        experiment="configs/experiments/ts1_experiment.yaml",
+        action_shape="(B, 375)",
+        candidate={
+            "family": "direct_policy",
+            "representations": ["centralized_mlp", "decentralized_mlp", "gnn_policy"],
+            "policy_search_representations": [
+                "centralized_mlp",
+                "decentralized_mlp",
+                "gnn_policy",
+            ],
+            "implementation_mechanisms": ["trainable_module"],
+            "action_formats": ["raw_representation"],
+            "action_shape": "(B, 375)",
+            "allowed_imports": ["torch"],
+            "mutation_scope": ["candidate_policy", "candidate_config"],
+        },
+    )
+
+    with pytest.raises(ValueError, match="cannot generate non-smoke TS1 candidates"):
+        run_discovery_runner(
+            config,
+            output=tmp_path / "non_smoke_ts1_runner",
+            max_candidates=5,
+            gate_name="tiny_invariant_rollout",
+            evaluate_fn=_FakeEvaluator(),
+            nat_executor=MockNatExecutor(),
+        )
 
 
 def test_prompt_context_seed_audit_ignores_metric_digit_substrings(tmp_path: Path) -> None:

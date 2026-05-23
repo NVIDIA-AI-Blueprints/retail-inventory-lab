@@ -707,7 +707,8 @@ support, deterministic replay support, env count, and horizon.
 ### Required concepts
 
 - discovery run name and schema version
-- candidate family and representation family
+- candidate family, representation, policy-search representation,
+  implementation mechanism, and action format
 - mutation scope and allowed imports
 - evaluator target scenario and referenced experiment config
 - baselines and trivial policies for comparison
@@ -739,7 +740,10 @@ target:
 
 candidate:
   family: direct_policy
-  representations: [centralized_mlp, decentralized_mlp, gnn_policy]
+  representations: [no_order, base_stock, dynamic_threshold, ss_policy_adapter, action_scale_probe]
+  policy_search_representations: [action_scale_probe]
+  implementation_mechanisms: [builtin_policy, action_scale_probe]
+  action_formats: [simulator_action, raw_representation]
   action_shape: "(B, 375)"
   allowed_imports: [torch]
   mutation_scope:
@@ -851,6 +855,11 @@ gates:
   evaluator, rollout, seed, score, KPI, or promotion semantics.
 - Promotion seed IDs and hidden stress configs must not be candidate-visible.
 - Candidate action shape must match the target scenario's `|F|`.
+- Candidate `family`, `representation`, `policy_search_representation`,
+  `implementation_mechanism`, and `action_format` are separate enforceable
+  fields. Constant raw-action smoke probes must be labeled with a smoke-only
+  representation such as `action_scale_probe`; they must not be labeled as
+  `centralized_mlp`, `decentralized_mlp`, or `gnn_policy`.
 - `ts2_scaled_ranking` gates on a TS1 discovery config must declare a gate-level
   `target` with `scenario: test_structure_2`; the evaluator uses that target
   only for the selected gate and leaves the top-level TS1 ranking target intact.

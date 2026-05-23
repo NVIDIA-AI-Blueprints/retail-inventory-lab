@@ -101,6 +101,11 @@ def build_coding_prompt_artifact(
         "primary_metric": discovery_config.target.primary_metric,
         "candidate_family": discovery_config.candidate.family,
         "representations": list(discovery_config.candidate.representations),
+        "policy_search_representations": list(
+            discovery_config.candidate.policy_search_representations
+        ),
+        "implementation_mechanisms": list(discovery_config.candidate.implementation_mechanisms),
+        "action_formats": list(discovery_config.candidate.action_formats),
         "action_shape": discovery_config.candidate.action_shape,
         "allowed_imports": list(discovery_config.candidate.allowed_imports),
         "allowed_mutation_surface": list(discovery_config.candidate.mutation_scope),
@@ -334,10 +339,16 @@ def candidate_metadata_template(
 ) -> dict[str, Any]:
     """Return a candidate metadata template constrained to the current phase."""
     representation = _preferred_representation(discovery_config, ideas)
+    action_format = _preferred_action_format(discovery_config, representation)
+    implementation_mechanism = _preferred_implementation_mechanism(
+        discovery_config,
+        representation,
+    )
     return {
         "family": discovery_config.candidate.family,
         "representation": representation,
         "policy_search_representation": representation,
+        "implementation_mechanism": implementation_mechanism,
         "hypothesis": _combined_hypothesis(ideas),
         "mdp_declaration": {
             "state_variables": {"reads": [], "changes": []},
@@ -357,7 +368,7 @@ def candidate_metadata_template(
         "mutation_scope": list(discovery_config.candidate.mutation_scope),
         "device": _candidate_expected_device(discovery_config),
         "budgets": _candidate_budget_declaration(discovery_config),
-        "action_format": "simulator_action",
+        "action_format": action_format,
     }
 
 
@@ -741,13 +752,36 @@ def _preferred_representation(
     discovery_config: DiscoveryConfig,
     ideas: Sequence[IdeaRecord],
 ) -> str:
-    allowed = set(discovery_config.candidate.representations)
+    preferred = discovery_config.candidate.policy_search_representations
+    allowed = set(preferred)
     for idea in ideas:
         if idea.novelty_diversity_tag in allowed:
             return idea.novelty_diversity_tag
+    if preferred:
+        return preferred[0]
     if discovery_config.candidate.representations:
         return discovery_config.candidate.representations[0]
     return discovery_config.candidate.family
+
+
+def _preferred_action_format(discovery_config: DiscoveryConfig, representation: str) -> str:
+    if representation in {"smoke_template", "action_scale_probe"}:
+        return "raw_representation"
+    return discovery_config.candidate.action_formats[0]
+
+
+def _preferred_implementation_mechanism(
+    discovery_config: DiscoveryConfig,
+    representation: str,
+) -> str:
+    if representation == "action_scale_probe":
+        return "action_scale_probe"
+    if representation == "smoke_template":
+        return "smoke_template"
+    for mechanism in discovery_config.candidate.implementation_mechanisms:
+        if mechanism != "builtin_policy":
+            return mechanism
+    return discovery_config.candidate.implementation_mechanisms[0]
 
 
 def _combined_hypothesis(ideas: Sequence[IdeaRecord]) -> str:

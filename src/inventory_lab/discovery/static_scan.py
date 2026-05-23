@@ -10,9 +10,16 @@ from __future__ import annotations
 import ast
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from inventory_lab.config.discovery import DiscoveryCandidateConfig
 from inventory_lab.discovery.models import FailureCategory
+from inventory_lab.discovery.representations import (
+    NEURAL_IMPLEMENTATION_MECHANISMS,
+    NEURAL_POLICY_REPRESENTATIONS,
+    SMOKE_IMPLEMENTATION_MECHANISMS,
+    SMOKE_ONLY_REPRESENTATIONS,
+)
 
 _FORBIDDEN_IMPORT_ROOTS = frozenset(
     {
@@ -163,6 +170,8 @@ def scan_candidate_file(
         allowed_roots.add(normalized.split(".", 1)[0])
 
     findings: list[StaticFinding] = []
+    metadata = _candidate_metadata_from_tree(tree)
+    _check_representation_contract(tree, metadata, candidate_config, findings)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -219,6 +228,336 @@ def scan_candidate_file(
             )
 
     return StaticScanResult(passed=not findings, findings=findings)
+
+
+def _candidate_metadata_from_tree(tree: ast.AST) -> dict[str, Any]:
+    for node in getattr(tree, "body", []):
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(
+            isinstance(target, ast.Name) and target.id == "CANDIDATE_METADATA"
+            for target in node.targets
+        ):
+            continue
+        try:
+            value = ast.literal_eval(node.value)
+        except (SyntaxError, ValueError):
+            return {}
+        if isinstance(value, dict):
+            return value
+    return {}
+
+
+def _check_representation_contract(
+    tree: ast.AST,
+    metadata: dict[str, Any],
+    candidate_config: DiscoveryCandidateConfig,
+    findings: list[StaticFinding],
+) -> None:
+    if not metadata:
+        return
+
+    representation = str(metadata.get("representation", "direct_policy"))
+    policy_search_representation = str(
+        metadata.get("policy_search_representation", representation)
+    )
+    implementation_mechanism = str(
+        metadata.get("implementation_mechanism", "manual_candidate")
+    )
+    action_format = str(metadata.get("action_format", "simulator_action"))
+
+    if implementation_mechanism not in candidate_config.implementation_mechanisms:
+        findings.append(
+            StaticFinding(
+                category="invalid_interface",
+                message=(
+                    "candidate implementation_mechanism "
+                    f"{implementation_mechanism!r} is not allowed by discovery config"
+                ),
+            )
+        )
+    if action_format not in candidate_config.action_formats:
+        findings.append(
+            StaticFinding(
+                category="invalid_interface",
+                message=(
+                    f"candidate action_format {action_format!r} is not allowed by "
+                    "discovery config"
+                ),
+            )
+        )
+
+    if implementation_mechanism != "builtin_policy":
+        if representation not in candidate_config.representations:
+            findings.append(
+                StaticFinding(
+                    category="invalid_interface",
+                    message=(
+                        f"candidate representation {representation!r} is not allowed by "
+                        "discovery config"
+                    ),
+                )
+            )
+        if policy_search_representation not in candidate_config.policy_search_representations:
+            findings.append(
+                StaticFinding(
+                    category="invalid_interface",
+                    message=(
+                        "candidate policy_search_representation "
+                        f"{policy_search_representation!r} is not allowed by discovery config"
+                    ),
+                )
+            )
+
+    representation_is_smoke = (
+        representation in SMOKE_ONLY_REPRESENTATIONS
+        or policy_search_representation in SMOKE_ONLY_REPRESENTATIONS
+    )
+    representation_is_neural = policy_search_representation in NEURAL_POLICY_REPRESENTATIONS
+
+    if representation_is_smoke:
+        if implementation_mechanism not in SMOKE_IMPLEMENTATION_MECHANISMS:
+            findings.append(
+                StaticFinding(
+                    category="invalid_interface",
+                    message=(
+                        "smoke-only representation requires implementation_mechanism "
+                        "'smoke_template' or 'action_scale_probe'"
+                    ),
+                )
+            )
+        if action_format != "raw_representation":
+            findings.append(
+                StaticFinding(
+                    category="invalid_interface",
+                    message="smoke/action-scale probe candidates must declare raw_representation",
+                )
+            )
+        return
+
+    if implementation_mechanism in SMOKE_IMPLEMENTATION_MECHANISMS:
+        findings.append(
+            StaticFinding(
+                category="semantic_drift",
+                message=(
+                    "smoke implementation mechanism cannot back non-smoke representation "
+                    f"{policy_search_representation!r}"
+                ),
+            )
+        )
+
+    if representation_is_neural:
+        _check_neural_representation_contract(
+            tree,
+            metadata,
+            policy_search_representation=policy_search_representation,
+            implementation_mechanism=implementation_mechanism,
+            action_format=action_format,
+            findings=findings,
+        )
+
+
+def _check_neural_representation_contract(
+    tree: ast.AST,
+    metadata: dict[str, Any],
+    *,
+    policy_search_representation: str,
+    implementation_mechanism: str,
+    action_format: str,
+    findings: list[StaticFinding],
+) -> None:
+    if implementation_mechanism not in NEURAL_IMPLEMENTATION_MECHANISMS:
+        findings.append(
+            StaticFinding(
+                category="invalid_interface",
+                message=(
+                    f"{policy_search_representation} requires implementation_mechanism "
+                    "opencode_candidate, trainable_module, or trained_checkpoint"
+                ),
+            )
+        )
+    if action_format != "raw_representation":
+        findings.append(
+            StaticFinding(
+                category="invalid_interface",
+                message=(
+                    f"{policy_search_representation} must declare raw_representation so "
+                    "evaluator-owned action decoding is explicit"
+                ),
+            )
+        )
+    if not bool(metadata.get("uses_observation", False)):
+        findings.append(
+            StaticFinding(
+                category="invalid_interface",
+                message=(
+                    f"{policy_search_representation} metadata must declare "
+                    "uses_observation=true"
+                ),
+            )
+        )
+    if not _uses_observation_data(tree):
+        findings.append(
+            StaticFinding(
+                category="invalid_interface",
+                message=(
+                    f"{policy_search_representation} source must use observation data, "
+                    "not only observation shape/device"
+                ),
+            )
+        )
+    if not _has_action_decoder_metadata(metadata):
+        findings.append(
+            StaticFinding(
+                category="invalid_interface",
+                message=f"{policy_search_representation} metadata must declare an action decoder",
+            )
+        )
+
+    if implementation_mechanism == "trained_checkpoint":
+        if not metadata.get("checkpoint_path"):
+            findings.append(
+                StaticFinding(
+                    category="invalid_interface",
+                    message="trained_checkpoint candidates must declare checkpoint_path",
+                )
+            )
+        if not _uses_checkpoint_loader(tree):
+            findings.append(
+                StaticFinding(
+                    category="invalid_interface",
+                    message="trained_checkpoint source must load checkpoint weights",
+                )
+            )
+    elif not _has_trainable_module_source(tree):
+        findings.append(
+            StaticFinding(
+                category="invalid_interface",
+                message=(
+                    f"{policy_search_representation} source must define or instantiate "
+                    "a torch.nn.Module-backed policy"
+                ),
+            )
+        )
+
+    _check_feature_contract(
+        metadata,
+        policy_search_representation=policy_search_representation,
+        findings=findings,
+    )
+
+
+def _has_action_decoder_metadata(metadata: dict[str, Any]) -> bool:
+    if isinstance(metadata.get("action_decoder"), str) and metadata["action_decoder"].strip():
+        return True
+    feature_contract = metadata.get("feature_contract")
+    if isinstance(feature_contract, dict):
+        decoder = feature_contract.get("action_decoder")
+        return isinstance(decoder, str) and bool(decoder.strip())
+    return False
+
+
+def _check_feature_contract(
+    metadata: dict[str, Any],
+    *,
+    policy_search_representation: str,
+    findings: list[StaticFinding],
+) -> None:
+    feature_contract = metadata.get("feature_contract")
+    if not isinstance(feature_contract, dict):
+        findings.append(
+            StaticFinding(
+                category="invalid_interface",
+                message=f"{policy_search_representation} metadata must declare feature_contract",
+            )
+        )
+        return
+
+    if policy_search_representation == "centralized_mlp":
+        if feature_contract.get("observation_scope") != "global":
+            findings.append(
+                StaticFinding(
+                    category="invalid_interface",
+                    message="centralized_mlp feature_contract must use observation_scope='global'",
+                )
+            )
+    elif policy_search_representation == "decentralized_mlp":
+        if feature_contract.get("observation_scope") not in {"local", "role_scoped"}:
+            findings.append(
+                StaticFinding(
+                    category="invalid_interface",
+                    message=(
+                        "decentralized_mlp feature_contract must declare local or "
+                        "role_scoped observation scope"
+                    ),
+                )
+            )
+        if not feature_contract.get("local_features"):
+            findings.append(
+                StaticFinding(
+                    category="invalid_interface",
+                    message="decentralized_mlp feature_contract must declare local_features",
+                )
+            )
+    elif policy_search_representation == "gnn_policy":
+        if not feature_contract.get("graph_features"):
+            findings.append(
+                StaticFinding(
+                    category="invalid_interface",
+                    message="gnn_policy feature_contract must declare graph_features",
+                )
+            )
+        if not feature_contract.get("message_passing"):
+            findings.append(
+                StaticFinding(
+                    category="invalid_interface",
+                    message="gnn_policy feature_contract must declare message_passing=true",
+                )
+            )
+
+
+def _uses_observation_data(tree: ast.AST) -> bool:
+    parents: dict[ast.AST, ast.AST] = {}
+    for parent in ast.walk(tree):
+        for child in ast.iter_child_nodes(parent):
+            parents[child] = parent
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Name) or node.id not in {"obs", "observation"}:
+            continue
+        parent = parents.get(node)
+        if isinstance(parent, ast.Attribute) and parent.attr in {"shape", "device", "dtype"}:
+            continue
+        return True
+    return False
+
+
+def _has_trainable_module_source(tree: ast.AST) -> bool:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            if any(alias.name == "torch.nn" for alias in node.names):
+                return True
+        elif isinstance(node, ast.ImportFrom):
+            if node.module == "torch" and any(alias.name == "nn" for alias in node.names):
+                return True
+            if node.module == "torch.nn":
+                return True
+        elif isinstance(node, ast.ClassDef):
+            if any((_dotted_name(base) or "").endswith("Module") for base in node.bases):
+                return True
+        elif isinstance(node, ast.Attribute):
+            dotted = _dotted_name(node)
+            if dotted and (dotted.startswith("torch.nn.") or dotted.startswith("nn.")):
+                return True
+    return False
+
+
+def _uses_checkpoint_loader(tree: ast.AST) -> bool:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            dotted = _dotted_name(node)
+            if dotted in {"torch.load"} or node.attr == "load_state_dict":
+                return True
+    return False
 
 
 @dataclass(frozen=True)

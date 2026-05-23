@@ -44,8 +44,11 @@ Supported design targets:
 - `bounded_optimizer`: greedy, lookahead, flow-inspired, or hybrid policy with
   explicit runtime and fallback budgets.
 
-Every candidate must declare its family, hypothesis, expected device, mutation
-surface, allowed imports, budget, and MDP effects before evaluation.
+Every candidate must declare its family, representation,
+policy-search representation, action format, implementation mechanism,
+hypothesis, expected device, mutation surface, allowed imports, budget, and MDP
+effects before evaluation. These fields are separate contracts: a representation
+name is not proof that the mechanism exists.
 
 Trainable candidates additionally must snapshot their training config under the
 candidate artifact directory and write checkpoints under
@@ -373,6 +376,9 @@ Minimum retained record:
   "candidate_id": "candidate_sha_or_slug",
   "family": "direct_policy",
   "representation": "centralized_mlp",
+  "policy_search_representation": "centralized_mlp",
+  "action_format": "raw_representation",
+  "implementation_mechanism": "trainable_module",
   "hypothesis": "short human-readable claim",
   "lineage": {
     "parent_ids": [],
@@ -659,6 +665,19 @@ Required TS1 policy families:
 - `decentralized_mlp`: local or role-scoped observations assembled into one
   simulator action tensor.
 - `gnn_policy`: graph-aware features, message passing, edge-SKU action decoding.
+
+Constant raw-action templates are smoke diagnostics only. They must use an
+explicit smoke-only representation such as `smoke_template` or
+`action_scale_probe`, an explicit smoke implementation mechanism, and
+`action_format: raw_representation`. They may not be recorded as
+`centralized_mlp`, `decentralized_mlp`, or `gnn_policy` candidates.
+
+Non-smoke candidates labeled `centralized_mlp`, `decentralized_mlp`, or
+`gnn_policy` must prove the mechanism through both metadata and source:
+observation data use, evaluator-owned raw-action decoding, a trainable module
+or checkpoint-backed loader, and the representation-specific global, local, or
+graph feature contract. Static review fails closed when those labels and the
+source mechanism disagree.
 
 TS1 comparison artifacts must include resolved config, baseline result, candidate
 score JSON, candidate record, seed split name, common-random-number flag, KPI

@@ -382,6 +382,174 @@ class CandidatePolicy:
     assert sim_import_result.findings[0].category == "semantic_drift"
 
 
+def test_static_scan_rejects_neural_label_on_constant_template(tmp_path: Path) -> None:
+    metadata = _default_candidate_metadata()
+    metadata.update(
+        {
+            "representation": "centralized_mlp",
+            "policy_search_representation": "centralized_mlp",
+            "implementation_mechanism": "trainable_module",
+            "action_format": "raw_representation",
+            "uses_observation": True,
+            "action_decoder": "flat_edge_sku_raw",
+            "feature_contract": {
+                "observation_scope": "global",
+                "action_decoder": "flat_edge_sku_raw",
+            },
+        }
+    )
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        return torch.full(
+            (observation.shape[0], context.action_dim),
+            0.0,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+        metadata=metadata,
+    )
+    candidate_config = DiscoveryCandidateConfig(
+        family="direct_policy",
+        representations=["centralized_mlp"],
+        policy_search_representations=["centralized_mlp"],
+        implementation_mechanisms=["trainable_module"],
+        action_formats=["raw_representation"],
+        action_shape="(B, 37)",
+        allowed_imports=["torch"],
+        mutation_scope=["candidate_policy"],
+    )
+
+    result = scan_candidate_file(candidate, candidate_config)
+
+    assert not result.passed
+    assert {finding.category for finding in result.findings} == {"invalid_interface"}
+    assert "observation data" in result.failure_reason()
+    assert "torch.nn.Module" in result.failure_reason()
+
+
+def test_static_scan_allows_explicit_action_scale_probe_template(tmp_path: Path) -> None:
+    metadata = _default_candidate_metadata()
+    metadata.update(
+        {
+            "representation": "action_scale_probe",
+            "policy_search_representation": "action_scale_probe",
+            "implementation_mechanism": "action_scale_probe",
+            "action_format": "raw_representation",
+        }
+    )
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        return torch.full(
+            (observation.shape[0], context.action_dim),
+            -0.25,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+        metadata=metadata,
+    )
+    candidate_config = DiscoveryCandidateConfig(
+        family="direct_policy",
+        representations=["action_scale_probe"],
+        policy_search_representations=["action_scale_probe"],
+        implementation_mechanisms=["action_scale_probe"],
+        action_formats=["raw_representation"],
+        action_shape="(B, 37)",
+        allowed_imports=["torch"],
+        mutation_scope=["candidate_policy"],
+    )
+
+    result = scan_candidate_file(candidate, candidate_config)
+
+    assert result.passed, result.failure_reason()
+
+
+def test_static_scan_accepts_metadata_and_source_for_trainable_mlp(tmp_path: Path) -> None:
+    metadata = _default_candidate_metadata()
+    metadata.update(
+        {
+            "representation": "centralized_mlp",
+            "policy_search_representation": "centralized_mlp",
+            "implementation_mechanism": "trainable_module",
+            "action_format": "raw_representation",
+            "uses_observation": True,
+            "action_decoder": "flat_edge_sku_raw",
+            "feature_contract": {
+                "observation_scope": "global",
+                "action_decoder": "flat_edge_sku_raw",
+            },
+        }
+    )
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+from torch import nn
+
+
+class TinyPolicy(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.linear = nn.Linear(37, 37)
+
+    def forward(self, observation):
+        return self.linear(observation[:, :37])
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def __init__(self):
+        self.model = TinyPolicy()
+
+    def reset(self, *, batch_size, device):
+        self.model.to(device)
+
+    def act(self, observation, context):
+        del context
+        return self.model(observation)
+""",
+        metadata=metadata,
+    )
+    candidate_config = DiscoveryCandidateConfig(
+        family="direct_policy",
+        representations=["centralized_mlp"],
+        policy_search_representations=["centralized_mlp"],
+        implementation_mechanisms=["trainable_module"],
+        action_formats=["raw_representation"],
+        action_shape="(B, 37)",
+        allowed_imports=["torch"],
+        mutation_scope=["candidate_policy"],
+    )
+
+    result = scan_candidate_file(candidate, candidate_config)
+
+    assert result.passed, result.failure_reason()
+
+
 def _zero_candidate_body() -> str:
     return """
 import torch
