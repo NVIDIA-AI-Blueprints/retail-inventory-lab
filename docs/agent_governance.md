@@ -66,6 +66,59 @@ Before implementation work:
    lineage, resolved configs, seeds, metrics, hardware, failures, and artifacts
    well enough to rerun without chat history.
 
+## Implementation Requirements
+
+Do not create placeholder, dummy, mock, fallback, no-op, or stub
+implementations unless explicitly requested.
+
+If a function, library, framework, dependency, adapter, or integration is
+required for a feature to work:
+
+- implement the real logic completely
+- use the actual required library or framework, with dependency/config wiring
+  recorded where the project expects it
+- connect it to the actual downstream systems, interfaces, and execution paths
+- propagate errors explicitly
+- return real values derived from execution
+- do not silently degrade behavior
+
+Forbidden patterns:
+
+- `TODO`, `pass`, `return None`, hardcoded defaults, fake data, simulated
+  success paths
+- temporary implementations presented as complete
+- catch-all exception handlers that hide incomplete logic
+- fallback implementations used instead of fixing the root issue
+- hand-rolled substitutes for required libraries or framework features unless a
+  human explicitly approves that design
+
+If implementation is impossible due to missing information:
+
+1. state exactly what is missing
+2. explain why it blocks implementation
+3. propose the minimal required interface or contract
+4. stop rather than inventing behavior
+
+Before marking a task complete, verify:
+
+- required functions, libraries, and framework paths are actually invoked in the
+  execution path
+- the implementation has observable side effects or results
+- integration points are wired correctly
+- tests validate real behavior, not mocked assumptions
+- no stub logic remains in the modified files
+
+Priority order: correctness > completeness > elegance > backward compatibility
+shortcuts.
+
+Never satisfy a request by creating an adapter, shim, fallback path, or
+substitute library/framework layer that bypasses the requested implementation
+unless explicitly instructed.
+
+Any intentionally incomplete implementation must be labeled
+`INCOMPLETE_IMPLEMENTATION` with an explanation of what remains unfinished.
+Never present incomplete work as production-ready.
+
 ## Discovery-Specific Rules
 
 - Discovery is an offline outer loop:
