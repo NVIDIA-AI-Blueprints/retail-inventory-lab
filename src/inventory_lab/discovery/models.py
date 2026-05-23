@@ -1452,6 +1452,9 @@ class HumanDecisionRecord(BaseModel):
 
 
 PromotionStatus = Literal["blocked", "needs_human_review"]
+PromotionArtifactContractVersion = Literal["promotion_artifact_contract.v1"]
+PromotionCriteriaStatus = Literal["passed", "blocked"]
+PromotionApprovalStatus = Literal["not_approved", "human_review_pending"]
 
 
 class PromotionFinding(BaseModel):
@@ -1490,6 +1493,27 @@ class PromotionEvidenceNode(BaseModel):
     artifact_paths: dict[str, str] = Field(default_factory=dict)
 
 
+class PromotionSourceArtifactRef(BaseModel):
+    """Hash-addressed source artifact used to produce a promotion package."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: str
+    path: str
+    hash: str
+    hash_basis: ContextHashBasis = "persisted_bytes"
+    candidate_visible: Literal[False] = False
+
+    @model_validator(mode="after")
+    def source_ref_is_hash_addressed_and_run_relative(self) -> PromotionSourceArtifactRef:
+        for value in (self.kind, self.path, self.hash):
+            _non_empty_text(value)
+        _relative_artifact_path(self.path, "source_artifact_refs.path")
+        if len(self.hash) != 64 or any(char not in "0123456789abcdef" for char in self.hash):
+            raise ValueError("source_artifact_refs.hash must be a lowercase sha256 hex digest")
+        return self
+
+
 class ChampionPromotionArtifact(BaseModel):
     """Champion review JSON written beside the human-readable PR draft.
 
@@ -1501,7 +1525,14 @@ class ChampionPromotionArtifact(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     schema_version: Literal[1] = 1
+    promotion_contract_version: PromotionArtifactContractVersion
+    producer_state_hash: str
+    producer_state_hash_basis: Literal["canonical_json"] = "canonical_json"
     status: PromotionStatus
+    deterministic_status: PromotionStatus
+    gate_execution_status: str
+    promotion_criteria_status: PromotionCriteriaStatus
+    approval_status: PromotionApprovalStatus
     human_review_required: Literal[True] = True
     human_decision_required: Literal[True] = True
     approval_authority: Literal["explicit_human_decision_only"] = "explicit_human_decision_only"
@@ -1522,15 +1553,52 @@ class ChampionPromotionArtifact(BaseModel):
     risks: list[str]
     drafting_prose: dict[str, str] = Field(default_factory=dict)
     promotion_findings: list[PromotionFinding] = Field(default_factory=list)
+    blocker_findings: list[PromotionFinding] = Field(default_factory=list)
+    selector_preflight: dict[str, Any]
     automated_review: dict[str, Any]
     source_artifacts: dict[str, str]
+    source_artifact_refs: list[PromotionSourceArtifactRef]
+    source_score_paths: list[str]
+    kpi_deltas: dict[str, float] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def review_package_cannot_approve_or_hide_errors(self) -> ChampionPromotionArtifact:
+        if len(self.producer_state_hash) != 64 or any(
+            char not in "0123456789abcdef" for char in self.producer_state_hash
+        ):
+            raise ValueError("producer_state_hash must be a lowercase sha256 hex digest")
+        if self.status != self.deterministic_status:
+            raise ValueError("status must match deterministic_status")
         if self.status == "needs_human_review" and any(
             finding.severity == "error" for finding in self.promotion_findings
         ):
             raise ValueError("needs_human_review packages cannot contain error promotion findings")
+        if self.status == "needs_human_review":
+            if self.promotion_criteria_status != "passed":
+                raise ValueError(
+                    "needs_human_review packages require promotion_criteria_status='passed'"
+                )
+            if self.approval_status != "human_review_pending":
+                raise ValueError(
+                    "needs_human_review packages require approval_status='human_review_pending'"
+                )
+        if self.status == "blocked":
+            if self.promotion_criteria_status != "blocked":
+                raise ValueError("blocked packages require promotion_criteria_status='blocked'")
+            if self.approval_status != "not_approved":
+                raise ValueError("blocked packages require approval_status='not_approved'")
+        if [finding for finding in self.promotion_findings if finding.severity == "error"] != [
+            finding for finding in self.blocker_findings if finding.severity == "error"
+        ]:
+            raise ValueError("blocker_findings must mirror error promotion_findings")
+        if not self.selector_preflight:
+            raise ValueError("selector_preflight must not be empty")
+        if not self.source_artifact_refs:
+            raise ValueError("source_artifact_refs must not be empty")
+        if not self.source_score_paths:
+            raise ValueError("source_score_paths must not be empty")
+        for path in self.source_score_paths:
+            _relative_artifact_path(path, "source_score_paths")
         return self
 
 
@@ -1582,6 +1650,7 @@ __all__ = [
     "OpenCodeRunStatus",
     "PromotionEvidenceNode",
     "PromotionFinding",
+    "PromotionSourceArtifactRef",
     "PromotionStatus",
     "ReviewRecord",
     "ReviewRecordStatus",

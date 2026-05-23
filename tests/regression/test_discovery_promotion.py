@@ -19,13 +19,14 @@ from inventory_lab.discovery.models import (
 from inventory_lab.discovery.nat_runner import NatWorkflowExecutionResult
 from inventory_lab.discovery.nat_tools import NatArtifactRef
 from inventory_lab.discovery.promotion import (
-    ChampionPromotionArtifact,
     PromotionArtifactPreflightError,
+    PromotionArtifactStaleError,
     _promotion_artifact_ref_findings,
     _promotion_input_artifact_ids,
     _promotion_nat_input_artifact_refs,
     build_champion_promotion_package,
     collect_nat_promotion_result,
+    load_champion_promotion_artifact,
 )
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
 from inventory_lab.discovery.selector import (
@@ -136,18 +137,27 @@ def _discovery_config(tmp_path: Path) -> Path:
     )
 
 
-def test_promotion_package_rejects_missing_promotion_stage_evidence(tmp_path: Path) -> None:
+def test_promotion_package_writes_blocked_state_for_missing_promotion_stage_evidence(
+    tmp_path: Path,
+) -> None:
     run_dir, candidate_id = _promotion_run(tmp_path, held_out=False)
+    executor = _NoStartNatExecutor()
 
-    with pytest.raises(PromotionArtifactPreflightError) as exc_info:
-        build_champion_promotion_package(
-            run_dir,
-            candidate_node_id=candidate_id,
-            nat_executor=MockNatExecutor(),
-        )
+    result = build_champion_promotion_package(
+        run_dir,
+        candidate_node_id=candidate_id,
+        nat_executor=executor,
+    )
 
-    assert {finding.category for finding in exc_info.value.findings} >= {
-        "promotion_input_missing_promotion_stage_evidence"
+    assert executor.called is False
+    assert result.nat_result is None
+    assert result.artifact.status == "blocked"
+    assert result.artifact.approval_status == "not_approved"
+    assert {
+        finding.category for finding in result.artifact.blocker_findings
+    } >= {
+        "promotion_input_missing_promotion_stage_evidence",
+        "missing_promotion_stage_evidence",
     }
 
 
@@ -184,8 +194,21 @@ def test_promotion_package_writes_review_ready_pr_body(tmp_path: Path) -> None:
     assert review["human_decision_required"] is True
     assert review["approval_authority"] == "explicit_human_decision_only"
     assert review["automation_approval_allowed"] is False
+    assert review["promotion_contract_version"] == "promotion_artifact_contract.v1"
+    assert len(review["producer_state_hash"]) == 64
+    assert review["deterministic_status"] == "needs_human_review"
+    assert review["promotion_criteria_status"] == "passed"
+    assert review["approval_status"] == "human_review_pending"
+    assert review["selector_preflight"]["eligible"] is True
+    assert review["blocker_findings"] == []
+    assert review["source_score_paths"] == [f"evaluations/{candidate_id}/score.json"]
+    assert review["source_artifact_refs"]
+    assert all(not Path(ref["path"]).is_absolute() for ref in review["source_artifact_refs"])
+    assert all(ref["hash"] and len(ref["hash"]) == 64 for ref in review["source_artifact_refs"])
+    assert review["kpi_deltas"]["ss_policy_baseline.delta_mean_total_cost"] == -5.0
     assert review["seed_policy"]["held_out_promotion_evidence_present"] is True
     assert review["mdp_effects"]["declared_changes"] == []
+    assert load_champion_promotion_artifact(result.review_artifact_path) == result.artifact
 
     pr_body = result.pr_body_path.read_text(encoding="utf-8")
     for section in (
@@ -206,6 +229,69 @@ def test_promotion_package_writes_review_ready_pr_body(tmp_path: Path) -> None:
     assert "999991" not in pr_body
 
 
+def test_allow_blocked_path_keeps_worse_candidate_ineligible_with_deterministic_state(
+    tmp_path: Path,
+) -> None:
+    run_dir, candidate_id = _promotion_run(
+        tmp_path,
+        held_out=True,
+        configured_baseline_delta=12.5,
+    )
+    executor = _NoStartNatExecutor()
+
+    result = build_champion_promotion_package(
+        run_dir,
+        candidate_node_id=candidate_id,
+        nat_executor=executor,
+    )
+
+    assert executor.called is False
+    assert result.nat_result is None
+    assert result.artifact.status == "blocked"
+    assert result.artifact.deterministic_status == "blocked"
+    assert result.artifact.promotion_criteria_status == "blocked"
+    assert result.artifact.approval_status == "not_approved"
+    assert result.artifact.selector_preflight["eligible"] is False
+    assert result.artifact.source_score_paths == [f"evaluations/{candidate_id}/score.json"]
+    assert result.artifact.kpi_deltas["ss_policy_baseline.delta_mean_total_cost"] == 12.5
+    assert {
+        finding.category for finding in result.artifact.blocker_findings
+    } >= {
+        "promotion_input_missing_held_out_baseline_improvement",
+        "missing_held_out_baseline_improvement",
+    }
+    review = json.loads(result.review_artifact_path.read_text(encoding="utf-8"))
+    assert review["status"] == "blocked"
+    assert review["blocker_findings"]
+    assert review["source_artifact_refs"]
+    assert all(ref["hash"] and len(ref["hash"]) == 64 for ref in review["source_artifact_refs"])
+    with pytest.raises(PromotionEligibilitySelectionError):
+        select_promotion_review_candidate(run_dir)
+
+
+def test_pre_contract_champion_review_is_quarantined_on_load(tmp_path: Path) -> None:
+    review_path = tmp_path / "champion_review.json"
+    review_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "status": "needs_human_review",
+                "candidate_node_id": "candidate_stale",
+                "promotion_findings": [],
+            },
+            indent=2,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(PromotionArtifactStaleError):
+        load_champion_promotion_artifact(review_path, quarantine_stale=True)
+
+    assert not review_path.exists()
+    assert (tmp_path / "champion_review.json.stale").exists()
+
+
 def test_promotion_package_blocks_missing_trivial_policy_comparison(
     tmp_path: Path,
 ) -> None:
@@ -216,16 +302,19 @@ def test_promotion_package_blocks_missing_trivial_policy_comparison(
     )
     executor = _NoStartNatExecutor()
 
-    with pytest.raises(PromotionArtifactPreflightError) as exc_info:
-        build_champion_promotion_package(
-            run_dir,
-            candidate_node_id=candidate_id,
-            nat_executor=executor,
-        )
+    result = build_champion_promotion_package(
+        run_dir,
+        candidate_node_id=candidate_id,
+        nat_executor=executor,
+    )
 
     assert executor.called is False
-    assert {finding.category for finding in exc_info.value.findings} >= {
-        "promotion_input_missing_trivial_policy_comparison"
+    assert result.artifact.status == "blocked"
+    assert {
+        finding.category for finding in result.artifact.blocker_findings
+    } >= {
+        "promotion_input_missing_trivial_policy_comparison",
+        "missing_trivial_policy_comparison",
     }
 
 
@@ -241,42 +330,43 @@ def test_promotion_package_reconstructs_status_when_nat_contradicts_gates(
     output_dir.mkdir(parents=True, exist_ok=True)
     review_path = output_dir / "champion_review.json"
     pr_path = output_dir / "champion_pr.md"
-    malicious = ChampionPromotionArtifact(
-        status="needs_human_review",
-        candidate_node_id=candidate_id,
-        evaluator_candidate_id="eval_champion",
-        run_dir=str(run_dir),
-        output_dir=str(output_dir),
-        algorithm_summary={
+    malicious = {
+        "schema_version": 1,
+        "status": "needs_human_review",
+        "candidate_node_id": candidate_id,
+        "evaluator_candidate_id": "eval_champion",
+        "run_dir": str(run_dir),
+        "output_dir": str(output_dir),
+        "algorithm_summary": {
             "candidate_ref": "builtin:no_order",
             "family": "direct_policy",
             "representation": "no_order",
             "hypothesis": "promotion malicious NAT fixture",
         },
-        mdp_effects={
+        "mdp_effects": {
             "summary": "candidate metadata declares no MDP changes",
             "declared_changes": [],
             "declaration": {},
         },
-        seed_policy={
+        "seed_policy": {
             "evidence_seed_splits": ["promotion"],
             "promotion_seed_ids_hidden": True,
             "promotion_seed_ids_redacted_from_package": True,
             "held_out_promotion_evidence_present": True,
         },
-        kpi_decomposition={"mean_total_cost": 95.0, "fill_rate": 0.99},
-        baseline_comparisons=[_baseline(common_random_numbers=True, reason=None)],
-        runtime_memory={"total_runtime_sec": 1.0, "max_peak_memory_bytes": 2048},
-        evidence=[],
-        validation_commands=["uv run python -m ruff check src/ tests/"],
-        failure_modes=[],
-        risks=["Human review is required before merge or policy promotion."],
-        promotion_findings=[],
-        automated_review={"status": "needs_human_review", "findings": []},
-        source_artifacts={"candidate_store": str(run_dir / "candidate_store.json")},
-    )
+        "kpi_decomposition": {"mean_total_cost": 95.0, "fill_rate": 0.99},
+        "baseline_comparisons": [_baseline(common_random_numbers=True, reason=None)],
+        "runtime_memory": {"total_runtime_sec": 1.0, "max_peak_memory_bytes": 2048},
+        "evidence": [],
+        "validation_commands": ["uv run python -m ruff check src/ tests/"],
+        "failure_modes": [],
+        "risks": ["Human review is required before merge or policy promotion."],
+        "promotion_findings": [],
+        "automated_review": {"status": "needs_human_review", "findings": []},
+        "source_artifacts": {"candidate_store": str(run_dir / "candidate_store.json")},
+    }
     review_path.write_text(
-        json.dumps(malicious.model_dump(mode="json"), indent=2, sort_keys=True),
+        json.dumps(malicious, indent=2, sort_keys=True),
         encoding="utf-8",
     )
     draft_path = run_dir / candidate_id / "promotion_draft.json"
@@ -315,8 +405,9 @@ def test_promotion_package_reconstructs_status_when_nat_contradicts_gates(
     }
     final_review = json.loads(review_path.read_text(encoding="utf-8"))
     assert final_review["status"] == "blocked"
-    assert final_review["source_artifacts"] != malicious.source_artifacts
+    assert final_review["source_artifacts"] != malicious["source_artifacts"]
     assert final_review["drafting_prose"]["review_summary"].startswith("NAT claims")
+    assert sorted(path.name for path in output_dir.glob("champion_review.json.stale*"))
 
 
 def test_promotion_package_blocks_non_crn_baseline_without_reason(tmp_path: Path) -> None:
@@ -327,15 +418,15 @@ def test_promotion_package_blocks_non_crn_baseline_without_reason(tmp_path: Path
     )
     executor = _NoStartNatExecutor()
 
-    with pytest.raises(PromotionArtifactPreflightError) as exc_info:
-        build_champion_promotion_package(
-            run_dir,
-            candidate_node_id=candidate_id,
-            nat_executor=executor,
-        )
+    result = build_champion_promotion_package(
+        run_dir,
+        candidate_node_id=candidate_id,
+        nat_executor=executor,
+    )
 
     assert executor.called is False
-    assert {finding.category for finding in exc_info.value.findings} >= {
+    assert result.artifact.status == "blocked"
+    assert {finding.category for finding in result.artifact.blocker_findings} >= {
         "promotion_input_missing_common_random_numbers",
         "promotion_input_missing_held_out_baseline_improvement",
     }
@@ -494,15 +585,15 @@ def test_promotion_nat_preflight_rejects_non_promotion_score_metadata(
     score_path.write_text(json.dumps(score, indent=2, sort_keys=True), encoding="utf-8")
     executor = _NoStartNatExecutor()
 
-    with pytest.raises(PromotionArtifactPreflightError) as exc_info:
-        build_champion_promotion_package(
-            run_dir,
-            candidate_node_id=candidate_id,
-            nat_executor=executor,
-        )
+    result = build_champion_promotion_package(
+        run_dir,
+        candidate_node_id=candidate_id,
+        nat_executor=executor,
+    )
 
     assert executor.called is False
-    assert {finding.category for finding in exc_info.value.findings} == {
+    assert result.artifact.status == "blocked"
+    assert {finding.category for finding in result.artifact.blocker_findings} >= {
         "promotion_input_non_promotion_score_metadata"
     }
 
@@ -587,15 +678,15 @@ def test_promotion_preflight_reports_missing_analysis_before_nat(
     )
     executor = _NoStartNatExecutor()
 
-    with pytest.raises(PromotionArtifactPreflightError) as exc_info:
-        build_champion_promotion_package(
-            run_dir,
-            candidate_node_id=candidate_id,
-            nat_executor=executor,
-        )
+    result = build_champion_promotion_package(
+        run_dir,
+        candidate_node_id=candidate_id,
+        nat_executor=executor,
+    )
 
     assert executor.called is False
-    assert {finding.category for finding in exc_info.value.findings} >= {
+    assert result.artifact.status == "blocked"
+    assert {finding.category for finding in result.artifact.blocker_findings} >= {
         "promotion_input_missing_analysis_record",
         "promotion_input_missing_solution_memory_record",
     }
@@ -622,15 +713,15 @@ def test_promotion_review_selector_rejects_analysis_that_is_not_credible(
         for reason in candidate.rejection_reasons
     } >= {"analysis_not_credible_scientific_improvement"}
 
-    with pytest.raises(PromotionArtifactPreflightError) as promote_exc:
-        build_champion_promotion_package(
-            run_dir,
-            candidate_node_id=candidate_id,
-            nat_executor=executor,
-        )
+    result = build_champion_promotion_package(
+        run_dir,
+        candidate_node_id=candidate_id,
+        nat_executor=executor,
+    )
 
     assert executor.called is False
-    assert {finding.category for finding in promote_exc.value.findings} >= {
+    assert result.artifact.status == "blocked"
+    assert {finding.category for finding in result.artifact.blocker_findings} >= {
         "promotion_input_analysis_not_credible_scientific_improvement"
     }
 
@@ -651,6 +742,7 @@ def _promotion_run(
     common_random_numbers: bool = True,
     baseline_reason: str | None = None,
     include_trivial_baseline: bool = True,
+    configured_baseline_delta: float = -5.0,
     with_analysis: bool = True,
     with_solution_memory: bool = True,
 ) -> tuple[Path, str]:
@@ -663,7 +755,13 @@ def _promotion_run(
         encoding="utf-8",
     )
     record_path = _write_candidate_record(run_dir, candidate_id)
-    _write_candidate_store(run_dir, candidate_id, record_path, held_out=held_out)
+    _write_candidate_store(
+        run_dir,
+        candidate_id,
+        record_path,
+        held_out=held_out,
+        configured_baseline_delta=configured_baseline_delta,
+    )
     _write_experiment_tree(
         run_dir,
         candidate_id,
@@ -671,6 +769,7 @@ def _promotion_run(
         common_random_numbers=common_random_numbers,
         baseline_reason=baseline_reason,
         include_trivial_baseline=include_trivial_baseline,
+        configured_baseline_delta=configured_baseline_delta,
     )
     if with_analysis:
         _write_analysis_and_solution_memory(
@@ -690,6 +789,7 @@ def _append_candidate_attempt(
     held_out: bool = False,
     with_analysis: bool = False,
     with_solution_memory: bool = False,
+    configured_baseline_delta: float = -5.0,
 ) -> None:
     record_path = _write_candidate_record(run_dir, candidate_id)
     _write_candidate_store(
@@ -699,6 +799,7 @@ def _append_candidate_attempt(
         held_out=held_out,
         seed_split=seed_split,
         resume=True,
+        configured_baseline_delta=configured_baseline_delta,
     )
     _write_experiment_tree(
         run_dir,
@@ -709,6 +810,7 @@ def _append_candidate_attempt(
         include_trivial_baseline=True,
         seed_split=seed_split,
         resume=True,
+        configured_baseline_delta=configured_baseline_delta,
     )
     if with_analysis:
         _write_analysis_and_solution_memory(
@@ -762,6 +864,7 @@ def _write_candidate_store(
     held_out: bool,
     seed_split: str | None = None,
     resume: bool = False,
+    configured_baseline_delta: float = -5.0,
 ) -> None:
     actual_seed_split = seed_split or ("promotion" if held_out else "validation")
     score_path = record_path.parent / "score.json"
@@ -781,6 +884,7 @@ def _write_candidate_store(
                     common_random_numbers=True,
                     reason=None,
                     include_trivial_baseline=True,
+                    configured_baseline_delta=configured_baseline_delta,
                 ),
                 "seed_split": actual_seed_split,
                 "scenario": "baseline_structure",
@@ -835,6 +939,7 @@ def _write_experiment_tree(
     include_trivial_baseline: bool,
     seed_split: str | None = None,
     resume: bool = False,
+    configured_baseline_delta: float = -5.0,
 ) -> None:
     store = ExperimentTreeStore(run_dir, resume=resume)
     for node_type in ("viability", "main_run", "ablation", "replication", "aggregation"):
@@ -868,6 +973,7 @@ def _write_experiment_tree(
                     common_random_numbers=common_random_numbers,
                     reason=baseline_reason,
                     include_trivial_baseline=include_trivial_baseline,
+                    configured_baseline_delta=configured_baseline_delta,
                 ),
                 kpi_guardrails={"fill_rate": {"status": "preserved"}}
                 if node_seed_split == "promotion"
@@ -974,11 +1080,12 @@ def _baseline(
     *,
     common_random_numbers: bool,
     reason: str | None,
+    configured_baseline_delta: float = -5.0,
 ) -> dict[str, object]:
     baseline: dict[str, object] = {
         "baseline_id": "ss_policy_baseline",
-        "delta_mean_total_cost": -5.0,
-        "percent_delta_mean_total_cost": -5.0,
+        "delta_mean_total_cost": configured_baseline_delta,
+        "percent_delta_mean_total_cost": configured_baseline_delta,
         "common_random_numbers": common_random_numbers,
     }
     if reason is not None:
@@ -991,11 +1098,13 @@ def _baseline_comparisons(
     common_random_numbers: bool,
     reason: str | None,
     include_trivial_baseline: bool,
+    configured_baseline_delta: float = -5.0,
 ) -> list[dict[str, object]]:
     comparisons = [
         _baseline(
             common_random_numbers=common_random_numbers,
             reason=reason,
+            configured_baseline_delta=configured_baseline_delta,
         )
     ]
     if include_trivial_baseline:

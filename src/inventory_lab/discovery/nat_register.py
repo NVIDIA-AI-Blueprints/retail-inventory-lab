@@ -1386,6 +1386,19 @@ def _domain_guidance_for_step(
             "avoid wrong-domain KPIs such as edit accuracy, parameter efficiency, "
             "or generic compute-overhead claims.\n"
         )
+    if workflow_purpose == "promote" and input_model == "NatPromotionDraftInput":
+        return (
+            "Promotion draft guidance:\n"
+            "- Return prose only in draft.review_summary, draft.risk_wording, and "
+            "draft.pr_body_markdown. Do not author deterministic status, approval "
+            "status, promotion criteria status, blocker findings, source artifact "
+            "refs, hashes, baseline comparisons, KPI deltas, or seed policy.\n"
+            "- The input promotion_state artifact is the repo-owned source of truth "
+            "for deterministic blockers and source hashes. If it is blocked, write "
+            "prose that preserves the blocked state; never convert blocked evidence "
+            "into review eligibility.\n"
+            "- Keep hidden promotion seed IDs and per-seed traces out of prose.\n"
+        )
     if function_name == "prepare_opencode_job_manifest":
         return (
             "OpenCode implementation boundary guidance:\n"

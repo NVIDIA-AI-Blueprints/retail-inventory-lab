@@ -21,7 +21,7 @@ functions:
     input_artifact_kinds: [promotion_state, analysis_report, gate_summary]
     output_artifact_kinds: [redacted_artifact_summary]
   draft_promotion_package:
-    description: Draft prose-only human-review material without approving, ranking, or authoring deterministic state.
+    description: Draft prose-only human-review material without approving, ranking, authoring deterministic state, or changing blocked evidence into review eligibility.
     permissions: [write_artifacts, draft_promotion, write_trace]
     input_model: NatPromotionDraftInput
     output_model: NatPromotionDraftOutput

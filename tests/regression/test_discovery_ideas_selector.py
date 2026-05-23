@@ -752,7 +752,15 @@ def _write_candidate_attempt_for_evidence(
     score = DiscoveryScore(
         candidate_id=f"eval_{candidate_id}",
         status="failed" if failed else "passed",
-        metrics={} if failed else {"mean_total_cost": float(idx), "fill_rate": 1.0},
+        metrics={"mean_total_cost": float(idx), "fill_rate": 1.0},
+        baseline_comparisons=[
+            {
+                "baseline_id": "ss_policy_baseline",
+                "delta_mean_total_cost": -1.0,
+                "percent_delta_mean_total_cost": -1.0,
+                "common_random_numbers": True,
+            }
+        ],
         seed_split=seed_split,  # type: ignore[arg-type]
         scenario="baseline_structure",
         failure_category="timeout" if failed else None,
@@ -889,6 +897,8 @@ def _discovery_config(tmp_path: Path) -> Path:
             "candidate": {
                 "family": "direct_policy",
                 "representations": ["centralized_mlp", "decentralized_mlp", "gnn_policy"],
+                "implementation_mechanisms": ["opencode_candidate"],
+                "action_formats": ["simulator_action"],
                 "action_shape": "(B, 37)",
                 "allowed_imports": ["torch"],
                 "mutation_scope": ["candidate_policy", "candidate_config"],

@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 5 - Promotion Artifact Contract And Stale Invalidation
+**Current Phase:** Phase 6 - Runtime Gate And TS1 Claim Gate
 
 **Status:** pending
 
-**Next Phase:** Phase 6 - Runtime Gate And TS1 Claim Gate
+**Next Phase:** Phase 7 - Workflow Docs, Baseline Context, And Budgets
 
 **Approval Gate:** Waiting for parent coordinator checkpoint and explicit
-approval before starting Phase 5.
+approval before starting Phase 6.
 
 This roadmap replaces the completed promotion-review roadmap. It addresses the
 root-cause issues recorded in `discover-loop-issues.md`: TS1 discovery is
@@ -513,7 +513,7 @@ uv run python scripts/check_discovery_docs.py
 **Goal:** Prevent promotion artifacts from appearing decision-ready when
 deterministic promotion blockers exist.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

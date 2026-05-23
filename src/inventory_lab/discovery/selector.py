@@ -112,6 +112,8 @@ class PromotionCandidateEligibility(BaseModel):
     rejection_reasons: list[PromotionCandidateRejectionReason] = Field(default_factory=list)
     artifact_refs: list[PromotionEligibilityArtifactRef] = Field(default_factory=list)
     primary_metric: float | None = None
+    gate_execution_status: str | None = None
+    promotion_criteria_status: str
 
 
 class PromotionEligibilitySelection(BaseModel):
@@ -656,6 +658,8 @@ def _promotion_candidate_eligibility(
         rejection_reasons=deduped_reasons,
         artifact_refs=deduped_refs,
         primary_metric=primary_metric,
+        gate_execution_status=_gate_execution_status(candidate, score),
+        promotion_criteria_status="passed" if eligible else "blocked",
     )
 
 
@@ -747,6 +751,15 @@ def _score_rejection_reasons(
             )
         )
     return reasons
+
+
+def _gate_execution_status(
+    candidate: _PromotionSelectorCandidateNode,
+    score: DiscoveryScore | None,
+) -> str:
+    if score is not None:
+        return score.status
+    return candidate.status
 
 
 def _experiment_tree_rejection_reasons(
