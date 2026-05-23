@@ -1430,6 +1430,7 @@ class ChampionPromotionArtifact(BaseModel):
     validation_commands: list[str]
     failure_modes: list[str]
     risks: list[str]
+    drafting_prose: dict[str, str] = Field(default_factory=dict)
     promotion_findings: list[PromotionFinding] = Field(default_factory=list)
     automated_review: dict[str, Any]
     source_artifacts: dict[str, str]

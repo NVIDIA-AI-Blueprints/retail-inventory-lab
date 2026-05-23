@@ -149,8 +149,7 @@ def test_promotion_package_writes_review_ready_pr_body(tmp_path: Path) -> None:
     assert result.output_dir == run_dir / candidate_id
     assert result.nat_result is not None
     assert result.nat_result.output_artifact_ids == [
-        f"{candidate_id}/champion_review.json",
-        f"{candidate_id}/champion_pr.md",
+        f"{candidate_id}/promotion_draft.json",
         "nat_trace",
     ]
     assert result.artifact.status == "needs_human_review"
@@ -203,7 +202,7 @@ def test_promotion_package_blocks_missing_trivial_policy_comparison(
     assert result.artifact.automated_review["status"] == "rejected"
 
 
-def test_promotion_package_rejects_nat_status_that_bypasses_gates(
+def test_promotion_package_reconstructs_status_when_nat_contradicts_gates(
     tmp_path: Path,
 ) -> None:
     run_dir, candidate_id = _promotion_run(
@@ -253,25 +252,44 @@ def test_promotion_package_rejects_nat_status_that_bypasses_gates(
         json.dumps(malicious.model_dump(mode="json"), indent=2, sort_keys=True),
         encoding="utf-8",
     )
-    pr_path.write_text(
-        "# Champion Promotion\n\nPromotion seed IDs: hidden and redacted.\n",
+    draft_path = run_dir / candidate_id / "promotion_draft.json"
+    draft_path.write_text(
+        json.dumps(
+            {
+                "review_summary": "NAT claims this is ready, but repo gates disagree.",
+                "risk_wording": ["NAT prose is not promotion authority."],
+                "pr_body_markdown": "# Draft\n\nNAT prose-only draft.",
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
         encoding="utf-8",
     )
+    pr_path.write_text("# Stale NAT PR\n", encoding="utf-8")
     nat_result = NatWorkflowExecutionResult(
         workflow_config_path=Path("configs/discovery/nat/promote.yaml"),
         run_dir=run_dir,
-        output_artifact_ids=[str(review_path), str(pr_path), "nat_trace"],
+        output_artifact_ids=[f"{candidate_id}/promotion_draft.json", "nat_trace"],
         traces=[],
         trace_path=run_dir / "nat_trace.jsonl",
     )
 
-    with pytest.raises(ValueError, match="does not match deterministic gates"):
-        collect_nat_promotion_result(
-            run_dir,
-            candidate_node_id=candidate_id,
-            output_dir=output_dir,
-            nat_result=nat_result,
-        )
+    result = collect_nat_promotion_result(
+        run_dir,
+        candidate_node_id=candidate_id,
+        output_dir=output_dir,
+        nat_result=nat_result,
+    )
+
+    assert result.artifact.status == "blocked"
+    assert {finding.category for finding in result.artifact.promotion_findings} >= {
+        "missing_trivial_policy_comparison"
+    }
+    final_review = json.loads(review_path.read_text(encoding="utf-8"))
+    assert final_review["status"] == "blocked"
+    assert final_review["source_artifacts"] != malicious.source_artifacts
+    assert final_review["drafting_prose"]["review_summary"].startswith("NAT claims")
 
 
 def test_promotion_package_blocks_non_crn_baseline_without_reason(tmp_path: Path) -> None:
@@ -325,6 +343,43 @@ def test_promotion_package_requires_run_summary_for_hidden_seed_redaction(
             run_dir,
             candidate_node_id=candidate_id,
             nat_executor=MockNatExecutor(),
+        )
+
+
+def test_promotion_final_reconstructed_artifact_rejects_nat_seed_leak(
+    tmp_path: Path,
+) -> None:
+    run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
+    output_dir = run_dir / candidate_id
+    output_dir.mkdir(parents=True, exist_ok=True)
+    draft_path = run_dir / candidate_id / "promotion_draft.json"
+    draft_path.write_text(
+        json.dumps(
+            {
+                "review_summary": "Draft summary without hidden IDs.",
+                "risk_wording": [],
+                "pr_body_markdown": "This leaked hidden seed 999991 in final prose.",
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    nat_result = NatWorkflowExecutionResult(
+        workflow_config_path=Path("configs/discovery/nat/promote.yaml"),
+        run_dir=run_dir,
+        output_artifact_ids=[f"{candidate_id}/promotion_draft.json", "nat_trace"],
+        traces=[],
+        trace_path=run_dir / "nat_trace.jsonl",
+    )
+
+    with pytest.raises(ValueError, match="leaked hidden promotion seed IDs"):
+        collect_nat_promotion_result(
+            run_dir,
+            candidate_node_id=candidate_id,
+            output_dir=output_dir,
+            nat_result=nat_result,
         )
 
 

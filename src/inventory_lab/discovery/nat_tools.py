@@ -30,9 +30,6 @@ from .models import (
     NatTraceRecord,
     NatTraceStatus,
     OpenCodeRunStatus,
-    PromotionEvidenceNode,
-    PromotionFinding,
-    PromotionStatus,
     ReviewRecordStatus,
 )
 
@@ -1033,71 +1030,50 @@ class NatAnalysisReportOutput(BaseModel):
     redaction_status: NatRedactionStatus
 
 
-class NatChampionPromotionProposal(BaseModel):
-    """LLM-authored champion-review content materialized into a ``ChampionPromotionArtifact``.
+class NatPromotionDraftProse(BaseModel):
+    """LLM-authored prose for promotion drafting.
 
-    Mirrors the other Nat proposal models: the LLM authors only the review
-    content (status, candidate metadata, MDP effects, evidence, baselines,
-    KPIs, risks, automated review reference, source artifact map), while
-    repo-owned audit fields (the literal-pinned ``human_review_required``,
-    ``human_decision_required``, ``approval_authority``,
-    ``automation_approval_allowed`` flags, plus ``run_dir`` / ``output_dir``
-    drawn from the workflow context) are injected by
-    ``nat_register._champion_promotion_from_nat_payload``.
+    Deterministic promotion state, status, approval flags, findings, seed
+    policy, evidence, and source artifact lists are repo-owned. NAT may only
+    draft human-readable prose that is folded into final artifacts after repo
+    reconstruction and redaction validation.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    status: PromotionStatus = Field(
-        description="Promotion package status (``blocked`` or ``needs_human_review``)."
-    )
-    candidate_node_id: str = Field(description="Candidate node ID under promotion review.")
-    evaluator_candidate_id: str | None = None
-    algorithm_summary: dict[str, Any] = Field(description="Algorithm summary for the candidate.")
-    mdp_effects: dict[str, Any] = Field(description="MDP effects declared by the candidate.")
-    seed_policy: dict[str, Any] = Field(description="Seed-policy summary for the package.")
-    kpi_decomposition: dict[str, float] = Field(description="KPI decomposition values.")
-    baseline_comparisons: list[dict[str, Any]] = Field(
-        description="Baseline comparison records."
-    )
-    runtime_memory: dict[str, Any] = Field(description="Runtime and memory summary.")
-    evidence: list[PromotionEvidenceNode] = Field(
-        description="Experiment-tree evidence node summaries."
-    )
-    validation_commands: list[str] = Field(description="Validation commands reviewers should run.")
-    failure_modes: list[str] = Field(description="Observed failure modes in evidence.")
-    risks: list[str] = Field(description="Risks called out for human review.")
-    promotion_findings: list[PromotionFinding] = Field(
+    review_summary: str = Field(description="Concise prose summary for human reviewers.")
+    risk_wording: list[str] = Field(
         default_factory=list,
-        description="Promotion-specific gate findings.",
+        description="Optional prose-only risk wording suggested for reviewers.",
     )
-    automated_review: dict[str, Any] = Field(
-        description="Automated review report summary (status, findings)."
-    )
-    source_artifacts: dict[str, str] = Field(
-        description="Mapping of source artifact roles to repo-relative paths."
+    pr_body_markdown: str = Field(
+        description=(
+            "Draft markdown prose. Repo code will wrap this with deterministic "
+            "status, evidence, seed-policy, and artifact sections."
+        )
     )
 
-    @field_validator("candidate_node_id")
+    @field_validator("review_summary", "pr_body_markdown")
     @classmethod
     def required_text_is_not_empty(cls, value: str) -> str:
-        return _non_empty(value, "promotion proposal text field")
+        return _non_empty(value, "promotion draft prose field")
+
+    @field_validator("risk_wording")
+    @classmethod
+    def risk_wording_items_are_not_empty(cls, value: list[str]) -> list[str]:
+        return [_non_empty(item, "promotion draft risk wording") for item in value]
 
 
 class NatPromotionDraftInput(NatToolInputBase):
     """Structured NAT input for promotion draft artifacts.
 
-    ``champion_review`` carries the strict ``NatChampionPromotionProposal``
-    LLM payload. Repo-owned audit fields (the literal-pinned approval flags
-    and ``run_dir`` / ``output_dir`` drawn from the workflow context) are
-    materialized in ``register_draft_promotion_package`` via
-    ``_champion_promotion_from_nat_payload``; the LLM never authors them.
-    The resulting artifact remains review evidence only — it cannot approve a
-    candidate or merge code.
+    ``draft`` carries the only LLM-authored promotion content. Repo code owns
+    final ``champion_review.json`` reconstruction, deterministic status,
+    approval flags, promotion findings, seed policy, source artifacts, and
+    candidate eligibility.
     """
 
-    champion_review: NatChampionPromotionProposal
-    champion_pr_markdown: str
+    draft: NatPromotionDraftProse
     output_dir: str | None = None
 
 
@@ -1221,7 +1197,7 @@ _NAT_MODEL_REGISTRY: dict[str, type[BaseModel]] = {
         NatAnalysisReportProposal,
         NatAnalysisReportInput,
         NatAnalysisReportOutput,
-        NatChampionPromotionProposal,
+        NatPromotionDraftProse,
         NatPromotionDraftInput,
         NatPromotionDraftOutput,
         NatTraceRecordProposal,
@@ -1936,7 +1912,6 @@ __all__ = [
     "NatAnalysisReportOutput",
     "NatAnalysisReportProposal",
     "NatArtifactRef",
-    "NatChampionPromotionProposal",
     "NatCodingTaskPacketProposal",
     "NatEvaluationCommandIntent",
     "NatEvaluationIntentInput",
@@ -1952,6 +1927,7 @@ __all__ = [
     "NatPermission",
     "NatPromotionDraftInput",
     "NatPromotionDraftOutput",
+    "NatPromotionDraftProse",
     "NatPromptArtifactInput",
     "NatPromptArtifactOutput",
     "NatReadRedactedArtifactsInput",

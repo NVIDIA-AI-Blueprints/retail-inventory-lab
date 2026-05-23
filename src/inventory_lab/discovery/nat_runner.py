@@ -550,27 +550,22 @@ def _validate_output_artifacts(
             hidden_seed_ids=hidden_seed_ids,
         )
     elif purpose == "promote":
-        from .promotion import ChampionPromotionArtifact
+        from .nat_tools import NatPromotionDraftProse
 
         checked_paths = [
             _artifact_path(run_dir, artifact_id)
             for artifact_id in output_artifact_ids
             if artifact_id != "nat_trace" and not artifact_id.endswith("/latest")
         ]
-        review_paths = [path for path in checked_paths if path.name == "champion_review.json"]
-        pr_paths = [path for path in checked_paths if path.name == "champion_pr.md"]
-        if not review_paths or not pr_paths:
+        draft_paths = [path for path in checked_paths if path.name == "promotion_draft.json"]
+        if not draft_paths:
             raise NatWorkflowExecutionError(
-                "NAT promotion workflow must declare champion_review.json and "
-                "champion_pr.md outputs"
+                "NAT promotion workflow must declare a prose-only promotion_draft.json output"
             )
-        for review_path in review_paths:
-            read_json_artifact(review_path, ChampionPromotionArtifact)
-        for pr_path in pr_paths:
-            if not pr_path.exists():
-                raise NatWorkflowExecutionError(f"NAT promotion PR draft is missing: {pr_path}")
+        for draft_path in draft_paths:
+            read_json_artifact(draft_path, NatPromotionDraftProse)
         _scan_paths_for_seed_leaks(
-            [*review_paths, *pr_paths],
+            draft_paths,
             hidden_seed_ids=hidden_seed_ids,
         )
 

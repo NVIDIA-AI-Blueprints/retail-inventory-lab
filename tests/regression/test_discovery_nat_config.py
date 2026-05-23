@@ -40,7 +40,6 @@ from inventory_lab.discovery.nat_register import (
     _artifact_refs,
     _bind_runtime_owned_promotion_output_dir,
     _build_model_prompt,
-    _champion_promotion_from_nat_payload,
     _extract_json_object,
     _idea_records_from_nat_payload,
     _opencode_manifest_from_nat_payload,
@@ -1302,12 +1301,12 @@ def test_nat_analysis_report_proposals_materialize_repo_owned_metadata(
 
 
 def test_nat_promotion_draft_input_rejects_untyped_legacy_payload(tmp_path: Path) -> None:
-    """``NatPromotionDraftInput.champion_review`` must enforce the proposal contract upfront."""
+    """``NatPromotionDraftInput.draft`` must enforce the prose-only contract upfront."""
     with pytest.raises(ValidationError):
         NatPromotionDraftInput(
             run_dir=str(tmp_path),
             input_artifacts=_nat_input_artifact_refs(),
-            output_artifact_ids=["promotion/champion_review.json", "nat_trace"],
+            output_artifact_ids=["promotion/promotion_draft.json", "nat_trace"],
             champion_review={
                 "promotion_review_id": "promo_1",
                 "approve": True,
@@ -1319,12 +1318,21 @@ def test_nat_promotion_draft_input_rejects_untyped_legacy_payload(tmp_path: Path
 def test_nat_promotion_draft_input_schema_exposes_proposal_contract() -> None:
     """The prompt schema must surface LLM-author-able promotion fields only."""
     schema = NatPromotionDraftInput.model_json_schema()
-    proposal = schema["$defs"]["NatChampionPromotionProposal"]["properties"]
-    required = set(schema["$defs"]["NatChampionPromotionProposal"].get("required", []))
+    proposal = schema["$defs"]["NatPromotionDraftProse"]["properties"]
+    required = set(schema["$defs"]["NatPromotionDraftProse"].get("required", []))
 
     for field in (
+        "review_summary",
+        "risk_wording",
+        "pr_body_markdown",
+    ):
+        assert field in proposal, f"promotion draft must advertise {field!r}"
+    for field in ("review_summary", "pr_body_markdown"):
+        assert field in required, f"{field!r} must be required for the LLM to produce"
+    for repo_owned in (
         "status",
         "candidate_node_id",
+        "evaluator_candidate_id",
         "algorithm_summary",
         "mdp_effects",
         "seed_policy",
@@ -1335,12 +1343,9 @@ def test_nat_promotion_draft_input_schema_exposes_proposal_contract() -> None:
         "validation_commands",
         "failure_modes",
         "risks",
+        "promotion_findings",
         "automated_review",
         "source_artifacts",
-    ):
-        assert field in proposal, f"champion proposal must advertise {field!r}"
-        assert field in required, f"{field!r} must be required for the LLM to produce"
-    for repo_owned in (
         "run_dir",
         "output_dir",
         "human_review_required",
@@ -1353,69 +1358,28 @@ def test_nat_promotion_draft_input_schema_exposes_proposal_contract() -> None:
         )
 
 
-def _nat_champion_proposal_payload() -> dict[str, Any]:
+def _nat_promotion_draft_payload() -> dict[str, Any]:
     return {
-        "status": "needs_human_review",
-        "candidate_node_id": "candidate_xyz",
-        "evaluator_candidate_id": None,
-        "algorithm_summary": {"candidate_ref": "candidates/task_xyz"},
-        "mdp_effects": {"summary": "no MDP changes declared", "declared_changes": []},
-        "seed_policy": {"evidence_seed_splits": ["promotion"]},
-        "kpi_decomposition": {"mean_total_cost": 12.3},
-        "baseline_comparisons": [{"baseline_id": "sS_baseline", "delta_mean_total_cost": -1.0}],
-        "runtime_memory": {"total_runtime_sec": 100.0},
-        "evidence": [
-            {
-                "node_id": "node_a",
-                "node_type": "main_run",
-                "status": "passed",
-                "metrics": {"mean_total_cost": 12.3},
-                "baseline_comparisons": [],
-                "kpi_guardrails": {},
-                "artifact_paths": {},
-            }
-        ],
-        "validation_commands": ['uv run python -m pytest -m "not gpu and not slow"'],
-        "failure_modes": [],
-        "risks": ["Human review is required before merge."],
-        "promotion_findings": [],
-        "automated_review": {"status": "accepted", "findings": []},
-        "source_artifacts": {"candidate_store": "candidate_store.json"},
+        "review_summary": "Draft review summary for a deterministic promotion package.",
+        "risk_wording": ["Reviewer should inspect deterministic findings."],
+        "pr_body_markdown": "# Champion PR draft\n\nDraft prose only.",
     }
 
 
-def test_nat_champion_promotion_proposals_materialize_repo_owned_metadata(
+def test_nat_promotion_draft_payload_is_prose_only(
     tmp_path: Path,
 ) -> None:
-    """The repo must inject ChampionPromotionArtifact audit fields, not the LLM.
-
-    The literal-pinned approval flags (``human_review_required``,
-    ``human_decision_required``, ``approval_authority``,
-    ``automation_approval_allowed``) and the workflow context (``run_dir``,
-    ``output_dir``) are repo-owned and must not be asked of the LLM.
-    """
     payload = NatPromotionDraftInput(
         run_dir=str(tmp_path),
         input_artifacts=_nat_input_artifact_refs(),
-        output_artifact_ids=["promotion/champion_review.json", "nat_trace"],
-        champion_review=_nat_champion_proposal_payload(),
-        champion_pr_markdown="# Champion PR",
+        output_artifact_ids=["promotion/promotion_draft.json", "nat_trace"],
+        draft=_nat_promotion_draft_payload(),
         output_dir=str(tmp_path / "promotion"),
     )
 
-    artifact = _champion_promotion_from_nat_payload(
-        payload,
-        output_dir=tmp_path / "promotion",
-    )
-
-    assert artifact.status == "needs_human_review"
-    assert artifact.candidate_node_id == "candidate_xyz"
-    assert artifact.run_dir == str(tmp_path)
-    assert artifact.output_dir == str(tmp_path / "promotion")
-    assert artifact.human_review_required is True
-    assert artifact.human_decision_required is True
-    assert artifact.approval_authority == "explicit_human_decision_only"
-    assert artifact.automation_approval_allowed is False
+    assert payload.draft.review_summary.startswith("Draft review summary")
+    assert "status" not in payload.draft.model_dump(mode="json")
+    assert "source_artifacts" not in payload.draft.model_dump(mode="json")
 
 
 def test_promotion_output_dir_is_runtime_owned_not_model_owned() -> None:

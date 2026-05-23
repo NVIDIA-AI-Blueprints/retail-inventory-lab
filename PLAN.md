@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 0 - Deterministic Promotion State Authority
+**Current Phase:** Phase 1 - Typed Promotion Artifact Inputs
 
 **Status:** pending
 
-**Next Phase:** Phase 1 - Typed Promotion Artifact Inputs
+**Next Phase:** Phase 2 - Explicit Gate Execution Mode
 
-**Approval Gate:** Phase 0 validation must prove repo-owned promotion status and
-findings cannot be changed by NAT output.
+**Approval Gate:** Waiting for parent coordinator assignment/approval before
+Phase 1 implementation.
 
 This roadmap addresses the unresolved promotion-review issues surfaced by the
 runnable discovery workflow repair pass. The prior bounded-context roadmap is
@@ -82,7 +82,7 @@ Every phase must preserve these contracts:
 
 **Goal:** Remove model ownership from promotion status and findings.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

@@ -31,7 +31,6 @@ from .ideas import create_idea_record, write_idea_records
 from .models import (
     AnalysisReport,
     CandidateWorkspaceOutputSummary,
-    ChampionPromotionArtifact,
     CodingTaskPacket,
     DiscoveryContextBudgetReport,
     DiscoveryContextPack,
@@ -840,46 +839,6 @@ def _nat_analysis_candidate_results_from_reports(
             )
         )
     return results
-
-
-def _champion_promotion_from_nat_payload(
-    payload: NatPromotionDraftInput,
-    *,
-    output_dir: Path,
-) -> ChampionPromotionArtifact:
-    """Materialize a ``ChampionPromotionArtifact`` from a NAT proposal payload.
-
-    Repo-owned audit fields — the literal-pinned approval flags
-    (``human_review_required``, ``human_decision_required``,
-    ``approval_authority``, ``automation_approval_allowed``) and the workflow
-    context (``run_dir``, ``output_dir``) — are injected here instead of
-    being asked of the LLM. The artifact remains review evidence only and
-    cannot approve a candidate or merge code.
-    """
-    proposal = payload.champion_review
-    artifact_payload: dict[str, Any] = {
-        "status": proposal.status,
-        "candidate_node_id": proposal.candidate_node_id,
-        "evaluator_candidate_id": proposal.evaluator_candidate_id,
-        "run_dir": str(Path(payload.run_dir)),
-        "output_dir": str(output_dir),
-        "algorithm_summary": dict(proposal.algorithm_summary),
-        "mdp_effects": dict(proposal.mdp_effects),
-        "seed_policy": dict(proposal.seed_policy),
-        "kpi_decomposition": dict(proposal.kpi_decomposition),
-        "baseline_comparisons": [dict(item) for item in proposal.baseline_comparisons],
-        "runtime_memory": dict(proposal.runtime_memory),
-        "evidence": [node.model_dump(mode="json") for node in proposal.evidence],
-        "validation_commands": list(proposal.validation_commands),
-        "failure_modes": list(proposal.failure_modes),
-        "risks": list(proposal.risks),
-        "promotion_findings": [
-            finding.model_dump(mode="json") for finding in proposal.promotion_findings
-        ],
-        "automated_review": dict(proposal.automated_review),
-        "source_artifacts": dict(proposal.source_artifacts),
-    }
-    return ChampionPromotionArtifact.model_validate(artifact_payload)
 
 
 def _trace_record_from_nat_payload(
@@ -1746,6 +1705,13 @@ def _bind_runtime_owned_promotion_output_dir(
     return updated
 
 
+def _promotion_draft_output_artifact_id(output_artifact_ids: list[str]) -> str:
+    for artifact_id in output_artifact_ids:
+        if Path(artifact_id).name == "promotion_draft.json":
+            return artifact_id
+    return "promotion/promotion_draft.json"
+
+
 def _previous_prompt_output(previous_outputs: dict[str, Any]) -> dict[str, Any] | None:
     for output in reversed(list(previous_outputs.values())):
         if isinstance(output, dict) and _optional_previous_prompt_text(output, "prompt_id"):
@@ -2489,33 +2455,17 @@ async def register_draft_promotion_package(
 ) -> Any:
     async def _run(payload: NatPromotionDraftInput) -> NatPromotionDraftOutput:
         store = DiscoveryArtifactStore(Path(payload.run_dir))
-        output_dir = (
-            Path(payload.output_dir)
-            if payload.output_dir is not None
-            else (Path(payload.run_dir) / "promotion")
-        )
-        review = _champion_promotion_from_nat_payload(payload, output_dir=output_dir)
-        review_dump = review.model_dump(mode="json")
-        review_id = str(review_dump.get("promotion_review_id", "promotion_review"))
-        output_dir.mkdir(parents=True, exist_ok=True)
-        review_path = output_dir / "champion_review.json"
-        review_path.write_text(
-            json.dumps(review_dump, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
-        store.write_json("promotion/champion_review.json", review)
-        pr_path = output_dir / "champion_pr.md"
-        pr_path.parent.mkdir(parents=True, exist_ok=True)
-        pr_path.write_text(payload.champion_pr_markdown + "\n", encoding="utf-8")
+        draft_artifact_id = _promotion_draft_output_artifact_id(payload.output_artifact_ids)
+        store.write_json(draft_artifact_id, payload.draft)
         return NatPromotionDraftOutput(
-            promotion_review_id=review_id,
+            promotion_review_id=draft_artifact_id,
             output_artifact_ids=payload.output_artifact_ids,
             redaction_status="passed",
         )
 
     yield FunctionInfo.from_fn(
         _run,
-        description="Write promotion draft artifacts supplied by NAT.",
+        description="Write prose-only promotion draft fields supplied by NAT.",
         input_schema=NatPromotionDraftInput,
     )
 
