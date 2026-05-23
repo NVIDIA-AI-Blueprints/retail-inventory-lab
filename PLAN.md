@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 4 - OpenCode Implementation Handoff
+**Current Phase:** Phase 5 - Promotion Artifact Contract And Stale Invalidation
 
 **Status:** pending
 
-**Next Phase:** Phase 5 - Promotion Artifact Contract And Stale Invalidation
+**Next Phase:** Phase 6 - Runtime Gate And TS1 Claim Gate
 
 **Approval Gate:** Waiting for parent coordinator checkpoint and explicit
-approval before starting Phase 4.
+approval before starting Phase 5.
 
 This roadmap replaces the completed promotion-review roadmap. It addresses the
 root-cause issues recorded in `discover-loop-issues.md`: TS1 discovery is
@@ -435,7 +435,7 @@ uv run python scripts/check_discovery_docs.py
 **Goal:** Make NAT-planned non-smoke candidates become executable code only
 through the documented OpenCode boundary.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

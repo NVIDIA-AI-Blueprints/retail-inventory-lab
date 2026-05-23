@@ -7,9 +7,11 @@ feasibility, rewards, costs, KPIs, baselines, seeds, or promotion evidence.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
+import pprint
 import shutil
 import subprocess
 from collections.abc import Iterable, Mapping, Sequence
@@ -25,6 +27,7 @@ from inventory_lab.config.discovery import DiscoveryCandidateConfig
 from .artifacts import read_json_artifact, write_json_artifact
 from .constants import OPENCODE_REQUIRED_CODING_PROFILE
 from .models import (
+    CandidateImplementationProvenance,
     CandidateMetadata,
     CandidateWorkspaceOutputSummary,
     CodingTaskPacket,
@@ -343,6 +346,20 @@ def run_opencode_harness(
             manifest=manifest,
             workspace_path=workspace_path,
             immutable_input_hashes=immutable_input_hashes,
+        )
+        candidate_metadata = _validate_candidate_outputs(
+            manifest=manifest,
+            task_packet=task_packet,
+            workspace_path=workspace_path,
+            hidden_seed_ids=hidden_seed_ids,
+            credential_values=credential_values,
+        )
+        _apply_pending_implementation_provenance(
+            manifest=manifest,
+            task_packet=task_packet,
+            workspace_path=workspace_path,
+            candidate_metadata=candidate_metadata,
+            session_path=session_path,
         )
         _validate_candidate_outputs(
             manifest=manifest,
@@ -943,6 +960,133 @@ def _validate_candidate_outputs(
     return metadata
 
 
+def _apply_pending_implementation_provenance(
+    *,
+    manifest: OpenCodeJobManifest,
+    task_packet: CodingTaskPacket,
+    workspace_path: Path,
+    candidate_metadata: CandidateMetadata,
+    session_path: Path,
+) -> None:
+    """Attach repo-owned OpenCode provenance before accepted output hashing."""
+    candidate_path = workspace_path / _relative_path(manifest.required_outputs["candidate_module"])
+    metadata_path = workspace_path / _relative_path(
+        manifest.required_outputs["candidate_metadata"]
+    )
+    metadata_payload = candidate_metadata.model_dump(mode="json")
+    source_diff_hash = _source_diff_hash(
+        task_packet=task_packet,
+        candidate_path=candidate_path,
+        metadata_path=metadata_path,
+    )
+    accepted_paths = [
+        _posix_rel(path, workspace_path)
+        for path in _accepted_output_paths(manifest, workspace_path)
+    ]
+    output_summary_hash = _output_summary_contract_hash(
+        manifest=manifest,
+        accepted_paths=accepted_paths,
+        session_path=session_path,
+    )
+    provenance = CandidateImplementationProvenance(
+        task_packet_hash=task_packet.task_packet_hash,
+        prompt_hash=manifest.prompt_hash,
+        source_diff_hash=source_diff_hash,
+        output_summary_hash=output_summary_hash,
+        review_status="blocked",
+        accepted_rejected_reason="pending_deterministic_review",
+        opencode_job_manifest_path=(
+            Path("opencode") / "jobs" / f"{manifest.manifest_id}.json"
+        ).as_posix(),
+        opencode_run_record_path=(
+            Path("opencode") / "runs" / f"{manifest.manifest_id}_run.json"
+        ).as_posix(),
+        output_summary_path=(
+            Path("opencode") / "runs" / f"{manifest.manifest_id}_outputs.json"
+        ).as_posix(),
+    )
+    metadata_payload["implementation_provenance"] = provenance.model_dump(mode="json")
+    metadata_path.write_text(
+        json.dumps(metadata_payload, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    _write_candidate_metadata_assignment(candidate_path, metadata_payload)
+
+
+def _write_candidate_metadata_assignment(
+    candidate_path: Path,
+    metadata_payload: Mapping[str, Any],
+) -> None:
+    source = candidate_path.read_text(encoding="utf-8")
+    assignment = f"CANDIDATE_METADATA = {pprint.pformat(dict(metadata_payload), sort_dicts=True)}\n"
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        candidate_path.write_text(f"{source.rstrip()}\n\n{assignment}", encoding="utf-8")
+        return
+
+    lines = source.splitlines(keepends=True)
+    for node in getattr(tree, "body", []):
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(
+            isinstance(target, ast.Name) and target.id == "CANDIDATE_METADATA"
+            for target in node.targets
+        ):
+            continue
+        start = node.lineno - 1
+        end = getattr(node, "end_lineno", node.lineno)
+        lines[start:end] = [assignment]
+        candidate_path.write_text("".join(lines), encoding="utf-8")
+        return
+
+    candidate_path.write_text(f"{source.rstrip()}\n\n{assignment}", encoding="utf-8")
+
+
+def _source_diff_hash(
+    *,
+    task_packet: CodingTaskPacket,
+    candidate_path: Path,
+    metadata_path: Path,
+) -> str:
+    payload = {
+        "task_packet_hash": task_packet.task_packet_hash,
+        "prompt_hash": task_packet.prompt_hash,
+        "candidate_module_hash": _sha256_file(candidate_path),
+        "candidate_metadata_hash": _sha256_file(metadata_path),
+    }
+    return _sha256_text(json.dumps(payload, sort_keys=True, separators=(",", ":")))
+
+
+def _output_summary_contract_hash(
+    *,
+    manifest: OpenCodeJobManifest,
+    accepted_paths: Sequence[str],
+    session_path: Path,
+) -> str:
+    payload = {
+        "output_summary_id": f"{manifest.manifest_id}_outputs",
+        "task_packet_id": manifest.task_packet_id,
+        "prompt_hash": manifest.prompt_hash,
+        "input_artifact_hashes": manifest.input_artifact_hashes,
+        "coding_agent_profile": manifest.coding_agent_profile,
+        "run_dir": manifest.run_dir,
+        "workspace_path": manifest.workspace_path,
+        "timeout_sec": manifest.timeout_sec,
+        "command_template_hash": manifest.command_template_hash,
+        "redaction_status": "passed",
+        "candidate_module_path": manifest.required_outputs["candidate_module"],
+        "candidate_metadata_path": manifest.required_outputs["candidate_metadata"],
+        "run_log_path": manifest.required_outputs["run_log"],
+        "file_hash_manifest_path": manifest.required_outputs["file_hash_manifest"],
+        "opencode_session_output_reference": OPENCODE_SESSION_OUTPUT_PATH,
+        "opencode_session_output_hash": _sha256_file(session_path),
+        "validation_intent": manifest.validation_intent,
+        "accepted_output_paths": list(accepted_paths),
+    }
+    return _sha256_text(json.dumps(payload, sort_keys=True, separators=(",", ":")))
+
+
 def _static_scan_config(
     metadata: CandidateMetadata,
     task_packet: CodingTaskPacket,
@@ -951,6 +1095,9 @@ def _static_scan_config(
     return DiscoveryCandidateConfig(
         family=metadata.family,
         representations=[metadata.representation],
+        policy_search_representations=[metadata.policy_search_representation],
+        implementation_mechanisms=[metadata.implementation_mechanism],
+        action_formats=[metadata.action_format],
         action_shape=action_shape,
         allowed_imports=metadata.allowed_imports,
         mutation_scope=metadata.mutation_scope,

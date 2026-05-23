@@ -229,6 +229,44 @@ class CandidateBudgets(BaseModel):
     device: str | None = None
 
 
+class CandidateImplementationProvenance(BaseModel):
+    """Repo-owned provenance for OpenCode-implemented candidate artifacts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    task_packet_hash: str
+    prompt_hash: str
+    source_diff_hash: str
+    output_summary_hash: str
+    review_status: ReviewRecordStatus
+    accepted_rejected_reason: str
+    opencode_job_manifest_path: str | None = None
+    opencode_run_record_path: str | None = None
+    output_summary_path: str | None = None
+    review_record_path: str | None = None
+
+    @model_validator(mode="after")
+    def required_fields_are_not_empty(self) -> CandidateImplementationProvenance:
+        for value in (
+            self.task_packet_hash,
+            self.prompt_hash,
+            self.source_diff_hash,
+            self.output_summary_hash,
+            self.accepted_rejected_reason,
+        ):
+            _non_empty_text(value)
+        for field_name in (
+            "opencode_job_manifest_path",
+            "opencode_run_record_path",
+            "output_summary_path",
+            "review_record_path",
+        ):
+            value = getattr(self, field_name)
+            if value is not None:
+                _relative_artifact_path(value, field_name)
+        return self
+
+
 class MDPElementDeclaration(BaseModel):
     """One MDP element declaration from candidate metadata."""
 
@@ -302,6 +340,7 @@ class CandidateMetadata(BaseModel):
     model_class: str | None = None
     checkpoint_path: str | None = None
     checkpoint_selection_metric: str | None = None
+    implementation_provenance: CandidateImplementationProvenance | None = None
 
     @model_validator(mode="after")
     def mdp_changes_are_modeling_proposals(self) -> CandidateMetadata:
@@ -341,6 +380,7 @@ class CandidateRecord(BaseModel):
     checkpoint_path: str | None = None
     checkpoint_hash: str | None = None
     evaluation_score_path: str | None = None
+    implementation_provenance: CandidateImplementationProvenance | None = None
     idea_ids: list[str] = Field(default_factory=list)
     selector_decision_id: str | None = None
     combination_plan_id: str | None = None
@@ -1500,6 +1540,7 @@ __all__ = [
     "BaselineEvidencePack",
     "CandidateBudgets",
     "CandidateHashes",
+    "CandidateImplementationProvenance",
     "CandidateLineage",
     "CandidateMetadata",
     "CandidateRecord",

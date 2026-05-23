@@ -7,6 +7,7 @@ writing to :mod:`inventory_lab.discovery.evaluator`.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import inspect
 import json
@@ -52,7 +53,15 @@ from .experiment_tree import (
     write_automated_review_report,
 )
 from .ideas import IdeaCatalog
-from .models import IdeaRecord, SelectorDecision
+from .models import (
+    CandidateBudgets,
+    CandidateHashes,
+    CandidateLineage,
+    CandidateRecord,
+    DiscoveryScore,
+    IdeaRecord,
+    SelectorDecision,
+)
 from .nat_runner import NatWorkflowExecutorProtocol
 from .representations import SMOKE_ONLY_REPRESENTATIONS
 from .reproducibility import (
@@ -68,7 +77,7 @@ from .static_scan import scan_candidate_file
 from .task_packets import TaskPacketArtifactBundle
 
 RunnerNodeStatus = Literal["generated", "passed", "failed"]
-RunnerSourceKind = Literal["builtin", "template", "mutation"]
+RunnerSourceKind = Literal["builtin", "template", "mutation", "opencode"]
 
 
 class RunnerNode(BaseModel):
@@ -760,12 +769,13 @@ class CandidateStore:
         return node.model_copy(update=updates)
 
     def upsert(self, node: RunnerNode) -> None:
+        runtime_node = self._node_for_runtime(node)
         for idx, existing in enumerate(self.nodes):
-            if existing.node_id == node.node_id:
-                self.nodes[idx] = node
+            if existing.node_id == runtime_node.node_id:
+                self.nodes[idx] = runtime_node
                 self._write()
                 return
-        self.nodes.append(node)
+        self.nodes.append(runtime_node)
         self.nodes.sort(key=lambda candidate: candidate.sequence)
         self._write()
 
@@ -2119,6 +2129,7 @@ def _record_evaluation_result(
     node: RunnerNode,
     result: DiscoveryEvaluateResult,
 ) -> None:
+    result = _normalize_evaluation_artifact_refs(result)
     evaluated_node = _node_with_result(node, result, store_root=store.root)
     store.upsert(evaluated_node)
     journal.append(
@@ -2147,6 +2158,30 @@ def _record_evaluation_exception(
         f"{type(exc).__name__}: {exc}",
         discovery_config=discovery_config,
     )
+    score_path, record_path = _write_runner_exception_artifacts(
+        store=store,
+        node=node,
+        failure_reason=failure_reason,
+        discovery_config=discovery_config,
+    )
+    score_path_ref = normalize_artifact_path_for_storage(
+        store.root,
+        score_path,
+        kind="score",
+        allow_directory=False,
+    )
+    record_path_ref = normalize_artifact_path_for_storage(
+        store.root,
+        record_path,
+        kind="candidate_record",
+        allow_directory=False,
+    )
+    evaluation_run_dir = normalize_artifact_path_for_storage(
+        store.root,
+        store.evaluation_dir(node),
+        kind="evaluation_run_dir",
+        allow_directory=True,
+    )
     evaluated_node = node.model_copy(
         update={
             "status": "failed",
@@ -2154,6 +2189,11 @@ def _record_evaluation_exception(
             "failure_reason": failure_reason,
             "runtime_sec": 0.0,
             "peak_memory_bytes": 0,
+            "score_path": score_path_ref,
+            "candidate_record_path": record_path_ref,
+            "run_dir": evaluation_run_dir,
+            "evaluator_candidate_id": node.node_id,
+            "expected_device": _candidate_expected_device(discovery_config),
         }
     )
     store.upsert(evaluated_node)
@@ -2169,6 +2209,149 @@ def _record_evaluation_exception(
     }
     journal.append("candidate_evaluation_exception", payload)
     journal.append("candidate_evaluated", payload)
+
+
+def _normalize_evaluation_artifact_refs(
+    result: DiscoveryEvaluateResult,
+) -> DiscoveryEvaluateResult:
+    artifacts = dict(result.score.artifacts)
+    seed_bundle_ref = artifacts.get("seed_bundle")
+    if seed_bundle_ref is None or _looks_like_artifact_path(str(seed_bundle_ref)):
+        return result
+
+    seed_bundle_path = result.run_dir / "seed_bundle_ref.json"
+    seed_bundle_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "seed_split": result.score.seed_split,
+                "seed_bundle_name": str(seed_bundle_ref),
+                "seed_ids": "<withheld>",
+            },
+            indent=2,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    artifacts["seed_bundle"] = str(seed_bundle_path)
+    score = result.score.model_copy(update={"artifacts": artifacts})
+    result.score_path.write_text(
+        json.dumps(score.model_dump(mode="json"), sort_keys=True),
+        encoding="utf-8",
+    )
+    return DiscoveryEvaluateResult(
+        score=score,
+        candidate_record=result.candidate_record,
+        run_dir=result.run_dir,
+        score_path=result.score_path,
+        candidate_record_path=result.candidate_record_path,
+    )
+
+
+def _write_runner_exception_artifacts(
+    *,
+    store: CandidateStore,
+    node: RunnerNode,
+    failure_reason: str,
+    discovery_config: DiscoveryConfig,
+) -> tuple[Path, Path]:
+    evaluation_dir = store.evaluation_dir(node)
+    evaluation_dir.mkdir(parents=True, exist_ok=True)
+    score_path = evaluation_dir / "score.json"
+    record_path = evaluation_dir / "candidate_record.json"
+    artifacts = {
+        "score": str(score_path),
+        "candidate_record": str(record_path),
+    }
+    if _looks_like_artifact_path(node.candidate_ref):
+        artifacts["candidate_source"] = node.candidate_ref
+    score = DiscoveryScore(
+        candidate_id=node.node_id,
+        status="failed",
+        metrics={},
+        baseline_comparisons=[],
+        seed_split="not_evaluated",
+        scenario=discovery_config.target.scenario,
+        failure_category="unreproducible_artifact",
+        failure_reason=failure_reason,
+        runtime_sec=0.0,
+        peak_memory_bytes=0,
+        artifacts=artifacts,
+    )
+    record = CandidateRecord(
+        candidate_id=node.node_id,
+        family=node.family,
+        representation=node.representation,
+        policy_search_representation=node.policy_search_representation,
+        action_format=node.action_format,
+        implementation_mechanism=node.implementation_mechanism,
+        hypothesis=node.hypothesis,
+        lineage=CandidateLineage(
+            parent_ids=list(node.parent_ids),
+            mutation_kind=node.mutation_kind,
+            idea_ids=list(node.idea_ids),
+            selector_decision_id=node.selector_decision_id,
+            combination_plan_id=node.combination_plan_id,
+            ablation_arm_id=node.ablation_arm_id,
+        ),
+        hashes=CandidateHashes(
+            candidate_code=_hash_text_or_file(node.candidate_ref),
+            candidate_config=_hash_json(
+                {
+                    "node_id": node.node_id,
+                    "failure_category": "runner_evaluation_exception",
+                    "failure_reason": failure_reason,
+                }
+            ),
+            resolved_config=_hash_json(discovery_config.model_dump(mode="json")),
+        ),
+        mdp_declaration={},
+        allowed_imports=list(discovery_config.candidate.allowed_imports),
+        mutation_scope=list(discovery_config.candidate.mutation_scope),
+        budgets=CandidateBudgets(
+            timeout_sec=_candidate_budget_gate(discovery_config).budget.timeout_sec,
+            memory_bytes=_candidate_budget_gate(discovery_config).budget.memory_bytes,
+            device=_candidate_expected_device(discovery_config),
+        ),
+        expected_device=_candidate_expected_device(discovery_config),
+        idea_ids=list(node.idea_ids),
+        selector_decision_id=node.selector_decision_id,
+        combination_plan_id=node.combination_plan_id,
+        ablation_arm_id=node.ablation_arm_id,
+        prompt_summary=(
+            f"Runner-side evaluator exception for scenario "
+            f"{discovery_config.target.scenario}; promotion seed IDs are withheld."
+        ),
+        artifact_paths={**artifacts, "run_dir": str(evaluation_dir)},
+    )
+    score_path.write_text(
+        json.dumps(score.model_dump(mode="json"), sort_keys=True),
+        encoding="utf-8",
+    )
+    record_path.write_text(
+        json.dumps(record.model_dump(mode="json"), sort_keys=True),
+        encoding="utf-8",
+    )
+    return score_path, record_path
+
+
+def _hash_text_or_file(value: str) -> str:
+    path = Path(value)
+    if path.exists() and path.is_file():
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _hash_json(payload: Any) -> str:
+    data = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def _looks_like_artifact_path(value: str) -> bool:
+    if not value or ":" in value:
+        return False
+    path = Path(value)
+    return path.is_absolute() or "/" in value or "\\" in value or path.suffix != ""
 
 
 def _next_node_for_evaluation(
@@ -2197,6 +2380,44 @@ def _next_node_for_evaluation(
         return node
 
     sequence = store.next_sequence()
+    handoff_plan = _next_accepted_opencode_handoff_plan(
+        discovery_config=discovery_config,
+        store=store,
+        sequence=sequence,
+    )
+    if handoff_plan is not None:
+        node = _node_from_plan(handoff_plan)
+        store.upsert(node)
+        search_controller.record_candidate_decision(
+            node=node,
+            batch_index=batch_plan.batch_index,
+            acquisition_score=10.0,
+            reason="accepted_opencode_implementation_handoff",
+            gate_decision=batch_plan.gate_decision,
+            pending_candidate=False,
+            operator_plan=None,
+        )
+        journal.append(
+            "candidate_handoff_selected",
+            {
+                "node_id": node.node_id,
+                "candidate_ref": node.candidate_ref,
+                "representation": node.representation,
+                "policy_search_representation": node.policy_search_representation,
+                "implementation_mechanism": node.implementation_mechanism,
+                "action_format": node.action_format,
+                "mutation_kind": node.mutation_kind,
+                "idea_ids": node.idea_ids,
+                "selector_decision_id": node.selector_decision_id,
+                "combination_plan_id": node.combination_plan_id,
+                "ablation_arm_id": node.ablation_arm_id,
+            },
+        )
+        journal.append(
+            "search_controller_candidate_selected",
+            search_controller.candidate_decisions[-1].model_dump(mode="json"),
+        )
+        return node
     controller_plan = search_controller.operator_plan(sequence=sequence, store=store)
     plan = _make_candidate_with_controller_plan(
         mutation_engine,
@@ -2236,6 +2457,129 @@ def _next_node_for_evaluation(
         search_controller.candidate_decisions[-1].model_dump(mode="json"),
     )
     return node
+
+
+def _next_accepted_opencode_handoff_plan(
+    *,
+    discovery_config: DiscoveryConfig,
+    store: CandidateStore,
+    sequence: int,
+) -> CandidatePlan | None:
+    consumed = {
+        Path(node.candidate_ref).resolve()
+        for node in store.nodes
+        if not node.candidate_ref.startswith("builtin:")
+    }
+    for handoff_path in sorted((store.root / "implementation").glob("implement_*.json")):
+        try:
+            handoff = json.loads(handoff_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            continue
+        if not _handoff_is_accepted_opencode(handoff):
+            continue
+        candidate_path = Path(str(handoff.get("candidate_path", "")))
+        if not candidate_path.exists() or candidate_path.resolve() in consumed:
+            continue
+        metadata = _candidate_metadata_from_source(candidate_path)
+        if not _metadata_is_evaluable_opencode_candidate(metadata):
+            continue
+        if metadata.get("implementation_mechanism") not in (
+            discovery_config.candidate.implementation_mechanisms
+        ):
+            continue
+        representation = str(metadata.get("representation", "direct_policy"))
+        policy_representation = str(
+            metadata.get("policy_search_representation", representation)
+        )
+        if policy_representation not in discovery_config.candidate.policy_search_representations:
+            continue
+        lineage = metadata.get("lineage") if isinstance(metadata.get("lineage"), dict) else {}
+        mutation_kind = str(lineage.get("mutation_kind") or "llm_edit")
+        node_id = _node_id(sequence, policy_representation, mutation_kind)
+        return CandidatePlan(
+            node_id=node_id,
+            sequence=sequence,
+            generation=1,
+            candidate_ref=str(candidate_path),
+            source_kind="opencode",
+            family=str(metadata.get("family", discovery_config.candidate.family)),
+            representation=representation,
+            policy_search_representation=policy_representation,
+            action_format=str(metadata.get("action_format", "simulator_action")),
+            implementation_mechanism=str(metadata.get("implementation_mechanism")),
+            mutation_kind=mutation_kind,
+            parent_ids=[
+                str(parent)
+                for parent in lineage.get("parent_ids", [])
+                if isinstance(parent, str)
+            ],
+            diversity_key=policy_representation,
+            hypothesis=str(metadata.get("hypothesis", "accepted OpenCode candidate handoff")),
+            idea_ids=tuple(
+                str(idea_id)
+                for idea_id in metadata.get("idea_ids", [])
+                if isinstance(idea_id, str)
+            ),
+            selector_decision_id=_optional_str(metadata.get("selector_decision_id")),
+            combination_plan_id=_optional_str(metadata.get("combination_plan_id")),
+            ablation_arm_id=_optional_str(metadata.get("ablation_arm_id")),
+        )
+    return None
+
+
+def _handoff_is_accepted_opencode(handoff: dict[str, Any]) -> bool:
+    opencode = handoff.get("opencode")
+    review = handoff.get("review")
+    if not isinstance(opencode, dict) or not isinstance(review, dict):
+        return False
+    if opencode.get("status") != "succeeded" or review.get("status") != "accepted":
+        return False
+    for key in ("manifest_path", "run_record_path", "output_summary_path"):
+        if not _handoff_artifact_path(opencode.get(key)).exists():
+            return False
+    return _handoff_artifact_path(review.get("review_path")).exists()
+
+
+def _handoff_artifact_path(value: Any) -> Path:
+    return Path(str(value)) if isinstance(value, str) and value.strip() else Path("__missing__")
+
+
+def _metadata_is_evaluable_opencode_candidate(metadata: dict[str, Any]) -> bool:
+    provenance = metadata.get("implementation_provenance")
+    return (
+        metadata.get("implementation_mechanism") == "opencode_candidate"
+        and isinstance(provenance, dict)
+        and provenance.get("review_status") == "accepted"
+        and bool(provenance.get("task_packet_hash"))
+        and bool(provenance.get("prompt_hash"))
+        and bool(provenance.get("source_diff_hash"))
+        and bool(provenance.get("output_summary_hash"))
+    )
+
+
+def _candidate_metadata_from_source(candidate_path: Path) -> dict[str, Any]:
+    try:
+        tree = ast.parse(candidate_path.read_text(encoding="utf-8"))
+    except SyntaxError:
+        return {}
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(
+            isinstance(target, ast.Name) and target.id == "CANDIDATE_METADATA"
+            for target in node.targets
+        ):
+            continue
+        try:
+            value = ast.literal_eval(node.value)
+        except Exception:
+            return {}
+        return value if isinstance(value, dict) else {}
+    return {}
+
+
+def _optional_str(value: Any) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
 
 
 def _make_candidate_with_controller_plan(

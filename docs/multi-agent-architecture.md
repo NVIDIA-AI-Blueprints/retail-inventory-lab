@@ -278,6 +278,19 @@ NAT input IDs.
   copied accepted outputs under the task packet's `artifact_output_dir` before
   local review and evaluator handoff.
 
+### Candidate Implementation Provenance
+
+- Agent-authored candidate metadata must include `implementation_provenance`
+  before evaluation. Required fields are `task_packet_hash`, `prompt_hash`,
+  `source_diff_hash`, `output_summary_hash`, `review_status`, and
+  `accepted_rejected_reason`.
+- The metadata also records relative artifact paths for the OpenCode job
+  manifest, run record, output summary, and deterministic review record.
+- Evaluation fails closed unless the OpenCode manifest, run record, output
+  summary, copied candidate outputs, and accepted review record are present,
+  schema-valid, redaction-passed, hash-consistent, and tied to the same task
+  packet and prompt hash.
+
 ### `ReviewRecord`
 
 - Required: `schema_version`, `review_id`, `created_at`, `candidate_id`,
@@ -421,8 +434,9 @@ them additively.
   succeeded NAT traces.
 - Failure behavior: missing NAT, missing OpenCode, invalid traces, failed
   redaction, model-profile mismatch, non-allowlisted outputs, source-tree side
-  effects, invalid metadata, hidden seed leaks, or missing candidate artifacts
-  exit nonzero. Native heuristic candidate generation is not a fallback path.
+  effects, invalid metadata, hidden seed leaks, missing candidate artifacts, or
+  missing accepted deterministic review artifacts exit nonzero. Native
+  heuristic candidate generation is not a fallback path.
 
 ### `inventory-lab discover-review`
 

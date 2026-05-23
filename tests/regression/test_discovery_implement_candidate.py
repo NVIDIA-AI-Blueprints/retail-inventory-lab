@@ -320,7 +320,7 @@ def _task_packet_bundle(tmp_path: Path, config: Path):
 def _candidate_metadata(task_packet: CodingTaskPacket) -> dict[str, Any]:
     metadata = {
         "family": "direct_policy",
-        "representation": "phase4_zero_order",
+        "representation": "direct_policy",
         "policy_search_representation": "direct_policy",
         **_default_candidate_metadata(),
         "task_packet_id": task_packet.task_packet_id,

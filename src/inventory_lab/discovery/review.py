@@ -7,8 +7,10 @@ cost, reward, KPI, or final-ranking semantics.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
+import pprint
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -25,13 +27,18 @@ from inventory_lab.envs.observations import ObservationConfig
 from inventory_lab.policies.ss_policy import SSPolicy
 from inventory_lab.run import _resolve_and_validate
 
+from .artifacts import read_json_artifact, write_json_artifact
 from .candidates import build_candidate_context, load_candidate_from_ref
 from .constants import REQUIRED_REVIEW_AGENT_PROFILE
 from .models import (
+    CandidateImplementationProvenance,
     CandidateMetadata,
+    CandidateWorkspaceOutputSummary,
     CodingTaskPacket,
     FailureCategory,
     GateResult,
+    OpenCodeJobManifest,
+    OpenCodeRunRecord,
     ReviewRecord,
     ReviewRecordStatus,
 )
@@ -149,6 +156,7 @@ def run_discover_review(
             resolved_task_packet_id,
             run_dir=run_dir,
             candidate=candidate,
+            require_accepted_review=False,
         )
         if task_packet_artifact is not None:
             resolved_task_packet_id = task_packet_artifact.task_packet.task_packet_id
@@ -188,6 +196,18 @@ def run_discover_review(
         status = "blocked"
         failure_category = "simulator_invariant_failed"
         failure_reason = f"{type(exc).__name__}: {exc}"
+
+    if metadata_payload is not None and candidate_metadata is not None:
+        metadata_payload, candidate_metadata = _candidate_metadata_with_review_provenance(
+            candidate=candidate,
+            metadata=metadata_payload,
+            candidate_metadata=candidate_metadata,
+            candidate_id=candidate_id,
+            task_packet_id=resolved_task_packet_id or "legacy_direct_evaluate",
+            status=status,
+            failure_category=failure_category,
+            failure_reason=failure_reason,
+        )
 
     review_record = build_review_record(
         candidate_id=candidate_id,
@@ -448,16 +468,20 @@ def load_task_packet_provenance_artifact(
     *,
     run_dir: Path,
     candidate: str,
+    require_accepted_review: bool = True,
 ) -> TaskPacketProvenanceArtifact | None:
     """Load a referenced task packet from the evaluator run or candidate workbench."""
     if task_packet_id is None or task_packet_id == "legacy_direct_evaluate":
         return None
 
-    for path in _task_packet_candidate_paths(task_packet_id, run_dir=run_dir, candidate=candidate):
+    searched_paths = _task_packet_candidate_paths(
+        task_packet_id,
+        run_dir=run_dir,
+        candidate=candidate,
+    )
+    for path in searched_paths:
         if not path.exists():
             continue
-        from .artifacts import read_json_artifact
-
         try:
             task_packet = read_json_artifact(path, CodingTaskPacket)
         except Exception as exc:
@@ -470,8 +494,22 @@ def load_task_packet_provenance_artifact(
                 "unreproducible_artifact",
                 "task packet artifact ID does not match candidate metadata",
             )
+        metadata = _literal_candidate_metadata(candidate)
+        if _requires_opencode_handoff(metadata):
+            _validate_task_packet_opencode_artifacts(
+                task_packet,
+                task_packet_path=path,
+                run_dir=run_dir,
+                candidate=candidate,
+                require_accepted_review=require_accepted_review,
+            )
         return TaskPacketProvenanceArtifact(task_packet=task_packet, path=path)
-    return None
+    searched = [str(path) for path in searched_paths]
+    raise CandidateExecutionError(
+        "unreproducible_artifact",
+        "candidate metadata references a task packet but no task packet artifact was found: "
+        f"{searched}",
+    )
 
 
 def _task_packet_candidate_paths(
@@ -563,6 +601,471 @@ def validate_task_packet_provenance_artifact(
             "semantic_drift",
             f"candidate metadata requests mutation scope outside task packet: {extra_scope}",
         )
+    if _requires_candidate_metadata_opencode_handoff(candidate_metadata):
+        _validate_implementation_provenance_hashes(task_packet, candidate_metadata)
+
+
+def _requires_opencode_handoff(metadata: dict[str, Any]) -> bool:
+    return (
+        metadata.get("implementation_mechanism") == "opencode_candidate"
+        or metadata.get("implementation_provenance") is not None
+    )
+
+
+def _requires_candidate_metadata_opencode_handoff(
+    candidate_metadata: CandidateMetadata,
+) -> bool:
+    return (
+        candidate_metadata.implementation_mechanism == "opencode_candidate"
+        or candidate_metadata.implementation_provenance is not None
+    )
+
+
+def _validate_task_packet_opencode_artifacts(
+    task_packet: CodingTaskPacket,
+    *,
+    task_packet_path: Path,
+    run_dir: Path,
+    candidate: str,
+    require_accepted_review: bool,
+) -> None:
+    root = _opencode_artifact_root(
+        task_packet.task_packet_id,
+        task_packet_path=task_packet_path,
+        run_dir=run_dir,
+        candidate=candidate,
+    )
+    manifest_path = _required_opencode_artifact_path(
+        root,
+        "opencode/jobs",
+        f"*{task_packet.task_packet_id}*.json",
+        "OpenCodeJobManifest",
+    )
+    run_record_path = _required_opencode_artifact_path(
+        root,
+        "opencode/runs",
+        f"*{task_packet.task_packet_id}*_run.json",
+        "OpenCodeRunRecord",
+    )
+    output_summary_path = _required_opencode_artifact_path(
+        root,
+        "opencode/runs",
+        f"*{task_packet.task_packet_id}*_outputs.json",
+        "CandidateWorkspaceOutputSummary",
+    )
+
+    try:
+        manifest = read_json_artifact(manifest_path, OpenCodeJobManifest)
+        run_record = read_json_artifact(run_record_path, OpenCodeRunRecord)
+        output_summary = read_json_artifact(
+            output_summary_path,
+            CandidateWorkspaceOutputSummary,
+        )
+    except Exception as exc:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            f"OpenCode implementation artifact is invalid: {type(exc).__name__}: {exc}",
+        ) from exc
+
+    if manifest.task_packet_id != task_packet.task_packet_id:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "OpenCode job manifest task_packet_id does not match task packet",
+        )
+    if manifest.prompt_hash != task_packet.prompt_hash:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "OpenCode job manifest prompt_hash does not match task packet",
+        )
+    if manifest.redaction_status != "passed" or not manifest.output_hashes:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "OpenCode job manifest must be finalized with passed redaction and output hashes",
+        )
+    if run_record.status != "succeeded" or run_record.redaction_status != "passed":
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "OpenCode run record must be succeeded with passed redaction",
+        )
+    if run_record.task_packet_id != task_packet.task_packet_id:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "OpenCode run record task_packet_id does not match task packet",
+        )
+    if output_summary.task_packet_id != task_packet.task_packet_id:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "OpenCode output summary task_packet_id does not match task packet",
+        )
+    if output_summary.prompt_hash != task_packet.prompt_hash:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "OpenCode output summary prompt_hash does not match task packet",
+        )
+    if manifest.output_hashes != output_summary.output_hashes:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "OpenCode manifest output hashes do not match the accepted output summary",
+        )
+    candidate_path = Path(candidate)
+    if candidate_path.exists():
+        try:
+            relative_candidate = candidate_path.resolve().relative_to(root.resolve())
+        except ValueError as exc:
+            raise CandidateExecutionError(
+                "unreproducible_artifact",
+                "OpenCode candidate path is not under the implementation run directory",
+            ) from exc
+        expected_candidate = Path(task_packet.artifact_output_dir) / Path(
+            output_summary.candidate_module_path
+        )
+        if relative_candidate.as_posix() != expected_candidate.as_posix():
+            raise CandidateExecutionError(
+                "unreproducible_artifact",
+                "candidate path does not match the accepted OpenCode output summary",
+            )
+    missing_outputs = [
+        path
+        for path in output_summary.accepted_output_paths
+        if not (root / task_packet.artifact_output_dir / path).exists()
+    ]
+    if missing_outputs:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "accepted OpenCode output(s) are missing from candidate artifact dir: "
+            f"{missing_outputs}",
+        )
+    mismatched_hashes = [
+        path
+        for path in output_summary.accepted_output_paths
+        if _sha256_file(root / task_packet.artifact_output_dir / path)
+        != output_summary.output_hashes[path]
+    ]
+    if mismatched_hashes:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            f"accepted OpenCode output hash mismatch: {mismatched_hashes}",
+        )
+    if require_accepted_review:
+        _validate_required_review_artifact(
+            root=root,
+            candidate=candidate,
+            task_packet=task_packet,
+        )
+
+
+def _opencode_artifact_root(
+    task_packet_id: str,
+    *,
+    task_packet_path: Path,
+    run_dir: Path,
+    candidate: str,
+) -> Path:
+    roots = [run_dir, *_candidate_workbench_roots(Path(candidate)), task_packet_path.parents[1]]
+    for root in _unique_paths(roots):
+        if (
+            (root / "task_packets" / f"{task_packet_id}.json").exists()
+            and (root / "opencode").exists()
+        ):
+            return root
+    raise CandidateExecutionError(
+        "unreproducible_artifact",
+        "candidate task packet has no matching OpenCode implementation artifacts",
+    )
+
+
+def _required_opencode_artifact_path(
+    root: Path,
+    relative_dir: str,
+    pattern: str,
+    artifact_name: str,
+) -> Path:
+    candidates = sorted((root / relative_dir).glob(pattern))
+    if len(candidates) != 1:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            f"expected exactly one {artifact_name} under {root / relative_dir}, "
+            f"found {len(candidates)}",
+        )
+    return candidates[0]
+
+
+def _unique_paths(paths: list[Path]) -> list[Path]:
+    unique: list[Path] = []
+    seen: set[Path] = set()
+    for path in paths:
+        try:
+            resolved = path.resolve()
+        except OSError:
+            resolved = path
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        unique.append(path)
+    return unique
+
+
+def _validate_implementation_provenance_hashes(
+    task_packet: CodingTaskPacket,
+    candidate_metadata: CandidateMetadata,
+) -> None:
+    provenance = candidate_metadata.implementation_provenance
+    if provenance is None:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "OpenCode-implemented candidate metadata is missing implementation_provenance",
+        )
+    if provenance.task_packet_hash != task_packet.task_packet_hash:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "candidate implementation provenance task_packet_hash does not match task packet",
+        )
+    if provenance.prompt_hash != task_packet.prompt_hash:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "candidate implementation provenance prompt_hash does not match task packet",
+        )
+    for artifact_field in (
+        "opencode_job_manifest_path",
+        "opencode_run_record_path",
+        "output_summary_path",
+    ):
+        if getattr(provenance, artifact_field) is None:
+            raise CandidateExecutionError(
+                "unreproducible_artifact",
+                f"candidate implementation provenance missing {artifact_field}",
+            )
+
+
+def _validate_required_review_artifact(
+    *,
+    root: Path,
+    candidate: str,
+    task_packet: CodingTaskPacket,
+) -> None:
+    metadata = _literal_candidate_metadata(candidate)
+    provenance_payload = metadata.get("implementation_provenance")
+    if not isinstance(provenance_payload, dict):
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "planned OpenCode candidate metadata is missing implementation_provenance",
+        )
+    try:
+        provenance = CandidateImplementationProvenance.model_validate(provenance_payload)
+    except Exception as exc:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            f"candidate implementation provenance is invalid: {type(exc).__name__}: {exc}",
+        ) from exc
+    if provenance.review_status != "accepted":
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "planned OpenCode candidate must have accepted deterministic review before evaluation",
+        )
+    if provenance.review_record_path is None:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "accepted OpenCode candidate metadata is missing review_record_path",
+        )
+    review_path = root / provenance.review_record_path
+    try:
+        review_record = read_json_artifact(review_path, ReviewRecord)
+    except Exception as exc:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            f"review_record_path does not resolve to a valid ReviewRecord: {type(exc).__name__}",
+        ) from exc
+    if review_record.review_status != "accepted":
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "review_record_path must point to an accepted ReviewRecord",
+        )
+    if review_record.task_packet_id != task_packet.task_packet_id:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "ReviewRecord task_packet_id does not match task packet",
+        )
+
+
+def _literal_candidate_metadata(candidate: str) -> dict[str, Any]:
+    path = Path(candidate)
+    if not path.exists():
+        return {}
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except SyntaxError as exc:
+        raise CandidateExecutionError(
+            "static_check_failed",
+            f"candidate source is not parseable: {type(exc).__name__}: {exc}",
+        ) from exc
+    for node in getattr(tree, "body", []):
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(
+            isinstance(target, ast.Name) and target.id == "CANDIDATE_METADATA"
+            for target in node.targets
+        ):
+            continue
+        try:
+            value = ast.literal_eval(node.value)
+        except Exception as exc:
+            raise CandidateExecutionError(
+                "static_check_failed",
+                "CANDIDATE_METADATA must be a literal mapping for planned OpenCode provenance",
+            ) from exc
+        if not isinstance(value, dict):
+            raise CandidateExecutionError(
+                "static_check_failed",
+                "CANDIDATE_METADATA must be a mapping for planned OpenCode provenance",
+            )
+        return value
+    return {}
+
+
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _candidate_metadata_with_review_provenance(
+    *,
+    candidate: str,
+    metadata: dict[str, Any],
+    candidate_metadata: CandidateMetadata,
+    candidate_id: str,
+    task_packet_id: str,
+    status: ReviewRecordStatus,
+    failure_category: FailureCategory | None,
+    failure_reason: str | None,
+) -> tuple[dict[str, Any], CandidateMetadata]:
+    provenance = candidate_metadata.implementation_provenance
+    if provenance is None:
+        return metadata, candidate_metadata
+    reason = "accepted" if status == "accepted" else (
+        _sanitized_failure_reason(failure_category, failure_reason)
+        or "candidate failed deterministic review"
+    )
+    review_id = _review_id(candidate_id, task_packet_id)
+    updated_provenance = provenance.model_copy(
+        update={
+            "review_status": status,
+            "accepted_rejected_reason": reason,
+            "review_record_path": (Path("reviews") / f"{review_id}.json").as_posix(),
+        }
+    )
+    updated_metadata = dict(metadata)
+    updated_metadata["implementation_provenance"] = updated_provenance.model_dump(mode="json")
+    _write_candidate_metadata_payload(candidate, updated_metadata)
+    _refresh_review_metadata_output_hashes(
+        candidate=candidate,
+        task_packet_id=task_packet_id,
+        metadata=updated_metadata,
+    )
+    return updated_metadata, CandidateMetadata.model_validate(updated_metadata)
+
+
+def _write_candidate_metadata_payload(candidate: str, metadata: dict[str, Any]) -> None:
+    path = Path(candidate)
+    if not path.exists():
+        return
+    source = path.read_text(encoding="utf-8")
+    assignment = f"CANDIDATE_METADATA = {pprint.pformat(metadata, sort_dicts=True)}\n"
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        path.write_text(f"{source.rstrip()}\n\n{assignment}", encoding="utf-8")
+    else:
+        lines = source.splitlines(keepends=True)
+        for node in getattr(tree, "body", []):
+            if not isinstance(node, ast.Assign):
+                continue
+            if not any(
+                isinstance(target, ast.Name) and target.id == "CANDIDATE_METADATA"
+                for target in node.targets
+            ):
+                continue
+            lines[node.lineno - 1 : getattr(node, "end_lineno", node.lineno)] = [
+                assignment
+            ]
+            path.write_text("".join(lines), encoding="utf-8")
+            break
+        else:
+            path.write_text(f"{source.rstrip()}\n\n{assignment}", encoding="utf-8")
+
+    metadata_path = path.with_name("candidate_metadata.json")
+    if metadata_path.exists():
+        metadata_path.write_text(
+            json.dumps(metadata, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+
+
+def _refresh_review_metadata_output_hashes(
+    *,
+    candidate: str,
+    task_packet_id: str,
+    metadata: dict[str, Any],
+) -> None:
+    """Refresh OpenCode output hashes after review annotates candidate metadata."""
+    if task_packet_id == "legacy_direct_evaluate" or not _requires_opencode_handoff(metadata):
+        return
+    root = _candidate_opencode_root(Path(candidate), task_packet_id)
+    if root is None:
+        return
+    try:
+        manifest_path = _required_opencode_artifact_path(
+            root,
+            "opencode/jobs",
+            f"*{task_packet_id}*.json",
+            "OpenCodeJobManifest",
+        )
+        run_record_path = _required_opencode_artifact_path(
+            root,
+            "opencode/runs",
+            f"*{task_packet_id}*_run.json",
+            "OpenCodeRunRecord",
+        )
+        output_summary_path = _required_opencode_artifact_path(
+            root,
+            "opencode/runs",
+            f"*{task_packet_id}*_outputs.json",
+            "CandidateWorkspaceOutputSummary",
+        )
+        manifest = read_json_artifact(manifest_path, OpenCodeJobManifest)
+        run_record = read_json_artifact(run_record_path, OpenCodeRunRecord)
+        output_summary = read_json_artifact(
+            output_summary_path,
+            CandidateWorkspaceOutputSummary,
+        )
+    except Exception:
+        return
+    artifact_output_dir = Path(
+        str(metadata.get("artifact_output_dir") or f"candidates/{task_packet_id}")
+    )
+    refreshed_hashes = {
+        path: _sha256_file(root / artifact_output_dir / path)
+        for path in output_summary.accepted_output_paths
+        if (root / artifact_output_dir / path).exists()
+    }
+    if set(refreshed_hashes) != set(output_summary.accepted_output_paths):
+        return
+    output_summary = output_summary.model_copy(update={"output_hashes": refreshed_hashes})
+    run_record = run_record.model_copy(
+        update={"output_hashes": refreshed_hashes, "output_summary": output_summary}
+    )
+    manifest = manifest.model_copy(update={"output_hashes": refreshed_hashes})
+    write_json_artifact(output_summary_path, output_summary)
+    write_json_artifact(run_record_path, run_record)
+    write_json_artifact(manifest_path, manifest)
+
+
+def _candidate_opencode_root(candidate_path: Path, task_packet_id: str) -> Path | None:
+    for root in _unique_paths(_candidate_workbench_roots(candidate_path)):
+        if (
+            (root / "task_packets" / f"{task_packet_id}.json").exists()
+            and (root / "opencode").exists()
+        ):
+            return root
+    return None
 
 
 def _validate_task_packet_hash(task_packet: CodingTaskPacket) -> None:

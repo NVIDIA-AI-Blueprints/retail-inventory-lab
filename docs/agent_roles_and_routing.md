@@ -159,6 +159,13 @@ candidate-local files in that workspace only. It is not a simulator,
 evaluator, baseline, KPI, seed, graph/config, reward, cost, rollout, or
 promotion authority.
 
+Planned non-smoke candidates may reach evaluation only after the accepted
+OpenCode job manifest, OpenCode run record, candidate workspace output summary,
+copied candidate outputs, and deterministic review record are present and
+hash-consistent. Candidate metadata records task-packet, prompt, source-diff,
+output-summary, and review-status provenance; missing or rejected provenance is
+a hard evaluator failure, not a fallback to native template generation.
+
 For detailed NAT architecture diagrams, artifact schemas, CLI handoff shape,
 and config integration notes, see `docs/multi-agent-architecture.md`. This file
 remains the canonical source for agent policy, model routing, and NAT/OpenCode

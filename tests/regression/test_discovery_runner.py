@@ -13,6 +13,7 @@ import yaml
 
 from inventory_lab.discovery.evaluator import DiscoveryEvaluateResult, load_discovery_config
 from inventory_lab.discovery.models import (
+    BaselineComparison,
     CandidateBudgets,
     CandidateHashes,
     CandidateLineage,
@@ -35,6 +36,12 @@ from tests.regression.test_discovery_nat_config import MockNatExecutor
 def _write_yaml(path: Path, payload: dict) -> Path:
     path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
     return path
+
+
+def _run_artifact_path(run_dir: Path, value: str | None) -> Path:
+    assert value is not None
+    path = Path(value)
+    return path if path.is_absolute() else run_dir / path
 
 
 def _seed_bundle(
@@ -170,6 +177,34 @@ def _discovery_config(
     return _write_yaml(tmp_path / f"discovery_{scenario}_runner.yaml", raw)
 
 
+def _fake_metrics(sequence: int) -> dict[str, float]:
+    value = float(sequence)
+    return {
+        "mean_total_cost": value,
+        "std_total_cost": 0.0,
+        "fill_rate": 1.0,
+        "service_level": 1.0,
+        "lost_sales": 0.0,
+        "inventory_turns": 1.0,
+        "working_capital": value,
+        "runtime_sec": 0.0,
+        "peak_memory_bytes": 0.0,
+        "var_95": value,
+        "cvar_95": value,
+    }
+
+
+def _fake_baseline_comparisons(sequence: int) -> list[BaselineComparison]:
+    return [
+        BaselineComparison(
+            baseline_id="fake_ss_baseline",
+            delta_mean_total_cost=float(sequence),
+            percent_delta_mean_total_cost=0.0,
+            common_random_numbers=True,
+        )
+    ]
+
+
 class _FakeEvaluator:
     def __init__(self) -> None:
         self.calls: list[str] = []
@@ -193,14 +228,8 @@ class _FakeEvaluator:
         score = DiscoveryScore(
             candidate_id=f"eval_{sequence:04d}",
             status="passed",
-            metrics={
-                "mean_total_cost": float(sequence),
-                "std_total_cost": 0.0,
-                "fill_rate": 1.0,
-                "service_level": 1.0,
-                "var_95": float(sequence),
-                "cvar_95": float(sequence),
-            },
+            metrics=_fake_metrics(sequence),
+            baseline_comparisons=_fake_baseline_comparisons(sequence),
             seed_split="search",
             scenario="baseline_structure",
             runtime_sec=0.0,
@@ -328,7 +357,8 @@ class _ConcurrentFakeEvaluator:
             score = DiscoveryScore(
                 candidate_id=f"eval_{sequence:04d}",
                 status="failed" if failed else "passed",
-                metrics={} if failed else {"mean_total_cost": float(sequence)},
+                metrics=_fake_metrics(sequence),
+                baseline_comparisons=_fake_baseline_comparisons(sequence),
                 seed_split="search",
                 scenario="baseline_structure",
                 failure_category="timeout" if failed else None,
@@ -704,7 +734,11 @@ def test_runner_single_gate_promotion_request_stores_promotion_score(
     assert evaluator.cascade_values == [False]
     candidate = result.nodes[0]
     assert candidate.score_path is not None
-    score = json.loads(Path(candidate.score_path).read_text(encoding="utf-8"))
+    score = json.loads(
+        _run_artifact_path(result.run_dir, candidate.score_path).read_text(
+            encoding="utf-8"
+        )
+    )
     assert score["seed_split"] == "promotion"
 
     controller = json.loads(result.search_controller_path.read_text(encoding="utf-8"))
@@ -792,7 +826,11 @@ def test_runner_process_pool_carries_single_gate_mode(tmp_path: Path) -> None:
     assert throughput["execution"]["executor_type"] == "process"
     assert len(result.nodes) == 1
     assert result.nodes[0].score_path is not None
-    score = json.loads(Path(result.nodes[0].score_path).read_text(encoding="utf-8"))
+    score = json.loads(
+        _run_artifact_path(result.run_dir, result.nodes[0].score_path).read_text(
+            encoding="utf-8"
+        )
+    )
     assert score["seed_split"] == "promotion"
     manifest_path = Path(result.nodes[0].run_dir or "") / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -891,7 +929,11 @@ def test_runner_resume_uses_selector_combination_artifacts_for_new_candidates(
     for node in new_nodes:
         assert node.candidate_record_path is not None
         record = CandidateRecord.model_validate(
-            json.loads(Path(node.candidate_record_path).read_text(encoding="utf-8"))
+            json.loads(
+                _run_artifact_path(resumed.run_dir, node.candidate_record_path).read_text(
+                    encoding="utf-8"
+                )
+            )
         )
         assert record.idea_ids == node.idea_ids
         assert record.selector_decision_id == node.selector_decision_id
@@ -1006,7 +1048,9 @@ def test_runner_ts1_action_scale_probe_template_smoke_rollout(tmp_path: Path) ->
     assert all(node.status == "passed" for node in template_nodes)
     for node in template_nodes:
         assert node.score_path is not None
-        score = json.loads(Path(node.score_path).read_text(encoding="utf-8"))
+        score = json.loads(
+            _run_artifact_path(result.run_dir, node.score_path).read_text(encoding="utf-8")
+        )
         assert score["status"] == "passed"
         assert score["artifacts"]["ts1_readiness"].endswith("ts1_readiness.json")
 

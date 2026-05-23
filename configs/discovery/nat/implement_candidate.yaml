@@ -40,9 +40,13 @@ general:
   fail_closed_conditions:
     - missing_nat_runtime
     - missing_opencode_job_manifest
+    - missing_opencode_run_record
+    - missing_candidate_workspace_output_summary
+    - missing_review_record
     - failed_trace
     - failed_redaction
     - hidden_seed_leak
+    - output_hash_mismatch
     - simulator_or_evaluator_mutation_request
 eval:
   required_trace_records:
