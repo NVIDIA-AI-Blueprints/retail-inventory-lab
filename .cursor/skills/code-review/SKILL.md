@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: Run an evidence-grounded inventory-lab code review for governance alignment, discovery/evaluator contracts, simulator semantics, GPU hot paths, tests, artifacts, and bloat. Use when the user asks for code review, review findings, /code-review parity, or a broad diff audit.
+description: Run an evidence-grounded senior-quality inventory-lab code review for governance alignment, discovery/evaluator contracts, simulator semantics, GPU hot paths, tests, artifacts, root causes, and bloat. Use when the user asks for code review, review findings, /code-review parity, a broad diff audit, or implement-whole-plan final branch review.
 ---
 
 # Code Review
@@ -10,6 +10,13 @@ GPU compliance, test adequacy, artifact reproducibility, and unnecessary bloat.
 Do not implement fixes. This workflow is the authoritative body for the Claude
 `/code-review` command. It can run at any time; `PLAN.md` is review context, not
 an execution gate.
+
+This review must identify root-cause issues, not only symptoms. Every actionable
+finding must propose a senior-developer-quality fix that addresses the owning
+contract, data model, API boundary, validation gap, or workflow failure. Do not
+recommend bandaid fixes such as loosening tests, suppressing errors, adding
+special cases for one command path, silently dropping invalid data, widening
+permissions, or changing docs to hide a real behavioral defect.
 
 ## Step 0. Load governing context and set scope
 
@@ -22,6 +29,18 @@ Record the roadmap marker and discovery target from `PLAN.md` so findings can
 distinguish real regressions from unimplemented roadmap items. Do not use
 roadmap status as a review gate; start and finish lifecycle work is handled by
 `start-phase` and `finish-phase`.
+
+Use senior-quality git workflow:
+
+- Run `git status -sb` before review and record dirty files.
+- Do not modify code or implementation files. The only allowed write is
+  creating or updating `code-review.md`. Do not stage, commit, push, merge,
+  stash, reset, or revert files.
+- If reviewing a branch, prefer a diff against the branch base or upstream
+  default branch. Review the full current-branch diff, not only the last commit.
+- Treat unrelated dirty files as scope risks. Call them out instead of assuming
+  they belong to the review.
+- Cite the exact diff base and branch in `code-review.md`.
 
 Default scope is:
 
@@ -42,6 +61,10 @@ User arguments may override the default. Accept any of:
   `src/inventory_lab/discovery/`, `src/inventory_lab/config/discovery.py`,
   `configs/discovery/`, `tests/regression/test_discovery_*.py`, the CLI entry point, and
   `docs/algorithmic-discovery/discovery-subsystem.md`.
+- `--whole-plan-final` - review the current branch diff after all `PLAN.md`
+  phases have completed. Resolve the diff base from the whole-plan coordinator
+  when provided; otherwise use the merge base with `origin/main` or the remote
+  default branch.
 
 If arguments are empty, use the full default scope. Record the resolved scope
 explicitly so the report header can cite it.
@@ -50,6 +73,7 @@ Capture for the reproducibility header:
 
 - `git rev-parse --short HEAD`
 - `git rev-parse --abbrev-ref HEAD`
+- `git status -sb`
 - diff base if `--diff` was supplied
 - roadmap context from `PLAN.md`
 - count of files in scope
@@ -73,6 +97,7 @@ If a diff base was supplied, also run:
 
 ```bash
 git diff --stat <base>...HEAD
+git diff --name-status <base>...HEAD
 ```
 
 Auto-promote tooling failures into findings:
@@ -131,6 +156,13 @@ line numbers and unsupported findings.
   not real violations.
 - **Classification.** Only now assign severity using the ladder below. Every
   cited line in a final finding must have been read during verification.
+
+For each real violation, identify the root cause before writing the finding.
+Root causes should name the durable failure mode, for example: missing typed
+contract, incorrect source of truth, incomplete propagation through serial and
+parallel execution paths, hidden state, seed-boundary leak, artifact/hash
+contract mismatch, validation gap, or docs/workflow drift. If the root cause is
+unclear, record an open question instead of guessing.
 
 Useful discovery searches include:
 
@@ -220,6 +252,7 @@ evidence:
   <file>:<line> - <verbatim snippet>
   <file>:<line> - <verbatim snippet>
 risk: <one sentence>
+root cause: <durable failure mode, not just symptom>
 fix:
 - old line
 + new line
@@ -291,6 +324,7 @@ findings>
 - **Evidence:**
   - `<file>:<line>` - <snippet>
 - **Risk:** <one sentence>
+- **Root cause:** <durable failure mode, not just symptom>
 - **Suggested fix:**
 ```diff
 - old
@@ -322,9 +356,15 @@ Rules for the file:
 - Every cited line must have been read during verification.
 - Every suggested fix must be a `diff` block or concrete pseudocode.
 - Every HIGH or MEDIUM finding must include a governance/spec trace.
+- Every actionable finding must include a `Root cause` and a senior-quality
+  `Suggested fix` that addresses that root cause. NIT findings may use a brief
+  root cause when the issue is simple.
 - Note when a finding is specific to discovery evaluator contracts, seed
   visibility, artifact schema, scaled-topology coverage, config wiring, or
   test-command drift so `/code-fix` can validate the right scenario.
+- Reject bandaid fixes explicitly when relevant. If a tempting quick fix would
+  suppress the symptom without fixing the root cause, name it under the
+  suggested fix as something `/code-fix` must avoid.
 - When reporting phase-number naming drift, list the exact old names and proposed
   semantic replacements. Say whether persisted artifact compatibility is required
   or whether `/code-fix` should rename writer keys and update tests outright.

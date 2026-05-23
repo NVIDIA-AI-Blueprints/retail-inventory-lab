@@ -1,6 +1,6 @@
 ---
 name: implement-whole-plan
-description: Implement every phase in PLAN.md in sequence by spawning one sub-agent per phase. Use when the user invokes `/implement-whole-plan` or asks to execute the whole inventory-lab plan phase-by-phase with start-phase and finish-phase validation.
+description: Implement every phase in PLAN.md in sequence by spawning one sub-agent per phase, then run code-review on the current branch diff and code-fix for senior-quality root-cause fixes. Use when the user invokes `/implement-whole-plan` or asks to execute the whole inventory-lab plan phase-by-phase with start-phase, finish-phase, final review, and fix validation.
 disable-model-invocation: true
 ---
 
@@ -8,7 +8,9 @@ disable-model-invocation: true
 
 Run the complete `PLAN.md` roadmap without collapsing phase boundaries. The
 parent agent is only the coordinator; each phase is implemented and validated by
-one fresh sub-agent.
+one fresh sub-agent. After all phases are complete, run a final current-branch
+diff review with `code-review` and implement actionable senior-quality fixes
+with `code-fix` before the final report.
 
 ## User Intent
 
@@ -19,8 +21,9 @@ This skill implements this workflow:
 ## Coordinator Rules
 
 - Read `docs/agent_governance.md`, `.cursor/skills/start-phase/SKILL.md`,
-  `.cursor/skills/finish-phase/SKILL.md`, and `PLAN.md` before launching any
-  sub-agent.
+  `.cursor/skills/finish-phase/SKILL.md`,
+  `.cursor/skills/code-review/SKILL.md`, `.cursor/skills/code-fix/SKILL.md`,
+  and `PLAN.md` before launching any sub-agent.
 - Never run phase sub-agents in parallel. Launch the next sub-agent only after
   the previous one reports a completed phase with passing finish-phase checks.
 - Use one fresh foreground `generalPurpose` sub-agent per phase. Do not resume a
@@ -29,6 +32,9 @@ This skill implements this workflow:
   phases sequentially and to create parent-owned local checkpoint commits after
   each completed phase, unless the user explicitly disables commits. Give each
   sub-agent explicit approval for only its assigned phase.
+- Treat the request as approval to run the final `code-review` and `code-fix`
+  workflows after all phases complete. These workflows must review and fix the
+  current branch diff before final reporting.
 - The parent coordinator owns git. Sub-agents may inspect git state but must not
   stage, commit, push, create PRs, merge, stash, rebase, reset, or revert files.
 - Do not push, create PRs, merge, or revert unrelated user changes unless the
@@ -51,7 +57,11 @@ Before launching the first phase sub-agent:
    plan branch such as `implement-plan-<short-title>`.
 4. If already on a non-main branch, confirm the branch is intended for this
    whole-plan implementation.
-5. Treat phase checkpoint commits as approved by the whole-plan request unless
+5. Record the whole-plan review base before the first phase begins. Prefer the
+   branch-point commit with the upstream default branch, for example
+   `git merge-base HEAD origin/main`; if unavailable, record the current `HEAD`.
+   The final review must use this base to inspect the full current-branch diff.
+6. Treat phase checkpoint commits as approved by the whole-plan request unless
    the user explicitly says not to commit. If commits are disabled, use
    non-commit checkpoint mode: after each phase, record the phase-owned file
    list, diff stat, validation evidence, and proposed commit message, then
@@ -179,18 +189,57 @@ If the phase is `BLOCKED`, validation failed, acceptance evidence is incomplete,
 or `PLAN.md` does not reflect the expected phase boundary, stop and ask the user.
 Do not launch the next phase.
 
-## Step 4. Continue Or Finish
+## Step 4. Continue Phases
 
 If there are more phases after the completed phase, launch a new sub-agent for
 the next phase using Step 2. Repeat until every phase from the current phase
 through the end of `PLAN.md` is complete.
+
+## Step 5. Final Branch Review And Fix Loop
+
+After every phase in scope is complete and checkpointed, run one final
+senior-quality review/fix pass before the final report:
+
+1. Re-read `.cursor/skills/code-review/SKILL.md` and
+   `.cursor/skills/code-fix/SKILL.md`.
+2. Run `git status -sb`, `git diff --stat <review-base>...HEAD`, and
+   `git diff --name-status <review-base>...HEAD`.
+3. Run the `code-review` workflow in whole-plan final mode against the current
+   branch diff, for example `--whole-plan-final --diff <review-base>`. The
+   review must inspect the full current branch diff, identify root causes,
+   propose senior-developer-quality fixes, and reject bandaid fixes.
+4. If `code-review.md` has actionable HIGH, MEDIUM, or NIT findings, run the
+   `code-fix` workflow. The fix pass must repair root causes across the owning
+   contract or workflow boundary, preserve simulator and seed semantics, avoid
+   bandaids, run targeted validation, and update `code-review.md` statuses.
+5. If `code-fix` changed code, rerun at least:
+   - `uv run python -m pytest --collect-only -q`
+   - `uv run python -m ruff check src/ tests/`
+   - one targeted validation command for the changed surface
+6. Rerun `code-review` once against the same branch diff after fixes. If new
+   actionable findings remain, either run one additional `code-fix` pass when
+   the fixes are clearly bounded, or stop and ask the user if the remaining
+   issues require broader design or modeling decisions.
+7. Apply the same parent-owned git discipline as phase checkpoints. If commits
+   are approved, stage only final review/fix files and create a separate commit
+   such as `final review: address whole-plan findings`. If commits are disabled,
+   record the final review/fix diff stat and validation evidence without
+   staging.
+
+Do not push, create PRs, merge, or delete branches during final review unless
+the user explicitly requested it.
+
+## Step 6. Finish
 
 When all phases are complete, present a short final report:
 
 - Phases completed.
 - Phase checkpoint commits, if created.
 - Non-commit checkpoint evidence, if commits were disabled.
+- Final code-review result and `code-fix` status counts.
+- Final review/fix commit hash, if created.
 - Validation highlights per phase.
+- Validation highlights from the final review/fix pass.
 - Files or surfaces changed at a high level.
 - Any residual risks, deferred items, or user decisions still needed.
 

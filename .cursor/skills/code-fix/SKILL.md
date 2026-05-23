@@ -1,6 +1,6 @@
 ---
 name: code-fix
-description: Implement HIGH, MEDIUM, and NIT findings from inventory-lab code-review.md with safeguards for discovery/evaluator work, simulator semantics, GPU hot paths, tests, artifacts, and roadmap alignment. Use when the user asks to fix review findings, run /code-fix parity, or address a generated code review audit.
+description: Implement senior-quality root-cause fixes for HIGH, MEDIUM, and NIT findings from inventory-lab code-review.md with safeguards for discovery/evaluator work, simulator semantics, GPU hot paths, tests, artifacts, git workflow, and roadmap alignment. Use when the user asks to fix review findings, run /code-fix parity, address a generated code review audit, or complete implement-whole-plan final review fixes.
 ---
 
 # Code Fix
@@ -9,6 +9,13 @@ Read `code-review.md` and implement HIGH, MEDIUM, and NIT fixes. Do not commit
 changes unless explicitly asked. This workflow is the authoritative body for the
 Claude `/code-fix` command. It can run at any time; `PLAN.md` is roadmap
 context, not an execution gate.
+
+Fix root causes, not symptoms. A valid fix should repair the owning contract,
+data model, API boundary, execution path, validation gap, or workflow rule that
+caused the finding. Avoid bandaids such as loosening assertions, deleting tests,
+catching and ignoring errors, silently dropping invalid artifacts, adding
+one-off command-path special cases, widening permissions, or changing docs to
+make a defect appear intentional.
 
 ## Step 1. Load governing context
 
@@ -24,6 +31,17 @@ If `code-review.md` does not exist, stop immediately and tell the user:
 Record the roadmap context from `PLAN.md`, but do not use roadmap status as a
 fix gate. Start and finish lifecycle work is handled by the `start-phase` and
 `finish-phase` workflows.
+
+Use senior-quality git workflow:
+
+- Run `git status -sb` before editing and record dirty files.
+- Preserve unrelated user changes. Do not stage, commit, push, merge, stash,
+  reset, or revert unless the user explicitly requested that exact operation.
+- Before editing a file with existing local changes, read the relevant diff and
+  work with it instead of overwriting it.
+- Stage only intended files when a user explicitly requests a commit.
+- Run targeted validation before any requested commit, and include validation
+  evidence in the final response or commit/PR body when applicable.
 
 Read additional docs according to the findings:
 
@@ -74,13 +92,23 @@ otherwise mark it `DEFERRED` with the missing scope. If a finding is a modeling
 proposal, do not implement it unless the user explicitly approved simulator
 modeling work.
 
+For every actionable finding, extract the review's `Root cause`. If the root
+cause is missing or too vague to guide a durable fix, inspect the code and docs
+until you can state it. If you still cannot identify a root cause, mark the
+finding `DEFERRED` with the missing evidence rather than applying a speculative
+or cosmetic patch.
+
 ## Step 3. Plan fixes before editing
 
 For each actionable finding, write a short local plan before editing:
 
 - Governance/spec trace from `code-review.md`.
+- Root cause from `code-review.md`, corrected if deeper inspection shows a more
+  accurate cause.
 - Files expected to change.
-- Smallest behavior change that resolves the finding.
+- Senior-quality fix strategy that resolves the root cause across all relevant
+  call paths, not just the observed failing case.
+- Bandaid fixes explicitly avoided.
 - Validation command or artifact check that will prove the fix.
 
 Use the following domain checks:
@@ -127,7 +155,7 @@ discovery, GPU, seed, artifact, or wrapper rules.
 
 For each fix:
 
-1. Make the smallest change that resolves the finding.
+1. Make the smallest coherent change that resolves the root cause.
 2. Preserve repo naming decisions: discovery is the implementation namespace;
    retired pre-discovery namespace names are compatibility pointers only.
 3. Do not broaden candidate import permissions, prompt context, filesystem
@@ -137,6 +165,10 @@ For each fix:
 5. Keep rollout and candidate `act()` hot paths GPU-native.
 6. Prefer existing config models, serializers, CLI patterns, and test fixtures.
 7. Leave unrelated user changes untouched.
+8. Update tests at the same contract boundary as the fix. Do not weaken tests to
+   match broken behavior.
+9. Remove temporary compatibility or one-off branches unless they are required
+   for a documented public contract.
 
 ## Step 5. Run validation
 

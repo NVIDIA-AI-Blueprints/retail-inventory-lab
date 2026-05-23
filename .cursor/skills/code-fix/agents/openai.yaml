@@ -1,4 +1,4 @@
 interface:
   display_name: "Code Fix"
-  short_description: "Fix HIGH and MEDIUM review findings with simulator safeguards."
-  default_prompt: "Use $code-fix to fix HIGH and MEDIUM findings from code-review.md."
+  short_description: "Fix review findings at the root cause with safeguards."
+  default_prompt: "Use $code-fix to implement senior-quality root-cause fixes for findings from code-review.md."
