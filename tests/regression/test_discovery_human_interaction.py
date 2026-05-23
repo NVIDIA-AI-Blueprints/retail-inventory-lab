@@ -238,7 +238,7 @@ def _discovery_config(tmp_path: Path) -> Path:
             },
             "candidate": {
                 "family": "direct_policy",
-                "representations": ["centralized_mlp", "gnn_policy"],
+                "representations": ["direct_policy"],
                 "action_shape": "(B, 37)",
                 "allowed_imports": ["torch"],
                 "mutation_scope": ["candidate_policy", "candidate_config"],

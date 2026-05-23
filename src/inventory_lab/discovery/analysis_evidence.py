@@ -217,8 +217,7 @@ class AnalysisEvidenceMemory:
             evidence_pack_path=path,
             evidence_pack_artifact_id=_ANALYSIS_EVIDENCE_ARTIFACT_ID.as_posix(),
             budget_report={
-                name: report.model_dump(mode="json")
-                for name, report in pack.budget_report.items()
+                name: report.model_dump(mode="json") for name, report in pack.budget_report.items()
             },
         )
 
@@ -468,8 +467,7 @@ class AnalysisEvidenceMemory:
             truncation_reason = _append_reason(truncation_reason, "max_bytes")
         return DiscoveryContextBudgetReport(
             max_items=(
-                self.analysis_findings_budget.max_items
-                + self.recent_attempts_budget.max_items
+                self.analysis_findings_budget.max_items + self.recent_attempts_budget.max_items
             ),
             max_chars_per_item=max(
                 self.analysis_findings_budget.max_chars_per_item,
@@ -517,9 +515,7 @@ class AnalysisEvidenceMemory:
             report["emitted_bytes"] = sum(_json_size(entry)[1] for entry in section["entries"])
             reason = report.get("truncation_reason")
             report["truncation_reason"] = (
-                f"{reason},pack_size"
-                if reason and "pack_size" not in reason
-                else "pack_size"
+                f"{reason},pack_size" if reason and "pack_size" not in reason else "pack_size"
             )
             included_count = _pack_included_count(payload)
             payload = self._finalize_pack_budget_and_hash(
@@ -811,13 +807,17 @@ def _prune_source_refs_to_entries(payload: dict[str, Any]) -> None:
     for ref in payload.get("source_artifact_refs", []):
         kind = str(ref.get("kind"))
         path = str(ref.get("path"))
-        if kind in {
-            "candidate_store",
-            "run_summary",
-            "experiment_tree",
-            "solution_database",
-            "solution_database_index",
-        } or path in allowed_paths:
+        if (
+            kind
+            in {
+                "candidate_store",
+                "run_summary",
+                "experiment_tree",
+                "solution_database",
+                "solution_database_index",
+            }
+            or path in allowed_paths
+        ):
             retained_refs.append(ref)
     payload["source_artifact_refs"] = retained_refs
     payload["redaction_audit"]["scanned_artifact_paths"] = sorted(
@@ -953,8 +953,7 @@ def _assert_source_artifact_is_redacted(path: Path, *, hidden_seed_ids: tuple[in
     leaked = find_seed_id_leaks(payload, hidden_seed_ids)
     if leaked:
         raise ValueError(
-            "analysis evidence source artifact leaked hidden promotion seed IDs: "
-            f"{path}"
+            f"analysis evidence source artifact leaked hidden promotion seed IDs: {path}"
         )
 
 
@@ -998,8 +997,7 @@ def _truncate_text(text: str, limit: int) -> str:
 def _redact_hidden_details(payload: Any, hidden_seed_ids: Iterable[int]) -> Any:
     if isinstance(payload, dict):
         return {
-            key: _redact_hidden_details(value, hidden_seed_ids)
-            for key, value in payload.items()
+            key: _redact_hidden_details(value, hidden_seed_ids) for key, value in payload.items()
         }
     if isinstance(payload, list):
         return [_redact_hidden_details(value, hidden_seed_ids) for value in payload]

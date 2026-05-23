@@ -247,9 +247,7 @@ class SingleReportNatExecutor:
             output_artifact_ids=output_artifact_ids,
             analysis_report={
                 "candidate_id": candidate_id,
-                "prose_summary": (
-                    f"NAT prose claims {candidate_id} is a promotion-ready winner."
-                ),
+                "prose_summary": (f"NAT prose claims {candidate_id} is a promotion-ready winner."),
                 "mechanism_interpretation": "NAT-authored mechanism interpretation.",
                 "risk_wording": ["search split only"],
             },
@@ -408,10 +406,7 @@ def test_analysis_evidence_legacy_artifact_paths_normalize_to_run_relative_refs(
     assert set(pack.redaction_audit.scanned_artifact_paths) == {
         ref.path for ref in pack.source_artifact_refs
     }
-    assert all(
-        not ref.path.startswith("artifacts/discovery/")
-        for ref in pack.source_artifact_refs
-    )
+    assert all(not ref.path.startswith("artifacts/discovery/") for ref in pack.source_artifact_refs)
 
 
 def test_analysis_evidence_missing_baseline_anchor_fails_closed(tmp_path: Path) -> None:

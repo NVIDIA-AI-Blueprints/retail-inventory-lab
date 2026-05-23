@@ -254,8 +254,10 @@ def _score_payload_has_stress_evidence(payload: dict[str, Any]) -> bool:
         return False
     return any(
         isinstance(gate, dict)
-        and ("ts2" in str(gate.get("name", "")).lower()
-             or "stress" in str(gate.get("name", "")).lower())
+        and (
+            "ts2" in str(gate.get("name", "")).lower()
+            or "stress" in str(gate.get("name", "")).lower()
+        )
         for gate in gates
     )
 

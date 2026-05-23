@@ -158,9 +158,7 @@ _KNOWN_ACTION_DIMS = {
     "test_structure_1": 375,
     "test_structure_2": 7740,
 }
-_NEURAL_POLICY_REPRESENTATIONS = frozenset(
-    {"centralized_mlp", "decentralized_mlp", "gnn_policy"}
-)
+_NEURAL_POLICY_REPRESENTATIONS = frozenset({"centralized_mlp", "decentralized_mlp", "gnn_policy"})
 _SMOKE_ONLY_REPRESENTATIONS = frozenset({"smoke_template", "action_scale_probe"})
 _SMOKE_IMPLEMENTATION_MECHANISMS = frozenset({"smoke_template", "action_scale_probe"})
 _NEURAL_IMPLEMENTATION_MECHANISMS = frozenset(
@@ -295,9 +293,7 @@ class DiscoveryCandidateConfig(BaseModel):
             if len(set(normalized)) != len(normalized):
                 raise ValueError("policy_search_representations entries must be unique")
             self.policy_search_representations = normalized
-        smoke_representations = set(self.representations).intersection(
-            _SMOKE_ONLY_REPRESENTATIONS
-        )
+        smoke_representations = set(self.representations).intersection(_SMOKE_ONLY_REPRESENTATIONS)
         neural_representations = (
             set(self.representations).union(self.policy_search_representations)
         ).intersection(_NEURAL_POLICY_REPRESENTATIONS)
@@ -667,9 +663,7 @@ class DiscoveryTrainableStageConfig(BaseModel):
         if self.evidence_tier == "smoke" and self.ranking_eligible:
             raise ValueError("smoke trainable stages cannot be ranking_eligible")
         if self.evidence_tier in {"ranking", "promotion"} and not self.ranking_eligible:
-            raise ValueError(
-                "ranking and promotion trainable stages must be ranking_eligible"
-            )
+            raise ValueError("ranking and promotion trainable stages must be ranking_eligible")
         return self
 
 
@@ -728,16 +722,12 @@ class DiscoveryBaselineEvidenceConfig(BaseModel):
         if self.evidence_tier == "smoke" and self.ranking_eligible:
             raise ValueError("smoke baseline evidence cannot be ranking_eligible")
         if self.evidence_tier in {"ranking", "promotion"} and not self.ranking_eligible:
-            raise ValueError(
-                "ranking and promotion baseline evidence must be ranking_eligible"
-            )
+            raise ValueError("ranking and promotion baseline evidence must be ranking_eligible")
         if self.gate_name == "baseline_smoke" and (
             self.ranking_eligible
             or self.candidate_context_role != "non_ranking_smoke_wiring_evidence"
         ):
-            raise ValueError(
-                "baseline_smoke must remain non-ranking smoke wiring evidence"
-            )
+            raise ValueError("baseline_smoke must remain non-ranking smoke wiring evidence")
         return self
 
 
@@ -972,18 +962,14 @@ class DiscoveryConfig(BaseModel):
     gates: list[DiscoveryGateConfig]
     cascade: DiscoveryCascadeConfig = Field(default_factory=DiscoveryCascadeConfig)
     scoring: DiscoveryScoringConfig = Field(default_factory=DiscoveryScoringConfig)
-    baseline_evidence: dict[str, DiscoveryBaselineEvidenceConfig] = Field(
-        default_factory=dict
-    )
+    baseline_evidence: dict[str, DiscoveryBaselineEvidenceConfig] = Field(default_factory=dict)
     trainable: DiscoveryTrainableConfig = Field(default_factory=DiscoveryTrainableConfig)
     automation: DiscoveryAutomationConfig = Field(default_factory=DiscoveryAutomationConfig)
     context_budgets: dict[str, DiscoveryContextBudgetConfig] = Field(
         default_factory=_default_context_budgets
     )
     nat: DiscoveryNatConfig | None = None
-    ts1_readiness: DiscoveryTs1ReadinessConfig = Field(
-        default_factory=DiscoveryTs1ReadinessConfig
-    )
+    ts1_readiness: DiscoveryTs1ReadinessConfig = Field(default_factory=DiscoveryTs1ReadinessConfig)
     notes: Any | None = None
 
     @field_validator("gates")
@@ -1062,21 +1048,21 @@ class DiscoveryConfig(BaseModel):
             gates_by_name = {gate.name: gate for gate in self.gates}
             for key, evidence in self.baseline_evidence.items():
                 if key != evidence.gate_name:
-                    raise ValueError(
-                        "baseline_evidence entries must be keyed by their gate_name"
-                    )
+                    raise ValueError("baseline_evidence entries must be keyed by their gate_name")
                 gate = gates_by_name.get(evidence.gate_name)
                 if gate is None:
-                    raise ValueError(
-                        f"baseline_evidence.{key} does not match a configured gate"
-                    )
+                    raise ValueError(f"baseline_evidence.{key} does not match a configured gate")
                 kind = _gate_kind(gate)
-                if kind in {
-                    "static_scan",
-                    "toy_invariant_rollout",
-                    "baseline_smoke",
-                    "runtime_gpu_hot_path",
-                } and evidence.ranking_eligible:
+                if (
+                    kind
+                    in {
+                        "static_scan",
+                        "toy_invariant_rollout",
+                        "baseline_smoke",
+                        "runtime_gpu_hot_path",
+                    }
+                    and evidence.ranking_eligible
+                ):
                     raise ValueError(
                         f"baseline_evidence.{key} is a non-ranking gate and cannot "
                         "be ranking_eligible"
@@ -1088,9 +1074,7 @@ class DiscoveryConfig(BaseModel):
                 if kind in {"held_out_promotion", "champion_bakeoff"} and (
                     "hidden" not in evidence.candidate_context_role
                 ):
-                    raise ValueError(
-                        f"baseline_evidence.{key} must label hidden promotion context"
-                    )
+                    raise ValueError(f"baseline_evidence.{key} must label hidden promotion context")
         scoring_metric_sets = [
             set(self.scoring.lower_is_better),
             set(self.scoring.higher_is_better),

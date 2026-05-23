@@ -127,9 +127,7 @@ def _discovery_config(
         ],
     }
     if family == "trainable_policy":
-        raw["candidate"]["policy_search_representations"] = representations or [
-            "centralized_mlp"
-        ]
+        raw["candidate"]["policy_search_representations"] = representations or ["centralized_mlp"]
         raw["candidate"]["implementation_mechanisms"] = ["trainable_module"]
         raw["candidate"]["action_formats"] = ["raw_representation"]
         raw["trainable"] = {

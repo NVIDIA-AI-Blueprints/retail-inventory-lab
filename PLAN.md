@@ -4,12 +4,12 @@
 
 **Current Phase:** Final Closeout
 
-**Status:** pending
+**Status:** complete
 
 **Next Phase:** None
 
-**Approval Gate:** Phase 7 complete; parent coordinator should run final
-closeout review and validation.
+**Approval Gate:** Whole-plan implementation, final review, and validation are
+complete.
 
 This roadmap replaces the completed promotion-review roadmap. It addresses the
 root-cause issues recorded in `discover-loop-issues.md`: TS1 discovery is

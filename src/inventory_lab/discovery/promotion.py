@@ -276,9 +276,7 @@ def collect_nat_promotion_result(
         validation_commands=validation_commands,
         risks=risks,
         drafting_prose=_drafting_prose(draft),
-        selector_preflight_findings=promotion_review_preflight_findings(
-            run_dir, candidate_node_id
-        ),
+        selector_preflight_findings=promotion_review_preflight_findings(run_dir, candidate_node_id),
     )
     result = _write_final_champion_promotion_artifacts(
         run_dir,
@@ -353,9 +351,7 @@ def _deterministic_promotion_state(
         "deterministic_status": status,
         "gate_execution_status": _gate_execution_status(nodes),
         "promotion_criteria_status": "blocked" if status == "blocked" else "passed",
-        "approval_status": "not_approved"
-        if status == "blocked"
-        else "human_review_pending",
+        "approval_status": "not_approved" if status == "blocked" else "human_review_pending",
         "human_review_required": True,
         "human_decision_required": True,
         "approval_authority": "explicit_human_decision_only",
@@ -386,16 +382,12 @@ def _deterministic_promotion_state(
             analysis_reports=analysis_reports,
         ),
         "drafting_prose": dict(drafting_prose or {}),
-        "promotion_findings": [
-            finding.model_dump(mode="json") for finding in promotion_findings
-        ],
+        "promotion_findings": [finding.model_dump(mode="json") for finding in promotion_findings],
         "blocker_findings": [finding.model_dump(mode="json") for finding in blocker_findings],
         "selector_preflight": selector_preflight,
         "automated_review": automated_review.model_dump(mode="json"),
         "source_artifacts": source_artifacts,
-        "source_artifact_refs": [
-            ref.model_dump(mode="json") for ref in source_artifact_refs
-        ],
+        "source_artifact_refs": [ref.model_dump(mode="json") for ref in source_artifact_refs],
         "source_score_paths": _source_score_paths(source_artifact_refs),
         "kpi_deltas": _kpi_deltas(baseline_comparisons),
     }
@@ -1126,8 +1118,7 @@ def _dedupe_promotion_findings(
     findings: list[PromotionFinding],
 ) -> list[PromotionFinding]:
     by_key = {
-        (finding.severity, finding.category, finding.message): finding
-        for finding in findings
+        (finding.severity, finding.category, finding.message): finding for finding in findings
     }
     return [by_key[key] for key in sorted(by_key)]
 
@@ -1518,9 +1509,7 @@ def _selector_preflight_state(
             reason.model_dump(mode="json") for reason in candidate.rejection_reasons
         ],
         "artifact_refs": [ref.model_dump(mode="json") for ref in candidate.artifact_refs],
-        "findings": [
-            finding.model_dump(mode="json") for finding in selector_preflight_findings
-        ],
+        "findings": [finding.model_dump(mode="json") for finding in selector_preflight_findings],
     }
 
 

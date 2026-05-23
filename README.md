@@ -366,7 +366,7 @@ uv run inventory-lab discover-plan-candidates \
 uv run inventory-lab discover-implement-candidate \
   configs/discovery/baseline.yaml \
   --run-dir artifacts/discovery/ts1_run \
-  --task-packet <task_packet_id> \
+  --task-packet "$(ls artifacts/discovery/ts1_run/task_packets/*.json | head -n 1)" \
   --gate ts1_search_ranking
 
 # Inspect the bounded planning context consumed by NAT.
@@ -621,7 +621,7 @@ A typical researcher path through the repo:
 
    uv run inventory-lab discover-implement-candidate configs/discovery/baseline.yaml \
      --run-dir artifacts/discovery/ts1_run \
-     --task-packet <task_packet_id> \
+     --task-packet "$(ls artifacts/discovery/ts1_run/task_packets/*.json | head -n 1)" \
      --gate ts1_search_ranking
 
    uv run inventory-lab discover-run configs/discovery/baseline.yaml \

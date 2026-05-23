@@ -325,9 +325,7 @@ _BUILTIN_SEEDS: tuple[tuple[str, str, str], ...] = (
     ),
     ("builtin:ss_policy", "ss_policy_adapter", "Configured (s, S) baseline adapter seed."),
 )
-_POLICY_TEMPLATE_REPRESENTATIONS = (
-    "action_scale_probe",
-)
+_POLICY_TEMPLATE_REPRESENTATIONS = ("action_scale_probe",)
 _MUTATION_KINDS = (
     "param_mutation",
     "template_mutation",
@@ -2488,9 +2486,7 @@ def _next_accepted_opencode_handoff_plan(
         ):
             continue
         representation = str(metadata.get("representation", "direct_policy"))
-        policy_representation = str(
-            metadata.get("policy_search_representation", representation)
-        )
+        policy_representation = str(metadata.get("policy_search_representation", representation))
         if policy_representation not in discovery_config.candidate.policy_search_representations:
             continue
         lineage = metadata.get("lineage") if isinstance(metadata.get("lineage"), dict) else {}
@@ -2509,16 +2505,12 @@ def _next_accepted_opencode_handoff_plan(
             implementation_mechanism=str(metadata.get("implementation_mechanism")),
             mutation_kind=mutation_kind,
             parent_ids=[
-                str(parent)
-                for parent in lineage.get("parent_ids", [])
-                if isinstance(parent, str)
+                str(parent) for parent in lineage.get("parent_ids", []) if isinstance(parent, str)
             ],
             diversity_key=policy_representation,
             hypothesis=str(metadata.get("hypothesis", "accepted OpenCode candidate handoff")),
             idea_ids=tuple(
-                str(idea_id)
-                for idea_id in metadata.get("idea_ids", [])
-                if isinstance(idea_id, str)
+                str(idea_id) for idea_id in metadata.get("idea_ids", []) if isinstance(idea_id, str)
             ),
             selector_decision_id=_optional_str(metadata.get("selector_decision_id")),
             combination_plan_id=_optional_str(metadata.get("combination_plan_id")),

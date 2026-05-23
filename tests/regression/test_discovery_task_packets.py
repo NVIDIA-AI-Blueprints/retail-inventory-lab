@@ -130,21 +130,26 @@ def test_plan_candidates_writes_prompt_and_task_packet(tmp_path: Path) -> None:
     assert task_packet_json["input_artifact_hashes"]["context/context_pack.json"] == (
         result.context_pack_hash
     )
-    assert task_packet_json["context_pack_budget_report"]["context_pack"]["emitted_chars"] <= (
-        task_packet_json["context_pack_budget_report"]["context_pack"]["max_total_chars"]
+    assert (
+        task_packet_json["context_pack_budget_report"]["context_pack"]["emitted_chars"]
+        <= (task_packet_json["context_pack_budget_report"]["context_pack"]["max_total_chars"])
     )
-    assert prompt_metadata["budget_report"]["prompt_markdown"]["emitted_chars"] <= (
-        prompt_metadata["budget_report"]["prompt_markdown"]["max_total_chars"]
+    assert (
+        prompt_metadata["budget_report"]["prompt_markdown"]["emitted_chars"]
+        <= (prompt_metadata["budget_report"]["prompt_markdown"]["max_total_chars"])
     )
-    assert prompt_metadata["budget_report"]["prompt_metadata"]["emitted_chars"] <= (
-        prompt_metadata["budget_report"]["prompt_metadata"]["max_total_chars"]
+    assert (
+        prompt_metadata["budget_report"]["prompt_metadata"]["emitted_chars"]
+        <= (prompt_metadata["budget_report"]["prompt_metadata"]["max_total_chars"])
     )
-    assert task_packet_json["budget_report"]["task_packet"]["emitted_chars"] <= (
-        task_packet_json["budget_report"]["task_packet"]["max_total_chars"]
+    assert (
+        task_packet_json["budget_report"]["task_packet"]["emitted_chars"]
+        <= (task_packet_json["budget_report"]["task_packet"]["max_total_chars"])
     )
-    assert len(prompt_markdown) <= prompt_metadata["budget_report"]["prompt_markdown"][
-        "max_total_chars"
-    ]
+    assert (
+        len(prompt_markdown)
+        <= prompt_metadata["budget_report"]["prompt_markdown"]["max_total_chars"]
+    )
     for contract_name, contract_ref in task_packet_json["contract_refs"].items():
         assert contract_ref["version"].endswith(".v1")
         assert len(contract_ref["hash"]) == 64
@@ -353,7 +358,7 @@ def _discovery_config(tmp_path: Path) -> Path:
             },
             "candidate": {
                 "family": "direct_policy",
-                "representations": ["centralized_mlp", "decentralized_mlp", "gnn_policy"],
+                "representations": ["direct_policy"],
                 "action_shape": "(B, 37)",
                 "allowed_imports": ["torch"],
                 "mutation_scope": ["candidate_policy", "candidate_config"],

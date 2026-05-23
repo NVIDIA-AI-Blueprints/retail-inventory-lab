@@ -970,9 +970,7 @@ def _apply_pending_implementation_provenance(
 ) -> None:
     """Attach repo-owned OpenCode provenance before accepted output hashing."""
     candidate_path = workspace_path / _relative_path(manifest.required_outputs["candidate_module"])
-    metadata_path = workspace_path / _relative_path(
-        manifest.required_outputs["candidate_metadata"]
-    )
+    metadata_path = workspace_path / _relative_path(manifest.required_outputs["candidate_metadata"])
     metadata_payload = candidate_metadata.model_dump(mode="json")
     source_diff_hash = _source_diff_hash(
         task_packet=task_packet,

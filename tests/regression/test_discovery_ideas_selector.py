@@ -309,9 +309,7 @@ def test_discover_suggest_and_plan_candidates_write_planning_artifacts(tmp_path:
         "idea_mock_2",
     ]
     trace_inputs = {
-        artifact_id
-        for trace in plan.nat_result.traces
-        for artifact_id in trace.input_artifact_ids
+        artifact_id for trace in plan.nat_result.traces for artifact_id in trace.input_artifact_ids
     }
     assert trace_inputs == {"context/context_pack.json"}
     assert all(
@@ -449,8 +447,7 @@ def test_explicit_idea_id_fails_closed_for_inactive_and_missing_ids(
     catalog = IdeaCatalog(run_dir)
 
     selected_ids = [
-        idea.idea_id
-        for idea in catalog.records_for_ids(["idea_active"], max_items=1).ideas
+        idea.idea_id for idea in catalog.records_for_ids(["idea_active"], max_items=1).ideas
     ]
     assert selected_ids == ["idea_active"]
     with pytest.raises(ValueError, match="inactive"):
@@ -636,9 +633,7 @@ def test_large_candidate_evidence_pack_planning_input_is_bounded(tmp_path: Path)
     assert "999991" not in rendered
     assert "hidden_promotion" not in rendered
     trace_inputs = [
-        artifact_id
-        for trace in plan.nat_result.traces
-        for artifact_id in trace.input_artifact_ids
+        artifact_id for trace in plan.nat_result.traces for artifact_id in trace.input_artifact_ids
     ]
     assert "context/context_pack.json" in trace_inputs
     assert "candidate_evidence/candidate_evidence_pack.json" not in trace_inputs
@@ -649,9 +644,11 @@ def test_large_candidate_evidence_pack_planning_input_is_bounded(tmp_path: Path)
         json.loads(plan.context_pack_path.read_text(encoding="utf-8"))
     )
     assert context_pack.candidate_evidence
-    assert {
-        ref.kind for ref in context_pack.source_artifact_refs
-    } >= {"candidate_evidence_pack", "idea_index", "idea_record"}
+    assert {ref.kind for ref in context_pack.source_artifact_refs} >= {
+        "candidate_evidence_pack",
+        "idea_index",
+        "idea_record",
+    }
 
 
 def test_candidate_evidence_empty_store_snapshot_works_with_relative_run_dir(
@@ -679,9 +676,9 @@ def test_candidate_evidence_empty_store_snapshot_works_with_relative_run_dir(
     assert result.evidence_pack_path == (
         run_dir / "candidate_evidence" / "candidate_evidence_pack.json"
     )
-    assert [
-        ref.path for ref in pack.source_artifact_refs
-    ] == ["candidate_evidence/candidate_evidence_sources.json"]
+    assert [ref.path for ref in pack.source_artifact_refs] == [
+        "candidate_evidence/candidate_evidence_sources.json"
+    ]
     assert pack.redaction_audit.scanned_artifact_paths == [
         "candidate_evidence/candidate_evidence_sources.json"
     ]

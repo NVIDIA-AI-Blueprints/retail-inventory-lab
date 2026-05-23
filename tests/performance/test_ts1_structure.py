@@ -307,8 +307,7 @@ class TestConfigLoading:
         assert readiness.candidate_visible_state_ready is True
         assert readiness.validation_tests_passed is True
         assert any(
-            "tests/performance/test_ts1_structure.py" in item
-            for item in readiness.validation_tests
+            "tests/performance/test_ts1_structure.py" in item for item in readiness.validation_tests
         )
 
 

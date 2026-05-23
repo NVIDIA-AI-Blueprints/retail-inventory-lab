@@ -153,9 +153,7 @@ def test_promotion_package_writes_blocked_state_for_missing_promotion_stage_evid
     assert result.nat_result is None
     assert result.artifact.status == "blocked"
     assert result.artifact.approval_status == "not_approved"
-    assert {
-        finding.category for finding in result.artifact.blocker_findings
-    } >= {
+    assert {finding.category for finding in result.artifact.blocker_findings} >= {
         "promotion_input_missing_promotion_stage_evidence",
         "missing_promotion_stage_evidence",
     }
@@ -254,9 +252,7 @@ def test_allow_blocked_path_keeps_worse_candidate_ineligible_with_deterministic_
     assert result.artifact.selector_preflight["eligible"] is False
     assert result.artifact.source_score_paths == [f"evaluations/{candidate_id}/score.json"]
     assert result.artifact.kpi_deltas["ss_policy_baseline.delta_mean_total_cost"] == 12.5
-    assert {
-        finding.category for finding in result.artifact.blocker_findings
-    } >= {
+    assert {finding.category for finding in result.artifact.blocker_findings} >= {
         "promotion_input_missing_held_out_baseline_improvement",
         "missing_held_out_baseline_improvement",
     }
@@ -310,9 +306,7 @@ def test_promotion_package_blocks_missing_trivial_policy_comparison(
 
     assert executor.called is False
     assert result.artifact.status == "blocked"
-    assert {
-        finding.category for finding in result.artifact.blocker_findings
-    } >= {
+    assert {finding.category for finding in result.artifact.blocker_findings} >= {
         "promotion_input_missing_trivial_policy_comparison",
         "missing_trivial_policy_comparison",
     }

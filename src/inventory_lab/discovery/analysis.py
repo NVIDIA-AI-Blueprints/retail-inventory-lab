@@ -181,9 +181,7 @@ def run_discover_analyze(
                 "all_evaluated": all_evaluated,
                 "human_notes": human_notes,
                 "analysis_evidence_pack_ref": _analysis_evidence_pack_ref(analysis_evidence),
-                "analysis_evidence_pack_artifact_id": (
-                    analysis_evidence.evidence_pack_artifact_id
-                ),
+                "analysis_evidence_pack_artifact_id": (analysis_evidence.evidence_pack_artifact_id),
                 "analysis_evidence_pack_id": analysis_evidence.evidence_pack.evidence_pack_id,
                 "analysis_evidence_pack_hash": analysis_evidence.evidence_pack.evidence_pack_hash,
                 "analysis_evidence_pack_budget_report": analysis_evidence.budget_report,
@@ -307,9 +305,7 @@ def collect_nat_analysis_result(
     )
     hidden_seed_ids = _hidden_promotion_seed_ids(run_dir)
     analysis_evidence_pack_ref = (
-        _analysis_evidence_pack_ref(analysis_evidence)
-        if analysis_evidence is not None
-        else None
+        _analysis_evidence_pack_ref(analysis_evidence) if analysis_evidence is not None else None
     )
     for node in selected_nodes:
         relative_dir = Path("analysis") / _safe_path_id(node.node_id)
@@ -366,9 +362,7 @@ def collect_nat_analysis_result(
             analysis_evidence.evidence_pack_path if analysis_evidence is not None else None
         ),
         analysis_evidence_pack_artifact_id=(
-            analysis_evidence.evidence_pack_artifact_id
-            if analysis_evidence is not None
-            else None
+            analysis_evidence.evidence_pack_artifact_id if analysis_evidence is not None else None
         ),
         analysis_evidence_pack_id=(
             analysis_evidence.evidence_pack.evidence_pack_id
@@ -487,13 +481,11 @@ def _validate_nat_analysis_evidence_citations(
             )
         if trace.telemetry.get("analysis_evidence_pack_id") != expected_id:
             raise ValueError(
-                f"NAT analysis trace did not cite analysis_evidence_pack_id: "
-                f"{trace.trace_id}"
+                f"NAT analysis trace did not cite analysis_evidence_pack_id: {trace.trace_id}"
             )
         if trace.telemetry.get("analysis_evidence_pack_hash") != expected_hash:
             raise ValueError(
-                f"NAT analysis trace did not cite analysis_evidence_pack_hash: "
-                f"{trace.trace_id}"
+                f"NAT analysis trace did not cite analysis_evidence_pack_hash: {trace.trace_id}"
             )
 
 
@@ -655,9 +647,8 @@ def _build_analysis_report(
     credible = _credible_scientific_improvement(loaded, status)
     ts1_claim_gate = _ts1_claim_gate(loaded)
     failure_modes = _failure_modes(loaded, credible=credible)
-    if (
-        ts1_claim_gate.get("required")
-        and not ts1_claim_gate.get("representation_ranking_claim_allowed")
+    if ts1_claim_gate.get("required") and not ts1_claim_gate.get(
+        "representation_ranking_claim_allowed"
     ):
         failure_modes.append(str(ts1_claim_gate["limitation_label"]))
     artifact_citations = _artifact_citations(loaded)
@@ -740,11 +731,7 @@ def _assert_report_authority_matches_artifacts(
         "input_review_hash",
         "candidate_record_hash",
     )
-    mismatched = [
-        field
-        for field in fields
-        if getattr(report, field) != getattr(expected, field)
-    ]
+    mismatched = [field for field in fields if getattr(report, field) != getattr(expected, field)]
     if mismatched:
         raise ValueError(
             "analysis report deterministic field(s) contradict source artifacts: "
@@ -935,9 +922,8 @@ def _credible_scientific_improvement(
     if review is None or review.review_status != "accepted":
         return False
     ts1_claim_gate = _ts1_claim_gate(loaded)
-    if (
-        ts1_claim_gate.get("required")
-        and not ts1_claim_gate.get("representation_ranking_claim_allowed")
+    if ts1_claim_gate.get("required") and not ts1_claim_gate.get(
+        "representation_ranking_claim_allowed"
     ):
         return False
     if not any(

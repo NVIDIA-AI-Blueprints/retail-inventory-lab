@@ -91,8 +91,7 @@ def build_coding_prompt_artifact(
         evaluation=evaluation_plan,
     )
     selected_idea_summaries = [
-        _idea_prompt_summary(idea, max_chars=markdown_budget.max_chars_per_item)
-        for idea in ideas
+        _idea_prompt_summary(idea, max_chars=markdown_budget.max_chars_per_item) for idea in ideas
     ]
     context_pack = _compact_context_pack_ref(context_pack_ref)
     context = {
@@ -135,9 +134,7 @@ def build_coding_prompt_artifact(
         "idea_ids": [idea.idea_id for idea in ideas],
         "selector_decision_id": selector_decision.selector_decision_id,
         "baseline_pack_id": (
-            baseline_pack.baseline_pack_id
-            if baseline_pack is not None
-            else "baseline_pack_pending"
+            baseline_pack.baseline_pack_id if baseline_pack is not None else "baseline_pack_pending"
         ),
     }
     metadata = {

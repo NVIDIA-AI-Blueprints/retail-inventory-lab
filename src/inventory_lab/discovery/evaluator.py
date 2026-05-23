@@ -144,9 +144,7 @@ class _CheckpointBackedMLPCandidate:
         from inventory_lab.policies.mlp_policy import MLPPolicy
         from inventory_lab.training.rollout_buffer import RunningMeanStd
 
-        obs_config = ObservationConfig(
-            episode_length=experiment_config.simulator.episode_horizon
-        )
+        obs_config = ObservationConfig(episode_length=experiment_config.simulator.episode_horizon)
         obs_dim = compute_obs_dim(graph, obs_config)
         policy_cfg = experiment_config.training.policy
         self._policy = MLPPolicy(
@@ -161,8 +159,7 @@ class _CheckpointBackedMLPCandidate:
         except Exception as exc:
             raise CandidateExecutionError(
                 "invalid_interface",
-                "checkpoint-backed policy load failed: "
-                f"{type(exc).__name__}: {exc}",
+                f"checkpoint-backed policy load failed: {type(exc).__name__}: {exc}",
             ) from exc
         self._policy.eval()
         self._obs_normalizer: RunningMeanStd | None = None
@@ -1242,20 +1239,20 @@ def _validate_candidate_metadata(
             "invalid_interface",
             "candidate implementation_mechanism "
             f"{candidate_metadata.implementation_mechanism!r} is not allowed by "
-            "discovery config"
+            "discovery config",
         )
     if candidate_metadata.action_format not in discovery_config.candidate.action_formats:
         raise CandidateExecutionError(
             "invalid_interface",
             f"candidate action_format {candidate_metadata.action_format!r} is not allowed "
-            "by discovery config"
+            "by discovery config",
         )
     if candidate_metadata.implementation_mechanism != "builtin_policy":
         if candidate_metadata.representation not in discovery_config.candidate.representations:
             raise CandidateExecutionError(
                 "invalid_interface",
                 f"candidate representation {candidate_metadata.representation!r} is not "
-                "allowed by discovery config"
+                "allowed by discovery config",
             )
         if (
             candidate_metadata.policy_search_representation
@@ -1265,7 +1262,7 @@ def _validate_candidate_metadata(
                 "invalid_interface",
                 "candidate policy_search_representation "
                 f"{candidate_metadata.policy_search_representation!r} is not allowed by "
-                "discovery config"
+                "discovery config",
             )
 
     configured_imports = set(discovery_config.candidate.allowed_imports)
@@ -1409,8 +1406,7 @@ def _materialize_trainable_candidate(
             "trainable candidate received but discovery config trainable.enabled is false",
         )
     stage_name = (
-        candidate_metadata.training_evidence_tier
-        or discovery_config.trainable.default_stage
+        candidate_metadata.training_evidence_tier or discovery_config.trainable.default_stage
     )
     stage = discovery_config.trainable.stages.get(stage_name)
     if stage is None:
@@ -1911,9 +1907,10 @@ def _run_runtime_hot_path_gate(
         timing_source="not_measured",
         gate=gate,
     )
-    if gate.budget.runtime_sync_policy == "cuda_required" and not preflight_evidence[
-        "cuda_visible"
-    ]:
+    if (
+        gate.budget.runtime_sync_policy == "cuda_required"
+        and not preflight_evidence["cuda_visible"]
+    ):
         raise CandidateExecutionError(
             "unreproducible_artifact",
             "runtime_gpu_hot_path requires CUDA-visible execution evidence before "
@@ -2032,9 +2029,7 @@ def _runtime_sync_evidence(
     cuda_visible = timing_device.type == "cuda" and cuda_available
     gpu_synchronization_evidence = cuda_visible and timing_source == "cuda_event"
     runtime_category = (
-        "cuda_runtime_sync_probe"
-        if gpu_synchronization_evidence
-        else "cpu_runtime_diagnostic"
+        "cuda_runtime_sync_probe" if gpu_synchronization_evidence else "cpu_runtime_diagnostic"
     )
     return {
         "runtime_sync_policy": gate.budget.runtime_sync_policy,

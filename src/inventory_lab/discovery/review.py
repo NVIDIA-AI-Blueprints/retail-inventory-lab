@@ -763,10 +763,9 @@ def _opencode_artifact_root(
 ) -> Path:
     roots = [run_dir, *_candidate_workbench_roots(Path(candidate)), task_packet_path.parents[1]]
     for root in _unique_paths(roots):
-        if (
-            (root / "task_packets" / f"{task_packet_id}.json").exists()
-            and (root / "opencode").exists()
-        ):
+        if (root / "task_packets" / f"{task_packet_id}.json").exists() and (
+            root / "opencode"
+        ).exists():
             return root
     raise CandidateExecutionError(
         "unreproducible_artifact",
@@ -940,9 +939,13 @@ def _candidate_metadata_with_review_provenance(
     provenance = candidate_metadata.implementation_provenance
     if provenance is None:
         return metadata, candidate_metadata
-    reason = "accepted" if status == "accepted" else (
-        _sanitized_failure_reason(failure_category, failure_reason)
-        or "candidate failed deterministic review"
+    reason = (
+        "accepted"
+        if status == "accepted"
+        else (
+            _sanitized_failure_reason(failure_category, failure_reason)
+            or "candidate failed deterministic review"
+        )
     )
     review_id = _review_id(candidate_id, task_packet_id)
     updated_provenance = provenance.model_copy(
@@ -983,9 +986,7 @@ def _write_candidate_metadata_payload(candidate: str, metadata: dict[str, Any]) 
                 for target in node.targets
             ):
                 continue
-            lines[node.lineno - 1 : getattr(node, "end_lineno", node.lineno)] = [
-                assignment
-            ]
+            lines[node.lineno - 1 : getattr(node, "end_lineno", node.lineno)] = [assignment]
             path.write_text("".join(lines), encoding="utf-8")
             break
         else:
@@ -1060,10 +1061,9 @@ def _refresh_review_metadata_output_hashes(
 
 def _candidate_opencode_root(candidate_path: Path, task_packet_id: str) -> Path | None:
     for root in _unique_paths(_candidate_workbench_roots(candidate_path)):
-        if (
-            (root / "task_packets" / f"{task_packet_id}.json").exists()
-            and (root / "opencode").exists()
-        ):
+        if (root / "task_packets" / f"{task_packet_id}.json").exists() and (
+            root / "opencode"
+        ).exists():
             return root
     return None
 

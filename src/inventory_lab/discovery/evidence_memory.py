@@ -177,9 +177,7 @@ class CandidateEvidenceMemory:
             excluded_counts=excluded_counts,
         )
         included_ids = {
-            str(entry["candidate_id"])
-            for section in sections
-            for entry in section.entries
+            str(entry["candidate_id"]) for section in sections for entry in section.entries
         }
         source_refs = self._source_refs(
             run_dir=run_dir,
@@ -259,8 +257,7 @@ class CandidateEvidenceMemory:
             evidence_pack_path=path,
             evidence_pack_artifact_id=relative_path.as_posix(),
             budget_report={
-                name: report.model_dump(mode="json")
-                for name, report in pack.budget_report.items()
+                name: report.model_dump(mode="json") for name, report in pack.budget_report.items()
             },
         )
 
@@ -351,9 +348,7 @@ class CandidateEvidenceMemory:
                 kind = _ARTIFACT_KIND_KEYS.get(str(key), str(key))
                 raw_paths.append((str(value), kind, True))
 
-        refs: dict[str, ArtifactRef] = {
-            f"{ref.kind}:{ref.path}": ref for ref in initial_refs
-        }
+        refs: dict[str, ArtifactRef] = {f"{ref.kind}:{ref.path}": ref for ref in initial_refs}
         for raw_path, kind, candidate_visible in raw_paths:
             ref = normalize_artifact_ref(
                 run_dir,
@@ -390,9 +385,7 @@ class CandidateEvidenceMemory:
         except DiscoveryArtifactRefError as exc:
             if exc.finding["code"] != "artifact_ref_not_found":
                 raise
-            snapshot_relative_path = (
-                Path("candidate_evidence") / "candidate_evidence_sources.json"
-            )
+            snapshot_relative_path = Path("candidate_evidence") / "candidate_evidence_sources.json"
             store.write_json(
                 snapshot_relative_path,
                 {
@@ -629,9 +622,7 @@ class CandidateEvidenceMemory:
             truncation_reason = "section_quotas"
         if chars > self.budget.max_total_chars:
             truncation_reason = (
-                f"{truncation_reason},max_total_chars"
-                if truncation_reason
-                else "max_total_chars"
+                f"{truncation_reason},max_total_chars" if truncation_reason else "max_total_chars"
             )
         if self.budget.max_bytes is not None and byte_count > self.budget.max_bytes:
             truncation_reason = (
@@ -658,12 +649,8 @@ class CandidateEvidenceMemory:
         raw_source_count: int,
     ) -> dict[str, Any]:
         sections = payload["sections"]
-        while (
-            _json_size(payload)[0] > self.budget.max_total_chars
-            or (
-                self.budget.max_bytes is not None
-                and _json_size(payload)[1] > self.budget.max_bytes
-            )
+        while _json_size(payload)[0] > self.budget.max_total_chars or (
+            self.budget.max_bytes is not None and _json_size(payload)[1] > self.budget.max_bytes
         ):
             removable = [
                 section
@@ -697,9 +684,7 @@ class CandidateEvidenceMemory:
             report["emitted_bytes"] = sum(_json_size(entry)[1] for entry in section["entries"])
             reason = report.get("truncation_reason")
             report["truncation_reason"] = (
-                f"{reason},pack_size"
-                if reason and "pack_size" not in reason
-                else "pack_size"
+                f"{reason},pack_size" if reason and "pack_size" not in reason else "pack_size"
             )
             included_count = _pack_included_count(payload)
             payload["budget_report"]["candidate_evidence_pack"] = self._pack_budget_report(
@@ -729,8 +714,7 @@ def _section_quotas(max_items: int) -> dict[str, int]:
         return {name: 1 for name in names[:max_items]}
     total_weight = sum(weight for _, _, weight, _ in _SECTION_ORDER)
     quotas = {
-        name: max(1, (max_items * weight) // total_weight)
-        for name, _, weight, _ in _SECTION_ORDER
+        name: max(1, (max_items * weight) // total_weight) for name, _, weight, _ in _SECTION_ORDER
     }
     while sum(quotas.values()) < max_items:
         for name, _, _, _ in _SECTION_ORDER:
@@ -971,8 +955,7 @@ def _assert_source_artifact_is_redacted(path: Path, *, hidden_seed_ids: tuple[in
     leaked = find_seed_id_leaks(payload, hidden_seed_ids)
     if leaked:
         raise ValueError(
-            "candidate evidence source artifact leaked hidden promotion seed IDs: "
-            f"{path}"
+            f"candidate evidence source artifact leaked hidden promotion seed IDs: {path}"
         )
 
 

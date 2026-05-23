@@ -267,12 +267,8 @@ def _check_representation_contract(
         return
 
     representation = str(metadata.get("representation", "direct_policy"))
-    policy_search_representation = str(
-        metadata.get("policy_search_representation", representation)
-    )
-    implementation_mechanism = str(
-        metadata.get("implementation_mechanism", "manual_candidate")
-    )
+    policy_search_representation = str(metadata.get("policy_search_representation", representation))
+    implementation_mechanism = str(metadata.get("implementation_mechanism", "manual_candidate"))
     action_format = str(metadata.get("action_format", "simulator_action"))
 
     if implementation_mechanism not in candidate_config.implementation_mechanisms:
@@ -290,8 +286,7 @@ def _check_representation_contract(
             StaticFinding(
                 category="invalid_interface",
                 message=(
-                    f"candidate action_format {action_format!r} is not allowed by "
-                    "discovery config"
+                    f"candidate action_format {action_format!r} is not allowed by discovery config"
                 ),
             )
         )
@@ -400,8 +395,7 @@ def _check_neural_representation_contract(
             StaticFinding(
                 category="invalid_interface",
                 message=(
-                    f"{policy_search_representation} metadata must declare "
-                    "uses_observation=true"
+                    f"{policy_search_representation} metadata must declare uses_observation=true"
                 ),
             )
         )

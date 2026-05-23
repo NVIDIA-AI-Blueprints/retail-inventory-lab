@@ -24,9 +24,7 @@ CandidateImplementationMechanism = Literal[
     "action_scale_probe",
 ]
 
-NEURAL_POLICY_REPRESENTATIONS = frozenset(
-    {"centralized_mlp", "decentralized_mlp", "gnn_policy"}
-)
+NEURAL_POLICY_REPRESENTATIONS = frozenset({"centralized_mlp", "decentralized_mlp", "gnn_policy"})
 SMOKE_ONLY_REPRESENTATIONS = frozenset({"smoke_template", "action_scale_probe"})
 SMOKE_IMPLEMENTATION_MECHANISMS = frozenset({"smoke_template", "action_scale_probe"})
 NEURAL_IMPLEMENTATION_MECHANISMS = frozenset(

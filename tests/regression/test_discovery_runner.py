@@ -735,9 +735,7 @@ def test_runner_single_gate_promotion_request_stores_promotion_score(
     candidate = result.nodes[0]
     assert candidate.score_path is not None
     score = json.loads(
-        _run_artifact_path(result.run_dir, candidate.score_path).read_text(
-            encoding="utf-8"
-        )
+        _run_artifact_path(result.run_dir, candidate.score_path).read_text(encoding="utf-8")
     )
     assert score["seed_split"] == "promotion"
 
@@ -827,9 +825,7 @@ def test_runner_process_pool_carries_single_gate_mode(tmp_path: Path) -> None:
     assert len(result.nodes) == 1
     assert result.nodes[0].score_path is not None
     score = json.loads(
-        _run_artifact_path(result.run_dir, result.nodes[0].score_path).read_text(
-            encoding="utf-8"
-        )
+        _run_artifact_path(result.run_dir, result.nodes[0].score_path).read_text(encoding="utf-8")
     )
     assert score["seed_split"] == "promotion"
     manifest_path = Path(result.nodes[0].run_dir or "") / "manifest.json"
@@ -1039,12 +1035,8 @@ def test_runner_ts1_action_scale_probe_template_smoke_rollout(tmp_path: Path) ->
     )
 
     template_nodes = [node for node in result.nodes if node.source_kind == "template"]
-    assert {node.policy_search_representation for node in template_nodes} == {
-        "action_scale_probe"
-    }
-    assert {node.implementation_mechanism for node in template_nodes} == {
-        "action_scale_probe"
-    }
+    assert {node.policy_search_representation for node in template_nodes} == {"action_scale_probe"}
+    assert {node.implementation_mechanism for node in template_nodes} == {"action_scale_probe"}
     assert all(node.status == "passed" for node in template_nodes)
     for node in template_nodes:
         assert node.score_path is not None

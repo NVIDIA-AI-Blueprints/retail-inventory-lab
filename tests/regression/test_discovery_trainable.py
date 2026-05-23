@@ -288,9 +288,9 @@ def test_trainable_candidate_invokes_real_training_and_evaluates_checkpoint(
 def test_ranking_trainable_stage_rejects_tiny_smoke_budget(tmp_path: Path) -> None:
     config = _discovery_config(tmp_path)
     payload = yaml.safe_load(config.read_text(encoding="utf-8"))
-    payload["trainable"]["stages"]["ts1_ranking_training"][
-        "checkpoint_selection_metric"
-    ] = "latest_env_steps"
+    payload["trainable"]["stages"]["ts1_ranking_training"]["checkpoint_selection_metric"] = (
+        "latest_env_steps"
+    )
     _write_yaml(config, payload)
     metadata = _default_metadata(implementation="trainable_module")
     metadata["training_evidence_tier"] = "ts1_ranking_training"
