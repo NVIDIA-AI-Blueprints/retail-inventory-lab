@@ -651,6 +651,24 @@ def test_discovery_browser_groups_candidates_and_redacts_promotion(tmp_path: Pat
     assert promotion.score.redacted
 
 
+def test_discovery_browser_attaches_artifact_grounded_console_readiness(
+    tmp_path: Path,
+) -> None:
+    run_dir = _write_discovery_run(tmp_path)
+
+    run = load_discovery_run(run_dir)
+    readiness = {step.blueprint.step_id: step for step in run.console_readiness}
+    runner_step = readiness["ts1-one-click-runner"]
+    candidate_store = next(
+        check for check in runner_step.output_checks if check.check_id == "candidate_store"
+    )
+
+    assert set(readiness) >= {"ts1-one-click-runner", "promotion-build-package"}
+    assert candidate_store.status == "passed"
+    assert candidate_store.evidence
+    assert all("ui_launch" not in evidence.path for evidence in candidate_store.evidence)
+
+
 def test_promotion_review_room_loads_complete_package_and_redacts_hidden_seed_details(
     tmp_path: Path,
 ) -> None:

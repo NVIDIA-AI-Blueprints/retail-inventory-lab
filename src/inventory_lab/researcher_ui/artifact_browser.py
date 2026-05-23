@@ -21,6 +21,11 @@ from inventory_lab.discovery.artifacts import (
     normalize_artifact_path_for_storage,
 )
 from inventory_lab.discovery.models import CandidateRecord, DiscoveryScore
+from inventory_lab.researcher_ui.discovery_console import (
+    StepContext,
+    StepReadiness,
+    resolve_all_step_readiness,
+)
 from inventory_lab.researcher_ui.launch_preview import (
     LaunchPreview,
     build_dashboard_preview,
@@ -62,6 +67,8 @@ _SKIP_SCAN_DIRS = {
     "src",
     "tests",
 }
+
+
 @dataclass(frozen=True)
 class ArtifactIssue:
     """Non-fatal artifact diagnostic for display and tests."""
@@ -286,6 +293,7 @@ class ArtifactRun:
     candidates: tuple[CandidatePreview, ...] = ()
     experiment_nodes: tuple[ExperimentNodePreview, ...] = ()
     promotion_packages: tuple[PromotionReviewPackage, ...] = ()
+    console_readiness: tuple[StepReadiness, ...] = ()
     dashboard_command: tuple[str, ...] = ()
     launch_previews: tuple[LaunchPreview, ...] = ()
     issues: tuple[ArtifactIssue, ...] = ()
@@ -407,6 +415,13 @@ def load_discovery_run(run_dir: str | Path) -> ArtifactRun:
     candidates = _load_candidate_previews(path, candidate_store, journal_payload)
     experiment_nodes = _load_experiment_nodes(path, experiment_tree)
     promotion_packages = _load_promotion_packages(path)
+    console_readiness = resolve_all_step_readiness(
+        StepContext(
+            run_dir=path,
+            artifact_root=path.parent,
+            discovery_config_path=_discovery_config_path(artifacts, journal_payload),
+        )
+    )
     artifact_paths = {artifact.path for artifact in artifacts}
     for package in promotion_packages:
         for artifact in (package.review, package.pr_draft):
@@ -451,6 +466,7 @@ def load_discovery_run(run_dir: str | Path) -> ArtifactRun:
         candidates=tuple(candidates),
         experiment_nodes=tuple(experiment_nodes),
         promotion_packages=tuple(promotion_packages),
+        console_readiness=console_readiness,
         launch_previews=tuple(
             _discovery_launch_previews(
                 path,

@@ -13,8 +13,10 @@ from inventory_lab.researcher_ui.launch_preview import (
     LaunchPreview,
     build_dashboard_preview,
     build_discover_evaluate_preview,
+    build_discover_plan_candidates_preview_from_selection,
     build_discover_promote_preview,
     build_discover_run_preview,
+    build_idea_selection_event,
     build_launch_audit_record,
     validate_discovery_config,
 )
@@ -243,6 +245,32 @@ def test_discover_evaluate_preview_validates_candidate_reference() -> None:
     assert builtin_preview.dry_run_status == "passed"
     assert missing_preview.dry_run_status == "failed"
     assert any("Candidate path" in issue.message for issue in missing_preview.issues)
+
+
+def test_plan_candidates_preview_uses_explicit_non_interactive_idea_selection(
+    tmp_path: Path,
+) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = tmp_path / "discovery" / "run-001"
+    run_dir.mkdir(parents=True)
+    selection = build_idea_selection_event(
+        run_dir=run_dir,
+        selected_idea_ids=["idea_a", "idea_b"],
+        created_at="2026-05-23T00:00:00+00:00",
+        selection_event_id="ui_idea_selection_smoke",
+    )
+
+    preview = build_discover_plan_candidates_preview_from_selection(
+        config_path,
+        selection_event=selection,
+        candidate_budget=2,
+    )
+
+    assert selection.audit_payload()["selection_source"] == "explicit_ui"
+    assert selection.audit_payload()["interactive"] is False
+    assert "--interactive" not in preview.command_preview
+    assert preview.command_preview.count("--idea-id") == 2
+    assert preview.dry_run_status == "passed"
 
 
 def test_dashboard_preview_validates_dashboard_artifacts(tmp_path: Path) -> None:

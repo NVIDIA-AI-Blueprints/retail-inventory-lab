@@ -347,6 +347,43 @@ class ConfigValidationPreview:
 
 
 @dataclass(frozen=True)
+class IdeaSelectionEvent:
+    """Non-interactive UI idea-selection payload for plan-candidates previews.
+
+    Phase 1 defines the event shape and feeds selected IDs into preview
+    rendering. Persisting this payload belongs to the durable runner phase.
+    """
+
+    schema_version: Literal[1] = 1
+    event_kind: Literal["ui_idea_selection"] = "ui_idea_selection"
+    selection_event_id: str = ""
+    run_dir: str = ""
+    selected_idea_ids: tuple[str, ...] = ()
+    selection_source: Literal["explicit_ui"] = "explicit_ui"
+    interactive: Literal[False] = False
+    actor: str = "local_user_or_service_identity"
+    created_at: str = ""
+    source_artifact_ids: tuple[str, ...] = ()
+    rationale: str | None = None
+
+    def audit_payload(self) -> dict[str, Any]:
+        """Return a stable payload for future runner persistence."""
+        return {
+            "schema_version": self.schema_version,
+            "event_kind": self.event_kind,
+            "selection_event_id": self.selection_event_id,
+            "run_dir": self.run_dir,
+            "selected_idea_ids": list(self.selected_idea_ids),
+            "selection_source": self.selection_source,
+            "interactive": self.interactive,
+            "actor": self.actor,
+            "created_at": self.created_at,
+            "source_artifact_ids": list(self.source_artifact_ids),
+            "rationale": self.rationale,
+        }
+
+
+@dataclass(frozen=True)
 class LaunchPreview:
     """Preview-only command and audit metadata for a launch-capable workflow."""
 
@@ -735,6 +772,70 @@ def build_discover_plan_candidates_preview(
     )
 
 
+def build_idea_selection_event(
+    *,
+    run_dir: str | Path,
+    selected_idea_ids: Sequence[str],
+    actor: str = "local_user_or_service_identity",
+    selection_event_id: str | None = None,
+    created_at: str | None = None,
+    source_artifact_ids: Sequence[str] | None = None,
+    rationale: str | None = None,
+) -> IdeaSelectionEvent:
+    """Build a non-persisted explicit UI idea-selection payload."""
+    cleaned = tuple(str(idea_id).strip() for idea_id in selected_idea_ids if str(idea_id).strip())
+    created = created_at or datetime.now(UTC).isoformat()
+    stable_event_id = selection_event_id or (
+        "ui_idea_selection_"
+        + sha256(
+            json.dumps(
+                {
+                    "run_dir": str(run_dir),
+                    "selected_idea_ids": list(cleaned),
+                    "created_at": created,
+                    "actor": actor,
+                },
+                sort_keys=True,
+            ).encode("utf-8")
+        ).hexdigest()[:12]
+    )
+    return IdeaSelectionEvent(
+        selection_event_id=stable_event_id,
+        run_dir=str(run_dir),
+        selected_idea_ids=cleaned,
+        actor=actor,
+        created_at=created,
+        source_artifact_ids=tuple(source_artifact_ids or ()),
+        rationale=rationale,
+    )
+
+
+def build_discover_plan_candidates_preview_from_selection(
+    discovery_config_path: str | Path,
+    *,
+    selection_event: IdeaSelectionEvent,
+    idea_budget: int | None = None,
+    candidate_budget: int | None = None,
+    combine: bool | None = None,
+    user_preference_tags: Sequence[str] | None = None,
+    baseline_pack: str | Path | None = None,
+    nat_workflow_config: str | Path | None = None,
+) -> LaunchPreview:
+    """Preview plan-candidates from an explicit non-interactive UI selection."""
+    return build_discover_plan_candidates_preview(
+        discovery_config_path,
+        run_dir=selection_event.run_dir,
+        idea_ids=selection_event.selected_idea_ids,
+        idea_budget=idea_budget,
+        candidate_budget=candidate_budget,
+        combine=combine,
+        interactive=False,
+        user_preference_tags=user_preference_tags,
+        baseline_pack=baseline_pack,
+        nat_workflow_config=nat_workflow_config,
+    )
+
+
 def build_discover_implement_candidate_preview(
     discovery_config_path: str | Path,
     *,
@@ -1055,9 +1156,7 @@ def build_discover_promote_preview(
     """Preview ``inventory-lab discover-promote`` without writing review artifacts."""
     run_path = Path(run_dir)
     sanitized_candidate_node_id = _promotion_candidate_node_id_for_preview(candidate_node_id)
-    output_root = (
-        Path(output) if output is not None else run_path / sanitized_candidate_node_id
-    )
+    output_root = Path(output) if output is not None else run_path / sanitized_candidate_node_id
     command = [
         "uv",
         "run",
@@ -1884,6 +1983,7 @@ __all__ = [
     "ConfigValidationPreview",
     "DryRunStatus",
     "ExecutionStatus",
+    "IdeaSelectionEvent",
     "LaunchKind",
     "LaunchPreview",
     "LaunchPreviewIssue",
@@ -1896,12 +1996,14 @@ __all__ = [
     "build_discover_human_decision_preview",
     "build_discover_implement_candidate_preview",
     "build_discover_plan_candidates_preview",
+    "build_discover_plan_candidates_preview_from_selection",
     "build_discover_promote_preview",
     "build_discover_review_preview",
     "build_discover_run_preview",
     "build_discover_select_candidate_preview",
     "build_discover_suggest_preview",
     "build_evaluate_preview",
+    "build_idea_selection_event",
     "build_launch_audit_record",
     "command_meta_for",
     "redact_for_ui",

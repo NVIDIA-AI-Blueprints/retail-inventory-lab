@@ -2,15 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 1 - Artifact-Grounded Blueprint And Prerequisite Resolver
+**Current Phase:** Phase 2 - Persistent Step Runner And Audit Lifecycle
 
 **Status:** pending
 
-**Next Phase:** Phase 2 - Persistent Step Runner And Audit Lifecycle
+**Next Phase:** Phase 3 - Discovery Console UI Integration
 
-**Approval Gate:** Approved only for the parent `implement-whole-plan`
-coordinator after the Phase 0 checkpoint. The Phase 0 sub-agent must not start
-Phase 1.
+**Approval Gate:** Waiting for parent `implement-whole-plan` checkpoint after
+Phase 1. The Phase 1 sub-agent must not start Phase 2.
 
 This roadmap replaces the completed TS1 discovery repair roadmap. It is the
 self-contained executable implementation contract for the Discovery Loop Console
@@ -365,7 +364,7 @@ uv run python scripts/check_discovery_docs.py
 **Goal:** Define the Discovery Loop Console blueprint graph and make
 prerequisites depend on real artifacts, not only UI audit status.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

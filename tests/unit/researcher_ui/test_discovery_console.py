@@ -1,0 +1,645 @@
+"""Artifact-grounded Discovery Loop Console resolver tests."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import yaml
+
+from inventory_lab.discovery.artifacts import DiscoveryArtifactStore
+from inventory_lab.discovery.ideas import create_idea_record, write_idea_records
+from inventory_lab.researcher_ui.discovery_console import (
+    StepContext,
+    promotion_candidate_node_id_for_preview,
+    resolve_step_readiness,
+    validate_idea_selection_event,
+    validate_output_check,
+)
+from inventory_lab.researcher_ui.launch_preview import (
+    build_discover_plan_candidates_preview_from_selection,
+    build_discover_promote_preview,
+    build_idea_selection_event,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+TS1_EXPERIMENT = REPO_ROOT / "configs" / "experiments" / "ts1_experiment.yaml"
+NOW = "2026-05-23T00:00:00+00:00"
+
+
+def _write_json(path: Path, payload: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+
+
+def _write_jsonl(path: Path, rows: list[object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "".join(json.dumps(row, sort_keys=True) + "\n" for row in rows),
+        encoding="utf-8",
+    )
+
+
+def _write_seed_bundle(path: Path, *, split: str, visible: bool) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "name": f"{split}_unit",
+                "split": split,
+                "candidate_visible": visible,
+                "common_random_numbers": True,
+                "deterministic_stream_replay": True,
+                "seed_ids": [101, 102] if visible else [999991, 999992],
+                "num_envs": 4,
+                "episode_horizon": 5,
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+
+
+def _write_discovery_config(tmp_path: Path) -> Path:
+    seed_root = tmp_path / "seeds"
+    search = seed_root / "search.yaml"
+    validation = seed_root / "validation.yaml"
+    promotion = seed_root / "promotion.yaml"
+    _write_seed_bundle(search, split="search", visible=True)
+    _write_seed_bundle(validation, split="validation", visible=True)
+    _write_seed_bundle(promotion, split="promotion", visible=False)
+
+    config = {
+        "name": "phase1_console_unit",
+        "schema_version": 1,
+        "artifact_root": str(tmp_path / "discovery"),
+        "trusted_external_artifact_store": True,
+        "target": {
+            "scenario": "test_structure_1",
+            "experiment": str(TS1_EXPERIMENT),
+            "primary_metric": "mean_total_cost",
+        },
+        "candidate": {
+            "family": "direct_policy",
+            "representations": ["direct_policy"],
+            "action_shape": "(B, 375)",
+            "allowed_imports": ["torch"],
+            "mutation_scope": ["candidate_policy", "candidate_config"],
+        },
+        "seeds": {
+            "search": str(search),
+            "validation": str(validation),
+            "promotion": str(promotion),
+            "common_random_numbers": True,
+        },
+        "gates": [
+            {
+                "name": "ts1_search_ranking",
+                "kind": "ts1_search_ranking",
+                "seed_split": "search",
+                "budget": {"timeout_sec": 30, "memory_bytes": -1, "device": "cpu"},
+            }
+        ],
+    }
+    path = tmp_path / "discovery.yaml"
+    path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _score_payload(
+    *,
+    candidate_id: str,
+    gate_name: str,
+    seed_split: str = "search",
+    status: str = "passed",
+    mean_total_cost: float = 8.0,
+) -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "candidate_id": candidate_id,
+        "status": status,
+        "primary_metric": "mean_total_cost",
+        "metrics": {"mean_total_cost": mean_total_cost, "fill_rate": 0.94},
+        "baseline_comparisons": [
+            {
+                "baseline_id": "ss_policy_ts1",
+                "delta_mean_total_cost": -2.0,
+                "percent_delta_mean_total_cost": -20.0,
+                "common_random_numbers": True,
+            },
+            {
+                "baseline_id": "trivial_no_order",
+                "delta_mean_total_cost": -6.0,
+                "percent_delta_mean_total_cost": -40.0,
+                "common_random_numbers": True,
+            },
+        ],
+        "seed_split": seed_split,
+        "scenario": "test_structure_1",
+        "failure_category": None,
+        "failure_reason": None,
+        "runtime_sec": 1.0,
+        "peak_memory_bytes": 1024,
+        "gates": [
+            {
+                "name": gate_name,
+                "runtime_sec": 1.0,
+                "peak_memory_bytes": 1024,
+                "status": status,
+                "details": {},
+            }
+        ],
+        "hardware": {"device": "cpu"},
+        "artifacts": {},
+    }
+
+
+def _baseline_pack_payload(*, gate_name: str = "ts1_search_ranking") -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "baseline_pack_id": f"baseline_{gate_name}",
+        "created_at": NOW,
+        "objective": {"primary_metric": "mean_total_cost"},
+        "constraints": {"source": "unit"},
+        "purpose": "Seed-redacted test_structure_1 baseline evidence.",
+        "gate_name": gate_name,
+        "ranking_eligible": True,
+        "candidate_context_role": "ts1_search_ranking_baseline_context",
+        "scenario": "test_structure_1",
+        "scenario_config_snapshot_path": "baseline/resolved_experiment_config.json",
+        "baseline_policy_ref": "configs/policies/ss_policy_ts1.yaml",
+        "baseline_policy_kind": "ss_policy",
+        "allowed_mutation_surface": ["candidate_policy"],
+        "evaluation_budget": {"gate_name": gate_name, "gate_kind": gate_name},
+        "seed_split_summaries": {"search": {"candidate_visible": True}},
+        "metrics": {"mean_total_cost": 10.0},
+        "component_kpis": {"fill_rate": 0.9},
+        "baseline_comparisons": [],
+        "gate_results": [
+            {
+                "name": gate_name,
+                "runtime_sec": 1.0,
+                "peak_memory_bytes": 1024,
+                "status": "passed",
+                "details": {},
+            }
+        ],
+        "hardware": {"device": "cpu"},
+        "commands": [{"argv": ["inventory-lab", "discover-baseline"]}],
+        "artifact_paths": {"score": "baseline/score.json"},
+        "baseline_policy_hash": "baseline-hash",
+        "resolved_config_hash": "resolved-hash",
+        "score_hash": "score-hash",
+        "pack_hash": "pack-hash",
+        "trivial_baseline_comparisons": [],
+        "known_limitations": [],
+        "dashboard_links": [],
+    }
+
+
+def _write_ts1_baseline(run_dir: Path, *, gate_name: str = "ts1_search_ranking") -> None:
+    _write_json(
+        run_dir / "baseline" / "baseline_evidence_pack.json",
+        _baseline_pack_payload(gate_name=gate_name),
+    )
+    _write_json(
+        run_dir / "baseline" / "score.json",
+        _score_payload(candidate_id="baseline", gate_name=gate_name),
+    )
+    _write_json(run_dir / "baseline" / "resolved_discovery_config.json", {"schema_version": 1})
+    _write_json(run_dir / "baseline" / "resolved_experiment_config.json", {"schema_version": 1})
+
+
+def _context(
+    run_dir: Path,
+    config_path: Path,
+    *,
+    env: dict[str, str] | None = None,
+    candidate_node_id: str | None = None,
+) -> StepContext:
+    return StepContext(
+        run_dir=run_dir,
+        artifact_root=run_dir.parent,
+        discovery_config_path=config_path,
+        candidate_node_id=candidate_node_id,
+        env=env if env is not None else {"inf_key": "unit-test"},
+        executable_resolver=lambda executable: f"/usr/bin/{executable}",
+    )
+
+
+def _finding_codes(check: object) -> set[str]:
+    return {finding.code for finding in check.findings}
+
+
+def test_cli_created_ts1_baseline_unlocks_suggest_without_ui_audit(tmp_path: Path) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = tmp_path / "discovery" / "run-cli"
+    _write_ts1_baseline(run_dir)
+
+    readiness = resolve_step_readiness("ts1-suggest-ideas", _context(run_dir, config_path))
+    baseline_check = next(
+        check for check in readiness.input_checks if check.check_id == "ts1_baseline_pack"
+    )
+
+    assert baseline_check.status == "passed"
+    assert readiness.launch_ready is True
+
+
+def test_ui_audit_cannot_unlock_missing_artifacts(tmp_path: Path) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = tmp_path / "discovery" / "audit-only"
+    _write_json(
+        run_dir / "launch_audits" / "ui_launch_passed.json",
+        {
+            "command_kind": "discover-baseline",
+            "dry_run_status": "passed",
+            "execution_status": "passed",
+            "permission_state": "approved",
+        },
+    )
+
+    readiness = resolve_step_readiness("ts1-suggest-ideas", _context(run_dir, config_path))
+    baseline_check = next(
+        check for check in readiness.input_checks if check.check_id == "ts1_baseline_pack"
+    )
+
+    assert baseline_check.status == "failed"
+    assert "artifact_missing" in _finding_codes(baseline_check)
+    assert readiness.launch_ready is False
+
+
+def test_wrong_gate_baseline_pack_blocks_downstream_readiness(tmp_path: Path) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = tmp_path / "discovery" / "wrong-gate"
+    _write_ts1_baseline(run_dir, gate_name="ts1_validation_ranking")
+
+    readiness = resolve_step_readiness("ts1-suggest-ideas", _context(run_dir, config_path))
+    baseline_check = next(
+        check for check in readiness.input_checks if check.check_id == "ts1_baseline_pack"
+    )
+
+    assert baseline_check.status == "failed"
+    assert "baseline_pack_wrong_gate" in _finding_codes(baseline_check)
+    assert readiness.launch_ready is False
+
+
+def test_wrong_candidate_score_fails_typed_output_validator(tmp_path: Path) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = tmp_path / "discovery" / "wrong-candidate"
+    _write_json(
+        run_dir / "candidate_store.json",
+        [
+            {
+                "node_id": "node_1",
+                "status": "passed",
+                "evaluator_candidate_id": "candidate_expected",
+                "score_path": "evaluations/node_1/score.json",
+            }
+        ],
+    )
+    _write_json(
+        run_dir / "evaluations" / "node_1" / "score.json",
+        _score_payload(candidate_id="candidate_other", gate_name="ts1_search_ranking"),
+    )
+
+    check = validate_output_check(
+        "discovery_score",
+        _context(run_dir, config_path, candidate_node_id="node_1"),
+        command_kind="discover-evaluate",
+    )
+
+    assert check.status == "failed"
+    assert "score_wrong_candidate" in _finding_codes(check)
+
+
+def test_stale_idea_index_fails_hash_validated_catalog_check(tmp_path: Path) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = tmp_path / "discovery" / "stale-ideas"
+    _write_valid_ideas(run_dir, ["idea_a"])
+    index_path = run_dir / "ideas" / "index.jsonl"
+    entry = json.loads(index_path.read_text(encoding="utf-8").splitlines()[0])
+    entry["full_record_hash"] = "0" * 64
+    index_path.write_text(json.dumps(entry, sort_keys=True) + "\n", encoding="utf-8")
+
+    check = validate_output_check(
+        "idea_index",
+        _context(run_dir, config_path),
+        command_kind="discover-suggest",
+    )
+
+    assert check.status == "failed"
+    assert "idea_catalog_invalid" in _finding_codes(check)
+
+
+def test_explicit_idea_selection_preview_is_non_interactive(tmp_path: Path) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = tmp_path / "discovery" / "idea-selection"
+    _write_valid_ideas(run_dir, ["idea_alpha", "idea_beta"])
+    event = build_idea_selection_event(
+        run_dir=run_dir,
+        selected_idea_ids=["idea_alpha", "idea_beta"],
+        created_at=NOW,
+        selection_event_id="ui_idea_selection_unit",
+    )
+
+    check = validate_idea_selection_event(event, _context(run_dir, config_path))
+    preview = build_discover_plan_candidates_preview_from_selection(
+        config_path,
+        selection_event=event,
+        candidate_budget=2,
+    )
+
+    assert check.status == "passed"
+    assert "--interactive" not in preview.command_preview
+    assert preview.command_preview.count("--idea-id") == 2
+    assert preview.dry_run_status == "passed"
+
+
+def test_nat_opencode_preflight_blocks_missing_local_prerequisites(tmp_path: Path) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = tmp_path / "discovery" / "preflight"
+    run_dir.mkdir(parents=True)
+
+    readiness = resolve_step_readiness(
+        "ts1-implement-candidate",
+        StepContext(
+            run_dir=run_dir,
+            artifact_root=run_dir.parent,
+            discovery_config_path=config_path,
+            env={},
+            executable_resolver=lambda _executable: None,
+        ),
+    )
+    failed_preflights = {
+        check.check_id: _finding_codes(check)
+        for check in readiness.preflight_checks
+        if check.status == "failed"
+    }
+
+    assert readiness.launch_ready is False
+    assert "required_credentials_missing" in failed_preflights["required_credentials"]
+    assert "inf_key_missing" in failed_preflights["required_inf_key"]
+    assert "nat_runtime_missing" in failed_preflights["nat_runtime_available"]
+    assert "opencode_binary_missing" in failed_preflights["opencode_binary_available"]
+
+
+def test_promotion_selection_is_resolver_backed_and_never_auto(tmp_path: Path) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = _write_promotion_ready_run(tmp_path, config_path)
+
+    selected = promotion_candidate_node_id_for_preview(_context(run_dir, config_path))
+    assert selected == "node_promote"
+
+    preview = build_discover_promote_preview(run_dir, candidate_node_id=selected)
+
+    assert "auto" not in preview.command_preview
+    assert preview.command_preview[4:6] == (str(run_dir), "node_promote")
+    assert preview.dry_run_status == "passed"
+
+
+def test_blocked_champion_review_surfaces_package_status_and_blockers(
+    tmp_path: Path,
+) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = tmp_path / "discovery" / "blocked-package"
+    _write_json(
+        run_dir / "node_blocked" / "champion_review.json",
+        _blocked_champion_review_payload(run_dir),
+    )
+
+    check = validate_output_check(
+        "champion_review",
+        _context(run_dir, config_path, candidate_node_id="node_blocked"),
+        command_kind="discover-promote",
+    )
+
+    assert check.status == "failed"
+    assert check.metadata["package_status"] == "blocked"
+    assert check.metadata["blocker_findings"] == [
+        {
+            "category": "missing_held_out_evidence",
+            "message": "held-out promotion evidence is incomplete",
+            "severity": "error",
+        }
+    ]
+    assert "champion_review_blocked" in _finding_codes(check)
+    assert "hidden_seed_leak" not in _finding_codes(check)
+
+
+def _write_valid_ideas(run_dir: Path, idea_ids: list[str]) -> None:
+    ideas = [
+        create_idea_record(
+            source="unit",
+            mechanism=f"Mechanism for {idea_id}",
+            expected_kpi_impact={"mean_total_cost": -1.0},
+            novelty_diversity_tag=idea_id,
+            risk="low",
+            mutation_surface=["candidate_policy"],
+            evaluation_cost_estimate={"relative": "low"},
+            prior_evidence_artifact_ids=["baseline/baseline_evidence_pack.json"],
+            idea_id=idea_id,
+            created_at=NOW,
+        )
+        for idea_id in idea_ids
+    ]
+    write_idea_records(DiscoveryArtifactStore(run_dir), ideas)
+
+
+def _write_promotion_ready_run(tmp_path: Path, config_path: Path) -> Path:
+    run_dir = tmp_path / "discovery" / "promotion-ready"
+    _write_json(run_dir / "run_summary.json", {"discovery_config": str(config_path)})
+    _write_json(
+        run_dir / "candidate_store.json",
+        [
+            {
+                "node_id": "node_promote",
+                "status": "passed",
+                "evaluator_candidate_id": "candidate_promote",
+                "score_path": "evaluations/node_promote/score.json",
+                "candidate_record_path": "evaluations/node_promote/candidate_record.json",
+                "primary_metric": 8.0,
+            }
+        ],
+    )
+    _write_json(
+        run_dir / "evaluations" / "node_promote" / "score.json",
+        _score_payload(
+            candidate_id="candidate_promote",
+            gate_name="held_out_promotion",
+            seed_split="promotion",
+        ),
+    )
+    baseline_comparisons = [
+        {
+            "baseline_id": "ss_policy_ts1",
+            "delta_mean_total_cost": -2.0,
+            "percent_delta_mean_total_cost": -20.0,
+            "common_random_numbers": True,
+        },
+        {
+            "baseline_id": "trivial_no_order",
+            "delta_mean_total_cost": -6.0,
+            "percent_delta_mean_total_cost": -40.0,
+            "common_random_numbers": True,
+        },
+    ]
+    _write_json(
+        run_dir / "experiment_tree.json",
+        {
+            "schema_version": 1,
+            "nodes": [
+                {
+                    "schema_version": 1,
+                    "node_id": "exp_aggregation_node_promote",
+                    "node_type": "aggregation",
+                    "status": "passed",
+                    "candidate_node_id": "node_promote",
+                    "evaluator_candidate_id": "candidate_promote",
+                    "hypothesis": "promotion-ready candidate",
+                    "command": "inventory-lab discover-run config.yaml",
+                    "gate_name": "held_out_promotion",
+                    "seed_split": "promotion",
+                    "scenario": "test_structure_1",
+                    "metrics": {"mean_total_cost": 8.0, "fill_rate": 0.94},
+                    "baseline_comparisons": baseline_comparisons,
+                    "kpi_guardrails": {"fill_rate": {"status": "preserved"}},
+                    "artifact_paths": {"score": "evaluations/node_promote/score.json"},
+                    "runtime_sec": 1.0,
+                    "peak_memory_bytes": 1024,
+                }
+            ],
+        },
+    )
+    _write_json(
+        run_dir / "analysis" / "node_promote" / "analysis_report.json",
+        _analysis_report_payload(baseline_comparisons),
+    )
+    _write_jsonl(run_dir / "solution_database.jsonl", [_solution_record_payload()])
+    return run_dir
+
+
+def _analysis_report_payload(baseline_comparisons: list[dict[str, object]]) -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "analysis_report_id": "analysis_node_promote",
+        "created_at": NOW,
+        "candidate_id": "node_promote",
+        "hypothesis": "promotion-ready candidate",
+        "implementation_summary": "No simulator semantic changes.",
+        "mdp_effects_declaration": {"declared_changes": []},
+        "baseline_comparison": {
+            "status": "present",
+            "better_than_baseline": True,
+            "configured_baseline_comparisons": [baseline_comparisons[0]],
+            "trivial_policy_comparisons": [baseline_comparisons[1]],
+        },
+        "kpi_movement": {
+            "metrics": {"fill_rate": 0.94},
+            "primary_metric_value": 8.0,
+        },
+        "statistical_reproducibility_notes": "CRN promotion evidence present.",
+        "guardrail_status": "passed",
+        "runtime_memory": {"runtime_sec": 1.0, "peak_memory_bytes": 1024},
+        "failure_modes": [],
+        "scientific_diagnosis": {"summary": "lower cost with preserved service"},
+        "mechanism_plausibility": "plausible",
+        "candidate_status": "promotion_candidate",
+        "credible_scientific_improvement": True,
+        "artifact_citations": ["experiment_tree.json", "evaluations/node_promote/score.json"],
+        "analysis_hash": "analysis-hash",
+        "input_score_hashes": {"node_promote": "score-hash"},
+        "input_review_hash": "review-hash",
+        "candidate_record_hash": "candidate-record-hash",
+    }
+
+
+def _solution_record_payload() -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "solution_record_id": "solution_node_promote",
+        "candidate_id": "node_promote",
+        "candidate_status": "promotion_candidate",
+        "family": "direct_policy",
+        "representation": "direct_policy",
+        "hypothesis": "promotion-ready candidate",
+        "idea_ids": ["idea_alpha"],
+        "lineage": {"parent_ids": []},
+        "prompt_ids": ["prompt_1"],
+        "task_packet_id": "task_1",
+        "review_record_ids": ["review_1"],
+        "evaluation_gate_result_ids": ["held_out_promotion"],
+        "analysis_report_ids": ["analysis_node_promote"],
+        "code_config_hashes": {"candidate_code": "code-hash"},
+        "artifact_paths": {"score": "evaluations/node_promote/score.json"},
+        "seed_redacted_summary": {"hidden_promotion_seed_ids_visible": False},
+        "diagnosis_summary": {"summary": "promotion-ready"},
+        "created_at": NOW,
+        "updated_at": NOW,
+        "record_hash": "solution-hash",
+    }
+
+
+def _blocked_champion_review_payload(run_dir: Path) -> dict[str, object]:
+    blocker = {
+        "severity": "error",
+        "category": "missing_held_out_evidence",
+        "message": "held-out promotion evidence is incomplete",
+    }
+    return {
+        "schema_version": 1,
+        "promotion_contract_version": "promotion_artifact_contract.v1",
+        "producer_state_hash": "a" * 64,
+        "status": "blocked",
+        "deterministic_status": "blocked",
+        "gate_execution_status": "failed",
+        "promotion_criteria_status": "blocked",
+        "approval_status": "not_approved",
+        "human_review_required": True,
+        "human_decision_required": True,
+        "approval_authority": "explicit_human_decision_only",
+        "automation_approval_allowed": False,
+        "candidate_node_id": "node_blocked",
+        "evaluator_candidate_id": "candidate_blocked",
+        "run_dir": str(run_dir),
+        "output_dir": str(run_dir / "node_blocked"),
+        "algorithm_summary": {"family": "direct_policy", "hypothesis": "blocked"},
+        "mdp_effects": {"declared_changes": []},
+        "seed_policy": {
+            "promotion_seed_ids_hidden": True,
+            "promotion_seed_ids_redacted_from_package": True,
+        },
+        "kpi_decomposition": {"mean_total_cost": 12.0},
+        "baseline_comparisons": [],
+        "runtime_memory": {"runtime_sec": 1.0, "peak_memory_bytes": 1024},
+        "evidence": [
+            {
+                "node_id": "exp_blocked",
+                "node_type": "aggregation",
+                "status": "blocked",
+                "gate_name": "held_out_promotion",
+                "seed_split": "promotion",
+                "scenario": "test_structure_1",
+                "metrics": {"mean_total_cost": 12.0},
+                "baseline_comparisons": [],
+            }
+        ],
+        "validation_commands": [
+            "uv run python -m pytest tests/unit/researcher_ui/test_discovery_console.py -q"
+        ],
+        "failure_modes": ["held-out promotion evidence missing"],
+        "risks": ["Human review cannot approve until blockers are resolved."],
+        "promotion_findings": [blocker],
+        "blocker_findings": [blocker],
+        "selector_preflight": {"status": "blocked"},
+        "automated_review": {"status": "blocked", "findings": [blocker]},
+        "source_artifacts": {"score": "evaluations/node_blocked/score.json"},
+        "source_artifact_refs": [
+            {
+                "kind": "score",
+                "path": "evaluations/node_blocked/score.json",
+                "hash": "b" * 64,
+                "candidate_visible": False,
+            }
+        ],
+        "source_score_paths": ["evaluations/node_blocked/score.json"],
+    }
