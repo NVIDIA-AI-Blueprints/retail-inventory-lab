@@ -7,6 +7,7 @@ change inventory semantics.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,7 +33,7 @@ from inventory_lab.discovery.nat_runner import (
     NatWorkflowExecutor,
     NatWorkflowExecutorProtocol,
 )
-from inventory_lab.discovery.nat_tools import NatPromotionDraftProse
+from inventory_lab.discovery.nat_tools import NatArtifactRef, NatPromotionDraftProse
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
 from inventory_lab.discovery.seed_visibility import find_seed_id_leaks
 
@@ -61,6 +62,17 @@ class ChampionPromotionResult:
     pr_body_path: Path
     artifact: ChampionPromotionArtifact
     nat_result: NatWorkflowExecutionResult | None = None
+
+
+class PromotionArtifactPreflightError(ValueError):
+    """Raised when promotion NAT input artifacts fail typed preflight."""
+
+    def __init__(self, findings: list[PromotionFinding]) -> None:
+        self.findings = tuple(findings)
+        rendered = "; ".join(
+            f"{finding.category}: {finding.message}" for finding in findings
+        )
+        super().__init__(f"promotion NAT input preflight failed: {rendered}")
 
 
 @dataclass(frozen=True)
@@ -103,15 +115,18 @@ def build_champion_promotion_package(
         candidate_node_id=candidate_node_id,
         artifact=deterministic_state.artifact,
     )
+    input_artifact_refs = _promotion_nat_input_artifact_refs(
+        run_dir,
+        candidate_node_id,
+        deterministic_state_artifact_path=state_artifact_path,
+    )
+    input_artifact_ids = [artifact.artifact_id for artifact in input_artifact_refs]
     draft_artifact_id = _promotion_draft_artifact_id(candidate_node_id)
     executor = nat_executor or NatWorkflowExecutor()
     nat_result = executor.run(
         nat_workflow_config or Path("configs/discovery/nat/promote.yaml"),
         run_dir=run_dir,
-        input_artifact_ids=[
-            _run_relative_artifact_id(run_dir, state_artifact_path),
-            *_promotion_input_artifact_ids(run_dir, candidate_node_id),
-        ],
+        input_artifact_ids=input_artifact_ids,
         output_artifact_ids=[
             draft_artifact_id,
             "nat_trace",
@@ -125,6 +140,12 @@ def build_champion_promotion_package(
                 run_dir,
                 state_artifact_path,
             ),
+            "promotion_input_artifacts": [
+                artifact.model_dump(mode="json") for artifact in input_artifact_refs
+            ],
+            "promotion_input_artifact_hashes": {
+                artifact.artifact_id: artifact.hash for artifact in input_artifact_refs
+            },
             "deterministic_status": deterministic_state.status,
             "validation_commands": validation_commands or [],
             "risks": risks or [],
@@ -409,22 +430,224 @@ def _deterministic_review_state(
 
 
 def _promotion_input_artifact_ids(run_dir: Path, candidate_node_id: str) -> list[str]:
-    ids = [
-        str(run_dir / "candidate_store.json"),
-        str(run_dir / "experiment_tree.json"),
-        str(run_dir / "run_summary.json"),
+    return [
+        artifact.artifact_id
+        for artifact in _promotion_nat_input_artifact_refs(run_dir, candidate_node_id)
+    ]
+
+
+def _promotion_nat_input_artifact_refs(
+    run_dir: Path,
+    candidate_node_id: str,
+    *,
+    deterministic_state_artifact_path: Path | None = None,
+) -> list[NatArtifactRef]:
+    specs: list[tuple[str, Path | str | None, str]] = []
+    if deterministic_state_artifact_path is not None:
+        specs.append(
+            (
+                "promotion_state",
+                deterministic_state_artifact_path,
+                "deterministic promotion state",
+            )
+        )
+    specs.extend(_promotion_input_artifact_specs(run_dir, candidate_node_id))
+    refs, findings = _build_typed_promotion_artifact_refs(run_dir, specs)
+    findings.extend(_promotion_artifact_ref_findings(run_dir, refs))
+    if findings:
+        raise PromotionArtifactPreflightError(findings)
+    return refs
+
+
+def _promotion_input_artifact_specs(
+    run_dir: Path,
+    candidate_node_id: str,
+) -> list[tuple[str, Path | str | None, str]]:
+    specs: list[tuple[str, Path | str | None, str]] = [
+        ("gate_summary", run_dir / "candidate_store.json", "candidate store"),
+        ("gate_summary", run_dir / "experiment_tree.json", "experiment tree"),
+        ("gate_summary", run_dir / "run_summary.json", "run summary"),
     ]
     candidate = CandidateStore(run_dir).get(candidate_node_id)
-    if candidate is not None:
-        ids.extend(
-            str(value)
-            for value in (candidate.score_path, candidate.candidate_record_path)
-            if value is not None
-        )
+    if candidate is None:
+        specs.append(("gate_summary", None, "candidate store entry"))
+        return specs
+    specs.extend(
+        [
+            ("gate_summary", candidate.score_path, "candidate score"),
+            ("gate_summary", candidate.candidate_record_path, "candidate record"),
+        ]
+    )
     analysis_dir = run_dir / "analysis" / candidate_node_id
     if analysis_dir.exists():
-        ids.extend(str(path) for path in sorted(analysis_dir.glob("*")))
-    return sorted(dict.fromkeys(ids))
+        specs.extend(
+            ("analysis_report", path, f"analysis artifact {path.name}")
+            for path in sorted(analysis_dir.glob("*"))
+        )
+    return specs
+
+
+def _build_typed_promotion_artifact_refs(
+    run_dir: Path,
+    specs: list[tuple[str, Path | str | None, str]],
+) -> tuple[list[NatArtifactRef], list[PromotionFinding]]:
+    refs: list[NatArtifactRef] = []
+    findings: list[PromotionFinding] = []
+    seen: set[str] = set()
+    for artifact_kind, raw_path, label in specs:
+        ref, finding = _typed_promotion_artifact_ref(
+            run_dir,
+            raw_path,
+            artifact_kind=artifact_kind,
+            label=label,
+        )
+        if finding is not None:
+            findings.append(finding)
+            continue
+        if ref is None:
+            continue
+        if ref.artifact_id in seen:
+            continue
+        seen.add(ref.artifact_id)
+        refs.append(ref)
+    return refs, findings
+
+
+def _typed_promotion_artifact_ref(
+    run_dir: Path,
+    raw_path: Path | str | None,
+    *,
+    artifact_kind: str,
+    label: str,
+) -> tuple[NatArtifactRef | None, PromotionFinding | None]:
+    if raw_path is None or not str(raw_path).strip():
+        return None, _promotion_artifact_preflight_finding(
+            "malformed_reference",
+            f"promotion NAT input {label} has no artifact path",
+        )
+    raw = Path(str(raw_path))
+    if ".." in raw.parts:
+        return None, _promotion_artifact_preflight_finding(
+            "malformed_reference",
+            f"promotion NAT input {label} contains path traversal: {raw_path}",
+        )
+    path = _resolve_promotion_artifact_path(run_dir, raw)
+    try:
+        relative_path = path.resolve().relative_to(run_dir.resolve()).as_posix()
+    except ValueError:
+        return None, _promotion_artifact_preflight_finding(
+            "malformed_reference",
+            f"promotion NAT input {label} is outside run_dir: {raw_path}",
+        )
+    if not path.exists():
+        return None, _promotion_artifact_preflight_finding(
+            "missing_file",
+            f"promotion NAT input {label} is missing: {relative_path}",
+        )
+    if path.is_dir():
+        return None, _promotion_artifact_preflight_finding(
+            "directory_input",
+            f"promotion NAT input {label} is a directory: {relative_path}",
+        )
+    if not path.is_file():
+        return None, _promotion_artifact_preflight_finding(
+            "malformed_reference",
+            f"promotion NAT input {label} is not a regular file: {relative_path}",
+        )
+    return (
+        NatArtifactRef(
+            artifact_id=relative_path,
+            artifact_kind=artifact_kind,
+            path=relative_path,
+            artifact_type="file",
+            candidate_visible=False,
+            hash_basis="persisted_bytes",
+            hash=_file_sha256(path),
+        ),
+        None,
+    )
+
+
+def _resolve_promotion_artifact_path(run_dir: Path, raw_path: Path) -> Path:
+    if raw_path.is_absolute():
+        return raw_path
+    candidates = [run_dir / raw_path, raw_path]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return candidates[0]
+
+
+def _promotion_artifact_ref_findings(
+    run_dir: Path,
+    refs: list[NatArtifactRef],
+) -> list[PromotionFinding]:
+    findings: list[PromotionFinding] = []
+    for ref in refs:
+        if ref.artifact_type != "file":
+            findings.append(
+                _promotion_artifact_preflight_finding(
+                    "directory_input",
+                    f"promotion NAT input {ref.artifact_id} is not declared as a file",
+                )
+            )
+            continue
+        raw_path = ref.path or ref.artifact_id
+        try:
+            path = (run_dir / raw_path).resolve()
+            relative_path = path.relative_to(run_dir.resolve()).as_posix()
+        except ValueError:
+            findings.append(
+                _promotion_artifact_preflight_finding(
+                    "malformed_reference",
+                    f"promotion NAT input {ref.artifact_id} is outside run_dir",
+                )
+            )
+            continue
+        if not path.exists():
+            findings.append(
+                _promotion_artifact_preflight_finding(
+                    "missing_file",
+                    f"promotion NAT input {ref.artifact_id} is missing: {relative_path}",
+                )
+            )
+            continue
+        if path.is_dir():
+            findings.append(
+                _promotion_artifact_preflight_finding(
+                    "directory_input",
+                    f"promotion NAT input {ref.artifact_id} is a directory: {relative_path}",
+                )
+            )
+            continue
+        actual_hash = _file_sha256(path)
+        if ref.hash is not None and ref.hash != actual_hash:
+            findings.append(
+                _promotion_artifact_preflight_finding(
+                    "hash_mismatch",
+                    (
+                        f"promotion NAT input {ref.artifact_id} hash mismatch: "
+                        f"expected {ref.hash}, got {actual_hash}"
+                    ),
+                )
+            )
+    return findings
+
+
+def _promotion_artifact_preflight_finding(category: str, message: str) -> PromotionFinding:
+    return PromotionFinding(
+        severity="error",
+        category=f"promotion_input_{category}",
+        message=message,
+    )
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _run_relative_artifact_id(run_dir: Path, artifact_path: Path) -> str:
@@ -999,6 +1222,7 @@ def _render_pr_body(
 __all__ = [
     "ChampionPromotionArtifact",
     "ChampionPromotionResult",
+    "PromotionArtifactPreflightError",
     "PromotionEvidenceNode",
     "PromotionFinding",
     "PromotionStatus",

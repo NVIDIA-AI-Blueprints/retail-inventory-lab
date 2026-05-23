@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 1 - Typed Promotion Artifact Inputs
+**Current Phase:** Phase 2 - Explicit Gate Execution Mode
 
 **Status:** pending
 
-**Next Phase:** Phase 2 - Explicit Gate Execution Mode
+**Next Phase:** Phase 3 - Promotion Eligibility Selector
 
 **Approval Gate:** Waiting for parent coordinator assignment/approval before
-Phase 1 implementation.
+Phase 2 implementation.
 
 This roadmap addresses the unresolved promotion-review issues surfaced by the
 runnable discovery workflow repair pass. The prior bounded-context roadmap is
@@ -119,7 +119,7 @@ Every phase must preserve these contracts:
 
 **Goal:** Make the promotion NAT handoff file-only, typed, and fail-closed.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

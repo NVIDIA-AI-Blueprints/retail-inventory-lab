@@ -73,7 +73,7 @@ from .nat_tools import (
     create_nat_trace_record,
     load_nat_workflow_config,
     nat_function_model_registry,
-    read_redacted_artifacts,
+    read_redacted_artifact_refs,
     resolve_hidden_seed_ids_for_nat_payload,
     write_nat_trace_record,
 )
@@ -189,9 +189,9 @@ def _read_redacted_artifacts_for_payload(
     payload: NatReadRedactedArtifactsInput,
 ) -> list[dict[str, Any]]:
     store = DiscoveryArtifactStore(Path(payload.run_dir))
-    return read_redacted_artifacts(
+    return read_redacted_artifact_refs(
         store,
-        [artifact.path or artifact.artifact_id for artifact in payload.input_artifacts],
+        payload.input_artifacts,
         hidden_seed_ids=_hidden_seed_ids_for_payload(payload),
         max_chars=payload.max_chars,
         max_total_chars=payload.max_total_chars,
@@ -1101,14 +1101,23 @@ def _artifact_refs(
     artifact_kinds: list[str],
     *,
     run_dir: Path,
-) -> list[dict[str, str]]:
-    refs: list[dict[str, str]] = []
+    candidate_visible: bool = True,
+) -> list[dict[str, Any]]:
+    refs: list[dict[str, Any]] = []
     for idx, artifact_id in enumerate(artifact_ids):
+        artifact_path = _artifact_path_for_run_dir(artifact_id, run_dir)
+        resolved_path = run_dir / artifact_path
+        artifact_type = "directory" if resolved_path.is_dir() else "file"
+        artifact_hash = _file_sha256(resolved_path) if resolved_path.is_file() else None
         refs.append(
             {
-                "artifact_id": artifact_id,
+                "artifact_id": artifact_path,
                 "artifact_kind": _artifact_kind_for_id(artifact_id, artifact_kinds, idx),
-                "path": _artifact_path_for_run_dir(artifact_id, run_dir),
+                "path": artifact_path,
+                "artifact_type": artifact_type,
+                "candidate_visible": candidate_visible,
+                "hash_basis": "persisted_bytes",
+                "hash": artifact_hash,
             }
         )
     return refs
@@ -1185,6 +1194,31 @@ def _context_pack_trace_telemetry(runtime_inputs: dict[str, Any]) -> dict[str, A
                 "input_hash": telemetry.get("input_hash", analysis_evidence_pack_hash),
             }
         )
+    promotion_input_artifacts = runtime_inputs.get("promotion_input_artifacts")
+    if isinstance(promotion_input_artifacts, list):
+        normalized: list[dict[str, Any]] = []
+        for item in promotion_input_artifacts:
+            if not isinstance(item, dict):
+                continue
+            artifact_id = item.get("artifact_id")
+            artifact_hash = item.get("hash")
+            if isinstance(artifact_id, str) and artifact_id.strip():
+                normalized.append(
+                    {
+                        "artifact_id": artifact_id,
+                        "hash": artifact_hash if isinstance(artifact_hash, str) else None,
+                        "hash_basis": item.get("hash_basis"),
+                        "artifact_kind": item.get("artifact_kind"),
+                        "candidate_visible": item.get("candidate_visible"),
+                    }
+                )
+        if normalized:
+            telemetry["promotion_input_artifacts"] = normalized
+            telemetry["input_artifact_hashes"] = {
+                item["artifact_id"]: item["hash"]
+                for item in normalized
+                if isinstance(item.get("hash"), str)
+            }
     return telemetry
 
 
@@ -1202,6 +1236,14 @@ def _artifact_path_for_run_dir(artifact_id: str, run_dir: Path) -> str:
         return str(raw_path.resolve().relative_to(run_dir.resolve()))
     except ValueError:
         return artifact_id
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _load_hidden_seed_ids_from_env() -> list[int]:
@@ -2106,6 +2148,7 @@ async def register_inventory_lab_discovery_workflow(
                     input_artifact_ids,
                     step.input_artifacts or workflow_config.input_artifacts,
                     run_dir=run_dir,
+                    candidate_visible=workflow_config.purpose != "promote",
                 ),
                 "output_artifact_ids": output_artifact_ids,
                 "hidden_seed_ids_redacted": True,

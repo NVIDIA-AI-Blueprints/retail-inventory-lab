@@ -24,6 +24,7 @@ from .artifacts import DiscoveryArtifactStore, append_jsonl_artifact
 from .constants import OPENCODE_REQUIRED_CODING_PROFILE, REQUIRED_REVIEW_AGENT_PROFILE
 from .models import (
     CandidateStatus,
+    ContextHashBasis,
     FailureCategory,
     NatEndpointClass,
     NatRedactionStatus,
@@ -35,6 +36,7 @@ from .models import (
 
 NatTelemetryMode = Literal["metadata_only"]
 NatStructuredOutputMode = Literal["guided_json", "json_schema"]
+NatArtifactType = Literal["file", "directory"]
 NatWorkflowPurpose = Literal[
     "base_models",
     "suggest",
@@ -110,6 +112,20 @@ class NatArtifactRef(BaseModel):
     artifact_id: str
     artifact_kind: str
     path: str | None = None
+    artifact_type: NatArtifactType = "file"
+    candidate_visible: bool = True
+    hash_basis: ContextHashBasis = "persisted_bytes"
+    hash: str | None = None
+
+    @model_validator(mode="after")
+    def required_fields_are_valid(self) -> NatArtifactRef:
+        self.artifact_id = _non_empty(self.artifact_id, "artifact_id")
+        self.artifact_kind = _non_empty(self.artifact_kind, "artifact_kind")
+        if self.path is not None:
+            self.path = _artifact_path_text(self.path)
+        if self.hash is not None:
+            self.hash = _non_empty(self.hash, "artifact hash")
+        return self
 
 
 class NatToolInputBase(BaseModel):
@@ -1575,12 +1591,43 @@ def read_redacted_artifacts(
     max_total_chars: int | None = 8000,
 ) -> list[dict[str, Any]]:
     """Read artifact previews with hidden promotion seed/path redaction."""
+    artifact_refs = [
+        NatArtifactRef(
+            artifact_id=str(artifact_path),
+            artifact_kind="artifact",
+            path=str(artifact_path),
+            artifact_type="file",
+            candidate_visible=True,
+            hash_basis="persisted_bytes",
+        )
+        for artifact_path in artifact_paths
+    ]
+    return read_redacted_artifact_refs(
+        store,
+        artifact_refs,
+        hidden_seed_ids=hidden_seed_ids,
+        max_chars=max_chars,
+        max_total_chars=max_total_chars,
+    )
+
+
+def read_redacted_artifact_refs(
+    store: DiscoveryArtifactStore,
+    artifact_refs: Sequence[NatArtifactRef],
+    *,
+    hidden_seed_ids: Iterable[int],
+    max_chars: int = 1200,
+    max_total_chars: int | None = 8000,
+) -> list[dict[str, Any]]:
+    """Read typed artifact previews after file and hash validation."""
     summaries: list[dict[str, Any]] = []
     seed_tokens = [str(seed_id) for seed_id in hidden_seed_ids]
     remaining_total = max_total_chars
-    total_artifacts = len(artifact_paths)
-    for idx, artifact_path in enumerate(artifact_paths):
-        path = store.path_for(artifact_path)
+    total_artifacts = len(artifact_refs)
+    for idx, artifact in enumerate(artifact_refs):
+        artifact_path = artifact.path or artifact.artifact_id
+        path = _validated_readable_file_artifact_path(store, artifact)
+        artifact_hash = _file_sha256(path)
         text = path.read_text(encoding="utf-8")
         redacted_artifact_id = _redact_hidden_text(str(artifact_path), seed_tokens)
         redacted_path = _redact_hidden_text(str(path), seed_tokens)
@@ -1602,7 +1649,12 @@ def read_redacted_artifacts(
         summaries.append(
             {
                 "artifact_id": redacted_artifact_id,
+                "artifact_kind": artifact.artifact_kind,
+                "artifact_type": artifact.artifact_type,
                 "path": redacted_path,
+                "candidate_visible": artifact.candidate_visible,
+                "hash_basis": artifact.hash_basis,
+                "hash": artifact_hash,
                 "redacted": (
                     redacted_artifact_id != str(artifact_path)
                     or redacted_path != str(path)
@@ -1614,6 +1666,33 @@ def read_redacted_artifacts(
             }
         )
     return summaries
+
+
+def _validated_readable_file_artifact_path(
+    store: DiscoveryArtifactStore,
+    artifact: NatArtifactRef,
+) -> Path:
+    artifact_path = artifact.path or artifact.artifact_id
+    if artifact.artifact_type != "file":
+        raise ValueError(
+            f"NAT input artifact must be a readable file, got {artifact.artifact_type}: "
+            f"{artifact.artifact_id}"
+        )
+    path = store.path_for(artifact_path)
+    if not path.exists():
+        raise FileNotFoundError(f"NAT input artifact is missing: {artifact_path}")
+    if path.is_dir():
+        raise IsADirectoryError(f"NAT input artifact is a directory: {artifact_path}")
+    if not path.is_file():
+        raise ValueError(f"NAT input artifact is not a regular file: {artifact_path}")
+    if artifact.hash is not None:
+        actual_hash = _file_sha256(path)
+        if actual_hash != artifact.hash:
+            raise ValueError(
+                f"NAT input artifact hash mismatch for {artifact.artifact_id}: "
+                f"expected {artifact.hash}, got {actual_hash}"
+            )
+    return path
 
 
 def resolve_hidden_seed_ids_for_nat_payload(
@@ -1759,6 +1838,14 @@ def _permissions_for_function(config: NatWorkflowConfig, function_name: str) -> 
 def _stable_hash(payload: Mapping[str, Any]) -> str:
     data = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _reject_unsupported_inventory_semantics(value: Any, field_name: str) -> Any:
@@ -1912,6 +1999,7 @@ __all__ = [
     "NatAnalysisReportOutput",
     "NatAnalysisReportProposal",
     "NatArtifactRef",
+    "NatArtifactType",
     "NatCodingTaskPacketProposal",
     "NatEvaluationCommandIntent",
     "NatEvaluationIntentInput",
@@ -1957,6 +2045,7 @@ __all__ = [
     "load_nat_workflow_config",
     "nat_function_model_registry",
     "nat_trace_log_path",
+    "read_redacted_artifact_refs",
     "read_redacted_artifacts",
     "registered_nat_functions",
     "resolve_hidden_seed_ids_for_nat_payload",

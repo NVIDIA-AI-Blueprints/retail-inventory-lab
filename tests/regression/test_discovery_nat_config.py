@@ -417,6 +417,26 @@ def _context_pack_trace_telemetry(workflow_input: dict[str, Any]) -> dict[str, A
                 "input_hash": telemetry.get("input_hash", analysis_evidence_pack_hash),
             }
         )
+    promotion_input_artifacts = workflow_input.get("promotion_input_artifacts")
+    if isinstance(promotion_input_artifacts, list):
+        normalized = [
+            {
+                "artifact_id": item.get("artifact_id"),
+                "hash": item.get("hash"),
+                "hash_basis": item.get("hash_basis"),
+                "artifact_kind": item.get("artifact_kind"),
+                "candidate_visible": item.get("candidate_visible"),
+            }
+            for item in promotion_input_artifacts
+            if isinstance(item, dict) and isinstance(item.get("artifact_id"), str)
+        ]
+        if normalized:
+            telemetry["promotion_input_artifacts"] = normalized
+            telemetry["input_artifact_hashes"] = {
+                item["artifact_id"]: item["hash"]
+                for item in normalized
+                if isinstance(item.get("hash"), str)
+            }
     return telemetry
 
 
@@ -2762,6 +2782,49 @@ def test_registered_read_redacted_artifacts_uses_trusted_hidden_seed_context(
 
     assert summaries[0]["redacted"] is True
     assert "2101" not in rendered
+
+
+def test_registered_read_redacted_artifacts_rejects_unreadable_or_tampered_refs(
+    tmp_path: Path,
+) -> None:
+    store = DiscoveryArtifactStore(tmp_path)
+    store.write_json("summaries/ok.json", {"metric": 1.0})
+    (tmp_path / "summaries" / "directory").mkdir()
+
+    with pytest.raises(IsADirectoryError, match="NAT input artifact is a directory"):
+        _read_redacted_artifacts_for_payload(
+            NatReadRedactedArtifactsInput(
+                run_dir=str(tmp_path),
+                input_artifacts=[
+                    {
+                        "artifact_id": "summaries/directory",
+                        "artifact_kind": "gate_summary",
+                        "path": "summaries/directory",
+                        "artifact_type": "file",
+                        "candidate_visible": False,
+                        "hash_basis": "persisted_bytes",
+                    }
+                ],
+            )
+        )
+
+    with pytest.raises(ValueError, match="hash mismatch"):
+        _read_redacted_artifacts_for_payload(
+            NatReadRedactedArtifactsInput(
+                run_dir=str(tmp_path),
+                input_artifacts=[
+                    {
+                        "artifact_id": "summaries/ok.json",
+                        "artifact_kind": "gate_summary",
+                        "path": "summaries/ok.json",
+                        "artifact_type": "file",
+                        "candidate_visible": False,
+                        "hash_basis": "persisted_bytes",
+                        "hash": "0" * 64,
+                    }
+                ],
+            )
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -11,9 +11,13 @@ import yaml
 from inventory_lab.discovery.experiment_tree import ExperimentTreeNode, ExperimentTreeStore
 from inventory_lab.discovery.models import CandidateBudgets, CandidateHashes, CandidateRecord
 from inventory_lab.discovery.nat_runner import NatWorkflowExecutionResult
+from inventory_lab.discovery.nat_tools import NatArtifactRef
 from inventory_lab.discovery.promotion import (
     ChampionPromotionArtifact,
+    PromotionArtifactPreflightError,
+    _promotion_artifact_ref_findings,
     _promotion_input_artifact_ids,
+    _promotion_nat_input_artifact_refs,
     build_champion_promotion_package,
     collect_nat_promotion_result,
 )
@@ -152,6 +156,14 @@ def test_promotion_package_writes_review_ready_pr_body(tmp_path: Path) -> None:
         f"{candidate_id}/promotion_draft.json",
         "nat_trace",
     ]
+    promotion_trace_refs = result.nat_result.traces[0].telemetry["promotion_input_artifacts"]
+    assert [ref["artifact_id"] for ref in promotion_trace_refs] == (
+        result.nat_result.traces[0].input_artifact_ids
+    )
+    assert all(not Path(ref["artifact_id"]).is_absolute() for ref in promotion_trace_refs)
+    assert all(ref["hash"] and len(ref["hash"]) == 64 for ref in promotion_trace_refs)
+    assert all(ref["hash_basis"] == "persisted_bytes" for ref in promotion_trace_refs)
+    assert all(ref["candidate_visible"] is False for ref in promotion_trace_refs)
     assert result.artifact.status == "needs_human_review"
     review = json.loads(result.review_artifact_path.read_text(encoding="utf-8"))
     assert review["human_review_required"] is True
@@ -390,8 +402,74 @@ def test_promotion_nat_input_artifacts_are_readable_files(tmp_path: Path) -> Non
     artifact_ids = _promotion_input_artifact_ids(run_dir, candidate_id)
 
     assert str(candidate_eval_dir) not in artifact_ids
+    assert str(candidate_eval_dir.relative_to(run_dir)) not in artifact_ids
     assert artifact_ids
-    assert all(Path(artifact_id).is_file() for artifact_id in artifact_ids)
+    assert all(not Path(artifact_id).is_absolute() for artifact_id in artifact_ids)
+    assert all((run_dir / artifact_id).is_file() for artifact_id in artifact_ids)
+
+
+def test_promotion_nat_preflight_rejects_missing_file_before_startup(
+    tmp_path: Path,
+) -> None:
+    run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
+    candidate = CandidateStore(run_dir).get(candidate_id)
+    assert candidate is not None and candidate.score_path is not None
+    Path(candidate.score_path).unlink()
+    executor = _NoStartNatExecutor()
+
+    with pytest.raises(PromotionArtifactPreflightError) as exc_info:
+        build_champion_promotion_package(
+            run_dir,
+            candidate_node_id=candidate_id,
+            nat_executor=executor,
+        )
+
+    assert executor.called is False
+    assert {finding.category for finding in exc_info.value.findings} == {
+        "promotion_input_missing_file"
+    }
+
+
+def test_promotion_nat_preflight_rejects_directory_before_startup(
+    tmp_path: Path,
+) -> None:
+    run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
+    analysis_dir = run_dir / "analysis" / candidate_id
+    (analysis_dir / "nested").mkdir(parents=True)
+    executor = _NoStartNatExecutor()
+
+    with pytest.raises(PromotionArtifactPreflightError) as exc_info:
+        build_champion_promotion_package(
+            run_dir,
+            candidate_node_id=candidate_id,
+            nat_executor=executor,
+        )
+
+    assert executor.called is False
+    assert {finding.category for finding in exc_info.value.findings} == {
+        "promotion_input_directory_input"
+    }
+
+
+def test_promotion_nat_preflight_reports_hash_mismatch(tmp_path: Path) -> None:
+    run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
+    refs = _promotion_nat_input_artifact_refs(run_dir, candidate_id)
+    tampered = NatArtifactRef.model_validate(
+        {**refs[0].model_dump(mode="json"), "hash": "0" * 64}
+    )
+
+    findings = _promotion_artifact_ref_findings(run_dir, [tampered])
+
+    assert [finding.category for finding in findings] == ["promotion_input_hash_mismatch"]
+
+
+class _NoStartNatExecutor:
+    def __init__(self) -> None:
+        self.called = False
+
+    def run(self, *args: object, **kwargs: object) -> NatWorkflowExecutionResult:
+        self.called = True
+        raise AssertionError("NAT executor should not start after preflight failure")
 
 
 def _promotion_run(
