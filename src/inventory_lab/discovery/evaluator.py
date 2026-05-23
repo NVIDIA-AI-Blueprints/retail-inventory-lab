@@ -670,7 +670,8 @@ def load_discovery_config(
     sentinel_budgets = _gate_budgets_with_sentinel(raw)
     if sentinel_budgets:
         compute_path = (
-            Path(compute_config_path) if compute_config_path is not None
+            Path(compute_config_path)
+            if compute_config_path is not None
             else _default_compute_config_path()
         )
         compute = load_compute_config(compute_path)

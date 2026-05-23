@@ -521,9 +521,7 @@ def promotion_review_preflight_findings(
             PromotionFinding(
                 severity="error",
                 category="promotion_input_unknown_candidate",
-                message=(
-                    f"candidate {candidate_node_id!r} is absent from candidate_store.json"
-                ),
+                message=(f"candidate {candidate_node_id!r} is absent from candidate_store.json"),
             )
         ]
     if candidate.eligible:
@@ -610,9 +608,7 @@ def _promotion_candidate_eligibility(
     solution_ref = (
         solution_database_ref.model_copy(
             update={
-                "record_ids": [
-                    record.solution_record_id for record in candidate_solution_records
-                ]
+                "record_ids": [record.solution_record_id for record in candidate_solution_records]
             }
         )
         if solution_database_ref is not None
@@ -738,10 +734,7 @@ def _score_rejection_reasons(
         reasons.append(
             _reason(
                 "non_promotion_score_metadata",
-                (
-                    "stored score seed_split must be 'promotion', "
-                    f"got {score.seed_split!r}"
-                ),
+                (f"stored score seed_split must be 'promotion', got {score.seed_split!r}"),
                 [score_ref],
             )
         )
@@ -785,24 +778,17 @@ def _experiment_tree_rejection_reasons(
             )
         )
         return reasons
-    metric_nodes = [
-        node for node in promotion_stage_nodes if "mean_total_cost" in node.metrics
-    ]
+    metric_nodes = [node for node in promotion_stage_nodes if "mean_total_cost" in node.metrics]
     if not metric_nodes:
         reasons.append(
             _reason(
                 "missing_held_out_evidence",
-                (
-                    "promotion-stage experiment-tree nodes must include original "
-                    "mean_total_cost"
-                ),
+                ("promotion-stage experiment-tree nodes must include original mean_total_cost"),
                 [experiment_tree_ref],
             )
         )
     comparisons = [
-        comparison
-        for node in promotion_stage_nodes
-        for comparison in node.baseline_comparisons
+        comparison for node in promotion_stage_nodes for comparison in node.baseline_comparisons
     ]
     if not comparisons:
         reasons.append(
@@ -878,9 +864,7 @@ def _analysis_reports_for_candidate(
         if report.candidate_id != candidate_node_id:
             continue
         if ref is not None:
-            refs.append(
-                ref.model_copy(update={"record_ids": [report.analysis_report_id]})
-            )
+            refs.append(ref.model_copy(update={"record_ids": [report.analysis_report_id]}))
         reports.append(report)
     if not reports:
         expected_ref = _artifact_ref(
@@ -905,19 +889,103 @@ def _analysis_rejection_reasons(
     refs: Sequence[PromotionEligibilityArtifactRef],
 ) -> list[PromotionCandidateRejectionReason]:
     allowed_statuses = {"promotion_candidate", "champion", "human_accepted"}
-    if any(report.candidate_status in allowed_statuses for report in reports):
-        return []
+    reasons: list[PromotionCandidateRejectionReason] = []
+    if any(_analysis_report_supports_promotion(report) for report in reports):
+        return reasons
+
     statuses = sorted({str(report.candidate_status) for report in reports})
-    return [
-        _reason(
-            "analysis_not_promotion_candidate",
-            (
-                "analysis record must classify the candidate as promotion_candidate, "
-                f"champion, or human_accepted; got {statuses}"
-            ),
-            refs,
+    if not any(report.candidate_status in allowed_statuses for report in reports):
+        reasons.append(
+            _reason(
+                "analysis_not_promotion_candidate",
+                (
+                    "analysis record must classify the candidate as promotion_candidate, "
+                    f"champion, or human_accepted; got {statuses}"
+                ),
+                refs,
+            )
         )
-    ]
+    if not any(report.credible_scientific_improvement for report in reports):
+        reasons.append(
+            _reason(
+                "analysis_not_credible_scientific_improvement",
+                "analysis record must mark the evidence as a credible scientific improvement",
+                refs,
+            )
+        )
+    if not any(_analysis_has_required_baseline_evidence(report) for report in reports):
+        reasons.append(
+            _reason(
+                "analysis_missing_baseline_or_trivial_anchor",
+                (
+                    "analysis record must cite configured-baseline and trivial-policy "
+                    "promotion evidence"
+                ),
+                refs,
+            )
+        )
+    if not any(_analysis_has_kpi_evidence(report) for report in reports):
+        reasons.append(
+            _reason(
+                "analysis_missing_kpi_evidence",
+                "analysis record must include KPI movement evidence",
+                refs,
+            )
+        )
+    if not any(_analysis_guardrails_permit_promotion(report) for report in reports):
+        reasons.append(
+            _reason(
+                "analysis_guardrail_not_passing",
+                "analysis guardrail status must permit promotion review",
+                refs,
+            )
+        )
+    if not reasons:
+        reasons.append(
+            _reason(
+                "analysis_not_promotion_ready",
+                "no single analysis record satisfies all promotion-review prerequisites",
+                refs,
+            )
+        )
+    return reasons
+
+
+def _analysis_report_supports_promotion(report: AnalysisReport) -> bool:
+    allowed_statuses = {"promotion_candidate", "champion", "human_accepted"}
+    return (
+        report.candidate_status in allowed_statuses
+        and report.credible_scientific_improvement
+        and _analysis_has_required_baseline_evidence(report)
+        and _analysis_has_kpi_evidence(report)
+        and _analysis_guardrails_permit_promotion(report)
+    )
+
+
+def _analysis_has_required_baseline_evidence(report: AnalysisReport) -> bool:
+    baseline = report.baseline_comparison
+    configured = baseline.get("configured_baseline_comparisons")
+    trivial = baseline.get("trivial_policy_comparisons")
+    return (
+        baseline.get("status") == "present"
+        and baseline.get("better_than_baseline") is True
+        and bool(configured)
+        and bool(trivial)
+    )
+
+
+def _analysis_has_kpi_evidence(report: AnalysisReport) -> bool:
+    metrics = report.kpi_movement.get("metrics")
+    return (
+        any(key in report.kpi_movement for key in _KPI_METRIC_KEYS)
+        or (isinstance(metrics, Mapping) and any(key in metrics for key in _KPI_METRIC_KEYS))
+        or report.kpi_movement.get("primary_metric_value") is not None
+    )
+
+
+def _analysis_guardrails_permit_promotion(report: AnalysisReport) -> bool:
+    status = report.guardrail_status.strip().lower()
+    return bool(status) and not (status.startswith("failed") or status.startswith("blocked"))
 
 
 def _solution_memory_rejection_reasons(

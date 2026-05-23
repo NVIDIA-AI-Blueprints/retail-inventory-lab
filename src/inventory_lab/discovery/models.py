@@ -576,8 +576,7 @@ class DiscoveryCandidateEvidenceRef(BaseModel):
                 _non_empty_text(value)
         if not self.source_score_hashes and not self.source_record_hashes:
             raise ValueError(
-                "candidate evidence references require source_score_hashes or "
-                "source_record_hashes"
+                "candidate evidence references require source_score_hashes or source_record_hashes"
             )
         return self
 

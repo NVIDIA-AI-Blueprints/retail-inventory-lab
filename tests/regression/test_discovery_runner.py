@@ -502,9 +502,7 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert manifest["prompts_traces_reports"]["candidate_evidence_pack_path"] == str(
         result.candidate_evidence_pack_path
     )
-    assert manifest["prompts_traces_reports"]["context_pack_path"] == str(
-        result.context_pack_path
-    )
+    assert manifest["prompts_traces_reports"]["context_pack_path"] == str(result.context_pack_path)
     assert manifest["prompts_traces_reports"]["context_pack_hash"] == result.context_pack_hash
     assert manifest["artifacts"]["candidate_evidence_pack"] == str(
         result.candidate_evidence_pack_path
@@ -782,8 +780,7 @@ def test_runner_process_pool_carries_single_gate_mode(tmp_path: Path) -> None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["gate"]["execution_mode"] == "single_gate"
     journal_events = [
-        json.loads(line)
-        for line in result.journal_path.read_text(encoding="utf-8").splitlines()
+        json.loads(line) for line in result.journal_path.read_text(encoding="utf-8").splitlines()
     ]
     started = [
         event["payload"]

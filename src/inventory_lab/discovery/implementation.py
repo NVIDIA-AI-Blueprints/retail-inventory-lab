@@ -285,9 +285,7 @@ def _evaluation_command(
         command.extend(["--gate", gate_name])
     if legacy_review_compatibility:
         command.append("--legacy-review-compatibility")
-    if gate_execution_mode == "single_gate" or (
-        gate_execution_mode is None and cascade is False
-    ):
+    if gate_execution_mode == "single_gate" or (gate_execution_mode is None and cascade is False):
         command.append("--single-gate")
     return command
 

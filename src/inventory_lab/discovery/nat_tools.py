@@ -377,8 +377,7 @@ class NatSelectorDecisionProposal(BaseModel):
     )
     interesting_failure_context: dict[str, Any] = Field(
         description=(
-            "Interesting-failure context (categories, IDs) derived from the "
-            "redacted summaries."
+            "Interesting-failure context (categories, IDs) derived from the redacted summaries."
         )
     )
     user_preferences: dict[str, Any] = Field(
@@ -415,9 +414,7 @@ class NatSelectorDecisionProposal(BaseModel):
     )
     stop_condition_status: str | None = Field(
         default=None,
-        description=(
-            "Optional discovery-loop stop signal (``continue``, ``blocked``, …)."
-        ),
+        description=("Optional discovery-loop stop signal (``continue``, ``blocked``, …)."),
     )
 
     @field_validator("rationale")
@@ -513,9 +510,7 @@ class NatCodingTaskPacketProposal(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     prompt_id: str = Field(description="Prompt artifact ID this task packet executes against.")
-    idea_ids: list[str] = Field(
-        description="Non-empty list of idea IDs the packet implements."
-    )
+    idea_ids: list[str] = Field(description="Non-empty list of idea IDs the packet implements.")
     selector_decision_id: str = Field(
         description="Selector decision ID that produced this packet's plan."
     )
@@ -819,10 +814,7 @@ class NatReviewRecordProposal(BaseModel):
     )
     review_agent_profile: str = Field(
         default=REQUIRED_REVIEW_AGENT_PROFILE,
-        description=(
-            "Review agent model profile. Must equal "
-            f"{REQUIRED_REVIEW_AGENT_PROFILE!r}."
-        ),
+        description=(f"Review agent model profile. Must equal {REQUIRED_REVIEW_AGENT_PROFILE!r}."),
     )
     static_findings: list[dict[str, Any]] = Field(
         default_factory=list,
@@ -965,9 +957,7 @@ class NatAnalysisReportProposal(BaseModel):
     statistical_reproducibility_notes: str = Field(
         description="Notes on seed coverage, replications, statistical caveats."
     )
-    guardrail_status: str = Field(
-        description="Guardrail status summary (e.g., passed/violated)."
-    )
+    guardrail_status: str = Field(description="Guardrail status summary (e.g., passed/violated).")
     runtime_memory: dict[str, Any] = Field(
         description="Runtime and memory summary from evaluator gates."
     )

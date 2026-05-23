@@ -1045,9 +1045,7 @@ def discover_select_candidate(
             "eligibility": eligibility.value,
             "status": "blocked",
             "message": str(exc),
-            "candidates": [
-                candidate.model_dump(mode="json") for candidate in exc.candidates
-            ],
+            "candidates": [candidate.model_dump(mode="json") for candidate in exc.candidates],
         }
         console.print(json.dumps(payload, indent=2, sort_keys=True))
         raise typer.Exit(code=1) from None

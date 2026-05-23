@@ -70,9 +70,7 @@ class PromotionArtifactPreflightError(ValueError):
 
     def __init__(self, findings: list[PromotionFinding]) -> None:
         self.findings = tuple(findings)
-        rendered = "; ".join(
-            f"{finding.category}: {finding.message}" for finding in findings
-        )
+        rendered = "; ".join(f"{finding.category}: {finding.message}" for finding in findings)
         super().__init__(f"promotion NAT input preflight failed: {rendered}")
 
 
@@ -1085,8 +1083,7 @@ def _failure_modes(
         messages.extend(report.failure_modes)
         if not report.credible_scientific_improvement:
             messages.append(
-                "Analysis report does not mark this candidate as a credible "
-                "scientific improvement."
+                "Analysis report does not mark this candidate as a credible scientific improvement."
             )
     if not messages:
         messages.append("No failure modes were recorded in reviewed evidence artifacts.")
@@ -1115,9 +1112,7 @@ def _risks(
         if report.guardrail_status:
             risks.append(f"Analysis guardrail status: {report.guardrail_status}")
         if not report.credible_scientific_improvement:
-            risks.append(
-                "Analysis did not mark the evidence as a credible scientific improvement."
-            )
+            risks.append("Analysis did not mark the evidence as a credible scientific improvement.")
     if user_risks:
         risks.extend(user_risks)
     return list(dict.fromkeys(risks))

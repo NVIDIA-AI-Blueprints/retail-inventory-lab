@@ -247,8 +247,7 @@ class MockNatExecutor:
             from inventory_lab.discovery.ideas import IdeaCatalog
 
             context_pack_artifact_id = str(
-                (workflow_input or {}).get("context_pack_artifact_id")
-                or input_artifact_ids[0]
+                (workflow_input or {}).get("context_pack_artifact_id") or input_artifact_ids[0]
             )
             context_pack = store.read_json(context_pack_artifact_id, DiscoveryContextPack)
             requested = list(
@@ -318,9 +317,7 @@ class MockNatExecutor:
                 candidate_ids=(workflow_input or {}).get("candidate_ids", []),
                 all_evaluated=bool((workflow_input or {}).get("all_evaluated", False)),
                 human_notes=(workflow_input or {}).get("human_notes"),
-                analysis_evidence_pack_ref=(workflow_input or {}).get(
-                    "analysis_evidence_pack_ref"
-                ),
+                analysis_evidence_pack_ref=(workflow_input or {}).get("analysis_evidence_pack_ref"),
             )
         elif config.purpose == "promote":
             from inventory_lab.discovery.promotion import (
@@ -763,8 +760,7 @@ def test_nat_idea_record_input_allows_multi_agent_training_vocabulary(
                 "evaluation_cost_estimate": {"gate": "search"},
                 "state_features": ["on-hand inventory I[n,k]"],
                 "action_mapping": (
-                    "emit nonnegative edge-SKU shipment requests a[e,k] with "
-                    "shape (B, |F|)"
+                    "emit nonnegative edge-SKU shipment requests a[e,k] with shape (B, |F|)"
                 ),
                 "objective_kpi_hypothesis": {"mean_total_cost": "decrease"},
                 "evaluation_plan": [
@@ -2059,9 +2055,9 @@ def test_record_step_payload_failure_is_best_effort_on_filesystem_errors(
         ],
         final_error_summary="fake final summary",
     )
-    assert any(
-        "could not be persisted" in record.getMessage() for record in caplog.records
-    ), "best-effort diagnostic must log filesystem failure rather than raising"
+    assert any("could not be persisted" in record.getMessage() for record in caplog.records), (
+        "best-effort diagnostic must log filesystem failure rather than raising"
+    )
 
 
 def test_nat_model_profile_invocation_uses_configured_endpoint_and_env(

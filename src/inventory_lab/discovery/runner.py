@@ -1298,9 +1298,7 @@ def run_discovery_runner(
             if analysis_result.analysis_evidence_pack_path is not None
             else None
         ),
-        "analysis_evidence_pack_artifact_id": (
-            analysis_result.analysis_evidence_pack_artifact_id
-        ),
+        "analysis_evidence_pack_artifact_id": (analysis_result.analysis_evidence_pack_artifact_id),
         "analysis_evidence_pack_id": analysis_result.analysis_evidence_pack_id,
         "analysis_evidence_pack_hash": analysis_result.analysis_evidence_pack_hash,
         "analysis_evidence_budget_report": analysis_result.analysis_evidence_budget_report,
@@ -1885,9 +1883,7 @@ def _run_local_evaluation_loop(
                     if _callable_accepts_keyword(evaluate_fn, "cascade"):
                         kwargs["cascade"] = cascade
                     if _callable_accepts_keyword(evaluate_fn, "gate_execution_mode"):
-                        kwargs["gate_execution_mode"] = (
-                            batch_plan.gate_decision.gate_execution_mode
-                        )
+                        kwargs["gate_execution_mode"] = batch_plan.gate_decision.gate_execution_mode
                     future = pool.submit(evaluate_fn, discovery_config_path, **kwargs)
                 futures[future] = (node, candidate_gate_name)
                 journal.append(
@@ -2678,9 +2674,7 @@ def _write_runner_manifest(
             "idea_paths": planning_artifacts.get("idea_paths", []),
             "selector_decision_path": planning_artifacts.get("selector_decision_path"),
             "combination_plan_path": planning_artifacts.get("combination_plan_path"),
-            "candidate_evidence_pack_path": planning_artifacts.get(
-                "candidate_evidence_pack_path"
-            ),
+            "candidate_evidence_pack_path": planning_artifacts.get("candidate_evidence_pack_path"),
             "context_pack_path": planning_artifacts.get("context_pack_path"),
             "context_pack_artifact_id": planning_artifacts.get("context_pack_artifact_id"),
             "context_pack_id": planning_artifacts.get("context_pack_id"),
@@ -2690,16 +2684,12 @@ def _write_runner_manifest(
             "prompt_metadata_path": task_packet_artifacts.get("prompt_metadata_path"),
             "analysis_summary_path": analysis_artifacts.get("analysis_summary_path"),
             "analysis_report_paths": analysis_artifacts.get("analysis_report_paths", []),
-            "analysis_evidence_pack_path": analysis_artifacts.get(
-                "analysis_evidence_pack_path"
-            ),
+            "analysis_evidence_pack_path": analysis_artifacts.get("analysis_evidence_pack_path"),
             "analysis_evidence_pack_artifact_id": analysis_artifacts.get(
                 "analysis_evidence_pack_artifact_id"
             ),
             "analysis_evidence_pack_id": analysis_artifacts.get("analysis_evidence_pack_id"),
-            "analysis_evidence_pack_hash": analysis_artifacts.get(
-                "analysis_evidence_pack_hash"
-            ),
+            "analysis_evidence_pack_hash": analysis_artifacts.get("analysis_evidence_pack_hash"),
         },
         "artifacts": artifact_paths,
         "rerun": {

@@ -366,8 +366,7 @@ def _nat_context_pack_reference(
         "candidate_evidence_section_count": len(pack.candidate_evidence),
     }
     budget_report = {
-        section: report.model_dump(mode="json")
-        for section, report in pack.budget_report.items()
+        section: report.model_dump(mode="json") for section, report in pack.budget_report.items()
     }
     return context_ref, budget_report
 
@@ -548,15 +547,11 @@ def _finalize_nat_prompt_metadata(
         }
     _assert_nat_budget_within_limits(
         "prompt_markdown",
-        DiscoveryContextBudgetReport.model_validate(
-            finalized["budget_report"]["prompt_markdown"]
-        ),
+        DiscoveryContextBudgetReport.model_validate(finalized["budget_report"]["prompt_markdown"]),
     )
     _assert_nat_budget_within_limits(
         "prompt_metadata",
-        DiscoveryContextBudgetReport.model_validate(
-            finalized["budget_report"]["prompt_metadata"]
-        ),
+        DiscoveryContextBudgetReport.model_validate(finalized["budget_report"]["prompt_metadata"]),
     )
     return finalized
 
@@ -689,9 +684,7 @@ def _analysis_report_from_nat_payload(
         "candidate_record_hash": proposal.candidate_record_hash,
         "plots": list(proposal.plots),
         "ablation_summary": (
-            dict(proposal.ablation_summary)
-            if proposal.ablation_summary is not None
-            else None
+            dict(proposal.ablation_summary) if proposal.ablation_summary is not None else None
         ),
         "review_feedback_summary": (
             dict(proposal.review_feedback_summary)
@@ -728,8 +721,7 @@ def _analysis_evidence_pack_ref_from_payload(
             "hash_basis": pack.hash_basis,
             "section_count": len(pack.sections),
             "budget_report": {
-                key: value.model_dump(mode="json")
-                for key, value in pack.budget_report.items()
+                key: value.model_dump(mode="json") for key, value in pack.budget_report.items()
             },
         }
     return {}
@@ -1401,7 +1393,7 @@ def _domain_guidance_for_step(
             "hashes, set input_review_hash and candidate_record_hash to "
             "runtime_inputs.analysis_evidence_pack_hash rather than an empty "
             "string. Use literal JSON strings only; never expressions like "
-            "`\"a\" * 64`.\n"
+            '`"a" * 64`.\n'
         )
     if function_name == "prepare_opencode_job_manifest":
         return (
@@ -1555,7 +1547,7 @@ def _validation_feedback(response_text: str, error: Exception) -> str:
         f"{missing_preamble}"
         f"Validation error: {type(error).__name__}: {summary}\n"
         "Return strict JSON with literal values only; do not use Python-style "
-        "expressions such as \"a\" * 64.\n"
+        'expressions such as "a" * 64.\n'
         "Invalid response text:\n"
         f"{response_text.strip()[:4000]}"
     )
@@ -1599,17 +1591,13 @@ def _summarize_required_schema_fields(input_schema: dict[str, Any]) -> str:
             def_required = def_schema.get("required")
             if not isinstance(def_required, list) or not def_required:
                 continue
-            lines.append(
-                f"- {def_name}: {', '.join(str(item) for item in def_required)}"
-            )
+            lines.append(f"- {def_name}: {', '.join(str(item) for item in def_required)}")
     if not lines:
         return ""
     return (
         "Required schema fields (every item below MUST be present in the "
         "response and satisfy the schema; dict and list fields must be "
-        "non-empty where the schema validators require it):\n"
-        + "\n".join(lines)
-        + "\n"
+        "non-empty where the schema validators require it):\n" + "\n".join(lines) + "\n"
     )
 
 
