@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 1 - Artifact Reference And Evidence Integrity
+**Current Phase:** Phase 2 - Deterministic Analysis And Status Ownership
 
 **Status:** pending
 
-**Next Phase:** Phase 2 - Deterministic Analysis And Status Ownership
+**Next Phase:** Phase 3 - Trainable Checkpoint-Backed Candidate Path
 
 **Approval Gate:** Waiting for parent coordinator checkpoint and explicit
-approval before starting Phase 1.
+approval before starting Phase 2.
 
 This roadmap replaces the completed promotion-review roadmap. It addresses the
 root-cause issues recorded in `discover-loop-issues.md`: TS1 discovery is
@@ -197,7 +197,7 @@ uv run python scripts/check_discovery_docs.py
 **Goal:** Make candidate and analysis evidence score/KPI anchored and
 hash-addressed.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

@@ -17,6 +17,10 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
+from inventory_lab.discovery.artifacts import (
+    DiscoveryArtifactRefError,
+    normalize_artifact_path_for_storage,
+)
 from inventory_lab.discovery.models import CandidateRecord, DiscoveryScore
 from inventory_lab.researcher_ui.launch_preview import (
     LaunchPreview,
@@ -400,7 +404,7 @@ def load_discovery_run(run_dir: str | Path) -> ArtifactRun:
     experiment_tree = _payload_for(artifacts, "experiment_tree.json")
     journal_payload = _payload_for(artifacts, "journal.jsonl")
     candidates = _load_candidate_previews(path, candidate_store, journal_payload)
-    experiment_nodes = _load_experiment_nodes(experiment_tree)
+    experiment_nodes = _load_experiment_nodes(path, experiment_tree)
     promotion_packages = _load_promotion_packages(path)
     artifact_paths = {artifact.path for artifact in artifacts}
     for package in promotion_packages:
@@ -1377,6 +1381,7 @@ def _load_promotion_packages(run_dir: Path) -> list[PromotionReviewPackage]:
         payload = review.content if isinstance(review.content, dict) else {}
         packages.append(
             _promotion_package_from_payload(
+                run_dir,
                 payload,
                 review=review,
                 pr_draft=pr_draft,
@@ -1389,6 +1394,7 @@ def _load_promotion_packages(run_dir: Path) -> list[PromotionReviewPackage]:
 
 
 def _promotion_package_from_payload(
+    run_dir: Path,
     payload: dict[str, Any],
     *,
     review: ArtifactPreview,
@@ -1427,7 +1433,7 @@ def _promotion_package_from_payload(
         promotion_findings=tuple(_dicts(payload.get("promotion_findings"))),
         source_artifacts=tuple(
             sorted(
-                (str(key), str(value))
+                (str(key), _normalize_ui_artifact_path(run_dir, value, kind=str(key)))
                 for key, value in source_artifacts.items()
                 if isinstance(value, str)
             )
@@ -1927,7 +1933,7 @@ def _load_candidate_previews(
             promotion_context=seed_split == "promotion",
         )
         score_payload = score_artifact.content if isinstance(score_artifact.content, dict) else {}
-        record_path = _candidate_record_path(score_path, score_payload)
+        record_path = _candidate_record_path(run_dir, score_path, score_payload)
         record_artifact = None
         record_payload: dict[str, Any] = {}
         if record_path is not None and record_path.exists():
@@ -1949,9 +1955,10 @@ def _load_candidate_previews(
         elif issues:
             score_artifact = _merge_issues(score_artifact, issues)
 
-        node = _node_for_score(node_index, score_path, score_payload)
+        node = _node_for_score(node_index, run_dir, score_path, score_payload)
         candidates.append(
             _candidate_preview_from_payloads(
+                run_dir=run_dir,
                 score_payload=score_payload,
                 record_payload=record_payload,
                 score_artifact=score_artifact,
@@ -1974,6 +1981,7 @@ def _load_candidate_previews(
             record_artifact = _merge_issues(record_artifact, issues)
         candidates.append(
             _candidate_preview_from_payloads(
+                run_dir=run_dir,
                 score_payload={},
                 record_payload=record_payload,
                 score_artifact=None,
@@ -1989,6 +1997,7 @@ def _load_candidate_previews(
 
 def _candidate_preview_from_payloads(
     *,
+    run_dir: Path,
     score_payload: dict[str, Any],
     record_payload: dict[str, Any],
     score_artifact: ArtifactPreview | None,
@@ -2020,9 +2029,9 @@ def _candidate_preview_from_payloads(
         record_lineage.get("parent_ids") if isinstance(record_lineage, Mapping) else ()
     )
     artifact_paths = (
-        _artifact_paths(score_payload)
-        + _artifact_paths(record_payload)
-        + _artifact_paths(node_payload)
+        _artifact_paths(run_dir, score_payload)
+        + _artifact_paths(run_dir, record_payload)
+        + _artifact_paths(run_dir, node_payload)
     )
     return CandidatePreview(
         candidate_id=candidate_id,
@@ -2075,7 +2084,10 @@ def _candidate_preview_from_payloads(
     )
 
 
-def _load_experiment_nodes(experiment_tree: Any | None) -> list[ExperimentNodePreview]:
+def _load_experiment_nodes(
+    run_dir: Path,
+    experiment_tree: Any | None,
+) -> list[ExperimentNodePreview]:
     if isinstance(experiment_tree, Mapping):
         raw_nodes = experiment_tree.get("nodes")
     else:
@@ -2106,7 +2118,7 @@ def _load_experiment_nodes(experiment_tree: Any | None) -> list[ExperimentNodePr
                 runtime_sec=_float_or_none(raw.get("runtime_sec")),
                 peak_memory_bytes=_int_or_none(raw.get("peak_memory_bytes")),
                 failure_category=_str_or_none(raw.get("failure_category")),
-                artifact_paths=tuple(sorted(set(_artifact_paths(raw)))),
+                artifact_paths=tuple(sorted(set(_artifact_paths(run_dir, raw)))),
             )
         )
     nodes.sort(key=lambda node: (node.node_type, node.node_id))
@@ -2224,15 +2236,23 @@ def _candidate_store_index(candidate_store: Any | None) -> list[Mapping[str, Any
 
 def _node_for_score(
     nodes: list[Mapping[str, Any]],
+    run_dir: Path,
     score_path: Path,
     score_payload: Mapping[str, Any],
 ) -> Mapping[str, Any] | None:
     score_text = score_path.as_posix()
+    score_relative = _display_path(score_path, run_dir)
     candidate_id = str(score_payload.get("candidate_id") or "")
     for node in nodes:
         node_score = str(node.get("score_path") or "")
+        normalized_node_score = _normalize_ui_artifact_path(
+            run_dir,
+            node_score,
+            kind="score",
+        )
         if node_score and (
             node_score == score_text
+            or normalized_node_score == score_relative
             or score_text.endswith(node_score)
             or node_score.endswith(f"{score_path.parent.name}/{score_path.name}")
         ):
@@ -2302,14 +2322,26 @@ def _journal_event_summary(event_type: str, payload: Mapping[str, Any]) -> str:
     return ", ".join(f"{key}={value}" for key, value in sorted(payload.items()))
 
 
-def _candidate_record_path(score_path: Path, score_payload: Mapping[str, Any]) -> Path | None:
+def _candidate_record_path(
+    run_dir: Path,
+    score_path: Path,
+    score_payload: Mapping[str, Any],
+) -> Path | None:
     artifacts = score_payload.get("artifacts")
     if isinstance(artifacts, Mapping):
         record = artifacts.get("candidate_record")
         if isinstance(record, str):
-            candidate = Path(record)
-            if candidate.exists():
-                return candidate
+            try:
+                relative = normalize_artifact_path_for_storage(
+                    run_dir,
+                    record,
+                    kind="candidate_record",
+                    allow_directory=False,
+                )
+            except DiscoveryArtifactRefError:
+                relative = None
+            if relative is not None:
+                return run_dir / relative
     sibling = score_path.parent / "candidate_record.json"
     return sibling if sibling.exists() else None
 
@@ -2358,15 +2390,32 @@ def _merge_issues(artifact: ArtifactPreview, issues: list[ArtifactIssue]) -> Art
     )
 
 
-def _artifact_paths(payload: Mapping[str, Any]) -> list[str]:
+def _artifact_paths(run_dir: Path, payload: Mapping[str, Any]) -> list[str]:
     paths: list[str] = []
     for key in ("artifacts", "artifact_paths", "source_artifacts"):
         values = payload.get(key)
         if isinstance(values, Mapping):
-            for value in values.values():
+            for artifact_key, value in values.items():
                 if isinstance(value, str):
-                    paths.append(value)
+                    paths.append(
+                        _normalize_ui_artifact_path(run_dir, value, kind=str(artifact_key))
+                    )
     return paths
+
+
+def _normalize_ui_artifact_path(run_dir: Path, value: str, *, kind: str) -> str:
+    try:
+        return (
+            normalize_artifact_path_for_storage(
+                run_dir,
+                value,
+                kind=kind,
+                allow_directory=False,
+            )
+            or value
+        )
+    except DiscoveryArtifactRefError:
+        return value
 
 
 def _dicts(value: Any) -> list[dict[str, Any]]:

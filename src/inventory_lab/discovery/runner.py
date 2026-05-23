@@ -35,6 +35,7 @@ from inventory_lab.config.discovery import (
     GateExecutionMode,
 )
 
+from .artifacts import normalize_artifact_path_for_storage
 from .combination import (
     IdeaCombinationPlan,
     load_latest_combination_plan,
@@ -708,11 +709,55 @@ class CandidateStore:
         raw = json.loads(self.path.read_text(encoding="utf-8"))
         if not isinstance(raw, list):
             raise ValueError(f"candidate store must contain a JSON list: {self.path}")
-        self.nodes = [RunnerNode(**item) for item in raw]
+        self.nodes = [self._node_for_runtime(RunnerNode(**item)) for item in raw]
 
     def _write(self) -> None:
-        payload = [node.model_dump(mode="json") for node in self.nodes]
+        payload = [self._node_payload_for_storage(node) for node in self.nodes]
         self.path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+
+    def _node_payload_for_storage(self, node: RunnerNode) -> dict[str, Any]:
+        payload = node.model_dump(mode="json")
+        for field_name, kind, allow_directory, allow_missing in (
+            ("candidate_ref", "candidate_snapshot", False, True),
+            ("score_path", "score", False, False),
+            ("candidate_record_path", "candidate_record", False, False),
+            ("run_dir", "evaluation_run_dir", True, False),
+        ):
+            value = payload.get(field_name)
+            if value is None:
+                continue
+            payload[field_name] = normalize_artifact_path_for_storage(
+                self.root,
+                value,
+                kind=kind,
+                allow_directory=allow_directory,
+                allow_missing=allow_missing,
+            )
+        return payload
+
+    def _node_for_runtime(self, node: RunnerNode) -> RunnerNode:
+        updates: dict[str, str | None] = {}
+        for field_name, kind, allow_directory, allow_missing in (
+            ("candidate_ref", "candidate_snapshot", False, True),
+            ("score_path", "score", False, False),
+            ("candidate_record_path", "candidate_record", False, False),
+            ("run_dir", "evaluation_run_dir", True, False),
+        ):
+            value = getattr(node, field_name)
+            if value is None:
+                continue
+            relative = normalize_artifact_path_for_storage(
+                self.root,
+                value,
+                kind=kind,
+                allow_directory=allow_directory,
+                allow_missing=allow_missing,
+            )
+            if relative is None or (relative == value and allow_missing):
+                updates[field_name] = value
+            else:
+                updates[field_name] = str(self.root / relative)
+        return node.model_copy(update=updates)
 
     def upsert(self, node: RunnerNode) -> None:
         for idx, existing in enumerate(self.nodes):
@@ -1784,12 +1829,35 @@ def _node_from_plan(plan: CandidatePlan) -> RunnerNode:
     )
 
 
-def _node_with_result(node: RunnerNode, result: DiscoveryEvaluateResult) -> RunnerNode:
+def _node_with_result(
+    node: RunnerNode,
+    result: DiscoveryEvaluateResult,
+    *,
+    store_root: Path,
+) -> RunnerNode:
     score = result.score
     metric = score.metrics.get(score.primary_metric)
     status: RunnerNodeStatus = "passed" if score.status == "passed" else "failed"
     expected_device = (
         result.candidate_record.expected_device or result.candidate_record.budgets.device
+    )
+    score_path = normalize_artifact_path_for_storage(
+        store_root,
+        result.score_path,
+        kind="score",
+        allow_directory=False,
+    )
+    record_path = normalize_artifact_path_for_storage(
+        store_root,
+        result.candidate_record_path,
+        kind="candidate_record",
+        allow_directory=False,
+    )
+    evaluation_run_dir = normalize_artifact_path_for_storage(
+        store_root,
+        result.run_dir,
+        kind="evaluation_run_dir",
+        allow_directory=True,
     )
     return node.model_copy(
         update={
@@ -1798,9 +1866,9 @@ def _node_with_result(node: RunnerNode, result: DiscoveryEvaluateResult) -> Runn
             "failure_category": score.failure_category,
             "failure_reason": score.failure_reason,
             "evaluator_candidate_id": score.candidate_id,
-            "score_path": str(result.score_path),
-            "candidate_record_path": str(result.candidate_record_path),
-            "run_dir": str(result.run_dir),
+            "score_path": score_path,
+            "candidate_record_path": record_path,
+            "run_dir": evaluation_run_dir,
             "action_format": result.candidate_record.action_format,
             "implementation_mechanism": result.candidate_record.implementation_mechanism,
             "prompt_summary": result.candidate_record.prompt_summary,
@@ -2051,7 +2119,7 @@ def _record_evaluation_result(
     node: RunnerNode,
     result: DiscoveryEvaluateResult,
 ) -> None:
-    evaluated_node = _node_with_result(node, result)
+    evaluated_node = _node_with_result(node, result, store_root=store.root)
     store.upsert(evaluated_node)
     journal.append(
         "candidate_evaluated",

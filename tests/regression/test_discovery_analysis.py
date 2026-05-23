@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 
 from inventory_lab.discovery.analysis import run_discover_analyze
@@ -289,7 +290,9 @@ def test_discover_analyze_requires_trivial_anchor_for_credible_improvement(
     assert "missing_trivial_policy_anchor" in records[0].interesting_failure_tags
 
 
-def test_discover_analyze_redacts_hidden_promotion_seed_ids(tmp_path: Path) -> None:
+def test_discover_analyze_fails_closed_when_source_artifact_leaks_hidden_seed(
+    tmp_path: Path,
+) -> None:
     run_dir = _analysis_run(tmp_path)
     _write_candidate_attempt(
         run_dir,
@@ -304,25 +307,8 @@ def test_discover_analyze_redacts_hidden_promotion_seed_ids(tmp_path: Path) -> N
         ),
     )
 
-    result = run_discover_analyze(run_dir, nat_executor=MockNatExecutor())
-
-    paths = [
-        result.summary_path,
-        result.solution_database.database_path,
-        result.solution_database.index_path,
-        result.analysis_evidence_pack_path,
-        *result.analysis_report_paths,
-        *result.markdown_report_paths,
-    ]
-    combined = ""
-    for path in paths:
-        text = path.read_text(encoding="utf-8")
-        combined += text
-        assert str(HIDDEN_SEEDS[0]) not in text
-        assert "hidden_stress/scenario.yaml" not in text
-        assert f"hidden_promotion_{HIDDEN_SEEDS[0]}" not in text
-    assert "[hidden_promotion_seed]" in combined
-    assert "[REDACTED_HIDDEN_PATH]" in combined
+    with pytest.raises(ValueError, match="source artifact leaked hidden promotion seed IDs"):
+        run_discover_analyze(run_dir, nat_executor=MockNatExecutor())
 
 
 def test_discover_analyze_large_archives_use_bounded_analysis_evidence_pack(
@@ -381,6 +367,60 @@ def test_discover_analyze_large_archives_use_bounded_analysis_evidence_pack(
     assert "candidate_record.json" not in trace_payload
 
 
+def test_analysis_evidence_legacy_artifact_paths_normalize_to_run_relative_refs(
+    tmp_path: Path,
+) -> None:
+    run_dir = _analysis_run(tmp_path)
+    _write_candidate_attempt(
+        run_dir,
+        "candidate_legacy",
+        seed_split="search",
+        delta_mean_total_cost=-3.0,
+        review_status="accepted",
+    )
+    _rewrite_candidate_paths_as_legacy(run_dir, "candidate_legacy")
+
+    result = run_discover_analyze(run_dir, nat_executor=MockNatExecutor())
+
+    assert result.analysis_evidence_pack_path is not None
+    pack = DiscoveryEvidencePack.model_validate(
+        json.loads(result.analysis_evidence_pack_path.read_text(encoding="utf-8"))
+    )
+    entry = _analysis_entry_for_candidate(pack, "candidate_legacy")
+    assert entry["source_score_path"] == "evaluations/candidate_legacy/score.json"
+    assert entry["source_record_path"] == "evaluations/candidate_legacy/candidate_record.json"
+    assert entry["source_score_hash"]
+    assert entry["source_record_hash"]
+    assert entry["baseline_delta"] == -3.0
+    assert entry["baseline_percent_delta"] == -3.0
+    assert entry["kpi_metrics"]["fill_rate"] == 0.99
+    assert set(pack.redaction_audit.scanned_artifact_paths) == {
+        ref.path for ref in pack.source_artifact_refs
+    }
+    assert all(
+        not ref.path.startswith("artifacts/discovery/")
+        for ref in pack.source_artifact_refs
+    )
+
+
+def test_analysis_evidence_missing_baseline_anchor_fails_closed(tmp_path: Path) -> None:
+    run_dir = _analysis_run(tmp_path)
+    _write_candidate_attempt(
+        run_dir,
+        "candidate_missing_anchor",
+        seed_split="search",
+        delta_mean_total_cost=2.0,
+        review_status="accepted",
+    )
+    score_path = run_dir / "evaluations" / "candidate_missing_anchor" / "score.json"
+    payload = json.loads(score_path.read_text(encoding="utf-8"))
+    payload["baseline_comparisons"] = []
+    score_path.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="missing required score/KPI/source anchors"):
+        run_discover_analyze(run_dir, nat_executor=MockNatExecutor())
+
+
 def _analysis_run(tmp_path: Path) -> Path:
     run_dir = tmp_path / "run"
     run_dir.mkdir()
@@ -426,10 +466,24 @@ def _discovery_config(tmp_path: Path) -> Path:
                 "promotion": str(promotion),
                 "common_random_numbers": True,
             },
+            "context_budgets": {
+                "analysis_findings": {
+                    "max_items": 16,
+                    "max_chars_per_item": 1500,
+                    "max_total_chars": 12000,
+                    "max_bytes": 65536,
+                },
+                "recent_attempts": {
+                    "max_items": 16,
+                    "max_chars_per_item": 2000,
+                    "max_total_chars": 12000,
+                    "max_bytes": 65536,
+                },
+            },
             "gates": [
                 {
                     "name": "search",
-                    "kind": "ts1_search",
+                    "kind": "ts1_search_ranking",
                     "seed_split": "search",
                     "budget": {"timeout_sec": 5, "memory_bytes": -1, "device": "cpu"},
                 },
@@ -735,6 +789,51 @@ def _write_candidate_node(
             expected_device="cpu",
         )
     )
+
+
+def _rewrite_candidate_paths_as_legacy(run_dir: Path, candidate_id: str) -> None:
+    output = run_dir / "evaluations" / candidate_id
+    score_path = output / "score.json"
+    record_path = output / "candidate_record.json"
+    review_path = output / "review_record.json"
+    gate_path = output / "gates" / "search.json"
+    score = json.loads(score_path.read_text(encoding="utf-8"))
+    score["artifacts"]["score"] = _legacy_artifact_ref(run_dir, score_path)
+    score["artifacts"]["candidate_record"] = _legacy_artifact_ref(run_dir, record_path)
+    score["artifacts"]["review_record"] = _legacy_artifact_ref(run_dir, review_path)
+    score["artifacts"]["evaluation_gate_result_search"] = _legacy_artifact_ref(
+        run_dir,
+        gate_path,
+    )
+    score_path.write_text(json.dumps(score, sort_keys=True), encoding="utf-8")
+
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    record["artifact_paths"]["score"] = _legacy_artifact_ref(run_dir, score_path)
+    record_path.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
+
+    candidate_store = json.loads((run_dir / "candidate_store.json").read_text(encoding="utf-8"))
+    for node in candidate_store:
+        if node.get("node_id") == candidate_id:
+            node["score_path"] = _legacy_artifact_ref(run_dir, score_path)
+            node["candidate_record_path"] = _legacy_artifact_ref(run_dir, record_path)
+            node["run_dir"] = _legacy_artifact_ref(run_dir, output)
+    (run_dir / "candidate_store.json").write_text(
+        json.dumps(candidate_store, sort_keys=True),
+        encoding="utf-8",
+    )
+
+
+def _legacy_artifact_ref(run_dir: Path, path: Path) -> str:
+    return f"artifacts/discovery/{run_dir.name}/{path.relative_to(run_dir).as_posix()}"
+
+
+def _analysis_entry_for_candidate(pack: DiscoveryEvidencePack, candidate_id: str) -> dict:
+    payload = pack.model_dump(mode="json")
+    for section in payload["sections"]:
+        for entry in section["entries"]:
+            if entry.get("candidate_id") == candidate_id:
+                return entry
+    raise AssertionError(f"missing analysis evidence entry for {candidate_id}")
 
 
 def _historical_solution_record(idx: int) -> SolutionDatabaseRecord:

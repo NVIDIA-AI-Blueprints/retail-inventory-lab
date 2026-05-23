@@ -11,14 +11,21 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from inventory_lab.config.discovery import DiscoveryContextBudgetConfig
 
-from .artifacts import DiscoveryArtifactStore, assert_no_hidden_seed_leaks
+from .artifacts import (
+    ArtifactRef,
+    DiscoveryArtifactRefError,
+    DiscoveryArtifactStore,
+    assert_no_hidden_seed_leaks,
+    load_json_object_artifact_ref,
+    normalize_artifact_ref,
+)
 from .models import (
     DiscoveryConsumerContract,
     DiscoveryContextBudgetReport,
@@ -35,6 +42,15 @@ _ANALYSIS_EVIDENCE_ARTIFACT_ID = Path("analysis_evidence") / "analysis_evidence_
 _HIDDEN_PATH_MARKERS = ("hidden_promotion", "hidden_stress")
 _HIDDEN_SEED_TOKEN = "[hidden_promotion_seed]"
 _HIDDEN_PATH_TOKEN = "[REDACTED_HIDDEN_PATH]"
+_KPI_METRIC_KEYS = (
+    "fill_rate",
+    "service_level",
+    "lost_sales",
+    "inventory_turns",
+    "working_capital",
+    "var_95",
+    "cvar_95",
+)
 _ARTIFACT_KIND_KEYS = {
     "score": "score",
     "candidate_record": "candidate_record",
@@ -59,30 +75,11 @@ class AnalysisEvidencePackBuildResult:
 
 
 @dataclass(frozen=True)
-class _ArtifactRefCandidate:
-    path: str
-    kind: str
-    hash: str
-    candidate_visible: bool
-    hash_basis: str = "persisted_bytes"
-
-    def to_model(self) -> DiscoverySourceArtifactRef:
-        return DiscoverySourceArtifactRef(
-            artifact_id=self.path,
-            path=self.path,
-            kind=self.kind,
-            hash=self.hash,
-            candidate_visible=self.candidate_visible,
-            hash_basis=self.hash_basis,  # type: ignore[arg-type]
-        )
-
-
-@dataclass(frozen=True)
 class _AnalysisCandidateItem:
     node: Any
     score_payload: dict[str, Any] | None
     record_payload: dict[str, Any] | None
-    artifact_refs: tuple[_ArtifactRefCandidate, ...]
+    artifact_refs: tuple[ArtifactRef, ...]
     score_hash: str | None
     record_hash: str | None
 
@@ -148,8 +145,9 @@ class AnalysisEvidenceMemory:
         hidden = tuple(hidden_seed_ids)
         store = DiscoveryArtifactStore(run_dir)
         items = [
-            self._load_item(run_dir=run_dir, node=node)
+            item
             for node in nodes
+            if (item := self._load_item(run_dir=run_dir, node=node)) is not None
         ]
         solution_records = load_solution_database(run_dir)
         sections, section_reports, included_candidate_ids = self._build_sections(
@@ -160,6 +158,7 @@ class AnalysisEvidenceMemory:
             run_dir=run_dir,
             items=[item for item in items if item.node_id in included_candidate_ids],
             include_solution_database=bool(solution_records),
+            hidden_seed_ids=hidden,
         )
         created = created_at or datetime.now(UTC).isoformat()
         payload: dict[str, Any] = {
@@ -223,27 +222,46 @@ class AnalysisEvidenceMemory:
             },
         )
 
-    def _load_item(self, *, run_dir: Path, node: Any) -> _AnalysisCandidateItem:
-        score_payload = _load_json_object(getattr(node, "score_path", None), run_dir=run_dir)
-        record_payload = _load_json_object(
-            getattr(node, "candidate_record_path", None),
-            run_dir=run_dir,
+    def _load_item(self, *, run_dir: Path, node: Any) -> _AnalysisCandidateItem | None:
+        if getattr(node, "score_path", None) is None:
+            return None
+        score_payload, score_ref = load_json_object_artifact_ref(
+            run_dir,
+            getattr(node, "score_path", None),
+            kind="score",
+            candidate_visible=True,
+            forbidden_path_markers=_HIDDEN_PATH_MARKERS,
         )
+        seed_split = str(score_payload.get("seed_split")) if score_payload else None
+        if not seed_split or seed_split == "None":
+            raise ValueError(
+                "analysis evidence score artifact missing required seed_split: "
+                f"node_id={getattr(node, 'node_id', 'unknown_candidate')!r}"
+            )
+        candidate_visible = _seed_split_visible(score_payload)
+        score_ref = replace(score_ref, candidate_visible=candidate_visible)
+        record_payload, record_ref = load_json_object_artifact_ref(
+            run_dir,
+            getattr(node, "candidate_record_path", None),
+            kind="candidate_record",
+            candidate_visible=candidate_visible,
+            forbidden_path_markers=_HIDDEN_PATH_MARKERS,
+        )
+        record_ref = replace(record_ref, candidate_visible=candidate_visible)
         refs = self._artifact_refs_for_node(
             run_dir=run_dir,
             node=node,
             score_payload=score_payload,
             record_payload=record_payload,
+            initial_refs=(score_ref, record_ref),
         )
-        score_ref = next((ref for ref in refs if ref.kind == "score"), None)
-        record_ref = next((ref for ref in refs if ref.kind == "candidate_record"), None)
         return _AnalysisCandidateItem(
             node=node,
             score_payload=score_payload,
             record_payload=record_payload,
             artifact_refs=tuple(refs),
-            score_hash=score_ref.hash if score_ref is not None else None,
-            record_hash=record_ref.hash if record_ref is not None else None,
+            score_hash=score_ref.hash,
+            record_hash=record_ref.hash,
         )
 
     def _artifact_refs_for_node(
@@ -253,12 +271,14 @@ class AnalysisEvidenceMemory:
         node: Any,
         score_payload: dict[str, Any] | None,
         record_payload: dict[str, Any] | None,
-    ) -> list[_ArtifactRefCandidate]:
+        initial_refs: Sequence[ArtifactRef],
+    ) -> list[ArtifactRef]:
         raw_paths: list[tuple[str, str, bool]] = []
-        for attr, kind in (("score_path", "score"), ("candidate_record_path", "candidate_record")):
-            value = getattr(node, attr, None)
-            if value is not None:
-                raw_paths.append((str(value), kind, _seed_split_visible(score_payload)))
+        candidate_ref = str(getattr(node, "candidate_ref", ""))
+        if _looks_like_artifact_path(candidate_ref):
+            raw_paths.append(
+                (candidate_ref, "candidate_snapshot", _seed_split_visible(score_payload))
+            )
         for payload in (score_payload, record_payload):
             artifact_paths = payload.get("artifacts") if isinstance(payload, dict) else None
             if not isinstance(artifact_paths, dict):
@@ -273,16 +293,16 @@ class AnalysisEvidenceMemory:
                 kind = _ARTIFACT_KIND_KEYS.get(str(key), str(key))
                 raw_paths.append((str(value), kind, _seed_split_visible(score_payload)))
 
-        refs: dict[str, _ArtifactRefCandidate] = {}
+        refs: dict[str, ArtifactRef] = {f"{ref.kind}:{ref.path}": ref for ref in initial_refs}
         for raw_path, kind, candidate_visible in raw_paths:
-            ref = _artifact_ref(
+            ref = normalize_artifact_ref(
                 run_dir,
                 raw_path,
                 kind=kind,
                 candidate_visible=candidate_visible,
+                forbidden_path_markers=_HIDDEN_PATH_MARKERS,
             )
-            if ref is not None:
-                refs.setdefault(f"{ref.kind}:{ref.path}", ref)
+            refs.setdefault(f"{ref.kind}:{ref.path}", ref)
         return sorted(refs.values(), key=lambda ref: (ref.path, ref.kind))
 
     def _source_refs(
@@ -291,14 +311,15 @@ class AnalysisEvidenceMemory:
         run_dir: Path,
         items: Sequence[_AnalysisCandidateItem],
         include_solution_database: bool,
+        hidden_seed_ids: tuple[int, ...],
     ) -> list[DiscoverySourceArtifactRef]:
-        refs: dict[str, _ArtifactRefCandidate] = {}
+        refs: dict[str, ArtifactRef] = {}
         for path, kind in (
             ("candidate_store.json", "candidate_store"),
             ("run_summary.json", "run_summary"),
             ("experiment_tree.json", "experiment_tree"),
         ):
-            ref = _artifact_ref(run_dir, path, kind=kind, candidate_visible=False)
+            ref = _optional_artifact_ref(run_dir, path, kind=kind, candidate_visible=False)
             if ref is not None:
                 refs[f"{ref.kind}:{ref.path}"] = ref
         if include_solution_database:
@@ -306,7 +327,7 @@ class AnalysisEvidenceMemory:
                 ("solution_database.jsonl", "solution_database"),
                 ("solution_database_index.json", "solution_database_index"),
             ):
-                ref = _artifact_ref(run_dir, path, kind=kind, candidate_visible=False)
+                ref = _optional_artifact_ref(run_dir, path, kind=kind, candidate_visible=False)
                 if ref is not None:
                     refs[f"{ref.kind}:{ref.path}"] = ref
         for item in items:
@@ -314,8 +335,13 @@ class AnalysisEvidenceMemory:
                 refs.setdefault(f"{ref.kind}:{ref.path}", ref)
         if not refs:
             raise ValueError("analysis evidence pack requires at least one source artifact")
+        for ref in refs.values():
+            _assert_source_artifact_is_redacted(
+                run_dir / ref.path,
+                hidden_seed_ids=hidden_seed_ids,
+            )
         return [
-            ref.to_model()
+            DiscoverySourceArtifactRef.model_validate(ref.to_source_ref_payload())
             for ref in sorted(refs.values(), key=lambda ref: (ref.path, ref.kind))
         ]
 
@@ -626,7 +652,7 @@ def _entry_for_candidate_item(
         }
         for ref in item.artifact_refs[:6]
     ]
-    return {
+    entry = {
         "candidate_id": item.node_id,
         "candidate_status": item.status,
         "sequence": item.sequence,
@@ -640,6 +666,7 @@ def _entry_for_candidate_item(
             360,
         ),
         "primary_metric": item.primary_metric,
+        "kpi_metrics": _kpi_metrics(score),
         "baseline_delta": baseline_delta,
         "baseline_percent_delta": baseline_percent_delta,
         "seed_split": item.seed_split,
@@ -667,6 +694,8 @@ def _entry_for_candidate_item(
         "source_record_path": record_ref.path if record_ref is not None else None,
         "source_record_hash": item.record_hash,
     }
+    _require_analysis_candidate_anchors(entry)
+    return entry
 
 
 def _fit_entry_to_budget(
@@ -694,25 +723,36 @@ def _fit_entry_to_budget(
             if text_limit < 360:
                 reason = "max_chars_per_item"
             return candidate, reason
-    compact = {
-        key: candidate.get(key)
-        for key in (
-            "solution_record_id",
+    if "source_score_path" in candidate:
+        compact_keys = (
             "candidate_id",
             "candidate_status",
-            "sequence",
-            "representation",
             "primary_metric",
-            "failure_category",
+            "kpi_metrics",
+            "baseline_delta",
+            "baseline_percent_delta",
+            "seed_split",
+            "scenario",
             "inclusion_reason",
-            "record_hash",
+            "artifact_refs",
             "source_score_path",
             "source_score_hash",
             "source_record_path",
             "source_record_hash",
         )
-        if key in candidate
-    }
+    else:
+        compact_keys = (
+            "solution_record_id",
+            "candidate_id",
+            "candidate_status",
+            "representation",
+            "failure_category",
+            "inclusion_reason",
+            "record_hash",
+        )
+    compact = {key: candidate.get(key) for key in compact_keys if key in candidate}
+    if isinstance(compact.get("artifact_refs"), list):
+        compact["artifact_refs"] = compact["artifact_refs"][:2]
     chars, byte_count = _json_size(compact)
     if chars <= limit_chars and (limit_bytes is None or byte_count <= limit_bytes):
         return compact, "max_chars_per_item"
@@ -834,49 +874,88 @@ def _baseline_delta(score_payload: dict[str, Any]) -> tuple[float | None, float 
     )
 
 
-def _artifact_ref(
+def _kpi_metrics(score_payload: dict[str, Any]) -> dict[str, float]:
+    primary = str(score_payload.get("primary_metric", "mean_total_cost"))
+    metrics = score_payload.get("metrics")
+    if not isinstance(metrics, dict):
+        return {}
+    kpis: dict[str, float] = {}
+    for key, value in metrics.items():
+        if key == primary:
+            continue
+        if key in _KPI_METRIC_KEYS and isinstance(value, int | float):
+            kpis[str(key)] = float(value)
+    return kpis
+
+
+def _require_analysis_candidate_anchors(entry: dict[str, Any]) -> None:
+    missing: list[str] = []
+    for field_name in (
+        "primary_metric",
+        "baseline_delta",
+        "baseline_percent_delta",
+        "seed_split",
+        "scenario",
+        "source_score_path",
+        "source_score_hash",
+        "source_record_path",
+        "source_record_hash",
+    ):
+        if entry.get(field_name) is None:
+            missing.append(field_name)
+    if not entry.get("kpi_metrics"):
+        missing.append("kpi_metrics")
+    refs = entry.get("artifact_refs")
+    if not isinstance(refs, list) or not refs:
+        missing.append("artifact_refs")
+    if missing:
+        raise ValueError(
+            "analysis evidence entry missing required score/KPI/source anchors: "
+            f"candidate_id={entry.get('candidate_id')!r}, missing={missing}"
+        )
+
+
+def _optional_artifact_ref(
     run_dir: Path,
     raw_path: str | Path,
     *,
     kind: str,
     candidate_visible: bool,
-) -> _ArtifactRefCandidate | None:
-    if raw_path is None:
-        return None
-    path = Path(raw_path)
-    if not str(path):
-        return None
-    absolute = path if path.is_absolute() else run_dir / path
-    if not absolute.exists() or absolute.is_dir():
-        return None
+) -> ArtifactRef | None:
     try:
-        relative = absolute.resolve().relative_to(run_dir.resolve())
-    except ValueError:
-        return None
-    relative_text = relative.as_posix()
-    if any(marker in relative_text for marker in _HIDDEN_PATH_MARKERS):
-        return None
-    return _ArtifactRefCandidate(
-        path=relative_text,
-        kind=kind,
-        hash=hashlib.sha256(absolute.read_bytes()).hexdigest(),
-        candidate_visible=candidate_visible,
-    )
+        return normalize_artifact_ref(
+            run_dir,
+            raw_path,
+            kind=kind,
+            candidate_visible=candidate_visible,
+            forbidden_path_markers=_HIDDEN_PATH_MARKERS,
+        )
+    except DiscoveryArtifactRefError as exc:
+        if exc.finding["code"] == "artifact_ref_not_found":
+            return None
+        raise
 
 
-def _load_json_object(path_value: Any, *, run_dir: Path) -> dict[str, Any] | None:
-    if path_value is None:
-        return None
-    path = Path(str(path_value))
-    if not path.is_absolute():
-        path = run_dir / path
-    if not path.exists() or path.is_dir():
-        return None
+def _looks_like_artifact_path(value: str) -> bool:
+    if not value or ":" in value:
+        return False
+    path = Path(value)
+    return path.is_absolute() or "/" in value or "\\" in value or path.suffix != ""
+
+
+def _assert_source_artifact_is_redacted(path: Path, *, hidden_seed_ids: tuple[int, ...]) -> None:
+    if not hidden_seed_ids:
+        return
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
-        return None
-    return payload if isinstance(payload, dict) else None
+        payload = path.read_text(encoding="utf-8", errors="ignore")
+    leaked = find_seed_id_leaks(payload, hidden_seed_ids)
+    if leaked:
+        raise ValueError(
+            "analysis evidence source artifact leaked hidden promotion seed IDs: "
+            f"{path}"
+        )
 
 
 def _json_size(payload: Any) -> tuple[int, int]:
