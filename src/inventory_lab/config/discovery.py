@@ -49,6 +49,8 @@ DiscoveryGateKind = Literal[
 AutomationLevel = Literal["manual", "assisted", "adaptive"]
 GateExecutionMode = Literal["cascade", "single_gate"]
 TrainableEvidenceTier = Literal["smoke", "ranking", "promotion"]
+RuntimeSyncPolicy = Literal["cpu_diagnostic", "cuda_required"]
+Ts1ClaimMode = Literal["interface_only", "representation_ranking"]
 
 _PROMOTION_PERMISSION_FIELDS = (
     "allow_hidden_promotion_gates",
@@ -466,6 +468,7 @@ class DiscoveryGateBudgetConfig(BaseModel):
     act_timing_warmup: int = 3
     act_timing_repeats: int = 10
     max_act_time_ratio: float | None = None
+    runtime_sync_policy: RuntimeSyncPolicy = "cpu_diagnostic"
 
     @field_validator("timeout_sec")
     @classmethod
@@ -835,6 +838,79 @@ class DiscoveryNatConfig(BaseModel):
         return value
 
 
+class DiscoveryTs1ReadinessConfig(BaseModel):
+    """Claim-gate metadata for TS1 representation-ranking evidence.
+
+    This checklist records whether TS1 evidence can support representation
+    ranking claims. It is reporting/promotion metadata only and does not change
+    simulator, rollout, baseline, graph, demand, lead-time, cost, reward, or KPI
+    semantics.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    claim_mode: Ts1ClaimMode = "interface_only"
+    baseline_calibration_status: str = (
+        "accepted_for_phase_2: treated as calibrated by human direction; no "
+        "recalibration performed by discovery evaluator"
+    )
+    baseline_calibration_ready: bool = False
+    observation_feature_status: str = (
+        "pipeline observation aggregates inbound quantity per node/SKU across "
+        "lead-time bucket and inbound edge"
+    )
+    observation_feature_ready: bool = False
+    candidate_visible_state_policy: str = (
+        "candidate sees evaluator observation schema only; simulator state, "
+        "transitions, and promotion seeds remain evaluator-owned"
+    )
+    candidate_visible_state_ready: bool = True
+    validation_tests: list[str] = Field(
+        default_factory=lambda: [
+            "uv run python -m pytest tests/performance/test_ts1_structure.py -q"
+        ]
+    )
+    validation_tests_passed: bool = True
+    limitation_label: str = "interface_only_ts1_readiness_limitation"
+    require_gpu_runtime_probe_for_promotion: bool = True
+
+    @field_validator(
+        "baseline_calibration_status",
+        "observation_feature_status",
+        "candidate_visible_state_policy",
+        "limitation_label",
+    )
+    @classmethod
+    def text_fields_non_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("TS1 readiness text fields must not be empty")
+        return value
+
+    @field_validator("validation_tests")
+    @classmethod
+    def validation_tests_non_empty(cls, value: list[str]) -> list[str]:
+        if not value or any(not item.strip() for item in value):
+            raise ValueError("TS1 readiness validation_tests must not be empty")
+        return value
+
+    @model_validator(mode="after")
+    def representation_ranking_requires_ready_checklist(
+        self,
+    ) -> DiscoveryTs1ReadinessConfig:
+        if self.claim_mode == "representation_ranking" and not (
+            self.baseline_calibration_ready
+            and self.observation_feature_ready
+            and self.candidate_visible_state_ready
+            and self.validation_tests_passed
+        ):
+            raise ValueError(
+                "TS1 representation_ranking claim mode requires baseline calibration, "
+                "observation features, candidate-visible state policy, and validation "
+                "tests to be ready"
+            )
+        return self
+
+
 class DiscoveryConfig(BaseModel):
     """Top-level planned discovery config.
 
@@ -861,6 +937,9 @@ class DiscoveryConfig(BaseModel):
         default_factory=_default_context_budgets
     )
     nat: DiscoveryNatConfig | None = None
+    ts1_readiness: DiscoveryTs1ReadinessConfig = Field(
+        default_factory=DiscoveryTs1ReadinessConfig
+    )
     notes: Any | None = None
 
     @field_validator("gates")
@@ -972,6 +1051,9 @@ __all__ = [
     "DiscoveryTargetConfig",
     "DiscoveryTrainableConfig",
     "DiscoveryTrainableStageConfig",
+    "DiscoveryTs1ReadinessConfig",
+    "RuntimeSyncPolicy",
     "SeedSplit",
     "TrainableEvidenceTier",
+    "Ts1ClaimMode",
 ]

@@ -187,8 +187,11 @@ def scan_candidate_file(
             if _is_tensor_expression(node.value, tensor_context):
                 findings.append(
                     StaticFinding(
-                        category="hidden_cpu_sync",
-                        message=f"forbidden tensor/host API '.{node.attr}()' referenced",
+                        category="static_check_failed",
+                        message=(
+                            "static host-synchronization risk: forbidden tensor/host "
+                            f"API '.{node.attr}()' referenced"
+                        ),
                         line=node.lineno,
                     )
                 )
@@ -209,8 +212,11 @@ def scan_candidate_file(
             ):
                 findings.append(
                     StaticFinding(
-                        category="hidden_cpu_sync",
-                        message=f"potential tensor-to-Python conversion '{name}()' referenced",
+                        category="static_check_failed",
+                        message=(
+                            "static host-synchronization risk: potential tensor-to-Python "
+                            f"conversion '{name}()' referenced"
+                        ),
                         line=node.lineno,
                     )
                 )
@@ -221,8 +227,11 @@ def scan_candidate_file(
         ):
             findings.append(
                 StaticFinding(
-                    category="hidden_cpu_sync",
-                    message="tensor value used as a Python truth value",
+                    category="static_check_failed",
+                    message=(
+                        "static host-synchronization risk: tensor value used as a "
+                        "Python truth value"
+                    ),
                     line=node.lineno,
                 )
             )

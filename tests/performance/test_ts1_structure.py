@@ -20,6 +20,7 @@ from inventory_lab.config.cost import CostConfig
 from inventory_lab.config.demand import DemandConfig
 from inventory_lab.config.lead_time import LeadTimeConfig
 from inventory_lab.config.policy import SSPolicyConfig
+from inventory_lab.discovery.evaluator import load_discovery_config
 from inventory_lab.graph.compiler import compile_graph
 from inventory_lab.graph.types import (
     NODE_TYPE_DC,
@@ -295,6 +296,20 @@ class TestConfigLoading:
         for idx in dc_indices:
             # At least some SKUs at DC should have nonzero holding cost
             assert cost_module.holding_costs[idx].max().item() > 0
+
+    def test_discovery_ts1_readiness_is_interface_only_until_checklist_closes(self):
+        config = load_discovery_config(CONFIGS_DIR / "discovery" / "baseline.yaml")
+        readiness = config.ts1_readiness
+
+        assert readiness.claim_mode == "interface_only"
+        assert readiness.baseline_calibration_ready is False
+        assert readiness.observation_feature_ready is False
+        assert readiness.candidate_visible_state_ready is True
+        assert readiness.validation_tests_passed is True
+        assert any(
+            "tests/performance/test_ts1_structure.py" in item
+            for item in readiness.validation_tests
+        )
 
 
 # ---------------------------------------------------------------------------

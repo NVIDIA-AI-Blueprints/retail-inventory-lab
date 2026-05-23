@@ -125,6 +125,28 @@ nat:
     - read_artifacts
     - write_trace
 
+ts1_readiness:
+  claim_mode: interface_only
+  baseline_calibration_status: >
+    accepted_for_phase_2: treated as calibrated by human direction; warehouse
+    and DC (s, S) parameters still need downstream-demand calibration before
+    representation-ranking claims.
+  baseline_calibration_ready: false
+  observation_feature_status: >
+    pipeline observation aggregates inbound quantity per node/SKU across
+    lead-time bucket and inbound edge, matching the documented current
+    interface-only limitation.
+  observation_feature_ready: false
+  candidate_visible_state_policy: >
+    candidate sees evaluator observation schema only; simulator state,
+    transitions, costs, KPIs, and promotion seeds remain evaluator-owned.
+  candidate_visible_state_ready: true
+  validation_tests:
+    - uv run python -m pytest tests/performance/test_ts1_structure.py -q
+  validation_tests_passed: true
+  limitation_label: interface_only_ts1_readiness_limitation
+  require_gpu_runtime_probe_for_promotion: true
+
 gates:
   - name: static_scan
     kind: static_scan
@@ -163,6 +185,7 @@ gates:
       act_timing_warmup: 3
       act_timing_repeats: 10
       max_act_time_ratio: 25.0
+      runtime_sync_policy: cuda_required
   - name: ts1_search_ranking
     kind: ts1_search_ranking
     seed_split: search

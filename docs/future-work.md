@@ -56,12 +56,20 @@
 - The fully sync-free pattern (used in `vec_env.py`) is unconditional masked operations: always compute KPIs for all envs, mask-select results, and maintain a GPU-side episode counter. This avoids `torch.where` entirely.
 - Implementing this requires refactoring the KPI accumulation and seed tracking to stay on-device, deferring per-episode splitting to after the loop. The downstream consumers in `monte_carlo.py` and `reporting.py` would also need to accept batched KPI tensors.
 - Profile first: the sync cost is O(1) per step regardless of batch size; at large B and short T the relative overhead may already be negligible.
+- Discovery candidate AST scans report host-synchronization-risk patterns as
+  static findings. Only CUDA-visible `runtime_gpu_hot_path` evidence can produce
+  the `hidden_cpu_sync` failure category or satisfy GPU-sensitive promotion
+  claims; CPU-only timing remains diagnostic evidence.
 
 ### Policy tuning: Refine (s,S) parameters for test_structure_1
 - The `ss_policy_ts1.yaml` parameters for warehouses and DCs use a simplified aggregate demand estimate (mu=25, sigma=6) rather than computing actual downstream demand aggregation per SKU.
 - For a more realistic baseline, warehouse and DC reorder points should sum the demand of all downstream retailers they serve for each SKU, accounting for lead-time accumulation through the tiers.
 - Retailer-level parameters are computed correctly from per-SKU demand in `normal_iid_ts1.yaml`.
 - After tuning, re-run evaluation to compare fill rates and cost decomposition against the current baseline.
+- Until this calibration is complete or explicitly accepted in human review,
+  TS1 discovery artifacts must keep representation-family evidence labeled as
+  `interface_only_ts1_readiness_limitation` rather than a representation-ranking
+  claim.
 
 ### Observation: Pipeline feature is aggregated, not per-day
 
@@ -99,6 +107,9 @@
 - Also add a benchmark: train PPO with the current aggregated feature vs.
   option (2) on `baseline_structure` and `test_structure_1`, compare cost
   and fill rate. A cleanly winning option is the default going forward.
+- Until the selected observation feature policy is closed or explicitly accepted
+  in human review, TS1 discovery analysis may report interface and artifact
+  conformance only, not representation-ranking superiority.
 
 ### Regularization: Reduce PPO overfitting
 - **Reduce update epochs**: `update_epochs` is currently 6. Reducing to 3-4 limits how many gradient steps are taken on the same rollout data — the most common fix for PPO overfitting.

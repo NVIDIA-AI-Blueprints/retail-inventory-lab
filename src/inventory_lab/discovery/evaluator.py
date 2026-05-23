@@ -1906,6 +1906,20 @@ def _run_runtime_hot_path_gate(
     """Measure candidate ``act()`` latency outside simulator rollout semantics."""
     gate_start = time.perf_counter()
     peak_start = _reset_peak_memory(context.device)
+    preflight_evidence = _runtime_sync_evidence(
+        device=context.device,
+        timing_source="not_measured",
+        gate=gate,
+    )
+    if gate.budget.runtime_sync_policy == "cuda_required" and not preflight_evidence[
+        "cuda_visible"
+    ]:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "runtime_gpu_hot_path requires CUDA-visible execution evidence before "
+            "GPU-sensitive claims; current runtime evidence category is "
+            f"{preflight_evidence['runtime_category']}",
+        )
     observation = torch.zeros(
         context.batch_size,
         context.observation_dim,
@@ -1955,11 +1969,23 @@ def _run_runtime_hot_path_gate(
         )
 
     ratio = candidate_ms / max(baseline_ms, 1.0e-6)
+    runtime_evidence = _runtime_sync_evidence(
+        device=context.device,
+        timing_source=timing_source,
+        gate=gate,
+    )
     if gate.budget.max_act_time_ratio is not None and ratio > gate.budget.max_act_time_ratio:
+        if runtime_evidence["gpu_synchronization_evidence"]:
+            raise CandidateExecutionError(
+                "hidden_cpu_sync",
+                "candidate act() CUDA timing ratio "
+                f"{ratio:.3f} exceeded configured budget {gate.budget.max_act_time_ratio:.3f}",
+            )
         raise CandidateExecutionError(
-            "hidden_cpu_sync",
-            "candidate act() timing ratio "
-            f"{ratio:.3f} exceeded configured budget {gate.budget.max_act_time_ratio:.3f}",
+            "unreproducible_artifact",
+            "cpu_runtime_budget_exceeded: candidate act() timing ratio "
+            f"{ratio:.3f} exceeded configured CPU diagnostic budget "
+            f"{gate.budget.max_act_time_ratio:.3f}",
         )
 
     details = {
@@ -1974,6 +2000,7 @@ def _run_runtime_hot_path_gate(
         "candidate_act_ms": candidate_ms,
         "baseline_no_order_act_ms": baseline_ms,
         "candidate_to_baseline_ratio": ratio,
+        **runtime_evidence,
     }
     metrics = {
         "candidate_act_ms": candidate_ms,
@@ -1991,6 +2018,33 @@ def _run_runtime_hot_path_gate(
         ),
         peak_memory,
     )
+
+
+def _runtime_sync_evidence(
+    *,
+    device: str,
+    timing_source: str,
+    gate: DiscoveryGateConfig,
+) -> dict[str, Any]:
+    """Classify runtime timing evidence without treating CPU diagnostics as GPU sync proof."""
+    timing_device = torch.device(device)
+    cuda_available = torch.cuda.is_available()
+    cuda_visible = timing_device.type == "cuda" and cuda_available
+    gpu_synchronization_evidence = cuda_visible and timing_source == "cuda_event"
+    runtime_category = (
+        "cuda_runtime_sync_probe"
+        if gpu_synchronization_evidence
+        else "cpu_runtime_diagnostic"
+    )
+    return {
+        "runtime_sync_policy": gate.budget.runtime_sync_policy,
+        "runtime_category": runtime_category,
+        "requested_device": device,
+        "cuda_available": cuda_available,
+        "cuda_visible": cuda_visible,
+        "gpu_synchronization_evidence": gpu_synchronization_evidence,
+        "promotion_claim_gpu_evidence": gpu_synchronization_evidence,
+    }
 
 
 def _validate_single_act(
@@ -2846,20 +2900,48 @@ def _ts1_readiness(
     scenario = _gate_scenario(config, gate) if gate is not None else config.target.scenario
     if scenario != "test_structure_1":
         return {"required": False}
+    readiness = config.ts1_readiness
+    checklist = {
+        "baseline_calibration": {
+            "status": readiness.baseline_calibration_status,
+            "ready": readiness.baseline_calibration_ready,
+        },
+        "observation_feature": {
+            "status": readiness.observation_feature_status,
+            "ready": readiness.observation_feature_ready,
+        },
+        "candidate_visible_state_policy": {
+            "status": readiness.candidate_visible_state_policy,
+            "ready": readiness.candidate_visible_state_ready,
+        },
+        "validation_tests": {
+            "commands": list(readiness.validation_tests),
+            "passed": readiness.validation_tests_passed,
+        },
+    }
+    all_preconditions_met = all(
+        bool(item.get("ready", item.get("passed", False))) for item in checklist.values()
+    )
+    representation_claim_allowed = (
+        readiness.claim_mode == "representation_ranking" and all_preconditions_met
+    )
+    claim_scope = "representation_ranking" if representation_claim_allowed else "interface_only"
     return {
         "required": True,
         "scenario": scenario,
-        "baseline_calibration_status": (
-            "accepted_for_phase_2: treated as calibrated by human direction; no "
-            "recalibration performed by discovery evaluator"
-        ),
-        "observation_feature_policy": (
-            "current pipeline observation is total inbound per node/SKU, aggregated across "
-            "lead-time bucket and inbound edge"
-        ),
-        "candidate_visible_state_policy": (
-            "candidate sees evaluator observation schema only; simulator state, transitions, "
-            "and promotion seeds remain evaluator-owned"
+        "claim_mode": readiness.claim_mode,
+        "claim_scope": claim_scope,
+        "representation_ranking_claim_allowed": representation_claim_allowed,
+        "all_preconditions_met": all_preconditions_met,
+        "limitation_label": None if representation_claim_allowed else readiness.limitation_label,
+        "checklist": checklist,
+        "baseline_calibration_status": readiness.baseline_calibration_status,
+        "observation_feature_policy": readiness.observation_feature_status,
+        "candidate_visible_state_policy": readiness.candidate_visible_state_policy,
+        "validation_tests": list(readiness.validation_tests),
+        "validation_tests_passed": readiness.validation_tests_passed,
+        "require_gpu_runtime_probe_for_promotion": (
+            readiness.require_gpu_runtime_probe_for_promotion
         ),
         "ranking_claim_limit": (
             "interface and artifact conformance only until candidate-visible "

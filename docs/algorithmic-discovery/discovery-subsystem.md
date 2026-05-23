@@ -353,18 +353,23 @@ Detection layers:
 | `semantic_drift` | resolved-config diff and simulator-owned transition/cost/KPI assertions |
 | `simulator_invariant_failed` | tiny deterministic rollout and simulator invariant tests |
 | `nan_or_inf` | tensor and metric finite-value checks |
-| `hidden_cpu_sync` | AST denylist in Phase 1; CUDA timing/profiler gate required before Phase 5 promotion |
+| `static_check_failed` | AST denylist for forbidden imports, side-effect APIs, and host-synchronization-risk patterns such as `.cpu()`, `.numpy()`, `.item()`, `tolist()`, tensor truthiness, and tensor-to-Python conversions |
+| `hidden_cpu_sync` | CUDA-visible runtime timing/profiler evidence from `runtime_gpu_hot_path`; this category is emitted only when the runtime gate has GPU synchronization evidence |
 | `timeout` | wall-clock timeout around candidate load, reset, act, and gate execution |
 | `memory_budget_exceeded` | configured memory budget and device peak-memory checks |
 | `unreproducible_artifact` | bitwise toy rerun or production tolerance-band rerun check |
 
-GPU hot-path detection starts with AST scanning for `.cpu()`, `.numpy()`,
-`.item()`, `tolist()`, tensor truthiness, tensor-index-to-Python helpers, and
-per-env loop patterns in candidate `act()` code. Phase 5 adds the runtime gate:
-wrap candidate `act()` calls in a CUDA-event timing harness and compare
-synchronization-bounded timing and memory-stat deltas against a no-op or
-configured `(s, S)` baseline. TS2 finalists may require `torch.profiler` or
-Nsight profile diffs before promotion.
+GPU hot-path detection starts with an always-available AST scan for `.cpu()`,
+`.numpy()`, `.item()`, `tolist()`, tensor truthiness, tensor-index-to-Python
+helpers, and per-env loop patterns in candidate `act()` code. These static
+findings are pre-runtime host-synchronization risks and are classified as
+`static_check_failed`, including on CPU-only hosts. The `hidden_cpu_sync`
+category is reserved for CUDA-visible runtime evidence from
+`runtime_gpu_hot_path`: the gate must run on a CUDA device, use CUDA-event
+timing, and record `gpu_synchronization_evidence=true`. CPU-only timing runs are
+`cpu_runtime_diagnostic` evidence and may support smoke/ranking diagnostics, but
+they do not satisfy GPU-sensitive promotion claims. TS2 finalists may require
+`torch.profiler` or Nsight profile diffs before promotion.
 
 ## Candidate Record
 
@@ -707,6 +712,11 @@ an explicit human review accepts the remaining limitation.
 The evaluator artifact must include a TS1 readiness checklist with baseline
 calibration status, observation feature choice, candidate-visible state policy,
 and the test result that proves the selected observation/action schema.
+Representation-ranking analysis reports fail closed unless they cite this
+readiness artifact and either `representation_ranking_claim_allowed=true` or the
+explicit `interface_only_ts1_readiness_limitation` label. Promotion packages for
+TS1 neural/trainable candidates remain blocked while the checklist is
+interface-only.
 
 ## TS2 Stress Target
 

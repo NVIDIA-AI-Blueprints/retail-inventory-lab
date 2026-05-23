@@ -7,16 +7,20 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
+import torch
 import yaml
 
 from inventory_lab.config.discovery import DiscoveryCandidateConfig
 from inventory_lab.discovery.evaluator import (
     _assert_promotion_seeds_hidden,
     _build_gate_experiment_config,
+    _runtime_sync_evidence,
+    _ts1_readiness,
     load_discovery_config,
     load_seed_bundle,
     run_discover_evaluate,
 )
+from inventory_lab.discovery.promotion import _promotion_gpu_runtime_probe_findings
 from inventory_lab.discovery.runtime_guard import CandidateExecutionError, candidate_runtime_guard
 from inventory_lab.discovery.static_scan import scan_candidate_file
 
@@ -543,8 +547,10 @@ class CandidatePolicy:
     )
 
     assert result.score.status == "failed"
-    assert result.score.failure_category == "hidden_cpu_sync"
+    assert result.score.failure_category == "static_check_failed"
+    assert result.score.failure_category != "hidden_cpu_sync"
     assert "item" in (result.score.failure_reason or "")
+    assert "static host-synchronization risk" in (result.score.failure_reason or "")
 
 
 def test_static_scan_allows_configured_pathlib_import(tmp_path: Path) -> None:
@@ -674,7 +680,7 @@ class CandidatePolicy:
     result = scan_candidate_file(candidate, candidate_config)
 
     assert not result.passed
-    assert result.findings[0].category == "hidden_cpu_sync"
+    assert result.findings[0].category == "static_check_failed"
     assert "int" in result.failure_reason()
 
 
@@ -862,9 +868,110 @@ def test_runtime_hot_path_gate_writes_timing_artifact(tmp_path: Path) -> None:
     gate = result.score.gates[-1]
     assert gate.name == "runtime_gpu_hot_path"
     assert gate.details["timing_source"] == "perf_counter"
+    assert gate.details["runtime_category"] == "cpu_runtime_diagnostic"
+    assert gate.details["gpu_synchronization_evidence"] is False
+    assert gate.details["promotion_claim_gpu_evidence"] is False
     assert gate.details["measured_calls"] == 2
     timing_path = Path(result.score.artifacts["runtime_hot_path_gate"])
     assert timing_path.exists()
+
+
+def test_runtime_hot_path_cuda_required_blocks_cpu_only_evidence(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    raw = yaml.safe_load(config.read_text(encoding="utf-8"))
+    raw["gates"].append(
+        {
+            "name": "runtime_gpu_hot_path",
+            "kind": "runtime_gpu_hot_path",
+            "seed_split": "search",
+            "budget": {
+                "timeout_sec": 20,
+                "memory_bytes": -1,
+                "device": "cpu",
+                "num_envs": 2,
+                "episode_horizon": 2,
+                "act_timing_warmup": 1,
+                "act_timing_repeats": 2,
+                "max_act_time_ratio": 1000000.0,
+                "runtime_sync_policy": "cuda_required",
+            },
+        }
+    )
+    hot_path_config = _write_yaml(tmp_path / "hot_path_cuda_required.yaml", raw)
+
+    result = run_discover_evaluate(
+        hot_path_config,
+        candidate=str(_zero_candidate(tmp_path)),
+        output=tmp_path / "hot_path_cuda_required",
+        gate_name="runtime_gpu_hot_path",
+    )
+
+    assert result.score.status == "failed"
+    assert result.score.failure_category == "unreproducible_artifact"
+    assert result.score.failure_category != "hidden_cpu_sync"
+    assert "CUDA-visible execution evidence" in (result.score.failure_reason or "")
+
+
+def test_cuda_runtime_sync_evidence_is_promotion_grade(tmp_path: Path) -> None:
+    config = load_discovery_config(_discovery_config(tmp_path))
+    gate = config.gates[0].model_copy(
+        update={
+            "budget": config.gates[0].budget.model_copy(
+                update={"runtime_sync_policy": "cuda_required"}
+            )
+        }
+    )
+
+    evidence = _runtime_sync_evidence(
+        device="cuda:0",
+        timing_source="cuda_event",
+        gate=gate,
+    )
+
+    expected_category = (
+        "cuda_runtime_sync_probe" if torch.cuda.is_available() else "cpu_runtime_diagnostic"
+    )
+    assert evidence["runtime_category"] == expected_category
+    assert evidence["gpu_synchronization_evidence"] is torch.cuda.is_available()
+    assert evidence["promotion_claim_gpu_evidence"] is torch.cuda.is_available()
+
+
+def test_gpu_sensitive_promotion_requires_cuda_runtime_probe(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    result = run_discover_evaluate(
+        config,
+        candidate=str(_zero_candidate(tmp_path)),
+        output=tmp_path / "promotion_probe",
+    )
+    score_raw = result.score.model_dump(mode="json")
+    score_raw["seed_split"] = "promotion"
+    score_raw["scenario"] = "test_structure_1"
+    record = result.candidate_record.model_copy(
+        update={
+            "policy_search_representation": "centralized_mlp",
+            "implementation_mechanism": "trained_checkpoint",
+        }
+    )
+
+    findings = _promotion_gpu_runtime_probe_findings(score_raw, record)
+
+    assert [finding.category for finding in findings] == [
+        "promotion_input_missing_gpu_runtime_probe"
+    ]
+
+
+def test_ts1_readiness_marks_interface_only_claim_gate() -> None:
+    config = load_discovery_config(REPO_ROOT / "configs" / "discovery" / "baseline.yaml")
+    gate = next(gate for gate in config.gates if gate.name == "ts1_search_ranking")
+
+    readiness = _ts1_readiness(config, gate)
+
+    assert readiness["required"] is True
+    assert readiness["claim_scope"] == "interface_only"
+    assert readiness["representation_ranking_claim_allowed"] is False
+    assert readiness["limitation_label"] == "interface_only_ts1_readiness_limitation"
+    assert "baseline_calibration" in readiness["checklist"]
+    assert readiness["validation_tests_passed"] is True
 
 
 def test_discover_evaluate_writes_phase6_reproducibility_manifest(tmp_path: Path) -> None:

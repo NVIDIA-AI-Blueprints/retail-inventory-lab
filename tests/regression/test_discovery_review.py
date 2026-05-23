@@ -32,11 +32,10 @@ def test_discover_review_accepts_candidate_without_simulation(tmp_path: Path) ->
         config,
         candidate=str(candidate),
         output=tmp_path / "review_run",
-        task_packet_id="task_packet_test",
     )
 
     assert result.review_record.review_status == "accepted"
-    assert result.review_record.task_packet_id == "task_packet_test"
+    assert result.review_record.task_packet_id == "legacy_direct_evaluate"
     assert result.review_record.candidate_metadata_complete is True
     assert result.review_record.no_simulator_semantic_changes is True
     assert result.review_record.no_evaluator_loopholes is True
@@ -173,7 +172,7 @@ def test_discover_evaluate_rejects_task_packet_provenance_before_simulation(
     assert "baseline_summary" not in result.score.artifacts
 
 
-def test_discover_review_rejects_hidden_cpu_sync(tmp_path: Path) -> None:
+def test_discover_review_rejects_static_host_sync_risk(tmp_path: Path) -> None:
     config = _discovery_config(tmp_path)
     candidate = _candidate_file(
         tmp_path,
@@ -207,8 +206,8 @@ class CandidatePolicy:
     result = run_discover_review(config, candidate=str(candidate), output=tmp_path / "reject")
 
     assert result.review_record.review_status == "rejected"
-    assert result.review_record.failure_categories == ["hidden_cpu_sync"]
-    assert result.review_record.no_hidden_cpu_sync is False
+    assert result.review_record.failure_categories == ["static_check_failed"]
+    assert result.review_record.no_hidden_cpu_sync is True
     assert result.review_record.check_results["static_scan"]["status"] == "failed"
 
 
@@ -377,7 +376,7 @@ class CandidatePolicy:
     sim_import_result = scan_candidate_file(sim_import_candidate, candidate_config)
 
     assert not truthy_result.passed
-    assert truthy_result.findings[0].category == "hidden_cpu_sync"
+    assert truthy_result.findings[0].category == "static_check_failed"
     assert not sim_import_result.passed
     assert sim_import_result.findings[0].category == "semantic_drift"
 

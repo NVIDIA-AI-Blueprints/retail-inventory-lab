@@ -77,6 +77,11 @@ _INTERESTING_FAILURE_CATEGORIES = {
 _FAILURE_CATEGORIES = set(get_args(FailureCategory))
 _CANDIDATE_STATUSES = set(get_args(CandidateStatus))
 _TRIVIAL_BASELINE_MARKERS = ("trivial", "no_order", "no-order")
+_TS1_REPRESENTATION_CLAIM_REPRESENTATIONS = {
+    "centralized_mlp",
+    "decentralized_mlp",
+    "gnn_policy",
+}
 
 
 @dataclass(frozen=True)
@@ -563,6 +568,76 @@ def _load_candidate_artifacts(
     )
 
 
+def _ts1_claim_gate(loaded: _LoadedCandidateArtifacts) -> dict[str, Any]:
+    score = loaded.score
+    if score is None or score.scenario != "test_structure_1":
+        return {"required": False}
+    if not _is_ts1_representation_ranking_report(loaded):
+        return {"required": False}
+    readiness = _load_ts1_readiness(score)
+    if readiness is None:
+        raise ValueError(
+            "TS1 representation-ranking reports require a ts1_readiness artifact "
+            "or an explicit interface-only limitation label"
+        )
+    if not readiness.get("required", False):
+        raise ValueError("TS1 readiness artifact does not mark TS1 readiness as required")
+    claim_scope = readiness.get("claim_scope")
+    limitation_label = readiness.get("limitation_label")
+    ranking_allowed = bool(readiness.get("representation_ranking_claim_allowed"))
+    if ranking_allowed:
+        return {
+            "required": True,
+            "claim_scope": "representation_ranking",
+            "representation_ranking_claim_allowed": True,
+            "limitation_label": None,
+            "readiness_artifact": score.artifacts.get("ts1_readiness"),
+            "checklist": readiness.get("checklist", {}),
+        }
+    if claim_scope != "interface_only" or not isinstance(limitation_label, str):
+        raise ValueError(
+            "TS1 readiness artifact must either allow representation ranking or "
+            "carry an explicit interface-only limitation label"
+        )
+    if not limitation_label.strip():
+        raise ValueError("TS1 interface-only limitation label must not be empty")
+    return {
+        "required": True,
+        "claim_scope": "interface_only",
+        "representation_ranking_claim_allowed": False,
+        "limitation_label": limitation_label,
+        "readiness_artifact": score.artifacts.get("ts1_readiness"),
+        "checklist": readiness.get("checklist", {}),
+    }
+
+
+def _is_ts1_representation_ranking_report(loaded: _LoadedCandidateArtifacts) -> bool:
+    record = loaded.candidate_record
+    representation = (
+        record.policy_search_representation if record is not None else loaded.node.representation
+    )
+    if representation in _TS1_REPRESENTATION_CLAIM_REPRESENTATIONS:
+        return True
+    score = loaded.score
+    if score is None:
+        return False
+    for gate in score.gates:
+        kind = str(gate.details.get("kind", gate.name))
+        if kind in {"ts1_search_ranking", "ts1_validation_ranking"}:
+            return True
+    return any(
+        gate.gate_kind in {"ts1_search_ranking", "ts1_validation_ranking"}
+        for gate in loaded.gate_results
+    )
+
+
+def _load_ts1_readiness(score: DiscoveryScore) -> dict[str, Any] | None:
+    readiness_path = score.artifacts.get("ts1_readiness")
+    if readiness_path is None:
+        return None
+    return _load_json_dict(readiness_path)
+
+
 def _build_analysis_report(
     loaded: _LoadedCandidateArtifacts,
     *,
@@ -578,7 +653,13 @@ def _build_analysis_report(
     status = _candidate_status(loaded)
     baseline = _baseline_comparison_summary(score)
     credible = _credible_scientific_improvement(loaded, status)
+    ts1_claim_gate = _ts1_claim_gate(loaded)
     failure_modes = _failure_modes(loaded, credible=credible)
+    if (
+        ts1_claim_gate.get("required")
+        and not ts1_claim_gate.get("representation_ranking_claim_allowed")
+    ):
+        failure_modes.append(str(ts1_claim_gate["limitation_label"]))
     artifact_citations = _artifact_citations(loaded)
     analysis_evidence_hashes = _analysis_evidence_hashes(analysis_evidence_pack_ref)
     artifact_citations.extend(_analysis_evidence_citations(analysis_evidence_pack_ref))
@@ -589,6 +670,7 @@ def _build_analysis_report(
         baseline=baseline,
     )
     repair_recommendation = _repair_recommendation(loaded, diagnosis)
+    diagnosis["ts1_claim_gate"] = ts1_claim_gate
     payload: dict[str, Any] = {
         "analysis_report_id": f"analysis_{_safe_path_id(node.node_id)}",
         "created_at": created_at,
@@ -851,6 +933,12 @@ def _credible_scientific_improvement(
     if not _has_trivial_baseline_anchor(score):
         return False
     if review is None or review.review_status != "accepted":
+        return False
+    ts1_claim_gate = _ts1_claim_gate(loaded)
+    if (
+        ts1_claim_gate.get("required")
+        and not ts1_claim_gate.get("representation_ranking_claim_allowed")
+    ):
         return False
     if not any(
         node.node_type == "ablation" and node.status == "passed" for node in loaded.experiment_nodes

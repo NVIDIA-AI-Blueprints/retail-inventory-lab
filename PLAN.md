@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 6 - Runtime Gate And TS1 Claim Gate
+**Current Phase:** Phase 7 - Workflow Docs, Baseline Context, And Budgets
 
 **Status:** pending
 
-**Next Phase:** Phase 7 - Workflow Docs, Baseline Context, And Budgets
+**Next Phase:** Final Closeout
 
 **Approval Gate:** Waiting for parent coordinator checkpoint and explicit
-approval before starting Phase 6.
+approval before starting Phase 7.
 
 This roadmap replaces the completed promotion-review roadmap. It addresses the
 root-cause issues recorded in `discover-loop-issues.md`: TS1 discovery is
@@ -584,7 +584,7 @@ uv run python scripts/check_discovery_docs.py
 **Goal:** Separate CPU runtime diagnostics from CUDA synchronization evidence
 and block TS1 claims until readiness evidence exists.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

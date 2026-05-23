@@ -56,6 +56,16 @@ _DEFAULT_VALIDATION_COMMANDS = (
 )
 _TRIVIAL_BASELINE_MARKERS = ("trivial", "no_order", "no-order")
 _PROMOTION_ARTIFACT_CONTRACT_VERSION = "promotion_artifact_contract.v1"
+_GPU_SENSITIVE_IMPLEMENTATION_MECHANISMS = {
+    "opencode_candidate",
+    "trainable_module",
+    "trained_checkpoint",
+}
+_GPU_SENSITIVE_REPRESENTATIONS = {
+    "centralized_mlp",
+    "decentralized_mlp",
+    "gnn_policy",
+}
 _CRITICAL_PREFLIGHT_CATEGORIES = {
     "promotion_input_directory_input",
     "promotion_input_hash_mismatch",
@@ -776,7 +786,138 @@ def _promotion_score_metadata_findings(
                 "promotion score metadata must include original mean_total_cost",
             )
         )
+    record = _load_candidate_record(candidate.candidate_record_path)
+    findings.extend(_promotion_gpu_runtime_probe_findings(raw, record))
+    findings.extend(_promotion_ts1_readiness_findings(run_dir, raw, record))
     return findings
+
+
+def _promotion_gpu_runtime_probe_findings(
+    score_raw: dict[str, Any],
+    record: CandidateRecord | None,
+) -> list[PromotionFinding]:
+    if not _promotion_requires_gpu_runtime_probe(score_raw, record):
+        return []
+    if _score_has_gpu_runtime_probe(score_raw):
+        return []
+    return [
+        _promotion_artifact_preflight_finding(
+            "missing_gpu_runtime_probe",
+            (
+                "GPU-sensitive promotion claims require a passed runtime_gpu_hot_path "
+                "gate with CUDA-visible synchronization evidence"
+            ),
+        )
+    ]
+
+
+def _promotion_requires_gpu_runtime_probe(
+    score_raw: dict[str, Any],
+    record: CandidateRecord | None,
+) -> bool:
+    if score_raw.get("seed_split") != "promotion":
+        return False
+    if record is None:
+        return False
+    if record.implementation_mechanism in _GPU_SENSITIVE_IMPLEMENTATION_MECHANISMS:
+        return True
+    return record.policy_search_representation in _GPU_SENSITIVE_REPRESENTATIONS
+
+
+def _score_has_gpu_runtime_probe(score_raw: dict[str, Any]) -> bool:
+    gates = score_raw.get("gates")
+    if not isinstance(gates, list):
+        return False
+    for gate in gates:
+        if not isinstance(gate, dict):
+            continue
+        details = gate.get("details")
+        if not isinstance(details, dict):
+            continue
+        if details.get("kind") != "runtime_gpu_hot_path":
+            continue
+        if gate.get("status") != "passed":
+            continue
+        if (
+            details.get("runtime_category") == "cuda_runtime_sync_probe"
+            and details.get("cuda_visible") is True
+            and details.get("gpu_synchronization_evidence") is True
+        ):
+            return True
+    return False
+
+
+def _promotion_ts1_readiness_findings(
+    run_dir: Path,
+    score_raw: dict[str, Any],
+    record: CandidateRecord | None,
+) -> list[PromotionFinding]:
+    if score_raw.get("scenario") != "test_structure_1":
+        return []
+    if record is None or record.policy_search_representation not in _GPU_SENSITIVE_REPRESENTATIONS:
+        return []
+    artifacts = score_raw.get("artifacts")
+    if not isinstance(artifacts, dict):
+        return [
+            _promotion_artifact_preflight_finding(
+                "missing_ts1_readiness",
+                "TS1 promotion claims require a ts1_readiness artifact",
+            )
+        ]
+    readiness_ref = artifacts.get("ts1_readiness")
+    if not isinstance(readiness_ref, str) or not readiness_ref.strip():
+        return [
+            _promotion_artifact_preflight_finding(
+                "missing_ts1_readiness",
+                "TS1 promotion claims require a ts1_readiness artifact",
+            )
+        ]
+    readiness_path = _resolve_promotion_artifact_path(run_dir, Path(readiness_ref))
+    try:
+        readiness = json.loads(readiness_path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        return [
+            _promotion_artifact_preflight_finding(
+                "missing_ts1_readiness",
+                f"TS1 readiness artifact is unreadable: {type(exc).__name__}: {exc}",
+            )
+        ]
+    except json.JSONDecodeError as exc:
+        return [
+            _promotion_artifact_preflight_finding(
+                "malformed_ts1_readiness",
+                f"TS1 readiness artifact is not valid JSON: {exc}",
+            )
+        ]
+    if not isinstance(readiness, dict) or readiness.get("required") is not True:
+        return [
+            _promotion_artifact_preflight_finding(
+                "malformed_ts1_readiness",
+                "TS1 readiness artifact must be a JSON object with required=true",
+            )
+        ]
+    if readiness.get("representation_ranking_claim_allowed") is True:
+        return []
+    limitation = readiness.get("limitation_label")
+    if isinstance(limitation, str) and limitation.strip():
+        return [
+            _promotion_artifact_preflight_finding(
+                "ts1_interface_only_claim",
+                (
+                    "TS1 readiness currently permits interface-only evidence, not "
+                    f"representation-ranking promotion claims: {limitation}"
+                ),
+            )
+        ]
+    return [
+        _promotion_artifact_preflight_finding(
+            "missing_ts1_readiness_limitation",
+            (
+                "TS1 readiness must either allow representation ranking or carry an "
+                "explicit interface-only limitation label"
+            ),
+        )
+    ]
 
 
 def _promotion_artifact_preflight_finding(category: str, message: str) -> PromotionFinding:
