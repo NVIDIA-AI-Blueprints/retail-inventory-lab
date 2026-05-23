@@ -35,6 +35,7 @@ from .models import (
     CodingTaskPacket,
     DiscoveryContextBudgetReport,
     DiscoveryContextPack,
+    DiscoveryEvidencePack,
     IdeaRecord,
     NatTraceRecord,
     OpenCodeJobManifest,
@@ -710,6 +711,137 @@ def _analysis_report_from_nat_payload(
     return AnalysisReport.model_validate(report_payload)
 
 
+def _analysis_evidence_pack_ref_from_payload(
+    payload: NatAnalysisReportInput,
+) -> dict[str, Any]:
+    store = DiscoveryArtifactStore(Path(payload.run_dir))
+    for artifact in payload.input_artifacts:
+        if artifact.artifact_kind != "analysis_evidence_pack":
+            continue
+        artifact_id = artifact.path or artifact.artifact_id
+        if not artifact_id:
+            continue
+        pack = store.read_json(artifact_id, DiscoveryEvidencePack)
+        return {
+            "analysis_evidence_pack_artifact_id": artifact_id,
+            "evidence_pack_id": pack.evidence_pack_id,
+            "evidence_pack_hash": pack.evidence_pack_hash,
+            "hash_basis": pack.hash_basis,
+            "section_count": len(pack.sections),
+            "budget_report": {
+                key: value.model_dump(mode="json")
+                for key, value in pack.budget_report.items()
+            },
+        }
+    return {}
+
+
+def _write_nat_analysis_report_artifacts(
+    payload: NatAnalysisReportInput,
+) -> AnalysisReport:
+    """Materialize one NAT-authored analysis report plus repo-owned indexes."""
+    from .analysis import (
+        _build_solution_record,
+        _load_candidate_artifacts,
+        _render_markdown_report,
+        _safe_path_id,
+        _write_analysis_summary,
+    )
+    from .experiment_tree import ExperimentTreeStore
+    from .runner import CandidateStore
+    from .solution_db import append_solution_database_records
+
+    run_dir = Path(payload.run_dir)
+    store = DiscoveryArtifactStore(run_dir)
+    hidden_seed_ids = _hidden_seed_ids_for_payload(payload)
+    report = _analysis_report_from_nat_payload(payload)
+    relative_dir = Path("analysis") / _safe_path_id(report.candidate_id)
+    analysis_report_path = store.write_json(
+        relative_dir / "analysis_report.json",
+        report,
+        hidden_seed_ids=hidden_seed_ids,
+        scan_for_seed_leaks=True,
+    )
+    markdown = _render_markdown_report(report)
+    _assert_nat_text_has_no_hidden_seed_leaks(
+        markdown,
+        hidden_seed_ids=hidden_seed_ids,
+        artifact_name=f"{relative_dir}/report.md",
+    )
+    markdown_report_path = run_dir / relative_dir / "report.md"
+    markdown_report_path.parent.mkdir(parents=True, exist_ok=True)
+    markdown_report_path.write_text(markdown, encoding="utf-8")
+
+    node = CandidateStore(run_dir).get(report.candidate_id)
+    if node is None:
+        raise ValueError(f"NAT analysis referenced unknown candidate: {report.candidate_id}")
+    tree_store = (
+        ExperimentTreeStore(run_dir) if (run_dir / "experiment_tree.json").exists() else None
+    )
+    loaded = _load_candidate_artifacts(node, run_dir=run_dir, tree_store=tree_store)
+    analysis_evidence_pack_ref = _analysis_evidence_pack_ref_from_payload(payload)
+    solution_record = _build_solution_record(
+        loaded,
+        report=report,
+        created_at=report.created_at,
+        analysis_report_path=analysis_report_path,
+        markdown_report_path=markdown_report_path,
+        hidden_seed_ids=hidden_seed_ids,
+        analysis_evidence_pack_ref=analysis_evidence_pack_ref,
+    )
+    solution_database = append_solution_database_records(
+        run_dir,
+        [solution_record],
+        hidden_seed_ids=hidden_seed_ids,
+    )
+    candidate_results = _nat_analysis_candidate_results_from_reports(
+        run_dir,
+        solution_records=solution_database.all_records,
+    )
+    _write_analysis_summary(
+        run_dir,
+        candidate_results,
+        solution_database,
+        hidden_seed_ids=hidden_seed_ids,
+        analysis_evidence_pack_ref=analysis_evidence_pack_ref,
+    )
+    return report
+
+
+def _nat_analysis_candidate_results_from_reports(
+    run_dir: Path,
+    *,
+    solution_records: list[Any],
+) -> list[Any]:
+    from .analysis import DiscoveryAnalysisCandidateResult
+
+    store = DiscoveryArtifactStore(run_dir)
+    by_report: dict[tuple[str, str], Any] = {}
+    for record in solution_records:
+        for report_id in record.analysis_report_ids:
+            by_report[(record.candidate_id, report_id)] = record
+
+    results: list[Any] = []
+    for report_path in sorted((run_dir / "analysis").glob("*/analysis_report.json")):
+        report = store.read_json(report_path.relative_to(run_dir), AnalysisReport)
+        record = by_report.get((report.candidate_id, report.analysis_report_id))
+        if record is None:
+            continue
+        markdown_report_path = report_path.parent / "report.md"
+        if not markdown_report_path.exists():
+            continue
+        results.append(
+            DiscoveryAnalysisCandidateResult(
+                candidate_id=report.candidate_id,
+                report=report,
+                analysis_report_path=report_path,
+                markdown_report_path=markdown_report_path,
+                solution_record=record,
+            )
+        )
+    return results
+
+
 def _champion_promotion_from_nat_payload(
     payload: NatPromotionDraftInput,
     *,
@@ -1136,6 +1268,18 @@ def _extract_json_object(text: str) -> dict[str, Any]:
         if lines and lines[-1].startswith("```"):
             lines = lines[:-1]
         stripped = "\n".join(lines).strip()
+    if stripped.startswith("{"):
+        try:
+            value, end = decoder.raw_decode(stripped)
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"NAT LLM response started with an invalid JSON object: {exc.msg}"
+            ) from exc
+        if stripped[end:].strip():
+            raise ValueError("NAT LLM response contained trailing text after the JSON object")
+        if isinstance(value, dict):
+            return value
+        raise ValueError("NAT LLM response top-level JSON value must be an object")
     starts = [0] if stripped.startswith("{") else []
     starts.extend(idx for idx, char in enumerate(stripped) if char == "{")
     for start in starts:
@@ -1216,6 +1360,47 @@ def _domain_guidance_for_step(
             "or inventory-position features, demand/lead-time uncertainty buffers, "
             "graph message passing over supply-chain nodes and edges, and SKU-level "
             "allocation heuristics that still emit simulator-compatible actions.\n"
+        )
+    if (
+        workflow_purpose in {"plan_candidates", "discovery_loop"}
+        and function_name == "select_hypotheses"
+        and input_model == "NatSelectorDecisionInput"
+    ):
+        return (
+            "Context-pack selector guidance:\n"
+            "- The bounded context pack is the complete idea universe for this "
+            "selector step. Use only IDs listed in runtime_inputs.idea_ids for "
+            "selected_idea_ids and rejected_alternatives.\n"
+            "- Do not reuse idea IDs from previous runs, old selector artifacts, "
+            "historical traces, or filenames unless that exact ID appears in "
+            "runtime_inputs.idea_ids.\n"
+            "- If fewer ideas are useful than runtime_inputs.idea_budget, select "
+            "a smaller subset from runtime_inputs.idea_ids; never invent or "
+            "recover omitted IDs.\n"
+            "- Tie selected_candidate_ids only to candidate evidence visible in "
+            "the context pack and keep simulator/evaluator semantics unchanged.\n"
+        )
+    if (
+        workflow_purpose in {"analyze", "discovery_loop"}
+        and function_name == "write_analysis_report"
+        and input_model == "NatAnalysisReportInput"
+    ):
+        return (
+            "Analysis report guidance:\n"
+            "- Return a top-level NatAnalysisReportInput JSON object with an "
+            "analysis_report object. Do not return an artifact reference by itself.\n"
+            "- Analyze only the candidate ID listed in runtime_inputs.candidate_ids. "
+            "If there is exactly one ID, analysis_report.candidate_id must equal it.\n"
+            "- Cite simulator-backed evidence from the bounded analysis evidence "
+            "pack only; do not invent rollout metrics, seeds, hidden stress paths, "
+            "or simulator semantics.\n"
+            "- input_score_hashes must include the analysis evidence pack artifact "
+            "ID mapped to runtime_inputs.analysis_evidence_pack_hash. If the "
+            "bounded evidence does not expose candidate-specific review or record "
+            "hashes, set input_review_hash and candidate_record_hash to "
+            "runtime_inputs.analysis_evidence_pack_hash rather than an empty "
+            "string. Use literal JSON strings only; never expressions like "
+            "`\"a\" * 64`.\n"
         )
     if function_name == "prepare_opencode_job_manifest":
         return (
@@ -1368,6 +1553,8 @@ def _validation_feedback(response_text: str, error: Exception) -> str:
     return (
         f"{missing_preamble}"
         f"Validation error: {type(error).__name__}: {summary}\n"
+        "Return strict JSON with literal values only; do not use Python-style "
+        "expressions such as \"a\" * 64.\n"
         "Invalid response text:\n"
         f"{response_text.strip()[:4000]}"
     )
@@ -1482,6 +1669,39 @@ def _require_all_object_properties(schema: Any) -> None:
         _require_all_object_properties(value)
 
 
+def _validate_step_payload_against_runtime_context(
+    *,
+    input_model_name: str,
+    runtime_inputs: dict[str, Any],
+    payload: dict[str, Any],
+) -> None:
+    if input_model_name != "NatSelectorDecisionInput":
+        return
+    allowed_ids_raw = runtime_inputs.get("idea_ids")
+    if not isinstance(allowed_ids_raw, list):
+        return
+    allowed_ids = {str(item) for item in allowed_ids_raw if str(item).strip()}
+    if not allowed_ids:
+        return
+    proposal = payload.get("selector_decision")
+    if not isinstance(proposal, dict):
+        return
+    outside = sorted(
+        {
+            str(item)
+            for field in ("selected_idea_ids", "rejected_alternatives")
+            for item in proposal.get(field, [])
+            if str(item) not in allowed_ids
+        }
+    )
+    if outside:
+        raise ValueError(
+            "NAT selector decision referenced idea IDs outside the bounded "
+            f"context pack: {outside}. Allowed runtime_inputs.idea_ids: "
+            f"{sorted(allowed_ids)}"
+        )
+
+
 def _bind_task_packet_prompt_reference(
     payload: dict[str, Any],
     previous_outputs: dict[str, Any],
@@ -1511,6 +1731,18 @@ def _bind_task_packet_prompt_reference(
     updated_task_packet["prompt_id"] = prompt_id
     updated_task_packet["prompt_hash"] = output_prompt_hash or artifact_prompt_hash
     updated["task_packet"] = updated_task_packet
+    return updated
+
+
+def _bind_runtime_owned_promotion_output_dir(
+    payload: dict[str, Any],
+    runtime_inputs: dict[str, Any],
+) -> dict[str, Any]:
+    output_dir = runtime_inputs.get("output_dir")
+    if output_dir is None:
+        return payload
+    updated = dict(payload)
+    updated["output_dir"] = str(output_dir)
     return updated
 
 
@@ -1581,6 +1813,8 @@ async def _build_step_payload(
     runtime_inputs: dict[str, Any],
     previous_outputs: dict[str, Any],
 ) -> dict[str, Any]:
+    if input_model_name == "NatPromotionDraftInput":
+        base_payload = _bind_runtime_owned_promotion_output_dir(base_payload, runtime_inputs)
     if input_model_name == "NatReadRedactedArtifactsInput":
         return base_payload
     if input_model_name == "NatOpenCodeJobManifestInput":
@@ -1619,8 +1853,16 @@ async def _build_step_payload(
             merged = {**base_payload, **generated}
             if input_model_name == "NatTaskPacketInput":
                 merged = _bind_task_packet_prompt_reference(merged, previous_outputs)
+            if input_model_name == "NatPromotionDraftInput":
+                merged = _bind_runtime_owned_promotion_output_dir(merged, runtime_inputs)
             validated = input_model.model_validate(merged)
-            return validated.model_dump(mode="json")
+            payload = validated.model_dump(mode="json")
+            _validate_step_payload_against_runtime_context(
+                input_model_name=input_model_name,
+                runtime_inputs=runtime_inputs,
+                payload=payload,
+            )
+            return payload
         except (ValueError, ValidationError) as exc:
             last_error = exc
             validation_feedback = _validation_feedback(response_text, exc)
@@ -2226,18 +2468,7 @@ async def register_write_analysis_report(
     _builder: Builder,
 ) -> Any:
     async def _run(payload: NatAnalysisReportInput) -> NatAnalysisReportOutput:
-        store = DiscoveryArtifactStore(Path(payload.run_dir))
-        report = _analysis_report_from_nat_payload(payload)
-        relative_dir = Path("analysis") / report.candidate_id
-        store.write_json(
-            relative_dir / "analysis_report.json",
-            report,
-        )
-        from .analysis import _render_markdown_report
-
-        markdown_path = Path(payload.run_dir) / relative_dir / "report.md"
-        markdown_path.parent.mkdir(parents=True, exist_ok=True)
-        markdown_path.write_text(_render_markdown_report(report), encoding="utf-8")
+        report = _write_nat_analysis_report_artifacts(payload)
         return NatAnalysisReportOutput(
             analysis_report_id=report.analysis_report_id,
             output_artifact_ids=payload.output_artifact_ids,

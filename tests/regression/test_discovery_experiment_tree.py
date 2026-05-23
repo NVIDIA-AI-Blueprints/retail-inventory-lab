@@ -137,7 +137,7 @@ class _FakeEvaluator:
         output: Path,
         gate_name: str | None = None,
     ) -> DiscoveryEvaluateResult:
-        del discovery_config_path, gate_name
+        del discovery_config_path
         output.mkdir(parents=True, exist_ok=True)
         sequence = len(self.calls)
         self.calls.append(candidate)
@@ -162,7 +162,7 @@ class _FakeEvaluator:
                     common_random_numbers=True,
                 )
             ],
-            seed_split="search",
+            seed_split="promotion" if gate_name == "held_out_promotion" else "search",
             scenario="baseline_structure",
             runtime_sec=0.0,
             peak_memory_bytes=0,
@@ -273,6 +273,43 @@ def test_runner_tree_uses_promotion_split_for_promotion_stage_nodes(tmp_path: Pa
         node["node_type"]: node
         for node in tree["nodes"]
         if node.get("candidate_node_id") == candidate_id
+    }
+    assert stage_nodes["replication"]["seed_split"] == "promotion"
+    assert stage_nodes["aggregation"]["seed_split"] == "promotion"
+
+
+def test_runner_tree_stages_all_promotion_evaluated_candidates(tmp_path: Path) -> None:
+    raw = yaml.safe_load(_discovery_config(tmp_path).read_text(encoding="utf-8"))
+    raw["gates"].append(
+        {
+            "name": "held_out_promotion",
+            "kind": "held_out_promotion",
+            "seed_split": "promotion",
+            "budget": {
+                "timeout_sec": 60,
+                "memory_bytes": -1,
+                "device": "cpu",
+            },
+        }
+    )
+    config = _write_yaml(tmp_path / "discovery_experiment_tree_promotion_all.yaml", raw)
+
+    result = run_discovery_runner(
+        config,
+        output=tmp_path / "runner_promotion_all",
+        max_candidates=14,
+        gate_name="held_out_promotion",
+        evaluate_fn=_FakeEvaluator(),
+        nat_executor=MockNatExecutor(),
+    )
+
+    selected_ids = {node.node_id for node in result.selected}
+    unselected = next(node for node in result.nodes if node.node_id not in selected_ids)
+    tree = json.loads(result.experiment_tree_path.read_text(encoding="utf-8"))
+    stage_nodes = {
+        node["node_type"]: node
+        for node in tree["nodes"]
+        if node.get("candidate_node_id") == unselected.node_id
     }
     assert stage_nodes["replication"]["seed_split"] == "promotion"
     assert stage_nodes["aggregation"]["seed_split"] == "promotion"

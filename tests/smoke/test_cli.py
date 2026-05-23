@@ -108,6 +108,7 @@ class TestCLIHelp:
         assert "gpu-hour-budget" in result.stdout.lower()
         assert "batch-size" in result.stdout.lower()
         assert "planning-interval" in result.stdout.lower()
+        assert "single-gate" in result.stdout.lower()
         assert "max-failure-rate" in result.stdout.lower()
         assert "max-repeated-failures" in result.stdout.lower()
         assert "max-no-improvement-batches" in result.stdout.lower()
@@ -133,6 +134,37 @@ class TestCLIHelp:
         result = runner.invoke(app, ["discover-promote", "--help"])
         assert result.exit_code == 0
         assert "candidate" in result.stdout.lower()
+        assert "allow-blocked" in result.stdout.lower()
+
+    def test_discover_promote_allow_blocked_exits_zero(self, tmp_path: Path) -> None:
+        blocked_result = SimpleNamespace(
+            artifact=SimpleNamespace(status="blocked"),
+            review_artifact_path=tmp_path / "champion_review.json",
+            pr_body_path=tmp_path / "champion_pr.md",
+        )
+        with patch("inventory_lab.run.run_discovery_promote", return_value=blocked_result):
+            result = runner.invoke(
+                app,
+                [
+                    "discover-promote",
+                    str(tmp_path),
+                    "candidate_001",
+                    "--allow-blocked",
+                ],
+            )
+        assert result.exit_code == 0
+        assert "blocked" in result.stdout.lower()
+
+    def test_discover_promote_blocked_exits_nonzero_by_default(self, tmp_path: Path) -> None:
+        blocked_result = SimpleNamespace(
+            artifact=SimpleNamespace(status="blocked"),
+            review_artifact_path=tmp_path / "champion_review.json",
+            pr_body_path=tmp_path / "champion_pr.md",
+        )
+        with patch("inventory_lab.run.run_discovery_promote", return_value=blocked_result):
+            result = runner.invoke(app, ["discover-promote", str(tmp_path), "candidate_001"])
+        assert result.exit_code == 1
+        assert "blocked" in result.stdout.lower()
 
     def test_discover_analyze_help(self) -> None:
         result = runner.invoke(app, ["discover-analyze", "--help"])
@@ -221,6 +253,9 @@ class TestDiscoverRunCommand:
                     "5",
                     "--max-workers",
                     "2",
+                    "--gate",
+                    "held_out_promotion",
+                    "--single-gate",
                     "--no-resume",
                 ],
             )
@@ -230,6 +265,8 @@ class TestDiscoverRunCommand:
         assert Path(mock_run.call_args.args[0]) == DISCOVERY_YAML
         assert mock_run.call_args.kwargs["output"] == tmp_path / "run"
         assert mock_run.call_args.kwargs["max_candidates"] == 7
+        assert mock_run.call_args.kwargs["gate"] == "held_out_promotion"
+        assert mock_run.call_args.kwargs["cascade"] is False
         assert mock_run.call_args.kwargs["max_workers"] == 2
         assert mock_run.call_args.kwargs["resume"] is False
         assert mock_run.call_args.kwargs["automation_overrides"] == {

@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 from inventory_lab.discovery.analysis import run_discover_analyze
+from inventory_lab.discovery.artifacts import DiscoveryArtifactStore
 from inventory_lab.discovery.constants import REQUIRED_REVIEW_AGENT_PROFILE
 from inventory_lab.discovery.experiment_tree import ExperimentTreeNode, ExperimentTreeStore
 from inventory_lab.discovery.models import (
@@ -22,13 +23,27 @@ from inventory_lab.discovery.models import (
     ReviewRecord,
     SolutionDatabaseRecord,
 )
+from inventory_lab.discovery.nat_register import _write_nat_analysis_report_artifacts
+from inventory_lab.discovery.nat_runner import (
+    NatWorkflowExecutionResult,
+    collect_validated_nat_result,
+)
+from inventory_lab.discovery.nat_tools import (
+    NatAnalysisReportInput,
+    NatArtifactRef,
+    load_nat_workflow_config,
+    nat_trace_log_path,
+)
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
 from inventory_lab.discovery.solution_db import (
     append_solution_database_records,
     load_solution_database,
     stable_record_hash,
 )
-from tests.regression.test_discovery_nat_config import MockNatExecutor
+from tests.regression.test_discovery_nat_config import (
+    MockNatExecutor,
+    _write_succeeded_traces,
+)
 
 NOW = "2026-05-07T00:00:00+00:00"
 HIDDEN_SEEDS = [999_991, 999_992]
@@ -111,6 +126,38 @@ def test_discover_analyze_records_every_candidate_attempt(tmp_path: Path) -> Non
     assert all(record.analysis_report_ids for record in records)
 
 
+def test_discover_analyze_live_single_report_executor_records_each_candidate(
+    tmp_path: Path,
+) -> None:
+    run_dir = _analysis_run(tmp_path)
+    _write_candidate_attempt(
+        run_dir,
+        "candidate_one",
+        seed_split="search",
+        delta_mean_total_cost=2.0,
+        review_status="accepted",
+    )
+    _write_candidate_attempt(
+        run_dir,
+        "candidate_two",
+        seed_split="search",
+        delta_mean_total_cost=3.0,
+        review_status="accepted",
+    )
+
+    result = run_discover_analyze(run_dir, nat_executor=SingleReportNatExecutor())
+
+    assert {item.candidate_id for item in result.candidate_results} == {
+        "candidate_one",
+        "candidate_two",
+    }
+    assert result.summary_path.exists()
+    records = load_solution_database(run_dir)
+    assert {record.candidate_id for record in records} == {"candidate_one", "candidate_two"}
+    summary = json.loads(result.summary_path.read_text(encoding="utf-8"))
+    assert summary["analyzed_candidate_ids"] == ["candidate_one", "candidate_two"]
+
+
 def test_discover_analyze_marks_credible_promotion_candidate_only_with_full_evidence(
     tmp_path: Path,
 ) -> None:
@@ -136,6 +183,83 @@ def test_discover_analyze_marks_credible_promotion_candidate_only_with_full_evid
     assert report.scientific_diagnosis["category"] == "credible_scientific_improvement"
     assert report.scientific_diagnosis["baseline_anchor"] == "configured_and_trivial"
     assert report.failure_modes == []
+
+
+class SingleReportNatExecutor:
+    """Live-style executor that writes only the requested candidate report."""
+
+    def run(
+        self,
+        workflow_config_path: Path,
+        *,
+        run_dir: Path,
+        input_artifact_ids: list[str],
+        output_artifact_ids: list[str],
+        proposed_command_or_task: str,
+        hidden_seed_ids: list[int] | None = None,
+        workflow_input: dict[str, object] | None = None,
+    ) -> NatWorkflowExecutionResult:
+        del hidden_seed_ids
+        config = load_nat_workflow_config(workflow_config_path)
+        store = DiscoveryArtifactStore(run_dir)
+        trace_path = store.path_for(nat_trace_log_path(config))
+        trace_start_index = (
+            sum(1 for line in trace_path.read_text(encoding="utf-8").splitlines() if line.strip())
+            if trace_path.exists()
+            else 0
+        )
+        candidate_ids = list((workflow_input or {}).get("candidate_ids", []))
+        assert len(candidate_ids) == 1
+        candidate_id = str(candidate_ids[0])
+        evidence_hash = str((workflow_input or {})["analysis_evidence_pack_hash"])
+        evidence_artifact_id = str((workflow_input or {})["analysis_evidence_pack_artifact_id"])
+        payload = NatAnalysisReportInput(
+            run_dir=str(run_dir),
+            input_artifacts=[
+                NatArtifactRef(
+                    artifact_id=evidence_artifact_id,
+                    artifact_kind="analysis_evidence_pack",
+                    path=evidence_artifact_id,
+                )
+            ],
+            output_artifact_ids=output_artifact_ids,
+            analysis_report={
+                "candidate_id": candidate_id,
+                "hypothesis": f"analysis for {candidate_id}",
+                "implementation_summary": "NAT-authored report for a candidate attempt.",
+                "mdp_effects_declaration": {"simulator_semantics_changed": False},
+                "baseline_comparison": {"status": "present"},
+                "kpi_movement": {"mean_total_cost": "not_improved"},
+                "statistical_reproducibility_notes": "search split only",
+                "guardrail_status": "passed",
+                "runtime_memory": {"runtime_sec": 1.0, "peak_memory_bytes": 0},
+                "mechanism_plausibility": "not yet credible",
+                "candidate_status": "valid_but_worse",
+                "credible_scientific_improvement": False,
+                "artifact_citations": [evidence_artifact_id],
+                "input_score_hashes": {evidence_artifact_id: evidence_hash},
+                "input_review_hash": "review-hash",
+                "candidate_record_hash": "candidate-record-hash",
+            },
+        )
+        _write_nat_analysis_report_artifacts(payload)
+        _write_succeeded_traces(
+            workflow_config_path,
+            run_dir=run_dir,
+            input_artifact_ids=input_artifact_ids,
+            output_artifact_ids=output_artifact_ids,
+            proposed_command_or_task=proposed_command_or_task,
+            hidden_seed_ids=[],
+            workflow_input=workflow_input or {},
+        )
+        return collect_validated_nat_result(
+            config,
+            workflow_config_path=workflow_config_path,
+            run_dir=run_dir,
+            output_artifact_ids=output_artifact_ids,
+            hidden_seed_ids=[],
+            trace_start_index=trace_start_index,
+        )
 
 
 def test_discover_analyze_requires_trivial_anchor_for_credible_improvement(

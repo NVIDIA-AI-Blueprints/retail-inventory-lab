@@ -335,14 +335,15 @@ def write_selector_decision(
 
 
 def load_latest_selector_decision(root: Path) -> SelectorDecision | None:
-    """Load the lexically latest selector decision under ``root / selector``."""
+    """Load the most recently written selector decision under ``root / selector``."""
     selector_dir = root / "selector"
     if not selector_dir.exists():
         return None
     paths = sorted(selector_dir.glob("selector_*.json"))
     if not paths:
         return None
-    raw = json.loads(paths[-1].read_text(encoding="utf-8"))
+    latest_path = max(paths, key=lambda path: (path.stat().st_mtime_ns, path.name))
+    raw = json.loads(latest_path.read_text(encoding="utf-8"))
     return SelectorDecision.model_validate(raw)
 
 

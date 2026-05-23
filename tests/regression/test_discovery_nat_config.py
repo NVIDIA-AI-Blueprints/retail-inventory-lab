@@ -39,7 +39,9 @@ from inventory_lab.discovery.nat_register import (
     _analysis_report_from_nat_payload,
     _artifact_refs,
     _build_model_prompt,
+    _bind_runtime_owned_promotion_output_dir,
     _champion_promotion_from_nat_payload,
+    _extract_json_object,
     _idea_records_from_nat_payload,
     _opencode_manifest_from_nat_payload,
     _read_redacted_artifacts_for_payload,
@@ -47,6 +49,7 @@ from inventory_lab.discovery.nat_register import (
     _selector_decision_from_nat_payload,
     _task_packet_from_nat_payload,
     _trace_record_from_nat_payload,
+    _validate_step_payload_against_runtime_context,
     _validation_error_summary,
     _validation_feedback,
 )
@@ -499,6 +502,28 @@ def test_nat_workflow_configs_validate_registered_functions_and_fail_closed() ->
             else:
                 assert profile.structured_output == "json_schema"
             assert "secret" not in json.dumps(profile.model_dump(mode="json"), sort_keys=True)
+
+
+def test_selector_payload_context_validation_rejects_ids_outside_context_pack() -> None:
+    with pytest.raises(ValueError, match="outside the bounded context pack"):
+        _validate_step_payload_against_runtime_context(
+            input_model_name="NatSelectorDecisionInput",
+            runtime_inputs={"idea_ids": ["idea_current_a", "idea_current_b"]},
+            payload={
+                "selector_decision": {
+                    "selected_idea_ids": ["idea_current_a", "idea_stale"],
+                    "rejected_alternatives": ["idea_current_b"],
+                }
+            },
+        )
+
+
+def test_extract_json_object_rejects_invalid_top_level_json_before_nested_object() -> None:
+    with pytest.raises(ValueError, match="invalid JSON object"):
+        _extract_json_object(
+            '{"analysis_report": {"input_review_hash": "a" * 64}, '
+            '"input_artifacts": [{"artifact_id": "ctx", "artifact_kind": "context"}]}'
+        )
 
 
 def test_nat_permission_validation_fails_closed() -> None:
@@ -1391,6 +1416,15 @@ def test_nat_champion_promotion_proposals_materialize_repo_owned_metadata(
     assert artifact.human_decision_required is True
     assert artifact.approval_authority == "explicit_human_decision_only"
     assert artifact.automation_approval_allowed is False
+
+
+def test_promotion_output_dir_is_runtime_owned_not_model_owned() -> None:
+    payload = _bind_runtime_owned_promotion_output_dir(
+        {"output_dir": "wrong"},
+        {"output_dir": "run/candidate_champion"},
+    )
+
+    assert payload["output_dir"] == "run/candidate_champion"
 
 
 def test_nat_evaluation_intent_input_rejects_untyped_legacy_payload(tmp_path: Path) -> None:
