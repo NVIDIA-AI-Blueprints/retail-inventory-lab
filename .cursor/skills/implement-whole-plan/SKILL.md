@@ -1,6 +1,6 @@
 ---
 name: implement-whole-plan
-description: Implement every phase in PLAN.md in sequence by spawning one sub-agent per phase, then run code-review on the current branch diff and code-fix for senior-quality root-cause fixes. Use when the user invokes `/implement-whole-plan` or asks to execute the whole inventory-lab plan phase-by-phase with start-phase, finish-phase, final review, and fix validation.
+description: Implement every phase in PLAN.md in sequence by linting the plan contract, spawning one sub-agent per phase, then running code-review on the current branch diff and code-fix for senior-quality root-cause fixes. Use when the user invokes `/implement-whole-plan` or asks to execute the whole inventory-lab plan phase-by-phase with start-phase, finish-phase, final review, and fix validation.
 disable-model-invocation: true
 ---
 
@@ -42,6 +42,9 @@ This skill implements this workflow:
 - If a phase fails validation, hits a governance stop condition, or requires a
   modeling/architecture decision not specified in `PLAN.md`, stop the whole
   workflow and ask the user how to proceed.
+- Refuse vague phase contracts before launching sub-agents. A whole-plan run is
+  allowed to implement a broad roadmap, but each phase must be narrow enough to
+  have expected write surfaces, ordered substeps, and exact validation commands.
 
 ## Git Discipline
 
@@ -74,7 +77,7 @@ After each sub-agent completes `/finish-phase` successfully:
 2. Run `git status -sb`, `git diff --stat`, and `git diff`.
 3. Confirm the diff belongs only to the completed phase plus its `PLAN.md`
    bookkeeping.
-4. Run the parent verification gate from Step 3 before checkpointing or launching
+4. Run the parent verification gate from Step 4 before checkpointing or launching
    the next phase.
 5. If checkpoint commits are approved, stage only the phase-owned files and
    create one commit for the completed phase using a terse message, for example
@@ -87,7 +90,48 @@ If a phase is blocked or validation fails, do not create a checkpoint commit
 unless the user explicitly asks for a WIP commit. Report the partial diff and
 stop.
 
-## Step 1. Resolve Phase Order
+## Step 1. Lint PLAN.md Contract
+
+Before resolving phase order, lint `PLAN.md` as an executable contract. Stop and
+ask for plan alignment before launching sub-agents if any check fails.
+
+Required top block:
+
+- `## Current Phase`
+- `Current Phase`
+- `Status`
+- `Next Phase`
+- `Approval Gate`
+
+Allowed status values are exactly `pending`, `in_progress`, `complete`, and
+`blocked`. Treat any other value, including `active`, as invalid and tell the
+user to use one of the allowed values.
+
+Required phase shape for every `## Phase N - ...` section:
+
+- Sequential numeric phase headings with no gaps.
+- `**Goal:**`
+- `**Status:** pending|in_progress|complete|blocked`
+- `**Scope:**`
+- `**Phase-specific reads:**`
+- `**Expected write surfaces:**`
+- `**Implementation order:**`
+- `**Validation commands:**`
+- `**Acceptance checks:**`
+
+Phase quality checks:
+
+- `Expected write surfaces` must list concrete files, directories, or modules
+  plus `PLAN.md` bookkeeping when applicable.
+- `Validation commands` must contain exact shell commands in fenced `bash`
+  blocks or unambiguous inline commands.
+- If a phase touches many unrelated surfaces without an implementation order,
+  stop and ask to split the phase or add ordered substeps.
+- Reject phases that ask for placeholders, stubs, fallback paths, fake fixtures,
+  mock libraries, or simulated success unless the phase explicitly marks the
+  work `INCOMPLETE_IMPLEMENTATION` and blocks before production use.
+
+## Step 2. Resolve Phase Order
 
 Read `PLAN.md` and identify:
 
@@ -103,11 +147,9 @@ marker whose roadmap status is not `complete`, and include every later incomplet
 phase in numerical order. Skip phases whose roadmap status is already
 `complete`.
 
-If `PLAN.md` lacks the required top fields, if any phase lacks
-`**Status:** pending|in_progress|complete|blocked`, if the top marker names a
-completed phase while later phases remain, or if phase headings are ambiguous or
-non-sequential, stop and ask the user to clarify the plan before launching
-sub-agents.
+If the top marker names a completed phase while later phases remain, or if phase
+headings are ambiguous or non-sequential, stop and ask the user to clarify the
+plan before launching sub-agents.
 
 For each phase, capture:
 
@@ -117,10 +159,13 @@ For each phase, capture:
 - Scope bullets.
 - Plan-wide required reads.
 - Phase-specific reads.
+- Expected write surfaces.
+- Implementation order.
+- Validation commands.
 - Acceptance checks.
 - Any status or phase gate text.
 
-## Step 2. Launch One Phase Sub-Agent
+## Step 3. Launch One Phase Sub-Agent
 
 For the next unresolved phase, launch exactly one foreground `generalPurpose`
 sub-agent. The prompt must include:
@@ -164,10 +209,11 @@ Return a concise structured report:
 ```
 
 Add the exact phase status, phase goal, scope bullets, plan-wide required reads,
-phase-specific reads, and acceptance checks from `PLAN.md` below that prompt so
-the sub-agent does not need to infer the target from stale context.
+phase-specific reads, expected write surfaces, implementation order, validation
+commands, and acceptance checks from `PLAN.md` below that prompt so the
+sub-agent does not need to infer the target from stale context.
 
-## Step 3. After Each Sub-Agent Returns
+## Step 4. After Each Sub-Agent Returns
 
 When the sub-agent reports back:
 
@@ -175,27 +221,30 @@ When the sub-agent reports back:
 2. Run `git status -sb`, `git diff --stat`, and `git diff`.
 3. Confirm the assigned phase is complete according to the sub-agent's report,
    `PLAN.md` bookkeeping, and finish-phase acceptance evidence.
-4. Run a parent verification gate before checkpointing:
+4. Confirm the changed files are inside the phase `Expected write surfaces`
+   plus generated artifacts/tests that the phase explicitly introduced. If the
+   diff reaches unrelated surfaces, stop and ask the user how to proceed.
+5. Run a parent verification gate before checkpointing:
    - Always run `uv run python -m pytest --collect-only -q`.
-   - Also rerun at least one phase acceptance command or targeted test reported
-     by the sub-agent. Prefer a command explicitly listed under the phase
-     acceptance checks; otherwise choose the smallest command that proves the
-     changed surface still works.
-5. Apply the Git Discipline checkpoint rules.
-6. Record only the structured report summary and checkpoint commit hash, if any,
+   - Rerun at least one exact command from the phase `Validation commands`.
+   - If every exact validation command is too expensive or requires unavailable
+     hardware, stop unless the phase itself documents the missing contract and
+     the sub-agent marked the phase `blocked`.
+6. Apply the Git Discipline checkpoint rules.
+7. Record only the structured report summary and checkpoint commit hash, if any,
    in the parent context.
 
 If the phase is `BLOCKED`, validation failed, acceptance evidence is incomplete,
 or `PLAN.md` does not reflect the expected phase boundary, stop and ask the user.
 Do not launch the next phase.
 
-## Step 4. Continue Phases
+## Step 5. Continue Phases
 
 If there are more phases after the completed phase, launch a new sub-agent for
-the next phase using Step 2. Repeat until every phase from the current phase
+the next phase using Step 3. Repeat until every phase from the current phase
 through the end of `PLAN.md` is complete.
 
-## Step 5. Final Branch Review And Fix Loop
+## Step 6. Final Branch Review And Fix Loop
 
 After every phase in scope is complete and checkpointed, run one final
 senior-quality review/fix pass before the final report:
@@ -229,7 +278,7 @@ senior-quality review/fix pass before the final report:
 Do not push, create PRs, merge, or delete branches during final review unless
 the user explicitly requested it.
 
-## Step 6. Finish
+## Step 7. Finish
 
 When all phases are complete, present a short final report:
 

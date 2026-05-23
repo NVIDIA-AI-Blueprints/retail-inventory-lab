@@ -4,7 +4,7 @@
 
 **Current Phase:** Phase 0 - Representation Contract And Smoke Isolation
 
-**Status:** active
+**Status:** pending
 
 **Next Phase:** Phase 1 - Artifact Reference And Evidence Integrity
 
@@ -95,12 +95,33 @@ Every phase must preserve these contracts:
 - Documentation guardrails must continue to pass, including
   `uv run python scripts/check_discovery_docs.py`.
 
+## Phase Execution Schema For `implement-whole-plan`
+
+Each phase is intended to be executed by one fresh phase sub-agent under
+`.cursor/skills/implement-whole-plan/SKILL.md`. To keep phase boundaries
+machine-checkable, every phase section must include:
+
+- `**Status:** pending|in_progress|complete|blocked`
+- `**Expected write surfaces:**` listing the files, directories, or modules the
+  phase is allowed to modify.
+- `**Implementation order:**` listing ordered substeps for the phase agent.
+- `**Validation commands:**` listing exact commands the phase agent must run
+  before closeout.
+- `**Acceptance checks:**` listing evidence that must be true before
+  `finish-phase` can mark the phase complete.
+
+If a phase cannot satisfy its validation commands because a required fixture,
+checkpoint, credential, GPU-visible run, or interface contract is missing, mark
+the phase `blocked`, state the missing contract exactly, and stop. Do not
+invent placeholder implementations, fake fixtures, fallback libraries, or
+simulated success paths to satisfy the plan.
+
 ## Phase 0 - Representation Contract And Smoke Isolation
 
 **Goal:** Stop representing constant-action smoke templates as MLP/GNN discovery
 candidates.
 
-**Status:** active
+**Status:** pending
 
 **Scope:**
 
@@ -129,6 +150,36 @@ candidates.
 - `tests/regression/test_discovery_runner.py`
 - `tests/regression/test_discovery_review.py`
 - `tests/smoke/test_cli.py`
+
+**Expected write surfaces:**
+
+- `src/inventory_lab/discovery/runner.py`
+- `src/inventory_lab/discovery/models.py`
+- `src/inventory_lab/discovery/static_scan.py`
+- `src/inventory_lab/discovery/review.py`
+- `src/inventory_lab/discovery/representations.py`
+- `src/inventory_lab/config/discovery.py`
+- `configs/discovery/baseline.yaml`
+- `docs/algorithmic-discovery/discovery-subsystem.md`
+- `tests/regression/test_discovery_runner.py`
+- `tests/regression/test_discovery_review.py`
+- `tests/smoke/test_cli.py`
+- `PLAN.md` phase bookkeeping only
+
+**Implementation order:**
+
+1. Add explicit implementation-mechanism metadata and config validation.
+2. Isolate constant raw-action rendering behind smoke-only representation names.
+3. Add review/static-scan enforcement for representation/mechanism mismatches.
+4. Update runner generation so non-smoke TS1 paths cannot use smoke templates.
+5. Add regression and CLI coverage, then update phase bookkeeping.
+
+**Validation commands:**
+
+```bash
+uv run python -m pytest tests/regression/test_discovery_runner.py tests/regression/test_discovery_review.py tests/smoke/test_cli.py -q
+uv run python scripts/check_discovery_docs.py
+```
 
 **Acceptance checks:**
 
@@ -173,6 +224,34 @@ hash-addressed.
 - `tests/regression/test_discovery_analysis.py`
 - `tests/regression/test_researcher_ui_artifacts.py`
 
+**Expected write surfaces:**
+
+- `src/inventory_lab/discovery/artifacts.py`
+- `src/inventory_lab/discovery/evidence_memory.py`
+- `src/inventory_lab/discovery/analysis_evidence.py`
+- `src/inventory_lab/discovery/runner.py`
+- `src/inventory_lab/discovery/models.py`
+- `src/inventory_lab/researcher_ui/artifact_browser.py`
+- `tests/regression/test_discovery_evidence_memory.py`
+- `tests/regression/test_discovery_analysis.py`
+- `tests/regression/test_researcher_ui_artifacts.py`
+- `PLAN.md` phase bookkeeping only
+
+**Implementation order:**
+
+1. Define the canonical artifact-reference normalizer and legacy path handling.
+2. Wire the normalizer into candidate store/evidence/analysis source loading.
+3. Make missing score, record, baseline, KPI, and hash anchors fail closed.
+4. Update UI/artifact-browser consumers to use normalized refs.
+5. Add run-relative and artifact-root-relative regression fixtures.
+
+**Validation commands:**
+
+```bash
+uv run python -m pytest tests/regression/test_discovery_evidence_memory.py tests/regression/test_discovery_analysis.py tests/regression/test_researcher_ui_artifacts.py -q
+uv run python scripts/check_discovery_docs.py
+```
+
 **Acceptance checks:**
 
 - Evidence packs generated from legacy artifact-root paths still resolve to
@@ -216,6 +295,34 @@ simulator scores.
 - `configs/discovery/nat/analyze.yaml`
 - `tests/regression/test_discovery_analysis.py`
 - `tests/regression/test_discovery_nat_tools.py`
+
+**Expected write surfaces:**
+
+- `src/inventory_lab/discovery/analysis.py`
+- `src/inventory_lab/discovery/analysis_evidence.py`
+- `src/inventory_lab/discovery/nat_tools.py`
+- `src/inventory_lab/discovery/nat_register.py`
+- `src/inventory_lab/discovery/solution_db.py`
+- `src/inventory_lab/discovery/models.py`
+- `configs/discovery/nat/analyze.yaml`
+- `tests/regression/test_discovery_analysis.py`
+- `tests/regression/test_discovery_nat_tools.py`
+- `PLAN.md` phase bookkeeping only
+
+**Implementation order:**
+
+1. Remove deterministic score/status/KPI fields from NAT-authored authority.
+2. Reconstruct analysis status and KPI fields from score/review/tree artifacts.
+3. Add TS1 inventory KPI domain validation.
+4. Add stale solution-memory invalidation or supersession.
+5. Add contradictory-score and wrong-domain-KPI regression coverage.
+
+**Validation commands:**
+
+```bash
+uv run python -m pytest tests/regression/test_discovery_analysis.py tests/regression/test_discovery_nat_tools.py -q
+uv run python scripts/check_discovery_docs.py
+```
 
 **Acceptance checks:**
 
@@ -263,6 +370,38 @@ simulator scores.
 - `docs/learning-config.md`
 - `tests/regression/test_discovery_trainable.py`
 - `tests/smoke/test_cli.py`
+
+**Expected write surfaces:**
+
+- `src/inventory_lab/discovery/evaluator.py`
+- `src/inventory_lab/discovery/interfaces.py`
+- `src/inventory_lab/discovery/models.py`
+- `src/inventory_lab/cli.py`
+- `src/inventory_lab/training/`
+- `src/inventory_lab/config/discovery.py`
+- `configs/discovery/baseline.yaml`
+- `configs/training/ppo_small_ts1.yaml`
+- `tests/regression/test_discovery_trainable.py`
+- `tests/regression/test_discovery_evaluator.py`
+- `tests/smoke/test_cli.py`
+- `PLAN.md` phase bookkeeping only
+
+**Implementation order:**
+
+1. Define trainable-candidate stage/config/checkpoint-selection contracts.
+2. Wire the real training entrypoint and failure mapping into candidate staging.
+3. Wire checkpoint-backed policy loading into evaluator handoff.
+4. Add tiny trainable fixture coverage.
+5. Add or block on a real known-checkpoint fixture contract; do not fabricate a
+   checkpoint or simulated training success path.
+6. Add CLI/config coverage and update docs only where needed for the contract.
+
+**Validation commands:**
+
+```bash
+uv run python -m pytest tests/regression/test_discovery_trainable.py tests/regression/test_discovery_evaluator.py tests/smoke/test_cli.py -q
+uv run python scripts/check_discovery_docs.py
+```
 
 **Acceptance checks:**
 
@@ -312,6 +451,37 @@ through the documented OpenCode boundary.
 - `tests/regression/test_discovery_opencode.py`
 - `tests/regression/test_discovery_runner.py`
 
+**Expected write surfaces:**
+
+- `src/inventory_lab/discovery/opencode_harness.py`
+- `src/inventory_lab/discovery/task_packets.py`
+- `src/inventory_lab/discovery/review.py`
+- `src/inventory_lab/discovery/runner.py`
+- `src/inventory_lab/discovery/nat_runner.py`
+- `src/inventory_lab/discovery/nat_register.py`
+- `src/inventory_lab/discovery/models.py`
+- `configs/discovery/nat/implement_candidate.yaml`
+- `docs/multi-agent-architecture.md`
+- `docs/agent_roles_and_routing.md`
+- `tests/regression/test_discovery_opencode.py`
+- `tests/regression/test_discovery_runner.py`
+- `PLAN.md` phase bookkeeping only
+
+**Implementation order:**
+
+1. Define the required implementation-provenance fields and artifacts.
+2. Enforce OpenCode output summary and review prerequisites before evaluation.
+3. Remove native fallback generation for agent-authored non-smoke candidates.
+4. Wire TS1 workflow commands through implementation and review handoff.
+5. Add missing-trace, invalid-output, and fallback-bypass regression coverage.
+
+**Validation commands:**
+
+```bash
+uv run python -m pytest tests/regression/test_discovery_opencode.py tests/regression/test_discovery_runner.py -q
+uv run python scripts/check_discovery_docs.py
+```
+
 **Acceptance checks:**
 
 - Non-smoke `llm_edit`, `repair`, `config_search`, and representation candidates
@@ -356,6 +526,33 @@ deterministic promotion blockers exist.
 - `tests/regression/test_discovery_promotion.py`
 - `tests/regression/test_discovery_ideas_selector.py`
 
+**Expected write surfaces:**
+
+- `src/inventory_lab/discovery/promotion.py`
+- `src/inventory_lab/discovery/selector.py`
+- `src/inventory_lab/discovery/models.py`
+- `src/inventory_lab/discovery/experiment_tree.py`
+- `src/inventory_lab/discovery/nat_register.py`
+- `configs/discovery/nat/promote.yaml`
+- `tests/regression/test_discovery_promotion.py`
+- `tests/regression/test_discovery_ideas_selector.py`
+- `PLAN.md` phase bookkeeping only
+
+**Implementation order:**
+
+1. Add promotion artifact contract version and producer-state hash.
+2. Build deterministic blocker state before any NAT drafting.
+3. Enforce stale/pre-contract artifact rejection or quarantine on load.
+4. Separate execution status from promotion criteria status in package fields.
+5. Add worse-candidate, stale-artifact, and `--allow-blocked` regression tests.
+
+**Validation commands:**
+
+```bash
+uv run python -m pytest tests/regression/test_discovery_promotion.py tests/regression/test_discovery_ideas_selector.py -q
+uv run python scripts/check_discovery_docs.py
+```
+
 **Acceptance checks:**
 
 - A worse promotion-split score cannot produce a `needs_human_review` artifact
@@ -398,6 +595,36 @@ and block TS1 claims until readiness evidence exists.
 - `docs/future-work.md`
 - `tests/regression/test_discovery_evaluator.py`
 - `tests/performance/test_ts1_structure.py`
+
+**Expected write surfaces:**
+
+- `src/inventory_lab/discovery/evaluator.py`
+- `src/inventory_lab/discovery/static_scan.py`
+- `src/inventory_lab/discovery/promotion.py`
+- `src/inventory_lab/discovery/analysis.py`
+- `src/inventory_lab/config/discovery.py`
+- `configs/discovery/baseline.yaml`
+- `docs/algorithmic-discovery/discovery-subsystem.md`
+- `docs/future-work.md`
+- `tests/regression/test_discovery_evaluator.py`
+- `tests/performance/test_ts1_structure.py`
+- `PLAN.md` phase bookkeeping only
+
+**Implementation order:**
+
+1. Split static sync scanning from CUDA runtime timing/profiling evidence.
+2. Add CPU-specific runtime categories and gate policy.
+3. Require GPU-visible runtime evidence for GPU-sensitive promotion claims.
+4. Enforce TS1 readiness checklist before representation-ranking claims.
+5. Add CPU-only, CUDA-visible-gate, and TS1-claim-gate tests.
+
+**Validation commands:**
+
+```bash
+uv run python -m pytest tests/regression/test_discovery_evaluator.py -q
+uv run python -m pytest tests/performance/test_ts1_structure.py -q
+uv run python scripts/check_discovery_docs.py
+```
 
 **Acceptance checks:**
 
@@ -442,6 +669,35 @@ discovery contracts.
 - `scripts/check_discovery_docs.py`
 - `configs/discovery/baseline.yaml`
 - `tests/smoke/test_cli.py`
+
+**Expected write surfaces:**
+
+- `README.md`
+- `docs/discovery_operations.md`
+- `docs/config_schema.md`
+- `docs/researcher_ui_contract.md`
+- `scripts/check_discovery_docs.py`
+- `src/inventory_lab/discovery/models.py`
+- `src/inventory_lab/config/discovery.py`
+- `configs/discovery/baseline.yaml`
+- `tests/smoke/test_cli.py`
+- `PLAN.md` phase bookkeeping only
+
+**Implementation order:**
+
+1. Add baseline evidence purpose/ranking/context-role schema fields.
+2. Wire TS1 planning context to ranking-eligible baseline evidence.
+3. Update README and operations tiers with budgets and hardware assumptions.
+4. Update docs checks and CLI smoke coverage for the new workflow text.
+5. Verify no runnable workflow implies smoke evidence or unattended automation
+   establishes promotion readiness.
+
+**Validation commands:**
+
+```bash
+uv run python scripts/check_discovery_docs.py
+uv run python -m pytest tests/smoke/test_cli.py -q
+```
 
 **Acceptance checks:**
 
