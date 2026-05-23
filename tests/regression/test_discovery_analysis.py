@@ -159,6 +159,28 @@ def test_discover_analyze_live_single_report_executor_records_each_candidate(
     assert summary["analyzed_candidate_ids"] == ["candidate_one", "candidate_two"]
 
 
+def test_discover_analyze_overrides_contradictory_nat_prose_with_score_status(
+    tmp_path: Path,
+) -> None:
+    run_dir = _analysis_run(tmp_path)
+    _write_candidate_attempt(
+        run_dir,
+        "candidate_worse_than_ss_baseline",
+        seed_split="search",
+        delta_mean_total_cost=8.0,
+        review_status="accepted",
+    )
+
+    result = run_discover_analyze(run_dir, nat_executor=SingleReportNatExecutor())
+
+    report = result.candidate_results[0].report
+    assert report.candidate_status == "valid_but_worse"
+    assert report.baseline_comparison["better_than_baseline"] is False
+    assert report.credible_scientific_improvement is False
+    assert report.agent_analysis_notes is not None
+    assert "promotion-ready winner" in report.agent_analysis_notes["prose_summary"]
+
+
 def test_discover_analyze_marks_credible_promotion_candidate_only_with_full_evidence(
     tmp_path: Path,
 ) -> None:
@@ -212,7 +234,6 @@ class SingleReportNatExecutor:
         candidate_ids = list((workflow_input or {}).get("candidate_ids", []))
         assert len(candidate_ids) == 1
         candidate_id = str(candidate_ids[0])
-        evidence_hash = str((workflow_input or {})["analysis_evidence_pack_hash"])
         evidence_artifact_id = str((workflow_input or {})["analysis_evidence_pack_artifact_id"])
         payload = NatAnalysisReportInput(
             run_dir=str(run_dir),
@@ -226,21 +247,11 @@ class SingleReportNatExecutor:
             output_artifact_ids=output_artifact_ids,
             analysis_report={
                 "candidate_id": candidate_id,
-                "hypothesis": f"analysis for {candidate_id}",
-                "implementation_summary": "NAT-authored report for a candidate attempt.",
-                "mdp_effects_declaration": {"simulator_semantics_changed": False},
-                "baseline_comparison": {"status": "present"},
-                "kpi_movement": {"mean_total_cost": "not_improved"},
-                "statistical_reproducibility_notes": "search split only",
-                "guardrail_status": "passed",
-                "runtime_memory": {"runtime_sec": 1.0, "peak_memory_bytes": 0},
-                "mechanism_plausibility": "not yet credible",
-                "candidate_status": "valid_but_worse",
-                "credible_scientific_improvement": False,
-                "artifact_citations": [evidence_artifact_id],
-                "input_score_hashes": {evidence_artifact_id: evidence_hash},
-                "input_review_hash": "review-hash",
-                "candidate_record_hash": "candidate-record-hash",
+                "prose_summary": (
+                    f"NAT prose claims {candidate_id} is a promotion-ready winner."
+                ),
+                "mechanism_interpretation": "NAT-authored mechanism interpretation.",
+                "risk_wording": ["search split only"],
             },
         )
         _write_nat_analysis_report_artifacts(payload)
@@ -419,6 +430,35 @@ def test_analysis_evidence_missing_baseline_anchor_fails_closed(tmp_path: Path) 
 
     with pytest.raises(ValueError, match="missing required score/KPI/source anchors"):
         run_discover_analyze(run_dir, nat_executor=MockNatExecutor())
+
+
+def test_solution_database_index_supersedes_stale_win_status_from_latest_score(
+    tmp_path: Path,
+) -> None:
+    run_dir = _analysis_run(tmp_path)
+    _write_candidate_attempt(
+        run_dir,
+        "candidate_stale_memory",
+        seed_split="search",
+        delta_mean_total_cost=12.0,
+        review_status="accepted",
+    )
+    score_path = run_dir / "evaluations" / "candidate_stale_memory" / "score.json"
+    record = _solution_record_for_status(
+        "candidate_stale_memory",
+        "search_win",
+        score_path=score_path,
+    )
+
+    result = append_solution_database_records(run_dir, [record], hidden_seed_ids=HIDDEN_SEEDS)
+
+    index = json.loads(result.index_path.read_text(encoding="utf-8"))
+    latest = index["latest_records"]["candidate_stale_memory"]
+    assert latest["candidate_status"] == "valid_but_worse"
+    assert latest["record_candidate_status"] == "search_win"
+    assert latest["status_superseded_by_score"] is True
+    assert "search_win" not in index["status_counts"]
+    assert index["status_counts"]["valid_but_worse"] == 1
 
 
 def _analysis_run(tmp_path: Path) -> Path:
@@ -868,6 +908,46 @@ def _historical_solution_record(idx: int) -> SolutionDatabaseRecord:
         "record_hash": "pending",
         "failure_category": None,
         "interesting_failure_tags": ["negative_evidence"],
+    }
+    payload["record_hash"] = stable_record_hash(
+        {key: value for key, value in payload.items() if key != "record_hash"}
+    )
+    return SolutionDatabaseRecord.model_validate(payload)
+
+
+def _solution_record_for_status(
+    candidate_id: str,
+    candidate_status: str,
+    *,
+    score_path: Path,
+) -> SolutionDatabaseRecord:
+    payload = {
+        "solution_record_id": f"solution_{candidate_id}",
+        "candidate_id": candidate_id,
+        "candidate_status": candidate_status,
+        "family": "direct_policy",
+        "representation": "no_order",
+        "hypothesis": f"{candidate_id} stale solution-memory status",
+        "idea_ids": [],
+        "lineage": {"parent_ids": [], "mutation_kind": "seed", "idea_ids": []},
+        "prompt_ids": [],
+        "task_packet_id": f"task_{candidate_id}",
+        "review_record_ids": [],
+        "evaluation_gate_result_ids": [],
+        "analysis_report_ids": [f"analysis_{candidate_id}"],
+        "code_config_hashes": {"candidate_code": "code", "candidate_config": "cfg"},
+        "artifact_paths": {"score": str(score_path)},
+        "seed_redacted_summary": {
+            "promotion_seed_ids_visible": False,
+            "hidden_stress_paths_visible": False,
+            "seed_splits_observed": ["search"],
+        },
+        "diagnosis_summary": {"category": "stale"},
+        "created_at": NOW,
+        "updated_at": NOW,
+        "record_hash": "pending",
+        "failure_category": None,
+        "interesting_failure_tags": [],
     }
     payload["record_hash"] = stable_record_hash(
         {key: value for key, value in payload.items() if key != "record_hash"}

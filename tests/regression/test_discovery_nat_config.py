@@ -1248,57 +1248,41 @@ def test_nat_analysis_report_input_schema_exposes_proposal_contract() -> None:
     proposal = schema["$defs"]["NatAnalysisReportProposal"]["properties"]
     required = set(schema["$defs"]["NatAnalysisReportProposal"].get("required", []))
 
-    for field in (
-        "candidate_id",
-        "hypothesis",
-        "implementation_summary",
-        "mdp_effects_declaration",
+    for field in ("candidate_id", "prose_summary", "mechanism_interpretation"):
+        assert field in proposal, f"analysis proposal must advertise {field!r}"
+        assert field in required, f"{field!r} must be required for the LLM to produce"
+    assert "risk_wording" in proposal
+    for repo_owned in (
+        "analysis_report_id",
+        "created_at",
+        "analysis_hash",
         "baseline_comparison",
         "kpi_movement",
-        "statistical_reproducibility_notes",
-        "guardrail_status",
-        "runtime_memory",
-        "mechanism_plausibility",
         "candidate_status",
         "credible_scientific_improvement",
-        "artifact_citations",
         "input_score_hashes",
         "input_review_hash",
         "candidate_record_hash",
     ):
-        assert field in proposal, f"analysis proposal must advertise {field!r}"
-        assert field in required, f"{field!r} must be required for the LLM to produce"
-    for repo_owned in ("analysis_report_id", "created_at", "analysis_hash"):
         assert repo_owned not in proposal, (
-            f"{repo_owned!r} is repo-owned audit metadata and must not be exposed to the LLM"
+            f"{repo_owned!r} is deterministic repo-owned analysis authority and "
+            "must not be exposed to the LLM"
         )
 
 
 def _nat_analysis_proposal_payload() -> dict[str, Any]:
     return {
         "candidate_id": "candidate_xyz",
-        "hypothesis": "demand-buffer policy reduces stockouts",
-        "implementation_summary": "scale base-stock target by recent demand variance",
-        "mdp_effects_declaration": {"state_variables": "unchanged"},
-        "baseline_comparison": {"sS_baseline": "improved"},
-        "kpi_movement": {"mean_total_cost": "decrease"},
-        "statistical_reproducibility_notes": "ran across all search seeds with CRN",
-        "guardrail_status": "passed",
-        "runtime_memory": {"runtime_sec": 12.3, "peak_memory_bytes": 1024},
-        "mechanism_plausibility": "plausible given demand variance signal",
-        "candidate_status": "search_win",
-        "credible_scientific_improvement": True,
-        "artifact_citations": ["analysis/candidate_xyz/score.json"],
-        "input_score_hashes": {"score_a": "hash-score-a"},
-        "input_review_hash": "hash-review",
-        "candidate_record_hash": "hash-record",
+        "prose_summary": "demand-buffer policy may reduce stockout risk",
+        "mechanism_interpretation": "scale base-stock target by recent demand variance",
+        "risk_wording": ["search split evidence only"],
     }
 
 
-def test_nat_analysis_report_proposals_materialize_repo_owned_metadata(
+def test_nat_analysis_report_proposals_require_deterministic_candidate_artifacts(
     tmp_path: Path,
 ) -> None:
-    """The repo must produce AnalysisReport IDs/hashes/timestamps, not the LLM."""
+    """The repo reconstructs reports from candidate artifacts, not NAT-only text."""
     payload = NatAnalysisReportInput(
         run_dir=str(tmp_path),
         input_artifacts=_nat_input_artifact_refs(),
@@ -1306,14 +1290,8 @@ def test_nat_analysis_report_proposals_materialize_repo_owned_metadata(
         analysis_report=_nat_analysis_proposal_payload(),
     )
 
-    report = _analysis_report_from_nat_payload(payload)
-
-    assert report.analysis_report_id.startswith("analysis_")
-    assert report.created_at
-    assert report.analysis_hash and len(report.analysis_hash) == 64
-    assert report.candidate_id == "candidate_xyz"
-    assert report.candidate_status == "search_win"
-    assert report.input_score_hashes == {"score_a": "hash-score-a"}
+    with pytest.raises(ValueError, match="unknown candidate"):
+        _analysis_report_from_nat_payload(payload)
 
 
 def test_nat_promotion_draft_input_rejects_untyped_legacy_payload(tmp_path: Path) -> None:

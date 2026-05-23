@@ -21,6 +21,25 @@ from inventory_lab.discovery.artifacts import (
 )
 from inventory_lab.discovery.models import SolutionDatabaseRecord
 
+_STALE_SCORE_AUTHORITY_STATUSES = {
+    "search_win",
+    "validation_win",
+    "stress_win",
+    "promotion_candidate",
+}
+_STATIC_FAILURE_CATEGORIES = {
+    "static_check_failed",
+    "import_failed",
+    "invalid_interface",
+    "shape_or_device_mismatch",
+    "forbidden_side_effect",
+    "hidden_seed_access",
+    "future_randomness_leakage",
+    "semantic_drift",
+    "hidden_cpu_sync",
+}
+_TRIVIAL_BASELINE_MARKERS = ("trivial", "no_order", "no-order")
+
 
 @dataclass(frozen=True)
 class SolutionDatabaseWriteResult:
@@ -88,7 +107,10 @@ def write_solution_database_index(
     for record in records:
         latest_by_candidate[record.candidate_id] = record
 
-    status_counts = Counter(record.candidate_status for record in records)
+    indexed_records = [
+        _index_record_with_latest_score_status(run_dir, record) for record in records
+    ]
+    status_counts = Counter(record["candidate_status"] for record in indexed_records)
     failure_counts = Counter(
         record.failure_category for record in records if record.failure_category is not None
     )
@@ -102,7 +124,7 @@ def write_solution_database_index(
         "latest_records": {
             candidate_id: {
                 "solution_record_id": record.solution_record_id,
-                "candidate_status": record.candidate_status,
+                **_index_record_with_latest_score_status(run_dir, record),
                 "updated_at": record.updated_at,
                 "analysis_report_ids": record.analysis_report_ids,
                 "diagnosis_summary": record.diagnosis_summary,
@@ -119,6 +141,122 @@ def write_solution_database_index(
         payload,
         hidden_seed_ids=hidden_seed_ids,
         scan_for_seed_leaks=True,
+    )
+
+
+def _index_record_with_latest_score_status(
+    run_dir: Path,
+    record: SolutionDatabaseRecord,
+) -> dict[str, Any]:
+    """Return index status fields, superseding stale positive states when needed."""
+    deterministic_status = _deterministic_status_from_record_score(run_dir, record)
+    if (
+        deterministic_status is not None
+        and record.candidate_status in _STALE_SCORE_AUTHORITY_STATUSES
+        and deterministic_status != record.candidate_status
+    ):
+        return {
+            "candidate_status": deterministic_status,
+            "record_candidate_status": record.candidate_status,
+            "status_superseded_by_score": True,
+            "status_supersession_reason": (
+                "latest deterministic score evidence contradicts stored solution-memory status"
+            ),
+        }
+    return {
+        "candidate_status": record.candidate_status,
+        "record_candidate_status": record.candidate_status,
+        "status_superseded_by_score": False,
+        "status_supersession_reason": None,
+    }
+
+
+def _deterministic_status_from_record_score(
+    run_dir: Path,
+    record: SolutionDatabaseRecord,
+) -> str | None:
+    score_path = _resolve_record_score_path(run_dir, record)
+    if score_path is None:
+        return None
+    try:
+        payload = json.loads(score_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    score_status = payload.get("status")
+    if score_status == "failed":
+        category = payload.get("failure_category")
+        return "static_failed" if category in _STATIC_FAILURE_CATEGORIES else "interesting_failure"
+    if score_status != "passed":
+        return None
+    if not _score_payload_better_than_configured_baseline(payload):
+        return "valid_but_worse"
+    seed_split = payload.get("seed_split")
+    if seed_split == "promotion":
+        return "promotion_candidate"
+    if seed_split == "validation":
+        return "validation_win"
+    if _score_payload_has_stress_evidence(payload):
+        return "stress_win"
+    return "search_win"
+
+
+def _resolve_record_score_path(
+    run_dir: Path,
+    record: SolutionDatabaseRecord,
+) -> Path | None:
+    raw_path = record.artifact_paths.get("score")
+    if not raw_path:
+        return None
+    path = Path(raw_path)
+    candidates = [path]
+    if not path.is_absolute():
+        candidates.append(run_dir / path)
+        parts = path.parts
+        if run_dir.name in parts:
+            idx = parts.index(run_dir.name)
+            candidates.append(run_dir.joinpath(*parts[idx + 1 :]))
+    for candidate in candidates:
+        if candidate.exists() and candidate.is_file():
+            return candidate
+    return None
+
+
+def _score_payload_better_than_configured_baseline(payload: dict[str, Any]) -> bool:
+    comparisons = payload.get("baseline_comparisons")
+    if not isinstance(comparisons, list):
+        return False
+    configured = [
+        comparison
+        for comparison in comparisons
+        if isinstance(comparison, dict)
+        and not _is_trivial_baseline_id(str(comparison.get("baseline_id", "")))
+    ]
+    return any(
+        isinstance(comparison.get("delta_mean_total_cost"), int | float)
+        and float(comparison["delta_mean_total_cost"]) < 0.0
+        for comparison in configured
+    )
+
+
+def _is_trivial_baseline_id(baseline_id: str) -> bool:
+    normalized = baseline_id.lower()
+    return any(marker in normalized for marker in _TRIVIAL_BASELINE_MARKERS)
+
+
+def _score_payload_has_stress_evidence(payload: dict[str, Any]) -> bool:
+    scenario = str(payload.get("scenario", "")).lower()
+    if "test_structure_2" in scenario or "ts2" in scenario or "stress" in scenario:
+        return True
+    gates = payload.get("gates")
+    if not isinstance(gates, list):
+        return False
+    return any(
+        isinstance(gate, dict)
+        and ("ts2" in str(gate.get("name", "")).lower()
+             or "stress" in str(gate.get("name", "")).lower())
+        for gate in gates
     )
 
 

@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 2 - Deterministic Analysis And Status Ownership
+**Current Phase:** Phase 3 - Trainable Checkpoint-Backed Candidate Path
 
 **Status:** pending
 
-**Next Phase:** Phase 3 - Trainable Checkpoint-Backed Candidate Path
+**Next Phase:** Phase 4 - OpenCode Implementation Handoff
 
 **Approval Gate:** Waiting for parent coordinator checkpoint and explicit
-approval before starting Phase 2.
+approval before starting Phase 3.
 
 This roadmap replaces the completed promotion-review roadmap. It addresses the
 root-cause issues recorded in `discover-loop-issues.md`: TS1 discovery is
@@ -267,7 +267,7 @@ uv run python scripts/check_discovery_docs.py
 **Goal:** Ensure analysis reports and solution memory cannot contradict
 simulator scores.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

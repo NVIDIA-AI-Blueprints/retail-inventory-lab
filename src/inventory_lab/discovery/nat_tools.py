@@ -23,7 +23,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .artifacts import DiscoveryArtifactStore, append_jsonl_artifact
 from .constants import OPENCODE_REQUIRED_CODING_PROFILE, REQUIRED_REVIEW_AGENT_PROFILE
 from .models import (
-    CandidateStatus,
     ContextHashBasis,
     FailureCategory,
     NatEndpointClass,
@@ -928,89 +927,48 @@ class NatEvaluationIntentOutput(BaseModel):
 
 
 class NatAnalysisReportProposal(BaseModel):
-    """LLM-authored analysis content materialized into an ``AnalysisReport``.
+    """LLM-authored analysis prose folded into a repo-owned ``AnalysisReport``.
 
-    Mirrors the other Nat proposal models: the LLM authors only the analytic
-    content (hypothesis, KPI movement, mechanism plausibility, candidate
-    status) and the input-artifact hashes it relied on, while repo-owned
-    audit fields (``analysis_report_id``, ``created_at``, ``analysis_hash``)
-    are computed deterministically by
-    ``nat_register._analysis_report_from_nat_payload``.
+    The LLM is not an authority for deterministic analysis fields. It may only
+    provide prose, risk wording, and mechanism interpretation. Repo code
+    reconstructs candidate status, baseline comparison, KPI movement, score
+    hashes, candidate-record hash, and credible-improvement flags from
+    evaluator/review/experiment-tree artifacts.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     candidate_id: str = Field(description="Candidate the analysis pertains to.")
-    hypothesis: str = Field(description="Restated candidate hypothesis under analysis.")
-    implementation_summary: str = Field(
-        description="Short description of how the candidate is implemented."
+    prose_summary: str = Field(
+        description=(
+            "Short prose-only interpretation of the candidate attempt. Do not "
+            "state deterministic status, baseline truth, KPI movement, hashes, "
+            "promotion eligibility, or approval flags."
+        )
     )
-    mdp_effects_declaration: dict[str, Any] = Field(
-        description="Reviewer-facing declaration of candidate MDP effects."
+    mechanism_interpretation: str = Field(
+        description=(
+            "Mechanism interpretation in inventory-control terms. This must not "
+            "override evaluator scores or claim simulator KPI movement."
+        )
     )
-    baseline_comparison: dict[str, Any] = Field(
-        description="Baseline comparison summary (CRN, deltas, scenarios)."
-    )
-    kpi_movement: dict[str, Any] = Field(
-        description="KPI movements observed for the candidate vs. baselines."
-    )
-    statistical_reproducibility_notes: str = Field(
-        description="Notes on seed coverage, replications, statistical caveats."
-    )
-    guardrail_status: str = Field(description="Guardrail status summary (e.g., passed/violated).")
-    runtime_memory: dict[str, Any] = Field(
-        description="Runtime and memory summary from evaluator gates."
-    )
-    failure_modes: list[str] = Field(
+    risk_wording: list[str] = Field(
         default_factory=list,
-        description="Observed failure modes worth recording.",
+        description=(
+            "Optional prose-only risk wording. These items are narrative notes, "
+            "not deterministic findings or promotion blockers."
+        ),
     )
-    scientific_diagnosis: dict[str, Any] = Field(
-        default_factory=dict,
-        description="Scientific diagnosis of why the candidate performed the way it did.",
-    )
-    mechanism_plausibility: str = Field(
-        description="Whether the proposed mechanism plausibly explains observed deltas."
-    )
-    candidate_status: CandidateStatus = Field(description="Status decision for the candidate.")
-    credible_scientific_improvement: bool
-    artifact_citations: list[str] = Field(
-        description="Non-empty list of artifact citations supporting the analysis."
-    )
-    input_score_hashes: dict[str, str] = Field(
-        description="Score-artifact hashes the analysis relied on."
-    )
-    input_review_hash: str = Field(description="Review-artifact hash the analysis relied on.")
-    candidate_record_hash: str = Field(
-        description="Candidate-record hash the analysis was performed against."
-    )
-    plots: list[str] = Field(default_factory=list, description="Referenced plot artifact paths.")
-    ablation_summary: dict[str, Any] | None = None
-    review_feedback_summary: dict[str, Any] | None = None
-    human_notes: str | None = None
-    next_experiment_recommendations: list[str] = Field(default_factory=list)
-    repair_recommendation: dict[str, Any] | None = None
 
-    @field_validator(
-        "candidate_id",
-        "hypothesis",
-        "implementation_summary",
-        "statistical_reproducibility_notes",
-        "guardrail_status",
-        "mechanism_plausibility",
-        "input_review_hash",
-        "candidate_record_hash",
-    )
+    @field_validator("candidate_id", "prose_summary", "mechanism_interpretation")
     @classmethod
     def required_text_is_not_empty(cls, value: str) -> str:
         return _non_empty(value, "analysis report text field")
 
-    @field_validator("artifact_citations")
+    @field_validator("risk_wording")
     @classmethod
-    def artifact_citations_not_empty(cls, value: list[str]) -> list[str]:
-        if not value:
-            raise ValueError("artifact_citations must not be empty")
-        return [_non_empty(item, "artifact_citations item") for item in value]
+    def risk_wording_items_are_not_empty(cls, value: list[str]) -> list[str]:
+        return [_non_empty(item, "analysis risk wording") for item in value]
 
 
 class NatAnalysisReportInput(NatToolInputBase):

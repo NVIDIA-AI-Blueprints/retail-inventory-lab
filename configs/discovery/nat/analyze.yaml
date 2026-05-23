@@ -21,7 +21,7 @@ functions:
     input_artifact_kinds: [analysis_evidence_pack]
     output_artifact_kinds: [redacted_artifact_summary]
   write_analysis_report:
-    description: Draft analysis artifacts that cite simulator-backed evidence only.
+    description: Draft prose-only analysis notes; inventory-lab reconstructs deterministic report fields from simulator artifacts.
     permissions: [write_artifacts, write_trace]
     input_model: NatAnalysisReportInput
     output_model: NatAnalysisReportOutput

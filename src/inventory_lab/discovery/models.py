@@ -87,6 +87,15 @@ _REQUIRED_OPENCODE_OUTPUT_KEYS = (
     "run_log",
     "file_hash_manifest",
 )
+_FORBIDDEN_ANALYSIS_KPI_KEYS = frozenset(
+    {
+        "accuracy",
+        "edit_accuracy",
+        "parameter_efficiency",
+        "compute_overhead",
+        "generic_compute_overhead",
+    }
+)
 
 
 def _non_empty_text(value: str) -> str:
@@ -115,6 +124,30 @@ def _relative_artifact_path(value: str, field_name: str) -> None:
     path = PurePosixPath(value)
     if path.is_absolute() or ".." in path.parts:
         raise ValueError(f"{field_name} must be a relative artifact path")
+
+
+def _assert_inventory_kpi_domain_keys(value: Any, field_name: str) -> None:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            normalized = str(key).strip().lower().replace("-", "_").replace(" ", "_")
+            if normalized in _FORBIDDEN_ANALYSIS_KPI_KEYS:
+                raise ValueError(
+                    f"{field_name} contains wrong-domain KPI key {key!r}; analysis "
+                    "KPIs must come from inventory simulator metrics such as "
+                    "mean_total_cost, fill_rate, service_level, lost_sales, "
+                    "inventory_turns, working_capital, runtime, memory, var_95, or cvar_95"
+                )
+            if key == "primary_metric" and isinstance(item, str):
+                primary = item.strip().lower().replace("-", "_").replace(" ", "_")
+                if primary in _FORBIDDEN_ANALYSIS_KPI_KEYS:
+                    raise ValueError(
+                        f"{field_name} contains wrong-domain primary_metric {item!r}; "
+                        "analysis KPIs must come from inventory simulator metrics"
+                    )
+            _assert_inventory_kpi_domain_keys(item, field_name)
+    elif isinstance(value, list):
+        for item in value:
+            _assert_inventory_kpi_domain_keys(item, field_name)
 
 
 class GateResult(BaseModel):
@@ -1143,6 +1176,7 @@ class AnalysisReport(BaseModel):
     human_notes: str | None = None
     next_experiment_recommendations: list[str] = Field(default_factory=list)
     repair_recommendation: dict[str, Any] | None = None
+    agent_analysis_notes: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def required_text_and_citations_are_valid(self) -> AnalysisReport:
@@ -1162,6 +1196,7 @@ class AnalysisReport(BaseModel):
             _non_empty_text(value)
         if not self.artifact_citations:
             raise ValueError("artifact_citations must not be empty")
+        _assert_inventory_kpi_domain_keys(self.kpi_movement, "kpi_movement")
         return self
 
 

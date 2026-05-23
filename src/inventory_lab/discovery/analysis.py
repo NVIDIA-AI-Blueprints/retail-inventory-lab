@@ -297,6 +297,15 @@ def collect_nat_analysis_result(
     """Load NAT-produced analysis artifacts into the public result shape."""
     run_dir = Path(run_dir)
     candidate_results: list[DiscoveryAnalysisCandidateResult] = []
+    tree_store = (
+        ExperimentTreeStore(run_dir) if (run_dir / "experiment_tree.json").exists() else None
+    )
+    hidden_seed_ids = _hidden_promotion_seed_ids(run_dir)
+    analysis_evidence_pack_ref = (
+        _analysis_evidence_pack_ref(analysis_evidence)
+        if analysis_evidence is not None
+        else None
+    )
     for node in selected_nodes:
         relative_dir = Path("analysis") / _safe_path_id(node.node_id)
         analysis_report_path = run_dir / relative_dir / "analysis_report.json"
@@ -306,6 +315,13 @@ def collect_nat_analysis_result(
         if not markdown_report_path.exists():
             raise ValueError(f"NAT analysis omitted markdown artifact: {markdown_report_path}")
         report = read_json_artifact(analysis_report_path, AnalysisReport)
+        loaded = _load_candidate_artifacts(node, run_dir=run_dir, tree_store=tree_store)
+        _assert_report_authority_matches_artifacts(
+            report,
+            loaded,
+            hidden_seed_ids=hidden_seed_ids,
+            analysis_evidence_pack_ref=analysis_evidence_pack_ref,
+        )
         records = [
             record
             for record in load_solution_database(run_dir)
@@ -554,6 +570,7 @@ def _build_analysis_report(
     hidden_seed_ids: Iterable[int],
     human_notes: str | None,
     analysis_evidence_pack_ref: Mapping[str, Any] | None = None,
+    agent_analysis_notes: Mapping[str, Any] | None = None,
 ) -> AnalysisReport:
     node = loaded.node
     score = loaded.score
@@ -605,12 +622,52 @@ def _build_analysis_report(
             credible,
         ),
         "repair_recommendation": repair_recommendation,
+        "agent_analysis_notes": (
+            dict(agent_analysis_notes) if agent_analysis_notes is not None else None
+        ),
     }
     payload = _redact_hidden_details(payload, hidden_seed_ids)
     payload["analysis_hash"] = _stable_hash(
         {key: value for key, value in payload.items() if key != "analysis_hash"}
     )
     return AnalysisReport.model_validate(payload)
+
+
+def _assert_report_authority_matches_artifacts(
+    report: AnalysisReport,
+    loaded: _LoadedCandidateArtifacts,
+    *,
+    hidden_seed_ids: Iterable[int],
+    analysis_evidence_pack_ref: Mapping[str, Any] | None = None,
+) -> None:
+    """Fail closed if a loaded report contradicts deterministic evidence."""
+    expected = _build_analysis_report(
+        loaded,
+        created_at=report.created_at,
+        hidden_seed_ids=hidden_seed_ids,
+        human_notes=report.human_notes,
+        analysis_evidence_pack_ref=analysis_evidence_pack_ref,
+        agent_analysis_notes=report.agent_analysis_notes,
+    )
+    fields = (
+        "candidate_status",
+        "baseline_comparison",
+        "kpi_movement",
+        "credible_scientific_improvement",
+        "input_score_hashes",
+        "input_review_hash",
+        "candidate_record_hash",
+    )
+    mismatched = [
+        field
+        for field in fields
+        if getattr(report, field) != getattr(expected, field)
+    ]
+    if mismatched:
+        raise ValueError(
+            "analysis report deterministic field(s) contradict source artifacts: "
+            f"candidate_id={report.candidate_id!r}, fields={mismatched}"
+        )
 
 
 def _build_solution_record(
@@ -1528,6 +1585,10 @@ def _render_markdown_report(report: AnalysisReport) -> str:
     primary = report.kpi_movement.get("primary_metric_value")
     failure_modes = report.failure_modes or ["none recorded"]
     recommendations = report.next_experiment_recommendations or ["none recorded"]
+    agent_notes = report.agent_analysis_notes or {}
+    agent_summary = agent_notes.get("prose_summary")
+    mechanism_interpretation = agent_notes.get("mechanism_interpretation")
+    risk_wording = agent_notes.get("risk_wording")
     lines = [
         f"# Analysis Report: {report.candidate_id}",
         "",
@@ -1553,6 +1614,14 @@ def _render_markdown_report(report: AnalysisReport) -> str:
         "",
         "## Reproducibility",
         report.statistical_reproducibility_notes,
+        "",
+        "## Agent Notes",
+        f"- Prose summary: {_text(agent_summary)}",
+        f"- Mechanism interpretation: {_text(mechanism_interpretation)}",
+        *[
+            f"- Risk wording: {item}"
+            for item in (risk_wording if isinstance(risk_wording, list) else [])
+        ],
         "",
         "## Failure Modes",
         *[f"- {item}" for item in failure_modes],

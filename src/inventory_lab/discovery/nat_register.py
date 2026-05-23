@@ -644,63 +644,49 @@ def _analysis_report_from_nat_payload(
     *,
     now_utc: datetime | None = None,
 ) -> AnalysisReport:
-    """Materialize a strict ``AnalysisReport`` from a NAT proposal payload.
+    """Materialize an ``AnalysisReport`` from deterministic source artifacts.
 
-    Repo-owned audit metadata (``analysis_report_id``, ``created_at``,
-    ``analysis_hash``) is computed deterministically from the proposal's
-    referenced input hashes; the LLM authors only the analytic content.
+    NAT supplies prose-only analysis notes. Repo code reconstructs status,
+    baseline truth, KPI movement, hashes, and credible-improvement flags from
+    evaluator, review, and experiment-tree artifacts.
     """
+    from .analysis import (
+        _build_analysis_report,
+        _load_candidate_artifacts,
+    )
+    from .experiment_tree import ExperimentTreeStore
+    from .runner import CandidateStore
+
     proposal = payload.analysis_report
     created_at = (now_utc or datetime.now(UTC)).isoformat()
-    id_payload = {
-        "candidate_id": proposal.candidate_id,
-        "candidate_record_hash": proposal.candidate_record_hash,
-        "input_review_hash": proposal.input_review_hash,
-        "input_score_hashes": dict(sorted(proposal.input_score_hashes.items())),
+    run_dir = Path(payload.run_dir)
+    node = CandidateStore(run_dir).get(proposal.candidate_id)
+    if node is None:
+        raise ValueError(f"NAT analysis referenced unknown candidate: {proposal.candidate_id}")
+    tree_store = (
+        ExperimentTreeStore(run_dir) if (run_dir / "experiment_tree.json").exists() else None
+    )
+    loaded = _load_candidate_artifacts(node, run_dir=run_dir, tree_store=tree_store)
+    return _build_analysis_report(
+        loaded,
+        created_at=created_at,
+        hidden_seed_ids=_hidden_seed_ids_for_payload(payload),
+        human_notes=None,
+        analysis_evidence_pack_ref=_analysis_evidence_pack_ref_from_payload(payload),
+        agent_analysis_notes=_agent_analysis_notes_from_nat_payload(payload),
+    )
+
+
+def _agent_analysis_notes_from_nat_payload(
+    payload: NatAnalysisReportInput,
+) -> dict[str, Any]:
+    proposal = payload.analysis_report
+    return {
+        "source": "nat_analysis_prose",
+        "prose_summary": proposal.prose_summary,
+        "mechanism_interpretation": proposal.mechanism_interpretation,
+        "risk_wording": list(proposal.risk_wording),
     }
-    id_hash = _stable_nat_hash(id_payload)
-    analysis_report_id = f"analysis_{id_hash[:12]}"
-    report_payload: dict[str, Any] = {
-        "analysis_report_id": analysis_report_id,
-        "created_at": created_at,
-        "candidate_id": proposal.candidate_id,
-        "hypothesis": proposal.hypothesis,
-        "implementation_summary": proposal.implementation_summary,
-        "mdp_effects_declaration": dict(proposal.mdp_effects_declaration),
-        "baseline_comparison": dict(proposal.baseline_comparison),
-        "kpi_movement": dict(proposal.kpi_movement),
-        "statistical_reproducibility_notes": proposal.statistical_reproducibility_notes,
-        "guardrail_status": proposal.guardrail_status,
-        "runtime_memory": dict(proposal.runtime_memory),
-        "failure_modes": list(proposal.failure_modes),
-        "scientific_diagnosis": dict(proposal.scientific_diagnosis),
-        "mechanism_plausibility": proposal.mechanism_plausibility,
-        "candidate_status": proposal.candidate_status,
-        "credible_scientific_improvement": proposal.credible_scientific_improvement,
-        "artifact_citations": list(proposal.artifact_citations),
-        "analysis_hash": "pending",
-        "input_score_hashes": dict(sorted(proposal.input_score_hashes.items())),
-        "input_review_hash": proposal.input_review_hash,
-        "candidate_record_hash": proposal.candidate_record_hash,
-        "plots": list(proposal.plots),
-        "ablation_summary": (
-            dict(proposal.ablation_summary) if proposal.ablation_summary is not None else None
-        ),
-        "review_feedback_summary": (
-            dict(proposal.review_feedback_summary)
-            if proposal.review_feedback_summary is not None
-            else None
-        ),
-        "human_notes": proposal.human_notes,
-        "next_experiment_recommendations": list(proposal.next_experiment_recommendations),
-        "repair_recommendation": (
-            dict(proposal.repair_recommendation)
-            if proposal.repair_recommendation is not None
-            else None
-        ),
-    }
-    report_payload["analysis_hash"] = _stable_nat_hash(report_payload)
-    return AnalysisReport.model_validate(report_payload)
 
 
 def _analysis_evidence_pack_ref_from_payload(
@@ -708,9 +694,11 @@ def _analysis_evidence_pack_ref_from_payload(
 ) -> dict[str, Any]:
     store = DiscoveryArtifactStore(Path(payload.run_dir))
     for artifact in payload.input_artifacts:
-        if artifact.artifact_kind != "analysis_evidence_pack":
-            continue
         artifact_id = artifact.path or artifact.artifact_id
+        if artifact.artifact_kind != "analysis_evidence_pack" and (
+            not artifact_id or Path(artifact_id).name != "analysis_evidence_pack.json"
+        ):
+            continue
         if not artifact_id:
             continue
         pack = store.read_json(artifact_id, DiscoveryEvidencePack)
@@ -730,7 +718,7 @@ def _analysis_evidence_pack_ref_from_payload(
 def _write_nat_analysis_report_artifacts(
     payload: NatAnalysisReportInput,
 ) -> AnalysisReport:
-    """Materialize one NAT-authored analysis report plus repo-owned indexes."""
+    """Materialize one deterministic analysis report plus NAT-authored notes."""
     from .analysis import (
         _build_solution_record,
         _load_candidate_artifacts,
@@ -1387,13 +1375,16 @@ def _domain_guidance_for_step(
             "- Cite simulator-backed evidence from the bounded analysis evidence "
             "pack only; do not invent rollout metrics, seeds, hidden stress paths, "
             "or simulator semantics.\n"
-            "- input_score_hashes must include the analysis evidence pack artifact "
-            "ID mapped to runtime_inputs.analysis_evidence_pack_hash. If the "
-            "bounded evidence does not expose candidate-specific review or record "
-            "hashes, set input_review_hash and candidate_record_hash to "
-            "runtime_inputs.analysis_evidence_pack_hash rather than an empty "
-            "string. Use literal JSON strings only; never expressions like "
-            '`"a" * 64`.\n'
+            "- NAT analysis output is prose-only. Do not author candidate_status, "
+            "baseline_comparison, kpi_movement, score hashes, candidate-record "
+            "hashes, credible_scientific_improvement, promotion eligibility, or "
+            "approval flags. inventory-lab reconstructs those fields from score, "
+            "review, and experiment-tree artifacts after this step.\n"
+            "- Use the analysis_report fields prose_summary, "
+            "mechanism_interpretation, and optional risk_wording only for narrative "
+            "interpretation. Keep risk wording in inventory-control language and "
+            "avoid wrong-domain KPIs such as edit accuracy, parameter efficiency, "
+            "or generic compute-overhead claims.\n"
         )
     if function_name == "prepare_opencode_job_manifest":
         return (
@@ -2474,7 +2465,10 @@ async def register_write_analysis_report(
 
     yield FunctionInfo.from_fn(
         _run,
-        description="Write a schema-valid AnalysisReport supplied by NAT.",
+        description=(
+            "Write a deterministic AnalysisReport from score artifacts and "
+            "NAT-supplied prose-only analysis notes."
+        ),
         input_schema=NatAnalysisReportInput,
     )
 
