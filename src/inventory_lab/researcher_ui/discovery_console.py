@@ -13,6 +13,7 @@ import os
 import shutil
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal, TypeVar
@@ -57,9 +58,13 @@ from inventory_lab.researcher_ui.launch_preview import (
     build_discover_analyze_preview,
     build_discover_baseline_preview,
     build_discover_evaluate_preview,
+    build_discover_human_decision_preview,
     build_discover_implement_candidate_preview,
     build_discover_plan_candidates_preview_from_selection,
+    build_discover_promote_preview,
     build_discover_review_preview,
+    build_discover_run_preview,
+    build_discover_select_candidate_preview,
     build_discover_suggest_preview,
     build_idea_selection_event,
     command_meta_for,
@@ -119,6 +124,9 @@ _DEFAULT_WORKFLOW_CONFIGS: dict[CommandKind, Path] = {
 _PROMOTION_READY_STATUSES = {"needs_human_review"}
 _PROMOTION_BLOCKED_STATUSES = {"blocked"}
 PHASE3_WORKFLOWS: frozenset[BlueprintWorkflow] = frozenset({"smoke", "ts1_step_through"})
+PHASE4_WORKFLOWS: frozenset[BlueprintWorkflow] = frozenset(
+    {"smoke", "ts1_step_through", "one_click_runner", "ts2_stress", "promotion_review"}
+)
 
 
 @dataclass(frozen=True)
@@ -495,6 +503,15 @@ def phase3_console_blueprints() -> tuple[StepBlueprint, ...]:
     )
 
 
+def phase4_console_blueprints() -> tuple[StepBlueprint, ...]:
+    """Return all Phase 4-enabled console cards."""
+    return tuple(
+        blueprint
+        for blueprint in DISCOVERY_CONSOLE_BLUEPRINTS
+        if blueprint.workflow in PHASE4_WORKFLOWS
+    )
+
+
 def build_phase3_step_launch_spec(
     blueprint: str | StepBlueprint,
     context: StepContext,
@@ -528,6 +545,74 @@ def build_phase3_step_launch_spec(
         readiness=readiness,
         preview=preview,
         selection_events=selection_payloads,
+    )
+
+
+def build_phase4_step_launch_spec(
+    blueprint: str | StepBlueprint,
+    context: StepContext,
+    *,
+    selected_idea_ids: Sequence[str] = (),
+    task_packet: str | Path | None = None,
+    candidate_node_id: str | None = None,
+    runner_gate: str | None = None,
+    runner_single_gate: bool = False,
+    runner_resume: bool | None = None,
+    runner_max_candidates: int | None = None,
+    runner_max_workers: int | None = None,
+    human_decision: Literal["accepted", "rejected"] | None = None,
+    human_reviewer: str = "",
+    human_rationale: str = "",
+    human_accepted_confirmed: bool = False,
+    actor: str = "local_user_or_service_identity",
+) -> ConsoleStepLaunchSpec:
+    """Build a Phase 4 preview/readiness bundle for all enabled console cards."""
+    step = blueprint_by_id(blueprint) if isinstance(blueprint, str) else blueprint
+    if step.workflow not in PHASE4_WORKFLOWS:
+        raise ValueError(f"{step.step_id} is outside Phase 4 console scope")
+
+    base_context, selection_payloads = _phase3_context_with_controls(
+        step,
+        context,
+        selected_idea_ids=selected_idea_ids,
+        task_packet=task_packet,
+        actor=actor,
+    )
+    base_context = _phase4_context_with_controls(
+        step,
+        base_context,
+        candidate_node_id=candidate_node_id,
+    )
+    promotion_payloads = _phase4_selection_events(
+        step,
+        base_context,
+        decision=human_decision,
+        reviewer=human_reviewer,
+        rationale=human_rationale,
+        accepted_confirmed=human_accepted_confirmed,
+        actor=actor,
+    )
+    readiness = resolve_step_readiness(step, base_context)
+    preview = _phase4_step_preview(
+        step,
+        base_context,
+        task_packet=task_packet,
+        runner_gate=runner_gate,
+        runner_single_gate=runner_single_gate,
+        runner_resume=runner_resume,
+        runner_max_candidates=runner_max_candidates,
+        runner_max_workers=runner_max_workers,
+        human_decision=human_decision,
+        human_reviewer=human_reviewer,
+        human_rationale=human_rationale,
+        human_accepted_confirmed=human_accepted_confirmed,
+    )
+    return ConsoleStepLaunchSpec(
+        blueprint=step,
+        context=base_context,
+        readiness=readiness,
+        preview=preview,
+        selection_events=(*selection_payloads, *promotion_payloads),
     )
 
 
@@ -583,6 +668,73 @@ def _phase3_context_with_controls(
     return next_context, tuple(selection_payloads)
 
 
+def _phase4_context_with_controls(
+    step: StepBlueprint,
+    context: StepContext,
+    *,
+    candidate_node_id: str | None,
+) -> StepContext:
+    selected_candidate = (candidate_node_id or context.candidate_node_id or "").strip() or None
+    if step.step_id in {
+        "promotion-select-candidate",
+        "promotion-build-package",
+        "promotion-human-decision",
+    }:
+        selected_candidate = promotion_candidate_node_id_for_preview(context)
+    return StepContext(
+        run_dir=context.run_dir,
+        artifact_root=context.artifact_root,
+        discovery_config_path=context.discovery_config_path,
+        output_root=context.output_root,
+        candidate_node_id=selected_candidate,
+        candidate_id=context.candidate_id,
+        expected_gate=context.expected_gate,
+        score_path=context.score_path,
+        candidate_record_path=context.candidate_record_path,
+        review_path=context.review_path,
+        task_packet_path=context.task_packet_path,
+        workflow_config_paths=context.workflow_config_paths,
+        idea_selection_event=context.idea_selection_event,
+        env=context.env,
+        executable_resolver=context.executable_resolver,
+    )
+
+
+def _phase4_selection_events(
+    step: StepBlueprint,
+    context: StepContext,
+    *,
+    decision: Literal["accepted", "rejected"] | None,
+    reviewer: str,
+    rationale: str,
+    accepted_confirmed: bool,
+    actor: str,
+) -> tuple[Mapping[str, Any], ...]:
+    events: list[Mapping[str, Any]] = []
+    if step.step_id in {"promotion-select-candidate", "promotion-build-package"}:
+        selection = resolve_promotion_candidate_selection(context)
+        if selection.status == "passed" and selection.selected_candidate_node_id is not None:
+            events.append(_promotion_selection_event(selection, context, actor=actor))
+    if step.step_id == "promotion-human-decision" and decision is not None:
+        candidate = context.candidate_node_id or ""
+        events.append(
+            {
+                "schema_version": 1,
+                "event_kind": "ui_human_decision_confirmation",
+                "selected_ids": [candidate] if candidate else [],
+                "actor": actor,
+                "created_at": _utc_now(),
+                "interactive": False,
+                "decision": decision,
+                "reviewer": reviewer,
+                "rationale": rationale,
+                "accepted_confirmed": accepted_confirmed,
+                "permission_state": "explicit_human_decision",
+            }
+        )
+    return tuple(events)
+
+
 def _phase3_step_preview(
     step: StepBlueprint,
     context: StepContext,
@@ -600,7 +752,7 @@ def _phase3_step_preview(
             config_path,
             candidate="builtin:no_order",
             task_packet_id="legacy_direct_evaluate",
-            output=run_dir / "reviews" / "builtin_no_order_review.json",
+            output=run_dir,
         )
     if step.step_id == "smoke-evaluate-baseline-gate":
         return build_discover_evaluate_preview(
@@ -658,6 +810,114 @@ def _phase3_step_preview(
             nat_workflow_config=workflow_config,
         )
     return _missing_launch_preview(step, f"{step.step_id} is not launchable in Phase 3.")
+
+
+def _phase4_step_preview(
+    step: StepBlueprint,
+    context: StepContext,
+    *,
+    task_packet: str | Path | None,
+    runner_gate: str | None,
+    runner_single_gate: bool,
+    runner_resume: bool | None,
+    runner_max_candidates: int | None,
+    runner_max_workers: int | None,
+    human_decision: Literal["accepted", "rejected"] | None,
+    human_reviewer: str,
+    human_rationale: str,
+    human_accepted_confirmed: bool,
+) -> LaunchPreview:
+    if step.workflow in PHASE3_WORKFLOWS:
+        return _phase3_step_preview(step, context, task_packet=task_packet)
+    config_path = context.discovery_config_path
+    run_dir = context.run_dir
+    if run_dir is None:
+        return _missing_launch_preview(step, "Discovery run directory is required.")
+    workflow_config = _workflow_config_path(context, step.command_kind)
+    if step.step_id == "ts1-one-click-runner":
+        if config_path is None:
+            return _missing_launch_preview(step, "Discovery config is required.")
+        return build_discover_run_preview(
+            config_path,
+            output=run_dir,
+            max_candidates=runner_max_candidates,
+            max_workers=runner_max_workers,
+            gate=runner_gate,
+            single_gate=runner_single_gate,
+            resume=runner_resume,
+        )
+    if step.step_id == "ts2-stress-evaluate":
+        if config_path is None:
+            return _missing_launch_preview(step, "Discovery config is required.")
+        candidate_ref = _candidate_ref_for_context(context)
+        if candidate_ref is None:
+            return _missing_launch_preview(
+                step,
+                "TS2 stress evaluation requires a candidate_ref from candidate_store.json.",
+            )
+        return build_discover_evaluate_preview(
+            config_path,
+            candidate=candidate_ref,
+            gate="ts2_scaled_stress",
+            single_gate=True,
+            output=run_dir / "evaluations" / f"{context.candidate_node_id}_ts2_scaled_stress",
+        )
+    if step.step_id == "promotion-held-out-run":
+        if config_path is None:
+            return _missing_launch_preview(step, "Discovery config is required.")
+        return build_discover_run_preview(
+            config_path,
+            output=run_dir,
+            max_candidates=runner_max_candidates,
+            max_workers=runner_max_workers,
+            gate="held_out_promotion",
+            single_gate=True,
+            resume=runner_resume,
+            promotion_redaction=True,
+        )
+    if step.step_id == "promotion-analyze":
+        return build_discover_analyze_preview(
+            run_dir,
+            all_evaluated=True,
+            nat_workflow_config=workflow_config,
+        )
+    if step.step_id == "promotion-select-candidate":
+        return build_discover_select_candidate_preview(run_dir)
+    if step.step_id == "promotion-build-package":
+        candidate = context.candidate_node_id or promotion_candidate_node_id_for_preview(context)
+        if not candidate:
+            return _missing_launch_preview(
+                step,
+                "Promotion package requires a resolver-selected candidate_node_id.",
+            )
+        return build_discover_promote_preview(
+            run_dir,
+            candidate_node_id=candidate,
+            nat_workflow_config=workflow_config,
+            allow_blocked=True,
+        )
+    if step.step_id == "promotion-human-decision":
+        candidate = context.candidate_node_id or promotion_candidate_node_id_for_preview(context)
+        if not candidate:
+            return _missing_launch_preview(
+                step,
+                "Human decision requires a resolver-selected candidate_node_id.",
+            )
+        if human_decision is None:
+            return _missing_launch_preview(step, "Human decision must be accepted or rejected.")
+        if human_decision == "accepted" and not human_accepted_confirmed:
+            return _missing_launch_preview(
+                step,
+                "Accepted human decisions require explicit reviewer confirmation.",
+            )
+        return build_discover_human_decision_preview(
+            run_dir,
+            candidate_node_id=candidate,
+            decision=human_decision,
+            reviewer=human_reviewer,
+            rationale=human_rationale,
+        )
+    return _missing_launch_preview(step, f"{step.step_id} is not launchable in Phase 4.")
 
 
 def _missing_launch_preview(step: StepBlueprint, message: str) -> LaunchPreview:
@@ -936,6 +1196,123 @@ def promotion_candidate_node_id_for_preview(context: StepContext) -> str | None:
     """Return the resolver-selected candidate id for a promote preview."""
     selection = resolve_promotion_candidate_selection(context)
     return selection.selected_candidate_node_id if selection.status == "passed" else None
+
+
+def _promotion_selection_event(
+    selection: PromotionSelectionResolution,
+    context: StepContext,
+    *,
+    actor: str,
+) -> Mapping[str, Any]:
+    selected = selection.selected_candidate_node_id or ""
+    refs: list[dict[str, Any]] = []
+    if selection.eligibility is not None:
+        for artifact in selection.eligibility.selected_candidate_artifacts:
+            refs.append(
+                {
+                    "kind": artifact.kind,
+                    "path": artifact.path,
+                    "sha256": artifact.hash,
+                    "record_ids": list(artifact.record_ids),
+                    "node_ids": list(artifact.node_ids),
+                }
+            )
+    if not refs and context.run_dir is not None:
+        for path in (
+            context.run_dir / "candidate_store.json",
+            context.run_dir / "solution_database.jsonl",
+        ):
+            if path.exists():
+                refs.append(_source_artifact_ref(path, kind=path.name))
+    return {
+        "schema_version": 1,
+        "event_kind": "ui_promotion_candidate_selection",
+        "selected_ids": [selected] if selected else [],
+        "source_artifact_refs": refs,
+        "actor": actor,
+        "created_at": _utc_now(),
+        "interactive": False,
+        "rationale": "Resolver-backed promotion-reviewed candidate selection.",
+        "candidate_findings": list(selection.candidate_findings),
+    }
+
+
+def _candidate_ref_for_context(context: StepContext) -> str | None:
+    candidate = (context.candidate_node_id or context.candidate_id or "").strip()
+    if candidate.startswith("builtin:"):
+        return candidate
+    if not candidate or context.run_dir is None:
+        return None
+    node = _candidate_store_node_by_id(context.run_dir, candidate)
+    if node is None:
+        return None
+    direct = _first_string(
+        node,
+        (
+            "candidate_ref",
+            "candidate_path",
+            "candidate",
+            "source_path",
+            "candidate_source",
+            "implementation_path",
+        ),
+    )
+    if direct:
+        return _run_relative_candidate_ref(context.run_dir, direct)
+    artifact_paths = node.get("artifact_paths")
+    if isinstance(artifact_paths, Mapping):
+        nested = _first_string(
+            artifact_paths,
+            (
+                "candidate_ref",
+                "candidate_path",
+                "candidate",
+                "source_path",
+                "implementation_path",
+            ),
+        )
+        if nested:
+            return _run_relative_candidate_ref(context.run_dir, nested)
+    return None
+
+
+def _candidate_store_node_by_id(run_dir: Path, candidate_node_id: str) -> Mapping[str, Any] | None:
+    path = run_dir / "candidate_store.json"
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    nodes = raw.get("nodes") if isinstance(raw, Mapping) else raw
+    if not isinstance(nodes, list):
+        return None
+    for node in nodes:
+        if isinstance(node, Mapping) and node.get("node_id") == candidate_node_id:
+            return node
+    return None
+
+
+def _first_string(payload: Mapping[str, Any], keys: Sequence[str]) -> str | None:
+    for key in keys:
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _run_relative_candidate_ref(run_dir: Path, value: str) -> str:
+    path = Path(value)
+    if path.is_absolute() or value.startswith("builtin:"):
+        return value
+    candidate = run_dir / path
+    return str(candidate) if candidate.exists() else value
+
+
+def _source_artifact_ref(path: Path, *, kind: str) -> dict[str, Any]:
+    return {
+        "kind": kind,
+        "path": str(path),
+        "sha256": sha256(path.read_bytes()).hexdigest() if path.exists() else None,
+    }
 
 
 def validate_idea_selection_event(
@@ -2665,6 +3042,10 @@ def _finding(
     )
 
 
+def _utc_now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
 def _missing(path: Path, artifact_kind: str, message: str) -> CheckFinding:
     return _finding(
         "error", "artifact_missing", message, path=str(path), artifact_kind=artifact_kind
@@ -3084,6 +3465,7 @@ def _hidden_seed_leak_findings(path: Path, context: StepContext, kind: str) -> l
 __all__ = [
     "DISCOVERY_CONSOLE_BLUEPRINTS",
     "PHASE3_WORKFLOWS",
+    "PHASE4_WORKFLOWS",
     "ArtifactEvidence",
     "CheckFinding",
     "CheckStatus",
@@ -3097,7 +3479,9 @@ __all__ = [
     "StepReadiness",
     "blueprint_by_id",
     "build_phase3_step_launch_spec",
+    "build_phase4_step_launch_spec",
     "phase3_console_blueprints",
+    "phase4_console_blueprints",
     "promotion_candidate_node_id_for_preview",
     "resolve_all_step_readiness",
     "resolve_input_check",

@@ -12,7 +12,9 @@ from inventory_lab.discovery.ideas import create_idea_record, write_idea_records
 from inventory_lab.researcher_ui.discovery_console import (
     StepContext,
     build_phase3_step_launch_spec,
+    build_phase4_step_launch_spec,
     phase3_console_blueprints,
+    phase4_console_blueprints,
     promotion_candidate_node_id_for_preview,
     resolve_step_readiness,
     validate_idea_selection_event,
@@ -365,6 +367,90 @@ def test_phase3_blueprints_are_limited_to_smoke_and_ts1_step_through() -> None:
     assert "promotion-build-package" not in {blueprint.step_id for blueprint in blueprints}
 
 
+def test_phase4_blueprints_include_runner_ts2_and_promotion_cards() -> None:
+    blueprints = phase4_console_blueprints()
+    step_ids = {blueprint.step_id for blueprint in blueprints}
+
+    assert {"smoke", "ts1_step_through", "one_click_runner", "ts2_stress", "promotion_review"} == {
+        blueprint.workflow for blueprint in blueprints
+    }
+    assert "ts1-one-click-runner" in step_ids
+    assert "ts2-stress-evaluate" in step_ids
+    assert "promotion-build-package" in step_ids
+
+
+def test_phase4_discover_run_omits_config_defaults_until_overridden(
+    tmp_path: Path,
+) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = tmp_path / "discovery" / "phase4-runner"
+    run_dir.mkdir(parents=True)
+
+    default_spec = build_phase4_step_launch_spec(
+        "ts1-one-click-runner",
+        _context(run_dir, config_path),
+    )
+    override_spec = build_phase4_step_launch_spec(
+        "ts1-one-click-runner",
+        _context(run_dir, config_path),
+        runner_gate="ts1_search_ranking",
+        runner_single_gate=True,
+        runner_resume=True,
+        runner_max_workers=2,
+        runner_max_candidates=3,
+    )
+
+    assert "--max-workers" not in default_spec.preview.command_preview
+    assert "--max-candidates" not in default_spec.preview.command_preview
+    assert "--resume" not in default_spec.preview.command_preview
+    assert "--gate" not in default_spec.preview.command_preview
+    assert "--max-workers" in override_spec.preview.command_preview
+    assert "--max-candidates" in override_spec.preview.command_preview
+    assert "--resume" in override_spec.preview.command_preview
+    assert "--single-gate" in override_spec.preview.command_preview
+    assert override_spec.preview.command_preview[-3:-1] == ("--gate", "ts1_search_ranking")
+
+
+def test_phase4_ts2_stress_preview_is_pinned_to_single_gate(tmp_path: Path) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = tmp_path / "discovery" / "phase4-ts2"
+    _write_json(
+        run_dir / "candidate_store.json",
+        [{"node_id": "node_ts2", "status": "passed", "candidate_ref": "builtin:no_order"}],
+    )
+
+    spec = build_phase4_step_launch_spec(
+        "ts2-stress-evaluate",
+        _context(run_dir, config_path, candidate_node_id="node_ts2"),
+        candidate_node_id="node_ts2",
+    )
+
+    assert spec.preview.command_kind == "discover-evaluate"
+    gate_index = spec.preview.command_preview.index("--gate")
+    assert spec.preview.command_preview[gate_index + 1] == "ts2_scaled_stress"
+    assert "--single-gate" in spec.preview.command_preview
+    assert "builtin:no_order" in spec.preview.command_preview
+
+
+def test_phase4_held_out_promotion_run_is_pinned_and_redacted(tmp_path: Path) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = tmp_path / "discovery" / "phase4-held-out"
+    run_dir.mkdir(parents=True)
+
+    spec = build_phase4_step_launch_spec(
+        "promotion-held-out-run",
+        _context(run_dir, config_path, candidate_node_id="node_promote"),
+        candidate_node_id="node_promote",
+    )
+
+    assert spec.preview.command_kind == "discover-run"
+    assert "--gate" in spec.preview.command_preview
+    assert "held_out_promotion" in spec.preview.command_preview
+    assert "--single-gate" in spec.preview.command_preview
+    assert spec.preview.redaction_summary["promotion_context"] is True
+    assert spec.preview.leak_scan_status == "passed"
+
+
 def test_phase3_plan_candidates_spec_uses_explicit_noninteractive_selection(
     tmp_path: Path,
 ) -> None:
@@ -477,6 +563,66 @@ def test_blocked_champion_review_surfaces_package_status_and_blockers(
     ]
     assert "champion_review_blocked" in _finding_codes(check)
     assert "hidden_seed_leak" not in _finding_codes(check)
+
+
+def test_phase4_promotion_package_uses_resolver_candidate_and_allow_blocked(
+    tmp_path: Path,
+) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = _write_promotion_ready_run(tmp_path, config_path)
+
+    spec = build_phase4_step_launch_spec(
+        "promotion-build-package",
+        _context(run_dir, config_path),
+    )
+
+    assert spec.context.candidate_node_id == "node_promote"
+    assert spec.preview.command_kind == "discover-promote"
+    assert "auto" not in spec.preview.command_preview
+    assert spec.preview.command_preview[4:6] == (str(run_dir), "node_promote")
+    assert "--allow-blocked" in spec.preview.command_preview
+    assert any(
+        event.get("event_kind") == "ui_promotion_candidate_selection"
+        and event.get("selected_ids") == ["node_promote"]
+        for event in spec.selection_events
+    )
+
+
+def test_phase4_human_acceptance_requires_confirmation_and_audit_fields(
+    tmp_path: Path,
+) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = _write_promotion_ready_run(tmp_path, config_path)
+
+    blocked = build_phase4_step_launch_spec(
+        "promotion-human-decision",
+        _context(run_dir, config_path),
+        human_decision="accepted",
+        human_reviewer="reviewer@example.com",
+        human_rationale="Held-out evidence reviewed.",
+        human_accepted_confirmed=False,
+    )
+    confirmed = build_phase4_step_launch_spec(
+        "promotion-human-decision",
+        _context(run_dir, config_path),
+        human_decision="accepted",
+        human_reviewer="reviewer@example.com",
+        human_rationale="Held-out evidence reviewed.",
+        human_accepted_confirmed=True,
+    )
+
+    assert blocked.preview.dry_run_status == "failed"
+    assert any("confirmation" in issue.message for issue in blocked.preview.issues)
+    assert confirmed.preview.dry_run_status == "passed"
+    audit_event = next(
+        event
+        for event in confirmed.selection_events
+        if event.get("event_kind") == "ui_human_decision_confirmation"
+    )
+    assert audit_event["decision"] == "accepted"
+    assert audit_event["reviewer"] == "reviewer@example.com"
+    assert audit_event["rationale"] == "Held-out evidence reviewed."
+    assert audit_event["accepted_confirmed"] is True
 
 
 def _write_valid_ideas(run_dir: Path, idea_ids: list[str]) -> None:

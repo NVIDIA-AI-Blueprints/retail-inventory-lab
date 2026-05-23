@@ -13,6 +13,8 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 import uuid
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
@@ -79,6 +81,8 @@ _IN_PROGRESS_NODE_STATUSES = {
 }
 _TAIL_LIMIT_CHARS = 12000
 _MAX_SNAPSHOT_FILES = 500
+_SERVICE_HEALTH_TIMEOUT_SEC = 8.0
+_SERVICE_HEALTH_INTERVAL_SEC = 0.2
 
 
 @dataclass(frozen=True)
@@ -132,6 +136,9 @@ class StepRunState:
     replay_command: tuple[str, ...] = ()
     command_meta: dict[str, Any] = field(default_factory=dict)
     launch_kind: str = "batch"
+    service_endpoint: dict[str, Any] | None = None
+    service_health: dict[str, Any] = field(default_factory=dict)
+    service_stop_state: str = "not_service"
     permission_state: str = "approved"
     dry_run_status: str = "passed"
     expected_outputs: tuple[str, ...] = ()
@@ -179,6 +186,7 @@ class StepRunState:
 
     def to_payload(self) -> dict[str, Any]:
         """Serialize to the stable latest-state JSON contract."""
+        is_service = self.launch_kind == "service"
         return {
             "schema_version": 1,
             "record_kind": "ui_launch_latest_state",
@@ -187,7 +195,9 @@ class StepRunState:
             "reservation_dir": self.reservation_dir,
             "intended_output_root": self.intended_output_root,
             "produced_output_root": self.produced_output_root,
-            "output_root": self.produced_output_root or self.intended_output_root,
+            "output_root": (
+                None if is_service else self.produced_output_root or self.intended_output_root
+            ),
             "command_kind": self.command_kind,
             "reservation_status": self.reservation_status,
             "execution_status": self.execution_status,
@@ -195,9 +205,12 @@ class StepRunState:
             "replay_command": list(self.replay_command),
             "command_meta": dict(self.command_meta),
             "launch_kind": self.launch_kind,
+            "service_endpoint": dict(self.service_endpoint) if self.service_endpoint else None,
+            "service_health": dict(self.service_health),
+            "service_stop_state": self.service_stop_state,
             "permission_state": self.permission_state,
             "dry_run_status": self.dry_run_status,
-            "expected_outputs": list(self.expected_outputs),
+            "expected_outputs": [] if is_service else list(self.expected_outputs),
             "input_artifact_ids": list(self.input_artifact_ids),
             "allow_blocked": self.allow_blocked,
             "redaction_applied": self.redaction_applied,
@@ -242,6 +255,16 @@ class StepRunState:
             replay_command=tuple(_strings(payload.get("replay_command"))),
             command_meta=_mapping(payload.get("command_meta")),
             launch_kind=str(payload.get("launch_kind") or "batch"),
+            service_endpoint=(
+                _mapping(payload.get("service_endpoint"))
+                if isinstance(payload.get("service_endpoint"), Mapping)
+                else None
+            ),
+            service_health=_mapping(payload.get("service_health")),
+            service_stop_state=str(
+                payload.get("service_stop_state")
+                or ("not_requested" if payload.get("launch_kind") == "service" else "not_service")
+            ),
             permission_state=str(payload.get("permission_state") or "approved"),
             dry_run_status=str(payload.get("dry_run_status") or "passed"),
             expected_outputs=tuple(_strings(payload.get("expected_outputs"))),
@@ -359,7 +382,11 @@ class StepRunner:
         reservation_dir.mkdir(parents=True, exist_ok=False)
         _write_json_atomic(_state_path(reservation_dir), state.to_payload())
         state = self._append_event(state, "reservation_created", _reservation_event_payload(state))
-        blocked = self._acquire_axis1_lock(state)
+        blocked = (
+            self._acquire_service_lock(state)
+            if state.launch_kind == "service"
+            else self._acquire_axis1_lock(state)
+        )
         if blocked is not None:
             return self._fail_before_spawn(state, blocked)
         for event in selection_events:
@@ -377,6 +404,15 @@ class StepRunner:
         selection_events: Sequence[UISelectionEvent | Mapping[str, Any]] = (),
     ) -> StepRunHandle:
         """Reserve and spawn an approved batch launch using the sealed argv."""
+        if preview.launch_kind == "service":
+            return self.launch_service(
+                preview,
+                launch_id=launch_id,
+                actor=actor,
+                context=context,
+                readiness=readiness,
+                selection_events=selection_events,
+            )
         state = self.reserve_launch(
             preview,
             launch_id=launch_id,
@@ -445,6 +481,91 @@ class StepRunner:
         self._write_state(state)
         return StepRunHandle(self, state.launch_id, process=process)
 
+    def launch_service(
+        self,
+        preview: LaunchPreview,
+        *,
+        launch_id: str | None = None,
+        actor: str = "local_user_or_service_identity",
+        context: StepContext | None = None,
+        readiness: StepReadiness | None = None,
+        selection_events: Sequence[UISelectionEvent | Mapping[str, Any]] = (),
+        health_timeout_sec: float = _SERVICE_HEALTH_TIMEOUT_SEC,
+    ) -> StepRunHandle:
+        """Reserve and spawn an approved long-running service launch."""
+        state = self.reserve_launch(
+            preview,
+            launch_id=launch_id,
+            actor=actor,
+            selection_events=selection_events,
+        )
+        if state.reservation_status == "failed":
+            return StepRunHandle(self, state.launch_id)
+
+        blocked = self._runner_entry_block(preview, state, context=context, readiness=readiness)
+        if blocked is not None:
+            state = self._fail_before_spawn(state, blocked)
+            return StepRunHandle(self, state.launch_id)
+
+        state = self._transition(
+            state,
+            "spawning",
+            execution_status="not_started",
+            event_type="service_launch_spawning",
+            payload={
+                "approval_event": state.approval_event,
+                "sealed_replay_command_present": bool(state.replay_command),
+                "service_endpoint": state.service_endpoint,
+            },
+        )
+        process = subprocess.Popen(
+            list(state.replay_command),
+            cwd=str(Path.cwd()),
+            env=self._process_env(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        _set_nonblocking(process.stdout)
+        _set_nonblocking(process.stderr)
+        started_at = _utc_now()
+        state = replace(
+            state,
+            reservation_status="running",
+            execution_status="running",
+            started_at=started_at,
+            updated_at=started_at,
+            process={
+                "pid": process.pid,
+                "pgid": _process_group_id(process.pid),
+                "started_at": started_at,
+                "argv_length": len(state.replay_command),
+            },
+            service_health={
+                "status": "starting",
+                "checked_at": started_at,
+                "endpoint": state.service_endpoint,
+            },
+            service_stop_state="not_requested",
+        )
+        _write_text_atomic(Path(state.reservation_dir) / "process.pid", f"{process.pid}\n")
+        state = self._append_event(
+            state,
+            "service_process_started",
+            {
+                "pid": process.pid,
+                "pgid": state.process.get("pgid"),
+                "service_endpoint": state.service_endpoint,
+            },
+        )
+        self._write_state(state)
+        state = self._wait_for_service_health(
+            state,
+            process,
+            timeout_sec=health_timeout_sec,
+        )
+        return StepRunHandle(self, state.launch_id, process=process)
+
     def poll(self, handle_or_launch_id: StepRunHandle | str) -> StepRunState:
         """Refresh output tails, heartbeat state, and terminal validation."""
         handle = (
@@ -459,6 +580,9 @@ class StepRunner:
         state = self._refresh_process_liveness(state, process=handle.process)
         if handle.process is not None:
             state = self._drain_process_output(state, handle.process)
+
+        if state.launch_kind == "service":
+            return self._poll_service(state, handle.process)
 
         state = self._refresh_heartbeat(state)
         if state.journal_error is not None and state.reservation_status == "running":
@@ -486,6 +610,8 @@ class StepRunner:
     ) -> StepRunState:
         """Terminate the recorded process group and persist cancelled state."""
         state = self.load_state(launch_id)
+        if state.launch_kind == "service":
+            return self.stop_service(launch_id, handle=handle)
         if state.is_terminal:
             return state
         pid = state.pid
@@ -535,6 +661,75 @@ class StepRunner:
         self._write_state(state)
         return state
 
+    def stop_service(
+        self,
+        launch_id: str,
+        *,
+        handle: StepRunHandle | None = None,
+    ) -> StepRunState:
+        """Stop a long-running service and persist explicit stop state."""
+        state = self.load_state(launch_id)
+        if state.is_terminal:
+            return state
+        pid = state.pid
+        pgid = state.pgid or pid
+        state = replace(state, service_stop_state="stopping", updated_at=_utc_now())
+        self._write_state(state)
+        if pgid is not None and _pid_is_running(pid):
+            try:
+                os.killpg(pgid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                with suppress(OSError):
+                    os.kill(pid or pgid, signal.SIGTERM)
+            deadline = time.monotonic() + self.cancel_grace_sec
+            while time.monotonic() < deadline:
+                if handle is not None and handle.process is not None:
+                    if handle.process.poll() is not None:
+                        break
+                elif not _pid_is_running(pid):
+                    break
+                time.sleep(0.05)
+            if handle is not None and handle.process is not None:
+                if handle.process.poll() is None:
+                    with suppress(OSError):
+                        os.killpg(pgid, signal.SIGKILL)
+                    with suppress(subprocess.TimeoutExpired):
+                        handle.process.wait(timeout=1)
+                state = self._drain_process_output(state, handle.process)
+            elif _pid_is_running(pid):
+                with suppress(OSError):
+                    os.killpg(pgid, signal.SIGKILL)
+
+        completed_at = _utc_now()
+        state = replace(
+            state,
+            reservation_status="cancelled",
+            execution_status="cancelled",
+            completed_at=completed_at,
+            updated_at=completed_at,
+            returncode=(
+                handle.process.returncode
+                if handle is not None and handle.process is not None
+                else state.returncode
+            ),
+            service_stop_state="stopped",
+            service_health={
+                **dict(state.service_health),
+                "status": "stopped",
+                "checked_at": completed_at,
+            },
+        )
+        self._release_service_lock(state)
+        state = self._append_event(
+            state,
+            "service_stopped",
+            {"pid": pid, "pgid": pgid, "service_endpoint": state.service_endpoint},
+        )
+        self._write_state(state)
+        return state
+
     def reattach(self, launch_id: str) -> StepRunHandle:
         """Return a handle backed only by persisted registry state."""
         state = self.load_state(launch_id)
@@ -553,6 +748,7 @@ class StepRunner:
                 },
             )
             self._release_axis1_lock(state)
+            self._release_service_lock(state)
             state = self._append_event(state, "reservation_abandoned", state.blocked_reason or {})
             self._write_state(state)
         elif state.reservation_status == "running" and not _pid_is_running(state.pid):
@@ -570,6 +766,7 @@ class StepRunner:
                 },
             )
             self._release_axis1_lock(state)
+            self._release_service_lock(state)
             state = self._append_event(state, "stale_pid_detected", state.blocked_reason or {})
             self._write_state(state)
         return StepRunHandle(self, launch_id)
@@ -616,8 +813,10 @@ class StepRunner:
         actor: str,
     ) -> StepRunState:
         meta = preview.command_meta or command_meta_for(preview.command_kind)
-        if preview.output_root is None:
+        if meta.launch_kind == "batch" and preview.output_root is None:
             raise ValueError("batch launches require preview.output_root")
+        if meta.launch_kind == "service" and preview.service_endpoint is None:
+            raise ValueError("service launches require preview.service_endpoint")
         launch_id = launch_id or f"ui_launch_{uuid.uuid4().hex[:16]}"
         reservation_dir = self.registry_root / launch_id
         now = _utc_now()
@@ -625,21 +824,34 @@ class StepRunner:
             _redacted_display_command(preview)
         )
         replay_command = tuple(preview.replay_command or preview.command_preview)
-        intended = Path(preview.output_root)
+        intended = (
+            str(preview.service_endpoint.get("url") or preview.service_endpoint)
+            if meta.launch_kind == "service" and preview.service_endpoint is not None
+            else str(Path(preview.output_root or ""))
+        )
         return StepRunState(
             launch_id=launch_id,
             artifact_root=str(self.artifact_root),
             reservation_dir=str(reservation_dir),
-            intended_output_root=str(intended),
-            produced_output_root=str(intended),
+            intended_output_root=intended,
+            produced_output_root=None if meta.launch_kind == "service" else intended,
             command_kind=preview.command_kind,
             command_preview=command_preview,
             replay_command=replay_command,
             command_meta=meta.audit_payload(),
             launch_kind=preview.launch_kind,
+            service_endpoint=(
+                dict(preview.service_endpoint) if preview.service_endpoint is not None else None
+            ),
+            service_health=(
+                {"status": "not_checked", "endpoint": preview.service_endpoint}
+                if meta.launch_kind == "service"
+                else {}
+            ),
+            service_stop_state="not_requested" if meta.launch_kind == "service" else "not_service",
             permission_state="approved",
             dry_run_status=preview.dry_run_status,
-            expected_outputs=preview.expected_outputs,
+            expected_outputs=() if meta.launch_kind == "service" else preview.expected_outputs,
             input_artifact_ids=preview.input_artifact_ids,
             allow_blocked=preview.allow_blocked,
             redaction_applied=preview.redaction_applied or redaction_applied,
@@ -671,13 +883,22 @@ class StepRunner:
         context: StepContext | None,
         readiness: StepReadiness | None,
     ) -> dict[str, Any] | None:
-        if preview.launch_kind != "batch":
+        if preview.launch_kind == "resolver_only":
             return _blocked(
                 "runner_entry",
                 "unsupported_launch_kind",
-                "step runner only launches batch commands in this phase",
+                "step runner does not launch resolver-only commands",
                 launch_id=state.launch_id,
                 launch_kind=preview.launch_kind,
+            )
+        if preview.launch_kind != state.launch_kind:
+            return _blocked(
+                "runner_entry",
+                "launch_kind_mismatch",
+                "preview launch_kind does not match reservation state",
+                launch_id=state.launch_id,
+                expected=state.launch_kind,
+                actual=preview.launch_kind,
             )
         if preview.dry_run_status == "failed" or any(
             issue.severity == "error" for issue in preview.issues
@@ -900,6 +1121,56 @@ class StepRunner:
             with suppress(FileNotFoundError):
                 lock_path.unlink()
 
+    def _acquire_service_lock(self, state: StepRunState) -> dict[str, Any] | None:
+        endpoint = _service_endpoint_key(state)
+        lock_path = _service_lock_path(self.artifact_root, endpoint)
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "schema_version": 1,
+            "launch_id": state.launch_id,
+            "service_endpoint": state.service_endpoint,
+            "reservation_dir": state.reservation_dir,
+            "created_at": _utc_now(),
+        }
+        while True:
+            try:
+                fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            except FileExistsError:
+                existing = _load_lock_payload(lock_path)
+                existing_launch = _str_or_none(existing.get("launch_id"))
+                if existing_launch == state.launch_id:
+                    return None
+                if existing_launch is None or not _lock_points_to_active_state(
+                    self.artifact_root,
+                    existing_launch,
+                ):
+                    with suppress(FileNotFoundError):
+                        lock_path.unlink()
+                    continue
+                return _blocked(
+                    "service",
+                    "service_endpoint_locked",
+                    "another UI service reservation owns this endpoint",
+                    launch_id=state.launch_id,
+                    existing_launch_id=existing_launch,
+                    service_endpoint=state.service_endpoint,
+                    lock_path=str(lock_path),
+                )
+            else:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(payload, f, indent=2, sort_keys=True)
+                    f.write("\n")
+                    f.flush()
+                    os.fsync(f.fileno())
+                return None
+
+    def _release_service_lock(self, state: StepRunState) -> None:
+        lock_path = _service_lock_path(self.artifact_root, _service_endpoint_key(state))
+        payload = _load_lock_payload(lock_path)
+        if payload.get("launch_id") == state.launch_id:
+            with suppress(FileNotFoundError):
+                lock_path.unlink()
+
     def _fail_before_spawn(
         self,
         state: StepRunState,
@@ -919,6 +1190,7 @@ class StepRunner:
             validator_status="blocked",
         )
         self._release_axis1_lock(state)
+        self._release_service_lock(state)
         state = self._append_event(state, "launch_blocked", dict(blocked_reason))
         self._write_state(state)
         return state
@@ -947,6 +1219,116 @@ class StepRunner:
             )
         return state
 
+    def _poll_service(
+        self,
+        state: StepRunState,
+        process: subprocess.Popen[bytes] | None,
+    ) -> StepRunState:
+        returncode = process.poll() if process is not None else state.returncode
+        if returncode is not None:
+            if process is not None:
+                state = self._drain_process_output(state, process)
+            return self._complete_service_launch(
+                state,
+                returncode=returncode,
+                completion_reason="service_process_exited",
+            )
+        if state.blocked_reason and state.blocked_reason.get("code") == "stale_pid":
+            return self._complete_service_launch(
+                state,
+                returncode=state.returncode if state.returncode is not None else 1,
+                completion_reason="service_stale_pid",
+            )
+        state = self._refresh_service_health(state)
+        self._write_state(state)
+        return state
+
+    def _wait_for_service_health(
+        self,
+        state: StepRunState,
+        process: subprocess.Popen[bytes],
+        *,
+        timeout_sec: float,
+    ) -> StepRunState:
+        deadline = time.monotonic() + max(0.0, timeout_sec)
+        while time.monotonic() <= deadline:
+            state = self._refresh_process_liveness(state, process=process)
+            state = self._drain_process_output(state, process)
+            if process.poll() is not None or state.returncode is not None:
+                return self._complete_service_launch(
+                    state,
+                    returncode=process.returncode if process.returncode is not None else 1,
+                    completion_reason="service_exited_before_health_check",
+                )
+            state = self._refresh_service_health(state)
+            if state.service_health.get("status") == "healthy":
+                state = self._append_event(
+                    state,
+                    "service_healthy",
+                    {
+                        "service_endpoint": state.service_endpoint,
+                        "service_health": state.service_health,
+                    },
+                )
+                self._write_state(state)
+                return state
+            self._write_state(state)
+            time.sleep(_SERVICE_HEALTH_INTERVAL_SEC)
+        self._terminate_process_group(process, state.pid, state.pgid or state.pid)
+        return self._complete_service_launch(
+            state,
+            returncode=process.returncode if process.returncode is not None else 1,
+            completion_reason="service_health_check_timeout",
+        )
+
+    def _refresh_service_health(self, state: StepRunState) -> StepRunState:
+        health = _service_health_check(state.service_endpoint)
+        return replace(state, service_health=health, updated_at=_utc_now())
+
+    def _complete_service_launch(
+        self,
+        state: StepRunState,
+        *,
+        returncode: int,
+        completion_reason: str,
+    ) -> StepRunState:
+        completed_at = _utc_now()
+        state = replace(
+            state,
+            reservation_status="failed",
+            execution_status="failed",
+            returncode=returncode,
+            completed_at=completed_at,
+            updated_at=completed_at,
+            validator_status="not_applicable",
+            output_checks=(),
+            blocked_reason={
+                "axis": "service",
+                "code": completion_reason,
+                "message": "service process is no longer healthy/running",
+                "service_endpoint": state.service_endpoint,
+                "service_health": state.service_health,
+            },
+            service_stop_state=(
+                "stopped"
+                if completion_reason == "service_health_check_timeout"
+                else "not_requested"
+            ),
+        )
+        self._release_service_lock(state)
+        state = self._append_event(
+            state,
+            "service_completed",
+            {
+                "returncode": returncode,
+                "execution_status": state.execution_status,
+                "completion_reason": completion_reason,
+                "service_health": state.service_health,
+            },
+        )
+        self._write_state(state)
+        return state
+
     def _drain_process_output(
         self,
         state: StepRunState,
@@ -958,7 +1340,7 @@ class StepRunner:
             return state
         stdout_text = _decode_output(stdout)
         stderr_text = _decode_output(stderr)
-        if command_meta_for(state.command_kind).requires_promotion_redaction:
+        if _state_requires_promotion_redaction(state):
             stdout_text = _redact_stream_text(stdout_text)
             stderr_text = _redact_stream_text(stderr_text)
         offsets = dict(state.output_offsets)
@@ -973,6 +1355,8 @@ class StepRunner:
         )
 
     def _refresh_heartbeat(self, state: StepRunState) -> StepRunState:
+        if state.launch_kind == "service":
+            return state
         root = Path(state.produced_output_root or state.intended_output_root)
         before = state.artifact_snapshot
         after = _snapshot_artifacts(root)
@@ -1049,6 +1433,26 @@ class StepRunner:
         )
         self._write_state(state)
         return state
+
+    def _terminate_process_group(
+        self,
+        process: subprocess.Popen[bytes],
+        pid: int | None,
+        pgid: int | None,
+    ) -> None:
+        target = pgid or pid
+        if target is None:
+            return
+        with suppress(OSError):
+            os.killpg(target, signal.SIGTERM)
+        deadline = time.monotonic() + self.cancel_grace_sec
+        while time.monotonic() < deadline and process.poll() is None:
+            time.sleep(0.05)
+        if process.poll() is None:
+            with suppress(OSError):
+                os.killpg(target, signal.SIGKILL)
+        with suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=1)
 
     def _should_abandon_stuck_reservation(self, state: StepRunState) -> bool:
         if state.reservation_status not in {"reserved", "spawning"}:
@@ -1252,7 +1656,10 @@ def _tail_journal(state: StepRunState) -> StepRunState:
                 row = json.loads(line)
             except json.JSONDecodeError:
                 row = {"event_type": "invalid_jsonl", "raw": line}
-            redacted, _changed = redact_for_ui(row)
+            redacted, _changed = redact_for_ui(
+                row,
+                promotion_context=_state_requires_promotion_redaction(state),
+            )
             if isinstance(redacted, Mapping):
                 new_rows.append(dict(redacted))
     offsets = dict(state.journal_offsets)
@@ -1431,7 +1838,7 @@ def _redacted_display_command(
     preview: LaunchPreview,
 ) -> tuple[tuple[str, ...], bool, dict[str, Any], str]:
     meta = preview.command_meta or command_meta_for(preview.command_kind)
-    if not meta.requires_promotion_redaction:
+    if not _preview_requires_promotion_redaction(preview, meta):
         return tuple(preview.command_preview), False, {}, preview.leak_scan_status
     redacted, changed = redact_for_ui(list(preview.command_preview), promotion_context=True)
     rendered = tuple(str(value) for value in redacted)
@@ -1445,6 +1852,23 @@ def _redacted_display_command(
     if preview.leak_scan_status == "not_available" and not leaked:
         leak_status = "not_available"
     return rendered, changed, summary, leak_status
+
+
+def _preview_requires_promotion_redaction(preview: LaunchPreview, meta: Any) -> bool:
+    return bool(
+        meta.requires_promotion_redaction
+        or preview.redaction_summary.get("promotion_context") is True
+        or preview.redaction_applied
+    )
+
+
+def _state_requires_promotion_redaction(state: StepRunState) -> bool:
+    meta = command_meta_for(state.command_kind)
+    return bool(
+        meta.requires_promotion_redaction
+        or state.redaction_summary.get("promotion_context") is True
+        or state.redaction_applied
+    )
 
 
 def _hidden_seed_ids_from_summary(preview: LaunchPreview) -> tuple[int, ...]:
@@ -1589,6 +2013,57 @@ def _pid_is_running(pid: int | None) -> bool:
 def _axis1_lock_path(artifact_root: Path, intended_output_root: Path) -> Path:
     digest = sha256(str(intended_output_root.resolve(strict=False)).encode("utf-8")).hexdigest()
     return artifact_root / "ui_launches" / "index" / "by_intended_output" / f"{digest}.json"
+
+
+def _service_endpoint_key(state: StepRunState) -> str:
+    endpoint = state.service_endpoint or {}
+    url = endpoint.get("url")
+    if isinstance(url, str) and url.strip():
+        return url.strip()
+    host = endpoint.get("host")
+    port = endpoint.get("port")
+    if host and port:
+        return f"{host}:{port}"
+    return state.intended_output_root or state.launch_id
+
+
+def _service_lock_path(artifact_root: Path, endpoint: str) -> Path:
+    digest = sha256(endpoint.encode("utf-8")).hexdigest()
+    return artifact_root / "ui_launches" / "index" / "by_service_endpoint" / f"{digest}.json"
+
+
+def _service_health_check(endpoint: Mapping[str, Any] | None) -> dict[str, Any]:
+    checked_at = _utc_now()
+    if not isinstance(endpoint, Mapping):
+        return {
+            "status": "unhealthy",
+            "checked_at": checked_at,
+            "message": "service endpoint is missing",
+        }
+    url = endpoint.get("url")
+    if not isinstance(url, str) or not url.strip():
+        return {
+            "status": "unhealthy",
+            "checked_at": checked_at,
+            "endpoint": dict(endpoint),
+            "message": "service endpoint url is missing",
+        }
+    try:
+        with urllib.request.urlopen(url, timeout=0.4) as response:
+            http_status = int(getattr(response, "status", 0) or 0)
+    except (OSError, urllib.error.URLError) as exc:
+        return {
+            "status": "unhealthy",
+            "checked_at": checked_at,
+            "endpoint": dict(endpoint),
+            "message": str(exc),
+        }
+    return {
+        "status": "healthy" if 200 <= http_status < 500 else "unhealthy",
+        "checked_at": checked_at,
+        "endpoint": dict(endpoint),
+        "http_status": http_status,
+    }
 
 
 def _load_lock_payload(path: Path) -> dict[str, Any]:

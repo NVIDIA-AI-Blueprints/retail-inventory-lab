@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 4 - Runner, Dashboard Service, Promotion, And Hidden-Seed Safety
+**Current Phase:** Phase 5 - Documentation, Operations Runbook, And Final Validation
 
 **Status:** pending
 
-**Next Phase:** Phase 5 - Documentation, Operations Runbook, And Final Validation
+**Next Phase:** Final closeout after Phase 5
 
 **Approval Gate:** Waiting for parent `implement-whole-plan` checkpoint after
-Phase 3. The Phase 3 sub-agent must not start Phase 4.
+Phase 4. The Phase 4 sub-agent must not start Phase 5.
 
 This roadmap replaces the completed TS1 discovery repair roadmap. It is the
 self-contained executable implementation contract for the Discovery Loop Console
@@ -740,7 +740,7 @@ uv run python -m ruff check src/inventory_lab/researcher_ui tests/unit/researche
 **Goal:** Complete the long-running runner, dashboard, TS2, and promotion UI
 flows with correct service lifecycle and hidden-seed safeguards.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

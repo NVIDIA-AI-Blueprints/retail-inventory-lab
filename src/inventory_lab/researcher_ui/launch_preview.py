@@ -912,6 +912,7 @@ def build_discover_run_preview(
     gate: str | None = None,
     single_gate: bool = False,
     resume: bool | None = None,
+    promotion_redaction: bool = False,
 ) -> LaunchPreview:
     """Preview ``inventory-lab discover-run`` without scheduling candidates."""
     validation = validate_discovery_config(discovery_config_path)
@@ -994,6 +995,12 @@ def build_discover_run_preview(
             "experiment_tree.json",
             "run_summary.json",
             "throughput_summary.json",
+        ),
+        promotion_redaction=promotion_redaction,
+        hidden_seed_ids=(
+            _hidden_promotion_seed_ids_from_config(Path(discovery_config_path))
+            if promotion_redaction
+            else ()
         ),
     )
 
@@ -1326,6 +1333,8 @@ def build_dashboard_preview(
         )
     if port <= 0:
         issues.append(LaunchPreviewIssue("error", "Dashboard port must be positive."))
+    if port > 65535:
+        issues.append(LaunchPreviewIssue("error", "Dashboard port must be <= 65535."))
 
     return _launch_preview(
         command_kind="dashboard",
@@ -1428,6 +1437,7 @@ def _launch_preview(
     service_endpoint: Mapping[str, Any] | None = None,
     allow_blocked: bool = False,
     hidden_seed_ids: Sequence[int] | None = None,
+    promotion_redaction: bool = False,
 ) -> LaunchPreview:
     meta = command_meta_for(command_kind)
     rendered_issues = list(issues)
@@ -1438,6 +1448,7 @@ def _launch_preview(
             command,
             meta=meta,
             hidden_seed_ids=hidden_seed_ids or (),
+            promotion_redaction=promotion_redaction,
             issues=rendered_issues,
         )
     )
@@ -1529,9 +1540,10 @@ def _render_preview_surfaces(
     *,
     meta: CommandMeta,
     hidden_seed_ids: Sequence[int],
+    promotion_redaction: bool,
     issues: list[LaunchPreviewIssue],
 ) -> tuple[tuple[str, ...], bool, dict[str, Any], LeakScanStatus]:
-    if not meta.requires_promotion_redaction:
+    if not meta.requires_promotion_redaction and not promotion_redaction:
         return (
             tuple(command),
             False,

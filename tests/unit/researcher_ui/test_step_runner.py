@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import sys
 import time
 from pathlib import Path
@@ -45,6 +46,38 @@ def _preview(
         allow_blocked=allow_blocked,
         leak_scan_status="not_required",
     )
+
+
+def _service_preview(
+    port: int,
+    argv: list[str],
+    *,
+    input_artifact_ids: tuple[str, ...] = (),
+) -> LaunchPreview:
+    meta = command_meta_for("dashboard")
+    endpoint = {"host": "127.0.0.1", "port": port, "url": f"http://127.0.0.1:{port}"}
+    return LaunchPreview(
+        command_kind="dashboard",
+        label="Unit dashboard",
+        command_preview=tuple(argv),
+        replay_command=tuple(argv),
+        command_meta=meta,
+        launch_kind="service",
+        persistent_output_required=False,
+        permission_state="approved",
+        dry_run_status="passed",
+        output_root=None,
+        expected_outputs=(),
+        service_endpoint=endpoint,
+        input_artifact_ids=input_artifact_ids,
+        leak_scan_status="not_required",
+    )
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
 
 
 def _evaluate_script(*, exit_code: int = 0, write_outputs: bool = True) -> str:
@@ -196,6 +229,47 @@ def test_long_running_output_is_tailed_and_cancel_records_cancelled(tmp_path: Pa
     cancelled = handle.cancel()
     assert cancelled.reservation_status == "cancelled"
     assert cancelled.execution_status == "cancelled"
+
+
+def test_dashboard_service_launch_records_health_endpoint_and_stop_state(
+    tmp_path: Path,
+) -> None:
+    artifact_root = tmp_path / "artifacts" / "evaluation"
+    port = _free_port()
+    argv = [
+        sys.executable,
+        "-m",
+        "http.server",
+        str(port),
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        str(tmp_path),
+    ]
+    runner = StepRunner(artifact_root, journal_staleness_sec=0, cancel_grace_sec=0.1)
+
+    handle = runner.launch_service(
+        _service_preview(port, argv),
+        launch_id="ui_launch_dashboard_service",
+    )
+    running = handle.state
+
+    assert running.launch_kind == "service"
+    assert running.service_endpoint == {
+        "host": "127.0.0.1",
+        "port": port,
+        "url": f"http://127.0.0.1:{port}",
+    }
+    assert running.service_health["status"] == "healthy"
+    assert running.produced_output_root is None
+    assert running.to_payload()["output_root"] is None
+    assert running.to_payload()["expected_outputs"] == []
+
+    stopped = runner.stop_service(running.launch_id, handle=handle)
+    assert stopped.reservation_status == "cancelled"
+    assert stopped.execution_status == "cancelled"
+    assert stopped.service_stop_state == "stopped"
+    assert stopped.service_health["status"] == "stopped"
 
 
 def test_axis1_blocks_second_ui_launch_before_popen(tmp_path: Path) -> None:
@@ -433,6 +507,43 @@ def test_browser_reads_new_latest_state_and_legacy_launch_audits(tmp_path: Path)
     audit_ids = {record.audit_id for record in view.launch_records}
 
     assert {"ui_launch_legacy", "ui_launch_latest"} <= audit_ids
+
+
+def test_browser_service_launch_records_use_endpoint_not_output_checklist(
+    tmp_path: Path,
+) -> None:
+    artifact_root = tmp_path / "artifacts" / "discovery"
+    run_dir = artifact_root / "service-record-run"
+    run_dir.mkdir(parents=True)
+    (run_dir / "run_summary.json").write_text(
+        json.dumps({"run_dir": str(run_dir)}), encoding="utf-8"
+    )
+    port = _free_port()
+
+    StepRunner(artifact_root, journal_staleness_sec=0).reserve_launch(
+        _service_preview(
+            port,
+            [sys.executable, "-m", "http.server", str(port)],
+            input_artifact_ids=(str(run_dir),),
+        ),
+        launch_id="ui_launch_dashboard_record",
+    )
+
+    view = ops_throughput_view(load_discovery_run(run_dir))
+    assert view is not None
+    record = next(
+        record
+        for record in view.launch_records
+        if record.audit_id == "ui_launch_dashboard_record"
+    )
+    assert record.launch_kind == "service"
+    assert record.output_root is None
+    assert record.expected_outputs == ()
+    assert record.service_endpoint == {
+        "host": "127.0.0.1",
+        "port": port,
+        "url": f"http://127.0.0.1:{port}",
+    }
 
 
 def test_promotion_aware_preview_and_stdout_are_redacted(tmp_path: Path) -> None:

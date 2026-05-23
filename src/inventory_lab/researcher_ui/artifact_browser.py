@@ -928,6 +928,8 @@ def _launch_records_for_ops(
         command_meta = payload.get("command_meta")
         meta = command_meta if isinstance(command_meta, Mapping) else {}
         service_endpoint = payload.get("service_endpoint")
+        launch_kind = _str_or_none(payload.get("launch_kind") or meta.get("launch_kind"))
+        is_service = launch_kind == "service"
         records.append(
             OpsLaunchRecord(
                 source_name=artifact.name,
@@ -943,16 +945,20 @@ def _launch_records_for_ops(
                 permission_state=str(payload.get("permission_state") or "unknown"),
                 dry_run_status=str(payload.get("dry_run_status") or "unknown"),
                 execution_status=str(payload.get("execution_status") or "unknown"),
-                output_root=_str_or_none(
-                    _first_present(
-                        payload.get("output_root"),
-                        payload.get("produced_output_root"),
-                        payload.get("intended_output_root"),
+                output_root=(
+                    None
+                    if is_service
+                    else _str_or_none(
+                        _first_present(
+                            payload.get("output_root"),
+                            payload.get("produced_output_root"),
+                            payload.get("intended_output_root"),
+                        )
                     )
                 ),
-                expected_outputs=tuple(_strings(expected_outputs)),
+                expected_outputs=() if is_service else tuple(_strings(expected_outputs)),
                 replay_command=tuple(_strings(replay_command)),
-                launch_kind=_str_or_none(payload.get("launch_kind") or meta.get("launch_kind")),
+                launch_kind=launch_kind,
                 service_endpoint=(
                     dict(service_endpoint) if isinstance(service_endpoint, Mapping) else None
                 ),
@@ -1789,6 +1795,14 @@ def _ui_launch_state_matches_run(path: Path, run_dir: Path) -> bool:
             continue
         if Path(value).resolve(strict=False) == run_resolved:
             return True
+    if payload.get("launch_kind") == "service":
+        input_ids = payload.get("input_artifact_ids")
+        if isinstance(input_ids, list):
+            for value in input_ids:
+                if not isinstance(value, str) or not value:
+                    continue
+                if Path(value).resolve(strict=False) == run_resolved:
+                    return True
     return False
 
 

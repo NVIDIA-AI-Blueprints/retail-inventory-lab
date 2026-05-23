@@ -291,6 +291,35 @@ def test_dashboard_preview_validates_dashboard_artifacts(tmp_path: Path) -> None
     assert incomplete.dry_run_status == "failed"
     assert complete.dry_run_status == "passed"
     assert complete.command_preview[-2:] == ("--port", "8052")
+    assert complete.launch_kind == "service"
+    assert complete.output_root is None
+    assert complete.expected_outputs == ()
+    assert complete.service_endpoint == {
+        "host": "127.0.0.1",
+        "port": 8052,
+        "url": "http://127.0.0.1:8052",
+    }
+
+
+def test_held_out_discover_run_preview_uses_promotion_redaction(
+    tmp_path: Path,
+) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    output = tmp_path / "discovery" / "held-out"
+
+    preview = build_discover_run_preview(
+        config_path,
+        output=output,
+        gate="held_out_promotion",
+        single_gate=True,
+        promotion_redaction=True,
+    )
+
+    assert preview.dry_run_status == "passed"
+    assert "held_out_promotion" in preview.command_preview
+    assert "--single-gate" in preview.command_preview
+    assert preview.redaction_summary["promotion_context"] is True
+    assert preview.leak_scan_status == "passed"
 
 
 def test_discover_promote_preview_checks_candidate_store(tmp_path: Path) -> None:

@@ -122,11 +122,24 @@ preview must not inject `--max-candidates 100`, `--max-workers 1`, or
 `--resume`; an `evaluate` preview must include `--output-dir` because it is the
 durable artifact root for a batch command.
 
+The held-out promotion runner card is a blueprint-level redaction override on
+`discover-run`: it pins `--gate held_out_promotion --single-gate`, renders the
+display `command_preview` through the promotion redactor, and leak-scans hidden
+promotion seed IDs before launch. This does not change the generic
+`discover-run` command metadata or any simulator semantics.
+
 `discover-promote --allow-blocked` is launch metadata and exit-behavior only. It
 may allow a blocked package-writing process to exit zero, but it cannot change
 promotion eligibility, approval, or champion status. The UI preview builder must
 reject `candidate_node_id == "auto"`; promotion selection must come from the
 resolver-backed selected node id.
+
+`discover-human-decision --decision accepted` requires explicit reviewer
+confirmation in the UI in addition to reviewer and rationale fields. The runner
+persists a non-interactive human decision confirmation event with reviewer,
+rationale, decision, selected candidate ID, and `permission_state:
+explicit_human_decision`; this event is audit provenance only and does not
+replace the typed `human_decision_record` artifact.
 
 ### Preview Rendering Surfaces
 
@@ -258,6 +271,14 @@ Each reservation contains:
 
 The registry also contains `index/by_intended_output/<sha256>.json` axis-1 UI
 reservation locks keyed by intended output root.
+
+Approved dashboard launches use the same registry with `launch_kind=service`.
+Service latest-state records carry `service_endpoint`, `service_health`,
+`service_stop_state`, PID/process metadata, stdout/stderr tails, and explicit
+stop events. They set `output_root` to `null`, keep `expected_outputs` empty,
+and do not run the batch expected-output checklist. Service endpoint collision
+locks live under `index/by_service_endpoint/<sha256>.json`; stopping a service
+sets `service_stop_state=stopped` and releases the endpoint lock.
 
 The reservation lifecycle is:
 
