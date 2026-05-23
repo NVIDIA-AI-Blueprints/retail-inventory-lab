@@ -2,15 +2,15 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 0 - UI Launch Contract And Preview Parity
+**Current Phase:** Phase 1 - Artifact-Grounded Blueprint And Prerequisite Resolver
 
 **Status:** pending
 
-**Next Phase:** Phase 1 - Artifact-Grounded Blueprint And Prerequisite Resolver
+**Next Phase:** Phase 2 - Persistent Step Runner And Audit Lifecycle
 
-**Approval Gate:** This plan is ready for `/implement-whole-plan`. Implementation
-starts at Phase 0 and proceeds sequentially only after each phase passes its
-finish-phase validation.
+**Approval Gate:** Approved only for the parent `implement-whole-plan`
+coordinator after the Phase 0 checkpoint. The Phase 0 sub-agent must not start
+Phase 1.
 
 This roadmap replaces the completed TS1 discovery repair roadmap. It is the
 self-contained executable implementation contract for the Discovery Loop Console
@@ -180,7 +180,7 @@ simulated success paths to satisfy the plan.
 **Goal:** Make every launchable discovery-console command explicit in the UI
 contract and preview layer before adding execution.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

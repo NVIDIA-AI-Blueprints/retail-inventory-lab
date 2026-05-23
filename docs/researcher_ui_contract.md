@@ -66,12 +66,80 @@ Allowed future launch commands are limited to documented CLI workflows:
 
 - `inventory-lab evaluate`
 - `inventory-lab dashboard`
+- `inventory-lab discover-baseline`
 - `inventory-lab discover-evaluate`
+- `inventory-lab discover-review`
+- `inventory-lab discover-suggest`
+- `inventory-lab discover-plan-candidates`
+- `inventory-lab discover-implement-candidate`
 - `inventory-lab discover-run`
+- `inventory-lab discover-analyze`
+- `inventory-lab discover-human-decision`
 - `inventory-lab discover-promote`
+
+`inventory-lab discover-select-candidate` is resolver-backed. The UI may render
+and audit a resolver preview, but it is not a normal artifact-producing launch
+and captured stdout is not promotion-selection truth. A UI promotion launch must
+use a typed resolver selection event or a future durable CLI artifact contract.
 
 The UI must not add new simulator, reward, cost, transition, demand, lead-time,
 rationing, or KPI semantics around those commands.
+
+The UI must render commands as argv lists through the documented CLI surface. It
+must not add UI-only CLI flags such as `--launched-by-ui`.
+
+### Phase 4 Launch Command Metadata
+
+Every preview is backed by typed `command_meta` and exactly one preview builder.
+`launch_kind=batch` previews require a durable `output_root`; service previews
+require `service_endpoint`; resolver-only previews must not declare an artifact
+output root. `interactive_allowed=false` means the preview builder must reject
+any rendered `--interactive` flag.
+
+| command_kind | launch_kind | NAT | OpenCode | INF key | workflow config | promotion redaction | interactive_allowed | persistent output | allow_blocked | OutputCheck identifiers |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `evaluate` | `batch` | no | no | no | no | no | false | yes | no | `evaluation_summary`, `evaluation_episodes`, `evaluation_node_sku_kpis`, `evaluation_manifest` |
+| `dashboard` | `service` | no | no | no | no | no | false | no | no | `dashboard_ready_artifacts` |
+| `discover-baseline` | `batch` | no | no | no | no | no | false | yes | no | `baseline_evidence_pack`, `baseline_score`, `baseline_resolved_configs` |
+| `discover-evaluate` | `batch` | no | no | no | no | no | false | yes | no | `discovery_score`, `candidate_record`, `resolved_config` |
+| `discover-review` | `batch` | no | no | no | no | no | false | yes | no | `review_record` |
+| `discover-suggest` | `batch` | yes | no | yes | yes | no | false | yes | no | `idea_index`, `nat_trace` |
+| `discover-plan-candidates` | `batch` | yes | no | yes | yes | no | false | yes | no | `selector_decision`, `context_pack`, `task_packet`, `nat_trace` |
+| `discover-implement-candidate` | `batch` | yes | yes | yes | yes | no | false | yes | no | `opencode_run_record`, `implementation_handoff`, `review_record`, `discovery_score`, `nat_trace` |
+| `discover-run` | `batch` | yes | yes | yes | yes | no | false | yes | no | `candidate_store`, `journal`, `experiment_tree`, `run_summary`, `throughput_summary` |
+| `discover-analyze` | `batch` | yes | no | yes | yes | no | false | yes | no | `analysis_summary`, `analysis_reports`, `analysis_evidence_pack`, `solution_database`, `nat_trace` |
+| `discover-human-decision` | `batch` | no | no | no | no | yes | false | yes | no | `human_decision_record`, `solution_database` |
+| `discover-select-candidate` | `resolver_only` | no | no | no | no | no | false | no | no | `resolver_selection_event` |
+| `discover-promote` | `batch` | yes | no | yes | yes | yes | false | yes | yes | `champion_review`, `champion_pr`, `nat_trace` |
+
+The terminal `discover-plan-candidates --interactive` workflow remains valid for
+operator shells only. UI previews must not render `--interactive`; they must use
+explicit selected `--idea-id` values or a resolver-backed selection surface.
+
+Optional CLI flags are omitted unless the user explicitly overrides them or a
+blueprint safety requirement sets them. For example, a default `discover-run`
+preview must not inject `--max-candidates 100`, `--max-workers 1`, or
+`--resume`; an `evaluate` preview must include `--output-dir` because it is the
+durable artifact root for a batch command.
+
+`discover-promote --allow-blocked` is launch metadata and exit-behavior only. It
+may allow a blocked package-writing process to exit zero, but it cannot change
+promotion eligibility, approval, or champion status. The UI preview builder must
+reject `candidate_node_id == "auto"`; promotion selection must come from the
+resolver-backed selected node id.
+
+### Preview Rendering Surfaces
+
+Each preview has two command surfaces:
+
+- `command_preview`: display argv rendered through `redact_for_ui`. Commands
+  requiring promotion redaction must also pass a hidden-seed leak scan before
+  the preview can pass dry-run validation.
+- `replay_command`: sealed argv retained in audit and reservation payloads for
+  exact replay. It may contain values redacted from `command_preview`.
+
+Redaction metadata is explicit: `redaction_applied`, `redaction_summary`, and
+`leak_scan_status` (`not_required`, `not_available`, `passed`, or `failed`).
 
 ## Seed-Split Visibility
 
@@ -124,8 +192,30 @@ Minimum `ui_launch_request` fields:
   "actor": "local_user_or_service_identity",
   "requested_at": "ISO-8601 UTC",
   "permission_state": "preview_only|approved|denied",
-  "command_kind": "evaluate|dashboard|discover-evaluate|discover-run|discover-promote",
+  "command_kind": "evaluate|dashboard|discover-baseline|discover-evaluate|discover-review|discover-suggest|discover-plan-candidates|discover-implement-candidate|discover-run|discover-analyze|discover-human-decision|discover-select-candidate|discover-promote",
   "command_preview": ["inventory-lab", "discover-run", "..."],
+  "replay_command": ["inventory-lab", "discover-run", "..."],
+  "command_meta": {
+    "requires_nat_credentials": false,
+    "requires_opencode_binary": false,
+    "requires_inf_key": false,
+    "requires_workflow_config": false,
+    "requires_promotion_redaction": false,
+    "interactive_allowed": false,
+    "launch_kind": "batch|service|resolver_only",
+    "persistent_output_required": true,
+    "allow_blocked_supported": false,
+    "output_checks": []
+  },
+  "launch_kind": "batch|service|resolver_only",
+  "interactive_allowed": false,
+  "persistent_output_required": true,
+  "allow_blocked": false,
+  "allow_blocked_supported": false,
+  "service_endpoint": null,
+  "redaction_applied": false,
+  "redaction_summary": {},
+  "leak_scan_status": "not_required|not_available|passed|failed",
   "input_artifact_ids": [],
   "config_snapshot_path": null,
   "config_snapshot_sha256": null,
@@ -139,6 +229,10 @@ Minimum `ui_launch_request` fields:
   "completed_at": null
 }
 ```
+
+Schema additions are additive. Browser and ops readers must tolerate older
+records that do not yet include `replay_command`, `command_meta`,
+`service_endpoint`, `allow_blocked`, or redaction fields.
 
 Minimum `agent_action_card` fields:
 
@@ -238,11 +332,12 @@ but it cannot approve them or convert them into simulator behavior.
 
 ## Validation For Phase 0
 
-Phase 0 validation is documentation-only unless code changes are introduced.
-Minimum closeout evidence:
+Phase 0 validation covers the launch contract, preview builders, audit/browser
+compatibility, CLI smoke coverage, and discovery-doc guardrails. Minimum
+closeout evidence:
 
-- Run `uv run python scripts/check_discovery_docs.py` after restoring durable
-  discovery anchors in `PLAN.md`.
-- Run targeted searches for the artifact names listed in this contract and the
-  existing dashboard loader paths under `src/inventory_lab/dashboard/`.
-- Confirm `docs/README.md`, `README.md`, and `PLAN.md` link to this contract.
+- Run `uv run python -m pytest tests/smoke/test_launch_preview.py tests/smoke/test_cli.py tests/smoke/test_artifact_browser.py tests/unit/researcher_ui/test_launch_preview_commands.py -q`.
+- Run `uv run python scripts/check_discovery_docs.py`.
+- Confirm README, operations docs, this contract, browser audit readers, and
+  preview code agree on `command_kind`, `launch_kind`, `service_endpoint`,
+  `allow_blocked`, `interactive_allowed`, redaction fields, and audit schema.

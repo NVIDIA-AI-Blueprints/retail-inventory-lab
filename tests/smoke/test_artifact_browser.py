@@ -882,6 +882,13 @@ def test_ops_throughput_view_links_runtime_hardware_and_model_telemetry(
             "permission_state": "preview_only",
             "command_kind": "discover-run",
             "command_preview": ["uv", "run", "inventory-lab", "discover-run", "config.yaml"],
+            "replay_command": ["uv", "run", "inventory-lab", "discover-run", "config.yaml"],
+            "launch_kind": "batch",
+            "interactive_allowed": False,
+            "persistent_output_required": True,
+            "allow_blocked": False,
+            "redaction_applied": False,
+            "leak_scan_status": "not_required",
             "input_artifact_ids": ["run_summary.json"],
             "config_snapshot_path": "config.yaml",
             "config_snapshot_sha256": "abc123",
@@ -915,6 +922,11 @@ def test_ops_throughput_view_links_runtime_hardware_and_model_telemetry(
     assert len(view.launch_records) == 1
     assert view.launch_records[0].permission_state == "preview_only"
     assert view.launch_records[0].execution_status == "not_started"
+    assert view.launch_records[0].launch_kind == "batch"
+    assert view.launch_records[0].interactive_allowed is False
+    assert view.launch_records[0].allow_blocked is False
+    assert view.launch_records[0].redaction_applied is False
+    assert view.launch_records[0].leak_scan_status == "not_required"
     assert view.launch_records[0].expected_outputs == (
         "candidate_store.json",
         "throughput_summary.json",

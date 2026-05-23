@@ -76,6 +76,8 @@ uv run inventory-lab discover-suggest configs/discovery/baseline.yaml \
   --baseline-pack artifacts/discovery/<run_id>/baseline/baseline_evidence_pack.json \
   --nat-workflow-config configs/discovery/nat/suggest.yaml
 
+# --interactive is terminal-only. UI launch previews use explicit --idea-id
+# selections and must reject terminal interactive mode.
 uv run inventory-lab discover-plan-candidates configs/discovery/baseline.yaml \
   --run-dir artifacts/discovery/<run_id> \
   --baseline-pack artifacts/discovery/<run_id>/baseline/baseline_evidence_pack.json \
@@ -151,6 +153,8 @@ uv run inventory-lab discover-analyze artifacts/discovery/<run_id> \
   --all-evaluated \
   --nat-workflow-config configs/discovery/nat/analyze.yaml
 
+# Terminal shell capture only; UI promotion selection must come from the
+# resolver-backed selection event, not captured stdout.
 DISCOVERY_CANDIDATE_NODE_ID=$(uv run inventory-lab discover-select-candidate \
   artifacts/discovery/<run_id> \
   --eligibility promotion-reviewed \

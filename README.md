@@ -354,7 +354,8 @@ uv run inventory-lab discover-suggest \
   --baseline-pack artifacts/discovery/ts1_run/baseline/baseline_evidence_pack.json \
   --nat-workflow-config configs/discovery/nat/suggest.yaml
 
-# Ask NAT to select ideas and write prompt/task-packet artifacts.
+# Ask NAT to select ideas and write prompt/task-packet artifacts. --interactive
+# is terminal-only; UI previews use explicit --idea-id values instead.
 uv run inventory-lab discover-plan-candidates \
   configs/discovery/baseline.yaml \
   --run-dir artifacts/discovery/ts1_run \
@@ -442,7 +443,9 @@ uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
 # Inspect the bounded analysis context consumed by NAT.
 uv run python -c "import json; from pathlib import Path; p=Path('artifacts/discovery/ts1_run/analysis_evidence/analysis_evidence_pack.json'); d=json.loads(p.read_text()); print(d['evidence_pack_hash']); print(d['budget_report'])"
 
-# Select the single candidate with typed promotion-review eligibility.
+# Select the single candidate with typed promotion-review eligibility. This
+# shell capture is for terminal use only; UI promotion selection must use the
+# resolver-backed selection event rather than captured stdout as truth.
 DISCOVERY_CANDIDATE_NODE_ID=$(uv run inventory-lab discover-select-candidate \
   artifacts/discovery/ts1_run \
   --eligibility promotion-reviewed \
@@ -613,6 +616,8 @@ A typical researcher path through the repo:
      --baseline-pack artifacts/discovery/ts1_run/baseline/baseline_evidence_pack.json \
      --nat-workflow-config configs/discovery/nat/suggest.yaml
 
+   # --interactive is terminal-only. UI launch previews use explicit
+   # --idea-id selections and must reject terminal interactive mode.
    uv run inventory-lab discover-plan-candidates configs/discovery/baseline.yaml \
      --run-dir artifacts/discovery/ts1_run \
      --baseline-pack artifacts/discovery/ts1_run/baseline/baseline_evidence_pack.json \
@@ -678,6 +683,8 @@ A typical researcher path through the repo:
       --all-evaluated \
       --nat-workflow-config configs/discovery/nat/analyze.yaml
 
+    # Terminal shell capture only; UI promotion selection must come from the
+    # resolver-backed selection event, not captured stdout.
     DISCOVERY_CANDIDATE_NODE_ID=$(uv run inventory-lab discover-select-candidate \
       artifacts/discovery/ts1_run \
       --eligibility promotion-reviewed \

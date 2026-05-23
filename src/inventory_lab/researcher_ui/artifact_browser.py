@@ -8,7 +8,6 @@ policy ranking semantics.
 from __future__ import annotations
 
 import json
-import re
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -27,6 +26,7 @@ from inventory_lab.researcher_ui.launch_preview import (
     build_dashboard_preview,
     build_discover_promote_preview,
     build_discover_run_preview,
+    redact_for_ui,
 )
 
 ArtifactKind = Literal["json", "jsonl", "text", "binary"]
@@ -62,12 +62,6 @@ _SKIP_SCAN_DIRS = {
     "src",
     "tests",
 }
-_PROMOTION_NUMBER_RE = re.compile(r"(?<![0-9A-Za-z._-])\d{4,}(?![0-9A-Za-z._-])")
-_HIDDEN_PROMOTION_TOKEN_RE = re.compile(
-    r"(?i)\S*(?:hidden_promotion|hidden-stress|hidden_stress|promotion_hidden|stress_hidden)\S*"
-)
-
-
 @dataclass(frozen=True)
 class ArtifactIssue:
     """Non-fatal artifact diagnostic for display and tests."""
@@ -232,6 +226,13 @@ class OpsLaunchRecord:
     execution_status: str
     output_root: str | None = None
     expected_outputs: tuple[str, ...] = ()
+    replay_command: tuple[str, ...] = ()
+    launch_kind: str | None = None
+    service_endpoint: dict[str, Any] | None = None
+    allow_blocked: bool | None = None
+    interactive_allowed: bool | None = None
+    redaction_applied: bool | None = None
+    leak_scan_status: str | None = None
     started_at: str | None = None
     completed_at: str | None = None
 
@@ -902,7 +903,11 @@ def _launch_records_for_ops(
             continue
         payload = artifact.content if isinstance(artifact.content, Mapping) else {}
         command_preview = payload.get("command_preview")
+        replay_command = payload.get("replay_command")
         expected_outputs = payload.get("expected_outputs")
+        command_meta = payload.get("command_meta")
+        meta = command_meta if isinstance(command_meta, Mapping) else {}
+        service_endpoint = payload.get("service_endpoint")
         records.append(
             OpsLaunchRecord(
                 source_name=artifact.name,
@@ -916,6 +921,20 @@ def _launch_records_for_ops(
                 execution_status=str(payload.get("execution_status") or "unknown"),
                 output_root=_str_or_none(payload.get("output_root")),
                 expected_outputs=tuple(_strings(expected_outputs)),
+                replay_command=tuple(_strings(replay_command)),
+                launch_kind=_str_or_none(payload.get("launch_kind") or meta.get("launch_kind")),
+                service_endpoint=(
+                    dict(service_endpoint) if isinstance(service_endpoint, Mapping) else None
+                ),
+                allow_blocked=_bool_or_none(payload.get("allow_blocked")),
+                interactive_allowed=_bool_or_none(
+                    _first_present(
+                        payload.get("interactive_allowed"),
+                        meta.get("interactive_allowed"),
+                    )
+                ),
+                redaction_applied=_bool_or_none(payload.get("redaction_applied")),
+                leak_scan_status=_str_or_none(payload.get("leak_scan_status")),
                 started_at=_str_or_none(payload.get("started_at")),
                 completed_at=_str_or_none(payload.get("completed_at")),
             )
@@ -2157,68 +2176,6 @@ def _has_baseline_improvement(
     deltas = [candidate.baseline_delta]
     deltas.extend(node.baseline_delta for node in nodes)
     return any(delta is not None and delta < 0 for delta in deltas)
-
-
-def redact_for_ui(value: Any, *, promotion_context: bool = False) -> tuple[Any, bool]:
-    """Redact held-out promotion seed details from arbitrary artifact payloads."""
-
-    def walk(item: Any, in_promotion: bool) -> tuple[Any, bool]:
-        if isinstance(item, Mapping):
-            local_promotion = in_promotion or _mapping_is_promotion(item)
-            changed = False
-            redacted: dict[Any, Any] = {}
-            for key, nested in item.items():
-                key_text = str(key).lower()
-                if local_promotion and _is_sensitive_promotion_key(key_text):
-                    redacted[key] = "<hidden>"
-                    changed = True
-                    continue
-                child, child_changed = walk(nested, local_promotion)
-                redacted[key] = child
-                changed = changed or child_changed
-            return redacted, changed
-        if isinstance(item, list):
-            changed = False
-            values: list[Any] = []
-            for nested in item:
-                child, child_changed = walk(nested, in_promotion)
-                values.append(child)
-                changed = changed or child_changed
-            return values, changed
-        if isinstance(item, tuple):
-            changed = False
-            values = []
-            for nested in item:
-                child, child_changed = walk(nested, in_promotion)
-                values.append(child)
-                changed = changed or child_changed
-            return tuple(values), changed
-        if isinstance(item, str) and in_promotion:
-            redacted = _redact_promotion_string(item)
-            return redacted, redacted != item
-        return item, False
-
-    return walk(value, promotion_context)
-
-
-def _mapping_is_promotion(item: Mapping[Any, Any]) -> bool:
-    split = str(item.get("seed_split") or item.get("split") or "").lower()
-    if split == "promotion":
-        return True
-    visible = item.get("candidate_visible")
-    name = str(item.get("name") or item.get("seed_bundle") or "").lower()
-    return visible is False and "promotion" in name
-
-
-def _is_sensitive_promotion_key(key: str) -> bool:
-    if key in {"seed_split", "common_random_numbers", "candidate_visible"}:
-        return False
-    return "seed" in key or "stress" in key or key in {"scenario_path", "scenario_paths"}
-
-
-def _redact_promotion_string(value: str) -> str:
-    redacted = _HIDDEN_PROMOTION_TOKEN_RE.sub("<hidden>", value)
-    return _PROMOTION_NUMBER_RE.sub("<hidden-seed-id>", redacted)
 
 
 def _payload_for(artifacts: list[ArtifactPreview], name: str) -> Any | None:

@@ -179,7 +179,6 @@ def test_discover_run_preview_builds_preview_only_audit_record() -> None:
         "8",
         "--max-workers",
         "2",
-        "--resume",
         "--automation-level",
         "adaptive",
         "--wall-clock-budget-sec",
@@ -210,6 +209,12 @@ def test_discover_run_preview_builds_preview_only_audit_record() -> None:
     assert audit["dry_run_status"] == "passed"
     assert audit["execution_status"] == "not_started"
     assert audit["command_kind"] == "discover-run"
+    assert audit["launch_kind"] == "batch"
+    assert audit["interactive_allowed"] is False
+    assert audit["persistent_output_required"] is True
+    assert audit["replay_command"] == list(preview.replay_command)
+    assert audit["redaction_applied"] is False
+    assert audit["leak_scan_status"] == "not_required"
     assert audit["config_snapshot_sha256"] == preview.config_snapshot_sha256
 
 
