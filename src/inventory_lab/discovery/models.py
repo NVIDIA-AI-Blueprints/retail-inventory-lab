@@ -297,6 +297,11 @@ class CandidateMetadata(BaseModel):
     implementation_mechanism: str = "manual_candidate"
     training_config: dict[str, Any] | None = None
     training_config_path: str | None = None
+    training_experiment_path: str | None = None
+    training_evidence_tier: str | None = None
+    model_class: str | None = None
+    checkpoint_path: str | None = None
+    checkpoint_selection_metric: str | None = None
 
     @model_validator(mode="after")
     def mdp_changes_are_modeling_proposals(self) -> CandidateMetadata:
@@ -326,8 +331,16 @@ class CandidateRecord(BaseModel):
     mutation_scope: list[str]
     budgets: CandidateBudgets
     expected_device: str | None = None
+    model_class: str | None = None
     training_config_snapshot: str | None = None
+    training_config_hash: str | None = None
+    training_evidence_tier: str | None = None
+    training_ranking_eligible: bool | None = None
+    training_budget: dict[str, Any] | None = None
+    selected_checkpoint_metric: dict[str, Any] | None = None
     checkpoint_path: str | None = None
+    checkpoint_hash: str | None = None
+    evaluation_score_path: str | None = None
     idea_ids: list[str] = Field(default_factory=list)
     selector_decision_id: str | None = None
     combination_plan_id: str | None = None

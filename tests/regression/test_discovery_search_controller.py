@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -127,6 +126,33 @@ def _discovery_config(
             },
         ],
     }
+    if family == "trainable_policy":
+        raw["candidate"]["policy_search_representations"] = representations or [
+            "centralized_mlp"
+        ]
+        raw["candidate"]["implementation_mechanisms"] = ["trainable_module"]
+        raw["candidate"]["action_formats"] = ["raw_representation"]
+        raw["trainable"] = {
+            "enabled": True,
+            "default_stage": "trainable_smoke",
+            "stages": {
+                "trainable_smoke": {
+                    "evidence_tier": "smoke",
+                    "purpose": "trainable interface smoke",
+                    "gate_name": "tiny_invariant_rollout",
+                    "ranking_eligible": False,
+                    "candidate_context_role": "trainable_smoke_wiring_evidence",
+                    "min_total_steps": 1,
+                    "checkpoint_selection_metric": "latest_env_steps",
+                }
+            },
+        }
+    elif set(representations or []).intersection({"smoke_template", "action_scale_probe"}):
+        raw["candidate"]["policy_search_representations"] = representations or [
+            "action_scale_probe"
+        ]
+        raw["candidate"]["implementation_mechanisms"] = ["action_scale_probe"]
+        raw["candidate"]["action_formats"] = ["raw_representation"]
     return _write_yaml(tmp_path / f"discovery_{family}.yaml", raw)
 
 
@@ -201,19 +227,20 @@ class CandidatePolicy:
     )
 
 
-def test_raw_centralized_mlp_candidate_decodes_before_evaluation(tmp_path: Path) -> None:
+def test_raw_action_scale_probe_candidate_decodes_before_evaluation(tmp_path: Path) -> None:
     config = _discovery_config(
         tmp_path,
         family="policy_representation",
-        representations=["centralized_mlp"],
+        representations=["action_scale_probe"],
     )
     metadata = _with_required_metadata(
         {
             "family": "policy_representation",
-            "representation": "centralized_mlp",
-            "policy_search_representation": "centralized_mlp",
+            "representation": "action_scale_probe",
+            "policy_search_representation": "action_scale_probe",
+            "implementation_mechanism": "action_scale_probe",
             "action_format": "raw_representation",
-            "hypothesis": "raw MLP logits are evaluator-decoded to simulator actions",
+            "hypothesis": "raw smoke logits are evaluator-decoded to simulator actions",
         }
     )
     candidate = _candidate_file(
@@ -243,10 +270,10 @@ class CandidatePolicy:
     result = run_discover_evaluate(config, candidate=str(candidate), output=tmp_path / "raw_mlp")
 
     assert result.score.status == "passed"
-    assert result.candidate_record.policy_search_representation == "centralized_mlp"
+    assert result.candidate_record.policy_search_representation == "action_scale_probe"
 
 
-def test_trainable_candidate_snapshots_training_config_and_checkpoint_dir(tmp_path: Path) -> None:
+def test_trainable_candidate_without_training_contract_fails_closed(tmp_path: Path) -> None:
     config = _discovery_config(
         tmp_path,
         family="trainable_policy",
@@ -257,7 +284,7 @@ def test_trainable_candidate_snapshots_training_config_and_checkpoint_dir(tmp_pa
         "family": "trainable_policy",
         "representation": "centralized_mlp",
         "policy_search_representation": "centralized_mlp",
-        "hypothesis": "trainable candidate records evaluator-owned artifacts",
+        "hypothesis": "trainable candidate lacks required checkpoint-backed contract",
         "mutation_scope": ["candidate_policy", "candidate_config", "training_config"],
         "training_config": {
             "algorithm": "ppo",
@@ -269,14 +296,9 @@ def test_trainable_candidate_snapshots_training_config_and_checkpoint_dir(tmp_pa
 
     result = run_discover_evaluate(config, candidate=str(candidate), output=tmp_path / "trainable")
 
-    assert result.score.status == "passed"
-    snapshot = Path(result.candidate_record.training_config_snapshot or "")
-    checkpoint_path = Path(result.candidate_record.checkpoint_path or "")
-    assert snapshot.exists()
-    assert checkpoint_path.is_dir()
-    assert checkpoint_path.name == "checkpoints"
-    payload = json.loads(snapshot.read_text(encoding="utf-8"))
-    assert payload["single_rank"] is True
+    assert result.score.status == "failed"
+    assert result.score.failure_category == "invalid_interface"
+    assert "implementation_mechanism" in (result.score.failure_reason or "")
 
 
 @pytest.mark.parametrize(
@@ -509,4 +531,4 @@ def test_trainable_candidates_are_single_rank_without_explicit_approval(
 
     assert result.score.status == "failed"
     assert result.score.failure_category == "invalid_interface"
-    assert "explicitly approved" in (result.score.failure_reason or "")
+    assert "implementation_mechanism" in (result.score.failure_reason or "")

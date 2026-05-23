@@ -48,6 +48,7 @@ DiscoveryGateKind = Literal[
 ]
 AutomationLevel = Literal["manual", "assisted", "adaptive"]
 GateExecutionMode = Literal["cascade", "single_gate"]
+TrainableEvidenceTier = Literal["smoke", "ranking", "promotion"]
 
 _PROMOTION_PERMISSION_FIELDS = (
     "allow_hidden_promotion_gates",
@@ -615,6 +616,87 @@ class DiscoveryScoringConfig(BaseModel):
         return normalized
 
 
+class DiscoveryTrainableStageConfig(BaseModel):
+    """Training evidence tier for checkpoint-backed discovery candidates.
+
+    These fields classify training evidence and checkpoint selection only. They
+    do not alter simulator transition, reward, cost, KPI, rollout, graph, or
+    seed semantics.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    evidence_tier: TrainableEvidenceTier
+    purpose: str
+    gate_name: str
+    ranking_eligible: bool
+    candidate_context_role: str
+    max_wall_clock_sec: float | None = None
+    min_total_steps: int = 1
+    checkpoint_selection_metric: Literal["latest_env_steps", "min_eval_mean_cost"] = (
+        "latest_env_steps"
+    )
+
+    @field_validator("purpose", "gate_name", "candidate_context_role")
+    @classmethod
+    def text_fields_non_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("trainable stage text fields must not be empty")
+        return value
+
+    @field_validator("max_wall_clock_sec")
+    @classmethod
+    def max_wall_clock_positive(cls, value: float | None) -> float | None:
+        if value is not None and value <= 0:
+            raise ValueError("max_wall_clock_sec must be positive when set")
+        return value
+
+    @field_validator("min_total_steps")
+    @classmethod
+    def min_total_steps_positive(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("min_total_steps must be positive")
+        return value
+
+    @model_validator(mode="after")
+    def ranking_flag_matches_tier(self) -> DiscoveryTrainableStageConfig:
+        if self.evidence_tier == "smoke" and self.ranking_eligible:
+            raise ValueError("smoke trainable stages cannot be ranking_eligible")
+        if self.evidence_tier in {"ranking", "promotion"} and not self.ranking_eligible:
+            raise ValueError(
+                "ranking and promotion trainable stages must be ranking_eligible"
+            )
+        return self
+
+
+class DiscoveryTrainableConfig(BaseModel):
+    """Trainable-candidate stage configuration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    default_stage: str = "trainable_smoke"
+    stages: dict[str, DiscoveryTrainableStageConfig] = Field(default_factory=dict)
+
+    @field_validator("default_stage")
+    @classmethod
+    def default_stage_non_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("trainable.default_stage must not be empty")
+        return value
+
+    @model_validator(mode="after")
+    def default_stage_exists_when_enabled(self) -> DiscoveryTrainableConfig:
+        if self.enabled:
+            if not self.stages:
+                raise ValueError("trainable.enabled requires at least one stage")
+            if self.default_stage not in self.stages:
+                raise ValueError(
+                    "trainable.default_stage must name a configured stage when enabled"
+                )
+        return self
+
+
 class DiscoveryCascadeConfig(BaseModel):
     """Progressive gate escalation settings."""
 
@@ -773,6 +855,7 @@ class DiscoveryConfig(BaseModel):
     gates: list[DiscoveryGateConfig]
     cascade: DiscoveryCascadeConfig = Field(default_factory=DiscoveryCascadeConfig)
     scoring: DiscoveryScoringConfig = Field(default_factory=DiscoveryScoringConfig)
+    trainable: DiscoveryTrainableConfig = Field(default_factory=DiscoveryTrainableConfig)
     automation: DiscoveryAutomationConfig = Field(default_factory=DiscoveryAutomationConfig)
     context_budgets: dict[str, DiscoveryContextBudgetConfig] = Field(
         default_factory=_default_context_budgets
@@ -887,5 +970,8 @@ __all__ = [
     "DiscoverySeedBundleConfig",
     "DiscoverySeedsConfig",
     "DiscoveryTargetConfig",
+    "DiscoveryTrainableConfig",
+    "DiscoveryTrainableStageConfig",
     "SeedSplit",
+    "TrainableEvidenceTier",
 ]

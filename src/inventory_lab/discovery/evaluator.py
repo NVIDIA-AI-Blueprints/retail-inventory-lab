@@ -24,6 +24,7 @@ from inventory_lab.config.discovery import (
     DiscoveryConfig,
     DiscoveryGateConfig,
     DiscoverySeedBundleConfig,
+    DiscoveryTrainableStageConfig,
     GateExecutionMode,
 )
 from inventory_lab.config.experiment import ExperimentConfig, load_experiment
@@ -104,7 +105,17 @@ class TrainableCandidateArtifacts:
     """Evaluator-owned artifact paths for trainable candidates."""
 
     training_config_snapshot: Path
+    training_config_hash: str
     checkpoint_dir: Path
+    checkpoint_path: Path
+    checkpoint_hash: str
+    training_curve_path: Path
+    training_stage_path: Path
+    training_budget: dict[str, Any]
+    selected_checkpoint_metric: dict[str, Any]
+    model_class: str
+    training_evidence_tier: str
+    training_ranking_eligible: bool
 
 
 @dataclass(frozen=True)
@@ -114,6 +125,68 @@ class _ActionDecodeSettings:
     method: NonNegativityMethod
     scale: float
     round_to_int: bool
+
+
+class _CheckpointBackedMLPCandidate:
+    """Direct-candidate adapter for evaluator-loaded MLP checkpoints."""
+
+    family = "trainable_policy"
+
+    def __init__(
+        self,
+        *,
+        checkpoint_path: Path,
+        experiment_config: ExperimentConfig,
+        graph: Any,
+        device: str,
+    ) -> None:
+        from inventory_lab.envs.observations import ObservationConfig, compute_obs_dim
+        from inventory_lab.policies.mlp_policy import MLPPolicy
+        from inventory_lab.training.rollout_buffer import RunningMeanStd
+
+        obs_config = ObservationConfig(
+            episode_length=experiment_config.simulator.episode_horizon
+        )
+        obs_dim = compute_obs_dim(graph, obs_config)
+        policy_cfg = experiment_config.training.policy
+        self._policy = MLPPolicy(
+            obs_dim=obs_dim,
+            action_dim=graph.num_actions,
+            hidden_sizes=policy_cfg.hidden_sizes,
+            activation=policy_cfg.activation,
+        ).to(device)
+        try:
+            checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
+            self._policy.load_state_dict(checkpoint["policy_state_dict"])
+        except Exception as exc:
+            raise CandidateExecutionError(
+                "invalid_interface",
+                "checkpoint-backed policy load failed: "
+                f"{type(exc).__name__}: {exc}",
+            ) from exc
+        self._policy.eval()
+        self._obs_normalizer: RunningMeanStd | None = None
+        if "obs_normalizer" in checkpoint:
+            normalizer = checkpoint["obs_normalizer"]
+            self._obs_normalizer = RunningMeanStd(
+                shape=tuple(normalizer["mean"].shape),
+                device=device,
+            )
+            self._obs_normalizer.mean = normalizer["mean"].to(device)
+            self._obs_normalizer.var = normalizer["var"].to(device)
+            self._obs_normalizer.count = normalizer["count"].to(device)
+
+    def reset(self, *, batch_size: int, device: str) -> None:
+        self._batch_size = batch_size
+        self._device = device
+
+    @torch.no_grad()
+    def act(self, observation: torch.Tensor, context: CandidateContext) -> torch.Tensor:
+        obs = observation
+        if self._obs_normalizer is not None:
+            obs = self._obs_normalizer.normalize(obs).clamp(-10.0, 10.0)
+        action_mean, _value = self._policy(obs)
+        return action_mean
 
 
 def run_discover_evaluate(
@@ -237,11 +310,17 @@ def run_discover_evaluate(
                 metadata=metadata_payload,
                 discovery_config=discovery_config,
             )
-        trainable_artifacts = _prepare_trainable_candidate_artifacts(
-            candidate_metadata,
-            run_dir,
-            candidate_id,
-            candidate,
+        loaded_candidate, trainable_artifacts = _materialize_trainable_candidate(
+            candidate_metadata=candidate_metadata,
+            discovery_config=discovery_config,
+            selected_gate=selected_gate,
+            experiment_config=experiment_config,
+            loaded_candidate=loaded_candidate,
+            run_dir=run_dir,
+            candidate_id=candidate_id,
+            candidate=candidate,
+            graph=graph,
+            device=device,
         )
         _smoke_candidate_interface(
             loaded_candidate,
@@ -647,6 +726,12 @@ def _default_compute_config_path() -> Path:
     from inventory_lab.config.compute import find_repo_root
 
     return find_repo_root(Path(__file__)) / DEFAULT_COMPUTE_CONFIG_PATH
+
+
+def _repo_root() -> Path:
+    from inventory_lab.config.compute import find_repo_root
+
+    return find_repo_root(Path(__file__))
 
 
 def load_discovery_config(
@@ -1259,6 +1344,41 @@ def _validate_candidate_metadata(
                 "trainable candidates are single-rank only unless multi-node candidate "
                 "training is explicitly approved",
             )
+        if candidate_metadata.implementation_mechanism not in {
+            "trainable_module",
+            "trained_checkpoint",
+        }:
+            raise CandidateExecutionError(
+                "invalid_interface",
+                "trainable_policy candidates require implementation_mechanism "
+                "'trainable_module' or 'trained_checkpoint'",
+            )
+        if candidate_metadata.action_format != "raw_representation":
+            raise CandidateExecutionError(
+                "invalid_interface",
+                "trainable_policy candidates must declare action_format='raw_representation'",
+            )
+        if not candidate_metadata.model_class:
+            raise CandidateExecutionError(
+                "invalid_interface",
+                "trainable_policy candidates must declare model_class",
+            )
+        if (
+            candidate_metadata.implementation_mechanism == "trainable_module"
+            and not candidate_metadata.training_experiment_path
+        ):
+            raise CandidateExecutionError(
+                "invalid_interface",
+                "trainable_module candidates must declare training_experiment_path",
+            )
+        if (
+            candidate_metadata.implementation_mechanism == "trained_checkpoint"
+            and not candidate_metadata.checkpoint_path
+        ):
+            raise CandidateExecutionError(
+                "invalid_interface",
+                "trained_checkpoint candidates must declare checkpoint_path",
+            )
 
 
 def _metadata_extra(candidate_metadata: CandidateMetadata, key: str, default: Any) -> Any:
@@ -1267,33 +1387,385 @@ def _metadata_extra(candidate_metadata: CandidateMetadata, key: str, default: An
     return candidate_metadata.model_extra.get(key, default)
 
 
-def _prepare_trainable_candidate_artifacts(
+def _materialize_trainable_candidate(
+    *,
     candidate_metadata: CandidateMetadata,
+    discovery_config: DiscoveryConfig,
+    selected_gate: DiscoveryGateConfig,
+    experiment_config: ExperimentConfig,
+    loaded_candidate: LoadedCandidate,
     run_dir: Path,
     candidate_id: str,
     candidate: str,
-) -> TrainableCandidateArtifacts | None:
+    graph: Any,
+    device: str,
+) -> tuple[LoadedCandidate, TrainableCandidateArtifacts | None]:
     if candidate_metadata.family != "trainable_policy":
-        return None
+        return loaded_candidate, None
+
+    if not discovery_config.trainable.enabled:
+        raise CandidateExecutionError(
+            "invalid_interface",
+            "trainable candidate received but discovery config trainable.enabled is false",
+        )
+    stage_name = (
+        candidate_metadata.training_evidence_tier
+        or discovery_config.trainable.default_stage
+    )
+    stage = discovery_config.trainable.stages.get(stage_name)
+    if stage is None:
+        raise CandidateExecutionError(
+            "invalid_interface",
+            f"trainable evidence tier {stage_name!r} is not configured",
+        )
+    if candidate_metadata.action_format != "raw_representation":
+        raise CandidateExecutionError(
+            "invalid_interface",
+            "trainable checkpoint-backed candidates must declare "
+            "action_format='raw_representation'",
+        )
 
     candidate_dir = run_dir / candidate_id
     checkpoint_dir = candidate_dir / "checkpoints"
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     snapshot_path = candidate_dir / "training_config_snapshot.json"
+    training_curve_path = candidate_dir / "training_curve.json"
+    training_stage_path = candidate_dir / "training_stage.json"
 
-    training_payload = candidate_metadata.training_config
-    if training_payload is None and candidate_metadata.training_config_path is not None:
-        training_payload = _load_training_config_payload(
-            Path(candidate_metadata.training_config_path),
-            candidate,
-        )
-    if training_payload is None:
-        training_payload = {}
-    _write_json(snapshot_path, training_payload)
-    return TrainableCandidateArtifacts(
-        training_config_snapshot=snapshot_path,
-        checkpoint_dir=checkpoint_dir,
+    model_class = candidate_metadata.model_class or "inventory_lab.policies.mlp_policy.MLPPolicy"
+    training_experiment_path = _resolve_training_experiment_path(
+        candidate_metadata,
+        candidate,
     )
+    training_payload = _training_snapshot_payload(
+        candidate_metadata,
+        training_experiment_path,
+        stage,
+    )
+    _write_json(snapshot_path, training_payload)
+    training_config_hash = _hash_file(snapshot_path)
+
+    try:
+        if candidate_metadata.implementation_mechanism == "trainable_module":
+            metrics = _run_real_training_stage(
+                training_experiment_path=training_experiment_path,
+                checkpoint_dir=checkpoint_dir,
+                stage=stage,
+            )
+            _write_json(training_curve_path, _training_curve_payload(metrics))
+            checkpoint_path, selected_metric = _select_training_checkpoint(
+                checkpoint_dir=checkpoint_dir,
+                training_curve_path=training_curve_path,
+                selection_metric=(
+                    candidate_metadata.checkpoint_selection_metric
+                    or stage.checkpoint_selection_metric
+                ),
+            )
+        elif candidate_metadata.implementation_mechanism == "trained_checkpoint":
+            checkpoint_path = _resolve_checkpoint_metadata_path(candidate_metadata, candidate)
+            _write_json(training_curve_path, {"schema_version": 1, "update_metrics": []})
+            selected_metric = _selected_metric_from_checkpoint(
+                checkpoint_path,
+                metric_name=(
+                    candidate_metadata.checkpoint_selection_metric
+                    or stage.checkpoint_selection_metric
+                ),
+            )
+        else:
+            raise CandidateExecutionError(
+                "invalid_interface",
+                "trainable candidates require implementation_mechanism "
+                "'trainable_module' or 'trained_checkpoint'",
+            )
+    except CandidateExecutionError:
+        raise
+    except BaseException as exc:
+        category = map_training_failure(exc)
+        _write_json(
+            candidate_dir / "training_failure.json",
+            {
+                "schema_version": 1,
+                "failure_category": category,
+                "failure_reason": f"{type(exc).__name__}: {exc}",
+            },
+        )
+        raise CandidateExecutionError(category, f"{type(exc).__name__}: {exc}") from exc
+
+    checkpoint_hash = _hash_file(checkpoint_path)
+    training_budget = _training_budget_payload(
+        training_experiment_path,
+        stage,
+    )
+    _write_json(
+        training_stage_path,
+        {
+            "schema_version": 1,
+            "candidate_id": candidate_id,
+            "entrypoint": "inventory_lab.run.run_train",
+            "training_command": _training_command(training_experiment_path, checkpoint_dir),
+            "training_config_snapshot": str(snapshot_path),
+            "training_config_hash": training_config_hash,
+            "checkpoint_dir": str(checkpoint_dir),
+            "selected_checkpoint_path": str(checkpoint_path),
+            "selected_checkpoint_hash": checkpoint_hash,
+            "training_curve_path": str(training_curve_path),
+            "training_budget": training_budget,
+            "selected_checkpoint_metric": selected_metric,
+            "model_class": model_class,
+            "training_evidence_tier": stage_name,
+            "training_ranking_eligible": stage.ranking_eligible,
+        },
+    )
+    checkpoint_policy = _CheckpointBackedMLPCandidate(
+        checkpoint_path=checkpoint_path,
+        experiment_config=experiment_config,
+        graph=graph,
+        device=device,
+    )
+    materialized = LoadedCandidate(
+        policy=checkpoint_policy,
+        metadata={
+            **loaded_candidate.metadata,
+            "checkpoint_path": str(checkpoint_path),
+            "checkpoint_hash": checkpoint_hash,
+            "training_config_hash": training_config_hash,
+            "training_evidence_tier": stage_name,
+            "training_ranking_eligible": stage.ranking_eligible,
+            "model_class": model_class,
+        },
+        source_kind=loaded_candidate.source_kind,
+        candidate_ref=loaded_candidate.candidate_ref,
+    )
+    return materialized, TrainableCandidateArtifacts(
+        training_config_snapshot=snapshot_path,
+        training_config_hash=training_config_hash,
+        checkpoint_dir=checkpoint_dir,
+        checkpoint_path=checkpoint_path,
+        checkpoint_hash=checkpoint_hash,
+        training_curve_path=training_curve_path,
+        training_stage_path=training_stage_path,
+        training_budget=training_budget,
+        selected_checkpoint_metric=selected_metric,
+        model_class=model_class,
+        training_evidence_tier=stage_name,
+        training_ranking_eligible=stage.ranking_eligible,
+    )
+
+
+def _resolve_training_experiment_path(
+    candidate_metadata: CandidateMetadata,
+    candidate: str,
+) -> Path:
+    raw = candidate_metadata.training_experiment_path
+    if candidate_metadata.implementation_mechanism == "trained_checkpoint":
+        raw = raw or candidate_metadata.training_config_path
+    if not raw:
+        if candidate_metadata.implementation_mechanism == "trainable_module":
+            raise CandidateExecutionError(
+                "invalid_interface",
+                "trainable_module candidates must declare training_experiment_path",
+            )
+        return Path("configs/experiments/ts1_experiment.yaml")
+    return _resolve_candidate_declared_path(
+        raw,
+        candidate,
+        field_name="training_experiment_path",
+    )
+
+
+def _resolve_checkpoint_metadata_path(
+    candidate_metadata: CandidateMetadata,
+    candidate: str,
+) -> Path:
+    if not candidate_metadata.checkpoint_path:
+        raise CandidateExecutionError(
+            "invalid_interface",
+            "trained_checkpoint candidates must declare checkpoint_path",
+        )
+    path = _resolve_candidate_declared_path(
+        candidate_metadata.checkpoint_path,
+        candidate,
+        field_name="checkpoint_path",
+    )
+    if not path.is_file():
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            f"checkpoint_path is not a readable file: {path}",
+        )
+    return path
+
+
+def _resolve_candidate_declared_path(raw: str, candidate: str, *, field_name: str) -> Path:
+    path = Path(raw)
+    if path.is_absolute() or ".." in path.parts:
+        raise CandidateExecutionError(
+            "forbidden_side_effect",
+            f"{field_name} must be a relative path without traversal",
+        )
+    candidates: list[Path] = []
+    candidate_path = Path(candidate)
+    if candidate_path.exists():
+        candidates.append(candidate_path.resolve().parent / path)
+    candidates.append(_repo_root() / path)
+    for item in candidates:
+        if item.exists():
+            return item.resolve()
+    raise CandidateExecutionError(
+        "invalid_interface",
+        f"{field_name} does not exist: {raw}",
+    )
+
+
+def _training_snapshot_payload(
+    candidate_metadata: CandidateMetadata,
+    training_experiment_path: Path,
+    stage: DiscoveryTrainableStageConfig,
+) -> dict[str, Any]:
+    experiment_payload = load_experiment(training_experiment_path).model_dump(mode="json")
+    raw_training_config: dict[str, Any] | None = None
+    if candidate_metadata.training_config is not None:
+        raw_training_config = candidate_metadata.training_config
+    elif candidate_metadata.training_config_path is not None:
+        raw_training_config = _load_training_config_payload(
+            Path(candidate_metadata.training_config_path),
+            str(training_experiment_path),
+        )
+    return {
+        "schema_version": 1,
+        "training_experiment_path": str(training_experiment_path),
+        "resolved_training_experiment": experiment_payload,
+        "candidate_training_config": raw_training_config,
+        "stage": stage.model_dump(mode="json"),
+    }
+
+
+def _run_real_training_stage(
+    *,
+    training_experiment_path: Path,
+    checkpoint_dir: Path,
+    stage: DiscoveryTrainableStageConfig,
+) -> Any:
+    from inventory_lab.run import run_train
+
+    start = time.perf_counter()
+    metrics = run_train(training_experiment_path, output_dir=checkpoint_dir)
+    elapsed = time.perf_counter() - start
+    if stage.max_wall_clock_sec is not None and elapsed > stage.max_wall_clock_sec:
+        raise TimeoutError(
+            f"training wall clock {elapsed:.3f}s exceeded stage budget "
+            f"{stage.max_wall_clock_sec:.3f}s"
+        )
+    if int(metrics.total_env_steps) < stage.min_total_steps:
+        raise TimeoutError(
+            f"training produced {int(metrics.total_env_steps)} env steps, below "
+            f"stage min_total_steps={stage.min_total_steps}"
+        )
+    return metrics
+
+
+def _training_curve_payload(metrics: Any) -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "total_env_steps": int(metrics.total_env_steps),
+        "total_updates": int(metrics.total_updates),
+        "wall_time_seconds": float(metrics.wall_time_seconds),
+        "throughput_steps_per_sec": float(metrics.throughput_steps_per_sec),
+        "early_stopped": bool(metrics.early_stopped),
+        "update_metrics": [dict(item) for item in metrics.update_metrics],
+    }
+
+
+def _select_training_checkpoint(
+    *,
+    checkpoint_dir: Path,
+    training_curve_path: Path,
+    selection_metric: str,
+) -> tuple[Path, dict[str, Any]]:
+    checkpoints = sorted(checkpoint_dir.glob("checkpoint_*.pt"))
+    if not checkpoints:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            f"training completed without checkpoint_*.pt under {checkpoint_dir}",
+        )
+    if selection_metric == "min_eval_mean_cost":
+        curve = json.loads(training_curve_path.read_text(encoding="utf-8"))
+        metrics = curve.get("update_metrics", [])
+        scored = [
+            item
+            for item in metrics
+            if isinstance(item, dict) and "eval_mean_cost" in item and "update" in item
+        ]
+        if scored:
+            best = min(scored, key=lambda item: float(item["eval_mean_cost"]))
+            update = int(best["update"])
+            expected = checkpoint_dir / f"checkpoint_{update:06d}.pt"
+            if expected.exists():
+                return expected, {
+                    "name": selection_metric,
+                    "value": float(best["eval_mean_cost"]),
+                    "checkpoint_update": update,
+                    "checkpoint_env_steps": int(float(best.get("env_steps", 0.0))),
+                }
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "checkpoint_selection_metric min_eval_mean_cost requires matching "
+            "eval_mean_cost training metrics and checkpoint files",
+        )
+    checkpoint = checkpoints[-1]
+    return checkpoint, _selected_metric_from_checkpoint(
+        checkpoint,
+        metric_name="latest_env_steps",
+    )
+
+
+def _selected_metric_from_checkpoint(checkpoint_path: Path, *, metric_name: str) -> dict[str, Any]:
+    try:
+        payload = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+    except Exception as exc:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            f"could not read checkpoint metadata: {type(exc).__name__}: {exc}",
+        ) from exc
+    return {
+        "name": metric_name,
+        "value": int(payload.get("env_steps", 0)),
+        "checkpoint_update": int(payload.get("update_step", 0)),
+        "checkpoint_env_steps": int(payload.get("env_steps", 0)),
+    }
+
+
+def _training_budget_payload(
+    training_experiment_path: Path,
+    stage: DiscoveryTrainableStageConfig,
+) -> dict[str, Any]:
+    experiment = load_experiment(training_experiment_path)
+    runtime = experiment.training.runtime
+    return {
+        "evidence_tier": stage.evidence_tier,
+        "ranking_eligible": stage.ranking_eligible,
+        "candidate_context_role": stage.candidate_context_role,
+        "gate_name": stage.gate_name,
+        "total_steps": experiment.training.training.total_steps,
+        "rollout_length": experiment.training.training.rollout_length,
+        "num_envs": experiment.simulator.num_envs,
+        "episode_horizon": experiment.simulator.episode_horizon,
+        "checkpoint_every_updates": (
+            runtime.checkpoint_every_updates if runtime is not None else None
+        ),
+        "eval_every_updates": runtime.eval_every_updates if runtime is not None else None,
+        "max_wall_clock_sec": stage.max_wall_clock_sec,
+        "min_total_steps": stage.min_total_steps,
+    }
+
+
+def _training_command(training_experiment_path: Path, checkpoint_dir: Path) -> list[str]:
+    return [
+        "inventory-lab",
+        "train",
+        str(training_experiment_path),
+        "--output-dir",
+        str(checkpoint_dir),
+    ]
 
 
 def _load_training_config_payload(path: Path, candidate: str) -> dict[str, Any]:
@@ -1322,7 +1794,7 @@ def _load_training_config_payload(path: Path, candidate: str) -> dict[str, Any]:
 
 
 def map_training_failure(exc: BaseException) -> FailureCategory:
-    """Map trainable-candidate failures to Phase 1 hard rejection categories."""
+    """Map trainable-candidate failures to documented hard rejection categories."""
     if isinstance(exc, torch.cuda.OutOfMemoryError | MemoryError):
         return "memory_budget_exceeded"
     if isinstance(exc, TimeoutError):
@@ -2102,6 +2574,10 @@ def _failure_score(
 ) -> DiscoveryScore:
     record_path = run_dir / "candidate_record.json"
     failure_artifacts = _write_failure_artifacts(run_dir, discovery_config, selected_gate, record)
+    training_failure_path = run_dir / candidate_id / "training_failure.json"
+    if training_failure_path.exists():
+        failure_artifacts["training_failure"] = str(training_failure_path)
+        record.artifact_paths["training_failure"] = str(training_failure_path)
     return DiscoveryScore(
         candidate_id=candidate_id,
         status="failed",
@@ -2191,11 +2667,29 @@ def _build_candidate_record(
         paths["candidate_snapshot"] = str(candidate_snapshot)
     training_config_snapshot: str | None = None
     checkpoint_path: str | None = None
+    training_config_hash: str | None = None
+    training_evidence_tier: str | None = None
+    training_ranking_eligible: bool | None = None
+    training_budget: dict[str, Any] | None = None
+    selected_checkpoint_metric: dict[str, Any] | None = None
+    checkpoint_hash: str | None = None
+    model_class: str | None = None
     if trainable_artifacts is not None:
         training_config_snapshot = str(trainable_artifacts.training_config_snapshot)
-        checkpoint_path = str(trainable_artifacts.checkpoint_dir)
+        checkpoint_path = str(trainable_artifacts.checkpoint_path)
+        training_config_hash = trainable_artifacts.training_config_hash
+        training_evidence_tier = trainable_artifacts.training_evidence_tier
+        training_ranking_eligible = trainable_artifacts.training_ranking_eligible
+        training_budget = trainable_artifacts.training_budget
+        selected_checkpoint_metric = trainable_artifacts.selected_checkpoint_metric
+        checkpoint_hash = trainable_artifacts.checkpoint_hash
+        model_class = trainable_artifacts.model_class
         paths["training_config_snapshot"] = training_config_snapshot
+        paths["training_curve"] = str(trainable_artifacts.training_curve_path)
+        paths["training_stage"] = str(trainable_artifacts.training_stage_path)
+        paths["checkpoint_dir"] = str(trainable_artifacts.checkpoint_dir)
         paths["checkpoint_path"] = checkpoint_path
+        paths["evaluation_score_path"] = str(score_path)
     return CandidateRecord(
         candidate_id=candidate_id,
         family=candidate_metadata.family,
@@ -2221,8 +2715,16 @@ def _build_candidate_record(
             device=candidate_metadata.budgets.device or selected_gate.budget.device,
         ),
         expected_device=candidate_metadata.device,
+        model_class=model_class,
         training_config_snapshot=training_config_snapshot,
+        training_config_hash=training_config_hash,
+        training_evidence_tier=training_evidence_tier,
+        training_ranking_eligible=training_ranking_eligible,
+        training_budget=training_budget,
+        selected_checkpoint_metric=selected_checkpoint_metric,
         checkpoint_path=checkpoint_path,
+        checkpoint_hash=checkpoint_hash,
+        evaluation_score_path=str(score_path) if trainable_artifacts is not None else None,
         idea_ids=list(_metadata_extra(candidate_metadata, "idea_ids", [])),
         selector_decision_id=_metadata_extra(candidate_metadata, "selector_decision_id", None),
         combination_plan_id=_metadata_extra(candidate_metadata, "combination_plan_id", None),
@@ -2409,6 +2911,10 @@ def _candidate_code_hash(candidate: str) -> str:
 def _hash_json(payload: Any) -> str:
     data = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def _hash_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _write_json(path: Path, payload: Any) -> None:

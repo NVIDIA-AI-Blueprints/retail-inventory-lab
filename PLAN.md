@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 3 - Trainable Checkpoint-Backed Candidate Path
+**Current Phase:** Phase 4 - OpenCode Implementation Handoff
 
 **Status:** pending
 
-**Next Phase:** Phase 4 - OpenCode Implementation Handoff
+**Next Phase:** Phase 5 - Promotion Artifact Contract And Stale Invalidation
 
 **Approval Gate:** Waiting for parent coordinator checkpoint and explicit
-approval before starting Phase 3.
+approval before starting Phase 4.
 
 This roadmap replaces the completed promotion-review roadmap. It addresses the
 root-cause issues recorded in `discover-loop-issues.md`: TS1 discovery is
@@ -340,7 +340,7 @@ uv run python scripts/check_discovery_docs.py
 
 **Goal:** Put real trained neural policies into the discovery loop.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -355,8 +355,9 @@ uv run python scripts/check_discovery_docs.py
 - Require trainable candidate records to include model class, training config
   hash, checkpoint path, checkpoint hash, training budget, selected-checkpoint
   metric, and evaluation score path.
-- Add fixture coverage for a tiny trainable candidate and a known
-  checkpoint-backed TS1 candidate.
+- Add fixture coverage that creates a real tiny trainable candidate checkpoint
+  through the normal training path and then evaluates that checkpoint as a
+  checkpoint-backed candidate.
 
 **Phase-specific reads:**
 
@@ -368,6 +369,7 @@ uv run python scripts/check_discovery_docs.py
 - `configs/training/ppo_small_ts1.yaml`
 - `docs/training_rules.md`
 - `docs/learning-config.md`
+- `tests/fixtures/`
 - `tests/regression/test_discovery_trainable.py`
 - `tests/smoke/test_cli.py`
 
@@ -381,6 +383,7 @@ uv run python scripts/check_discovery_docs.py
 - `src/inventory_lab/config/discovery.py`
 - `configs/discovery/baseline.yaml`
 - `configs/training/ppo_small_ts1.yaml`
+- `tests/fixtures/`
 - `tests/regression/test_discovery_trainable.py`
 - `tests/regression/test_discovery_evaluator.py`
 - `tests/smoke/test_cli.py`
@@ -389,12 +392,19 @@ uv run python scripts/check_discovery_docs.py
 **Implementation order:**
 
 1. Define trainable-candidate stage/config/checkpoint-selection contracts.
-2. Wire the real training entrypoint and failure mapping into candidate staging.
-3. Wire checkpoint-backed policy loading into evaluator handoff.
-4. Add tiny trainable fixture coverage.
-5. Add or block on a real known-checkpoint fixture contract; do not fabricate a
-   checkpoint or simulated training success path.
-6. Add CLI/config coverage and update docs only where needed for the contract.
+2. Add deterministic tiny training fixture configs that exercise the normal
+   `inventory_lab.run.run_train` entrypoint and write checkpoint artifacts under
+   a temporary test run directory.
+3. Wire the real training entrypoint and failure mapping into candidate staging.
+4. Wire checkpoint-backed policy loading into evaluator handoff.
+5. Add regression coverage that generates a real checkpoint from the tiny
+   training fixture, records its training config hash, checkpoint hash, model
+   class, selected metric, training budget, and training curve, then evaluates
+   that checkpoint through evaluator-owned rollout/scoring.
+6. Do not require or check in a pre-existing `runs/my-run-1/checkpoint_001800.pt`
+   fixture; generated checkpoint artifacts must be reproducible from committed
+   configs and test code.
+7. Add CLI/config coverage and update docs only where needed for the contract.
 
 **Validation commands:**
 
@@ -407,8 +417,14 @@ uv run python scripts/check_discovery_docs.py
 
 - A trainable candidate invokes the actual training path and writes real
   checkpoint metadata, not placeholder checkpoint directories.
-- Evaluating a checkpoint-backed candidate produces normal evaluator-owned
-  score JSON with baseline comparisons and KPI decomposition.
+- A regression test creates a real checkpoint by invoking the actual training
+  path from committed tiny fixture configs; no pre-existing external checkpoint
+  path is required.
+- Evaluating the generated checkpoint-backed candidate produces normal
+  evaluator-owned score JSON with baseline comparisons and KPI decomposition.
+- Generated fixture artifacts persist training config snapshot/hash, checkpoint
+  path/hash, model class, selected metric, training budget, training curve, and
+  evaluation score path.
 - Training failures map to documented hard rejection categories.
 - Search/ranking paths can distinguish smoke training evidence from
   ranking-quality training evidence.

@@ -79,6 +79,29 @@ scoring:
   user_preference_weights: {}
   max_percent_delta_for_escalation: 0.0
 
+trainable:
+  enabled: true
+  default_stage: trainable_smoke
+  stages:
+    trainable_smoke:
+      evidence_tier: smoke
+      purpose: Cheap checkpoint-wiring smoke for trainable candidates.
+      gate_name: baseline_smoke
+      ranking_eligible: false
+      candidate_context_role: trainable_smoke_wiring_evidence
+      max_wall_clock_sec: 600
+      min_total_steps: 1
+      checkpoint_selection_metric: latest_env_steps
+    ts1_ranking_training:
+      evidence_tier: ranking
+      purpose: TS1 ranking-quality checkpoint training budget.
+      gate_name: ts1_search_ranking
+      ranking_eligible: true
+      candidate_context_role: ts1_ranking_training_evidence
+      max_wall_clock_sec: 7200
+      min_total_steps: 1000000000
+      checkpoint_selection_metric: min_eval_mean_cost
+
 automation:
   enabled: false
   automation_level: manual

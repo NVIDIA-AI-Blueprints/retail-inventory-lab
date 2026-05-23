@@ -236,6 +236,9 @@ class TestDiscoverRunCommand:
         assert "action_scale_probe" in config.candidate.representations
         assert "action_scale_probe" in config.candidate.implementation_mechanisms
         assert "raw_representation" in config.candidate.action_formats
+        assert config.trainable.enabled is True
+        assert config.trainable.stages["trainable_smoke"].ranking_eligible is False
+        assert config.trainable.stages["ts1_ranking_training"].ranking_eligible is True
 
     def test_discover_run_passes_automation_overrides(self, tmp_path: Path) -> None:
         with patch("inventory_lab.run.run_discovery_runner") as mock_run:
