@@ -1173,10 +1173,17 @@ def run_discovery_promote(
 ) -> Any:
     """Run mandatory NAT champion promotion drafting."""
     from inventory_lab.discovery.promotion import build_champion_promotion_package
+    from inventory_lab.discovery.selector import select_promotion_review_candidate
+
+    resolved_candidate_node_id = (
+        select_promotion_review_candidate(Path(run_dir)).selected_candidate_id
+        if candidate_node_id == "auto"
+        else candidate_node_id
+    )
 
     return build_champion_promotion_package(
         Path(run_dir),
-        candidate_node_id=candidate_node_id,
+        candidate_node_id=resolved_candidate_node_id,
         output=Path(output) if output is not None else None,
         validation_commands=validation_commands,
         risks=risks,

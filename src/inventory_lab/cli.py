@@ -17,6 +17,7 @@ Commands
 - ``inventory-lab discover-run <discovery.yaml>``
 - ``inventory-lab discover-analyze <run-dir>``
 - ``inventory-lab discover-human-decision <run-dir> <candidate-node-id>``
+- ``inventory-lab discover-select-candidate <run-dir>``
 - ``inventory-lab discover-promote <run-dir> <candidate-node-id>``
 - ``inventory-lab artifact-browser [artifact-root] [--port PORT]``
 - ``inventory-lab dashboard <results-dir> [--port PORT]``
@@ -25,6 +26,7 @@ Commands
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from enum import StrEnum
@@ -83,7 +85,12 @@ DiscoveryRunDirArg = Annotated[
 ]
 CandidateNodeArg = Annotated[
     str,
-    typer.Argument(help="Runner candidate node id to package for human promotion review."),
+    typer.Argument(
+        help=(
+            "Runner candidate node id to package for human promotion review. Use 'auto' "
+            "to select the single promotion-reviewed eligible candidate."
+        )
+    ),
 ]
 PromotionOutputOpt = Annotated[
     Path | None,
@@ -155,6 +162,19 @@ class HumanDecisionChoice(StrEnum):
 
     accepted = "accepted"
     rejected = "rejected"
+
+
+class PromotionEligibilityChoice(StrEnum):
+    """CLI choice values for candidate eligibility selection."""
+
+    promotion_reviewed = "promotion-reviewed"
+
+
+class CandidateSelectionOutput(StrEnum):
+    """Output modes for candidate selection."""
+
+    json = "json"
+    id = "id"
 
 
 # ---------------------------------------------------------------------------
@@ -983,6 +1003,56 @@ def discover_human_decision(
         )
     except Exception as exc:
         _exit_with_error("[red]Human decision failed:[/red]", exc, verbose=verbose)
+
+
+@app.command("discover-select-candidate")
+def discover_select_candidate(
+    run_dir: DiscoveryRunDirArg,
+    eligibility: Annotated[
+        PromotionEligibilityChoice,
+        typer.Option(
+            "--eligibility",
+            help="Eligibility policy to apply when selecting a candidate.",
+        ),
+    ] = PromotionEligibilityChoice.promotion_reviewed,
+    output_format: Annotated[
+        CandidateSelectionOutput,
+        typer.Option(
+            "--format",
+            help="Output mode: json for structured explanation or id for shell use.",
+        ),
+    ] = CandidateSelectionOutput.json,
+    verbose: VerboseOpt = False,
+) -> None:
+    """Select the single promotion-reviewed eligible candidate from typed artifacts."""
+    _setup_logging(verbose)
+    from inventory_lab.discovery.selector import (
+        PromotionEligibilitySelectionError,
+        select_promotion_review_candidate,
+    )
+
+    try:
+        if eligibility != PromotionEligibilityChoice.promotion_reviewed:
+            raise ValueError(f"unsupported eligibility policy: {eligibility}")
+        result = select_promotion_review_candidate(run_dir)
+        if output_format == CandidateSelectionOutput.id:
+            console.print(result.selected_candidate_id)
+            return
+        console.print(json.dumps(result.model_dump(mode="json"), indent=2, sort_keys=True))
+    except PromotionEligibilitySelectionError as exc:
+        payload = {
+            "schema_version": 1,
+            "eligibility": eligibility.value,
+            "status": "blocked",
+            "message": str(exc),
+            "candidates": [
+                candidate.model_dump(mode="json") for candidate in exc.candidates
+            ],
+        }
+        console.print(json.dumps(payload, indent=2, sort_keys=True))
+        raise typer.Exit(code=1) from None
+    except Exception as exc:
+        _exit_with_error("[red]Candidate selection failed:[/red]", exc, verbose=verbose)
 
 
 @app.command("discover-promote")

@@ -56,6 +56,7 @@ class TestCLIHelp:
             "discover-run",
             "discover-analyze",
             "discover-human-decision",
+            "discover-select-candidate",
             "discover-promote",
             "artifact-browser",
             "dashboard",
@@ -135,6 +136,12 @@ class TestCLIHelp:
         assert result.exit_code == 0
         assert "candidate" in result.stdout.lower()
         assert "allow-blocked" in result.stdout.lower()
+
+    def test_discover_select_candidate_help(self) -> None:
+        result = runner.invoke(app, ["discover-select-candidate", "--help"])
+        assert result.exit_code == 0
+        assert "eligibility" in result.stdout.lower()
+        assert "promotion-reviewed" in result.stdout.lower()
 
     def test_discover_promote_allow_blocked_exits_zero(self, tmp_path: Path) -> None:
         blocked_result = SimpleNamespace(

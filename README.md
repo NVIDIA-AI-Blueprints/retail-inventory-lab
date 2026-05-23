@@ -378,7 +378,11 @@ uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
 # Inspect the bounded analysis context consumed by NAT.
 uv run python -c "import json; from pathlib import Path; p=Path('artifacts/discovery/ts1_run/analysis_evidence/analysis_evidence_pack.json'); d=json.loads(p.read_text()); print(d['evidence_pack_hash']); print(d['budget_report'])"
 
-DISCOVERY_CANDIDATE_NODE_ID=$(uv run python -c "import json, math; from pathlib import Path; run=Path('artifacts/discovery/ts1_run'); nodes=json.loads((run/'candidate_store.json').read_text()); tree=json.loads((run/'experiment_tree.json').read_text()); staged={n['candidate_node_id'] for n in tree.get('nodes', []) if n.get('seed_split') == 'promotion' and n.get('node_type') in ('replication', 'aggregation')}; promotion=[]; fallback=[]; [promotion.append(n) if n.get('status') == 'passed' and n.get('node_id') in staged and n.get('score_path') and json.loads(Path(n['score_path']).read_text()).get('seed_split') == 'promotion' else fallback.append(n) for n in nodes if n.get('status') in ('passed', 'failed')]; key=lambda n: (n.get('primary_metric') if isinstance(n.get('primary_metric'), (int, float)) else math.inf, n.get('node_id', '')); print(sorted(promotion or [n for n in fallback if n.get('status') == 'passed'] or fallback or nodes, key=key)[0]['node_id'])")
+# Select the single candidate with typed promotion-review eligibility.
+DISCOVERY_CANDIDATE_NODE_ID=$(uv run inventory-lab discover-select-candidate \
+  artifacts/discovery/ts1_run \
+  --eligibility promotion-reviewed \
+  --format id)
 
 # Build a human-review package for a promotion-evaluated candidate. The package
 # may be blocked; that is a valid artifact-backed review outcome, not approval.
@@ -585,13 +589,18 @@ A typical researcher path through the repo:
       --all-evaluated \
       --nat-workflow-config configs/discovery/nat/analyze.yaml
 
+    DISCOVERY_CANDIDATE_NODE_ID=$(uv run inventory-lab discover-select-candidate \
+      artifacts/discovery/ts1_run \
+      --eligibility promotion-reviewed \
+      --format id)
+
     uv run inventory-lab discover-promote artifacts/discovery/ts1_run \
-      candidate_node_id \
+      "$DISCOVERY_CANDIDATE_NODE_ID" \
       --nat-workflow-config configs/discovery/nat/promote.yaml \
       --allow-blocked
 
     uv run inventory-lab discover-human-decision \
-      artifacts/discovery/ts1_run candidate_node_id \
+      artifacts/discovery/ts1_run "$DISCOVERY_CANDIDATE_NODE_ID" \
       --decision rejected \
       --reviewer local_reviewer \
       --rationale "Rejected until promotion findings are resolved by human review."

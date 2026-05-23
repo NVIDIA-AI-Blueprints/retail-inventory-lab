@@ -36,6 +36,7 @@ from inventory_lab.discovery.nat_runner import (
 from inventory_lab.discovery.nat_tools import NatArtifactRef, NatPromotionDraftProse
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
 from inventory_lab.discovery.seed_visibility import find_seed_id_leaks
+from inventory_lab.discovery.selector import promotion_review_preflight_findings
 
 _NODE_TYPE_RANK = {
     "viability": 0,
@@ -102,6 +103,9 @@ def build_champion_promotion_package(
     run_dir = Path(run_dir)
     output_dir = Path(output) if output is not None else run_dir / candidate_node_id
     _validate_promotion_inputs(run_dir, candidate_node_id)
+    eligibility_findings = promotion_review_preflight_findings(run_dir, candidate_node_id)
+    if eligibility_findings:
+        raise PromotionArtifactPreflightError(eligibility_findings)
     hidden_seed_ids = _promotion_seed_ids(run_dir)
     deterministic_state = _deterministic_promotion_state(
         run_dir,
@@ -254,7 +258,6 @@ def _validate_promotion_inputs(run_dir: Path, candidate_node_id: str) -> None:
     nodes = _candidate_nodes(tree_store, candidate_node_id)
     if not nodes:
         raise ValueError(f"candidate {candidate_node_id!r} has no experiment-tree evidence")
-    _deterministic_review_state(run_dir, candidate_node_id)
 
 
 def _deterministic_promotion_state(

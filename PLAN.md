@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 3 - Promotion Eligibility Selector
+**Current Phase:** Phase 4 - Workflow Tiers And Human Decision Boundary
 
 **Status:** pending
 
-**Next Phase:** Phase 4 - Workflow Tiers And Human Decision Boundary
+**Next Phase:** None - final closeout
 
 **Approval Gate:** Waiting for parent coordinator assignment/approval before
-Phase 3 implementation.
+Phase 4 implementation.
 
 This roadmap addresses the unresolved promotion-review issues surfaced by the
 runnable discovery workflow repair pass. The prior bounded-context roadmap is
@@ -191,7 +191,7 @@ Every phase must preserve these contracts:
 
 **Goal:** Replace README candidate-selection shell glue with a typed selector.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
