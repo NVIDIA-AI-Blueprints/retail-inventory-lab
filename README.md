@@ -305,6 +305,35 @@ flowchart LR
 
 Runnable discovery commands:
 
+The commands are split by purpose. The smoke tier is the everyday check; it
+intentionally avoids hidden promotion and champion budgets. TS1 search is the
+normal unattended discovery workflow. Promotion review is a separate
+long-running workflow for human review packages.
+
+Discovery smoke tier:
+
+```bash
+# Check discovery documentation and retired namespace guardrails.
+uv run python scripts/check_discovery_docs.py
+
+# Review a trusted built-in candidate before a cheap simulator smoke gate.
+uv run inventory-lab discover-review \
+  configs/discovery/baseline.yaml \
+  --candidate builtin:no_order \
+  --task-packet-id legacy_direct_evaluate \
+  --output artifacts/discovery/smoke/reviews/builtin_no_order_review.json
+
+# Run only the cheap baseline smoke gate, not the full cascade.
+uv run inventory-lab discover-evaluate \
+  configs/discovery/baseline.yaml \
+  --candidate builtin:no_order \
+  --gate baseline_smoke \
+  --single-gate \
+  --output artifacts/discovery/smoke/evaluations/builtin_no_order
+```
+
+TS1 search workflow:
+
 ```bash
 # Establish a NAT-free baseline evidence pack for discovery prompts and gates.
 uv run inventory-lab discover-baseline \
@@ -329,26 +358,6 @@ uv run inventory-lab discover-plan-candidates \
 # Inspect the bounded planning context consumed by NAT.
 uv run python -c "import json; from pathlib import Path; p=Path('artifacts/discovery/ts1_run/context/context_pack.json'); d=json.loads(p.read_text()); print(d['context_pack_hash']); print(d['budget_report'])"
 
-# Review a trusted built-in candidate before simulation.
-uv run inventory-lab discover-review \
-  configs/discovery/baseline.yaml \
-  --candidate builtin:no_order \
-  --task-packet-id legacy_direct_evaluate \
-  --output artifacts/discovery/ts1_run/reviews/builtin_no_order_review.json
-
-# Evaluate the reviewed built-in candidate through the configured gate cascade.
-uv run inventory-lab discover-evaluate \
-  configs/discovery/baseline.yaml \
-  --candidate builtin:no_order \
-  --output artifacts/discovery/ts1_run/evaluations/builtin_no_order
-
-# Run a finalist TS2 scaled stress check explicitly.
-uv run inventory-lab discover-evaluate \
-  configs/discovery/baseline.yaml \
-  --candidate builtin:no_order \
-  --gate ts2_scaled_stress \
-  --output artifacts/discovery/ts1_run/ts2_stress/builtin_no_order
-
 # Run the configured discovery loop; it invokes NAT planning/analysis from config.
 uv run inventory-lab discover-run configs/discovery/baseline.yaml \
   --output artifacts/discovery/ts1_run \
@@ -360,6 +369,27 @@ uv run inventory-lab discover-run configs/discovery/baseline.yaml \
 uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
   --all-evaluated \
   --nat-workflow-config configs/discovery/nat/analyze.yaml
+```
+
+Run finalist stress evidence explicitly when a TS2 claim depends on scaled
+behavior:
+
+```bash
+uv run inventory-lab discover-evaluate \
+  configs/discovery/baseline.yaml \
+  --candidate builtin:no_order \
+  --gate ts2_scaled_stress \
+  --output artifacts/discovery/ts1_run/ts2_stress/builtin_no_order
+```
+
+Promotion review workflow, long-running:
+
+The production promotion review target uses the hidden promotion seed bundle in
+`configs/discovery/baseline.yaml`, baseline and trivial-policy comparisons, KPI
+review, analysis artifacts, and redaction checks. Keep it out of the everyday
+smoke tier. Reduced fixture configs are for tests only.
+
+```bash
 
 # Run one explicit held-out promotion gate before building promotion material.
 uv run inventory-lab discover-run configs/discovery/baseline.yaml \
@@ -392,7 +422,7 @@ uv run inventory-lab discover-promote \
   --nat-workflow-config configs/discovery/nat/promote.yaml \
   --allow-blocked
 
-# Record an explicit human decision after reviewing the package.
+# Optional deterministic rejection for unresolved promotion findings.
 uv run inventory-lab discover-human-decision \
   artifacts/discovery/ts1_run \
   "$DISCOVERY_CANDIDATE_NODE_ID" \
@@ -400,6 +430,11 @@ uv run inventory-lab discover-human-decision \
   --reviewer local_reviewer \
   --rationale "Rejected until promotion findings are resolved by human review."
 ```
+
+Do not put accepted human decisions in unattended workflows. Accepted decisions
+require deterministic review eligibility, a promotion-review artifact reference,
+and explicit human action after reviewing the package; `record_human_decision`
+enforces those prerequisites.
 
 Discovery outputs include:
 
@@ -511,9 +546,28 @@ A typical researcher path through the repo:
    uv run inventory-lab artifact-browser artifacts
    ```
 
-8. For multi-agent policy discovery, write a baseline evidence pack, let NAT
-   produce seed-redacted ideas and task packets, then evaluate only reviewed
-   candidate-local code/config.
+8. For everyday discovery validation, run the smoke tier. This checks the
+   discovery docs guardrail and a cheap reviewed built-in candidate gate without
+   full TS1 search or hidden promotion budgets.
+
+   ```bash
+   uv run python scripts/check_discovery_docs.py
+
+   uv run inventory-lab discover-review configs/discovery/baseline.yaml \
+     --candidate builtin:no_order \
+     --task-packet-id legacy_direct_evaluate \
+     --output artifacts/discovery/smoke/reviews/builtin_no_order_review.json
+
+   uv run inventory-lab discover-evaluate configs/discovery/baseline.yaml \
+     --candidate builtin:no_order \
+     --gate baseline_smoke \
+     --single-gate \
+     --output artifacts/discovery/smoke/evaluations/builtin_no_order
+   ```
+
+9. Use the TS1 search workflow when you want the configured loop to write
+   baseline evidence, NAT planning artifacts, candidate evaluations, analysis
+   reports, run manifests, and append-only search controller history.
 
    ```bash
    uv run inventory-lab discover-baseline configs/discovery/baseline.yaml \
@@ -530,26 +584,15 @@ A typical researcher path through the repo:
      --interactive \
      --nat-workflow-config configs/discovery/nat/plan_candidates.yaml
 
-   uv run inventory-lab discover-review configs/discovery/baseline.yaml \
-     --candidate path/to/candidate.py \
-     --task-packet-id task_packet_id \
-     --output artifacts/discovery/ts1_run/reviews/candidate_review.json
-
-   uv run inventory-lab discover-evaluate configs/discovery/baseline.yaml \
-     --candidate path/to/candidate.py \
-     --output artifacts/discovery/ts1_run/evaluations/candidate_id
-   ```
-
-9. Use the full discovery runner when you want the configured loop to evaluate
-   candidates, write NAT planning artifacts, persist run manifests, and keep an
-   append-only search controller history.
-
-   ```bash
    uv run inventory-lab discover-run configs/discovery/baseline.yaml \
      --output artifacts/discovery/ts1_run \
      --max-candidates 20 \
      --max-workers 2 \
      --resume
+
+   uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
+     --all-evaluated \
+     --nat-workflow-config configs/discovery/nat/analyze.yaml
    ```
 
    Before resuming or triaging failures, inspect `manifest.json`,
@@ -566,15 +609,17 @@ A typical researcher path through the repo:
 
     ```bash
     uv run inventory-lab discover-evaluate configs/discovery/baseline.yaml \
-      --candidate path/to/candidate.py \
+      --candidate builtin:no_order \
       --gate ts2_scaled_stress \
-      --output artifacts/discovery/ts1_run/ts2_stress/candidate_id
+      --output artifacts/discovery/ts1_run/ts2_stress/builtin_no_order
     ```
 
-11. Prepare promotion material only for artifact-backed candidates after
-    analysis, solution-memory updates, held-out evidence, baseline comparison,
-    KPI guardrail review, reproducibility checks, and ablations. Record the
-    explicit human decision after reviewing the promotion package.
+11. Treat promotion review as a separate long-running target. Prepare promotion
+    material only for artifact-backed candidates after analysis, solution-memory
+    updates, held-out evidence, baseline and trivial-policy comparisons, KPI
+    guardrail review, reproducibility checks, ablations, and redaction checks.
+    Reduced fixture configs are for tests only; production promotion review uses
+    the hidden promotion seed bundle in `configs/discovery/baseline.yaml`.
 
     ```bash
     uv run inventory-lab discover-run configs/discovery/baseline.yaml \
@@ -605,6 +650,10 @@ A typical researcher path through the repo:
       --reviewer local_reviewer \
       --rationale "Rejected until promotion findings are resolved by human review."
     ```
+
+    Never record accepted decisions from unattended automation. Acceptance
+    requires deterministic promotion-review eligibility, a promotion-review
+    artifact reference, and an explicit human action after package review.
 
 When writing up results, cite `manifest.json`, `discovery_gate_catalog.json`,
 resolved configs, code revision, seed summaries, hardware, baseline and

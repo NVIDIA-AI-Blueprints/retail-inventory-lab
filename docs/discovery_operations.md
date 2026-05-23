@@ -24,6 +24,120 @@ Operators must request `--gate ts2_scaled_stress` explicitly for TS2 stress
 evidence. Hidden promotion seed IDs and hidden stress details must not appear in
 candidate prompts, manifests, logs, summaries, or review packages.
 
+## Workflow Tiers
+
+Use the smallest tier that answers the operational question.
+
+### Discovery Smoke
+
+The everyday runnable smoke tier verifies documentation hygiene and a cheap
+reviewed built-in candidate gate. It does not require full TS1 search budgets or
+hidden promotion budgets.
+
+```bash
+uv run python scripts/check_discovery_docs.py
+
+uv run inventory-lab discover-review configs/discovery/baseline.yaml \
+  --candidate builtin:no_order \
+  --task-packet-id legacy_direct_evaluate \
+  --output artifacts/discovery/smoke/reviews/builtin_no_order_review.json
+
+uv run inventory-lab discover-evaluate configs/discovery/baseline.yaml \
+  --candidate builtin:no_order \
+  --gate baseline_smoke \
+  --single-gate \
+  --output artifacts/discovery/smoke/evaluations/builtin_no_order
+```
+
+### TS1 Search Workflow
+
+The TS1 search workflow is the normal unattended discovery workflow. It writes
+baseline evidence, NAT planning artifacts, candidate evaluations, analysis
+reports, run manifests, and append-only search-controller state. It may produce
+promotion candidates, but it does not run hidden promotion gates or record human
+acceptance.
+
+```bash
+uv run inventory-lab discover-baseline configs/discovery/baseline.yaml \
+  --output artifacts/discovery/<run_id>
+
+uv run inventory-lab discover-suggest configs/discovery/baseline.yaml \
+  --output artifacts/discovery/<run_id> \
+  --baseline-pack artifacts/discovery/<run_id>/baseline/baseline_evidence_pack.json \
+  --nat-workflow-config configs/discovery/nat/suggest.yaml
+
+uv run inventory-lab discover-plan-candidates configs/discovery/baseline.yaml \
+  --run-dir artifacts/discovery/<run_id> \
+  --baseline-pack artifacts/discovery/<run_id>/baseline/baseline_evidence_pack.json \
+  --interactive \
+  --nat-workflow-config configs/discovery/nat/plan_candidates.yaml
+
+uv run inventory-lab discover-run configs/discovery/baseline.yaml \
+  --output artifacts/discovery/<run_id> \
+  --max-candidates 100 \
+  --max-workers 1 \
+  --resume
+
+uv run inventory-lab discover-analyze artifacts/discovery/<run_id> \
+  --all-evaluated \
+  --nat-workflow-config configs/discovery/nat/analyze.yaml
+```
+
+Request TS2 finalist stress evidence explicitly when the claim depends on
+scaled behavior:
+
+```bash
+uv run inventory-lab discover-evaluate configs/discovery/baseline.yaml \
+  --candidate <candidate_ref> \
+  --gate ts2_scaled_stress \
+  --output artifacts/discovery/<run_id>/ts2_stress/<candidate_id>
+```
+
+### Promotion Review Workflow
+
+Promotion review is a separate long-running validation target. It uses the
+production hidden promotion seed bundle from `configs/discovery/baseline.yaml`,
+passed promotion-split evidence, configured-baseline and trivial-policy
+comparisons, KPI review, analysis and solution-memory artifacts, reproducibility
+evidence, and redaction checks. Reduced fixture configs are acceptable only in
+tests; do not lower production promotion budgets to make this tier fast.
+
+```bash
+uv run inventory-lab discover-run configs/discovery/baseline.yaml \
+  --output artifacts/discovery/<run_id> \
+  --max-candidates 101 \
+  --max-workers 1 \
+  --gate held_out_promotion \
+  --single-gate \
+  --resume
+
+uv run inventory-lab discover-analyze artifacts/discovery/<run_id> \
+  --all-evaluated \
+  --nat-workflow-config configs/discovery/nat/analyze.yaml
+
+DISCOVERY_CANDIDATE_NODE_ID=$(uv run inventory-lab discover-select-candidate \
+  artifacts/discovery/<run_id> \
+  --eligibility promotion-reviewed \
+  --format id)
+
+uv run inventory-lab discover-promote artifacts/discovery/<run_id> \
+  "$DISCOVERY_CANDIDATE_NODE_ID" \
+  --nat-workflow-config configs/discovery/nat/promote.yaml \
+  --allow-blocked
+
+uv run inventory-lab discover-human-decision \
+  artifacts/discovery/<run_id> "$DISCOVERY_CANDIDATE_NODE_ID" \
+  --decision rejected \
+  --reviewer local_reviewer \
+  --rationale "Rejected until promotion findings are resolved by human review."
+```
+
+The rejection step is an optional deterministic terminal record for unresolved
+findings. Do not record accepted decisions in unattended automation. Accepted
+decisions require deterministic promotion-review eligibility, a
+promotion-review artifact reference, and explicit human action after package
+review; `record_human_decision` enforces those prerequisites.
+
 ## Start An Unattended Run
 
 Use an explicit output directory so every artifact can be recovered without chat
@@ -141,4 +255,6 @@ A promotion-review package must cite explicit artifacts:
 
 Promotion remains human-reviewed and held-out-gate dependent. Runner automation
 permissions for hidden promotion gates, PR creation, champion status, and human
-decision synthesis must stay false in Discovery Mode.
+decision synthesis must stay false in Discovery Mode. An accepted decision is a
+manual action against a package whose deterministic status permits review, not a
+runner, NAT, or shell-script outcome.

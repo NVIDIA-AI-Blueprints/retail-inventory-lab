@@ -2,14 +2,13 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 4 - Workflow Tiers And Human Decision Boundary
+**Current Phase:** None - all phases complete
 
-**Status:** pending
+**Status:** complete
 
-**Next Phase:** None - final closeout
+**Next Phase:** None
 
-**Approval Gate:** Waiting for parent coordinator assignment/approval before
-Phase 4 implementation.
+**Approval Gate:** No further roadmap phase.
 
 This roadmap addresses the unresolved promotion-review issues surfaced by the
 runnable discovery workflow repair pass. The prior bounded-context roadmap is
@@ -230,7 +229,7 @@ Every phase must preserve these contracts:
 
 **Goal:** Split runnable workflows by purpose and preserve human authority.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
