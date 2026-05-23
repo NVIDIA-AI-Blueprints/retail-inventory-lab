@@ -38,8 +38,8 @@ from inventory_lab.discovery.models import (
 from inventory_lab.discovery.nat_register import (
     _analysis_report_from_nat_payload,
     _artifact_refs,
-    _build_model_prompt,
     _bind_runtime_owned_promotion_output_dir,
+    _build_model_prompt,
     _champion_promotion_from_nat_payload,
     _extract_json_object,
     _idea_records_from_nat_payload,
