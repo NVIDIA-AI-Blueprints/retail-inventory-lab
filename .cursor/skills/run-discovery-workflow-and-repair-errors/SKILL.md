@@ -1,6 +1,6 @@
 ---
 name: run-discovery-workflow-and-repair-errors
-description: Resolve every executable statement in the README.md "Runnable discovery commands" bash block, run it end-to-end against a fresh `artifacts/discovery/ts1_run/` each attempt, and delegate any failing command to a sub-agent terminal-error-fix run using a structured CommandFailureContext. After every successful fix, wipe the run directory and restart the sequence from the first command, continuing until the entire sequence completes. Use when the user invokes `/run-discovery-workflow-and-repair-errors`, or asks to execute the README discovery commands while auto-repairing terminal errors.
+description: Resolve every executable statement in the README.md "Automated repair workflow sequence" bash block under "Runnable discovery commands", run it end-to-end against a fresh `artifacts/discovery/ts1_run/` each attempt, and delegate any failing command to a sub-agent terminal-error-fix run using a structured CommandFailureContext. After every successful fix, wipe the run directory and restart the sequence from the first command, continuing until the entire sequence completes. Use when the user invokes `/run-discovery-workflow-and-repair-errors`, or asks to execute the README discovery commands while auto-repairing terminal errors.
 disable-model-invocation: true
 ---
 
@@ -33,7 +33,8 @@ state and must stay the single authority for:
 - reading `docs/agent_governance.md` and the README command block;
 - resolving, adapting, and executing the command sequence;
 - wiping the run directory at attempt boundaries;
-- selecting exactly one idea or candidate when the workflow requires it;
+- selecting exactly one idea, task packet, or candidate when the workflow
+  requires it;
 - capturing `CommandFailureContext`;
 - deciding whether to restart, stop, or ask the user.
 
@@ -123,12 +124,13 @@ Read in order:
 
 1. `docs/agent_governance.md`.
 2. The `## Multi-Agent Policy Discovery` section of `README.md`, specifically
-   the fenced bash block under **"Runnable discovery commands:"**. That block
-   is the AUTHORITATIVE command sequence. Do not hardcode the sequence into
-   this skill; re-read it every run so README edits propagate.
+   the fenced bash block under **"Automated repair workflow sequence:"** inside
+   **"Runnable discovery commands:"**. That block is the AUTHORITATIVE command
+   sequence. Later tier snippets are operator references only. Do not hardcode
+   the sequence into this skill; re-read it every run so README edits propagate.
 
-If the section is missing or the fenced bash block does not parse, stop and
-ask the user.
+If the section, the automated sequence heading, or its fenced bash block is
+missing or malformed, stop and ask the user.
 
 ## Step 2. Resolve the command sequence
 
@@ -143,15 +145,24 @@ Use shell-aware parsing, not ad hoc prefix matching:
 2. Treat blank lines and full-line comments (`# ...`) as boundaries, not steps.
 3. Join line continuations ending in `\` into one logical command.
 4. Preserve quoted strings and inline Python snippets exactly.
-5. Include variable assignments with command substitution, such as
+5. Include durable variable assignments with command substitution, such as
+   `DISCOVERY_TASK_PACKET=$(...)` and
    `DISCOVERY_CANDIDATE_NODE_ID=$(...)`, as executable steps.
 6. Include all `uv run ...` commands, whether the subcommand is
    `inventory-lab`, `python`, or another executable documented in README.
 7. If the parser sees shell control operators inside one logical command
    (`&&`, `||`, `;`, pipes, subshells outside an assignment, redirection that is
-   not already in README), stop and ask the user unless the command is the
-   literal README assignment form. The workflow needs one failure envelope per
-   executable step.
+   not already in README), stop and ask the user unless the command is one of
+   the literal README durable assignment forms. The workflow needs one failure
+   envelope per executable step.
+
+Allowed durable assignment forms are:
+
+- `DISCOVERY_TASK_PACKET=$(uv run python -c "...")`
+- `DISCOVERY_CANDIDATE_NODE_ID=$(uv run inventory-lab discover-select-candidate ...)`
+
+Do not add new command-substitution forms implicitly. If README needs another
+dynamic selection, update this skill and its regression tests first.
 
 At minimum, the current README block must resolve the two context-inspection
 commands:
@@ -179,9 +190,9 @@ prompts on stdin for explicit idea selection (`_interactive_idea_ids` in
    fails, the repair loop in Step 4 handles it.
 
 No other commands in the README need adaptation. Run every other resolved step
-verbatim, including the standalone `uv run python -c ...` inspection commands,
-`--resume` on `discover-run`, and `--gate ts2_scaled_stress` on the finalist
-stress evaluation.
+verbatim after durable variable substitution, including the standalone
+`uv run python -c ...` inspection commands, `--resume` on `discover-run`, and
+`--gate ts2_scaled_stress` on the finalist stress evaluation.
 
 ### Candidate selection autonomy: simplest-for-testing rule
 
@@ -274,15 +285,17 @@ For each attempt, run the resolved sequence in order from the repo root:
 - Do not chain README steps with `&&`, `;`, pipes, or a persistent shell solely
   to share transient state. Chaining stateful promotion commands makes the
   failure envelope ambiguous and can duplicate artifacts during repair reruns.
-- Treat `DISCOVERY_CANDIDATE_NODE_ID=$(...)` as a durable candidate-selection
-  step:
-  1. Run only the Python command substitution body as the Shell command, e.g.
-     `uv run python -c "... print(...['node_id'])"`.
-  2. Capture stdout, strip whitespace, and store the value in parent state as
-     `DISCOVERY_CANDIDATE_NODE_ID`.
+- Treat `DISCOVERY_TASK_PACKET=$(...)` and
+  `DISCOVERY_CANDIDATE_NODE_ID=$(...)` as durable selection steps:
+  1. Run only the command substitution body as the Shell command, e.g.
+     `uv run python -c "... print(...)"` or
+     `uv run inventory-lab discover-select-candidate ... --format id`.
+  2. Capture stdout, strip whitespace, and store the value in parent state under
+     the assignment variable name.
   3. Require exactly one non-empty line. Empty output or multiple lines is a
      failure and goes to Step 4.
-  4. For later README steps, substitute the literal captured node ID for
+  4. For later README steps, substitute the literal captured value for matching
+     quoted variable references such as `"$DISCOVERY_TASK_PACKET"` and
      `"$DISCOVERY_CANDIDATE_NODE_ID"` before execution. The command recorded in
      the failure envelope must be the exact command as executed after
      substitution.
@@ -325,8 +338,8 @@ When a step fails:
        validation: <rerun/test summary>
    ```
 
-   If the command was a candidate-selection step, also include whether stdout
-   was empty, multi-line, or unparsable.
+   If the command was a task-packet-selection or candidate-selection step, also
+   include whether stdout was empty, multi-line, or unparsable.
 2. Increment `attempt`. If `attempt > MAX_ATTEMPTS`, jump to Step 7.
 3. Launch exactly ONE foreground repair sub-agent for this failure. Use the
    platform's task/sub-agent tool; do not run it in the background and do not
@@ -421,7 +434,7 @@ If `attempt > MAX_ATTEMPTS` or the sub-agent reported an unfixable failure:
 
 Ask a code or architecture question only when blocked. Acceptable triggers:
 
-- The README "Runnable discovery commands" block is missing, malformed, or
+- The README automated repair workflow block is missing, malformed, or
   ambiguous and Step 2 cannot resolve a sequence.
 - A failure straddles two contracts (e.g., simulator + discovery) and only
   the user can pick which side to repair.

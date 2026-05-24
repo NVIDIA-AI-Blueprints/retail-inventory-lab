@@ -1,3 +1,5 @@
+import re
+import shlex
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -29,6 +31,54 @@ def _text(path: Path) -> str:
 
 def _line_count(path: Path) -> int:
     return len(_text(path).splitlines())
+
+
+def _runnable_discovery_section() -> str:
+    return _text(README).split("Runnable discovery commands:", maxsplit=1)[1].split(
+        "Discovery outputs include:",
+        maxsplit=1,
+    )[0]
+
+
+def _automated_repair_block() -> str:
+    section = _runnable_discovery_section()
+    after_heading = section.split("Automated repair workflow sequence:", maxsplit=1)[1]
+    block_start = after_heading.index("```bash") + len("```bash")
+    block_end = after_heading.index("```", block_start)
+    return after_heading[block_start:block_end].strip()
+
+
+def _logical_bash_commands(block: str) -> list[str]:
+    commands: list[str] = []
+    current: list[str] = []
+
+    for raw_line in block.splitlines():
+        line = raw_line.rstrip()
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.endswith("\\"):
+            current.append(stripped[:-1].strip())
+            continue
+        current.append(stripped)
+        commands.append(" ".join(current))
+        current = []
+
+    assert not current, "automated repair block ended during a line continuation"
+    return commands
+
+
+def _shell_tokens(command: str) -> list[str]:
+    lexer = shlex.shlex(command, posix=True, punctuation_chars="|&;()<>")
+    lexer.whitespace_split = True
+    return list(lexer)
+
+
+def _allowed_assignment(command: str) -> re.Match[str] | None:
+    return re.fullmatch(
+        r"(DISCOVERY_TASK_PACKET|DISCOVERY_CANDIDATE_NODE_ID)=\$\((.+)\)",
+        command,
+    )
 
 
 def test_root_agent_files_are_short_stubs() -> None:
@@ -72,29 +122,61 @@ def test_repo_skills_reference_canonical_governance() -> None:
 
 
 def test_readme_runnable_discovery_commands_avoid_placeholders() -> None:
-    content = _text(README)
-    section = content.split("Runnable discovery commands:", maxsplit=1)[1].split(
-        "Discovery outputs include:",
-        maxsplit=1,
-    )[0]
+    block = _automated_repair_block()
 
-    assert "path/to/candidate.py" not in section
-    assert "task_packet_id" not in section
-    assert "candidate_node_id" not in section
-    assert "builtin:no_order" in section
-    assert "DISCOVERY_CANDIDATE_NODE_ID" in section
+    assert "path/to/candidate.py" not in block
+    assert "task_packet_id" not in block
+    assert "candidate_node_id" not in block
+    assert "checkpoint_backed_candidate_ref" not in block
+    assert "<candidate_id>" not in block
+    assert "$(ls" not in _text(README)
+    assert "| head" not in _text(README)
+    assert "builtin:no_order" in block
+    assert "DISCOVERY_TASK_PACKET" in block
+    assert "print(packets[0].name)" in block
+    assert "DISCOVERY_CANDIDATE_NODE_ID" in block
+
+
+def test_readme_automated_repair_block_is_shell_safe() -> None:
+    commands = _logical_bash_commands(_automated_repair_block())
+    joined = "\n".join(commands)
+    assignment_commands = {
+        command.split("=", maxsplit=1)[0]
+        for command in commands
+        if _allowed_assignment(command) is not None
+    }
+
+    assert "artifacts/discovery/ts1_run/context/context_pack.json" in joined
+    assert (
+        "artifacts/discovery/ts1_run/analysis_evidence/analysis_evidence_pack.json"
+        in joined
+    )
+    assert assignment_commands == {
+        "DISCOVERY_TASK_PACKET",
+        "DISCOVERY_CANDIDATE_NODE_ID",
+    }
+
+    forbidden_tokens = {"|", "||", "&&", ";", "<", ">", ">>"}
+    for command in commands:
+        assignment = _allowed_assignment(command)
+        if "$(" in command:
+            assert assignment is not None, command
+        tokens = _shell_tokens(command if assignment is None else assignment.group(2))
+        assert not (forbidden_tokens & set(tokens)), command
 
 
 def test_run_discovery_repair_skill_resolves_all_executable_readme_steps() -> None:
     skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
 
+    assert "Automated repair workflow sequence" in skill
     assert "EVERY executable statement" in skill
     assert "Do not filter by command prefix" in skill
+    assert "DISCOVERY_TASK_PACKET" in skill
     assert "context/context_pack.json" in skill
     assert "analysis_evidence/analysis_evidence_pack.json" in skill
     assert "Run one resolved step per Shell call" in skill
     assert "Do not chain README steps" in skill
-    assert "substitute the literal captured node ID" in skill
+    assert "substitute the literal captured value" in skill
 
 
 def test_discovery_repair_skills_share_structured_failure_context_contract() -> None:
