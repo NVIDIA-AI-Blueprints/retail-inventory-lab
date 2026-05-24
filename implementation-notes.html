@@ -29,6 +29,32 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-24 - Discovery repair selection policy</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Updated the automated discovery repair
+            workflow to prefer centralized MLP selections over simpler
+            closed-form candidates.
+          </li>
+          <li>
+            <strong>Changes:</strong> Reworded the
+            <code>discover-plan-candidates</code> adaptation and candidate
+            selection priority list in the repo-local skill.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept deterministic fallback tiers so the
+            workflow remains executable when no centralized MLP option exists,
+            without adding candidate-ID-specific rules.
+          </li>
+          <li>
+            <strong>Validation:</strong> Reviewed the edited skill text and
+            diff; no runtime workflow rerun was requested for this edit.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-24 - Implementation notes governance</h2>
         <ul>
           <li>
