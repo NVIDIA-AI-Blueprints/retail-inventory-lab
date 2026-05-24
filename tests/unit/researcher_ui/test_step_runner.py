@@ -303,6 +303,35 @@ def test_axis1_blocks_second_ui_launch_before_popen(tmp_path: Path) -> None:
     assert not marker.exists()
 
 
+def test_spawn_failure_records_failed_state_and_releases_axis1_lock(tmp_path: Path) -> None:
+    artifact_root = tmp_path / "artifacts" / "discovery"
+    output_root = artifact_root / "spawn-failed"
+    missing_executable = tmp_path / "missing-tool"
+    preview = _preview(
+        "evaluate",
+        output_root,
+        [str(missing_executable), str(output_root)],
+    )
+    runner = StepRunner(artifact_root, journal_staleness_sec=0)
+
+    failed = runner.launch(preview, launch_id="ui_launch_spawn_failed").state
+    next_state = runner.reserve_launch(
+        _preview(
+            "evaluate",
+            output_root,
+            [sys.executable, "-c", "raise SystemExit(0)", str(output_root)],
+        ),
+        launch_id="ui_launch_after_spawn_failed",
+    )
+
+    assert failed.reservation_status == "failed"
+    assert failed.execution_status == "failed"
+    assert failed.blocked_reason is not None
+    assert failed.blocked_reason["code"] == "spawn_failed"
+    assert failed.pid is None
+    assert next_state.reservation_status == "reserved"
+
+
 def test_abandoned_reservation_releases_axis1_lock(tmp_path: Path) -> None:
     artifact_root = tmp_path / "artifacts" / "discovery"
     output_root = artifact_root / "abandon-target"

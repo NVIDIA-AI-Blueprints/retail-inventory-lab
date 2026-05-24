@@ -443,14 +443,28 @@ class StepRunner:
                 "produced_output_root": state.produced_output_root,
             },
         )
-        process = subprocess.Popen(
-            list(state.replay_command),
-            cwd=str(Path.cwd()),
-            env=self._process_env(),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
+        try:
+            process = subprocess.Popen(
+                list(state.replay_command),
+                cwd=str(Path.cwd()),
+                env=self._process_env(),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            state = self._fail_before_spawn(
+                state,
+                _blocked(
+                    "process",
+                    "spawn_failed",
+                    "subprocess spawn failed before a child PID was recorded",
+                    launch_id=state.launch_id,
+                    error=str(exc),
+                    errno=getattr(exc, "errno", None),
+                ),
+            )
+            return StepRunHandle(self, state.launch_id)
         _set_nonblocking(process.stdout)
         _set_nonblocking(process.stderr)
         started_at = _utc_now()
@@ -514,14 +528,28 @@ class StepRunner:
                 "service_endpoint": state.service_endpoint,
             },
         )
-        process = subprocess.Popen(
-            list(state.replay_command),
-            cwd=str(Path.cwd()),
-            env=self._process_env(),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
+        try:
+            process = subprocess.Popen(
+                list(state.replay_command),
+                cwd=str(Path.cwd()),
+                env=self._process_env(),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            state = self._fail_before_spawn(
+                state,
+                _blocked(
+                    "process",
+                    "spawn_failed",
+                    "service subprocess spawn failed before a child PID was recorded",
+                    launch_id=state.launch_id,
+                    error=str(exc),
+                    errno=getattr(exc, "errno", None),
+                ),
+            )
+            return StepRunHandle(self, state.launch_id)
         _set_nonblocking(process.stdout)
         _set_nonblocking(process.stderr)
         started_at = _utc_now()
