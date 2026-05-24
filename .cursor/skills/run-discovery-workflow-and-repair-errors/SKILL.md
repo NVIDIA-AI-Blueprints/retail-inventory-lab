@@ -363,8 +363,17 @@ When a step fails:
    - Require it to explain any edit to a file listed in
      `git.protected_initial_dirty_files`.
    - Require a short structured report back: root cause (one line), files
-     changed (paths only), regression test added (path/name), rerun result
-     (exit code), and any `PARTIALLY VALIDATED` flag.
+     changed (paths only), regression test added or updated (path/name),
+     validation commands, rerun result (exit code), and
+     `PARTIALLY_VALIDATED: yes|no`.
+   - If the rerun still fails after a source fix and the sub-agent believes the
+     only remaining failure is a pre-repair generated discovery artifact, require
+     it to report `STALE_GENERATED_ARTIFACT: yes`, the artifact path(s), why the
+     artifact was generated before the repair, why the command only consumed the
+     stale artifact, and which repaired producer path will regenerate it during a
+     clean restart. Do not use this label for source files, configs, environment
+     failures, missing dependencies, credentials, or artifacts outside
+     `CommandFailureContext.run_dir`.
 4. When the sub-agent returns, record only its structured report. Do not paste
    its full transcript into the parent context.
 5. Parent review gate before restart:
@@ -381,9 +390,37 @@ When a step fails:
      or checkpoint commits unless the user explicitly approved tracking them.
    - If the report is missing a root cause, rerun result, or regression status,
      treat the repair as incomplete and ask the user how to proceed.
-   - If the report is marked `PARTIALLY VALIDATED`, stop and ask the user unless
-     the missing evidence is purely environmental and the report explains why no
-     code change was made.
+   - If the report is marked `PARTIALLY_VALIDATED: yes`, continue only for one
+     of these two explicitly bounded cases:
+     - Pure environment gap: the missing evidence is environmental, no code
+       change was made, and the report explains why rerunning after user or
+       infrastructure action is required.
+     - `STALE_GENERATED_ARTIFACT: yes`: the exact failing-command rerun still
+       fails only because it reads one or more artifacts under the resolved
+       `run_dir` that were generated before the repair. This is not a success
+       state; it is permission for the parent to restart from Step 3 so Step 3a
+       wipes the run directory and the README sequence regenerates the artifact
+       through the repaired producer path.
+   - Accept `STALE_GENERATED_ARTIFACT: yes` only when all of the following are
+     true:
+     1. The reported stale path(s) are inside `CommandFailureContext.run_dir`
+        and are generated discovery outputs, not source files, configs, tests,
+        committed fixtures, or files outside the resolved discovery run tree.
+     2. The repair changed source/tests/docs tied to the producer or validator
+        root cause and did not edit the reported generated artifact(s).
+     3. The report includes a regression test or deterministic validation that
+        exercises the repaired producer/validator contract and passed.
+     4. Parent review confirms no generated run artifacts are staged or mixed
+        into source fixes unless explicitly approved by the user.
+     5. The next action is the normal Step 5 restart, which returns to Step 3a
+        and wipes the whole run directory before re-running the README sequence.
+        Do not patch the artifact in place, skip earlier README steps, or resume
+        after the stale artifact.
+   - If the same command or same invariant fails again after a clean restart
+     regenerates fresh artifacts, do not classify it as stale for the same root
+     cause. Treat it as an unresolved repair and delegate a new root-cause pass
+     or stop at the attempt cap.
+   - For any other `PARTIALLY_VALIDATED: yes` report, stop and ask the user.
    - In Checkpoint Mode only, parent may stage and commit the reviewed repair
      after this gate passes. Commit only files tied to the root cause and
      regression coverage; do not stage unrelated user changes or run artifacts.
@@ -394,11 +431,12 @@ change was made, jump to Step 7.
 
 ## Step 5. Restart from the beginning
 
-After a successful sub-agent fix, return to Step 3. That hands control to
-Step 3a, which wipes the run directory before re-running. Do not skip
-already-passed steps and do not preserve any artifact written by the previous
-attempt — the user's intent is to confirm the whole sequence is green from a
-clean `artifacts/discovery/ts1_run/` in a single uninterrupted run.
+After a successful sub-agent fix, or after a narrowly accepted
+`STALE_GENERATED_ARTIFACT: yes` partial validation, return to Step 3. That
+hands control to Step 3a, which wipes the run directory before re-running. Do
+not skip already-passed steps and do not preserve any artifact written by the
+previous attempt — the user's intent is to confirm the whole sequence is green
+from a clean `artifacts/discovery/ts1_run/` in a single uninterrupted run.
 
 If the README's "Runnable discovery commands" section was edited by the fix,
 re-resolve the sequence (Step 2) before re-running so Step 3a wipes the

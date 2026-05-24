@@ -207,6 +207,18 @@ def test_run_discovery_repair_skill_bounds_sub_agent_usage() -> None:
     assert "stop and ask the user before continuing" in skill.lower()
 
 
+def test_run_discovery_repair_skill_restarts_for_stale_generated_artifacts() -> None:
+    skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
+
+    assert "STALE_GENERATED_ARTIFACT: yes" in skill
+    assert "generated before the repair" in skill
+    assert "inside `CommandFailureContext.run_dir`" in skill
+    assert "did not edit the reported generated artifact(s)" in skill
+    assert "returns to Step 3a" in skill
+    assert "do not classify it as stale for the same root" in skill
+    assert "Do not patch the artifact in place" in skill
+
+
 def test_run_discovery_repair_skill_uses_git_as_audit_boundary() -> None:
     run_skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
     fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
