@@ -1791,7 +1791,8 @@ def _ui_launch_state_matches_run(path: Path, run_dir: Path) -> bool:
         value = payload.get(key)
         if not isinstance(value, str) or not value:
             continue
-        if Path(value).resolve(strict=False) == run_resolved:
+        output_resolved = Path(value).resolve(strict=False)
+        if output_resolved == run_resolved or run_resolved in output_resolved.parents:
             return True
     if payload.get("launch_kind") == "service":
         input_ids = payload.get("input_artifact_ids")

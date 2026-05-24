@@ -1071,6 +1071,42 @@ def test_ops_throughput_view_links_runtime_hardware_and_model_telemetry(
     assert "Scheduler State" in rendered
 
 
+def test_ops_throughput_view_links_ui_latest_state_for_run_descendant_outputs(
+    tmp_path: Path,
+) -> None:
+    run_dir = _write_discovery_run(tmp_path)
+    output_root = run_dir / "evaluations" / "builtin_no_order"
+    launch_id = "ui_launch_descendant_output"
+    reservation_dir = run_dir.parent / "ui_launches" / launch_id
+    state = StepRunState(
+        launch_id=launch_id,
+        artifact_root=str(run_dir.parent),
+        reservation_dir=str(reservation_dir),
+        intended_output_root=str(output_root),
+        produced_output_root=str(output_root),
+        command_kind="discover-evaluate",
+        reservation_status="passed",
+        execution_status="passed",
+        command_preview=(
+            "uv",
+            "run",
+            "inventory-lab",
+            "discover-evaluate",
+            "config.yaml",
+        ),
+        expected_outputs=("score.json", "candidate_record.json"),
+    )
+    _write_json(reservation_dir / "latest_state.json", state.to_payload())
+
+    run = load_discovery_run(run_dir)
+    view = ops_throughput_view(run)
+
+    assert view is not None
+    records = {record.audit_id: record for record in view.launch_records}
+    assert launch_id in records
+    assert records[launch_id].output_root == str(output_root)
+
+
 def test_ops_throughput_view_alerts_degraded_and_failed_run(tmp_path: Path) -> None:
     run_dir = _write_discovery_run(tmp_path)
     candidate_store = json.loads((run_dir / "candidate_store.json").read_text(encoding="utf-8"))
