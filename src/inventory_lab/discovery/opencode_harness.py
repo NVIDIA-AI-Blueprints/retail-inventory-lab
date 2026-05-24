@@ -635,8 +635,14 @@ def _validate_task_packet_context_contracts(task_packet: CodingTaskPacket) -> No
             category="static_check_failed",
             reason="CodingTaskPacket is missing a context_pack_ref.context_pack_hash",
         )
-    recorded_context_hash = task_packet.input_artifact_hashes.get("context/context_pack.json")
-    if recorded_context_hash != context_hash:
+    context_artifact_id = context_ref.get("context_pack_artifact_id")
+    if not isinstance(context_artifact_id, str) or not context_artifact_id.strip():
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason="CodingTaskPacket is missing a context_pack_ref.context_pack_artifact_id",
+        )
+    recorded_context_hash = task_packet.input_artifact_hashes.get(context_artifact_id.strip())
+    if recorded_context_hash != context_hash.strip():
         raise OpenCodeHarnessError(
             category="static_check_failed",
             reason="CodingTaskPacket input_artifact_hashes must cite the context pack hash",

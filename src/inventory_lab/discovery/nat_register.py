@@ -288,9 +288,13 @@ def _task_packet_from_nat_payload(
     id_hash = _stable_nat_hash(id_payload)
     task_packet_id = f"task_{id_hash[:12]}"
     context_pack_ref, context_pack_budget_report = _nat_context_pack_reference(payload)
-    resolved_context_pack_ref = dict(proposal.context_pack_ref) or context_pack_ref
+    resolved_context_pack_ref = (
+        dict(context_pack_ref) if context_pack_ref else dict(proposal.context_pack_ref)
+    )
     resolved_context_pack_budget_report = (
-        dict(proposal.context_pack_budget_report) or context_pack_budget_report
+        dict(context_pack_budget_report)
+        if context_pack_budget_report
+        else dict(proposal.context_pack_budget_report)
     )
     resolved_contract_refs = dict(proposal.contract_refs) or _nat_contract_refs(
         candidate_api=proposal.candidate_api_contract,
@@ -298,9 +302,12 @@ def _task_packet_from_nat_payload(
         evaluation=proposal.evaluation_plan,
     )
     input_artifact_hashes = dict(sorted(proposal.input_artifact_hashes.items()))
+    context_artifact_id = str(
+        resolved_context_pack_ref.get("context_pack_artifact_id") or "context/context_pack.json"
+    )
     context_hash = resolved_context_pack_ref.get("context_pack_hash")
     if isinstance(context_hash, str) and context_hash.strip():
-        input_artifact_hashes.setdefault("context/context_pack.json", context_hash.strip())
+        input_artifact_hashes[context_artifact_id] = context_hash.strip()
     task_packet_payload: dict[str, Any] = {
         "task_packet_id": task_packet_id,
         "created_at": created_at,
@@ -518,9 +525,11 @@ def _finalize_nat_prompt_metadata(
         )
     finalized = dict(prompt_metadata)
     finalized.setdefault("candidate_visible", True)
-    finalized["context_pack_ref"] = dict(finalized.get("context_pack_ref") or context_pack_ref)
+    finalized["context_pack_ref"] = dict(
+        context_pack_ref or finalized.get("context_pack_ref") or {}
+    )
     finalized["context_pack_budget_report"] = dict(
-        finalized.get("context_pack_budget_report") or context_pack_budget_report
+        context_pack_budget_report or finalized.get("context_pack_budget_report") or {}
     )
     budget_report = dict(finalized.get("budget_report") or {})
     budget_report["prompt_markdown"] = _nat_budget_report_for_text(

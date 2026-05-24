@@ -932,6 +932,20 @@ class CodingTaskPacket(BaseModel):
             raise ValueError("idea_ids must not be empty")
         if not self.allowed_mutation_surface:
             raise ValueError("allowed_mutation_surface must not be empty")
+        _non_empty_string_map(self.input_artifact_hashes, "input_artifact_hashes")
+        if self.context_pack_ref:
+            context_artifact_id = self.context_pack_ref.get("context_pack_artifact_id")
+            if not isinstance(context_artifact_id, str) or not context_artifact_id.strip():
+                raise ValueError("context_pack_ref.context_pack_artifact_id must not be empty")
+            context_hash = self.context_pack_ref.get("context_pack_hash")
+            if not isinstance(context_hash, str) or not context_hash.strip():
+                raise ValueError("context_pack_ref.context_pack_hash must not be empty")
+            recorded_context_hash = self.input_artifact_hashes.get(context_artifact_id.strip())
+            if recorded_context_hash != context_hash.strip():
+                raise ValueError(
+                    "input_artifact_hashes must cite context_pack_hash at "
+                    f"{context_artifact_id.strip()!r}"
+                )
         return self
 
 

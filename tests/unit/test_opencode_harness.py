@@ -294,6 +294,32 @@ def test_opencode_harness_success_uses_prompt_file_and_finalizes_artifacts(
     assert not Path(runner.env["HOME"]).is_relative_to(Path(result.manifest.workspace_path))
 
 
+def test_opencode_harness_uses_task_packet_context_artifact_id_for_hash_citation(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    payload = _task_packet().model_dump(mode="json")
+    context_hash = payload["context_pack_ref"]["context_pack_hash"]
+    payload["context_pack_ref"]["context_pack_artifact_id"] = "context/custom_pack.json"
+    payload["input_artifact_hashes"] = {
+        "context/custom_pack.json": context_hash,
+        "task_packets/task_001.json": "hash-task",
+    }
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=CodingTaskPacket.model_validate(payload),
+        prompt_text="Implement only candidate-local files.",
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=_successful_runner(),
+    )
+
+    assert result.run_record.status == "succeeded"
+
+
 def test_opencode_harness_rejects_hidden_seed_before_writing_prompt(tmp_path: Path) -> None:
     repo_root = tmp_path / "repo"
     repo_root.mkdir()

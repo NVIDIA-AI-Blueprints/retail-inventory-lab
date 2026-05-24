@@ -183,6 +183,21 @@ def _task_packet() -> CodingTaskPacket:
     )
 
 
+def test_coding_task_packet_requires_context_pack_hash_citation() -> None:
+    payload = _task_packet().model_dump(mode="json")
+    payload["context_pack_ref"] = {
+        "context_pack_artifact_id": "context/context_pack.json",
+        "context_pack_id": "context_pack_001",
+        "context_pack_hash": "hash-context-pack",
+    }
+    payload["input_artifact_hashes"] = {
+        "context/context_pack.json": "persisted-file-byte-hash",
+    }
+
+    with pytest.raises(ValidationError, match="input_artifact_hashes must cite"):
+        CodingTaskPacket.model_validate(payload)
+
+
 def _opencode_required_output_paths() -> dict[str, str]:
     return {
         "candidate_module": "candidate.py",

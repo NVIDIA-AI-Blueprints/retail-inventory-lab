@@ -15,6 +15,7 @@ from pydantic import BaseModel, ValidationError, model_validator
 import inventory_lab.discovery.nat_register as nat_register
 import inventory_lab.discovery.planning as discovery_planning
 from inventory_lab.config.discovery import DiscoveryConfig
+from inventory_lab.discovery import context_pack as discovery_context_pack
 from inventory_lab.discovery.artifacts import (
     DiscoveryArtifactSeedLeakError,
     DiscoveryArtifactStore,
@@ -1036,6 +1037,71 @@ def _nat_input_artifact_refs() -> list[dict[str, Any]]:
     ]
 
 
+def _write_nat_context_pack(store: DiscoveryArtifactStore) -> DiscoveryContextPack:
+    payload: dict[str, Any] = {
+        "schema_version": 1,
+        "context_pack_id": "context_pack_test",
+        "context_pack_hash": "pending",
+        "created_at": NOW,
+        "hash_basis": "canonical_json",
+        "source_artifact_refs": [
+            {
+                "artifact_id": "ideas/idea_alpha.json",
+                "path": "ideas/idea_alpha.json",
+                "kind": "idea_record",
+                "hash": "hash-idea",
+                "candidate_visible": True,
+                "hash_basis": "persisted_bytes",
+            }
+        ],
+        "idea_catalog": [
+            {
+                "idea_id": "idea_alpha",
+                "lifecycle_status": "proposed",
+                "catalog_visibility": "active",
+                "inclusion_reason": "active idea from live index",
+                "omitted_count": 0,
+                "full_record_hash": "hash-idea",
+                "full_record_path": "ideas/idea_alpha.json",
+                "compact_summary_hash": "hash-summary",
+            }
+        ],
+        "candidate_evidence": [],
+        "budget_report": {
+            "idea_catalog": {
+                "max_items": 4,
+                "max_chars_per_item": 1200,
+                "max_total_chars": 12000,
+                "max_bytes": 65536,
+                "raw_source_count": 1,
+                "included_count": 1,
+                "omitted_count": 0,
+                "emitted_chars": 100,
+                "emitted_bytes": 100,
+                "truncation_reason": None,
+                "inclusion_reason": "test context pack",
+            }
+        },
+        "redaction_audit": {
+            "hidden_seed_ids_absent": True,
+            "hidden_stress_paths_absent": True,
+            "promotion_per_seed_traces_absent": True,
+            "scanned_artifact_paths": ["ideas/idea_alpha.json"],
+        },
+        "consumer_contract": {
+            "allowed_consumers": ["discover-plan-candidates"],
+            "fail_closed_requirements": ["missing_context_pack"],
+            "required_downstream_citation_fields": ["context_pack_hash"],
+        },
+    }
+    payload["context_pack_hash"] = discovery_context_pack._stable_hash(
+        discovery_context_pack._hash_payload(payload, "context_pack_hash")
+    )
+    pack = DiscoveryContextPack.model_validate(payload)
+    store.write_json("context/context_pack.json", pack)
+    return pack
+
+
 def test_nat_task_packet_input_rejects_untyped_legacy_payload(tmp_path: Path) -> None:
     """``NatTaskPacketInput.task_packet`` must enforce the proposal contract upfront."""
     with pytest.raises(ValidationError):
@@ -1134,6 +1200,83 @@ def test_nat_task_packet_proposals_materialize_repo_owned_metadata(
     assert task_packet.coding_agent_profile == OPENCODE_REQUIRED_CODING_PROFILE
     assert task_packet.prompt_hash == "abc123"
     assert task_packet.input_artifact_hashes == {"task_packets/task_xyz.json": "hash-x"}
+
+
+def test_nat_task_packet_overwrites_context_pack_file_hash_with_canonical_hash(
+    tmp_path: Path,
+) -> None:
+    store = DiscoveryArtifactStore(tmp_path)
+    context_pack = _write_nat_context_pack(store)
+    payload = _nat_task_packet_proposal_payload()
+    payload["context_pack_ref"] = {
+        "context_pack_artifact_id": "context/proposal_supplied_context_pack.json",
+        "context_pack_id": "proposal_supplied_context_pack_id",
+        "context_pack_hash": "proposal-supplied-context-pack-hash",
+    }
+    payload["input_artifact_hashes"] = {
+        "context/context_pack.json": "persisted-file-byte-hash",
+        "task_packets/task_xyz.json": "hash-x",
+    }
+    nat_input = NatTaskPacketInput(
+        run_dir=str(tmp_path),
+        input_artifacts=[
+            {
+                "artifact_id": "context/context_pack.json",
+                "artifact_kind": "context_pack",
+                "path": "context/context_pack.json",
+            }
+        ],
+        output_artifact_ids=["task_packets/latest", "nat_trace"],
+        task_packet=payload,
+    )
+
+    task_packet = _task_packet_from_nat_payload(nat_input)
+
+    assert (
+        task_packet.context_pack_ref["context_pack_artifact_id"]
+        == "context/context_pack.json"
+    )
+    assert task_packet.context_pack_ref["context_pack_id"] == context_pack.context_pack_id
+    assert task_packet.context_pack_ref["context_pack_hash"] == context_pack.context_pack_hash
+    assert (
+        task_packet.input_artifact_hashes["context/context_pack.json"]
+        == context_pack.context_pack_hash
+    )
+    assert (
+        "context/proposal_supplied_context_pack.json"
+        not in task_packet.input_artifact_hashes
+    )
+
+
+def test_nat_prompt_metadata_overwrites_proposal_context_pack_ref_with_canonical_ref(
+    tmp_path: Path,
+) -> None:
+    store = DiscoveryArtifactStore(tmp_path)
+    context_pack = _write_nat_context_pack(store)
+    canonical_ref = {
+        "context_pack_artifact_id": "context/context_pack.json",
+        "context_pack_id": context_pack.context_pack_id,
+        "context_pack_hash": context_pack.context_pack_hash,
+        "hash_basis": context_pack.hash_basis,
+    }
+
+    metadata = nat_register._finalize_nat_prompt_metadata(
+        prompt_text="candidate-visible prompt\n",
+        prompt_metadata={
+            "context_pack_ref": {
+                "context_pack_artifact_id": "context/proposal_supplied_context_pack.json",
+                "context_pack_id": "proposal_supplied_context_pack_id",
+                "context_pack_hash": "proposal-supplied-context-pack-hash",
+            }
+        },
+        context_pack_ref=canonical_ref,
+        context_pack_budget_report={
+            section: report.model_dump(mode="json")
+            for section, report in context_pack.budget_report.items()
+        },
+    )
+
+    assert metadata["context_pack_ref"] == canonical_ref
 
 
 def test_nat_task_packet_input_rejects_null_coding_agent_profile(tmp_path: Path) -> None:
