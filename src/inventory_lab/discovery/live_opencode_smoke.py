@@ -34,7 +34,7 @@ from .opencode_harness import (
     opencode_command_template_hash,
     run_opencode_harness,
 )
-from .prompts import stable_hash
+from .prompts import prompt_contract_refs, stable_hash
 
 _LIVE_TASK_PACKET_ID = "live_opencode_smoke"
 _LIVE_PROMPT_ID = "live_opencode_smoke_prompt"
@@ -401,6 +401,18 @@ def prepare_live_opencode_task_artifacts(
 
 def _live_task_packet(*, created_at: str, prompt_hash: str) -> CodingTaskPacket:
     metadata = _live_candidate_metadata()
+    candidate_api = {"action_shape": "(B, |F|)"}
+    evaluation_plan = {"gate": "static_scan"}
+    governance = {
+        "no_simulator_semantic_changes": True,
+        "hidden_promotion_seeds_redacted": True,
+    }
+    context_pack_ref, context_pack_budget_report = _smoke_context_pack_ref(
+        task_packet_id=_LIVE_TASK_PACKET_ID,
+        prompt_hash=prompt_hash,
+        metadata_hash=_sha256_json(metadata),
+        idea_ids=["live_opencode_smoke_idea"],
+    )
     task_packet_payload = {
         "task_packet_id": _LIVE_TASK_PACKET_ID,
         "created_at": created_at,
@@ -409,25 +421,27 @@ def _live_task_packet(*, created_at: str, prompt_hash: str) -> CodingTaskPacket:
         "selector_decision_id": "live_opencode_smoke_selector",
         "baseline_pack_id": "live_opencode_smoke_baseline_pack",
         "allowed_mutation_surface": ["candidate_policy"],
-        "candidate_api_contract": {"action_shape": "(B, |F|)"},
+        "candidate_api_contract": candidate_api,
         "candidate_metadata_template": metadata,
         "expected_outputs": {"candidate_file": "candidate.py"},
         "artifact_output_dir": "candidates/live_opencode_smoke",
         "review_gate_requirements": {"static_scan": True},
-        "evaluation_plan": {"gate": "static_scan"},
-        "governance_constraints": {
-            "no_simulator_semantic_changes": True,
-            "hidden_promotion_seeds_redacted": True,
-        },
+        "evaluation_plan": evaluation_plan,
+        "governance_constraints": governance,
         "task_packet_hash": "pending",
         "prompt_hash": prompt_hash,
         "input_artifact_hashes": {
             "candidate_metadata_template.json": _sha256_json(metadata),
+            "context/context_pack.json": context_pack_ref["context_pack_hash"],
             "prompt.md": prompt_hash,
         },
-        "context_pack_ref": {},
-        "context_pack_budget_report": {},
-        "contract_refs": {},
+        "context_pack_ref": context_pack_ref,
+        "context_pack_budget_report": context_pack_budget_report,
+        "contract_refs": prompt_contract_refs(
+            candidate_api=candidate_api,
+            governance=governance,
+            evaluation=evaluation_plan,
+        ),
         "budget_report": {},
         "human_approval_id": None,
         "coding_agent_profile": OPENCODE_REQUIRED_CODING_PROFILE,
@@ -435,12 +449,26 @@ def _live_task_packet(*, created_at: str, prompt_hash: str) -> CodingTaskPacket:
         "ablation_plan_id": None,
         "combination_parent_ids": [],
     }
-    task_packet_payload["task_packet_hash"] = stable_hash(task_packet_payload)
-    return CodingTaskPacket.model_validate(task_packet_payload)
+    return _finalize_smoke_task_packet(task_packet_payload)
 
 
 def _hello_world_task_packet(*, created_at: str, prompt_hash: str) -> CodingTaskPacket:
     metadata = _hello_world_candidate_metadata()
+    candidate_api = {
+        "program_path": _HELLO_WORLD_PROGRAM_PATH,
+        "action_shape": "(B, |F|)",
+    }
+    evaluation_plan = {"gate": "static_scan"}
+    governance = {
+        "no_simulator_semantic_changes": True,
+        "hidden_promotion_seeds_redacted": True,
+    }
+    context_pack_ref, context_pack_budget_report = _smoke_context_pack_ref(
+        task_packet_id=_HELLO_WORLD_TASK_PACKET_ID,
+        prompt_hash=prompt_hash,
+        metadata_hash=_sha256_json(metadata),
+        idea_ids=["live_opencode_hello_world_smoke_idea"],
+    )
     task_packet_payload = {
         "task_packet_id": _HELLO_WORLD_TASK_PACKET_ID,
         "created_at": created_at,
@@ -449,28 +477,27 @@ def _hello_world_task_packet(*, created_at: str, prompt_hash: str) -> CodingTask
         "selector_decision_id": "live_opencode_hello_world_smoke_selector",
         "baseline_pack_id": "live_opencode_hello_world_smoke_baseline_pack",
         "allowed_mutation_surface": ["smoke_program"],
-        "candidate_api_contract": {
-            "program_path": _HELLO_WORLD_PROGRAM_PATH,
-            "action_shape": "(B, |F|)",
-        },
+        "candidate_api_contract": candidate_api,
         "candidate_metadata_template": metadata,
         "expected_outputs": {"program_file": _HELLO_WORLD_PROGRAM_PATH},
         "artifact_output_dir": "candidates/live_opencode_hello_world_smoke",
         "review_gate_requirements": {"static_scan": True},
-        "evaluation_plan": {"gate": "static_scan"},
-        "governance_constraints": {
-            "no_simulator_semantic_changes": True,
-            "hidden_promotion_seeds_redacted": True,
-        },
+        "evaluation_plan": evaluation_plan,
+        "governance_constraints": governance,
         "task_packet_hash": "pending",
         "prompt_hash": prompt_hash,
         "input_artifact_hashes": {
             "candidate_metadata_template.json": _sha256_json(metadata),
+            "context/context_pack.json": context_pack_ref["context_pack_hash"],
             "prompt.md": prompt_hash,
         },
-        "context_pack_ref": {},
-        "context_pack_budget_report": {},
-        "contract_refs": {},
+        "context_pack_ref": context_pack_ref,
+        "context_pack_budget_report": context_pack_budget_report,
+        "contract_refs": prompt_contract_refs(
+            candidate_api=candidate_api,
+            governance=governance,
+            evaluation=evaluation_plan,
+        ),
         "budget_report": {},
         "human_approval_id": None,
         "coding_agent_profile": OPENCODE_REQUIRED_CODING_PROFILE,
@@ -478,8 +505,89 @@ def _hello_world_task_packet(*, created_at: str, prompt_hash: str) -> CodingTask
         "ablation_plan_id": None,
         "combination_parent_ids": [],
     }
-    task_packet_payload["task_packet_hash"] = stable_hash(task_packet_payload)
-    return CodingTaskPacket.model_validate(task_packet_payload)
+    return _finalize_smoke_task_packet(task_packet_payload)
+
+
+def _smoke_context_pack_ref(
+    *,
+    task_packet_id: str,
+    prompt_hash: str,
+    metadata_hash: str,
+    idea_ids: list[str],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    context_basis = {
+        "schema_version": 1,
+        "context_pack_id": f"context_pack_{task_packet_id}",
+        "purpose": "live_opencode_smoke_minimal_context",
+        "task_packet_id": task_packet_id,
+        "prompt_hash": prompt_hash,
+        "candidate_metadata_template_hash": metadata_hash,
+        "selected_idea_ids": idea_ids,
+    }
+    context_hash = stable_hash(context_basis)
+    context_json = json.dumps(context_basis, sort_keys=True, separators=(",", ":"))
+    context_pack_ref = {
+        "context_pack_artifact_id": "context/context_pack.json",
+        "context_pack_id": context_basis["context_pack_id"],
+        "context_pack_hash": context_hash,
+        "hash_basis": "canonical_json",
+        "selected_idea_ids": list(idea_ids),
+        "candidate_evidence_pack_hashes": [],
+        "candidate_evidence_section_count": 0,
+    }
+    context_pack_budget_report = {
+        "context_pack": {
+            "max_items": 1,
+            "max_chars_per_item": 1500,
+            "max_total_chars": 12000,
+            "max_bytes": 65536,
+            "raw_source_count": 1,
+            "included_count": 1,
+            "omitted_count": 0,
+            "emitted_chars": len(context_json),
+            "emitted_bytes": len(context_json.encode("utf-8")),
+            "truncation_reason": None,
+            "inclusion_reason": "minimal_live_smoke_context_reference",
+        }
+    }
+    return context_pack_ref, context_pack_budget_report
+
+
+def _finalize_smoke_task_packet(payload: dict[str, Any]) -> CodingTaskPacket:
+    finalized = dict(payload)
+    source_count = (
+        len(finalized.get("idea_ids", []))
+        + (1 if finalized.get("context_pack_ref") else 0)
+        + len(finalized.get("contract_refs", {}))
+    )
+    source_count = max(1, source_count)
+    for _ in range(3):
+        task_packet_json = json.dumps(
+            finalized,
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        )
+        task_packet_bytes = task_packet_json.encode("utf-8")
+        finalized["budget_report"] = {
+            "task_packet": {
+                "max_items": 16,
+                "max_chars_per_item": 1500,
+                "max_total_chars": max(12000, len(task_packet_json) + 512),
+                "max_bytes": max(65536, len(task_packet_bytes) + 512),
+                "raw_source_count": source_count,
+                "included_count": source_count,
+                "omitted_count": 0,
+                "emitted_chars": len(task_packet_json),
+                "emitted_bytes": len(task_packet_bytes),
+                "truncation_reason": None,
+                "inclusion_reason": "minimal_live_smoke_task_packet_context_and_contract_refs",
+            }
+        }
+        hash_payload = dict(finalized)
+        hash_payload["task_packet_hash"] = "pending"
+        finalized["task_packet_hash"] = stable_hash(hash_payload)
+    return CodingTaskPacket.model_validate(finalized)
 
 
 def _live_manifest(

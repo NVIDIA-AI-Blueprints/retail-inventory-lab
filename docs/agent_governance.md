@@ -159,6 +159,21 @@ Forbidden without an explicit simulator-modeling phase:
 - Default remote model profiles are defined in `docs/agent_roles_and_routing.md`; model names,
   endpoints, credentials, timeouts, retries, and permissions must come from
   config or environment variables.
+- `inf_key` is the NVIDIA Inference API credential variable. It may be loaded
+  from the repo-local `.env` only into a scoped process environment; never print,
+  paste, log, commit, or include the secret value in prompts, manifests,
+  artifacts, examples, shell history, or review comments. Do not inspect `.env`
+  with commands that echo matching lines.
+- To verify access safely, report only boolean presence and non-secret metadata
+  such as value length, then run `uv run python scripts/smoke_llm.py --env-file
+  .env` to probe the configured NAT model profiles. For OpenCode path checks,
+  run `INVENTORY_LAB_RUN_LIVE_OPENCODE_HELLO_WORLD=1 uv run python -m pytest
+  tests/regression/test_discovery_live_opencode_smoke.py::test_live_opencode_hello_world_smoke_writes_program_at_workspace_root
+  -q`; use the NAT+OpenCode live smoke only when the task requires that full
+  path.
+- If a live LLM smoke fails due to sandbox or network restrictions, request the
+  required approval and rerun the same command before concluding that `inf_key`
+  or the remote profiles are unavailable.
 - NVIDIA Inference API is the default documented remote path; optional NIM or
   other self-hosted serving remains an environment-specific deployment choice.
 - Agent workflows must be disableable without breaking simulator, training, or
