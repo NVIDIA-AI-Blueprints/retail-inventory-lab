@@ -1373,6 +1373,16 @@ def test_discovery_console_approval_gate_controls_run_button(tmp_path: Path) -> 
         "smoke-review-builtin",
         selected_idea_ids=(),
         selected_task_packet=None,
+        selected_candidate_node=None,
+        runner_gate=None,
+        runner_single_gate=False,
+        runner_resume=None,
+        runner_max_candidates=None,
+        runner_max_workers=None,
+        human_decision=None,
+        human_reviewer="",
+        human_rationale="",
+        human_accepted_confirmed=False,
     )
 
     assert spec is not None

@@ -45,6 +45,9 @@ REQUIRED_TOKENS = {
         "configs/discovery/",
         "artifacts/discovery",
         "discover-evaluate",
+        "Discovery Loop Console",
+        "Manual UI smoke evidence",
+        "ui_launches/<launch_id>",
         "Discovery smoke",
         "TS1 search",
         "Trainable/checkpoint search",
@@ -59,6 +62,11 @@ REQUIRED_TOKENS = {
         "Gate budgets must define timeout and memory behavior",
     ],
     "docs/discovery_operations.md": [
+        "## Discovery Loop Console Operations",
+        "### Artifact-Grounded Prerequisites",
+        "### Audit And Runner Lifecycle",
+        "### Cancellation, Resume, And Dashboard Services",
+        "### Redaction And Failure Triage",
         "### Discovery Smoke",
         "### TS1 Search",
         "### Trainable/Checkpoint Search",
@@ -68,6 +76,11 @@ REQUIRED_TOKENS = {
     ],
     "docs/researcher_ui_contract.md": [
         "baseline/baseline_evidence_pack.json",
+        "Discovery Loop Console",
+        "Step readiness is artifact-grounded",
+        "ui_launch_latest_state",
+        "service_health",
+        "ui_human_decision_confirmation",
         "ranking_eligible",
         "candidate_context_role",
     ],
@@ -103,6 +116,25 @@ ALLOWED_RETIRED_TOKEN_FILES = {
     "docs/algorithmic-discovery/discovery-subsystem.md",
     ".cursor/skills/code-review/SKILL.md",
 }
+
+DOC_AUTHORITY_TARGETS = [
+    "README.md",
+    "docs/discovery_operations.md",
+    "docs/researcher_ui_contract.md",
+]
+
+FORBIDDEN_DOC_CLAIMS = [
+    "UI can approve candidates",
+    "UI approves candidates",
+    "dashboard launches establish promotion readiness",
+    "UI audits establish promotion readiness",
+    "audit records establish promotion readiness",
+    "unattended automation can accept a champion",
+    "unattended automation may accept a champion",
+    "captured stdout is promotion-selection truth",
+    "the UI may hide blockers",
+    "the UI can hide blockers",
+]
 
 
 def _read_text(path: Path) -> str:
@@ -150,6 +182,16 @@ def main() -> int:
                         f"{text_file.relative_to(ROOT)} contains retired "
                         f"implementation token: {token}"
                     )
+
+    for relative in DOC_AUTHORITY_TARGETS:
+        path = ROOT / relative
+        if not path.exists():
+            continue
+        text = _read_text(path)
+        lowered = text.lower()
+        for claim in FORBIDDEN_DOC_CLAIMS:
+            if claim.lower() in lowered:
+                failures.append(f"{relative} contains forbidden UI authority claim: {claim}")
 
     if failures:
         print("Discovery doc checks failed:")

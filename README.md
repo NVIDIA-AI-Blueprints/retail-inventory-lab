@@ -529,6 +529,59 @@ For discovery details, see
 [`docs/multi-agent-architecture.md`](docs/multi-agent-architecture.md) for the
 NAT technical architecture appendix.
 
+## Discovery Loop Console
+
+The Dash artifact browser includes a launch-capable Discovery Loop Console for
+the documented discovery workflow tiers:
+
+```bash
+uv run inventory-lab artifact-browser artifacts --port 8051
+```
+
+The console is downstream of persisted artifacts. It can render previews,
+collect explicit approval, launch documented CLI commands, reattach to durable
+runner reservations, cancel running batch steps, stop dashboard services, and
+show typed output validation. It cannot approve candidates, edit discovery
+configs, hide blockers, expose hidden promotion seeds, or establish promotion
+readiness without evaluator artifacts and human review.
+
+Console workflow tiers:
+
+| Tier | Console workflow | Artifact authority |
+| --- | --- | --- |
+| Smoke | Review `builtin:no_order`, then run the `baseline_smoke` single gate. | `reviews/*.json`, `score.json`, `candidate_record.json`, and `resolved_config.json`; non-ranking wiring evidence only. |
+| TS1 step-through | Create TS1 baseline evidence, suggest ideas, plan explicit idea selections, implement a selected task packet, and analyze evaluated candidates. | Ranking-eligible `baseline/baseline_evidence_pack.json`, live `ideas/index.jsonl`, `context/context_pack.json`, task packets, OpenCode handoff records, evaluator scores, `analysis_evidence/analysis_evidence_pack.json`, and solution memory. |
+| TS1 runner | Run or resume the artifact-backed discovery controller with optional explicit overrides. | `candidate_store.json`, `journal.jsonl`, `experiment_tree.json`, `run_summary.json`, and `throughput_summary.json`; UI launch state is provenance only. |
+| TS2 stress | Run `discover-evaluate --gate ts2_scaled_stress --single-gate` for a selected finalist. | TS2 stress `score.json`, `candidate_record.json`, and resolved configs; TS2 evidence is requested explicitly. |
+| Promotion review | Run held-out promotion, refresh analysis, resolve one promotion-reviewed candidate, build a package, and record an explicit human decision. | Promotion-split evaluator evidence, baseline/trivial comparisons, `champion_review.json`, `champion_pr.md`, redaction checks, and a manual `human_decisions/*.json` record. |
+
+Preview controls preserve config defaults. Optional CLI flags such as
+`--max-candidates`, `--max-workers`, `--resume`, and gate overrides are omitted
+unless the user explicitly sets them or the console blueprint requires a safety
+flag like `--single-gate` for TS2 and held-out promotion cards.
+
+Approved launches reserve durable state before spawning under
+`<artifact_root>/ui_launches/<launch_id>/`. `latest_state.json` is the
+reattachable runner state, `events.jsonl` is the append-only event log, and
+`process.pid` appears after spawn. Batch launches use two collision checks:
+the UI reservation lock for the intended output root, then a pre-spawn freshness
+probe for active CLI sentinels, recent journal writes, in-progress experiment
+nodes, and journal rewinds. Dashboard launches are service-kind records with
+`service_endpoint`, health, and stop state; they do not write an output root or
+participate in batch expected-output checks.
+
+Promotion-aware command previews, stdout/stderr tails, promotion packages, and
+UI-managed persistence are redacted and hidden-seed leak scanned before display.
+The sealed `replay_command` remains in the reservation for exact reruns and is
+not rendered as the display command.
+
+Manual UI smoke evidence should be recorded only by an operator who can verify
+the actual environment: visible GPU hardware for GPU-sensitive claims plus NAT
+credentials, `inf_key`, workflow configs, OpenCode, run traces, model telemetry,
+output summaries, and required reviews for NAT/OpenCode-backed steps. When any
+external contract is missing, record the missing contract rather than simulated
+evidence.
+
 ## Researcher Workflow
 
 A typical researcher path through the repo:
