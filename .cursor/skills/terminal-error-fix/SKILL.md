@@ -31,15 +31,28 @@ do not scan Cursor terminals or replace it with a different terminal failure.
 The expected shape is:
 
 ```yaml
+workflow_run_id: <optional parent workflow id>
+workflow_journal: <optional parent journal path>
+readme_block_hash: <optional parent README block hash>
+step_index: <optional 1-based parent step index>
+step_count: <optional parent step count>
 command: <exact command as executed>
 original_readme_step: <optional original logical README command>
 adapted_command: <optional adapted command>
 cwd: <working directory>
 exit_code: <integer>
+failure_kind: <optional nonzero_exit | fatal_stderr | timeout | interrupted | invalid_assignment_output>
 stdout_tail: <last relevant stdout lines>
 stderr_tail: <last relevant stderr lines>
+command_log_path: <optional full command log or terminal transcript path>
+command_started_at: <optional UTC timestamp>
+command_finished_at: <optional UTC timestamp>
+duration_seconds: <optional float>
+timeout_seconds: <optional timeout that fired>
 run_dir: <optional discovery run directory>
 attempt: <optional parent attempt number>
+repair_count: <optional parent repair count before this failure>
+validation_budget: <optional parent workflow budget, e.g. parent_workflow_single_failure>
 git:
   mode: audit | checkpoint
   branch: <optional branch name>
@@ -85,11 +98,33 @@ last_exit_code: <int>
    with verbose flags (`-v`, `--tb=long`, `RUST_BACKTRACE=1`,
    `PYTHONFAULTHANDLER=1`, etc.) instead of guessing.
 
-Record the failing command, exit code, cwd, and the last ~50 lines of relevant
-output from whichever authoritative input was selected. These are the only
-ground truth allowed for the rest of the skill. If the context includes a
+Record the failing command, exit code, cwd, failure kind, and the last ~50 lines
+of relevant output from whichever authoritative input was selected. These are
+the only ground truth allowed for the rest of the skill. If
+`command_log_path` is present and the tail is insufficient, read only the
+specific slices needed to understand the failure; cite the log path instead of
+pasting the full log. If the context includes a
 `git.protected_initial_dirty_files` list, do not modify those files unless the
 root cause requires it; explain any such edit in the final report.
+
+### Parent Workflow Mode
+
+When `workflow_run_id` or `validation_budget` is present, this skill is running
+as a delegated repair worker for a long-running parent workflow:
+
+- Do not parse README, run the full discovery workflow, wipe `run_dir`, update
+  the parent journal, launch other sub-agents, commit, push, stash, reset,
+  checkout, or create a PR.
+- Treat the supplied `CommandFailureContext` and optional `command_log_path` as
+  the only failure source. Do not scan Cursor terminals.
+- Keep the fix scoped to one root cause for the one failing command. If the
+  evidence reveals a second independent failure, report it as a follow-up or a
+  new parent failure rather than broadening the repair.
+- Use `validation_budget` to avoid duplicate long-running work. Rerun the exact
+  failing command and targeted regression checks; do not rerun the parent
+  workflow sequence.
+- Return the structured report schema in Step 8 exactly so the parent can gate,
+  journal, and restart without reading this worker's full transcript.
 
 ## Step 2. Load governing context
 
@@ -140,6 +175,11 @@ Required steps:
 
 If after a reasonable search the evidence is still ambiguous, stop and report
 what is known and what additional output would disambiguate it. Do not guess.
+
+For timeout or interrupted-session failures, first distinguish a real program
+hang from a tool/session limit. Check command logs, progress artifacts, process
+output cadence, and configured command timeouts. Do not patch code just because
+a long-running command exceeded the chat tool's yield interval.
 
 ## Step 4. Reject bandaid patches
 
@@ -224,6 +264,9 @@ safeguards as `.cursor/skills/code-fix/SKILL.md` Step 4:
 7. Leave unrelated user changes untouched.
 
 Do not commit. Commits and PRs are out of scope unless the user asks.
+If a parent `CommandFailureContext.git.mode` is present, git commits are still
+out of scope for this sub-agent; the parent owns any checkpoint commit after
+its post-repair gate.
 
 ## Step 7. Verify
 
@@ -258,9 +301,28 @@ Plus targeted tests for whatever surface the fix touched (discovery,
 simulator, graph/config, training, GPU smoke, docs hygiene). Do not stack the
 full regression suite unless diagnostics require it.
 
+When `validation_budget: parent_workflow_single_failure` is present, do not run
+the full README sequence. The parent will restart from a clean run directory
+after accepting the repair. Your local verification is:
+
+1. The exact failing command from `CommandFailureContext.command`.
+2. The regression or deterministic probe that proves the repaired producer,
+   validator, or contract.
+3. `uv run python -m pytest --collect-only -q` and
+   `uv run python -m ruff check src/ tests/` when feasible, plus narrower
+   targeted gates for touched surfaces.
+
 If the rerun still fails, the regression test does not fail without the fix,
 or a targeted test fails because of the fix, return to Step 3. Do not declare
 success on partial verification; mark it `PARTIALLY VALIDATED` instead.
+
+Use `STALE_GENERATED_ARTIFACT: yes` only for this narrow parent-workflow case:
+the rerun still fails solely because the failing command consumed generated
+files under `CommandFailureContext.run_dir` that were produced before the source
+fix, and a clean parent restart will regenerate those files through the fixed
+producer path. Never use this label for source files, configs, missing
+credentials, missing dependencies, sandbox restrictions, or artifacts outside
+the run directory.
 
 ## Step 8. Report
 
@@ -274,5 +336,21 @@ Print to the user:
   exposes a related bug in module X; recommend a follow-up").
 - Whether anything was left as `PARTIALLY VALIDATED` and what evidence is
   still missing.
+
+If running under Parent Workflow Mode, end with this exact machine-readable
+block:
+
+```text
+ROOT_CAUSE: <one line, or ENVIRONMENT_BLOCKED if no code defect was found>
+FILES_CHANGED: <paths only, comma-separated, or none>
+REGRESSION: <test/probe added or updated, or none with reason>
+VALIDATION_COMMANDS: <commands run and exit codes>
+RERUN_RESULT: <exact failing command rerun exit code and short outcome>
+PARTIALLY_VALIDATED: yes|no
+STALE_GENERATED_ARTIFACT: yes|no; <paths and explanation when yes>
+ENVIRONMENT_BLOCKED: yes|no; <blocker when yes>
+PROTECTED_FILES_TOUCHED: yes|no; <paths and reason when yes>
+GIT_ACTIONS: none
+```
 
 If the user did not ask for a commit or PR, stop here.

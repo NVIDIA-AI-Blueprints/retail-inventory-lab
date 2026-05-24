@@ -185,14 +185,41 @@ def test_discovery_repair_skills_share_structured_failure_context_contract() -> 
 
     assert "CommandFailureContext" in run_skill
     assert "authoritative failure input" in run_skill
+    assert "workflow_run_id" in run_skill
+    assert "command_log_path" in run_skill
+    assert "validation_budget: parent_workflow_single_failure" in run_skill
     assert (
         "Require it to rerun the failing command from `CommandFailureContext.command`"
         in run_skill
     )
+    assert "`ROOT_CAUSE`, `FILES_CHANGED`, `REGRESSION`, `VALIDATION_COMMANDS`" in run_skill
 
     assert "CommandFailureContext" in fix_skill
     assert "Prefer `CommandFailureContext` when present" in fix_skill
+    assert "Parent Workflow Mode" in fix_skill
+    assert "command_log_path" in fix_skill
     assert "do not scan Cursor terminals" in fix_skill
+    assert "ROOT_CAUSE:" in fix_skill
+    assert "GIT_ACTIONS: none" in fix_skill
+
+
+def test_discovery_repair_skills_have_long_running_journal_contract() -> None:
+    run_skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
+    fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
+
+    assert "Long-Running Coordination Contract" in run_skill
+    assert "workflow_journal_dir = artifacts/discovery/repair_workflows/" in run_skill
+    assert "journal.jsonl" in run_skill
+    assert "workflow_logs" in run_skill
+    assert "Do not paste full command logs" in run_skill
+    assert "`journal.jsonl`, re-run" in run_skill
+    assert "Git is not the resume mechanism" in run_skill
+    assert "poll that session until it" in run_skill
+
+    assert "validation_budget" in fix_skill
+    assert "do not rerun the parent" in fix_skill
+    assert "read only the" in fix_skill
+    assert "tool/session limit" in fix_skill
 
 
 def test_run_discovery_repair_skill_bounds_sub_agent_usage() -> None:
@@ -228,6 +255,9 @@ def test_run_discovery_repair_skill_uses_git_as_audit_boundary() -> None:
     assert "Do not commit, push, stash, reset, checkout, clean, or auto-revert" in run_skill
     assert "Optional Checkpoint Mode" in run_skill
     assert "Only use Checkpoint Mode when the user explicitly asks" in run_skill
+    assert "Do not checkpoint directly on `main`" in run_skill
+    assert "git diff --cached --name-only" in run_skill
+    assert "git diff --check" in run_skill
     assert "git status --porcelain=v1 -uall" in run_skill
     assert "protected_initial_dirty_files" in run_skill
     assert "pre_repair_changed_files" in run_skill

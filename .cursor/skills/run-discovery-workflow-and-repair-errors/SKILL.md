@@ -33,6 +33,8 @@ state and must stay the single authority for:
 - reading `docs/agent_governance.md` and the README command block;
 - resolving, adapting, and executing the command sequence;
 - wiping the run directory at attempt boundaries;
+- maintaining the durable workflow journal and command-log index outside the
+  wiped run directory;
 - selecting exactly one idea, task packet, or candidate when the workflow
   requires it;
 - capturing `CommandFailureContext`;
@@ -55,9 +57,58 @@ skills such as `code-fix`, `start-phase`, `finish-phase`, or
 would blur ownership of this automated repair loop.
 
 The parent must not ask a sub-agent to parse README, choose candidates, run the
-full workflow, wipe artifacts, commit, push, stash, reset, or coordinate other
-agents. The repair worker fixes one root cause, reruns the one failing command,
-adds regression coverage when feasible, and returns a structured report.
+full workflow, wipe artifacts, write the parent journal, commit, push, stash,
+reset, or coordinate other agents. The repair worker fixes one root cause,
+reruns the one failing command, adds regression coverage when feasible, and
+returns a structured report.
+
+## Long-Running Coordination Contract
+
+This workflow may run for hours and may survive context compaction, terminal
+timeouts, or multiple repair cycles. Treat chat history as advisory only. The
+parent must persist enough non-secret state to resume from artifacts and git
+state without replaying a bloated transcript.
+
+Before the first attempt, create:
+
+```text
+workflow_run_id = discovery_repair_<UTC timestamp>_<short HEAD>
+workflow_journal_dir = artifacts/discovery/repair_workflows/<workflow_run_id>/
+workflow_journal = <workflow_journal_dir>/journal.jsonl
+workflow_logs = <workflow_journal_dir>/logs/
+```
+
+`workflow_journal_dir` is outside the resolved run directory and must never be
+deleted by Step 3a. `artifacts/` is ignored by git, but the final report must
+still identify this directory so the operator can inspect command logs.
+
+Append concise JSONL events for:
+
+- `workflow_started`: README block hash, resolved run directory, git preflight.
+- `command_started`: attempt, step index, command hash, log path.
+- `command_finished`: exit code, duration, stdout/stderr tail hashes.
+- `failure_context_emitted`: failure-context path or inline hash.
+- `repair_report_received`: root cause, files changed, validation summary.
+- `parent_gate`: accepted/rejected, reason, git diff summary.
+- `workflow_restarted`, `workflow_succeeded`, or `workflow_stopped`.
+
+Do not paste full command logs, NAT traces, or repair transcripts into the
+parent context. Store command output under `workflow_logs` when the platform can
+capture it without changing the command being tested; otherwise record the tool
+output tail and the terminal/session identifier. Never wrap README commands in
+`tee`, pipes, `&&`, or shell groups solely for logging because that changes the
+failure envelope.
+
+If the parent resumes after context compaction or interruption, read
+`journal.jsonl`, re-run the Git Preflight comparison commands, and continue from
+the last complete event. Do not infer workflow state from memory when the
+journal and git state disagree.
+
+Secret hygiene still applies: do not write `.env` contents, `inf_key`, bearer
+tokens, raw credential-bearing environment dumps, or unredacted hidden seed
+material into the journal, logs, sub-agent prompt, or final report. If a command
+prints sensitive material, stop and fix the producer/redaction path before
+continuing.
 
 ## Git Safety and Provenance
 
@@ -66,9 +117,11 @@ Default to **Audit Mode**:
 
 - Do not commit, push, stash, reset, checkout, clean, or auto-revert.
 - Parent records git state before the workflow, before each repair, and after
-  each repair.
+  each repair in the durable workflow journal.
 - Parent reviews changed files before restarting the README sequence.
 - Sub-agents never perform git state changes.
+- Git is not the resume mechanism. Use the workflow journal for workflow state
+  and git only to audit source ownership.
 
 ### Optional Checkpoint Mode
 
@@ -76,11 +129,15 @@ Only use Checkpoint Mode when the user explicitly asks for git checkpointing or
 commits. In that mode the parent, not the repair sub-agent:
 
 1. Creates or confirms a dedicated repair branch before the first attempt.
+   Do not checkpoint directly on `main` or another protected integration
+   branch; create a named repair branch or ask the user which branch to use.
 2. Commits exactly one verified root-cause repair at a time after the parent
    post-repair gate passes.
 3. Writes commit messages that include the failing command, root cause, and
-   regression test.
-4. Never commits generated discovery run artifacts unless repo policy and the
+   regression test, plus the `workflow_run_id`.
+4. Stages explicit source/test/docs paths only. Before committing, inspect
+   `git diff --cached --name-only` and `git diff --cached --stat`.
+5. Never commits generated discovery run artifacts unless repo policy and the
    user explicitly say those artifacts are part of the intended change.
 
 If Checkpoint Mode is not explicitly requested, the final report must say that
@@ -117,6 +174,15 @@ At the parent post-repair gate, parent runs the same three commands and compares
 the changed files against the sub-agent's structured report, protected initial
 dirty files, and expected generated artifact paths. If ownership is unclear,
 stop and ask; do not auto-revert.
+
+When source files changed, also run:
+
+```bash
+git diff --check
+```
+
+Treat whitespace/conflict-marker failures as part of the repair gate, not as a
+separate cleanup pass.
 
 ## Step 1. Load governing context
 
@@ -228,8 +294,13 @@ Initialize:
 
 ```
 attempt = 1
-MAX_ATTEMPTS = 5
+repair_count = 0
+MAX_REPAIRS = 5
 ```
+
+`attempt` counts clean sequence executions from Step 3a. `repair_count` counts
+delegated root-cause repair passes. The default cap is five repairs; if the user
+explicitly supplies a different cap, record it in `workflow_started`.
 
 Run the Git Preflight from "Git Safety and Provenance" before attempt 1. If
 Checkpoint Mode was explicitly requested, establish the branch before any run
@@ -256,6 +327,9 @@ from Step 5 — delete the discovery run directory before issuing any command:
 2. If the resolved path does not start with `artifacts/discovery/` or contains
    `..`, stop and ask the user. This guardrail prevents an accidental wipe
    outside the discovery-run tree.
+   The resolved run directory must not be
+   `artifacts/discovery/repair_workflows` or an ancestor of
+   `workflow_journal_dir`.
 3. Run from the repo root:
 
    ```bash
@@ -282,6 +356,14 @@ For each attempt, run the resolved sequence in order from the repo root:
 - Use the Shell tool, working directory at the repo root.
 - Run one resolved step per Shell call so each failure has one exact command,
   one exit code, and one stdout/stderr tail.
+- Before each Shell call, append `command_started` to the workflow journal and
+  assign a command log path such as
+  `logs/attempt_001_step_004_discover_suggest.log`. Record the command hash and
+  original README step hash. Do not mutate the command text for logging.
+- If the platform returns a long-running session id, poll that session until it
+  exits. Do not launch another README step, repair agent, or git operation while
+  the command is still active. Record progress tails in the journal at a coarse
+  cadence, but keep full output in the command log or terminal transcript.
 - Do not chain README steps with `&&`, `;`, pipes, or a persistent shell solely
   to share transient state. Chaining stateful promotion commands makes the
   failure envelope ambiguous and can duplicate artifacts during repair reruns.
@@ -300,8 +382,10 @@ For each attempt, run the resolved sequence in order from the repo root:
      the failure envelope must be the exact command as executed after
      substitution.
 - After each Shell call, inspect the exit code:
-  - Exit code `0` and no fatal stderr: continue to the next step.
-  - Non-zero exit code: go to Step 4.
+  - Exit code `0` and no fatal stderr: append `command_finished` and continue
+    to the next step.
+  - Non-zero exit code, timeout, interrupted session, or fatal stderr: append
+    `command_finished` with failure metadata and go to Step 4.
 
 If every step in the resolved sequence exits zero in a single attempt, go to
 Step 6.
@@ -314,15 +398,28 @@ When a step fails:
    authoritative ground truth for the repair sub-agent:
 
    ```yaml
+   workflow_run_id: <durable parent workflow id>
+   workflow_journal: <artifacts/discovery/repair_workflows/.../journal.jsonl>
+   readme_block_hash: <hash of authoritative bash block used for this attempt>
+   step_index: <1-based index in resolved sequence>
+   step_count: <number of resolved steps>
    command: <exact command as executed after any allowed substitution>
    original_readme_step: <logical README command before skill adaptation>
    adapted_command: <command after dropping --interactive or substituting node id, if different>
    cwd: <repo root or recorded cwd>
    exit_code: <integer>
+   failure_kind: nonzero_exit | fatal_stderr | timeout | interrupted | invalid_assignment_output
    stdout_tail: <last ~50 relevant stdout lines>
    stderr_tail: <last ~50 relevant stderr lines>
+   command_log_path: <workflow log or terminal transcript path if available>
+   command_started_at: <UTC timestamp>
+   command_finished_at: <UTC timestamp>
+   duration_seconds: <float>
+   timeout_seconds: <optional timeout that fired>
    run_dir: <resolved discovery run directory>
    attempt: <current attempt number>
+   repair_count: <repairs already delegated before this failure>
+   validation_budget: parent_workflow_single_failure
    git:
      mode: audit | checkpoint
      branch: <git branch at workflow start>
@@ -340,7 +437,8 @@ When a step fails:
 
    If the command was a task-packet-selection or candidate-selection step, also
    include whether stdout was empty, multi-line, or unparsable.
-2. Increment `attempt`. If `attempt > MAX_ATTEMPTS`, jump to Step 7.
+2. If `repair_count >= MAX_REPAIRS`, jump to Step 7. Otherwise increment
+   `repair_count` and append `failure_context_emitted` to the workflow journal.
 3. Launch exactly ONE foreground repair sub-agent for this failure. Use the
    platform's task/sub-agent tool; do not run it in the background and do not
    launch parallel repair agents. The sub-agent prompt must:
@@ -362,10 +460,12 @@ When a step fails:
      sub-agents.
    - Require it to explain any edit to a file listed in
      `git.protected_initial_dirty_files`.
-   - Require a short structured report back: root cause (one line), files
-     changed (paths only), regression test added or updated (path/name),
-     validation commands, rerun result (exit code), and
-     `PARTIALLY_VALIDATED: yes|no`.
+   - Require a short structured report back using exactly these keys:
+     `ROOT_CAUSE`, `FILES_CHANGED`, `REGRESSION`, `VALIDATION_COMMANDS`,
+     `RERUN_RESULT`, `PARTIALLY_VALIDATED`, `STALE_GENERATED_ARTIFACT`,
+     `ENVIRONMENT_BLOCKED`, `PROTECTED_FILES_TOUCHED`, and `GIT_ACTIONS`.
+     `GIT_ACTIONS` must be `none` unless the user explicitly requested
+     checkpoint commits and the parent performed them after the repair.
    - If the rerun still fails after a source fix and the sub-agent believes the
      only remaining failure is a pre-repair generated discovery artifact, require
      it to report `STALE_GENERATED_ARTIFACT: yes`, the artifact path(s), why the
@@ -374,11 +474,12 @@ When a step fails:
      clean restart. Do not use this label for source files, configs, environment
      failures, missing dependencies, credentials, or artifacts outside
      `CommandFailureContext.run_dir`.
-4. When the sub-agent returns, record only its structured report. Do not paste
-   its full transcript into the parent context.
+4. When the sub-agent returns, record only its structured report in the
+   workflow journal. Do not paste its full transcript into the parent context.
 5. Parent review gate before restart:
    - Run `git status --porcelain=v1 -uall`, `git diff --name-only`, and
      `git diff --stat` from the repo root.
+   - If source files changed, run `git diff --check`.
    - Confirm the reported changed files are plausibly tied to the root cause and
      the failing command surface. If unrelated files changed, stop and ask the
      user before continuing. Stop and ask the user before continuing whenever
@@ -388,13 +489,15 @@ When a step fails:
      explains why the root-cause fix required it.
    - Confirm generated discovery run artifacts are not mixed into source fixes
      or checkpoint commits unless the user explicitly approved tracking them.
-   - If the report is missing a root cause, rerun result, or regression status,
-     treat the repair as incomplete and ask the user how to proceed.
-   - If the report is marked `PARTIALLY_VALIDATED: yes`, continue only for one
-     of these two explicitly bounded cases:
+   - If the report is missing any required structured key, a root cause, rerun
+     result, or regression status, treat the repair as incomplete and ask the
+     user how to proceed.
+   - If the report is marked `PARTIALLY_VALIDATED: yes`, accept it through the
+     parent gate only for one of these two explicitly bounded cases:
      - Pure environment gap: the missing evidence is environmental, no code
        change was made, and the report explains why rerunning after user or
-       infrastructure action is required.
+       infrastructure action is required. This proceeds to Step 7, not a clean
+       restart.
      - `STALE_GENERATED_ARTIFACT: yes`: the exact failing-command rerun still
        fails only because it reads one or more artifacts under the resolved
        `run_dir` that were generated before the repair. This is not a success
@@ -419,15 +522,18 @@ When a step fails:
    - If the same command or same invariant fails again after a clean restart
      regenerates fresh artifacts, do not classify it as stale for the same root
      cause. Treat it as an unresolved repair and delegate a new root-cause pass
-     or stop at the attempt cap.
+     or stop at the repair cap.
    - For any other `PARTIALLY_VALIDATED: yes` report, stop and ask the user.
    - In Checkpoint Mode only, parent may stage and commit the reviewed repair
      after this gate passes. Commit only files tied to the root cause and
      regression coverage; do not stage unrelated user changes or run artifacts.
+   - Append `parent_gate` to the workflow journal with accepted/rejected status
+     and the git diff summary.
 
-If the sub-agent reports that the failure is an environment issue it cannot
-fix (no GPU, missing dependency outside repo scope, etc.) and that no code
-change was made, jump to Step 7.
+If the sub-agent reports `ENVIRONMENT_BLOCKED: yes` and no code change was made
+(for example no GPU access, missing dependency outside repo scope, missing NAT
+credential, or sandbox/network restriction), jump to Step 7 after recording the
+blocker in the journal.
 
 ## Step 5. Restart from the beginning
 
@@ -442,12 +548,16 @@ If the README's "Runnable discovery commands" section was edited by the fix,
 re-resolve the sequence (Step 2) before re-running so Step 3a wipes the
 correct run directory.
 
+Increment `attempt` immediately before returning to Step 3a and append
+`workflow_restarted` to the journal.
+
 ## Step 6. Success report
 
 When the full sequence exits zero in one attempt, report to the user:
 
 - Total attempts taken and a one-line summary of each repair sub-agent's root
   cause + files changed.
+- Workflow journal directory and the final command-log path set.
 - Git provenance: branch, base commit, final HEAD, final `git status --short`,
   and any checkpoint commits created. In Audit Mode, state that no commits were
   made.
@@ -459,11 +569,13 @@ When the full sequence exits zero in one attempt, report to the user:
 
 ## Step 7. Stop on cap or unfixable failure
 
-If `attempt > MAX_ATTEMPTS` or the sub-agent reported an unfixable failure:
+If `repair_count >= MAX_REPAIRS` or the sub-agent reported an unfixable
+failure:
 
 - Print the last failing command, exit code, and the captured output tail.
 - Summarize each prior repair attempt: root cause, files changed, why the
   sequence still failed afterward.
+- Print the workflow journal directory and the last command log path.
 - Print the current git branch, base commit, final `git status --short`, and
   whether any protected initial dirty files were touched.
 - Ask the user how to proceed. Do not silently retry past the cap.
