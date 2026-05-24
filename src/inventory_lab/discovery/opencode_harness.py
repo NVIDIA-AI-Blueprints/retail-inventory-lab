@@ -431,6 +431,7 @@ def run_opencode_harness(
         )
         _scan_copied_artifacts(
             accepted_artifact_dir,
+            accepted_paths=accepted_paths,
             hidden_seed_ids=hidden_seed_ids,
             credential_values=credential_values,
         )
@@ -1609,17 +1610,17 @@ def _scan_text(
 def _scan_copied_artifacts(
     artifact_dir: Path,
     *,
+    accepted_paths: Sequence[str],
     hidden_seed_ids: Iterable[int],
     credential_values: Sequence[str],
 ) -> None:
-    for path in artifact_dir.rglob("*"):
-        if path.is_dir():
-            continue
+    for relative in accepted_paths:
+        path = artifact_dir / _relative_path(relative)
         _scan_text_file(
             path,
             hidden_seed_ids=hidden_seed_ids,
             credential_values=credential_values,
-            artifact_name=f"copied artifact {path.name}",
+            artifact_name=f"copied artifact {relative}",
         )
 
 

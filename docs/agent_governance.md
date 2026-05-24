@@ -222,8 +222,12 @@ Use evidence proportional to the change:
   demand, lead times, costs, or policy config wiring change, run a full suite or
   explicitly cover `tests/performance/test_ts1_structure.py` and `tests/performance/test_ts2_structure.py`
   when present.
-- GPU-sensitive claims require real GPU visibility; sandboxed GPU failures are
-  not proof that no GPU exists.
+- GPU evidence requirements are driven by `configs/runtime/compute.yaml`. If
+  its `device` is `cpu`, GPU evidence is not a hard requirement for any test or
+  acceptance requirement; record CPU execution evidence instead. If its
+  `device` is `cuda` or `cuda:N`, GPU visibility and GPU execution evidence are
+  required for GPU-sensitive tests, throughput claims, DDP acceptance, and
+  requirements that depend on CUDA behavior.
 
 ## Stop Conditions
 
@@ -264,9 +268,11 @@ uv run python -m pytest -v
 uv run python -m ruff check src/ tests/
 ```
 
-Verify real GPU visibility when GPU evidence matters:
+Check `configs/runtime/compute.yaml` before requiring GPU evidence. Verify real
+GPU visibility only when its `device` is `cuda` or `cuda:N`:
 
 ```bash
+uv run python -c "import yaml; print(yaml.safe_load(open('configs/runtime/compute.yaml'))['device'])"
 nvidia-smi -L
 uv run python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.device_count())"
 ```
@@ -296,19 +302,28 @@ Read the relevant doc before working in that area:
 
 ## Codex GPU Access Rules
 
-- The host is expected to expose NVIDIA GPUs, but a sandbox may block
-  NVIDIA driver/NVML access. Do not conclude that no GPUs exist solely from
-  sandboxed `nvidia-smi` or `torch.cuda.is_available()` failures.
-- When GPU visibility, GPU tests, throughput, or DDP acceptance criteria matter,
-  rerun the relevant command with real GPU access and record whether the command
-  used sandboxed or GPU-visible execution.
-- Verify real GPU visibility with:
+- `configs/runtime/compute.yaml` is the authoritative switch for whether GPU
+  evidence is mandatory. Read it before enforcing GPU-specific validation.
+- When `device: cpu`, GPU visibility, GPU tests, and CUDA runtime evidence are
+  not hard requirements for tests or acceptance criteria. Record that validation
+  was CPU-configured and do not treat skipped GPU evidence as a blocker.
+- When `device` is `cuda` or `cuda:N`, GPU visibility, GPU tests, throughput,
+  DDP acceptance criteria, and CUDA-sensitive requirements must be enforced.
+  A sandbox may block NVIDIA driver/NVML access, so do not conclude that no GPU
+  exists solely from sandboxed `nvidia-smi` or `torch.cuda.is_available()`
+  failures; rerun the relevant command with real GPU access and record whether
+  execution was sandboxed or GPU-visible.
+- Verify real GPU visibility, when required by `configs/runtime/compute.yaml`,
+  with:
 
 ```bash
+uv run python -c "import yaml; print(yaml.safe_load(open('configs/runtime/compute.yaml'))['device'])"
 nvidia-smi -L
 uv run python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.device_count())"
 ```
 
-GPU-sensitive skipped tests are not evidence that the machine lacks GPUs.
+GPU-sensitive skipped tests are acceptable only when `configs/runtime/compute.yaml`
+is configured with `device: cpu`; otherwise they are not evidence that the
+machine lacks GPUs.
 
 Keep this file dense, stable, and limited to governing rules.

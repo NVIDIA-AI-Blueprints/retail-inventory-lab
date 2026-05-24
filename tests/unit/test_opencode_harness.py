@@ -356,6 +356,39 @@ def test_opencode_harness_uses_task_packet_context_artifact_id_for_hash_citation
     assert result.run_record.status == "succeeded"
 
 
+def test_opencode_harness_ignores_stale_nonaccepted_artifact_dir_bytes(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    manifest = _manifest(repo_root)
+    stale_pyc = (
+        Path(manifest.run_dir)
+        / _task_packet().artifact_output_dir
+        / "__pycache__"
+        / "candidate.cpython-311.pyc"
+    )
+    stale_pyc.parent.mkdir(parents=True, exist_ok=True)
+    stale_pyc.write_bytes(b"\x00\xffnot utf-8")
+
+    result = run_opencode_harness(
+        manifest=manifest,
+        task_packet=_task_packet(),
+        prompt_text="Implement only candidate-local files.",
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=_successful_runner(),
+    )
+
+    assert result.run_record.status == "succeeded"
+    assert result.output_summary is not None
+    assert "__pycache__/candidate.cpython-311.pyc" not in (
+        result.output_summary.accepted_output_paths
+    )
+    assert stale_pyc.exists()
+
+
 def test_opencode_harness_rejects_prompt_generator_task_packet_before_launch(
     tmp_path: Path,
 ) -> None:
