@@ -935,9 +935,7 @@ def _launch_records_for_ops(
                 source_name=artifact.name,
                 source_path=artifact.path,
                 audit_id=str(
-                    payload.get("audit_id")
-                    or payload.get("launch_id")
-                    or Path(artifact.name).stem
+                    payload.get("audit_id") or payload.get("launch_id") or Path(artifact.name).stem
                 ),
                 surface=_str_or_none(payload.get("surface")),
                 command_kind=_str_or_none(payload.get("command_kind")),

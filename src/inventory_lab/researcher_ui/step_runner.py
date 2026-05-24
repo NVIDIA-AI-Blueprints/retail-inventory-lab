@@ -300,18 +300,14 @@ class StepRunState:
                 for key, value in _mapping(payload.get("artifact_snapshot")).items()
             },
             artifact_changes=tuple(
-                dict(row)
-                for row in payload.get("artifact_changes", ())
-                if isinstance(row, Mapping)
+                dict(row) for row in payload.get("artifact_changes", ()) if isinstance(row, Mapping)
             ),
             output_checks=tuple(
                 dict(row) for row in payload.get("output_checks", ()) if isinstance(row, Mapping)
             ),
             validator_status=str(payload.get("validator_status") or "not_run"),
             blocker_findings=tuple(
-                dict(row)
-                for row in payload.get("blocker_findings", ())
-                if isinstance(row, Mapping)
+                dict(row) for row in payload.get("blocker_findings", ()) if isinstance(row, Mapping)
             ),
             blocked_reason=(
                 dict(payload["blocked_reason"])
@@ -1405,9 +1401,7 @@ class StepRunner:
                         for row in champion.metadata.get("blocker_findings", ())
                         if isinstance(row, Mapping)
                     )
-        reservation_status: ReservationStatus = (
-            "passed" if status == "passed" else "failed"
-        )
+        reservation_status: ReservationStatus = "passed" if status == "passed" else "failed"
         completed_at = _utc_now()
         state = replace(
             state,

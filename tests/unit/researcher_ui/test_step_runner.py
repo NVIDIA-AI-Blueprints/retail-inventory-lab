@@ -375,10 +375,14 @@ def test_discover_promote_auto_blocks_before_spawn(tmp_path: Path) -> None:
     ]
     readiness = _promotion_ready_readiness()
 
-    state = StepRunner(artifact_root, journal_staleness_sec=0).launch(
-        _preview("discover-promote", output_root, argv),
-        readiness=readiness,
-    ).state
+    state = (
+        StepRunner(artifact_root, journal_staleness_sec=0)
+        .launch(
+            _preview("discover-promote", output_root, argv),
+            readiness=readiness,
+        )
+        .state
+    )
 
     assert state.execution_status == "failed"
     assert state.blocked_reason is not None
@@ -416,9 +420,9 @@ def test_selection_events_are_hash_addressed_in_reservation_log(tmp_path: Path) 
 
     rows = [
         json.loads(line)
-        for line in (Path(state.reservation_dir) / "events.jsonl").read_text(
-            encoding="utf-8"
-        ).splitlines()
+        for line in (Path(state.reservation_dir) / "events.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
     ]
     selection = next(row for row in rows if row["event_type"] == "ui_idea_selection")
     ref = selection["payload"]["source_artifact_refs"][0]
@@ -532,9 +536,7 @@ def test_browser_service_launch_records_use_endpoint_not_output_checklist(
     view = ops_throughput_view(load_discovery_run(run_dir))
     assert view is not None
     record = next(
-        record
-        for record in view.launch_records
-        if record.audit_id == "ui_launch_dashboard_record"
+        record for record in view.launch_records if record.audit_id == "ui_launch_dashboard_record"
     )
     assert record.launch_kind == "service"
     assert record.output_root is None

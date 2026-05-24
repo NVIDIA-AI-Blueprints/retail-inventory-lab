@@ -326,8 +326,7 @@ def update_discovery_console(
             human_decision=human_decision,
             human_reviewer=human_reviewer or "",
             human_rationale=human_rationale or "",
-            human_accepted_confirmed="accepted_confirmed"
-            in _selected_strings(human_confirm),
+            human_accepted_confirmed="accepted_confirmed" in _selected_strings(human_confirm),
         ),
     )
 
@@ -890,9 +889,7 @@ def _render_console_picker_controls(
                                         }
                                     ],
                                     value=(
-                                        ["accepted_confirmed"]
-                                        if human_accepted_confirmed
-                                        else []
+                                        ["accepted_confirmed"] if human_accepted_confirmed else []
                                     ),
                                     className="small",
                                 ),
@@ -901,7 +898,7 @@ def _render_console_picker_controls(
                         ),
                     ],
                     className="g-3 mt-2",
-                )
+                ),
             ]
         ),
         className="mt-3",
@@ -1861,9 +1858,7 @@ def _render_ops_launch_audits(view: OpsThroughputView) -> Any:
 def _render_ops_launch_row(record: OpsLaunchRecord) -> html.Tr:
     command = " ".join(record.command_preview) if record.command_preview else "-"
     endpoint = (
-        record.service_endpoint.get("url")
-        if isinstance(record.service_endpoint, Mapping)
-        else None
+        record.service_endpoint.get("url") if isinstance(record.service_endpoint, Mapping) else None
     )
     return html.Tr(
         [
