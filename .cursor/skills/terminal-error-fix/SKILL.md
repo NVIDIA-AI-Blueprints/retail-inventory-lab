@@ -173,6 +173,34 @@ Required steps:
 5. Cite evidence: terminal log excerpt, file:line ranges, and the contract
    that was violated. No fix is allowed without a cited root cause.
 
+### Artifact and workflow contract drift audit
+
+When the failure involves generated artifacts, prompts, manifests, task
+packets, output paths, allowlists, hashes, schemas, or harness/evaluator
+handoff, perform this audit before editing:
+
+1. Name the producer, the candidate-visible instruction surface, the persisted
+   artifact/schema, and every downstream consumer or validator.
+2. Identify the single owning contract for each path, field, permission, hash,
+   and output semantic. If no single owner exists, make ownership explicit as
+   part of the fix.
+3. Check producer and consumer values for parity. For example, task-packet
+   `expected_outputs`, prompt wording, manifest `required_outputs`,
+   `allowed_output_paths`, harness boundary checks, artifact-copy behavior, and
+   review/evaluator lookup paths must describe the same contract.
+4. Repair the contract at its source and propagate it through all affected
+   producers and consumers, preferably through a shared schema/helper/constant
+   rather than duplicated string literals.
+5. Add fail-closed validation on both sides of the boundary: reject bad
+   generated inputs before side effects, and keep downstream guards strict.
+6. Add a regression that would have failed at the original boundary mismatch,
+   not only a test that the final command exits zero.
+
+Forbidden fixes for contract drift include widening allowlists, relaxing
+validators, accepting both old and new paths without a documented compatibility
+contract, editing generated artifacts in place, adding one-off path rewrites, or
+changing prompt text alone while leaving schemas and harness checks divergent.
+
 If after a reasonable search the evidence is still ambiguous, stop and report
 what is known and what additional output would disambiguate it. Do not guess.
 

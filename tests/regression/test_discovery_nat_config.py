@@ -35,6 +35,7 @@ from inventory_lab.discovery.models import (
     NatTraceRecord,
     OpenCodeJobManifest,
     OpenCodeRunRecord,
+    SelectorDecision,
 )
 from inventory_lab.discovery.nat_register import (
     _analysis_report_from_nat_payload,
@@ -67,6 +68,7 @@ from inventory_lab.discovery.nat_tools import (
     NatEvaluationIntentInput,
     NatOpenCodeJobManifestInput,
     NatPromotionDraftInput,
+    NatPromptArtifactInput,
     NatReadRedactedArtifactsInput,
     NatReviewRecordInput,
     NatSelectorDecisionInput,
@@ -102,7 +104,10 @@ def _nat_test_task_packet(task_packet_id: str = "task_001") -> CodingTaskPacket:
         allowed_mutation_surface=["candidate_policy"],
         candidate_api_contract={"action_shape": "(B, |F|)"},
         candidate_metadata_template={"family": "direct_policy"},
-        expected_outputs={"candidate_file": "candidate.py"},
+        expected_outputs={
+            "candidate_file": "candidate.py",
+            "candidate_metadata_file": "candidate_metadata.json",
+        },
         artifact_output_dir=f"candidates/{task_packet_id}",
         review_gate_requirements={"static_scan": True},
         evaluation_plan={"gate": "static_scan"},
@@ -1151,6 +1156,69 @@ def test_nat_task_packet_input_schema_exposes_proposal_contract() -> None:
         )
 
 
+def test_nat_prompt_artifact_input_rejects_plan_only_output_json_prompt(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        NatPromptArtifactInput(
+            run_dir=str(tmp_path),
+            output_artifact_ids=["prompts/latest", "nat_trace"],
+            prompt_id="candidate_prompt_v1",
+            prompt_markdown=(
+                "Generate candidate plans based on the provided context pack and "
+                "write the result to output.json."
+            ),
+            prompt_metadata={},
+        )
+
+    message = str(exc_info.value)
+    assert "candidate.py" in message
+    assert "candidate_metadata.json" in message
+
+
+def test_nat_prompt_artifact_input_rejects_prompt_generation_meta_prompt(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        NatPromptArtifactInput(
+            run_dir=str(tmp_path),
+            output_artifact_ids=["prompts/latest", "nat_trace"],
+            prompt_id="write_candidate_prompt",
+            prompt_markdown=(
+                "# OpenCode Candidate Prompt Generation\n\n"
+                "You are tasked with generating candidate prompts that require "
+                "candidate.py, candidate_metadata.json, CandidatePolicy, and "
+                "CANDIDATE_METADATA.\n\n"
+                "Output each candidate prompt as a separate section.\n"
+                "Proceed to generate the prompts."
+            ),
+            prompt_metadata={},
+        )
+
+    assert "prompt-generation meta prompt" in str(exc_info.value)
+
+
+def test_nat_prompt_artifact_input_rejects_candidate_plan_prompt(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        NatPromptArtifactInput(
+            run_dir=str(tmp_path),
+            output_artifact_ids=["prompts/latest", "nat_trace"],
+            prompt_id="write_candidate_prompt",
+            prompt_markdown=(
+                "# Candidate Implementation\n\n"
+                "Generate up to 4 candidate plans for implementing the selected idea. "
+                "Output each candidate plan as a separate section, then mention "
+                "candidate.py, candidate_metadata.json, CandidatePolicy, and "
+                "CANDIDATE_METADATA."
+            ),
+            prompt_metadata={},
+        )
+
+    assert "prompt-generation meta prompt" in str(exc_info.value)
+
+
 def _nat_task_packet_proposal_payload() -> dict[str, Any]:
     """Return a minimal valid LLM-authored task-packet proposal payload."""
     return {
@@ -1160,8 +1228,34 @@ def _nat_task_packet_proposal_payload() -> dict[str, Any]:
         "baseline_pack_id": "baseline_pack_001",
         "allowed_mutation_surface": ["candidate_policy"],
         "candidate_api_contract": {"action_shape": "(B, |F|)"},
-        "candidate_metadata_template": {"family": "direct_policy"},
-        "expected_outputs": {"candidate_file": "candidate.py"},
+        "candidate_metadata_template": {
+            "family": "direct_policy",
+            "representation": "direct_policy",
+            "policy_search_representation": "direct_policy",
+            "hypothesis": "NAT-authored candidate task packet fixture",
+            "mdp_declaration": {
+                "state_variables": {"reads": ["observation"], "changes": []},
+                "decision_variables": {
+                    "emits": "(B, |F|) nonnegative shipment quantities",
+                    "changes": [],
+                },
+                "exogenous_information": {"reads": [], "changes": []},
+                "transition_function": {"reads": "simulator outputs only", "changes": []},
+                "objective_function": {
+                    "training_proxy": None,
+                    "final_metric": "mean_total_cost",
+                    "changes": [],
+                },
+            },
+            "allowed_imports": ["torch"],
+            "mutation_scope": ["candidate_policy"],
+            "device": "cpu",
+            "budgets": {"timeout_sec": 30, "memory_bytes": -1, "device": "cpu"},
+        },
+        "expected_outputs": {
+            "candidate_file": "candidate.py",
+            "candidate_metadata_file": "candidate_metadata.json",
+        },
         "artifact_output_dir": "candidates/task_xyz",
         "review_gate_requirements": {"static_scan": True},
         "evaluation_plan": {"gate": "static_scan"},
@@ -1169,6 +1263,163 @@ def _nat_task_packet_proposal_payload() -> dict[str, Any]:
         "prompt_hash": "abc123",
         "input_artifact_hashes": {"task_packets/task_xyz.json": "hash-x"},
         "coding_agent_profile": OPENCODE_REQUIRED_CODING_PROFILE,
+    }
+
+
+def test_nat_task_packet_input_rejects_plan_style_output_contract(
+    tmp_path: Path,
+) -> None:
+    payload = _nat_task_packet_proposal_payload()
+    payload["expected_outputs"] = {"result": "output.json"}
+
+    with pytest.raises(ValidationError) as exc_info:
+        NatTaskPacketInput(
+            run_dir=str(tmp_path),
+            input_artifacts=_nat_input_artifact_refs(),
+            output_artifact_ids=["task_packets/latest", "nat_trace"],
+            task_packet=payload,
+        )
+
+    assert "output.json" in str(exc_info.value)
+
+
+def test_nat_task_packet_input_rejects_nested_workspace_candidate_outputs(
+    tmp_path: Path,
+) -> None:
+    payload = _nat_task_packet_proposal_payload()
+    payload["expected_outputs"] = {
+        "candidate_file": "candidates/task_xyz/candidate.py",
+        "candidate_metadata_file": "candidates/task_xyz/candidate_metadata.json",
+    }
+
+    with pytest.raises(ValidationError) as exc_info:
+        NatTaskPacketInput(
+            run_dir=str(tmp_path),
+            input_artifacts=_nat_input_artifact_refs(),
+            output_artifact_ids=["task_packets/latest", "nat_trace"],
+            task_packet=payload,
+        )
+
+    message = str(exc_info.value)
+    assert "OpenCode workspace path" in message
+    assert "accepted_artifacts_after_harness_copy" in message
+
+
+def test_nat_task_packet_input_rejects_incomplete_candidate_metadata_template(
+    tmp_path: Path,
+) -> None:
+    payload = _nat_task_packet_proposal_payload()
+    payload["candidate_metadata_template"] = {"description": "generated metadata"}
+
+    with pytest.raises(ValidationError) as exc_info:
+        NatTaskPacketInput(
+            run_dir=str(tmp_path),
+            input_artifacts=_nat_input_artifact_refs(),
+            output_artifact_ids=["task_packets/latest", "nat_trace"],
+            task_packet=payload,
+        )
+
+    assert "candidate_metadata_template" in str(exc_info.value)
+    assert "family" in str(exc_info.value)
+
+
+def test_nat_task_packet_input_rejects_prompt_generator_candidate_contract(
+    tmp_path: Path,
+) -> None:
+    payload = _nat_task_packet_proposal_payload()
+    payload["candidate_api_contract"] = {"api_version": "1.0", "methods": ["POST"]}
+    payload["candidate_metadata_template"] = {
+        "allowed_imports": ["json", "os"],
+        "budgets": {"compute_units": 4, "memory_mb": 512},
+        "device": "cpu",
+        "family": "openai",
+        "hypothesis": "Generate candidate code from prompt",
+        "mdp_declaration": "Standard MDP",
+        "mutation_scope": ["candidate_config"],
+        "policy_search_representation": "gpt-5.5",
+        "representation": "gpt-5.5",
+    }
+
+    with pytest.raises(ValidationError) as exc_info:
+        NatTaskPacketInput(
+            run_dir=str(tmp_path),
+            input_artifacts=_nat_input_artifact_refs(),
+            output_artifact_ids=["task_packets/latest", "nat_trace"],
+            task_packet=payload,
+        )
+
+    message = str(exc_info.value)
+    assert "action_shape" in message
+    assert "candidate_metadata_template" in message
+
+
+def test_nat_task_packet_input_rejects_model_profile_metadata_template(
+    tmp_path: Path,
+) -> None:
+    payload = _nat_task_packet_proposal_payload()
+    payload["candidate_metadata_template"]["representation"] = "gpt-5.5"
+    payload["candidate_metadata_template"]["policy_search_representation"] = "gpt-5.5"
+
+    with pytest.raises(ValidationError) as exc_info:
+        NatTaskPacketInput(
+            run_dir=str(tmp_path),
+            input_artifacts=_nat_input_artifact_refs(),
+            output_artifact_ids=["task_packets/latest", "nat_trace"],
+            task_packet=payload,
+        )
+
+    assert "agent/model profile" in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["candidate_api_contract", "evaluation_plan", "governance_constraints"],
+)
+def test_nat_task_packet_input_rejects_empty_contract_maps(
+    tmp_path: Path,
+    field: str,
+) -> None:
+    payload = _nat_task_packet_proposal_payload()
+    payload[field] = {}
+
+    with pytest.raises(ValidationError, match="task packet contract maps"):
+        NatTaskPacketInput(
+            run_dir=str(tmp_path),
+            input_artifacts=_nat_input_artifact_refs(),
+            output_artifact_ids=["task_packets/latest", "nat_trace"],
+            task_packet=payload,
+        )
+
+
+def test_nat_task_packet_materializer_owns_contract_refs(tmp_path: Path) -> None:
+    payload = _nat_task_packet_proposal_payload()
+    payload["contract_refs"] = {
+        "candidate_api_contract": "dummy_ref",
+        "evaluation_plan": "dummy_ref",
+        "governance_constraints": "dummy_ref",
+    }
+    nat_input = NatTaskPacketInput(
+        run_dir=str(tmp_path),
+        input_artifacts=_nat_input_artifact_refs(),
+        output_artifact_ids=["task_packets/latest", "nat_trace"],
+        task_packet=payload,
+    )
+
+    task_packet = _task_packet_from_nat_payload(nat_input)
+
+    assert task_packet.contract_refs == {
+        "candidate_api_contract": {
+            "version": "candidate_api_contract.v1",
+            "hash": nat_register._stable_nat_hash(task_packet.candidate_api_contract),
+        },
+        "governance_constraints": {
+            "version": "governance_constraints.v1",
+            "hash": nat_register._stable_nat_hash(task_packet.governance_constraints),
+        },
+        "evaluation_plan": {
+            "version": "evaluation_plan.v1",
+            "hash": nat_register._stable_nat_hash(task_packet.evaluation_plan),
+        },
     }
 
 
@@ -1200,6 +1451,14 @@ def test_nat_task_packet_proposals_materialize_repo_owned_metadata(
     assert task_packet.coding_agent_profile == OPENCODE_REQUIRED_CODING_PROFILE
     assert task_packet.prompt_hash == "abc123"
     assert task_packet.input_artifact_hashes == {"task_packets/task_xyz.json": "hash-x"}
+    assert task_packet.candidate_metadata_template["task_packet_id"] == (task_packet.task_packet_id)
+    assert task_packet.candidate_metadata_template["idea_ids"] == task_packet.idea_ids
+    assert task_packet.candidate_metadata_template["selector_decision_id"] == (
+        task_packet.selector_decision_id
+    )
+    assert task_packet.candidate_metadata_template["artifact_output_dir"] == (
+        task_packet.artifact_output_dir
+    )
 
 
 def test_nat_task_packet_overwrites_context_pack_file_hash_with_canonical_hash(
@@ -1232,20 +1491,14 @@ def test_nat_task_packet_overwrites_context_pack_file_hash_with_canonical_hash(
 
     task_packet = _task_packet_from_nat_payload(nat_input)
 
-    assert (
-        task_packet.context_pack_ref["context_pack_artifact_id"]
-        == "context/context_pack.json"
-    )
+    assert task_packet.context_pack_ref["context_pack_artifact_id"] == "context/context_pack.json"
     assert task_packet.context_pack_ref["context_pack_id"] == context_pack.context_pack_id
     assert task_packet.context_pack_ref["context_pack_hash"] == context_pack.context_pack_hash
     assert (
         task_packet.input_artifact_hashes["context/context_pack.json"]
         == context_pack.context_pack_hash
     )
-    assert (
-        "context/proposal_supplied_context_pack.json"
-        not in task_packet.input_artifact_hashes
-    )
+    assert "context/proposal_supplied_context_pack.json" not in task_packet.input_artifact_hashes
 
 
 def test_nat_prompt_metadata_overwrites_proposal_context_pack_ref_with_canonical_ref(
@@ -1966,6 +2219,171 @@ def test_task_packet_step_binds_prompt_reference_from_previous_prompt_artifact(
     assert payload["task_packet"]["prompt_hash"] == prompt_hash
 
 
+def test_task_packet_step_rebinds_repo_owned_candidate_contracts_from_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The model may cite a plan envelope, but not define simulator contracts."""
+    store = DiscoveryArtifactStore(tmp_path)
+    idea = create_idea_record(
+        source="nat",
+        mechanism="Use base-stock inventory-position buffers for replenishment.",
+        expected_kpi_impact={"mean_total_cost": "decrease"},
+        novelty_diversity_tag="action_scale_probe",
+        risk="low",
+        mutation_surface=["candidate_policy"],
+        evaluation_cost_estimate={"gate": "static_scan"},
+        mdp_grounding={
+            "state_features": ["on-hand inventory and pipeline inventory"],
+            "action_mapping": "emit nonnegative edge-SKU shipment quantities",
+            "objective_kpi_hypothesis": {"mean_total_cost": "decrease"},
+            "evaluation_plan": ["static scan before simulator gates"],
+        },
+        idea_id="idea_heuristic_base_stock_48bc573629dc",
+        created_at=NOW,
+    )
+    write_idea_records(store, [idea])
+    selector = SelectorDecision(
+        selector_decision_id="selector_94a46c43da62",
+        created_at=NOW,
+        input_artifact_ids=["context/context_pack.json"],
+        candidate_pool_snapshot_id="pool_94a46c43da62",
+        exploration_weight=1.0,
+        exploitation_weight=0.0,
+        selected_idea_ids=[idea.idea_id],
+        selected_candidate_ids=[],
+        rationale="Select the visible idea.",
+        diversity_coverage={},
+        pareto_context={},
+        near_miss_context={},
+        interesting_failure_context={},
+        user_preferences={},
+        next_actions=["write_task_packet"],
+        input_pool_hash="pool-hash",
+        decision_hash="decision-hash",
+        rejected_alternatives=[],
+    )
+    write_selector_decision(store, selector)
+
+    prompt_text = "candidate-visible prompt\n"
+    prompt_hash = nat_register._prompt_markdown_artifact_hash(prompt_text)
+    prompt_dir = tmp_path / "prompts"
+    prompt_dir.mkdir()
+    (prompt_dir / "prompt_write_candidate_prompt_001.md").write_text(
+        prompt_text,
+        encoding="utf-8",
+    )
+    (prompt_dir / "prompt_write_candidate_prompt_001.json").write_text(
+        json.dumps(
+            {
+                "prompt_id": "prompt_write_candidate_prompt_001",
+                "prompt_hash": prompt_hash,
+            }
+        ),
+        encoding="utf-8",
+    )
+    model_response = json.dumps(
+        {
+            "task_packet": {
+                "prompt_id": "prompt_write_candidate_prompt_001",
+                "idea_ids": [idea.idea_id],
+                "selector_decision_id": selector.selector_decision_id,
+                "baseline_pack_id": (
+                    "artifacts/discovery/ts1_run/baseline/baseline_evidence_pack.json"
+                ),
+                "allowed_mutation_surface": ["candidate_config"],
+                "candidate_api_contract": {"simulator_candidate_action_shape": "simulation"},
+                "candidate_metadata_template": {
+                    "family": "openai",
+                    "representation": "json",
+                    "policy_search_representation": "search_policy",
+                    "hypothesis": "testable",
+                    "mdp_declaration": True,
+                    "allowed_imports": ["numpy"],
+                    "mutation_scope": ["candidate_config"],
+                    "device": "cpu",
+                    "budgets": {"max_calls": 100, "max_episodes": 10},
+                },
+                "expected_outputs": {
+                    "files": ["candidate.py", "candidate_metadata.json"],
+                    "metadata_file": "candidate_metadata.json",
+                },
+                "artifact_output_dir": "artifacts/discovery/ts1_run/task_packets/latest",
+                "review_gate_requirements": {"requires_human_approval": False},
+                "evaluation_plan": {"gate": "simulation", "budget": 4},
+                "governance_constraints": {"audit": True},
+                "prompt_hash": "hash-invented-by-model",
+                "input_artifact_hashes": {"context/context_pack.json": "persisted-file-byte-hash"},
+            }
+        }
+    )
+
+    def _fake_invoke(_profile: Any, _prompt: str, **_kwargs: Any) -> str:
+        return model_response
+
+    monkeypatch.setattr(nat_register, "_invoke_model_profile", _fake_invoke)
+    profile = load_nat_workflow_config(NAT_CONFIG_DIR / "plan_candidates.yaml").llms[
+        "coding_task_packet_agent"
+    ]
+
+    payload = asyncio.run(
+        nat_register._build_step_payload(
+            builder=object(),  # type: ignore[arg-type]
+            llm_profile=profile,
+            workflow_name="discovery_nat_plan_candidates",
+            workflow_purpose="plan_candidates",
+            step_name="write_coding_task_packet",
+            agent_role="coding_task_packet_agent",
+            function_name="write_task_packet",
+            input_model_name="NatTaskPacketInput",
+            base_payload={
+                "schema_version": 1,
+                "run_dir": str(tmp_path),
+                "input_artifacts": _nat_input_artifact_refs(),
+                "output_artifact_ids": ["task_packets/latest", "nat_trace"],
+                "hidden_seed_ids_redacted": True,
+            },
+            runtime_inputs={
+                "discovery_config_path": str(BASELINE_DISCOVERY_CONFIG),
+                "context_pack_artifact_id": "context/context_pack.json",
+                "context_pack_hash": "context-pack-hash",
+            },
+            previous_outputs={
+                "select_candidate_plan": {
+                    "schema_version": 1,
+                    "selector_decision_id": selector.selector_decision_id,
+                    "output_artifact_ids": ["selector/latest", "nat_trace"],
+                    "redaction_status": "passed",
+                },
+                "write_candidate_prompt": {
+                    "schema_version": 1,
+                    "prompt_id": "prompt_write_candidate_prompt_001",
+                    "prompt_hash": prompt_hash,
+                    "output_artifact_ids": ["prompts/latest", "nat_trace"],
+                    "redaction_status": "passed",
+                },
+            },
+        )
+    )
+
+    task_packet = payload["task_packet"]
+    assert task_packet["candidate_api_contract"]["action_shape"] == "(B, 375)"
+    assert isinstance(task_packet["candidate_metadata_template"]["mdp_declaration"], dict)
+    assert task_packet["candidate_metadata_template"]["allowed_imports"] == ["torch"]
+    assert task_packet["candidate_metadata_template"]["mutation_scope"] == [
+        "candidate_policy",
+        "candidate_config",
+    ]
+    assert task_packet["candidate_metadata_template"]["representation"] == ("action_scale_probe")
+    assert task_packet["artifact_output_dir"].startswith("candidates/task_")
+    assert task_packet["expected_outputs"]["candidate_file"] == "candidate.py"
+    assert task_packet["expected_outputs"]["candidate_metadata_file"] == "candidate_metadata.json"
+    assert task_packet["expected_outputs"]["accepted_artifact_output_dir"].startswith(
+        "candidates/task_"
+    )
+    assert task_packet["governance_constraints"]["simulator_source_of_truth"] is True
+
+
 def test_step_payload_reports_schema_paths_after_failed_repairs(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -2100,6 +2518,55 @@ def test_validation_feedback_omits_preamble_when_no_fields_are_missing() -> None
     assert "Validation error: ValueError: manual schema rejection" in feedback
 
 
+def test_validation_feedback_enumerates_wrong_type_field_paths_first() -> None:
+    response_text = json.dumps(
+        {
+            "idea_records": [
+                {
+                    "mechanism": "prioritize edge-SKU replenishment from inventory position",
+                    "expected_kpi_impact": {"mean_total_cost": "decrease"},
+                    "novelty_diversity_tag": "centralized_mlp",
+                    "risk": "medium",
+                    "mutation_surface": ["candidate_policy"],
+                    "evaluation_cost_estimate": {"gate": "search"},
+                    "state_features": ["on-hand inventory I[n,k]"],
+                    "action_mapping": "emit nonnegative edge-SKU shipment requests",
+                    "objective_kpi_hypothesis": "lower expected simulator total cost",
+                    "evaluation_plan": ["compare against configured sS baseline"],
+                }
+            ]
+        }
+    )
+    try:
+        NatWriteIdeaRecordInput.model_validate(
+            {
+                "schema_version": 1,
+                "run_dir": "artifacts/discovery/ts1_run",
+                "input_artifacts": [],
+                "output_artifact_ids": ["ideas/index.jsonl", "nat_trace"],
+                "hidden_seed_ids_redacted": True,
+                **json.loads(response_text),
+            }
+        )
+    except ValidationError as exc:
+        feedback = _validation_feedback(response_text, exc)
+    else:  # pragma: no cover - guarded fixture
+        pytest.fail("expected ValidationError for string objective_kpi_hypothesis")
+
+    preamble_header = "FIELDS WITH WRONG JSON TYPES"
+    assert preamble_header in feedback
+    type_index = feedback.index(preamble_header)
+    validation_error_index = feedback.index("Validation error:")
+    assert type_index < validation_error_index, (
+        "wrong-type preamble must appear before the verbose pydantic dump so the "
+        "repair shot focuses on the exact malformed path"
+    )
+    assert (
+        "- idea_records[0].objective_kpi_hypothesis: expected a JSON "
+        "object/dictionary; return {...}, not a string"
+    ) in feedback
+
+
 def test_build_model_prompt_enumerates_top_level_and_per_def_required_fields() -> None:
     input_schema = NatWriteIdeaRecordInput.model_json_schema()
     prompt = _build_model_prompt(
@@ -2141,6 +2608,8 @@ def test_build_model_prompt_enumerates_top_level_and_per_def_required_fields() -
         assert required_field in required_block, (
             f"required field {required_field!r} must be listed under NatIdeaProposal"
         )
+    assert "objective_kpi_hypothesis (object)" in required_block
+    assert "evaluation_plan (array[string])" in required_block
 
 
 def test_record_step_payload_failure_is_best_effort_on_filesystem_errors(

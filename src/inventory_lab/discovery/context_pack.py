@@ -133,8 +133,7 @@ def build_and_write_context_pack(
         context_pack_path=path,
         context_pack_artifact_id=_CONTEXT_PACK_ARTIFACT_ID.as_posix(),
         budget_report={
-            name: report.model_dump(mode="json")
-            for name, report in pack.budget_report.items()
+            name: report.model_dump(mode="json") for name, report in pack.budget_report.items()
         },
     )
 

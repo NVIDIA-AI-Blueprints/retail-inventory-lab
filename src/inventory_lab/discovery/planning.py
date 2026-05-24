@@ -272,8 +272,7 @@ def _validate_nat_context_pack_citations(
     for trace in nat_result.traces:
         if context_pack.context_pack_artifact_id not in trace.input_artifact_ids:
             raise ValueError(
-                "NAT plan trace did not cite the context pack input artifact: "
-                f"{trace.trace_id}"
+                f"NAT plan trace did not cite the context pack input artifact: {trace.trace_id}"
             )
         if trace.telemetry.get("context_pack_id") != expected_id:
             raise ValueError(f"NAT plan trace did not cite context_pack_id: {trace.trace_id}")
@@ -314,8 +313,7 @@ def _hydrate_selected_idea_entries(
             mismatches.append("compact_summary_hash")
         if mismatches:
             raise ValueError(
-                f"live idea index no longer matches context pack for {entry.idea_id}: "
-                f"{mismatches}"
+                f"live idea index no longer matches context pack for {entry.idea_id}: {mismatches}"
             )
     return selection.entries
 

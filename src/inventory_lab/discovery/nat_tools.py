@@ -18,11 +18,21 @@ from pathlib import Path
 from typing import Any, Literal, TypeAlias
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+
+from inventory_lab.config.discovery import DiscoveryCandidateConfig
 
 from .artifacts import DiscoveryArtifactStore, append_jsonl_artifact
 from .constants import OPENCODE_REQUIRED_CODING_PROFILE, REQUIRED_REVIEW_AGENT_PROFILE
 from .models import (
+    CandidateMetadata,
     ContextHashBasis,
     FailureCategory,
     NatEndpointClass,
@@ -31,6 +41,12 @@ from .models import (
     NatTraceStatus,
     OpenCodeRunStatus,
     ReviewRecordStatus,
+)
+from .opencode_contract import (
+    OPENCODE_CANDIDATE_METADATA_PATH,
+    OPENCODE_CANDIDATE_MODULE_PATH,
+    opencode_allowed_output_paths,
+    opencode_required_outputs,
 )
 
 NatTelemetryMode = Literal["metadata_only"]
@@ -80,19 +96,41 @@ _FORBIDDEN_INVENTORY_SEMANTICS = tuple(
         r"\bbackorders?\b",
     )
 )
+_OPENCODE_PROMPT_REQUIRED_TOKENS = (
+    OPENCODE_CANDIDATE_MODULE_PATH,
+    OPENCODE_CANDIDATE_METADATA_PATH,
+    "candidatepolicy",
+    "candidate_metadata",
+)
+_OPENCODE_PROMPT_FORBIDDEN_META_PROMPT_PATTERNS = (
+    re.compile(r"\bcandidate\s+prompt\s+generation\b"),
+    re.compile(r"\bgenerat(?:e|ing)\s+(?:candidate\s+)?prompts?\b"),
+    re.compile(r"\bgenerat(?:e|ing)\s+(?:up\s+to\s+\d+\s+)?candidate\s+plans?\b"),
+    re.compile(r"\boutput\s+each\s+candidate\s+plan\b"),
+    re.compile(r"\bwe\s+are\s+to\s+generate\s+(?:exactly\s+)?\d+\s+candidate\s+plans?\b"),
+    re.compile(r"\boutput\s+each\s+candidate\s+prompt\b"),
+    re.compile(r"\bproceed\s+to\s+generate\s+the\s+prompts?\b"),
+)
+_TASK_PACKET_REQUIRED_METADATA_FIELDS = (
+    "family",
+    "representation",
+    "policy_search_representation",
+    "hypothesis",
+    "mdp_declaration",
+    "allowed_imports",
+    "mutation_scope",
+    "device",
+    "budgets",
+)
+_AGENT_PROFILE_METADATA_MARKERS = ("gpt-", "openai", "nvidia", "nemotron")
 
 
 def _default_opencode_required_outputs() -> dict[str, str]:
-    return {
-        "candidate_module": "candidate.py",
-        "candidate_metadata": "candidate_metadata.json",
-        "run_log": "run/opencode.log",
-        "file_hash_manifest": "run/file_hashes.json",
-    }
+    return opencode_required_outputs()
 
 
 def _default_opencode_allowed_output_paths() -> list[str]:
-    return [*_default_opencode_required_outputs().values(), "notes.md"]
+    return opencode_allowed_output_paths()
 
 
 def _default_opencode_validation_intent() -> dict[str, Any]:
@@ -101,6 +139,56 @@ def _default_opencode_validation_intent() -> dict[str, Any]:
         "evaluation": "discover-evaluate",
         "authority": "repo_evaluator",
     }
+
+
+def _candidate_action_shape(candidate_api_contract: Mapping[str, Any]) -> str:
+    action_shape = candidate_api_contract.get("action_shape")
+    if not isinstance(action_shape, str) or not action_shape.strip():
+        raise ValueError("candidate_api_contract must include the simulator candidate action_shape")
+    return action_shape.strip()
+
+
+def _candidate_metadata_template(value: Mapping[str, Any]) -> CandidateMetadata:
+    try:
+        metadata = CandidateMetadata.model_validate(value)
+    except ValidationError as exc:
+        raise ValueError(
+            "candidate_metadata_template must validate as CandidateMetadata: "
+            f"{_validation_summary(exc)}"
+        ) from exc
+    _reject_agent_profile_candidate_metadata(metadata)
+    return metadata
+
+
+def _reject_agent_profile_candidate_metadata(metadata: CandidateMetadata) -> None:
+    for field_name in ("family", "representation", "policy_search_representation"):
+        value = str(getattr(metadata, field_name)).strip().lower()
+        if "/" in value or any(marker in value for marker in _AGENT_PROFILE_METADATA_MARKERS):
+            raise ValueError(
+                "candidate_metadata_template must describe an inventory candidate, "
+                f"not an agent/model profile in {field_name}={value!r}"
+            )
+
+
+def _validation_summary(exc: ValidationError) -> str:
+    first = exc.errors()[0] if exc.errors() else {"loc": (), "msg": str(exc)}
+    location = ".".join(str(part) for part in first.get("loc", ()))
+    message = str(first.get("msg", exc))
+    return f"{location}: {message}" if location else message
+
+
+def _expected_workspace_output(value: Mapping[str, Any], *keys: str) -> str | None:
+    for key in keys:
+        raw = value.get(key)
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    workspace_outputs = value.get("workspace_outputs")
+    if isinstance(workspace_outputs, Mapping):
+        for key in keys:
+            raw = workspace_outputs.get(key)
+            if isinstance(raw, str) and raw.strip():
+                return raw.strip()
+    return None
 
 
 class NatArtifactRef(BaseModel):
@@ -478,6 +566,32 @@ class NatPromptArtifactInput(NatToolInputBase):
     prompt_markdown: str
     prompt_metadata: dict[str, Any]
 
+    @field_validator("prompt_markdown")
+    @classmethod
+    def prompt_targets_opencode_candidate_outputs(cls, value: str) -> str:
+        cleaned = _non_empty(value, "prompt_markdown")
+        normalized = cleaned.replace("`", "").lower()
+        missing = [token for token in _OPENCODE_PROMPT_REQUIRED_TOKENS if token not in normalized]
+        if missing:
+            raise ValueError(
+                "prompt_markdown must target OpenCode candidate implementation "
+                "and explicitly require candidate.py, candidate_metadata.json, "
+                "CandidatePolicy, and CANDIDATE_METADATA; missing tokens: "
+                f"{missing}"
+            )
+        if "output.json" in normalized:
+            raise ValueError(
+                "prompt_markdown must not ask OpenCode to write output.json; "
+                "the candidate harness requires candidate.py and candidate_metadata.json"
+            )
+        for pattern in _OPENCODE_PROMPT_FORBIDDEN_META_PROMPT_PATTERNS:
+            if pattern.search(normalized):
+                raise ValueError(
+                    "prompt_markdown must be the concrete candidate implementation "
+                    "prompt for OpenCode, not a prompt-generation meta prompt"
+                )
+        return cleaned
+
 
 class NatPromptArtifactOutput(BaseModel):
     """Structured NAT output after prompt artifacts are written."""
@@ -533,7 +647,10 @@ class NatCodingTaskPacketProposal(BaseModel):
         description="Expected candidate workspace outputs (files, metadata, logs)."
     )
     artifact_output_dir: str = Field(
-        description="Repo-relative directory the candidate writes its outputs into."
+        description=(
+            "Run-dir-relative directory where the repo harness copies validated "
+            "OpenCode workspace outputs."
+        )
     )
     review_gate_requirements: dict[str, Any] = Field(
         description="Pre-simulation review checklist requirements for the candidate."
@@ -634,6 +751,108 @@ class NatCodingTaskPacketProposal(BaseModel):
             )
             for key, val in value.items()
         }
+
+    @field_validator("candidate_api_contract", "evaluation_plan", "governance_constraints")
+    @classmethod
+    def contract_maps_are_not_empty(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if not value:
+            raise ValueError("task packet contract maps must not be empty")
+        _reject_unsupported_inventory_semantics(value, "task packet contract map")
+        return value
+
+    @field_validator("candidate_api_contract")
+    @classmethod
+    def candidate_api_contract_declares_action_shape(
+        cls,
+        value: dict[str, Any],
+    ) -> dict[str, Any]:
+        _candidate_action_shape(value)
+        return value
+
+    @field_validator("candidate_metadata_template")
+    @classmethod
+    def candidate_metadata_template_contains_required_fields(
+        cls,
+        value: dict[str, Any],
+    ) -> dict[str, Any]:
+        missing = [field for field in _TASK_PACKET_REQUIRED_METADATA_FIELDS if field not in value]
+        if missing:
+            raise ValueError(
+                "candidate_metadata_template must include required CandidateMetadata "
+                f"fields: {missing}"
+            )
+        _candidate_metadata_template(value)
+        return value
+
+    @field_validator("expected_outputs")
+    @classmethod
+    def expected_outputs_target_opencode_candidate_files(
+        cls,
+        value: dict[str, Any],
+    ) -> dict[str, Any]:
+        normalized = " ".join(_json_string_values(value)).lower()
+        candidate_file = _expected_workspace_output(
+            value,
+            "candidate_file",
+            "candidate_module",
+            "workspace_candidate_file",
+        )
+        metadata_file = _expected_workspace_output(
+            value,
+            "candidate_metadata_file",
+            "candidate_metadata",
+            "workspace_candidate_metadata_file",
+        )
+        if candidate_file != OPENCODE_CANDIDATE_MODULE_PATH:
+            raise ValueError(
+                "expected_outputs.candidate_file must be the OpenCode workspace "
+                f"path {OPENCODE_CANDIDATE_MODULE_PATH!r}; accepted copies are "
+                "recorded separately under accepted_artifacts_after_harness_copy"
+            )
+        if metadata_file != OPENCODE_CANDIDATE_METADATA_PATH:
+            raise ValueError(
+                "expected_outputs.candidate_metadata_file must be the OpenCode "
+                f"workspace path {OPENCODE_CANDIDATE_METADATA_PATH!r}; accepted "
+                "copies are recorded separately under accepted_artifacts_after_harness_copy"
+            )
+        missing = [
+            token
+            for token in (OPENCODE_CANDIDATE_MODULE_PATH, OPENCODE_CANDIDATE_METADATA_PATH)
+            if token not in normalized
+        ]
+        if missing:
+            raise ValueError(
+                "expected_outputs must cite the OpenCode candidate workspace files "
+                f"candidate.py and candidate_metadata.json; missing: {missing}"
+            )
+        if "output.json" in normalized:
+            raise ValueError(
+                "expected_outputs must not target output.json; OpenCode implementation "
+                "jobs require candidate.py and candidate_metadata.json"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def candidate_contract_matches_evaluator_surface(self) -> NatCodingTaskPacketProposal:
+        metadata = _candidate_metadata_template(self.candidate_metadata_template)
+        action_shape = _candidate_action_shape(self.candidate_api_contract)
+        try:
+            DiscoveryCandidateConfig(
+                family=metadata.family,
+                representations=[metadata.representation],
+                policy_search_representations=[metadata.policy_search_representation],
+                implementation_mechanisms=[metadata.implementation_mechanism],
+                action_formats=[metadata.action_format],
+                action_shape=action_shape,
+                allowed_imports=metadata.allowed_imports,
+                mutation_scope=metadata.mutation_scope,
+            )
+        except ValidationError as exc:
+            raise ValueError(
+                "candidate_metadata_template must match the discovery candidate "
+                f"contract: {_validation_summary(exc)}"
+            ) from exc
+        return self
 
 
 class NatTaskPacketInput(NatToolInputBase):
@@ -1931,6 +2150,20 @@ def _non_empty(value: str, field_name: str) -> str:
     if not cleaned:
         raise ValueError(f"{field_name} must not be empty")
     return cleaned
+
+
+def _json_string_values(payload: Any) -> list[str]:
+    values: list[str] = []
+    if isinstance(payload, str):
+        values.append(payload)
+    elif isinstance(payload, Mapping):
+        for key, value in payload.items():
+            values.extend(_json_string_values(key))
+            values.extend(_json_string_values(value))
+    elif isinstance(payload, Sequence) and not isinstance(payload, (bytes, bytearray)):
+        for value in payload:
+            values.extend(_json_string_values(value))
+    return values
 
 
 def _artifact_path_text(value: str) -> str:

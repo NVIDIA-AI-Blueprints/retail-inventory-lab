@@ -93,9 +93,7 @@ def resolve_device_sentinel(
             f"{DEVICE_SOURCE_SENTINEL!r} is supported."
         )
     if has_literal:
-        raise ValueError(
-            f"{context} sets both 'device' and 'device_source'. Choose one."
-        )
+        raise ValueError(f"{context} sets both 'device' and 'device_source'. Choose one.")
     raw_block["device"] = compute.device
     raw_block.pop("device_source", None)
     return raw_block

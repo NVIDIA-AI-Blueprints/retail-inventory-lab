@@ -151,9 +151,7 @@ class IdeaCatalog:
         if missing:
             raise ValueError(f"requested idea IDs were not found in live index: {missing}")
         inactive = [
-            idea_id
-            for idea_id in requested
-            if by_id[idea_id].catalog_visibility != "active"
+            idea_id for idea_id in requested if by_id[idea_id].catalog_visibility != "active"
         ]
         if inactive:
             raise ValueError(f"requested idea IDs are inactive in live index: {inactive}")
@@ -535,8 +533,7 @@ def _catalog_entry_from_index_line(
     expected_compact_hash = idea_index_compact_summary_hash(raw)
     if raw["compact_summary_hash"] != expected_compact_hash:
         raise ValueError(
-            f"{index_path}:{line_number} compact_summary_hash mismatch for "
-            f"{raw['idea_id']!r}"
+            f"{index_path}:{line_number} compact_summary_hash mismatch for {raw['idea_id']!r}"
         )
     relative_path, absolute_path = _resolve_catalog_relative_path(
         root,
@@ -561,9 +558,7 @@ def _catalog_entry_from_index_line(
             f"but {raw['path']!r} contains {record.idea_id!r}"
         )
     if record.idea_hash != raw["idea_hash"]:
-        raise ValueError(
-            f"{index_path}:{line_number} idea_hash mismatch for {raw['idea_id']!r}"
-        )
+        raise ValueError(f"{index_path}:{line_number} idea_hash mismatch for {raw['idea_id']!r}")
     return IdeaCatalogEntry(
         idea=record,
         relative_path=relative_path,

@@ -221,6 +221,11 @@ NAT input IDs.
 - Hashes: `task_packet_hash`, `prompt_hash`, `input_artifact_hashes`.
 - Paths: `task_packets/<task_packet_id>.json`, `prompts/<prompt_id>.md`,
   `prompts/<prompt_id>.json`.
+- Output contract: `expected_outputs.candidate_file` and
+  `expected_outputs.candidate_metadata_file` are OpenCode workspace-root paths
+  (`candidate.py`, `candidate_metadata.json`). `artifact_output_dir` is the
+  run-dir-relative destination where the repo harness copies validated outputs
+  after the workspace allowlist, redaction, static-scan, and hash checks pass.
 - Seed redaction: candidate-visible packets must include no promotion seed IDs,
   hidden stress paths, or promotion per-seed traces.
 

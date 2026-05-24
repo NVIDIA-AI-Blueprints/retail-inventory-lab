@@ -79,11 +79,24 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     assert packet.candidate_metadata_template["artifact_output_dir"] == (
         f"candidates/{packet.task_packet_id}"
     )
+    assert packet.expected_outputs["candidate_file"] == "candidate.py"
+    assert packet.expected_outputs["candidate_metadata_file"] == "candidate_metadata.json"
+    assert packet.expected_outputs["accepted_artifacts_after_harness_copy"] == {
+        "candidate_file": f"candidates/{packet.task_packet_id}/candidate.py",
+        "candidate_metadata_file": f"candidates/{packet.task_packet_id}/candidate_metadata.json",
+    }
     assert "task_packet_id" in packet.expected_outputs["required_metadata_fields"]
     assert packet.review_gate_requirements["no_hidden_seed_access"] is True
+    assert (
+        packet.review_gate_requirements["side_effect_boundary"]
+        == "opencode_workspace_allowlist_then_harness_copy"
+    )
     assert packet.governance_constraints["no_simulator_semantic_changes"] is True
     assert packet.evaluation_plan["candidate_visible_gates"][0]["seed_split"] == "search"
     assert "999991" not in prompt_markdown
+    assert "`candidate.py` at the OpenCode workspace root" in prompt_markdown
+    assert "`candidate_metadata.json` at the OpenCode workspace root" in prompt_markdown
+    assert "do not write nested candidate artifact paths" in prompt_markdown
     assert prompt_metadata["prompt_hash"] == packet.prompt_hash
 
 

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Inventory Lab Implementation Notes</title>
+  </head>
+  <body>
+    <h1>Implementation Notes</h1>
+    <p>
+      Append a dated entry for every implementation task. Record decisions,
+      assumptions, tradeoffs, validation gaps, contract changes, or other context
+      that was not explicit in the original request or spec. Do not include
+      secrets, hidden seed IDs, credential-bearing output, or generated-artifact
+      dumps.
+    </p>
+
+    <template id="entry-template">
+      <article>
+        <h2>YYYY-MM-DD - Short task title</h2>
+        <ul>
+          <li><strong>Decisions:</strong> ...</li>
+          <li><strong>Changes:</strong> ...</li>
+          <li><strong>Tradeoffs:</strong> ...</li>
+          <li><strong>Validation:</strong> ...</li>
+          <li><strong>Follow-up:</strong> ...</li>
+        </ul>
+      </article>
+    </template>
+
+    <section id="entries" aria-label="Implementation note entries">
+      <article>
+        <h2>2026-05-24 - Implementation notes governance</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added the implementation-notes requirement
+            to the governance completion checklist so future agents update this
+            file before marking implementation work complete.
+          </li>
+          <li>
+            <strong>Changes:</strong> Created this root-level HTML file as the
+            append-only place for decisions, tradeoffs, changed assumptions,
+            validation gaps, and operator context.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept the structure plain HTML so it is
+            readable in a browser, easy to edit with patches, and does not add a
+            runtime dependency.
+          </li>
+          <li>
+            <strong>Validation:</strong> Governance regression tests assert that
+            the rule and this file remain present.
+          </li>
+          <li><strong>Follow-up:</strong> Future agents should append new entries above this one.</li>
+        </ul>
+      </article>
+    </section>
+  </body>
+</html>

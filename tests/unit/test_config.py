@@ -305,9 +305,7 @@ class TestDiscoveryConfig:
         assert cfg.context_budgets["idea_catalog"].max_bytes is None
 
     @pytest.mark.parametrize("field", ["max_items", "max_chars_per_item", "max_total_chars"])
-    def test_discovery_context_budget_rejects_nonpositive_required_units(
-        self, field: str
-    ) -> None:
+    def test_discovery_context_budget_rejects_nonpositive_required_units(self, field: str) -> None:
         raw = self._baseline_raw()
         raw["context_budgets"] = {
             "idea_catalog": {

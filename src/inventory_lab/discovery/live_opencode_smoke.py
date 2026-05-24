@@ -423,7 +423,10 @@ def _live_task_packet(*, created_at: str, prompt_hash: str) -> CodingTaskPacket:
         "allowed_mutation_surface": ["candidate_policy"],
         "candidate_api_contract": candidate_api,
         "candidate_metadata_template": metadata,
-        "expected_outputs": {"candidate_file": "candidate.py"},
+        "expected_outputs": {
+            "candidate_file": "candidate.py",
+            "candidate_metadata_file": "candidate_metadata.json",
+        },
         "artifact_output_dir": "candidates/live_opencode_smoke",
         "review_gate_requirements": {"static_scan": True},
         "evaluation_plan": evaluation_plan,
@@ -479,7 +482,10 @@ def _hello_world_task_packet(*, created_at: str, prompt_hash: str) -> CodingTask
         "allowed_mutation_surface": ["smoke_program"],
         "candidate_api_contract": candidate_api,
         "candidate_metadata_template": metadata,
-        "expected_outputs": {"program_file": _HELLO_WORLD_PROGRAM_PATH},
+        "expected_outputs": {
+            "program_file": _HELLO_WORLD_PROGRAM_PATH,
+            "candidate_metadata_file": "candidate_metadata.json",
+        },
         "artifact_output_dir": "candidates/live_opencode_hello_world_smoke",
         "review_gate_requirements": {"static_scan": True},
         "evaluation_plan": evaluation_plan,

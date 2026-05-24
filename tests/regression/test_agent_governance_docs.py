@@ -4,6 +4,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GOVERNANCE_DOC = REPO_ROOT / "docs" / "agent_governance.md"
+IMPLEMENTATION_NOTES = REPO_ROOT / "implementation-notes.html"
 README = REPO_ROOT / "README.md"
 ROOT_STUBS = [REPO_ROOT / "CLAUDE.md", REPO_ROOT / "AGENTS.md"]
 
@@ -19,9 +20,7 @@ WORKFLOW_SKILLS = {
     "code-review": _skill("code-review"),
     "code-fix": _skill("code-fix"),
     "terminal-error-fix": _skill("terminal-error-fix"),
-    "run-discovery-workflow-and-repair-errors": _skill(
-        "run-discovery-workflow-and-repair-errors"
-    ),
+    "run-discovery-workflow-and-repair-errors": _skill("run-discovery-workflow-and-repair-errors"),
 }
 
 
@@ -34,10 +33,14 @@ def _line_count(path: Path) -> int:
 
 
 def _runnable_discovery_section() -> str:
-    return _text(README).split("Runnable discovery commands:", maxsplit=1)[1].split(
-        "Discovery outputs include:",
-        maxsplit=1,
-    )[0]
+    return (
+        _text(README)
+        .split("Runnable discovery commands:", maxsplit=1)[1]
+        .split(
+            "Discovery outputs include:",
+            maxsplit=1,
+        )[0]
+    )
 
 
 def _automated_repair_block() -> str:
@@ -147,10 +150,7 @@ def test_readme_automated_repair_block_is_shell_safe() -> None:
     }
 
     assert "artifacts/discovery/ts1_run/context/context_pack.json" in joined
-    assert (
-        "artifacts/discovery/ts1_run/analysis_evidence/analysis_evidence_pack.json"
-        in joined
-    )
+    assert "artifacts/discovery/ts1_run/analysis_evidence/analysis_evidence_pack.json" in joined
     assert assignment_commands == {
         "DISCOVERY_TASK_PACKET",
         "DISCOVERY_CANDIDATE_NODE_ID",
@@ -189,8 +189,7 @@ def test_discovery_repair_skills_share_structured_failure_context_contract() -> 
     assert "command_log_path" in run_skill
     assert "validation_budget: parent_workflow_single_failure" in run_skill
     assert (
-        "Require it to rerun the failing command from `CommandFailureContext.command`"
-        in run_skill
+        "Require it to rerun the failing command from `CommandFailureContext.command`" in run_skill
     )
     assert "`ROOT_CAUSE`, `FILES_CHANGED`, `REGRESSION`, `VALIDATION_COMMANDS`" in run_skill
 
@@ -266,3 +265,40 @@ def test_run_discovery_repair_skill_uses_git_as_audit_boundary() -> None:
 
     assert "protected_initial_dirty_files" in fix_skill
     assert "explain any such edit in the final report" in fix_skill
+
+
+def test_discovery_contract_drift_rules_are_governed() -> None:
+    governance = _text(GOVERNANCE_DOC)
+    run_skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
+    fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
+
+    assert "Cross-artifact contracts have one owner" in governance
+    assert "producer and consumer artifacts agree" in governance
+    assert "widen allowlists" in governance
+    assert "Artifact and workflow contract drift audit" in fix_skill
+    assert "task-packet" in fix_skill
+    assert "allowed_output_paths" in fix_skill
+    assert "Repair the contract at its source" in fix_skill
+    assert "Add fail-closed validation on both sides" in fix_skill
+    assert "widening allowlists" in fix_skill
+    assert "producer and consumer" in run_skill
+    assert "sides together" in run_skill
+    assert "change prompt wording" in run_skill
+    assert "without schema/harness validation" in run_skill
+
+
+def test_implementation_notes_file_is_governed() -> None:
+    governance = _text(GOVERNANCE_DOC)
+    notes = _text(IMPLEMENTATION_NOTES)
+
+    assert IMPLEMENTATION_NOTES.exists()
+    assert "`implementation-notes.html` is updated" in governance
+    assert "decisions or tradeoffs" in governance
+    assert "extra notes apply" in governance
+    assert "Never include secrets" in governance
+
+    assert "<!doctype html>" in notes
+    assert "<h1>Implementation Notes</h1>" in notes
+    assert "entry-template" in notes
+    assert "Do not include" in notes
+    assert "2026-05-24 - Implementation notes governance" in notes

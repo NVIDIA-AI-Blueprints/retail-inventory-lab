@@ -65,6 +65,12 @@ Before implementation work:
 8. **Reproducibility is required.** Persist candidate code/config, prompts,
    lineage, resolved configs, seeds, metrics, hardware, failures, and artifacts
    well enough to rerun without chat history.
+9. **Cross-artifact contracts have one owner.** When a producer artifact,
+   candidate-visible prompt, manifest/schema, runner, harness, or evaluator
+   disagree about paths, fields, permissions, hashes, or output semantics, fix
+   the owning contract and every producer/consumer boundary together. Do not
+   widen allowlists, weaken validators, patch generated artifacts in place, or
+   add one-off translation paths to make a downstream command pass.
 
 ## Implementation Requirements
 
@@ -106,6 +112,13 @@ Before marking a task complete, verify:
 - the implementation has observable side effects or results
 - integration points are wired correctly
 - tests validate real behavior, not mocked assumptions
+- producer and consumer artifacts agree on any persisted schema, output path,
+  permission, hash, manifest, and prompt-visible contract changed by the fix
+- `implementation-notes.html` is updated with decisions or tradeoffs that were
+  not explicit in the original request/spec, changed assumptions or contracts,
+  validation gaps, and anything future agents or operators should know. If no
+  extra notes apply, add a dated entry saying so. Never include secrets, hidden
+  seed IDs, credential-bearing output, or generated-artifact dumps.
 - no stub logic remains in the modified files
 
 Priority order: correctness > completeness > elegance > backward compatibility

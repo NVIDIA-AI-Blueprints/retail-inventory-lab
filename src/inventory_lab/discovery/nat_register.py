@@ -24,10 +24,10 @@ from pydantic import ConfigDict, ValidationError
 
 from inventory_lab.config.discovery import DiscoveryContextBudgetConfig
 
-from .artifacts import DiscoveryArtifactStore
+from .artifacts import DiscoveryArtifactStore, read_json_artifact
 from .constants import OPENCODE_REQUIRED_CODING_PROFILE
 from .context_pack import assert_context_pack_redacted, validate_context_pack_hash
-from .ideas import create_idea_record, write_idea_records
+from .ideas import IdeaCatalog, create_idea_record, write_idea_records
 from .models import (
     AnalysisReport,
     CandidateWorkspaceOutputSummary,
@@ -77,7 +77,15 @@ from .nat_tools import (
     resolve_hidden_seed_ids_for_nat_payload,
     write_nat_trace_record,
 )
+from .opencode_contract import candidate_artifact_output_dir, task_packet_expected_outputs
 from .opencode_harness import OpenCodeHarnessConfig, opencode_command_template_hash
+from .prompts import (
+    candidate_api_contract,
+    candidate_metadata_template,
+    governance_constraints,
+    prompt_contract_refs,
+    prompt_evaluation_plan,
+)
 from .seed_visibility import find_seed_id_leaks
 from .selector import write_selector_decision
 
@@ -296,7 +304,7 @@ def _task_packet_from_nat_payload(
         if context_pack_budget_report
         else dict(proposal.context_pack_budget_report)
     )
-    resolved_contract_refs = dict(proposal.contract_refs) or _nat_contract_refs(
+    resolved_contract_refs = _nat_contract_refs(
         candidate_api=proposal.candidate_api_contract,
         governance=proposal.governance_constraints,
         evaluation=proposal.evaluation_plan,
@@ -308,6 +316,15 @@ def _task_packet_from_nat_payload(
     context_hash = resolved_context_pack_ref.get("context_pack_hash")
     if isinstance(context_hash, str) and context_hash.strip():
         input_artifact_hashes[context_artifact_id] = context_hash.strip()
+    candidate_metadata_template = dict(proposal.candidate_metadata_template)
+    candidate_metadata_template.update(
+        {
+            "task_packet_id": task_packet_id,
+            "idea_ids": list(proposal.idea_ids),
+            "selector_decision_id": proposal.selector_decision_id,
+            "artifact_output_dir": proposal.artifact_output_dir,
+        }
+    )
     task_packet_payload: dict[str, Any] = {
         "task_packet_id": task_packet_id,
         "created_at": created_at,
@@ -317,7 +334,7 @@ def _task_packet_from_nat_payload(
         "baseline_pack_id": proposal.baseline_pack_id,
         "allowed_mutation_surface": list(proposal.allowed_mutation_surface),
         "candidate_api_contract": dict(proposal.candidate_api_contract),
-        "candidate_metadata_template": dict(proposal.candidate_metadata_template),
+        "candidate_metadata_template": candidate_metadata_template,
         "expected_outputs": dict(proposal.expected_outputs),
         "artifact_output_dir": proposal.artifact_output_dir,
         "review_gate_requirements": dict(proposal.review_gate_requirements),
@@ -1535,6 +1552,51 @@ def _extract_missing_required_field_paths(error: Exception) -> list[str]:
     return paths
 
 
+def _type_mismatch_hint(error_type: str, message: str) -> str | None:
+    hints = {
+        "dict_type": "expected a JSON object/dictionary; return {...}, not a string",
+        "list_type": "expected a JSON array/list; return [...], not a string",
+        "string_type": "expected a JSON string",
+        "bool_type": "expected a JSON boolean",
+        "int_type": "expected a JSON integer",
+        "float_type": "expected a JSON number",
+    }
+    if error_type in hints:
+        return hints[error_type]
+    if error_type.endswith("_type") and message:
+        return message
+    return None
+
+
+def _extract_type_mismatch_field_paths(error: Exception) -> list[str]:
+    """Return sorted unique paths whose supplied values have the wrong JSON type."""
+    if not isinstance(error, ValidationError):
+        return []
+    try:
+        raw_errors = error.errors(include_input=False, include_url=False)
+    except Exception:
+        return []
+    seen: set[str] = set()
+    paths: list[str] = []
+    for entry in raw_errors:
+        if not isinstance(entry, dict):
+            continue
+        error_type = str(entry.get("type") or "")
+        hint = _type_mismatch_hint(error_type, str(entry.get("msg") or ""))
+        if hint is None:
+            continue
+        loc = entry.get("loc")
+        if not isinstance(loc, (tuple, list)):
+            continue
+        path = _format_validation_error_loc(loc)
+        line = f"{path}: {hint}"
+        if line not in seen:
+            seen.add(line)
+            paths.append(line)
+    paths.sort()
+    return paths
+
+
 def _validation_feedback(response_text: str, error: Exception) -> str:
     # The retry loop in ``_build_step_payload`` only catches
     # ``(ValueError, ValidationError)``. If summarizing the error itself raises
@@ -1556,14 +1618,54 @@ def _validation_feedback(response_text: str, error: Exception) -> str:
         )
     else:
         missing_preamble = ""
+    type_mismatch_paths = _extract_type_mismatch_field_paths(error)
+    if type_mismatch_paths:
+        type_mismatch_preamble = (
+            "FIELDS WITH WRONG JSON TYPES (you must rewrite these paths with the "
+            "listed JSON type in the next response):\n"
+            + "\n".join(f"- {path}" for path in type_mismatch_paths)
+            + "\n"
+        )
+    else:
+        type_mismatch_preamble = ""
     return (
         f"{missing_preamble}"
+        f"{type_mismatch_preamble}"
         f"Validation error: {type(error).__name__}: {summary}\n"
         "Return strict JSON with literal values only; do not use Python-style "
         'expressions such as "a" * 64.\n'
         "Invalid response text:\n"
         f"{response_text.strip()[:4000]}"
     )
+
+
+def _schema_type_hint(schema: Any) -> str | None:
+    if not isinstance(schema, dict):
+        return None
+    ref = schema.get("$ref")
+    if isinstance(ref, str) and ref:
+        return ref.rsplit("/", maxsplit=1)[-1]
+    schema_type = schema.get("type")
+    if isinstance(schema_type, str):
+        if schema_type == "array":
+            items = _schema_type_hint(schema.get("items"))
+            return f"array[{items}]" if items else "array"
+        return schema_type
+    if isinstance(schema_type, list):
+        return "|".join(str(item) for item in schema_type)
+    any_of = schema.get("anyOf")
+    if isinstance(any_of, list):
+        hints = [_schema_type_hint(item) for item in any_of]
+        return "|".join(hint for hint in hints if hint)
+    return None
+
+
+def _format_required_schema_field(field_name: Any, properties: Any) -> str:
+    name = str(field_name)
+    if not isinstance(properties, dict):
+        return name
+    type_hint = _schema_type_hint(properties.get(name))
+    return f"{name} ({type_hint})" if type_hint else name
 
 
 def _validation_error_summary(error: Exception) -> str:
@@ -1594,7 +1696,13 @@ def _summarize_required_schema_fields(input_schema: dict[str, Any]) -> str:
     top_title = str(input_schema.get("title", "<root>"))
     top_required = input_schema.get("required")
     if isinstance(top_required, list) and top_required:
-        lines.append(f"- {top_title}: {', '.join(str(item) for item in top_required)}")
+        lines.append(
+            f"- {top_title}: "
+            + ", ".join(
+                _format_required_schema_field(item, input_schema.get("properties"))
+                for item in top_required
+            )
+        )
     defs = input_schema.get("$defs")
     if isinstance(defs, dict):
         for def_name in sorted(defs):
@@ -1604,7 +1712,13 @@ def _summarize_required_schema_fields(input_schema: dict[str, Any]) -> str:
             def_required = def_schema.get("required")
             if not isinstance(def_required, list) or not def_required:
                 continue
-            lines.append(f"- {def_name}: {', '.join(str(item) for item in def_required)}")
+            lines.append(
+                f"- {def_name}: "
+                + ", ".join(
+                    _format_required_schema_field(item, def_schema.get("properties"))
+                    for item in def_required
+                )
+            )
     if not lines:
         return ""
     return (
@@ -1736,6 +1850,232 @@ def _bind_task_packet_prompt_reference(
     return updated
 
 
+def _bind_task_packet_repo_owned_contracts(
+    payload: dict[str, Any],
+    runtime_inputs: dict[str, Any],
+    previous_outputs: dict[str, Any],
+) -> dict[str, Any]:
+    """Bind deterministic candidate contracts before task-packet validation.
+
+    The task-packet agent selects and cites planning context, but the simulator
+    action surface, MDP declaration template, governance constraints, and
+    evaluator plan are repo-owned contracts derived from the discovery config
+    and selected idea records. Rebinding them here keeps the downstream
+    ``NatTaskPacketInput`` validators strict without asking the model to invent
+    deterministic simulator-facing JSON.
+    """
+    discovery_config_path = runtime_inputs.get("discovery_config_path")
+    if not isinstance(discovery_config_path, (str, Path)) or not str(discovery_config_path).strip():
+        return payload
+    task_packet = payload.get("task_packet")
+    if not isinstance(task_packet, dict):
+        return payload
+    run_dir_raw = payload.get("run_dir")
+    if not isinstance(run_dir_raw, (str, Path)) or not str(run_dir_raw).strip():
+        raise ValueError("NAT task-packet contract binding requires run_dir")
+
+    from .evaluator import load_discovery_config
+
+    run_dir = Path(run_dir_raw)
+    discovery_config = load_discovery_config(Path(discovery_config_path))
+    selector_decision = _task_packet_selector_decision(
+        run_dir,
+        task_packet,
+        previous_outputs,
+    )
+    if not selector_decision.selected_idea_ids:
+        raise ValueError("NAT task-packet selector decision selected no ideas")
+    selected_ideas = _task_packet_selected_ideas(
+        run_dir,
+        selector_decision.selected_idea_ids,
+    )
+
+    prompt_id = _required_task_packet_text(task_packet, "prompt_id")
+    baseline_pack_id = _task_packet_baseline_pack_id(task_packet, runtime_inputs)
+    task_packet_id = _task_packet_id_for_contract_binding(
+        prompt_id=prompt_id,
+        idea_ids=selector_decision.selected_idea_ids,
+        selector_decision_id=selector_decision.selector_decision_id,
+        baseline_pack_id=baseline_pack_id,
+    )
+    candidate_api = candidate_api_contract(discovery_config)
+    governance = governance_constraints(discovery_config)
+    evaluation_plan = _task_packet_evaluation_plan_for_selector(
+        discovery_config,
+        selector_decision,
+    )
+
+    updated = copy.deepcopy(payload)
+    updated_task_packet = dict(task_packet)
+    updated_task_packet.update(
+        {
+            "idea_ids": list(selector_decision.selected_idea_ids),
+            "selector_decision_id": selector_decision.selector_decision_id,
+            "baseline_pack_id": baseline_pack_id,
+            "allowed_mutation_surface": list(discovery_config.candidate.mutation_scope),
+            "candidate_api_contract": candidate_api,
+            "candidate_metadata_template": candidate_metadata_template(
+                discovery_config,
+                selected_ideas,
+            ),
+            "expected_outputs": _task_packet_expected_outputs(task_packet_id),
+            "artifact_output_dir": candidate_artifact_output_dir(task_packet_id),
+            "review_gate_requirements": _task_packet_review_gate_requirements(),
+            "evaluation_plan": evaluation_plan,
+            "governance_constraints": governance,
+            "contract_refs": prompt_contract_refs(
+                candidate_api=candidate_api,
+                governance=governance,
+                evaluation=evaluation_plan,
+            ),
+        }
+    )
+    if not isinstance(updated_task_packet.get("input_artifact_hashes"), dict) or not (
+        updated_task_packet.get("input_artifact_hashes")
+    ):
+        updated_task_packet["input_artifact_hashes"] = _runtime_input_artifact_hashes(
+            runtime_inputs
+        )
+    updated["task_packet"] = updated_task_packet
+    return updated
+
+
+def _task_packet_selector_decision(
+    run_dir: Path,
+    task_packet: dict[str, Any],
+    previous_outputs: dict[str, Any],
+) -> SelectorDecision:
+    selector_output = _previous_selector_output(previous_outputs)
+    selector_id = (
+        _optional_previous_prompt_text(selector_output, "selector_decision_id")
+        if selector_output is not None
+        else None
+    )
+    if selector_id is None:
+        selector_id = _optional_task_packet_text(task_packet, "selector_decision_id")
+    if selector_id is None:
+        raise ValueError("NAT task-packet contract binding requires selector_decision_id")
+    selector_path = run_dir / "selector" / f"{selector_id}.json"
+    if not selector_path.exists():
+        raise ValueError(f"NAT selector decision artifact is missing: {selector_path}")
+    return read_json_artifact(selector_path, SelectorDecision)
+
+
+def _previous_selector_output(previous_outputs: dict[str, Any]) -> dict[str, Any] | None:
+    for output in reversed(list(previous_outputs.values())):
+        if isinstance(output, dict) and _optional_previous_prompt_text(
+            output,
+            "selector_decision_id",
+        ):
+            return output
+    return None
+
+
+def _task_packet_selected_ideas(
+    run_dir: Path,
+    idea_ids: list[str],
+) -> list[IdeaRecord]:
+    selection = IdeaCatalog(run_dir).records_for_ids(
+        idea_ids,
+        max_items=max(1, len(idea_ids)),
+    )
+    ideas = [entry.idea for entry in selection.entries]
+    missing = sorted(set(idea_ids) - {idea.idea_id for idea in ideas})
+    if missing:
+        raise ValueError(f"NAT task-packet selected idea artifacts are missing: {missing}")
+    return ideas
+
+
+def _task_packet_baseline_pack_id(
+    task_packet: dict[str, Any],
+    runtime_inputs: dict[str, Any],
+) -> str:
+    current = _optional_task_packet_text(task_packet, "baseline_pack_id")
+    if current is not None:
+        return current
+    runtime_baseline = runtime_inputs.get("baseline_pack")
+    if isinstance(runtime_baseline, (str, Path)) and str(runtime_baseline).strip():
+        return str(runtime_baseline)
+    return "baseline_pack_pending"
+
+
+def _task_packet_id_for_contract_binding(
+    *,
+    prompt_id: str,
+    idea_ids: list[str],
+    selector_decision_id: str,
+    baseline_pack_id: str,
+) -> str:
+    id_hash = _stable_nat_hash(
+        {
+            "prompt_id": prompt_id,
+            "idea_ids": list(idea_ids),
+            "selector_decision_id": selector_decision_id,
+            "baseline_pack_id": baseline_pack_id,
+        }
+    )
+    return f"task_{id_hash[:12]}"
+
+
+def _task_packet_expected_outputs(task_packet_id: str) -> dict[str, Any]:
+    return task_packet_expected_outputs(task_packet_id)
+
+
+def _task_packet_review_gate_requirements() -> dict[str, Any]:
+    return {
+        "static_scan_required": True,
+        "candidate_metadata_complete": True,
+        "no_simulator_semantic_changes": True,
+        "no_evaluator_loopholes": True,
+        "no_hidden_seed_access": True,
+        "no_hidden_cpu_sync": True,
+        "side_effect_boundary": "opencode_workspace_allowlist_then_harness_copy",
+        "simulation_requires_accepted_review": True,
+    }
+
+
+def _task_packet_evaluation_plan_for_selector(
+    discovery_config: Any,
+    selector_decision: SelectorDecision,
+) -> dict[str, Any]:
+    plan = prompt_evaluation_plan(discovery_config)
+    plan.update(
+        {
+            "selector_decision_id": selector_decision.selector_decision_id,
+            "selected_candidate_ids": list(selector_decision.selected_candidate_ids),
+            "common_random_numbers": discovery_config.seeds.common_random_numbers,
+        }
+    )
+    return plan
+
+
+def _runtime_input_artifact_hashes(runtime_inputs: dict[str, Any]) -> dict[str, str]:
+    context_hash = runtime_inputs.get("context_pack_hash")
+    if not isinstance(context_hash, str) or not context_hash.strip():
+        raise ValueError("NAT task-packet contract binding requires context_pack_hash")
+    context_artifact_id = runtime_inputs.get("context_pack_artifact_id") or runtime_inputs.get(
+        "context_pack_path"
+    )
+    if not isinstance(context_artifact_id, str) or not context_artifact_id.strip():
+        context_artifact_id = "context/context_pack.json"
+    return {context_artifact_id: context_hash.strip()}
+
+
+def _required_task_packet_text(task_packet: dict[str, Any], field_name: str) -> str:
+    value = _optional_task_packet_text(task_packet, field_name)
+    if value is None:
+        raise ValueError(f"NAT task packet omitted {field_name}")
+    return value
+
+
+def _optional_task_packet_text(task_packet: dict[str, Any], field_name: str) -> str | None:
+    value = task_packet.get(field_name)
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
 def _bind_runtime_owned_promotion_output_dir(
     payload: dict[str, Any],
     runtime_inputs: dict[str, Any],
@@ -1862,6 +2202,11 @@ async def _build_step_payload(
             merged = {**base_payload, **generated}
             if input_model_name == "NatTaskPacketInput":
                 merged = _bind_task_packet_prompt_reference(merged, previous_outputs)
+                merged = _bind_task_packet_repo_owned_contracts(
+                    merged,
+                    runtime_inputs,
+                    previous_outputs,
+                )
             if input_model_name == "NatPromotionDraftInput":
                 merged = _bind_runtime_owned_promotion_output_dir(merged, runtime_inputs)
             validated = input_model.model_validate(merged)

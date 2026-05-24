@@ -37,6 +37,7 @@ from .models import (
     OpenCodeRunRecord,
     OpenCodeRunStatus,
 )
+from .opencode_contract import OPENCODE_CANDIDATE_METADATA_PATH
 from .seed_visibility import find_seed_id_leaks
 from .static_scan import scan_candidate_file
 
@@ -79,6 +80,7 @@ _DENIED_OPENCODE_PERMISSIONS = frozenset(
         "websearch",
     }
 )
+_AGENT_PROFILE_METADATA_MARKERS = ("gpt-", "openai", "nvidia", "nemotron")
 _SOURCE_TREE_SKIP_NAMES = frozenset(
     {
         ".git",
@@ -111,6 +113,7 @@ class OpenCodeHarnessConfig:
     coding_agent_profile: str = OPENCODE_REQUIRED_CODING_PROFILE
     env_allowlist: tuple[str, ...] = _DEFAULT_ENV_ALLOWLIST
     credential_env_var: str | None = "inf_key"
+    credential_env_file: Path | None = Path(".env")
     opencode_home: Path | None = None
     safe_mode_flags: tuple[str, ...] = _DEFAULT_SAFE_MODE_FLAGS
     output_limits: OpenCodeOutputLimits = field(default_factory=OpenCodeOutputLimits)
@@ -275,7 +278,7 @@ def run_opencode_harness(
             workspace_path,
             config,
         )
-        credential_values = _credential_values(config)
+        env, credential_values = _build_opencode_env(config, run_dir, root)
         workspace_path.mkdir(parents=True, exist_ok=True)
         _materialize_workspace_inputs(
             manifest=manifest,
@@ -289,7 +292,6 @@ def run_opencode_harness(
         )
         immutable_input_hashes = _workspace_input_hashes(manifest, workspace_path)
         before_tree = _snapshot_source_tree(root, excluded_roots=(run_dir, workspace_path))
-        env = _build_opencode_env(config, run_dir)
         argv = build_opencode_argv(config, workspace_path)
 
         result = process_runner.run(
@@ -619,6 +621,7 @@ def _validate_manifest_task_pair(
             category="static_check_failed",
             reason="OpenCode manifest command_template_hash does not match runtime config",
         )
+    _validate_task_packet_workspace_output_contract(manifest, task_packet)
     expected_workspace = run_dir / "opencode" / task_packet.task_packet_id
     if workspace_path.resolve() != expected_workspace.resolve():
         raise OpenCodeHarnessError(
@@ -674,6 +677,87 @@ def _validate_task_packet_context_contracts(task_packet: CodingTaskPacket) -> No
         task_packet.governance_constraints,
     )
     _validate_contract_ref(task_packet, "evaluation_plan", task_packet.evaluation_plan)
+    _validate_task_packet_candidate_contract(task_packet)
+
+
+def _validate_task_packet_workspace_output_contract(
+    manifest: OpenCodeJobManifest,
+    task_packet: CodingTaskPacket,
+) -> None:
+    """Ensure task-packet instructions match the manifest workspace allowlist."""
+    expected_outputs = task_packet.expected_outputs
+    candidate_file = _expected_output_path(
+        expected_outputs,
+        "candidate_file",
+        "candidate_module",
+        "program_file",
+        "workspace_candidate_file",
+    )
+    metadata_file = _expected_output_path(
+        expected_outputs,
+        "candidate_metadata_file",
+        "candidate_metadata",
+        "workspace_candidate_metadata_file",
+    )
+    required_candidate = manifest.required_outputs.get("candidate_module")
+    required_metadata = manifest.required_outputs.get("candidate_metadata")
+    if candidate_file != required_candidate:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket expected_outputs.candidate_file must match the "
+                f"OpenCode workspace required output {required_candidate!r}; got "
+                f"{candidate_file!r}"
+            ),
+        )
+    if metadata_file != required_metadata:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket expected_outputs.candidate_metadata_file must match "
+                f"the OpenCode workspace required output {required_metadata!r}; got "
+                f"{metadata_file!r}"
+            ),
+        )
+    if required_candidate is None or "/" in PurePosixPath(required_candidate).as_posix():
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(
+                "OpenCode candidate module path must be a workspace-root file, "
+                f"got {required_candidate!r}"
+            ),
+        )
+    if required_metadata != OPENCODE_CANDIDATE_METADATA_PATH:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(
+                "OpenCode candidate metadata path must remain the canonical "
+                f"workspace root path {OPENCODE_CANDIDATE_METADATA_PATH!r}"
+            ),
+        )
+    for relative in (required_candidate, required_metadata):
+        if relative not in manifest.allowed_output_paths:
+            raise OpenCodeHarnessError(
+                category="static_check_failed",
+                reason=f"OpenCode required output is not allowlisted: {relative}",
+            )
+
+
+def _expected_output_path(
+    expected_outputs: Mapping[str, Any],
+    *keys: str,
+) -> str | None:
+    for key in keys:
+        value = expected_outputs.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    workspace_outputs = expected_outputs.get("workspace_outputs")
+    if isinstance(workspace_outputs, Mapping):
+        for key in keys:
+            value = workspace_outputs.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return None
 
 
 def _validate_contract_ref(
@@ -699,6 +783,64 @@ def _stable_contract_hash(payload: Mapping[str, Any]) -> str:
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode()
     ).hexdigest()
+
+
+def _validate_task_packet_candidate_contract(task_packet: CodingTaskPacket) -> None:
+    try:
+        metadata = CandidateMetadata.model_validate(task_packet.candidate_metadata_template)
+    except ValidationError as exc:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket candidate_metadata_template is invalid: "
+                f"{_validation_summary(exc)}"
+            ),
+        ) from exc
+
+    _reject_agent_profile_candidate_metadata(metadata)
+    action_shape = _required_candidate_action_shape(task_packet)
+    try:
+        DiscoveryCandidateConfig(
+            family=metadata.family,
+            representations=[metadata.representation],
+            policy_search_representations=[metadata.policy_search_representation],
+            implementation_mechanisms=[metadata.implementation_mechanism],
+            action_formats=[metadata.action_format],
+            action_shape=action_shape,
+            allowed_imports=metadata.allowed_imports,
+            mutation_scope=metadata.mutation_scope,
+        )
+    except ValidationError as exc:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket candidate_metadata_template does not match "
+                f"the discovery candidate contract: {_validation_summary(exc)}"
+            ),
+        ) from exc
+
+
+def _required_candidate_action_shape(task_packet: CodingTaskPacket) -> str:
+    action_shape = task_packet.candidate_api_contract.get("action_shape")
+    if not isinstance(action_shape, str) or not action_shape.strip():
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason="CodingTaskPacket candidate_api_contract must include action_shape",
+        )
+    return action_shape.strip()
+
+
+def _reject_agent_profile_candidate_metadata(metadata: CandidateMetadata) -> None:
+    for field_name in ("family", "representation", "policy_search_representation"):
+        value = str(getattr(metadata, field_name)).strip().lower()
+        if "/" in value or any(marker in value for marker in _AGENT_PROFILE_METADATA_MARKERS):
+            raise OpenCodeHarnessError(
+                category="static_check_failed",
+                reason=(
+                    "CodingTaskPacket candidate_metadata_template must describe an "
+                    f"inventory candidate, not an agent/model profile in {field_name}={value!r}"
+                ),
+            )
 
 
 def _materialize_workspace_inputs(
@@ -819,7 +961,8 @@ def _opencode_permission_config() -> dict[str, Any]:
 def _build_opencode_env(
     config: OpenCodeHarnessConfig,
     run_dir: Path,
-) -> dict[str, str]:
+    root: Path,
+) -> tuple[dict[str, str], tuple[str, ...]]:
     allowlist = set(config.env_allowlist)
     if config.credential_env_var:
         allowlist.add(config.credential_env_var)
@@ -830,19 +973,61 @@ def _build_opencode_env(
         value = os.environ.get(name)
         if value is not None:
             env[name] = value
+    credential_value = _credential_value_from_env_or_file(config, env=env, root=root)
+    if config.credential_env_var and credential_value:
+        env[config.credential_env_var] = credential_value
     home = config.opencode_home or run_dir / "opencode_home"
     home.mkdir(parents=True, exist_ok=True)
     env["HOME"] = str(home)
-    return env
+    credential_values = (credential_value,) if credential_value else ()
+    return env, credential_values
 
 
-def _credential_values(config: OpenCodeHarnessConfig) -> tuple[str, ...]:
+def _credential_value_from_env_or_file(
+    config: OpenCodeHarnessConfig,
+    *,
+    env: Mapping[str, str],
+    root: Path,
+) -> str | None:
     if config.credential_env_var is None:
-        return ()
-    value = os.environ.get(config.credential_env_var)
-    if value is None or not value:
-        return ()
-    return (value,)
+        return None
+    existing = env.get(config.credential_env_var)
+    if existing:
+        return existing
+    env_file = _resolve_credential_env_file(root, config.credential_env_file)
+    if env_file is None or not env_file.exists():
+        return None
+    return _load_dotenv_value(env_file, config.credential_env_var)
+
+
+def _resolve_credential_env_file(root: Path, env_file: Path | None) -> Path | None:
+    if env_file is None:
+        return None
+    return env_file if env_file.is_absolute() else root / env_file
+
+
+def _load_dotenv_value(env_file: Path, name: str) -> str | None:
+    for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line.removeprefix("export ").lstrip()
+        candidate_name, raw_value = line.split("=", 1)
+        if candidate_name.strip() != name:
+            continue
+        value = raw_value.strip()
+        if not value:
+            return None
+        if value[0] in {"'", '"'}:
+            try:
+                parsed = ast.literal_eval(value)
+            except (SyntaxError, ValueError):
+                value = value.strip("'\"")
+            else:
+                value = str(parsed)
+        return value
+    return None
 
 
 def _write_run_log(
@@ -1095,7 +1280,7 @@ def _static_scan_config(
     metadata: CandidateMetadata,
     task_packet: CodingTaskPacket,
 ) -> DiscoveryCandidateConfig:
-    action_shape = str(task_packet.candidate_api_contract.get("action_shape", "(B, 1)"))
+    action_shape = _required_candidate_action_shape(task_packet)
     return DiscoveryCandidateConfig(
         family=metadata.family,
         representations=[metadata.representation],

@@ -134,8 +134,11 @@ def _task_packet() -> CodingTaskPacket:
         baseline_pack_id="baseline_pack_001",
         allowed_mutation_surface=["candidate_policy"],
         candidate_api_contract=api_contract,
-        candidate_metadata_template={"family": "direct_policy"},
-        expected_outputs={"candidate_file": "candidate.py"},
+        candidate_metadata_template=json.loads(_candidate_metadata()),
+        expected_outputs={
+            "candidate_file": "candidate.py",
+            "candidate_metadata_file": "candidate_metadata.json",
+        },
         artifact_output_dir="candidates/task_001",
         review_gate_requirements={"static_scan": True},
         evaluation_plan=evaluation,
@@ -294,6 +297,39 @@ def test_opencode_harness_success_uses_prompt_file_and_finalizes_artifacts(
     assert not Path(runner.env["HOME"]).is_relative_to(Path(result.manifest.workspace_path))
 
 
+def test_opencode_harness_loads_missing_credential_from_repo_env_file(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.delenv("inf_key", raising=False)
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    secret = "nvapi-dotenv-secret"
+    (repo_root / ".env").write_text(f"inf_key='{secret}'\n", encoding="utf-8")
+    runner = _successful_runner()
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text="Implement only candidate-local files.",
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "succeeded"
+    assert runner.env["inf_key"] == secret
+    workspace_path = Path(result.manifest.workspace_path)
+    run_log_text = (workspace_path / "run" / "opencode.log").read_text(encoding="utf-8")
+    opencode_config_text = (workspace_path / OPENCODE_PROJECT_CONFIG_PATH).read_text(
+        encoding="utf-8"
+    )
+    assert secret not in run_log_text
+    assert secret not in opencode_config_text
+    assert "{env:inf_key}" in opencode_config_text
+
+
 def test_opencode_harness_uses_task_packet_context_artifact_id_for_hash_citation(
     tmp_path: Path,
 ) -> None:
@@ -318,6 +354,73 @@ def test_opencode_harness_uses_task_packet_context_artifact_id_for_hash_citation
     )
 
     assert result.run_record.status == "succeeded"
+
+
+def test_opencode_harness_rejects_prompt_generator_task_packet_before_launch(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    payload = _task_packet().model_dump(mode="json")
+    payload["candidate_api_contract"] = {"api_version": "1.0", "methods": ["POST"]}
+    payload["candidate_metadata_template"] = {
+        "allowed_imports": ["json", "os"],
+        "budgets": {"compute_units": 4, "memory_mb": 512},
+        "device": "cpu",
+        "family": "openai",
+        "hypothesis": "Generate candidate code from prompt",
+        "mdp_declaration": "Standard MDP",
+        "mutation_scope": ["candidate_config"],
+        "policy_search_representation": "gpt-5.5",
+        "representation": "gpt-5.5",
+    }
+    payload["contract_refs"]["candidate_api_contract"]["hash"] = stable_hash(
+        payload["candidate_api_contract"]
+    )
+    runner = _successful_runner()
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=CodingTaskPacket.model_validate(payload),
+        prompt_text="Implement candidate.",
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "static_check_failed"
+    assert "candidate_metadata_template" in str(result.run_record.failure_reason)
+    assert runner.argv == []
+
+
+def test_opencode_harness_rejects_task_packet_manifest_output_mismatch_before_launch(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    payload = _task_packet().model_dump(mode="json")
+    payload["expected_outputs"] = {
+        "candidate_file": "candidates/task_001/candidate.py",
+        "candidate_metadata_file": "candidates/task_001/candidate_metadata.json",
+    }
+    runner = _successful_runner()
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=CodingTaskPacket.model_validate(payload),
+        prompt_text="Implement candidate.py and candidate_metadata.json.",
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "static_check_failed"
+    assert "expected_outputs.candidate_file" in str(result.run_record.failure_reason)
+    assert runner.argv == []
 
 
 def test_opencode_harness_rejects_hidden_seed_before_writing_prompt(tmp_path: Path) -> None:

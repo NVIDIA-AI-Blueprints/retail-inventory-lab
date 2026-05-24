@@ -487,6 +487,12 @@ When a step fails:
    - Confirm no protected initial dirty file changed unless the
      `CommandFailureContext` authorized that file and the sub-agent report
      explains why the root-cause fix required it.
+   - If the repair touched generated-artifact contracts, prompts, manifests,
+     output paths, allowlists, hashes, schemas, harness handoff, review lookup,
+     or evaluator lookup, confirm the diff repairs the producer and consumer
+     sides together. Reject fixes that only widen permissions, relax a
+     downstream guard, rewrite one stale artifact, or change prompt wording
+     without schema/harness validation.
    - Confirm generated discovery run artifacts are not mixed into source fixes
      or checkpoint commits unless the user explicitly approved tracking them.
    - If the report is missing any required structured key, a root cause, rerun

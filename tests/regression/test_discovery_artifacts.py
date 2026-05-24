@@ -172,7 +172,10 @@ def _task_packet() -> CodingTaskPacket:
         allowed_mutation_surface=["candidate_policy"],
         candidate_api_contract={"action_shape": "(B, |F|)"},
         candidate_metadata_template={"family": "direct_policy"},
-        expected_outputs={"candidate_file": "candidate.py"},
+        expected_outputs={
+            "candidate_file": "candidate.py",
+            "candidate_metadata_file": "candidate_metadata.json",
+        },
         artifact_output_dir="candidates/candidate_001",
         review_gate_requirements={"static_scan": True},
         evaluation_plan={"gate": "tiny_invariant_rollout"},

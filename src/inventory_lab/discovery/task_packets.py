@@ -31,6 +31,7 @@ from .models import (
     IdeaRecord,
     SelectorDecision,
 )
+from .opencode_contract import candidate_artifact_output_dir, task_packet_expected_outputs
 from .prompts import (
     build_coding_prompt_artifact,
     candidate_api_contract,
@@ -85,11 +86,15 @@ def write_task_packet_for_selector_decision(
     if ideas is not None:
         available_ideas = list(ideas)
     else:
-        available_ideas = IdeaCatalog(run_dir).records_for_ids(
-            decision.selected_idea_ids,
-            max_items=max(1, len(decision.selected_idea_ids)),
-            budget=discovery_config.context_budgets.get("idea_catalog"),
-        ).ideas
+        available_ideas = (
+            IdeaCatalog(run_dir)
+            .records_for_ids(
+                decision.selected_idea_ids,
+                max_items=max(1, len(decision.selected_idea_ids)),
+                budget=discovery_config.context_budgets.get("idea_catalog"),
+            )
+            .ideas
+        )
     selected_ideas = _selected_ideas_for_decision(available_ideas, decision)
     _validate_candidate_local_boundary(
         selected_ideas,
@@ -202,7 +207,7 @@ def build_coding_task_packet(
             "task_packet_id": task_packet_id,
             "idea_ids": [idea.idea_id for idea in ideas],
             "selector_decision_id": selector_decision.selector_decision_id,
-            "artifact_output_dir": f"candidates/{task_packet_id}",
+            "artifact_output_dir": candidate_artifact_output_dir(task_packet_id),
         }
     )
     payload: dict[str, Any] = {
@@ -216,7 +221,7 @@ def build_coding_task_packet(
         "candidate_api_contract": api_contract,
         "candidate_metadata_template": candidate_metadata,
         "expected_outputs": _expected_outputs(task_packet_id),
-        "artifact_output_dir": f"candidates/{task_packet_id}",
+        "artifact_output_dir": candidate_artifact_output_dir(task_packet_id),
         "review_gate_requirements": _review_gate_requirements(),
         "evaluation_plan": evaluation_plan,
         "governance_constraints": constraints,
@@ -339,8 +344,7 @@ def _context_pack_reference_for_task(
     missing = sorted(selected_ids - context_ids)
     if missing:
         raise ValueError(
-            "selected idea IDs are not present in the validated context pack: "
-            f"{missing}"
+            f"selected idea IDs are not present in the validated context pack: {missing}"
         )
     evidence_hashes = sorted({ref.evidence_pack_hash for ref in pack.candidate_evidence})
     ref = {
@@ -353,8 +357,7 @@ def _context_pack_reference_for_task(
         "candidate_evidence_section_count": len(pack.candidate_evidence),
     }
     budget_report = {
-        section: report.model_dump(mode="json")
-        for section, report in pack.budget_report.items()
+        section: report.model_dump(mode="json") for section, report in pack.budget_report.items()
     }
     return ref, budget_report
 
@@ -506,25 +509,7 @@ def _json_ready_mapping(payload: Mapping[str, Any] | None) -> dict[str, Any]:
 
 
 def _expected_outputs(task_packet_id: str) -> dict[str, Any]:
-    return {
-        "candidate_file": f"candidates/{task_packet_id}/candidate.py",
-        "candidate_config": f"candidates/{task_packet_id}/candidate_config.json",
-        "candidate_metadata": "CANDIDATE_METADATA in candidate.py",
-        "required_metadata_fields": [
-            "task_packet_id",
-            "idea_ids",
-            "selector_decision_id",
-            "family",
-            "representation",
-            "policy_search_representation",
-            "hypothesis",
-            "mdp_declaration",
-            "allowed_imports",
-            "mutation_scope",
-            "device",
-            "budgets",
-        ],
-    }
+    return task_packet_expected_outputs(task_packet_id)
 
 
 def _review_gate_requirements() -> dict[str, Any]:
@@ -535,7 +520,7 @@ def _review_gate_requirements() -> dict[str, Any]:
         "no_evaluator_loopholes": True,
         "no_hidden_seed_access": True,
         "no_hidden_cpu_sync": True,
-        "side_effect_boundary": "candidate_artifact_dir_only",
+        "side_effect_boundary": "opencode_workspace_allowlist_then_harness_copy",
         "simulation_requires_accepted_review": True,
     }
 
