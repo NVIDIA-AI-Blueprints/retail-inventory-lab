@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 from collections.abc import Mapping
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
 import dash
 import dash_bootstrap_components as dbc
-from dash import Input, Output, State, callback, dcc, html
+from dash import ALL, Input, Output, State, callback, ctx, dcc, html, no_update
 
 from inventory_lab.researcher_ui.agent_copilot import (
     AgentActionCard,
@@ -45,10 +47,24 @@ from inventory_lab.researcher_ui.artifact_browser import (
     split_candidate_groups,
     ts1_limitation_messages,
 )
+from inventory_lab.researcher_ui.discovery_console import (
+    ConsoleStepLaunchSpec,
+    StepBlueprint,
+    StepContext,
+    build_phase4_step_launch_spec,
+    phase4_console_blueprints,
+)
+from inventory_lab.researcher_ui.step_runner import (
+    StepRunHandle,
+    StepRunner,
+    StepRunState,
+    build_selection_event,
+)
 
 _log = logging.getLogger(__name__)
 _cached_state: ArtifactBrowserState | None = None
 _cached_agent_settings: AgentCopilotSettings | None = None
+_active_step_handles: dict[str, StepRunHandle] = {}
 
 
 def create_app(
@@ -115,31 +131,29 @@ def _layout(state: ArtifactBrowserState) -> dbc.Container:
                 color="primary",
                 dark=True,
             ),
-            dbc.Row(
-                [
-                    dbc.Col(
-                        [
-                            html.H5("Runs", className="mt-3"),
-                            dcc.Dropdown(
-                                id="artifact-run-picker",
-                                options=options,
-                                value=selected,
-                                clearable=False,
-                                style={"color": "#111"},
-                            ),
-                            html.Div(_render_issues(state.issues), className="mt-3"),
-                        ],
-                        md=3,
+            dcc.Store(id="artifact-browser-root", data=str(state.root)),
+            dcc.Store(id="discovery-console-approvals", data={}),
+            dcc.Interval(
+                id="discovery-console-poll",
+                interval=2_000,
+                n_intervals=0,
+            ),
+            dcc.Tabs(
+                id="artifact-browser-tabs",
+                value="artifact-browser-tab",
+                children=[
+                    dcc.Tab(
+                        label="Artifact Browser",
+                        value="artifact-browser-tab",
+                        children=_browser_tab_layout(state, options, selected),
                     ),
-                    dbc.Col(
-                        html.Div(
-                            _render_selected_run(selected),
-                            id="artifact-run-detail",
-                        ),
-                        md=9,
+                    dcc.Tab(
+                        label="Discovery Loop Console",
+                        value="discovery-console-tab",
+                        children=_discovery_console_tab_layout(state, options, selected),
                     ),
                 ],
-                className="g-4",
+                className="mt-3",
             ),
             html.Footer(
                 html.Small(f"Artifact root: {state.root}"),
@@ -150,13 +164,303 @@ def _layout(state: ArtifactBrowserState) -> dbc.Container:
     )
 
 
+def _browser_tab_layout(
+    state: ArtifactBrowserState,
+    options: list[dict[str, str]],
+    selected: str | None,
+) -> list[Any]:
+    return [
+        dbc.Row(
+            [
+                dbc.Col(
+                    [
+                        html.H5("Runs", className="mt-3"),
+                        dcc.Dropdown(
+                            id="artifact-run-picker",
+                            options=options,
+                            value=selected,
+                            clearable=False,
+                            style={"color": "#111"},
+                        ),
+                        html.Div(_render_issues(state.issues), className="mt-3"),
+                    ],
+                    md=3,
+                ),
+                dbc.Col(
+                    html.Div(
+                        _render_selected_run(selected),
+                        id="artifact-run-detail",
+                    ),
+                    md=9,
+                ),
+            ],
+            className="g-4",
+        )
+    ]
+
+
+def _discovery_console_tab_layout(
+    state: ArtifactBrowserState,
+    options: list[dict[str, str]],
+    selected: str | None,
+) -> list[Any]:
+    discovery_options = [
+        option
+        for option in options
+        if state.get_run(option["value"]) is not None
+        and state.get_run(option["value"]).kind == "discovery"
+    ]
+    selected_discovery = (
+        selected
+        if selected is not None
+        and state.get_run(selected) is not None
+        and state.get_run(selected).kind == "discovery"
+        else (discovery_options[0]["value"] if discovery_options else None)
+    )
+    return [
+        dbc.Row(
+            [
+                dbc.Col(
+                    [
+                        html.H5("Discovery Loop Console", className="mt-3"),
+                        dcc.Dropdown(
+                            id="discovery-console-run-picker",
+                            options=discovery_options,
+                            value=selected_discovery,
+                            clearable=False,
+                            style={"color": "#111"},
+                        ),
+                        html.Div(id="discovery-console-action-result", className="mt-3"),
+                    ],
+                    md=3,
+                ),
+                dbc.Col(
+                    html.Div(
+                        _render_discovery_console(selected_discovery, approvals={}),
+                        id="discovery-console-body",
+                    ),
+                    md=9,
+                ),
+            ],
+            className="g-4",
+        )
+    ]
+
+
 @callback(
+    Output("artifact-run-picker", "options"),
+    Output("artifact-run-picker", "value"),
     Output("artifact-run-detail", "children"),
+    Input("discovery-console-poll", "n_intervals"),
     Input("artifact-run-picker", "value"),
+    State("artifact-browser-root", "data"),
 )
-def update_artifact_run(run_key: str | None) -> Any:
-    """Render the selected run."""
-    return _render_selected_run(run_key)
+def update_artifact_run(
+    _n_intervals: int | None,
+    run_key: str | None,
+    artifact_root: str | None,
+) -> tuple[list[dict[str, str]], str | None, Any]:
+    """Refresh artifact state and render the selected browser run."""
+    state = _reload_browser_state(artifact_root)
+    options = _run_options(state.runs)
+    selected = _valid_run_key(state, run_key)
+    return options, selected, _render_selected_run(selected)
+
+
+@callback(
+    Output("discovery-console-run-picker", "options"),
+    Output("discovery-console-run-picker", "value"),
+    Output("discovery-console-body", "children"),
+    Input("discovery-console-poll", "n_intervals"),
+    Input("discovery-console-run-picker", "value"),
+    Input("discovery-console-approvals", "data"),
+    Input("discovery-console-idea-picker", "value"),
+    Input("discovery-console-task-packet-picker", "value"),
+    Input("discovery-console-candidate-node-picker", "value"),
+    Input("discovery-console-runner-gate", "value"),
+    Input("discovery-console-runner-options", "value"),
+    Input("discovery-console-runner-max-candidates", "value"),
+    Input("discovery-console-runner-max-workers", "value"),
+    Input("discovery-console-human-decision", "value"),
+    Input("discovery-console-human-reviewer", "value"),
+    Input("discovery-console-human-rationale", "value"),
+    Input("discovery-console-human-confirm", "value"),
+    State("artifact-browser-root", "data"),
+)
+def update_discovery_console(
+    _n_intervals: int | None,
+    run_key: str | None,
+    approvals: Mapping[str, str] | None,
+    selected_idea_ids: list[str] | str | None,
+    selected_task_packet: str | None,
+    selected_candidate_node: str | None,
+    runner_gate: str | None,
+    runner_options: list[str] | str | None,
+    runner_max_candidates: int | float | str | None,
+    runner_max_workers: int | float | str | None,
+    human_decision: str | None,
+    human_reviewer: str | None,
+    human_rationale: str | None,
+    human_confirm: list[str] | str | None,
+    artifact_root: str | None,
+) -> tuple[list[dict[str, str]], str | None, Any]:
+    """Refresh runner state and render the Discovery Loop Console tab."""
+    state = _reload_browser_state(artifact_root)
+    _poll_active_handles(state)
+    options = _run_options(tuple(run for run in state.runs if run.kind == "discovery"))
+    selected = _valid_discovery_run_key(state, run_key)
+    return (
+        options,
+        selected,
+        _render_discovery_console(
+            selected,
+            approvals=approvals or {},
+            selected_idea_ids=_selected_strings(selected_idea_ids),
+            selected_task_packet=selected_task_packet,
+            selected_candidate_node=selected_candidate_node,
+            runner_gate=runner_gate,
+            runner_single_gate="single_gate" in _selected_strings(runner_options),
+            runner_resume=_resume_control_value(runner_options),
+            runner_max_candidates=_optional_positive_int(runner_max_candidates),
+            runner_max_workers=_optional_positive_int(runner_max_workers),
+            human_decision=human_decision,
+            human_reviewer=human_reviewer or "",
+            human_rationale=human_rationale or "",
+            human_accepted_confirmed="accepted_confirmed" in _selected_strings(human_confirm),
+        ),
+    )
+
+
+@callback(
+    Output("discovery-console-approvals", "data"),
+    Input({"type": "discovery-step-approve", "step_id": ALL}, "n_clicks"),
+    Input({"type": "discovery-step-deny", "step_id": ALL}, "n_clicks"),
+    State("discovery-console-run-picker", "value"),
+    State("discovery-console-approvals", "data"),
+    prevent_initial_call=True,
+)
+def update_discovery_step_approval(
+    _approve_clicks: list[int | None],
+    _deny_clicks: list[int | None],
+    run_key: str | None,
+    approvals: Mapping[str, str] | None,
+) -> dict[str, str]:
+    """Store explicit per-run approval or denial for a console step."""
+    triggered = ctx.triggered_id
+    if not isinstance(triggered, dict) or run_key is None:
+        return dict(approvals or {})
+    step_id = str(triggered.get("step_id") or "")
+    action = str(triggered.get("type") or "")
+    if not step_id:
+        return dict(approvals or {})
+    next_approvals = dict(approvals or {})
+    key = _approval_key(run_key, step_id)
+    if action == "discovery-step-approve":
+        next_approvals[key] = "approved"
+    elif action == "discovery-step-deny":
+        next_approvals[key] = "denied"
+    return next_approvals
+
+
+@callback(
+    Output("discovery-console-action-result", "children"),
+    Input({"type": "discovery-step-run", "step_id": ALL}, "n_clicks"),
+    Input({"type": "discovery-step-cancel", "step_id": ALL}, "n_clicks"),
+    State("discovery-console-run-picker", "value"),
+    State("discovery-console-approvals", "data"),
+    State("discovery-console-idea-picker", "value"),
+    State("discovery-console-task-packet-picker", "value"),
+    State("discovery-console-candidate-node-picker", "value"),
+    State("discovery-console-runner-gate", "value"),
+    State("discovery-console-runner-options", "value"),
+    State("discovery-console-runner-max-candidates", "value"),
+    State("discovery-console-runner-max-workers", "value"),
+    State("discovery-console-human-decision", "value"),
+    State("discovery-console-human-reviewer", "value"),
+    State("discovery-console-human-rationale", "value"),
+    State("discovery-console-human-confirm", "value"),
+    State("artifact-browser-root", "data"),
+    prevent_initial_call=True,
+)
+def run_or_cancel_discovery_step(
+    _run_clicks: list[int | None],
+    _cancel_clicks: list[int | None],
+    run_key: str | None,
+    approvals: Mapping[str, str] | None,
+    selected_idea_ids: list[str] | str | None,
+    selected_task_packet: str | None,
+    selected_candidate_node: str | None,
+    runner_gate: str | None,
+    runner_options: list[str] | str | None,
+    runner_max_candidates: int | float | str | None,
+    runner_max_workers: int | float | str | None,
+    human_decision: str | None,
+    human_reviewer: str | None,
+    human_rationale: str | None,
+    human_confirm: list[str] | str | None,
+    artifact_root: str | None,
+) -> Any:
+    """Launch or cancel one approved console step through the persistent runner."""
+    triggered = ctx.triggered_id
+    if not isinstance(triggered, dict) or run_key is None:
+        return no_update
+    step_id = str(triggered.get("step_id") or "")
+    action = str(triggered.get("type") or "")
+    state = _reload_browser_state(artifact_root)
+    run = state.get_run(run_key)
+    if run is None or run.kind != "discovery":
+        return dbc.Alert("Select a discovery run before launching a console step.", color="warning")
+    spec = _build_console_step_spec(
+        run,
+        step_id,
+        selected_idea_ids=_selected_strings(selected_idea_ids),
+        selected_task_packet=selected_task_packet,
+        selected_candidate_node=selected_candidate_node,
+        runner_gate=runner_gate,
+        runner_single_gate="single_gate" in _selected_strings(runner_options),
+        runner_resume=_resume_control_value(runner_options),
+        runner_max_candidates=_optional_positive_int(runner_max_candidates),
+        runner_max_workers=_optional_positive_int(runner_max_workers),
+        human_decision=human_decision,
+        human_reviewer=human_reviewer or "",
+        human_rationale=human_rationale or "",
+        human_accepted_confirmed="accepted_confirmed" in _selected_strings(human_confirm),
+    )
+    if spec is None:
+        return dbc.Alert(f"Unknown Phase 4 console step: {step_id}", color="danger")
+    runner = StepRunner(run.path.parent)
+    active_state = _matching_step_state(runner, spec.preview)
+    if action == "discovery-step-cancel":
+        if active_state is None or active_state.reservation_status != "running":
+            return dbc.Alert("No running launch exists for that step.", color="warning")
+        cancelled = runner.cancel(
+            active_state.launch_id,
+            handle=_active_step_handles.get(active_state.launch_id),
+        )
+        return dbc.Alert(
+            f"Cancelled {spec.blueprint.title}: {cancelled.execution_status}",
+            color="warning",
+        )
+
+    approval_state = dict(approvals or {}).get(_approval_key(run_key, step_id), "preview_only")
+    block = _launch_block_reason(spec, approval_state, active_state)
+    if block is not None:
+        return dbc.Alert(block, color="warning")
+
+    selection_events = _selection_events_for_step(spec)
+    handle = runner.launch(
+        spec.preview,
+        context=spec.context,
+        readiness=spec.readiness,
+        selection_events=selection_events,
+    )
+    _active_step_handles[handle.launch_id] = handle
+    launched = handle.state
+    color = "danger" if launched.execution_status == "failed" else "success"
+    return dbc.Alert(
+        f"{spec.blueprint.title}: {launched.reservation_status} ({launched.execution_status})",
+        color=color,
+    )
 
 
 @callback(
@@ -249,6 +553,650 @@ def _render_run(run: ArtifactRun) -> html.Div:
             _render_artifact_section(run.artifacts),
             _render_candidate_section(run),
         ]
+    )
+
+
+def _render_discovery_console(
+    run_key: str | None,
+    *,
+    approvals: Mapping[str, str],
+    selected_idea_ids: tuple[str, ...] = (),
+    selected_task_packet: str | None = None,
+    selected_candidate_node: str | None = None,
+    runner_gate: str | None = None,
+    runner_single_gate: bool = False,
+    runner_resume: bool | None = None,
+    runner_max_candidates: int | None = None,
+    runner_max_workers: int | None = None,
+    human_decision: str | None = None,
+    human_reviewer: str = "",
+    human_rationale: str = "",
+    human_accepted_confirmed: bool = False,
+) -> Any:
+    state = get_cached_state()
+    run = state.get_run(run_key)
+    if run is None or run.kind != "discovery":
+        return dbc.Alert(
+            "No discovery run is selected. Create or select a discovery artifact run first.",
+            color="warning",
+            className="mt-3",
+        )
+
+    idea_options = _idea_picker_options(run.path)
+    task_packet_options = _task_packet_picker_options(run.path)
+    candidate_options = _candidate_node_picker_options(run.path)
+    gate_options = _gate_picker_options(run.path)
+    selected_task = selected_task_packet
+    children: list[Any] = [
+        html.Div(
+            [
+                html.H3("Discovery Loop Console", className="mt-3 mb-1"),
+                html.Div(
+                    [
+                        dbc.Badge("smoke tier", color="info", className="me-2"),
+                        dbc.Badge("TS1 step-through", color="primary", className="me-2"),
+                        dbc.Badge("runner", color="warning", className="me-2"),
+                        dbc.Badge("promotion review", color="danger", className="me-2"),
+                        dbc.Badge("artifact-grounded", color="secondary"),
+                    ],
+                    className="mb-2",
+                ),
+                html.Small(str(run.path), className="text-muted"),
+            ]
+        ),
+        _render_console_picker_controls(
+            idea_options,
+            selected_idea_ids=selected_idea_ids,
+            task_packet_options=task_packet_options,
+            selected_task_packet=selected_task,
+            candidate_options=candidate_options,
+            selected_candidate_node=selected_candidate_node,
+            gate_options=gate_options,
+            runner_gate=runner_gate,
+            runner_single_gate=runner_single_gate,
+            runner_resume=runner_resume,
+            runner_max_candidates=runner_max_candidates,
+            runner_max_workers=runner_max_workers,
+            human_decision=human_decision,
+            human_reviewer=human_reviewer,
+            human_rationale=human_rationale,
+            human_accepted_confirmed=human_accepted_confirmed,
+        ),
+    ]
+    grouped = _phase4_specs_by_workflow(
+        run,
+        selected_idea_ids=selected_idea_ids,
+        selected_task_packet=selected_task,
+        selected_candidate_node=selected_candidate_node,
+        runner_gate=runner_gate,
+        runner_single_gate=runner_single_gate,
+        runner_resume=runner_resume,
+        runner_max_candidates=runner_max_candidates,
+        runner_max_workers=runner_max_workers,
+        human_decision=human_decision,
+        human_reviewer=human_reviewer,
+        human_rationale=human_rationale,
+        human_accepted_confirmed=human_accepted_confirmed,
+    )
+    for workflow, specs in grouped.items():
+        title = _workflow_title(workflow)
+        children.append(html.H5(title, className="mt-4"))
+        children.append(
+            html.Div(
+                [
+                    _render_discovery_step_card(
+                        run_key=run.key,
+                        spec=spec,
+                        approval_state=approvals.get(
+                            _approval_key(run.key, spec.blueprint.step_id),
+                            "preview_only",
+                        ),
+                    )
+                    for spec in specs
+                ],
+                className="d-grid gap-3",
+            )
+        )
+    return html.Div(children, id="discovery-loop-console")
+
+
+def _render_console_picker_controls(
+    idea_options: list[dict[str, str]],
+    *,
+    selected_idea_ids: tuple[str, ...],
+    task_packet_options: list[dict[str, str]],
+    selected_task_packet: str | None,
+    candidate_options: list[dict[str, str]],
+    selected_candidate_node: str | None,
+    gate_options: list[dict[str, str]],
+    runner_gate: str | None,
+    runner_single_gate: bool,
+    runner_resume: bool | None,
+    runner_max_candidates: int | None,
+    runner_max_workers: int | None,
+    human_decision: str | None,
+    human_reviewer: str,
+    human_rationale: str,
+    human_accepted_confirmed: bool,
+) -> Any:
+    runner_option_values = []
+    if runner_single_gate:
+        runner_option_values.append("single_gate")
+    if runner_resume is True:
+        runner_option_values.append("resume")
+    elif runner_resume is False:
+        runner_option_values.append("no_resume")
+    return dbc.Card(
+        dbc.CardBody(
+            [
+                dbc.Row(
+                    [
+                        dbc.Col(
+                            [
+                                html.Label("Ideas", htmlFor="discovery-console-idea-picker"),
+                                dcc.Dropdown(
+                                    id="discovery-console-idea-picker",
+                                    options=idea_options,
+                                    value=list(selected_idea_ids),
+                                    multi=True,
+                                    clearable=True,
+                                    placeholder="Select explicit idea IDs",
+                                    style={"color": "#111"},
+                                ),
+                            ],
+                            md=6,
+                        ),
+                        dbc.Col(
+                            [
+                                html.Label(
+                                    "Task Packet",
+                                    htmlFor="discovery-console-task-packet-picker",
+                                ),
+                                dcc.Dropdown(
+                                    id="discovery-console-task-packet-picker",
+                                    options=task_packet_options,
+                                    value=selected_task_packet,
+                                    clearable=True,
+                                    placeholder="Select a task packet",
+                                    style={"color": "#111"},
+                                ),
+                            ],
+                            md=6,
+                        ),
+                    ],
+                    className="g-3",
+                ),
+                dbc.Row(
+                    [
+                        dbc.Col(
+                            [
+                                html.Label(
+                                    "Candidate Node",
+                                    htmlFor="discovery-console-candidate-node-picker",
+                                ),
+                                dcc.Dropdown(
+                                    id="discovery-console-candidate-node-picker",
+                                    options=candidate_options,
+                                    value=selected_candidate_node,
+                                    clearable=True,
+                                    placeholder="Select candidate node",
+                                    style={"color": "#111"},
+                                ),
+                            ],
+                            md=4,
+                        ),
+                        dbc.Col(
+                            [
+                                html.Label("Runner Gate", htmlFor="discovery-console-runner-gate"),
+                                dcc.Dropdown(
+                                    id="discovery-console-runner-gate",
+                                    options=gate_options,
+                                    value=runner_gate,
+                                    clearable=True,
+                                    placeholder="Use config default gate",
+                                    style={"color": "#111"},
+                                ),
+                            ],
+                            md=4,
+                        ),
+                        dbc.Col(
+                            [
+                                html.Label(
+                                    "Runner Options",
+                                    htmlFor="discovery-console-runner-options",
+                                ),
+                                dcc.Checklist(
+                                    id="discovery-console-runner-options",
+                                    options=[
+                                        {"label": "Single gate", "value": "single_gate"},
+                                        {"label": "Resume", "value": "resume"},
+                                        {"label": "No resume", "value": "no_resume"},
+                                    ],
+                                    value=runner_option_values,
+                                    className="small",
+                                ),
+                            ],
+                            md=4,
+                        ),
+                    ],
+                    className="g-3 mt-2",
+                ),
+                dbc.Row(
+                    [
+                        dbc.Col(
+                            [
+                                html.Label(
+                                    "Max Candidates",
+                                    htmlFor="discovery-console-runner-max-candidates",
+                                ),
+                                dcc.Input(
+                                    id="discovery-console-runner-max-candidates",
+                                    type="number",
+                                    min=1,
+                                    step=1,
+                                    value=runner_max_candidates,
+                                    placeholder="Config default",
+                                    className="form-control",
+                                ),
+                            ],
+                            md=3,
+                        ),
+                        dbc.Col(
+                            [
+                                html.Label(
+                                    "Max Workers",
+                                    htmlFor="discovery-console-runner-max-workers",
+                                ),
+                                dcc.Input(
+                                    id="discovery-console-runner-max-workers",
+                                    type="number",
+                                    min=1,
+                                    step=1,
+                                    value=runner_max_workers,
+                                    placeholder="Config default",
+                                    className="form-control",
+                                ),
+                            ],
+                            md=3,
+                        ),
+                        dbc.Col(
+                            [
+                                html.Label(
+                                    "Human Decision",
+                                    htmlFor="discovery-console-human-decision",
+                                ),
+                                dcc.Dropdown(
+                                    id="discovery-console-human-decision",
+                                    options=[
+                                        {"label": "Accepted", "value": "accepted"},
+                                        {"label": "Rejected", "value": "rejected"},
+                                    ],
+                                    value=human_decision,
+                                    clearable=True,
+                                    placeholder="Select decision",
+                                    style={"color": "#111"},
+                                ),
+                            ],
+                            md=3,
+                        ),
+                        dbc.Col(
+                            [
+                                html.Label(
+                                    "Reviewer",
+                                    htmlFor="discovery-console-human-reviewer",
+                                ),
+                                dcc.Input(
+                                    id="discovery-console-human-reviewer",
+                                    type="text",
+                                    value=human_reviewer,
+                                    placeholder="Reviewer",
+                                    className="form-control",
+                                ),
+                            ],
+                            md=3,
+                        ),
+                    ],
+                    className="g-3 mt-2",
+                ),
+                dbc.Row(
+                    [
+                        dbc.Col(
+                            [
+                                html.Label(
+                                    "Rationale",
+                                    htmlFor="discovery-console-human-rationale",
+                                ),
+                                dcc.Textarea(
+                                    id="discovery-console-human-rationale",
+                                    value=human_rationale,
+                                    style={"width": "100%", "minHeight": "70px"},
+                                ),
+                            ],
+                            md=8,
+                        ),
+                        dbc.Col(
+                            [
+                                html.Label(
+                                    "Confirmation",
+                                    htmlFor="discovery-console-human-confirm",
+                                ),
+                                dcc.Checklist(
+                                    id="discovery-console-human-confirm",
+                                    options=[
+                                        {
+                                            "label": "Accepted decision confirmed",
+                                            "value": "accepted_confirmed",
+                                        }
+                                    ],
+                                    value=(
+                                        ["accepted_confirmed"] if human_accepted_confirmed else []
+                                    ),
+                                    className="small",
+                                ),
+                            ],
+                            md=4,
+                        ),
+                    ],
+                    className="g-3 mt-2",
+                ),
+            ]
+        ),
+        className="mt-3",
+    )
+
+
+def _render_discovery_step_card(
+    *,
+    run_key: str,
+    spec: ConsoleStepLaunchSpec,
+    approval_state: str,
+) -> Any:
+    runner = StepRunner(Path(spec.context.artifact_root or spec.context.run_dir or "."))
+    latest_state = _matching_step_state(runner, spec.preview)
+    active = latest_state is not None and latest_state.reservation_status == "running"
+    blocked = _launch_block_reason(spec, approval_state, latest_state)
+    run_disabled = blocked is not None
+    cancel_disabled = not active
+    header = dbc.CardHeader(
+        [
+            html.Span(spec.blueprint.title, className="me-2"),
+            dbc.Badge(spec.blueprint.command_kind, color="secondary", className="me-2"),
+            dbc.Badge(
+                "complete" if spec.readiness.step_complete else "not complete",
+                color="success" if spec.readiness.step_complete else "secondary",
+                className="me-2",
+            ),
+            dbc.Badge(
+                "launch ready" if spec.readiness.launch_ready else "blocked",
+                color="success" if spec.readiness.launch_ready else "danger",
+                className="me-2",
+            ),
+            dbc.Badge(
+                approval_state.replace("_", " "),
+                color=_launch_permission_color(approval_state),
+                className="me-2",
+            ),
+            dbc.Badge(
+                latest_state.execution_status if latest_state is not None else "not started",
+                color=_launch_status_color(
+                    latest_state.execution_status if latest_state is not None else "not_started"
+                ),
+            ),
+        ]
+    )
+    return dbc.Card(
+        [
+            header,
+            dbc.CardBody(
+                [
+                    html.P(spec.blueprint.description, className="mb-2"),
+                    _render_step_command_preview(spec.preview),
+                    *_render_launch_preview_issues(spec.preview.issues),
+                    _render_step_checks("Prerequisites", spec.readiness.input_checks),
+                    _render_step_checks("Local Preflight", spec.readiness.preflight_checks),
+                    _render_step_outputs(spec.readiness.output_checks),
+                    _render_runner_state(latest_state),
+                    _render_step_controls(
+                        spec.blueprint,
+                        run_disabled=run_disabled,
+                        cancel_disabled=cancel_disabled,
+                        block_reason=blocked,
+                    ),
+                ]
+            ),
+        ],
+        className="discovery-console-step-card",
+    )
+
+
+def _render_step_command_preview(preview: Any) -> Any:
+    return html.Div(
+        [
+            html.H6("Command Preview", className="mt-2"),
+            html.Code(" ".join(preview.command_preview), className="text-light"),
+        ],
+        className="mb-2",
+    )
+
+
+def _render_step_checks(label: str, checks: tuple[Any, ...]) -> Any:
+    if not checks:
+        return html.Div()
+    rows = [
+        html.Tr(
+            [
+                html.Td(check.label),
+                html.Td(dbc.Badge(check.status, color=_check_status_color(check.status))),
+                html.Td(_finding_summary(check.findings)),
+                html.Td(_artifact_evidence_links(getattr(check, "evidence", ()))),
+            ]
+        )
+        for check in checks
+    ]
+    return html.Div(
+        [
+            html.H6(label, className="mt-3"),
+            dbc.Table(
+                [
+                    html.Thead(
+                        html.Tr(
+                            [
+                                html.Th("Check"),
+                                html.Th("Status"),
+                                html.Th("Findings"),
+                                html.Th("Evidence"),
+                            ]
+                        )
+                    ),
+                    html.Tbody(rows),
+                ],
+                bordered=True,
+                hover=True,
+                responsive=True,
+                size="sm",
+            ),
+        ]
+    )
+
+
+def _render_step_outputs(checks: tuple[Any, ...]) -> Any:
+    if not checks:
+        return html.Div()
+    return _render_step_checks("Expected Outputs", checks)
+
+
+def _render_runner_state(state: StepRunState | None) -> Any:
+    if state is None:
+        return html.Div()
+    last_journal = state.journal_tail[-1] if state.journal_tail else None
+    service_rows = []
+    if state.launch_kind == "service":
+        service_rows = [
+            html.Tr(
+                [
+                    html.Th("Service Endpoint"),
+                    html.Td(
+                        state.service_endpoint.get("url")
+                        if isinstance(state.service_endpoint, Mapping)
+                        else "-"
+                    ),
+                ]
+            ),
+            html.Tr(
+                [
+                    html.Th("Service Health"),
+                    html.Td(state.service_health.get("status") or "-"),
+                ]
+            ),
+            html.Tr([html.Th("Stop State"), html.Td(state.service_stop_state)]),
+        ]
+    return html.Div(
+        [
+            html.H6("Runner State", className="mt-3"),
+            dbc.Table(
+                [
+                    html.Tbody(
+                        [
+                            html.Tr([html.Th("Launch"), html.Td(state.launch_id)]),
+                            html.Tr(
+                                [
+                                    html.Th("Reservation"),
+                                    html.Td(state.reservation_status),
+                                ]
+                            ),
+                            html.Tr([html.Th("Execution"), html.Td(state.execution_status)]),
+                            *service_rows,
+                            html.Tr(
+                                [
+                                    html.Th("Artifact Heartbeat"),
+                                    html.Td(
+                                        f"{len(state.artifact_snapshot)} files, "
+                                        f"{len(state.artifact_changes)} recent changes"
+                                    ),
+                                ]
+                            ),
+                            html.Tr(
+                                [
+                                    html.Th("Last Journal Event"),
+                                    html.Td(
+                                        artifact_payload_for_display(
+                                            ArtifactPreview(
+                                                name="last_journal_event",
+                                                path="journal.jsonl",
+                                                kind="json",
+                                                exists=last_journal is not None,
+                                                content=last_journal or {},
+                                            ),
+                                            max_chars=800,
+                                        )
+                                        if last_journal is not None
+                                        else "-"
+                                    ),
+                                ]
+                            ),
+                            html.Tr([html.Th("Typed Outputs"), html.Td(state.validator_status)]),
+                        ]
+                    )
+                ],
+                bordered=True,
+                responsive=True,
+                size="sm",
+            ),
+            _render_runner_tail("stdout", state.stdout_tail),
+            _render_runner_tail("stderr", state.stderr_tail),
+            _render_runner_output_checks(state),
+        ]
+    )
+
+
+def _render_runner_tail(label: str, text: str) -> Any:
+    if not text:
+        return html.Div()
+    return html.Details(
+        [
+            html.Summary(f"{label} tail"),
+            html.Pre(text, className="bg-dark text-light p-3 mt-2"),
+        ],
+        className="mt-2",
+    )
+
+
+def _render_runner_output_checks(state: StepRunState) -> Any:
+    if not state.output_checks:
+        return html.Div()
+    rows = [
+        html.Tr(
+            [
+                html.Td(str(check.get("label") or check.get("check_id") or "-")),
+                html.Td(
+                    dbc.Badge(
+                        str(check.get("status") or "unknown"),
+                        color=_check_status_color(str(check.get("status") or "unknown")),
+                    )
+                ),
+                html.Td(_finding_dict_summary(check.get("findings"))),
+            ]
+        )
+        for check in state.output_checks
+    ]
+    return dbc.Table(
+        [
+            html.Thead(html.Tr([html.Th("Output"), html.Th("Status"), html.Th("Findings")])),
+            html.Tbody(rows),
+        ],
+        bordered=True,
+        hover=True,
+        responsive=True,
+        size="sm",
+        className="mt-2",
+    )
+
+
+def _render_step_controls(
+    blueprint: StepBlueprint,
+    *,
+    run_disabled: bool,
+    cancel_disabled: bool,
+    block_reason: str | None,
+) -> Any:
+    return html.Div(
+        [
+            dbc.Button(
+                "Approve",
+                id={"type": "discovery-step-approve", "step_id": blueprint.step_id},
+                color="success",
+                size="sm",
+                className="me-2",
+            ),
+            dbc.Button(
+                "Deny",
+                id={"type": "discovery-step-deny", "step_id": blueprint.step_id},
+                color="secondary",
+                size="sm",
+                className="me-2",
+            ),
+            dbc.Button(
+                "Run",
+                id={"type": "discovery-step-run", "step_id": blueprint.step_id},
+                color="primary",
+                size="sm",
+                disabled=run_disabled,
+                className="me-2",
+            ),
+            dbc.Button(
+                "Cancel",
+                id={"type": "discovery-step-cancel", "step_id": blueprint.step_id},
+                color="danger",
+                size="sm",
+                disabled=cancel_disabled,
+            ),
+            (
+                html.Div(block_reason, className="small text-warning mt-2")
+                if block_reason is not None
+                else html.Div()
+            ),
+        ],
+        className="mt-3",
     )
 
 
@@ -678,6 +1626,16 @@ def _render_launch_preview_metadata(preview: Any) -> Any:
         html.Tr([html.Th("Output Root"), html.Td(preview.output_root or "-")]),
         html.Tr(
             [
+                html.Th("Service Endpoint"),
+                html.Td(
+                    preview.service_endpoint.get("url")
+                    if isinstance(preview.service_endpoint, Mapping)
+                    else "-"
+                ),
+            ]
+        ),
+        html.Tr(
+            [
                 html.Th("Expected Outputs"),
                 html.Td(", ".join(preview.expected_outputs) if preview.expected_outputs else "-"),
             ]
@@ -899,6 +1857,9 @@ def _render_ops_launch_audits(view: OpsThroughputView) -> Any:
 
 def _render_ops_launch_row(record: OpsLaunchRecord) -> html.Tr:
     command = " ".join(record.command_preview) if record.command_preview else "-"
+    endpoint = (
+        record.service_endpoint.get("url") if isinstance(record.service_endpoint, Mapping) else None
+    )
     return html.Tr(
         [
             html.Td([html.Div(record.audit_id), html.Small(record.source_path)]),
@@ -926,7 +1887,7 @@ def _render_ops_launch_row(record: OpsLaunchRecord) -> html.Tr:
                     color=_launch_status_color(record.execution_status),
                 )
             ),
-            html.Td(record.output_root or "-"),
+            html.Td(record.output_root or endpoint or "-"),
             html.Td(", ".join(record.expected_outputs) if record.expected_outputs else "-"),
         ]
     )
@@ -1340,6 +2301,428 @@ def _launch_status_color(status: str) -> str:
         "not_run": "secondary",
         "preview_only": "info",
     }.get(status, "secondary")
+
+
+def _check_status_color(status: str) -> str:
+    return {
+        "passed": "success",
+        "warning": "warning",
+        "failed": "danger",
+        "not_applicable": "secondary",
+        "not_run": "secondary",
+        "unknown": "secondary",
+    }.get(status, "secondary")
+
+
+def _reload_browser_state(artifact_root: str | None) -> ArtifactBrowserState:
+    root = artifact_root or str(get_cached_state().root)
+    state = load_browser_state(root)
+    set_cached_state(state)
+    return state
+
+
+def _run_options(runs: tuple[ArtifactRun, ...]) -> list[dict[str, str]]:
+    return [{"label": f"{run.kind}: {run.run_id}", "value": run.key} for run in runs]
+
+
+def _valid_run_key(state: ArtifactBrowserState, run_key: str | None) -> str | None:
+    if not state.runs:
+        return None
+    if run_key is not None and any(run.key == run_key for run in state.runs):
+        return run_key
+    return state.runs[0].key
+
+
+def _valid_discovery_run_key(state: ArtifactBrowserState, run_key: str | None) -> str | None:
+    discovery_runs = tuple(run for run in state.runs if run.kind == "discovery")
+    if not discovery_runs:
+        return None
+    if run_key is not None and any(run.key == run_key for run in discovery_runs):
+        return run_key
+    return discovery_runs[0].key
+
+
+def _selected_strings(value: list[str] | str | None) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        return (value,) if value.strip() else ()
+    return tuple(str(item).strip() for item in value if str(item).strip())
+
+
+def _optional_positive_int(value: int | float | str | None) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed > 0 else None
+
+
+def _resume_control_value(value: list[str] | str | None) -> bool | None:
+    selected = set(_selected_strings(value))
+    if "resume" in selected and "no_resume" in selected:
+        return None
+    if "resume" in selected:
+        return True
+    if "no_resume" in selected:
+        return False
+    return None
+
+
+def _workflow_title(workflow: str) -> str:
+    return {
+        "smoke": "Smoke Tier",
+        "ts1_step_through": "TS1 Step-Through Tier",
+        "one_click_runner": "Long-Running Runner",
+        "ts2_stress": "TS2 Stress",
+        "promotion_review": "Promotion Review",
+    }.get(workflow, workflow.replace("_", " ").title())
+
+
+def _phase4_specs_by_workflow(
+    run: ArtifactRun,
+    *,
+    selected_idea_ids: tuple[str, ...],
+    selected_task_packet: str | None,
+    selected_candidate_node: str | None,
+    runner_gate: str | None,
+    runner_single_gate: bool,
+    runner_resume: bool | None,
+    runner_max_candidates: int | None,
+    runner_max_workers: int | None,
+    human_decision: str | None,
+    human_reviewer: str,
+    human_rationale: str,
+    human_accepted_confirmed: bool,
+) -> dict[str, list[ConsoleStepLaunchSpec]]:
+    specs: dict[str, list[ConsoleStepLaunchSpec]] = {}
+    for blueprint in phase4_console_blueprints():
+        spec = _build_console_step_spec(
+            run,
+            blueprint.step_id,
+            selected_idea_ids=selected_idea_ids,
+            selected_task_packet=selected_task_packet,
+            selected_candidate_node=selected_candidate_node,
+            runner_gate=runner_gate,
+            runner_single_gate=runner_single_gate,
+            runner_resume=runner_resume,
+            runner_max_candidates=runner_max_candidates,
+            runner_max_workers=runner_max_workers,
+            human_decision=human_decision,
+            human_reviewer=human_reviewer,
+            human_rationale=human_rationale,
+            human_accepted_confirmed=human_accepted_confirmed,
+        )
+        if spec is not None:
+            specs.setdefault(blueprint.workflow, []).append(spec)
+    return {key: value for key, value in specs.items() if value}
+
+
+def _build_console_step_spec(
+    run: ArtifactRun,
+    step_id: str,
+    *,
+    selected_idea_ids: tuple[str, ...],
+    selected_task_packet: str | None,
+    selected_candidate_node: str | None,
+    runner_gate: str | None,
+    runner_single_gate: bool,
+    runner_resume: bool | None,
+    runner_max_candidates: int | None,
+    runner_max_workers: int | None,
+    human_decision: str | None,
+    human_reviewer: str,
+    human_rationale: str,
+    human_accepted_confirmed: bool,
+) -> ConsoleStepLaunchSpec | None:
+    try:
+        blueprint = next(step for step in phase4_console_blueprints() if step.step_id == step_id)
+    except StopIteration:
+        return None
+    context = StepContext(
+        run_dir=run.path,
+        artifact_root=run.path.parent,
+        discovery_config_path=_console_discovery_config_path(run),
+        task_packet_path=Path(selected_task_packet) if selected_task_packet else None,
+        candidate_node_id=selected_candidate_node,
+    )
+    decision = human_decision if human_decision in {"accepted", "rejected"} else None
+    return build_phase4_step_launch_spec(
+        blueprint,
+        context,
+        selected_idea_ids=selected_idea_ids,
+        task_packet=selected_task_packet,
+        candidate_node_id=selected_candidate_node,
+        runner_gate=runner_gate,
+        runner_single_gate=runner_single_gate,
+        runner_resume=runner_resume,
+        runner_max_candidates=runner_max_candidates,
+        runner_max_workers=runner_max_workers,
+        human_decision=decision,
+        human_reviewer=human_reviewer,
+        human_rationale=human_rationale,
+        human_accepted_confirmed=human_accepted_confirmed,
+    )
+
+
+def _console_discovery_config_path(run: ArtifactRun) -> Path | None:
+    for artifact in run.artifacts:
+        if not artifact.exists or artifact.name not in {
+            "run_summary.json",
+            "manifest.json",
+            "resolved_config.json",
+        }:
+            continue
+        payload = artifact.content if isinstance(artifact.content, Mapping) else {}
+        for key in ("discovery_config", "discovery_config_path", "config_path", "config"):
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip():
+                return _run_relative_path(run.path, value)
+        nested = payload.get("paths")
+        if isinstance(nested, Mapping):
+            value = nested.get("discovery_config") or nested.get("config_path")
+            if isinstance(value, str) and value.strip():
+                return _run_relative_path(run.path, value)
+    return None
+
+
+def _run_relative_path(run_dir: Path, value: str) -> Path:
+    path = Path(value)
+    if path.is_absolute() or path.exists():
+        return path
+    candidate = run_dir / path
+    return candidate if candidate.exists() else path
+
+
+def _idea_picker_options(run_dir: Path) -> list[dict[str, str]]:
+    index_path = run_dir / "ideas" / "index.jsonl"
+    if not index_path.exists():
+        return []
+    options: list[dict[str, str]] = []
+    try:
+        lines = index_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    for line in lines[:200]:
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, Mapping):
+            continue
+        idea_id = row.get("idea_id")
+        if not isinstance(idea_id, str) or not idea_id:
+            continue
+        visibility = row.get("visibility") or row.get("catalog_visibility") or "active"
+        status = row.get("status") or row.get("lifecycle_status") or "proposed"
+        label = f"{idea_id} ({status}, {visibility})"
+        options.append({"label": label, "value": idea_id})
+    return options
+
+
+def _task_packet_picker_options(run_dir: Path) -> list[dict[str, str]]:
+    packet_dir = run_dir / "task_packets"
+    if not packet_dir.exists():
+        return []
+    options: list[dict[str, str]] = []
+    for path in sorted(packet_dir.glob("*.json"))[:200]:
+        label = path.name
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            payload = {}
+        if isinstance(payload, Mapping) and isinstance(payload.get("task_packet_id"), str):
+            label = f"{payload['task_packet_id']} ({path.name})"
+        options.append({"label": label, "value": path.relative_to(run_dir).as_posix()})
+    return options
+
+
+def _candidate_node_picker_options(run_dir: Path) -> list[dict[str, str]]:
+    path = run_dir / "candidate_store.json"
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    nodes = raw.get("nodes") if isinstance(raw, Mapping) else raw
+    if not isinstance(nodes, list):
+        return []
+    options: list[dict[str, str]] = []
+    for node in nodes[:300]:
+        if not isinstance(node, Mapping):
+            continue
+        node_id = node.get("node_id")
+        if not isinstance(node_id, str) or not node_id.strip():
+            continue
+        status = node.get("status") or "unknown"
+        metric = node.get("primary_metric")
+        metric_label = f", metric={metric}" if metric is not None else ""
+        options.append({"label": f"{node_id} ({status}{metric_label})", "value": node_id})
+    return options
+
+
+def _gate_picker_options(run_dir: Path) -> list[dict[str, str]]:
+    names: set[str] = set()
+    for artifact_name in ("discovery_gate_catalog.json", "resolved_config.json"):
+        path = run_dir / artifact_name
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        gates = raw.get("gates") if isinstance(raw, Mapping) else None
+        if isinstance(gates, list):
+            for gate in gates:
+                if isinstance(gate, Mapping) and isinstance(gate.get("name"), str):
+                    names.add(str(gate["name"]))
+    names.update({"baseline_smoke", "ts1_search_ranking", "ts2_scaled_stress"})
+    return [{"label": name, "value": name} for name in sorted(names)]
+
+
+def _matching_step_state(
+    runner: StepRunner,
+    preview: Any,
+) -> StepRunState | None:
+    if getattr(preview, "launch_kind", "batch") == "service":
+        endpoint = preview.service_endpoint or {}
+        url = endpoint.get("url") if isinstance(endpoint, Mapping) else None
+        matches = [
+            state
+            for state in runner.list_states()
+            if state.command_kind == preview.command_kind
+            and state.launch_kind == "service"
+            and isinstance(state.service_endpoint, Mapping)
+            and state.service_endpoint.get("url") == url
+        ]
+        if not matches:
+            return None
+        return max(matches, key=lambda state: state.updated_at or state.created_at)
+    if not preview.output_root:
+        return None
+    output_root = Path(preview.output_root).resolve(strict=False)
+    matches = [
+        state
+        for state in runner.list_states()
+        if state.command_kind == preview.command_kind
+        and Path(state.intended_output_root).resolve(strict=False) == output_root
+    ]
+    if not matches:
+        return None
+    return max(matches, key=lambda state: state.updated_at or state.created_at)
+
+
+def _poll_active_handles(state: ArtifactBrowserState) -> None:
+    for launch_id, handle in list(_active_step_handles.items()):
+        try:
+            refreshed = handle.poll()
+        except (OSError, ValueError, json.JSONDecodeError):
+            _active_step_handles.pop(launch_id, None)
+            continue
+        if refreshed.is_terminal:
+            _active_step_handles.pop(launch_id, None)
+    for discovery_run in (run for run in state.runs if run.kind == "discovery"):
+        runner = StepRunner(discovery_run.path.parent)
+        for run_state in runner.list_states():
+            if run_state.is_terminal or run_state.launch_id in _active_step_handles:
+                continue
+            try:
+                runner.reattach(run_state.launch_id).poll()
+            except (OSError, ValueError, json.JSONDecodeError):
+                continue
+
+
+def _launch_block_reason(
+    spec: ConsoleStepLaunchSpec,
+    approval_state: str,
+    active_state: StepRunState | None,
+) -> str | None:
+    if active_state is not None and active_state.reservation_status == "running":
+        return "This step already has a running launch."
+    if spec.preview.launch_kind == "resolver_only":
+        return "Resolver-only cards display artifact-grounded selection and are not launched."
+    if spec.preview.dry_run_status != "passed":
+        return "Preview validation must pass before launch."
+    if any(issue.severity == "error" for issue in spec.preview.issues):
+        return "Dry-run issues must be resolved before launch."
+    if not spec.readiness.launch_ready:
+        return _first_readiness_blocker(spec.readiness.findings)
+    if approval_state != "approved":
+        return "Explicit approval is required before launch."
+    return None
+
+
+def _first_readiness_blocker(findings: tuple[Any, ...]) -> str:
+    for finding in findings:
+        if finding.severity == "error":
+            return finding.message
+    return "Prerequisite artifacts and local preflight checks must pass before launch."
+
+
+def _selection_events_for_step(spec: ConsoleStepLaunchSpec) -> tuple[Any, ...]:
+    if spec.blueprint.step_id != "ts1-plan-candidates":
+        return tuple(spec.selection_events)
+    event = spec.context.idea_selection_event
+    if event is None or spec.context.run_dir is None:
+        return tuple(spec.selection_events)
+    index_path = spec.context.run_dir / "ideas" / "index.jsonl"
+    if not index_path.exists():
+        return tuple(spec.selection_events)
+    return (
+        build_selection_event(
+            event_kind="ui_idea_selection",
+            selected_ids=event.selected_idea_ids,
+            source_artifact_paths=[index_path],
+        ),
+    )
+
+
+def _approval_key(run_key: str, step_id: str) -> str:
+    return f"{run_key}|{step_id}"
+
+
+def _finding_summary(findings: tuple[Any, ...]) -> Any:
+    if not findings:
+        return "-"
+    return html.Ul(
+        [html.Li(finding.message) for finding in findings[:4]],
+        className="small mb-0 ps-3",
+    )
+
+
+def _finding_dict_summary(findings: Any) -> Any:
+    if not isinstance(findings, list) or not findings:
+        return "-"
+    return html.Ul(
+        [
+            html.Li(str(finding.get("message") or finding.get("code") or "finding"))
+            for finding in findings[:4]
+            if isinstance(finding, Mapping)
+        ],
+        className="small mb-0 ps-3",
+    )
+
+
+def _artifact_evidence_links(evidence: tuple[Any, ...]) -> Any:
+    if not evidence:
+        return "-"
+    return html.Ul(
+        [
+            html.Li(
+                html.A(
+                    Path(item.path).name or item.kind,
+                    href=f"#{_artifact_dom_id(item.path)}",
+                )
+            )
+            for item in evidence[:4]
+        ],
+        className="small mb-0 ps-3",
+    )
+
+
+def _artifact_dom_id(path: str) -> str:
+    return f"artifact-preview-{sha256(path.encode('utf-8')).hexdigest()[:16]}"
 
 
 def _render_promotion_review_room(run: ArtifactRun) -> Any:
@@ -2123,7 +3506,12 @@ def _render_artifact(artifact: ArtifactPreview) -> Any:
     payload = artifact_payload_for_display(artifact)
     if payload:
         children.append(html.Pre(payload, className="bg-dark text-light p-3 mt-2"))
-    return html.Details(children, open=False, className="border rounded p-2")
+    return html.Details(
+        children,
+        id=_artifact_dom_id(artifact.path),
+        open=False,
+        className="border rounded p-2",
+    )
 
 
 def _render_candidate_section(run: ArtifactRun) -> Any:

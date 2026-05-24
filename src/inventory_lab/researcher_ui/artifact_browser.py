@@ -8,7 +8,6 @@ policy ranking semantics.
 from __future__ import annotations
 
 import json
-import re
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -22,11 +21,17 @@ from inventory_lab.discovery.artifacts import (
     normalize_artifact_path_for_storage,
 )
 from inventory_lab.discovery.models import CandidateRecord, DiscoveryScore
+from inventory_lab.researcher_ui.discovery_console import (
+    StepContext,
+    StepReadiness,
+    resolve_all_step_readiness,
+)
 from inventory_lab.researcher_ui.launch_preview import (
     LaunchPreview,
     build_dashboard_preview,
     build_discover_promote_preview,
     build_discover_run_preview,
+    redact_for_ui,
 )
 
 ArtifactKind = Literal["json", "jsonl", "text", "binary"]
@@ -62,10 +67,6 @@ _SKIP_SCAN_DIRS = {
     "src",
     "tests",
 }
-_PROMOTION_NUMBER_RE = re.compile(r"(?<![0-9A-Za-z._-])\d{4,}(?![0-9A-Za-z._-])")
-_HIDDEN_PROMOTION_TOKEN_RE = re.compile(
-    r"(?i)\S*(?:hidden_promotion|hidden-stress|hidden_stress|promotion_hidden|stress_hidden)\S*"
-)
 
 
 @dataclass(frozen=True)
@@ -232,6 +233,13 @@ class OpsLaunchRecord:
     execution_status: str
     output_root: str | None = None
     expected_outputs: tuple[str, ...] = ()
+    replay_command: tuple[str, ...] = ()
+    launch_kind: str | None = None
+    service_endpoint: dict[str, Any] | None = None
+    allow_blocked: bool | None = None
+    interactive_allowed: bool | None = None
+    redaction_applied: bool | None = None
+    leak_scan_status: str | None = None
     started_at: str | None = None
     completed_at: str | None = None
 
@@ -285,6 +293,7 @@ class ArtifactRun:
     candidates: tuple[CandidatePreview, ...] = ()
     experiment_nodes: tuple[ExperimentNodePreview, ...] = ()
     promotion_packages: tuple[PromotionReviewPackage, ...] = ()
+    console_readiness: tuple[StepReadiness, ...] = ()
     dashboard_command: tuple[str, ...] = ()
     launch_previews: tuple[LaunchPreview, ...] = ()
     issues: tuple[ArtifactIssue, ...] = ()
@@ -406,6 +415,13 @@ def load_discovery_run(run_dir: str | Path) -> ArtifactRun:
     candidates = _load_candidate_previews(path, candidate_store, journal_payload)
     experiment_nodes = _load_experiment_nodes(path, experiment_tree)
     promotion_packages = _load_promotion_packages(path)
+    console_readiness = resolve_all_step_readiness(
+        StepContext(
+            run_dir=path,
+            artifact_root=path.parent,
+            discovery_config_path=_discovery_config_path(artifacts, journal_payload),
+        )
+    )
     artifact_paths = {artifact.path for artifact in artifacts}
     for package in promotion_packages:
         for artifact in (package.review, package.pr_draft):
@@ -450,6 +466,7 @@ def load_discovery_run(run_dir: str | Path) -> ArtifactRun:
         candidates=tuple(candidates),
         experiment_nodes=tuple(experiment_nodes),
         promotion_packages=tuple(promotion_packages),
+        console_readiness=console_readiness,
         launch_previews=tuple(
             _discovery_launch_previews(
                 path,
@@ -898,24 +915,60 @@ def _launch_records_for_ops(
 ) -> tuple[OpsLaunchRecord, ...]:
     records: list[OpsLaunchRecord] = []
     for artifact in artifacts:
-        if not artifact.exists or not _is_ops_launch_artifact_name(artifact.name):
+        if not artifact.exists:
             continue
         payload = artifact.content if isinstance(artifact.content, Mapping) else {}
+        if not _is_ops_launch_artifact_name(artifact.name) and not _is_ui_launch_state_payload(
+            payload
+        ):
+            continue
         command_preview = payload.get("command_preview")
+        replay_command = payload.get("replay_command")
         expected_outputs = payload.get("expected_outputs")
+        command_meta = payload.get("command_meta")
+        meta = command_meta if isinstance(command_meta, Mapping) else {}
+        service_endpoint = payload.get("service_endpoint")
+        launch_kind = _str_or_none(payload.get("launch_kind") or meta.get("launch_kind"))
+        is_service = launch_kind == "service"
         records.append(
             OpsLaunchRecord(
                 source_name=artifact.name,
                 source_path=artifact.path,
-                audit_id=str(payload.get("audit_id") or Path(artifact.name).stem),
+                audit_id=str(
+                    payload.get("audit_id") or payload.get("launch_id") or Path(artifact.name).stem
+                ),
                 surface=_str_or_none(payload.get("surface")),
                 command_kind=_str_or_none(payload.get("command_kind")),
                 command_preview=tuple(_strings(command_preview)),
                 permission_state=str(payload.get("permission_state") or "unknown"),
                 dry_run_status=str(payload.get("dry_run_status") or "unknown"),
                 execution_status=str(payload.get("execution_status") or "unknown"),
-                output_root=_str_or_none(payload.get("output_root")),
-                expected_outputs=tuple(_strings(expected_outputs)),
+                output_root=(
+                    None
+                    if is_service
+                    else _str_or_none(
+                        _first_present(
+                            payload.get("output_root"),
+                            payload.get("produced_output_root"),
+                            payload.get("intended_output_root"),
+                        )
+                    )
+                ),
+                expected_outputs=() if is_service else tuple(_strings(expected_outputs)),
+                replay_command=tuple(_strings(replay_command)),
+                launch_kind=launch_kind,
+                service_endpoint=(
+                    dict(service_endpoint) if isinstance(service_endpoint, Mapping) else None
+                ),
+                allow_blocked=_bool_or_none(payload.get("allow_blocked")),
+                interactive_allowed=_bool_or_none(
+                    _first_present(
+                        payload.get("interactive_allowed"),
+                        meta.get("interactive_allowed"),
+                    )
+                ),
+                redaction_applied=_bool_or_none(payload.get("redaction_applied")),
+                leak_scan_status=_str_or_none(payload.get("leak_scan_status")),
                 started_at=_str_or_none(payload.get("started_at")),
                 completed_at=_str_or_none(payload.get("completed_at")),
             )
@@ -1679,6 +1732,11 @@ def _iter_ops_artifact_paths(run_dir: Path) -> list[Path]:
                 continue
             paths.append(path)
             seen.add(path)
+    for path in _iter_ui_launch_latest_state_paths(run_dir):
+        if path in seen:
+            continue
+        paths.append(path)
+        seen.add(path)
     return paths
 
 
@@ -1696,6 +1754,55 @@ def _is_ops_telemetry_artifact_name(name: str) -> bool:
 def _is_ops_launch_artifact_name(name: str) -> bool:
     filename = Path(name).name
     return filename.endswith(".json") and filename.startswith("ui_launch_")
+
+
+def _is_ui_launch_state_payload(payload: Mapping[str, Any]) -> bool:
+    return payload.get("record_kind") == "ui_launch_latest_state"
+
+
+def _iter_ui_launch_latest_state_paths(run_dir: Path) -> list[Path]:
+    paths: list[Path] = []
+    registries = (
+        run_dir / "ui_launches",
+        run_dir.parent / "ui_launches",
+        run_dir.parent.parent / "ui_launches",
+    )
+    seen_registries: set[Path] = set()
+    for registry in registries:
+        resolved = registry.resolve(strict=False)
+        if resolved in seen_registries or not registry.is_dir():
+            continue
+        seen_registries.add(resolved)
+        for path in sorted(registry.glob("*/latest_state.json")):
+            if _ui_launch_state_matches_run(path, run_dir):
+                paths.append(path)
+    return paths
+
+
+def _ui_launch_state_matches_run(path: Path, run_dir: Path) -> bool:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    if not isinstance(payload, Mapping) or not _is_ui_launch_state_payload(payload):
+        return False
+    run_resolved = run_dir.resolve(strict=False)
+    for key in ("produced_output_root", "intended_output_root", "output_root"):
+        value = payload.get(key)
+        if not isinstance(value, str) or not value:
+            continue
+        output_resolved = Path(value).resolve(strict=False)
+        if output_resolved == run_resolved or run_resolved in output_resolved.parents:
+            return True
+    if payload.get("launch_kind") == "service":
+        input_ids = payload.get("input_artifact_ids")
+        if isinstance(input_ids, list):
+            for value in input_ids:
+                if not isinstance(value, str) or not value:
+                    continue
+                if Path(value).resolve(strict=False) == run_resolved:
+                    return True
+    return False
 
 
 def _iter_discovery_run_dirs(root: Path) -> list[Path]:
@@ -2157,68 +2264,6 @@ def _has_baseline_improvement(
     deltas = [candidate.baseline_delta]
     deltas.extend(node.baseline_delta for node in nodes)
     return any(delta is not None and delta < 0 for delta in deltas)
-
-
-def redact_for_ui(value: Any, *, promotion_context: bool = False) -> tuple[Any, bool]:
-    """Redact held-out promotion seed details from arbitrary artifact payloads."""
-
-    def walk(item: Any, in_promotion: bool) -> tuple[Any, bool]:
-        if isinstance(item, Mapping):
-            local_promotion = in_promotion or _mapping_is_promotion(item)
-            changed = False
-            redacted: dict[Any, Any] = {}
-            for key, nested in item.items():
-                key_text = str(key).lower()
-                if local_promotion and _is_sensitive_promotion_key(key_text):
-                    redacted[key] = "<hidden>"
-                    changed = True
-                    continue
-                child, child_changed = walk(nested, local_promotion)
-                redacted[key] = child
-                changed = changed or child_changed
-            return redacted, changed
-        if isinstance(item, list):
-            changed = False
-            values: list[Any] = []
-            for nested in item:
-                child, child_changed = walk(nested, in_promotion)
-                values.append(child)
-                changed = changed or child_changed
-            return values, changed
-        if isinstance(item, tuple):
-            changed = False
-            values = []
-            for nested in item:
-                child, child_changed = walk(nested, in_promotion)
-                values.append(child)
-                changed = changed or child_changed
-            return tuple(values), changed
-        if isinstance(item, str) and in_promotion:
-            redacted = _redact_promotion_string(item)
-            return redacted, redacted != item
-        return item, False
-
-    return walk(value, promotion_context)
-
-
-def _mapping_is_promotion(item: Mapping[Any, Any]) -> bool:
-    split = str(item.get("seed_split") or item.get("split") or "").lower()
-    if split == "promotion":
-        return True
-    visible = item.get("candidate_visible")
-    name = str(item.get("name") or item.get("seed_bundle") or "").lower()
-    return visible is False and "promotion" in name
-
-
-def _is_sensitive_promotion_key(key: str) -> bool:
-    if key in {"seed_split", "common_random_numbers", "candidate_visible"}:
-        return False
-    return "seed" in key or "stress" in key or key in {"scenario_path", "scenario_paths"}
-
-
-def _redact_promotion_string(value: str) -> str:
-    redacted = _HIDDEN_PROMOTION_TOKEN_RE.sub("<hidden>", value)
-    return _PROMOTION_NUMBER_RE.sub("<hidden-seed-id>", redacted)
 
 
 def _payload_for(artifacts: list[ArtifactPreview], name: str) -> Any | None:

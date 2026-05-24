@@ -6,8 +6,19 @@ import json
 from pathlib import Path
 
 import pandas as pd
+import yaml
 
-from inventory_lab.researcher_ui.app import create_app, get_cached_state
+from inventory_lab.researcher_ui.app import (
+    _artifact_dom_id,
+    _build_console_step_spec,
+    _launch_block_reason,
+    _render_discovery_step_card,
+    _render_runner_state,
+    create_app,
+    get_cached_state,
+    set_cached_state,
+    update_artifact_run,
+)
 from inventory_lab.researcher_ui.artifact_browser import (
     artifact_payload_for_display,
     candidate_leaderboard,
@@ -21,11 +32,91 @@ from inventory_lab.researcher_ui.artifact_browser import (
     split_candidate_groups,
     ts1_limitation_messages,
 )
+from inventory_lab.researcher_ui.step_runner import StepRunState
 
 
 def _write_json(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+
+
+def _write_seed_bundle(path: Path, *, split: str, visible: bool) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "name": f"{split}_smoke",
+                "split": split,
+                "candidate_visible": visible,
+                "common_random_numbers": True,
+                "deterministic_stream_replay": True,
+                "seed_ids": [101, 102] if visible else [999991, 999992],
+                "num_envs": 4,
+                "episode_horizon": 5,
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+
+
+def _write_console_discovery_config(root: Path) -> Path:
+    seed_root = root / "seeds"
+    search = seed_root / "search.yaml"
+    validation = seed_root / "validation.yaml"
+    promotion = seed_root / "promotion.yaml"
+    _write_seed_bundle(search, split="search", visible=True)
+    _write_seed_bundle(validation, split="validation", visible=True)
+    _write_seed_bundle(promotion, split="promotion", visible=False)
+    path = root / "discovery.yaml"
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "name": "phase3_console_smoke",
+                "schema_version": 1,
+                "artifact_root": str(root / "discovery"),
+                "trusted_external_artifact_store": True,
+                "target": {
+                    "scenario": "test_structure_1",
+                    "experiment": str(
+                        Path(__file__).resolve().parents[2]
+                        / "configs"
+                        / "experiments"
+                        / "ts1_experiment.yaml"
+                    ),
+                    "primary_metric": "mean_total_cost",
+                },
+                "candidate": {
+                    "family": "direct_policy",
+                    "representations": ["direct_policy"],
+                    "action_shape": "(B, 375)",
+                    "allowed_imports": ["torch"],
+                    "mutation_scope": ["candidate_policy"],
+                },
+                "seeds": {
+                    "search": str(search),
+                    "validation": str(validation),
+                    "promotion": str(promotion),
+                    "common_random_numbers": True,
+                },
+                "gates": [
+                    {
+                        "name": "baseline_smoke",
+                        "kind": "baseline_smoke",
+                        "seed_split": "search",
+                        "budget": {
+                            "timeout_sec": 30,
+                            "memory_bytes": -1,
+                            "device": "cpu",
+                        },
+                    }
+                ],
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    return path
 
 
 def _score_payload(
@@ -628,6 +719,24 @@ def _write_discovery_run(root: Path) -> Path:
     return run_dir
 
 
+def _walk_components(component: object):
+    if isinstance(component, (list, tuple)):
+        for child in component:
+            yield from _walk_components(child)
+        return
+    yield component
+    children = getattr(component, "children", None)
+    if children is not None:
+        yield from _walk_components(children)
+
+
+def _find_component_with_id(component: object, component_id: object) -> object:
+    for item in _walk_components(component):
+        if getattr(item, "id", None) == component_id:
+            return item
+    raise AssertionError(f"component id not found: {component_id!r}")
+
+
 def test_discovery_browser_groups_candidates_and_redacts_promotion(tmp_path: Path) -> None:
     run_dir = _write_discovery_run(tmp_path)
 
@@ -649,6 +758,24 @@ def test_discovery_browser_groups_candidates_and_redacts_promotion(tmp_path: Pat
     assert "999992" not in payload
     assert "hidden_promotion_test" not in payload
     assert promotion.score.redacted
+
+
+def test_discovery_browser_attaches_artifact_grounded_console_readiness(
+    tmp_path: Path,
+) -> None:
+    run_dir = _write_discovery_run(tmp_path)
+
+    run = load_discovery_run(run_dir)
+    readiness = {step.blueprint.step_id: step for step in run.console_readiness}
+    runner_step = readiness["ts1-one-click-runner"]
+    candidate_store = next(
+        check for check in runner_step.output_checks if check.check_id == "candidate_store"
+    )
+
+    assert set(readiness) >= {"ts1-one-click-runner", "promotion-build-package"}
+    assert candidate_store.status == "passed"
+    assert candidate_store.evidence
+    assert all("ui_launch" not in evidence.path for evidence in candidate_store.evidence)
 
 
 def test_promotion_review_room_loads_complete_package_and_redacts_hidden_seed_details(
@@ -882,6 +1009,13 @@ def test_ops_throughput_view_links_runtime_hardware_and_model_telemetry(
             "permission_state": "preview_only",
             "command_kind": "discover-run",
             "command_preview": ["uv", "run", "inventory-lab", "discover-run", "config.yaml"],
+            "replay_command": ["uv", "run", "inventory-lab", "discover-run", "config.yaml"],
+            "launch_kind": "batch",
+            "interactive_allowed": False,
+            "persistent_output_required": True,
+            "allow_blocked": False,
+            "redaction_applied": False,
+            "leak_scan_status": "not_required",
             "input_artifact_ids": ["run_summary.json"],
             "config_snapshot_path": "config.yaml",
             "config_snapshot_sha256": "abc123",
@@ -915,6 +1049,11 @@ def test_ops_throughput_view_links_runtime_hardware_and_model_telemetry(
     assert len(view.launch_records) == 1
     assert view.launch_records[0].permission_state == "preview_only"
     assert view.launch_records[0].execution_status == "not_started"
+    assert view.launch_records[0].launch_kind == "batch"
+    assert view.launch_records[0].interactive_allowed is False
+    assert view.launch_records[0].allow_blocked is False
+    assert view.launch_records[0].redaction_applied is False
+    assert view.launch_records[0].leak_scan_status == "not_required"
     assert view.launch_records[0].expected_outputs == (
         "candidate_store.json",
         "throughput_summary.json",
@@ -930,6 +1069,42 @@ def test_ops_throughput_view_links_runtime_hardware_and_model_telemetry(
     assert "NAT And Model Telemetry" in rendered
     assert "Launch Audits" in rendered
     assert "Scheduler State" in rendered
+
+
+def test_ops_throughput_view_links_ui_latest_state_for_run_descendant_outputs(
+    tmp_path: Path,
+) -> None:
+    run_dir = _write_discovery_run(tmp_path)
+    output_root = run_dir / "evaluations" / "builtin_no_order"
+    launch_id = "ui_launch_descendant_output"
+    reservation_dir = run_dir.parent / "ui_launches" / launch_id
+    state = StepRunState(
+        launch_id=launch_id,
+        artifact_root=str(run_dir.parent),
+        reservation_dir=str(reservation_dir),
+        intended_output_root=str(output_root),
+        produced_output_root=str(output_root),
+        command_kind="discover-evaluate",
+        reservation_status="passed",
+        execution_status="passed",
+        command_preview=(
+            "uv",
+            "run",
+            "inventory-lab",
+            "discover-evaluate",
+            "config.yaml",
+        ),
+        expected_outputs=("score.json", "candidate_record.json"),
+    )
+    _write_json(reservation_dir / "latest_state.json", state.to_payload())
+
+    run = load_discovery_run(run_dir)
+    view = ops_throughput_view(run)
+
+    assert view is not None
+    records = {record.audit_id: record for record in view.launch_records}
+    assert launch_id in records
+    assert records[launch_id].output_root == str(output_root)
 
 
 def test_ops_throughput_view_alerts_degraded_and_failed_run(tmp_path: Path) -> None:
@@ -1212,5 +1387,125 @@ def test_artifact_browser_app_caches_discovered_runs(tmp_path: Path) -> None:
     assert len(state.runs) == 1
     assert state.runs[0].kind == "discovery"
     rendered = str(app.layout)
+    assert "Artifact Browser" in rendered
+    assert "Discovery Loop Console" in rendered
+    assert "artifact-run-picker" in rendered
+    assert "artifact-run-detail" in rendered
     assert "Promotion Review Room" in rendered
     assert "no approval authority" in rendered
+
+
+def test_discovery_console_approval_gate_controls_run_button(tmp_path: Path) -> None:
+    run_dir = _write_discovery_run(tmp_path)
+    config_path = _write_console_discovery_config(tmp_path)
+    run_summary = json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))
+    run_summary["discovery_config"] = str(config_path)
+    _write_json(run_dir / "run_summary.json", run_summary)
+    state = load_browser_state(tmp_path)
+    set_cached_state(state)
+    run = state.runs[0]
+    spec = _build_console_step_spec(
+        run,
+        "smoke-review-builtin",
+        selected_idea_ids=(),
+        selected_task_packet=None,
+        selected_candidate_node=None,
+        runner_gate=None,
+        runner_single_gate=False,
+        runner_resume=None,
+        runner_max_candidates=None,
+        runner_max_workers=None,
+        human_decision=None,
+        human_reviewer="",
+        human_rationale="",
+        human_accepted_confirmed=False,
+    )
+
+    assert spec is not None
+    assert spec.preview.dry_run_status == "passed"
+    assert spec.readiness.launch_ready is True
+    assert _launch_block_reason(spec, "preview_only", None) == (
+        "Explicit approval is required before launch."
+    )
+
+    preview_card = _render_discovery_step_card(
+        run_key=run.key,
+        spec=spec,
+        approval_state="preview_only",
+    )
+    approved_card = _render_discovery_step_card(
+        run_key=run.key,
+        spec=spec,
+        approval_state="approved",
+    )
+    preview_run = _find_component_with_id(
+        preview_card,
+        {"type": "discovery-step-run", "step_id": "smoke-review-builtin"},
+    )
+    approved_run = _find_component_with_id(
+        approved_card,
+        {"type": "discovery-step-run", "step_id": "smoke-review-builtin"},
+    )
+
+    assert preview_run.disabled is True
+    assert approved_run.disabled is False
+
+
+def test_artifact_refresh_updates_browser_detail_after_new_file(tmp_path: Path) -> None:
+    run_dir = _write_discovery_run(tmp_path)
+    app = create_app(tmp_path)
+    assert app.layout is not None
+    run_key = get_cached_state().runs[0].key
+
+    _write_json(run_dir / "scheduler_summary.json", {"scheduler": {"status": "healthy"}})
+    options, selected, detail = update_artifact_run(0, run_key, str(tmp_path))
+    refreshed = get_cached_state().get_run(selected)
+
+    assert options[0]["value"] == run_key
+    assert selected == run_key
+    assert refreshed is not None
+    assert any(artifact.name == "scheduler_summary.json" for artifact in refreshed.artifacts)
+    assert "scheduler_summary.json" in str(detail)
+
+
+def test_discovery_console_runner_state_renders_live_status_sections(tmp_path: Path) -> None:
+    output_root = tmp_path / "artifacts" / "discovery" / "run-001"
+    state = StepRunState(
+        launch_id="ui_launch_status",
+        artifact_root=str(output_root.parent),
+        reservation_dir=str(output_root.parent / "ui_launches" / "ui_launch_status"),
+        intended_output_root=str(output_root),
+        produced_output_root=str(output_root),
+        command_kind="evaluate",
+        reservation_status="running",
+        execution_status="running",
+        stdout_tail="stdout line",
+        stderr_tail="stderr line",
+        journal_tail=({"event_type": "candidate_evaluated", "payload": {"node_id": "n1"}},),
+        artifact_snapshot={"summary.json": {"size": 10}},
+        artifact_changes=({"path": "summary.json", "event": "created"},),
+        output_checks=(
+            {"label": "summary.json", "status": "passed", "findings": []},
+            {"label": "episodes.parquet", "status": "failed", "findings": []},
+        ),
+        validator_status="failed",
+    )
+
+    rendered = str(_render_runner_state(state))
+
+    assert "Artifact Heartbeat" in rendered
+    assert "Last Journal Event" in rendered
+    assert "Typed Outputs" in rendered
+    assert "stdout line" in rendered
+    assert "stderr line" in rendered
+    assert "episodes.parquet" in rendered
+
+
+def test_artifact_cards_have_stable_deeplink_ids(tmp_path: Path) -> None:
+    run_dir = _write_discovery_run(tmp_path)
+    state = load_browser_state(tmp_path)
+    set_cached_state(state)
+    detail = update_artifact_run(0, state.runs[0].key, str(tmp_path))[2]
+    expected_id = _artifact_dom_id(str(run_dir / "run_summary.json"))
+
+    _find_component_with_id(detail, expected_id)

@@ -2,15 +2,13 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 0 - UI Launch Contract And Preview Parity
+**Current Phase:** None - all phases complete
 
-**Status:** pending
+**Status:** complete
 
-**Next Phase:** Phase 1 - Artifact-Grounded Blueprint And Prerequisite Resolver
+**Next Phase:** None
 
-**Approval Gate:** This plan is ready for `/implement-whole-plan`. Implementation
-starts at Phase 0 and proceeds sequentially only after each phase passes its
-finish-phase validation.
+**Approval Gate:** No further roadmap phase.
 
 This roadmap replaces the completed TS1 discovery repair roadmap. It is the
 self-contained executable implementation contract for the Discovery Loop Console
@@ -180,7 +178,7 @@ simulated success paths to satisfy the plan.
 **Goal:** Make every launchable discovery-console command explicit in the UI
 contract and preview layer before adding execution.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -365,7 +363,7 @@ uv run python scripts/check_discovery_docs.py
 **Goal:** Define the Discovery Loop Console blueprint graph and make
 prerequisites depend on real artifacts, not only UI audit status.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -485,7 +483,7 @@ uv run python scripts/check_discovery_docs.py
 **Goal:** Add real launch execution with durable state, process control, output
 tailing, artifact heartbeat, and redaction-safe audit records.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -653,7 +651,7 @@ uv run python -m ruff check src/inventory_lab/researcher_ui tests/unit/researche
 **Goal:** Add the Dash Discovery Loop Console tab with approval, launch,
 progress, and artifact-refresh workflows for smoke and TS1 step-through runs.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -741,7 +739,7 @@ uv run python -m ruff check src/inventory_lab/researcher_ui tests/unit/researche
 **Goal:** Complete the long-running runner, dashboard, TS2, and promotion UI
 flows with correct service lifecycle and hidden-seed safeguards.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -851,7 +849,7 @@ uv run python scripts/check_discovery_docs.py
 **Goal:** Align user documentation, operations guidance, and final validation
 with the implemented launch-capable Discovery Loop Console.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

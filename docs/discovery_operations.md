@@ -35,6 +35,141 @@ Use the smallest tier that answers the operational question.
 | Trainable/checkpoint search | GPU training plus evaluator rollout, commonly multi-hour per ranking candidate. | `trainable.ts1_ranking_training` for ranking; `trainable_smoke` only for wiring. | Checkpoint hashes and training config hashes are evidence; training curves alone are not. |
 | Promotion review | Long-running GPU-visible held-out evaluation. | One selected eligible finalist at a time. | Hidden held-out summaries only, deterministic package, explicit human review. |
 
+## Discovery Loop Console Operations
+
+Open the launch-capable console through the artifact browser:
+
+```bash
+uv run inventory-lab artifact-browser artifacts --port 8051
+```
+
+The console can launch only documented CLI commands after explicit approval. It
+is not a simulator, evaluator, selector, promotion authority, or config editor.
+Step readiness comes from validated artifacts and local preflight checks, not
+from a prior UI audit status. A `passed` launch record with missing, stale,
+wrong-gate, invalid, or mismatched artifacts does not unlock downstream work.
+
+Console workflows map to the command tiers:
+
+- Smoke: `discover-review` for `builtin:no_order`, then
+  `discover-evaluate --gate baseline_smoke --single-gate`.
+- TS1 step-through: `discover-baseline --gate ts1_search_ranking`,
+  `discover-suggest`, non-interactive `discover-plan-candidates` from explicit
+  `--idea-id` selections, `discover-implement-candidate`, and
+  `discover-analyze`.
+- TS1 runner: `discover-run` against the selected run directory, with optional
+  explicit controls for gate, single-gate, resume, max candidates, and workers.
+- TS2 stress: `discover-evaluate --gate ts2_scaled_stress --single-gate` for a
+  selected finalist candidate node.
+- Promotion review: held-out `discover-run --gate held_out_promotion
+  --single-gate`, `discover-analyze`, resolver-backed
+  `discover-select-candidate`, `discover-promote --allow-blocked`, and
+  `discover-human-decision` after human package review.
+
+### Artifact-Grounded Prerequisites
+
+The resolver checks the current run directory before launch:
+
+- TS1 planning requires a ranking-eligible
+  `baseline/baseline_evidence_pack.json` for `ts1_search_ranking`; smoke
+  baseline packs are not planning evidence.
+- Idea planning requires the live, hash-validated `ideas/index.jsonl` and an
+  explicit UI idea-selection event; terminal `--interactive` mode is not used
+  by the UI.
+- Candidate implementation requires a selected task packet plus NAT/OpenCode
+  prerequisites.
+- TS2 and promotion cards require candidate-store, score, experiment-tree,
+  analysis, solution-memory, and promotion evidence appropriate to the card.
+- Promotion selection is resolver-backed and records a UI selection event. The
+  UI must not pass the CLI `auto` literal to `discover-promote`.
+
+### Preflight And Config Defaults
+
+NAT/OpenCode-backed cards fail closed before spawn when required credentials,
+`inf_key`, workflow configs, OpenCode, trace expectations, output summaries, or
+required review artifacts are missing. The console does not replace missing
+NAT/OpenCode execution with native fallback artifacts.
+
+Optional CLI controls preserve config defaults. Leave controls blank to omit
+the corresponding flags. The UI adds a flag only when the operator explicitly
+sets it or when the blueprint requires a safety boundary, such as `--single-gate`
+for TS2 stress and held-out promotion.
+
+### Audit And Runner Lifecycle
+
+Approved launches create a durable reservation before `subprocess.Popen` under:
+
+```text
+<artifact_root>/ui_launches/<launch_id>/
+```
+
+The reservation directory contains `latest_state.json`, `events.jsonl`,
+`event_head.json`, and `process.pid` after spawn. State transitions are
+append-only/hash-linked through the event log:
+
+```text
+reserved -> spawning -> running -> passed|failed|cancelled
+reserved|spawning -> abandoned
+reserved|spawning -> failed
+```
+
+Reservations stuck in `reserved` or `spawning` past the configured threshold
+with no PID are marked `abandoned` on reattach and release their UI lock. Batch
+launches use two collision checks: an axis-1 reservation lock under
+`ui_launches/index/by_intended_output/`, then an axis-2 pre-spawn freshness
+probe for active CLI PID sentinels, recent `journal.jsonl` writes,
+in-progress `experiment_tree.json` nodes, and journal rewind conditions. Either
+block writes a structured `blocked_reason` and stops before spawning.
+
+Legacy `launch_audits/ui_launch_*.json` files remain readable as provenance,
+but only `ui_launches/<launch_id>/latest_state.json` is reattachable runner
+state.
+
+### Cancellation, Resume, And Dashboard Services
+
+Batch cancellation terminates the recorded process group, drains stdout/stderr
+tails, marks the reservation `cancelled`, and releases the intended-output lock.
+Resume is still a CLI/runtime contract: pass `--resume` only when intentionally
+resuming the same output directory, then inspect `candidate_store.json`,
+`journal.jsonl`, `search_controller.json`, and `experiment_tree.json` as the
+source of truth.
+
+Dashboard launches are service-kind reservations. They record
+`service_endpoint`, `service_health`, `service_stop_state`, PID metadata, and
+stdout/stderr tails. They use endpoint collision locks under
+`ui_launches/index/by_service_endpoint/`, set `output_root` to `null`, keep
+`expected_outputs` empty, and never participate in batch output validation.
+Stopping a service records a stop event, marks health stopped, and releases the
+endpoint lock.
+
+### Redaction And Failure Triage
+
+Promotion-aware command previews, stdout/stderr tails, promotion packages, and
+UI-managed records pass through `redact_for_ui` and hidden-seed leak checks
+before display. The visible `command_preview` is redacted; the sealed
+`replay_command` remains in the reservation for exact rerun and is not rendered
+as the display command.
+
+Treat failed console launches as triage pointers, not policy evidence. Inspect:
+
+1. `latest_state.json` for `blocked_reason`, `returncode`, `validator_status`,
+   `output_checks`, `blocker_findings`, `journal_error`, stdout/stderr tails,
+   service health, and artifact heartbeat changes.
+2. `events.jsonl` for reservation, selection, approval, spawn, cancel, stop,
+   validation, and abandonment events.
+3. The run artifacts listed in the relevant output checks. Exit code 0 with
+   missing or invalid typed outputs is a failed launch.
+4. Promotion packages with `status` or `package_status` of `blocked`; even with
+   `--allow-blocked`, these remain failed executions and require human review of
+   blockers before any accepted decision.
+
+Manual UI smoke evidence may be recorded only with the actual environment
+labels and contracts present. For NAT/OpenCode-backed evidence, verify
+credentials, `inf_key`, workflow configs, OpenCode, succeeded traces, model
+telemetry, output summaries, and required reviews. For GPU-sensitive evidence,
+verify visible GPU hardware. If any required external contract is unavailable,
+record the missing contract and do not synthesize evidence.
+
 ### Discovery Smoke
 
 The everyday runnable smoke tier verifies documentation hygiene and a cheap
@@ -76,6 +211,8 @@ uv run inventory-lab discover-suggest configs/discovery/baseline.yaml \
   --baseline-pack artifacts/discovery/<run_id>/baseline/baseline_evidence_pack.json \
   --nat-workflow-config configs/discovery/nat/suggest.yaml
 
+# --interactive is terminal-only. UI launch previews use explicit --idea-id
+# selections and must reject terminal interactive mode.
 uv run inventory-lab discover-plan-candidates configs/discovery/baseline.yaml \
   --run-dir artifacts/discovery/<run_id> \
   --baseline-pack artifacts/discovery/<run_id>/baseline/baseline_evidence_pack.json \
@@ -151,6 +288,8 @@ uv run inventory-lab discover-analyze artifacts/discovery/<run_id> \
   --all-evaluated \
   --nat-workflow-config configs/discovery/nat/analyze.yaml
 
+# Terminal shell capture only; UI promotion selection must come from the
+# resolver-backed selection event, not captured stdout.
 DISCOVERY_CANDIDATE_NODE_ID=$(uv run inventory-lab discover-select-candidate \
   artifacts/discovery/<run_id> \
   --eligibility promotion-reviewed \

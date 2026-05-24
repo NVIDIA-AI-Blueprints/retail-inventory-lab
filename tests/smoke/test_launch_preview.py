@@ -13,8 +13,10 @@ from inventory_lab.researcher_ui.launch_preview import (
     LaunchPreview,
     build_dashboard_preview,
     build_discover_evaluate_preview,
+    build_discover_plan_candidates_preview_from_selection,
     build_discover_promote_preview,
     build_discover_run_preview,
+    build_idea_selection_event,
     build_launch_audit_record,
     validate_discovery_config,
 )
@@ -179,7 +181,6 @@ def test_discover_run_preview_builds_preview_only_audit_record() -> None:
         "8",
         "--max-workers",
         "2",
-        "--resume",
         "--automation-level",
         "adaptive",
         "--wall-clock-budget-sec",
@@ -210,6 +211,12 @@ def test_discover_run_preview_builds_preview_only_audit_record() -> None:
     assert audit["dry_run_status"] == "passed"
     assert audit["execution_status"] == "not_started"
     assert audit["command_kind"] == "discover-run"
+    assert audit["launch_kind"] == "batch"
+    assert audit["interactive_allowed"] is False
+    assert audit["persistent_output_required"] is True
+    assert audit["replay_command"] == list(preview.replay_command)
+    assert audit["redaction_applied"] is False
+    assert audit["leak_scan_status"] == "not_required"
     assert audit["config_snapshot_sha256"] == preview.config_snapshot_sha256
 
 
@@ -240,6 +247,32 @@ def test_discover_evaluate_preview_validates_candidate_reference() -> None:
     assert any("Candidate path" in issue.message for issue in missing_preview.issues)
 
 
+def test_plan_candidates_preview_uses_explicit_non_interactive_idea_selection(
+    tmp_path: Path,
+) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = tmp_path / "discovery" / "run-001"
+    run_dir.mkdir(parents=True)
+    selection = build_idea_selection_event(
+        run_dir=run_dir,
+        selected_idea_ids=["idea_a", "idea_b"],
+        created_at="2026-05-23T00:00:00+00:00",
+        selection_event_id="ui_idea_selection_smoke",
+    )
+
+    preview = build_discover_plan_candidates_preview_from_selection(
+        config_path,
+        selection_event=selection,
+        candidate_budget=2,
+    )
+
+    assert selection.audit_payload()["selection_source"] == "explicit_ui"
+    assert selection.audit_payload()["interactive"] is False
+    assert "--interactive" not in preview.command_preview
+    assert preview.command_preview.count("--idea-id") == 2
+    assert preview.dry_run_status == "passed"
+
+
 def test_dashboard_preview_validates_dashboard_artifacts(tmp_path: Path) -> None:
     run_dir = tmp_path / "eval_runs" / "experiment" / "20260506_120000"
     _write_json(run_dir / "summary.json", {"experiment_name": "experiment"})
@@ -258,6 +291,35 @@ def test_dashboard_preview_validates_dashboard_artifacts(tmp_path: Path) -> None
     assert incomplete.dry_run_status == "failed"
     assert complete.dry_run_status == "passed"
     assert complete.command_preview[-2:] == ("--port", "8052")
+    assert complete.launch_kind == "service"
+    assert complete.output_root is None
+    assert complete.expected_outputs == ()
+    assert complete.service_endpoint == {
+        "host": "127.0.0.1",
+        "port": 8052,
+        "url": "http://127.0.0.1:8052",
+    }
+
+
+def test_held_out_discover_run_preview_uses_promotion_redaction(
+    tmp_path: Path,
+) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    output = tmp_path / "discovery" / "held-out"
+
+    preview = build_discover_run_preview(
+        config_path,
+        output=output,
+        gate="held_out_promotion",
+        single_gate=True,
+        promotion_redaction=True,
+    )
+
+    assert preview.dry_run_status == "passed"
+    assert "held_out_promotion" in preview.command_preview
+    assert "--single-gate" in preview.command_preview
+    assert preview.redaction_summary["promotion_context"] is True
+    assert preview.leak_scan_status == "passed"
 
 
 def test_discover_promote_preview_checks_candidate_store(tmp_path: Path) -> None:

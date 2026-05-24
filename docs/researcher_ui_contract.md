@@ -1,8 +1,8 @@
 # Researcher UI Contract
 
-This document is the UI Phase 0 contract for the future researcher cockpit. It
-defines what the UI may read, show, launch, and pass to agents before
-interactive workflow implementation begins.
+This document is the contract for the researcher cockpit and launch-capable
+Discovery Loop Console. It defines what the UI may read, show, launch, persist,
+and pass to agents.
 
 The UI is downstream of simulator, evaluator, discovery, tracking, and promotion
 artifacts. It does not define simulator state transitions, stochastic processes,
@@ -52,26 +52,109 @@ for ranking or promotion.
 
 ## Write Boundaries And Launch Permissions
 
-Phase 1 through Phase 3 UI surfaces are read-only. They may cache parsed data in
-memory and render warnings for missing or legacy artifacts, but they must not
-write configs, candidates, simulator state, evaluator outputs, discovery stores,
-promotion packages, or source files.
+UI surfaces may cache parsed data in memory and render warnings for missing or
+legacy artifacts, but they must not write configs, candidates, simulator state,
+evaluator outputs, discovery stores, promotion packages, or source files.
 
-Launch-capable surfaces begin only in Phase 4 and require explicit human
-approval before execution. Before that approval exists, the UI may show command
-previews and dry-run validation results only. Any future write must be captured
-as an audit artifact under a configured artifact root, not a hidden UI path.
+Launch-capable surfaces require explicit human approval before execution. Before
+that approval exists, the UI may show command previews and dry-run validation
+results only. Any UI write must be captured as a durable launch reservation or
+audit artifact under the configured artifact root, not a hidden UI path. The UI
+does not edit YAML configs; optional launch controls preserve config defaults
+unless the user explicitly sets an override or the blueprint requires a safety
+flag.
 
 Allowed future launch commands are limited to documented CLI workflows:
 
 - `inventory-lab evaluate`
 - `inventory-lab dashboard`
+- `inventory-lab discover-baseline`
 - `inventory-lab discover-evaluate`
+- `inventory-lab discover-review`
+- `inventory-lab discover-suggest`
+- `inventory-lab discover-plan-candidates`
+- `inventory-lab discover-implement-candidate`
 - `inventory-lab discover-run`
+- `inventory-lab discover-analyze`
+- `inventory-lab discover-human-decision`
 - `inventory-lab discover-promote`
+
+`inventory-lab discover-select-candidate` is resolver-backed. The UI may render
+and audit a resolver preview, but it is not a normal artifact-producing launch
+and captured stdout is not promotion-selection truth. A UI promotion launch must
+use a typed resolver selection event or a future durable CLI artifact contract.
 
 The UI must not add new simulator, reward, cost, transition, demand, lead-time,
 rationing, or KPI semantics around those commands.
+
+The UI must render commands as argv lists through the documented CLI surface. It
+must not add UI-only CLI flags such as `--launched-by-ui`.
+
+### Phase 4 Launch Command Metadata
+
+Every preview is backed by typed `command_meta` and exactly one preview builder.
+`launch_kind=batch` previews require a durable `output_root`; service previews
+require `service_endpoint`; resolver-only previews must not declare an artifact
+output root. `interactive_allowed=false` means the preview builder must reject
+any rendered `--interactive` flag.
+
+| command_kind | launch_kind | NAT | OpenCode | INF key | workflow config | promotion redaction | interactive_allowed | persistent output | allow_blocked | OutputCheck identifiers |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `evaluate` | `batch` | no | no | no | no | no | false | yes | no | `evaluation_summary`, `evaluation_episodes`, `evaluation_node_sku_kpis`, `evaluation_manifest` |
+| `dashboard` | `service` | no | no | no | no | no | false | no | no | `dashboard_ready_artifacts` |
+| `discover-baseline` | `batch` | no | no | no | no | no | false | yes | no | `baseline_evidence_pack`, `baseline_score`, `baseline_resolved_configs` |
+| `discover-evaluate` | `batch` | no | no | no | no | no | false | yes | no | `discovery_score`, `candidate_record`, `resolved_config` |
+| `discover-review` | `batch` | no | no | no | no | no | false | yes | no | `review_record` |
+| `discover-suggest` | `batch` | yes | no | yes | yes | no | false | yes | no | `idea_index`, `nat_trace` |
+| `discover-plan-candidates` | `batch` | yes | no | yes | yes | no | false | yes | no | `selector_decision`, `context_pack`, `task_packet`, `nat_trace` |
+| `discover-implement-candidate` | `batch` | yes | yes | yes | yes | no | false | yes | no | `opencode_run_record`, `implementation_handoff`, `review_record`, `discovery_score`, `nat_trace` |
+| `discover-run` | `batch` | yes | yes | yes | yes | no | false | yes | no | `candidate_store`, `journal`, `experiment_tree`, `run_summary`, `throughput_summary` |
+| `discover-analyze` | `batch` | yes | no | yes | yes | no | false | yes | no | `analysis_summary`, `analysis_reports`, `analysis_evidence_pack`, `solution_database`, `nat_trace` |
+| `discover-human-decision` | `batch` | no | no | no | no | yes | false | yes | no | `human_decision_record`, `solution_database` |
+| `discover-select-candidate` | `resolver_only` | no | no | no | no | no | false | no | no | `resolver_selection_event` |
+| `discover-promote` | `batch` | yes | no | yes | yes | yes | false | yes | yes | `champion_review`, `champion_pr`, `nat_trace` |
+
+The terminal `discover-plan-candidates --interactive` workflow remains valid for
+operator shells only. UI previews must not render `--interactive`; they must use
+explicit selected `--idea-id` values or a resolver-backed selection surface.
+
+Optional CLI flags are omitted unless the user explicitly overrides them or a
+blueprint safety requirement sets them. For example, a default `discover-run`
+preview must not inject `--max-candidates 100`, `--max-workers 1`, or
+`--resume`; an `evaluate` preview must include `--output-dir` because it is the
+durable artifact root for a batch command.
+
+The held-out promotion runner card is a blueprint-level redaction override on
+`discover-run`: it pins `--gate held_out_promotion --single-gate`, renders the
+display `command_preview` through the promotion redactor, and leak-scans hidden
+promotion seed IDs before launch. This does not change the generic
+`discover-run` command metadata or any simulator semantics.
+
+`discover-promote --allow-blocked` is launch metadata and exit-behavior only. It
+may allow a blocked package-writing process to exit zero, but it cannot change
+promotion eligibility, approval, or champion status. The UI preview builder must
+reject `candidate_node_id == "auto"`; promotion selection must come from the
+resolver-backed selected node id.
+
+`discover-human-decision --decision accepted` requires explicit reviewer
+confirmation in the UI in addition to reviewer and rationale fields. The runner
+persists a non-interactive human decision confirmation event with reviewer,
+rationale, decision, selected candidate ID, and `permission_state:
+explicit_human_decision`; this event is audit provenance only and does not
+replace the typed `human_decision_record` artifact.
+
+### Preview Rendering Surfaces
+
+Each preview has two command surfaces:
+
+- `command_preview`: display argv rendered through `redact_for_ui`. Commands
+  requiring promotion redaction must also pass a hidden-seed leak scan before
+  the preview can pass dry-run validation.
+- `replay_command`: sealed argv retained in audit and reservation payloads for
+  exact replay. It may contain values redacted from `command_preview`.
+
+Redaction metadata is explicit: `redaction_applied`, `redaction_summary`, and
+`leak_scan_status` (`not_required`, `not_available`, `passed`, or `failed`).
 
 ## Seed-Split Visibility
 
@@ -96,7 +179,7 @@ views should warn when the selected baseline pack is not ranking eligible, and
 promotion-review rooms must keep hidden held-out baseline context out of
 candidate-visible prompts.
 
-## Planned UI Surfaces
+## UI Surfaces And Console Workflows
 
 | Surface | Read or launch | Consumed artifacts |
 | --- | --- | --- |
@@ -107,7 +190,27 @@ candidate-visible prompts.
 | Config composer and launch preview | Preview first; launch only after explicit approval | Discovery configs, seed bundle configs, resolved configs, candidate records, command previews, dry-run results, launch audit records. |
 | Artifact-grounded agent copilot | Draft/action-card only | Selected artifact IDs, bounded context/evidence packs, redacted summaries, candidate records, score JSON, manifests, experiment-tree nodes, promotion packages, audit records. |
 | Promotion review room | Read-only review | `champion_review.json`, `champion_pr.md`, `candidate_record.json`, `score.json`, `manifest.json`, `resolved_config.json`, `experiment_tree.json`, validation commands. |
-| Ops and throughput view | Read-only until launch phase | `throughput_summary.json`, `run_summary.json`, optional `scheduler_summary.json` / `queue_summary.json`, gate timings from `score.json`, hardware metadata, launch audits, NAT/model telemetry audit artifacts. |
+| Ops and throughput view | Read-only plus launch-state inspection | `throughput_summary.json`, `run_summary.json`, optional `scheduler_summary.json` / `queue_summary.json`, gate timings from `score.json`, hardware metadata, legacy launch audits, `ui_launches/<launch_id>/latest_state.json`, NAT/model telemetry audit artifacts. |
+| Discovery Loop Console | Launch after explicit approval | Step readiness from artifact prerequisites, local preflight checks, command previews, durable runner reservations, typed output validators, and service state. |
+
+The implemented Discovery Loop Console exposes these workflows:
+
+| Workflow | Step IDs | Launch commands |
+| --- | --- | --- |
+| `smoke` | `smoke-review-builtin`, `smoke-evaluate-baseline-gate` | `discover-review`, `discover-evaluate --gate baseline_smoke --single-gate` |
+| `ts1_step_through` | `ts1-baseline-pack`, `ts1-suggest-ideas`, `ts1-plan-candidates`, `ts1-implement-candidate`, `ts1-analyze` | `discover-baseline`, `discover-suggest`, non-interactive `discover-plan-candidates`, `discover-implement-candidate`, `discover-analyze` |
+| `one_click_runner` | `ts1-one-click-runner` | `discover-run` with omitted optional defaults unless overridden |
+| `ts2_stress` | `ts2-stress-evaluate` | `discover-evaluate --gate ts2_scaled_stress --single-gate` |
+| `promotion_review` | `promotion-held-out-run`, `promotion-analyze`, `promotion-select-candidate`, `promotion-build-package`, `promotion-human-decision` | held-out `discover-run`, `discover-analyze`, resolver-only `discover-select-candidate`, `discover-promote --allow-blocked`, `discover-human-decision` |
+
+Step readiness is artifact-grounded. Input checks validate configs, baseline
+evidence packs, idea catalogs, explicit idea-selection events, selector
+decisions, task packets, candidate stores, TS1/TS2 scores, promotion evidence,
+analysis readiness, resolver-backed promotion selection, and champion review
+readiness. Preflight checks validate required credentials, `inf_key`, NAT
+runtime availability, OpenCode availability, workflow config paths, trace
+expectations, output-summary contracts, and required review artifacts. Output
+checks validate the typed artifacts listed in `command_meta.output_checks`.
 
 ## Audit Records
 
@@ -124,8 +227,30 @@ Minimum `ui_launch_request` fields:
   "actor": "local_user_or_service_identity",
   "requested_at": "ISO-8601 UTC",
   "permission_state": "preview_only|approved|denied",
-  "command_kind": "evaluate|dashboard|discover-evaluate|discover-run|discover-promote",
+  "command_kind": "evaluate|dashboard|discover-baseline|discover-evaluate|discover-review|discover-suggest|discover-plan-candidates|discover-implement-candidate|discover-run|discover-analyze|discover-human-decision|discover-select-candidate|discover-promote",
   "command_preview": ["inventory-lab", "discover-run", "..."],
+  "replay_command": ["inventory-lab", "discover-run", "..."],
+  "command_meta": {
+    "requires_nat_credentials": false,
+    "requires_opencode_binary": false,
+    "requires_inf_key": false,
+    "requires_workflow_config": false,
+    "requires_promotion_redaction": false,
+    "interactive_allowed": false,
+    "launch_kind": "batch|service|resolver_only",
+    "persistent_output_required": true,
+    "allow_blocked_supported": false,
+    "output_checks": []
+  },
+  "launch_kind": "batch|service|resolver_only",
+  "interactive_allowed": false,
+  "persistent_output_required": true,
+  "allow_blocked": false,
+  "allow_blocked_supported": false,
+  "service_endpoint": null,
+  "redaction_applied": false,
+  "redaction_summary": {},
+  "leak_scan_status": "not_required|not_available|passed|failed",
   "input_artifact_ids": [],
   "config_snapshot_path": null,
   "config_snapshot_sha256": null,
@@ -139,6 +264,107 @@ Minimum `ui_launch_request` fields:
   "completed_at": null
 }
 ```
+
+Schema additions are additive. Browser and ops readers must tolerate older
+records that do not yet include `replay_command`, `command_meta`,
+`service_endpoint`, `allow_blocked`, or redaction fields.
+
+### Persistent Launch Reservations
+
+Approved batch launches use the durable runner registry rooted at
+`<artifact_root>/ui_launches/<launch_id>/`. The reservation is created before
+`subprocess.Popen`, so a browser refresh or UI restart can reattach to a launch
+even when the intended output directory has not been created yet. For batch
+commands, `intended_output_root` is the preview-supplied output root and equals
+`produced_output_root`.
+
+Each reservation contains:
+
+- `latest_state.json`: materialized state with `record_kind:
+  ui_launch_latest_state`, `launch_id`, `reservation_status`,
+  `execution_status`, intended and produced output roots, `output_root`
+  (`null` for service launches), redacted `command_preview`, sealed
+  `replay_command`, command metadata, approval event, environment summary,
+  process metadata, output offsets, stdout/stderr tails, journal offsets,
+  journal tail, `journal_error`, artifact snapshot, artifact changes, typed
+  `output_checks`, `validator_status`, redaction summary, `leak_scan_status`,
+  `allow_blocked`, `blocker_findings`, service endpoint/health/stop state for
+  service launches, return code, timestamps, event hash, and any structured
+  `blocked_reason`.
+- `events.jsonl`: append-only, hash-linked transition and selection events.
+- `event_head.json`: the latest event hash.
+- `process.pid`: recorded after process spawn when a child PID exists.
+
+The registry also contains `index/by_intended_output/<sha256>.json` axis-1 UI
+reservation locks keyed by intended output root.
+
+Approved dashboard launches use the same registry with `launch_kind=service`.
+Service latest-state records carry `service_endpoint`, `service_health`,
+`service_stop_state`, PID/process metadata, stdout/stderr tails, and explicit
+stop events. They set `output_root` to `null`, keep `expected_outputs` empty,
+and do not run the batch expected-output checklist. Service endpoint collision
+locks live under `index/by_service_endpoint/<sha256>.json`; stopping a service
+sets `service_stop_state=stopped` and releases the endpoint lock.
+
+The reservation lifecycle is:
+
+```text
+reserved -> spawning -> running -> passed|failed|cancelled
+reserved|spawning -> abandoned
+reserved|spawning -> failed  # pre-spawn preview, readiness, or lock block
+```
+
+Reattach treats `reserved` or `spawning` reservations older than the configured
+threshold and without a PID as `abandoned`, records the reason in `events.jsonl`,
+and releases the axis-1 intended-output lock.
+
+Execution locking has two axes:
+
+- Axis 1 blocks UI-vs-UI collisions through the intended-output index under
+  `ui_launches/`.
+- Axis 2 runs immediately before spawn and inspects the intended output root for
+  active PID sentinels, recent `journal.jsonl` writes, in-progress
+  `experiment_tree.json` nodes, and persisted journal offset rewind conditions.
+
+Either axis records a structured `blocked_reason` and fails the reservation
+before spawning. Legacy `launch_audits/ui_launch_*.json` records remain readable
+as non-reattachable provenance; only `ui_launches/<launch_id>/latest_state.json`
+is runner state.
+
+Completion status is derived from the Phase 1 typed output validators, not from
+process exit alone. Exit code 0 with missing or invalid expected artifacts is a
+failed launch. For `discover-promote --allow-blocked`, a written
+`champion_review.json` with `package_status` / `status` of `blocked` is still a
+failed execution and surfaces blocker findings for human review.
+
+Non-interactive UI selections are explicit audit events in the same reservation
+log. Idea selections and promotion-candidate selections record selected IDs,
+source artifact refs, and source artifact hashes; stdout-only helper commands
+are not treated as artifact-producing selection truth.
+
+Selection event payloads are versioned and non-interactive:
+
+```json
+{
+  "schema_version": 1,
+  "event_kind": "ui_idea_selection|ui_promotion_candidate_selection",
+  "selection_event_id": "ui_selection_<hash>",
+  "selected_ids": ["artifact_or_candidate_id"],
+  "source_artifact_refs": [
+    {"path": "ideas/index.jsonl", "sha256": "sha256_or_null"}
+  ],
+  "actor": "local_user_or_service_identity",
+  "created_at": "ISO-8601 UTC",
+  "interactive": false,
+  "rationale": null
+}
+```
+
+Human decision confirmation events use the same append-only reservation log and
+carry `event_kind: ui_human_decision_confirmation`, selected candidate IDs,
+reviewer, rationale, decision, `accepted_confirmed`, and
+`permission_state: explicit_human_decision`. This event is UI provenance only;
+the durable `human_decision_record` artifact remains the typed decision output.
 
 Minimum `agent_action_card` fields:
 
@@ -196,9 +422,8 @@ normal UI launch controls.
 
 ## Architecture Decision
 
-The first implementation should introduce a separate researcher UI shell that
-embeds or deep-links the existing Dash/Plotly KPI dashboard under
-`src/inventory_lab/dashboard/`.
+The implementation uses a separate researcher UI shell that embeds or deep-links
+the existing Dash/Plotly KPI dashboard under `src/inventory_lab/dashboard/`.
 
 Rationale:
 
@@ -236,13 +461,18 @@ UI Phase 0 touches no simulator-facing MDP elements:
 The UI may display candidate MDP declarations and warn on modeling proposals,
 but it cannot approve them or convert them into simulator behavior.
 
-## Validation For Phase 0
+## Validation
 
-Phase 0 validation is documentation-only unless code changes are introduced.
-Minimum closeout evidence:
+UI contract validation covers preview builders, artifact-grounded readiness,
+the durable runner, audit/browser compatibility, service launch state,
+promotion redaction, and discovery-doc guardrails. Minimum closeout evidence:
 
-- Run `uv run python scripts/check_discovery_docs.py` after restoring durable
-  discovery anchors in `PLAN.md`.
-- Run targeted searches for the artifact names listed in this contract and the
-  existing dashboard loader paths under `src/inventory_lab/dashboard/`.
-- Confirm `docs/README.md`, `README.md`, and `PLAN.md` link to this contract.
+- Run `uv run python -m pytest tests/unit/researcher_ui/ tests/integration/test_discovery_console_smoke.py tests/smoke/test_artifact_browser.py tests/smoke/test_launch_preview.py -q`.
+- Run `uv run python -m pytest -m "not gpu and not slow"`.
+- Run `uv run python -m ruff check src/ tests/`.
+- Run `uv run python scripts/check_discovery_docs.py`.
+- Confirm README, operations docs, this contract, browser audit readers,
+  preview code, and durable runner state agree on `command_kind`,
+  `launch_kind`, `service_endpoint`, `service_health`, `service_stop_state`,
+  `allow_blocked`, `interactive_allowed`, redaction fields, selection events,
+  output checks, and audit/reservation schemas.
