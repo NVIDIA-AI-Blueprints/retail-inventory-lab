@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -13,6 +14,7 @@ from inventory_lab.discovery.opencode_harness import (
     OPENCODE_PROJECT_CONFIG_PATH,
     OPENCODE_PROMPT_PATH,
     OPENCODE_RUN_MESSAGE,
+    OPENCODE_SESSION_OUTPUT_PATH,
     OpenCodeHarnessConfig,
     OpenCodeOutputLimits,
     OpenCodeProcessResult,
@@ -21,6 +23,7 @@ from inventory_lab.discovery.opencode_harness import (
     run_opencode_harness,
 )
 from inventory_lab.discovery.prompts import stable_hash
+from inventory_lab.discovery.seed_visibility import find_seed_id_leaks
 
 NOW = "2026-05-20T00:00:00+00:00"
 
@@ -328,6 +331,88 @@ def test_opencode_harness_loads_missing_credential_from_repo_env_file(
     assert secret not in run_log_text
     assert secret not in opencode_config_text
     assert "{env:inf_key}" in opencode_config_text
+
+
+def test_opencode_harness_redacts_hidden_seed_from_session_output(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    runner = FakeOpenCodeRunner(
+        writes={
+            "candidate.py": _candidate_source(),
+            "candidate_metadata.json": _candidate_metadata(),
+        },
+        session_output='{"event":"assistant","text":"checked hidden seed 999991"}\n',
+    )
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text="Implement only candidate-local files.",
+        hidden_seed_ids=[999_991],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "succeeded"
+    workspace_path = Path(result.manifest.workspace_path)
+    session_text = (workspace_path / OPENCODE_SESSION_OUTPUT_PATH).read_text(encoding="utf-8")
+    run_log = json.loads((workspace_path / "run" / "opencode.log").read_text(encoding="utf-8"))
+    assert find_seed_id_leaks(session_text, [999_991]) == []
+    assert "[REDACTED_HIDDEN_PROMOTION_SEED]" in session_text
+    assert (
+        result.run_record.opencode_session_output_hash
+        == hashlib.sha256(session_text.encode("utf-8")).hexdigest()
+    )
+    assert (
+        run_log["process_output_redaction"][OPENCODE_SESSION_OUTPUT_PATH][
+            "hidden_seed_tokens_redacted"
+        ]
+        == 1
+    )
+
+
+def test_opencode_harness_redacts_credential_from_session_output_and_fails_closed(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("inf_key", "999991")
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    runner = FakeOpenCodeRunner(
+        writes={
+            "candidate.py": _candidate_source(),
+            "candidate_metadata.json": _candidate_metadata(),
+        },
+        session_output='{"event":"assistant","text":"credential 999991"}\n',
+    )
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text="Implement only candidate-local files.",
+        hidden_seed_ids=[999_991],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.redaction_status == "failed"
+    assert result.run_record.failure_category == "hidden_seed_access"
+    workspace_path = Path(result.manifest.workspace_path)
+    session_text = (workspace_path / OPENCODE_SESSION_OUTPUT_PATH).read_text(encoding="utf-8")
+    run_log = json.loads((workspace_path / "run" / "opencode.log").read_text(encoding="utf-8"))
+    assert "999991" not in session_text
+    assert "[REDACTED_CREDENTIAL]" in session_text
+    assert (
+        run_log["process_output_redaction"][OPENCODE_SESSION_OUTPUT_PATH][
+            "credential_values_redacted"
+        ]
+        == 1
+    )
 
 
 def test_opencode_harness_uses_task_packet_context_artifact_id_for_hash_citation(

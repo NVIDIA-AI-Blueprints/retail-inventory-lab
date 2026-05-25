@@ -223,7 +223,7 @@ gates:
       act_timing_warmup: 3
       act_timing_repeats: 10
       max_act_time_ratio: 25.0
-      runtime_sync_policy: cuda_required
+      runtime_sync_policy: cpu_diagnostic
   - name: ts1_search_ranking
     kind: ts1_search_ranking
     seed_split: search

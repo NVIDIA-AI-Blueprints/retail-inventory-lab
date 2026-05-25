@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 _INT_TOKEN_RE = re.compile(r"(?<![0-9A-Za-z._-])\d+(?![0-9A-Za-z_-]|\.\d)")
+_REDACTED_HIDDEN_SEED = "[REDACTED_HIDDEN_PROMOTION_SEED]"
 
 
 def find_seed_id_leaks(value: Any, seed_ids: Iterable[int]) -> list[int]:
@@ -40,4 +41,22 @@ def find_seed_id_leaks(value: Any, seed_ids: Iterable[int]) -> list[int]:
     return sorted(leaked)
 
 
-__all__ = ["find_seed_id_leaks"]
+def redact_seed_id_tokens(
+    text: str,
+    seed_ids: Iterable[int],
+    *,
+    replacement: str = _REDACTED_HIDDEN_SEED,
+) -> str:
+    """Redact standalone hidden seed tokens using the same matching rules as scans."""
+    hidden = {int(seed) for seed in seed_ids}
+    if not hidden:
+        return text
+
+    def replace(match: re.Match[str]) -> str:
+        token = match.group(0)
+        return replacement if int(token) in hidden else token
+
+    return _INT_TOKEN_RE.sub(replace, text)
+
+
+__all__ = ["find_seed_id_leaks", "redact_seed_id_tokens"]

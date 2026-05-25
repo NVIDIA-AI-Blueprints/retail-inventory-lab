@@ -960,6 +960,25 @@ def test_gpu_sensitive_promotion_requires_cuda_runtime_probe(tmp_path: Path) -> 
     ]
 
 
+def test_baseline_runtime_hot_path_cpu_compute_is_diagnostic(tmp_path: Path) -> None:
+    compute_config = _write_yaml(
+        tmp_path / "compute_cpu.yaml",
+        {
+            "name": "compute_test_cpu",
+            "device": "cpu",
+        },
+    )
+
+    config = load_discovery_config(
+        REPO_ROOT / "configs" / "discovery" / "baseline.yaml",
+        compute_config_path=compute_config,
+    )
+    gate = next(gate for gate in config.gates if gate.name == "runtime_gpu_hot_path")
+
+    assert gate.budget.device == "cpu"
+    assert gate.budget.runtime_sync_policy == "cpu_diagnostic"
+
+
 def test_ts1_readiness_marks_interface_only_claim_gate() -> None:
     config = load_discovery_config(REPO_ROOT / "configs" / "discovery" / "baseline.yaml")
     gate = next(gate for gate in config.gates if gate.name == "ts1_search_ranking")

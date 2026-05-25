@@ -2075,6 +2075,52 @@ def test_suggest_prompt_grounds_ideas_in_inventory_mdp_policy() -> None:
     assert "Agent role:" not in prompt
 
 
+def test_plan_candidates_prompt_artifact_guides_concrete_opencode_prompt() -> None:
+    prompt = _build_model_prompt(
+        workflow_name="discovery_nat_plan_candidates",
+        workflow_purpose="plan_candidates",
+        step_name="write_candidate_prompt",
+        agent_role="prompt_agent",
+        function_name="write_prompt_artifact",
+        input_model="NatPromptArtifactInput",
+        input_schema=NatPromptArtifactInput.model_json_schema(),
+        base_payload={
+            "schema_version": 1,
+            "run_dir": "artifacts/discovery/ts1_run",
+            "input_artifacts": _nat_input_artifact_refs(),
+            "output_artifact_ids": ["prompts/latest", "nat_trace"],
+            "hidden_seed_ids_redacted": True,
+        },
+        runtime_inputs={
+            "candidate_budget": 4,
+            "idea_budget": 4,
+            "idea_ids": ["idea_centralized_mlp_c9d7186154a4"],
+        },
+        previous_outputs={
+            "select_candidate_plan": {
+                "selector_decision_id": "selector_001",
+                "selector_decision": {"selected_idea_ids": ["idea_centralized_mlp_c9d7186154a4"]},
+            }
+        },
+    )
+
+    guidance_index = prompt.index("OpenCode prompt artifact guidance")
+    schema_index = prompt.index("Target input schema JSON:")
+    assert guidance_index < schema_index
+    for phrase in (
+        "directly to OpenCode for one concrete candidate implementation",
+        "not a prompt asking another model to generate candidate plans",
+        "not the number of prompts or plans to generate",
+        "candidate.py",
+        "candidate_metadata.json",
+        "CandidatePolicy",
+        "CANDIDATE_METADATA",
+        "Do not ask for output.json",
+        "write_task_packet and the OpenCode harness",
+    ):
+        assert phrase in prompt
+
+
 def test_step_payload_repairs_invalid_mdp_proposal_response(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

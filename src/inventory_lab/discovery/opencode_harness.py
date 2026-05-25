@@ -38,7 +38,7 @@ from .models import (
     OpenCodeRunStatus,
 )
 from .opencode_contract import OPENCODE_CANDIDATE_METADATA_PATH
-from .seed_visibility import find_seed_id_leaks
+from .seed_visibility import find_seed_id_leaks, redact_seed_id_tokens
 from .static_scan import scan_candidate_file
 
 OPENCODE_SESSION_OUTPUT_PATH = "run/opencode_session.jsonl"
@@ -302,18 +302,28 @@ def run_opencode_harness(
             stdout_path=session_path,
             stderr_path=stderr_path,
         )
+        process_output_redaction = _redact_process_output_files(
+            {
+                OPENCODE_SESSION_OUTPUT_PATH: session_path,
+                OPENCODE_STDERR_PATH: stderr_path,
+            },
+            hidden_seed_ids=hidden_seed_ids,
+            credential_values=credential_values,
+        )
         _write_run_log(
             run_log_path,
             argv=argv,
             exit_code=result.exit_code,
             timeout_exceeded=result.timeout_exceeded,
             safe_mode_flags=config.safe_mode_flags,
+            process_output_redaction=process_output_redaction,
         )
         _assert_no_forbidden_strings_in_file(
             run_log_path,
             credential_values=credential_values,
             artifact_name="run log",
         )
+        _assert_no_process_output_credential_redactions(process_output_redaction)
         after_tree = _snapshot_source_tree(root, excluded_roots=(run_dir, workspace_path))
         _assert_source_tree_unchanged(before_tree, after_tree)
 
@@ -1038,10 +1048,12 @@ def _write_run_log(
     exit_code: int | None,
     timeout_exceeded: bool,
     safe_mode_flags: Sequence[str],
+    process_output_redaction: Mapping[str, Mapping[str, int]],
 ) -> None:
     payload = {
         "argv": list(argv),
         "exit_code": exit_code,
+        "process_output_redaction": dict(process_output_redaction),
         "timeout_exceeded": timeout_exceeded,
         "safe_mode_flags": list(safe_mode_flags),
         "shell": False,
@@ -1328,6 +1340,64 @@ def _scan_workspace_accepted_artifacts(
             hidden_seed_ids=hidden_seed_ids,
             credential_values=credential_values,
             artifact_name=OPENCODE_SESSION_OUTPUT_PATH,
+        )
+
+
+def _redact_process_output_files(
+    paths: Mapping[str, Path],
+    *,
+    hidden_seed_ids: Iterable[int],
+    credential_values: Sequence[str],
+) -> dict[str, dict[str, int]]:
+    """Sanitize external process telemetry before it becomes durable provenance."""
+    report: dict[str, dict[str, int]] = {}
+    hidden = tuple(int(seed) for seed in hidden_seed_ids)
+    for artifact_name, path in paths.items():
+        if not path.exists():
+            continue
+        try:
+            original = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise OpenCodeHarnessError(
+                category="static_check_failed",
+                reason=f"{artifact_name} is not UTF-8 text",
+            ) from exc
+        redacted = original
+        credential_count = 0
+        for credential in credential_values:
+            if not credential:
+                continue
+            count = redacted.count(credential)
+            credential_count += count
+            if count:
+                redacted = redacted.replace(credential, "[REDACTED_CREDENTIAL]")
+        hidden_seed_count = len(find_seed_id_leaks(redacted, hidden))
+        redacted = redact_seed_id_tokens(redacted, hidden)
+        if redacted != original:
+            path.write_text(redacted, encoding="utf-8")
+        report[artifact_name] = {
+            "credential_values_redacted": credential_count,
+            "hidden_seed_tokens_redacted": hidden_seed_count,
+        }
+    return report
+
+
+def _assert_no_process_output_credential_redactions(
+    report: Mapping[str, Mapping[str, int]],
+) -> None:
+    leaked_artifacts = sorted(
+        artifact_name
+        for artifact_name, counts in report.items()
+        if counts.get("credential_values_redacted", 0) > 0
+    )
+    if leaked_artifacts:
+        raise OpenCodeHarnessError(
+            category="hidden_seed_access",
+            reason=(
+                "OpenCode process output contained configured credential values "
+                f"and was redacted before persistence: {leaked_artifacts}"
+            ),
+            redaction_status="failed",
         )
 
 

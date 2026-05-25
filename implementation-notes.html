@@ -29,6 +29,93 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-24 - OpenCode session telemetry redaction</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated OpenCode stdout/stderr as
+            external process telemetry that must be sanitized before it becomes
+            durable run provenance, while keeping candidate outputs and
+            structured artifacts fail-closed on hidden seed leaks.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added shared standalone hidden-seed token
+            redaction, applied it to harness-captured OpenCode process output
+            before hashing or run-record creation, and recorded redaction counts
+            in the harness run log without exposing seed values.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The raw OpenCode transcript is not
+            retained when it contains hidden seed tokens; reproducibility uses
+            the redacted session hash plus accepted output hashes.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added unit coverage for shared
+            redaction matching rules and OpenCode session-output sanitization.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-24 - Baseline runtime hot-path CPU evidence</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept CUDA-visible runtime evidence strict
+            for configs that explicitly require it, but made the default
+            baseline discovery cascade follow the repo-wide
+            <code>configs/runtime/compute.yaml</code> CPU contract.
+          </li>
+          <li>
+            <strong>Changes:</strong> Changed the baseline
+            <code>runtime_gpu_hot_path</code> gate to
+            <code>runtime_sync_policy: cpu_diagnostic</code> and added a
+            regression that loads the real baseline config against a CPU compute
+            config.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Did not relax evaluator enforcement for
+            explicit <code>cuda_required</code> gates; CPU timing remains
+            diagnostic and still cannot satisfy GPU-sensitive promotion claims.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted regression, pytest collection,
+            ruff, and exact delegated command rerun were used for this repair.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-24 - NAT prompt artifact repair</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept the
+            <code>NatPromptArtifactInput</code> validator strict and repaired the
+            upstream NAT prompt instructions so
+            <code>discover-plan-candidates</code> asks for a concrete OpenCode
+            implementation prompt instead of a candidate-planning meta prompt.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added plan-candidate
+            <code>write_prompt_artifact</code> guidance to the model prompt,
+            surfaced the OpenCode output contract in the prompt-artifact schema,
+            and added a regression for that producer boundary.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Did not relax prompt validation or edit
+            generated run artifacts; the parent workflow can regenerate artifacts
+            through the repaired producer path.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted NAT prompt tests, pytest
+            collection, ruff, and the exact failing
+            <code>discover-plan-candidates</code> command passed.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-24 - Discovery repair selection policy</h2>
         <ul>
           <li>

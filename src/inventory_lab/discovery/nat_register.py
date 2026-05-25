@@ -1388,6 +1388,36 @@ def _domain_guidance_for_step(
             "the context pack and keep simulator/evaluator semantics unchanged.\n"
         )
     if (
+        workflow_purpose in {"plan_candidates", "discovery_loop"}
+        and function_name == "write_prompt_artifact"
+        and input_model == "NatPromptArtifactInput"
+    ):
+        return (
+            "OpenCode prompt artifact guidance:\n"
+            "- prompt_markdown is the complete markdown prompt that will be handed "
+            "directly to OpenCode for one concrete candidate implementation; it is "
+            "not a prompt asking another model to generate candidate plans or "
+            "candidate prompts.\n"
+            "- Write instructions for implementing one candidate selected from "
+            "previous_outputs selector_decision and runtime_inputs.idea_ids. "
+            "runtime_inputs.candidate_budget and idea_budget are upstream planning "
+            "limits, not the number of prompts or plans to generate.\n"
+            "- The prompt must explicitly require OpenCode to write candidate.py "
+            "and candidate_metadata.json in the workspace, define class "
+            "CandidatePolicy, and expose CANDIDATE_METADATA.\n"
+            "- The candidate must emit a simulator-compatible nonnegative action "
+            "tensor with shape (B, |F|) over eligible edge-SKU pairs; the simulator "
+            "and evaluator own transition, feasibility, costs, KPIs, seeds, and "
+            "ranking.\n"
+            "- Do not ask for output.json, numbered lists of candidate plans, "
+            "multiple candidate prompts, or prose-only plans. This artifact is "
+            "consumed by write_task_packet and the OpenCode harness as "
+            "implementation instructions.\n"
+            "- Keep hidden promotion seeds, hidden stress details, ambient "
+            "credential values, and candidate-invisible paths out of "
+            "prompt_markdown and prompt_metadata.\n"
+        )
+    if (
         workflow_purpose in {"analyze", "discovery_loop"}
         and function_name == "write_analysis_report"
         and input_model == "NatAnalysisReportInput"

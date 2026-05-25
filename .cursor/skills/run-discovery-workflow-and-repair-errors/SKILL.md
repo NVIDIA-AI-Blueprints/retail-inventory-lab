@@ -110,6 +110,16 @@ material into the journal, logs, sub-agent prompt, or final report. If a command
 prints sensitive material, stop and fix the producer/redaction path before
 continuing.
 
+When a README workflow command fails because generated process telemetry, such
+as an agent stdout/stderr capture or session transcript, contains hidden seed
+material or credentials, treat it as a producer/redaction-path defect. Do not
+paste the raw material into prompts, journals, `blockers.md`, or final reports.
+The repair must sanitize telemetry before persistence or hashing, preserve
+fail-closed behavior for credentials, add regression coverage for the telemetry
+boundary, and restart from a fresh run directory. Do not ignore
+`hidden_seed_access`, relax artifact scanners, patch only the generated
+artifact, or classify a freshly regenerated telemetry leak as stale.
+
 ## Git Safety and Provenance
 
 Git is an audit and ownership boundary for this workflow, not a cleanup tool.

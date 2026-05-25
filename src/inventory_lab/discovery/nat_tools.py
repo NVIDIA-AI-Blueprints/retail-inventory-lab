@@ -562,9 +562,18 @@ class NatSelectorDecisionOutput(BaseModel):
 class NatPromptArtifactInput(NatToolInputBase):
     """Structured NAT input for prompt artifacts."""
 
-    prompt_id: str
-    prompt_markdown: str
-    prompt_metadata: dict[str, Any]
+    prompt_id: str = Field(description="Stable prompt artifact identifier.")
+    prompt_markdown: str = Field(
+        description=(
+            "Concrete markdown prompt to hand directly to OpenCode for one candidate "
+            "implementation. It must require candidate.py, candidate_metadata.json, "
+            "CandidatePolicy, and CANDIDATE_METADATA, and must not ask for candidate "
+            "plans, generated prompts, or output.json."
+        )
+    )
+    prompt_metadata: dict[str, Any] = Field(
+        description="Compact prompt provenance and contract metadata; no full context dumps."
+    )
 
     @field_validator("prompt_markdown")
     @classmethod

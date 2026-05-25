@@ -352,6 +352,15 @@ producer path. Never use this label for source files, configs, missing
 credentials, missing dependencies, sandbox restrictions, or artifacts outside
 the run directory.
 
+If the failing command reports hidden seed material or credentials in generated
+process telemetry, such as an agent stdout/stderr capture or session transcript,
+repair the producer/redaction boundary. Sanitize telemetry before persistence or
+hashing, preserve fail-closed behavior for credentials, and add regression
+coverage for that boundary. Do not paste raw sensitive material into repair
+reports, `blockers.md`, prompts, or journals; do not relax artifact scanners,
+patch only the generated artifact, ignore `hidden_seed_access`, or label a fresh
+telemetry leak as stale.
+
 ## Step 8. Report
 
 Print to the user:
