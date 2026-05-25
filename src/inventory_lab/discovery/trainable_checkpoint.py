@@ -270,9 +270,7 @@ def _validate_workflow_request(
     if stage is None:
         raise ValueError(f"trainable stage is not configured: {stage_name}")
     if stage.evidence_tier != "ranking" or not stage.ranking_eligible:
-        raise ValueError(
-            f"trainable.{stage_name} must be a ranking-eligible trainable stage"
-        )
+        raise ValueError(f"trainable.{stage_name} must be a ranking-eligible trainable stage")
     if representation not in _SUPPORTED_REPRESENTATIONS:
         raise ValueError(
             "automated checkpoint workflow currently supports centralized_mlp only; "

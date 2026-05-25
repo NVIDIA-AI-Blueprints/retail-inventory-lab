@@ -371,7 +371,7 @@ def test_axis2_blocks_active_cli_pid_sentinel_before_popen(tmp_path: Path) -> No
     assert not marker.exists()
 
 
-def test_nat_or_opencode_backed_launch_blocks_without_phase1_context(tmp_path: Path) -> None:
+def test_nat_or_opencode_backed_launch_blocks_without_launch_context(tmp_path: Path) -> None:
     artifact_root = tmp_path / "artifacts" / "discovery"
     output_root = artifact_root / "nat-block"
     marker = tmp_path / "nat_spawned"
@@ -384,7 +384,7 @@ def test_nat_or_opencode_backed_launch_blocks_without_phase1_context(tmp_path: P
 
     assert state.execution_status == "failed"
     assert state.blocked_reason is not None
-    assert state.blocked_reason["axis"] == "phase1_readiness"
+    assert state.blocked_reason["axis"] == "launch_readiness"
     assert not marker.exists()
 
 

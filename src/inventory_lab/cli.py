@@ -812,8 +812,7 @@ def discover_trainable_checkpoint(
         typer.Option(
             "--training-experiment",
             help=(
-                "Training experiment YAML. Defaults to target.experiment from the "
-                "discovery config."
+                "Training experiment YAML. Defaults to target.experiment from the discovery config."
             ),
             exists=True,
             readable=True,

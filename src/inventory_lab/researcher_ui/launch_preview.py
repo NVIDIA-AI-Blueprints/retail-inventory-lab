@@ -376,7 +376,7 @@ class ConfigValidationPreview:
 class IdeaSelectionEvent:
     """Non-interactive UI idea-selection payload for plan-candidates previews.
 
-    Phase 1 defines the event shape and feeds selected IDs into preview
+    Launch-preview selection controls define the event shape and feed selected IDs into preview
     rendering. Persisting this payload belongs to the durable runner phase.
     """
 

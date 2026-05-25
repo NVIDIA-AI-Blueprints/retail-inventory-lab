@@ -51,8 +51,8 @@ from inventory_lab.researcher_ui.discovery_console import (
     ConsoleStepLaunchSpec,
     StepBlueprint,
     StepContext,
-    build_phase4_step_launch_spec,
-    phase4_console_blueprints,
+    build_discovery_console_step_launch_spec,
+    full_console_blueprints,
 )
 from inventory_lab.researcher_ui.step_runner import (
     StepRunHandle,
@@ -427,7 +427,7 @@ def run_or_cancel_discovery_step(
         human_accepted_confirmed="accepted_confirmed" in _selected_strings(human_confirm),
     )
     if spec is None:
-        return dbc.Alert(f"Unknown Phase 4 console step: {step_id}", color="danger")
+        return dbc.Alert(f"Unknown discovery console step: {step_id}", color="danger")
     runner = StepRunner(run.path.parent)
     active_state = _matching_step_state(runner, spec.preview)
     if action == "discovery-step-cancel":
@@ -623,7 +623,7 @@ def _render_discovery_console(
             human_accepted_confirmed=human_accepted_confirmed,
         ),
     ]
-    grouped = _phase4_specs_by_workflow(
+    grouped = _console_specs_by_workflow(
         run,
         selected_idea_ids=selected_idea_ids,
         selected_task_packet=selected_task,
@@ -2381,7 +2381,7 @@ def _workflow_title(workflow: str) -> str:
     }.get(workflow, workflow.replace("_", " ").title())
 
 
-def _phase4_specs_by_workflow(
+def _console_specs_by_workflow(
     run: ArtifactRun,
     *,
     selected_idea_ids: tuple[str, ...],
@@ -2398,7 +2398,7 @@ def _phase4_specs_by_workflow(
     human_accepted_confirmed: bool,
 ) -> dict[str, list[ConsoleStepLaunchSpec]]:
     specs: dict[str, list[ConsoleStepLaunchSpec]] = {}
-    for blueprint in phase4_console_blueprints():
+    for blueprint in full_console_blueprints():
         spec = _build_console_step_spec(
             run,
             blueprint.step_id,
@@ -2438,7 +2438,7 @@ def _build_console_step_spec(
     human_accepted_confirmed: bool,
 ) -> ConsoleStepLaunchSpec | None:
     try:
-        blueprint = next(step for step in phase4_console_blueprints() if step.step_id == step_id)
+        blueprint = next(step for step in full_console_blueprints() if step.step_id == step_id)
     except StopIteration:
         return None
     context = StepContext(
@@ -2449,7 +2449,7 @@ def _build_console_step_spec(
         candidate_node_id=selected_candidate_node,
     )
     decision = human_decision if human_decision in {"accepted", "rejected"} else None
-    return build_phase4_step_launch_spec(
+    return build_discovery_console_step_launch_spec(
         blueprint,
         context,
         selected_idea_ids=selected_idea_ids,

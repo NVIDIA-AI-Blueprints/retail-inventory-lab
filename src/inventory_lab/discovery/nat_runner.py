@@ -29,7 +29,7 @@ from .nat_tools import (
     nat_trace_log_path,
     validate_nat_permissions,
 )
-from .seed_visibility import find_seed_id_leaks
+from .seed_visibility import find_seed_id_leaks, redact_seed_id_tokens
 
 
 class NatWorkflowExecutionError(RuntimeError):
@@ -159,7 +159,10 @@ class NatWorkflowExecutor:
         if completed.returncode != 0:
             stderr = completed.stderr.strip()
             stdout = completed.stdout.strip()
-            details = stderr or stdout or f"exit code {completed.returncode}"
+            details = _redact_hidden_seed_diagnostics(
+                stderr or stdout or f"exit code {completed.returncode}",
+                hidden_seed_ids or [],
+            )
             raise NatWorkflowExecutionError(
                 f"NAT workflow failed for {workflow_config_path}: {details}"
             )
@@ -779,6 +782,15 @@ def _scan_paths_for_seed_leaks(paths: list[Path], *, hidden_seed_ids: list[int])
             raise NatWorkflowExecutionError(
                 f"NAT artifact failed hidden seed redaction check: {path}"
             )
+
+
+def _redact_hidden_seed_diagnostics(text: str, hidden_seed_ids: list[int]) -> str:
+    redacted = redact_seed_id_tokens(text, hidden_seed_ids)
+    for seed_id in hidden_seed_ids:
+        redacted = redacted.replace(str(seed_id), "[REDACTED_HIDDEN_PROMOTION_SEED]")
+    redacted = redacted.replace("hidden_promotion", "[REDACTED_HIDDEN_PATH]")
+    redacted = redacted.replace("hidden_stress", "[REDACTED_HIDDEN_PATH]")
+    return redacted
 
 
 __all__ = [

@@ -39,8 +39,12 @@ from .models import (
 )
 from .opencode_contract import (
     OPENCODE_CANDIDATE_METADATA_PATH,
+    OPENCODE_CANDIDATE_MODULE_PATH,
+    OPENCODE_FILE_HASH_MANIFEST_PATH,
     OPENCODE_METADATA_TEMPLATE_PATH,
+    OPENCODE_NOTES_PATH,
     OPENCODE_PROMPT_PATH,
+    OPENCODE_RUN_LOG_PATH,
     OPENCODE_TASK_PACKET_PATH,
     missing_opencode_prompt_contract_tokens,
 )
@@ -283,13 +287,19 @@ def run_opencode_harness(
             config,
         )
         _validate_prompt_text_contract(prompt_text)
-        env, credential_values = _build_opencode_env(config, run_dir, root)
+        env, credential_values = _build_opencode_env(
+            config,
+            run_dir,
+            root,
+            workspace_path=workspace_path,
+        )
         workspace_path.mkdir(parents=True, exist_ok=True)
         _materialize_workspace_inputs(
             manifest=manifest,
             task_packet=task_packet,
             prompt_text=prompt_text,
             workspace_path=workspace_path,
+            repo_root=root,
             hidden_seed_ids=hidden_seed_ids,
             credential_values=credential_values,
             credential_env_var=config.credential_env_var,
@@ -877,6 +887,7 @@ def _materialize_workspace_inputs(
     task_packet: CodingTaskPacket,
     prompt_text: str,
     workspace_path: Path,
+    repo_root: Path,
     hidden_seed_ids: Iterable[int],
     credential_values: Sequence[str],
     credential_env_var: str | None,
@@ -896,7 +907,11 @@ def _materialize_workspace_inputs(
             sort_keys=True,
         )
         + "\n",
-        OPENCODE_PROJECT_CONFIG_PATH: _opencode_project_config(credential_env_var),
+        OPENCODE_PROJECT_CONFIG_PATH: _opencode_project_config(
+            credential_env_var,
+            workspace_path=workspace_path,
+            repo_root=repo_root,
+        ),
     }
     for path, content in scaffold_files.items():
         _validate_relative_output_path(path, "scaffold_files")
@@ -938,7 +953,12 @@ def _workspace_input_hashes(
     return hashes
 
 
-def _opencode_project_config(credential_env_var: str | None) -> str:
+def _opencode_project_config(
+    credential_env_var: str | None,
+    *,
+    workspace_path: Path,
+    repo_root: Path,
+) -> str:
     model_id = OPENCODE_REQUIRED_CODING_PROFILE.split("/", 1)[1]
     resolved_credential_env_var = credential_env_var or "inf_key"
     payload = {
@@ -960,7 +980,7 @@ def _opencode_project_config(credential_env_var: str | None) -> str:
                 },
             }
         },
-        "permission": _opencode_permission_config(),
+        "permission": _opencode_permission_config(workspace_path, repo_root=repo_root),
         "mcp": {},
         "plugin": [],
         "share": "disabled",
@@ -968,28 +988,54 @@ def _opencode_project_config(credential_env_var: str | None) -> str:
     return json.dumps(payload, indent=2, sort_keys=True) + "\n"
 
 
-def _opencode_permission_config() -> dict[str, Any]:
+def _opencode_permission_config(workspace_path: Path, *, repo_root: Path) -> dict[str, Any]:
     config: dict[str, Any] = {
         "edit": "allow",
-        "glob": "allow",
-        "grep": "allow",
-        "list": "allow",
-        "read": {
-            "*": "allow",
-            "*.env": "deny",
-            "*.env.*": "deny",
-            "*.env.example": "allow",
-        },
+        "glob": "deny",
+        "grep": "deny",
+        "list": "deny",
+        "read": _opencode_workspace_read_permissions(workspace_path, repo_root=repo_root),
     }
     for permission in sorted(_DENIED_OPENCODE_PERMISSIONS):
         config[permission] = "deny"
     return config
 
 
+def _opencode_workspace_read_permissions(
+    workspace_path: Path, *, repo_root: Path
+) -> dict[str, str]:
+    """Allow OpenCode to read only the controlled workspace contract files."""
+    readable_workspace_files = (
+        OPENCODE_TASK_PACKET_PATH,
+        OPENCODE_PROMPT_PATH,
+        OPENCODE_METADATA_TEMPLATE_PATH,
+        OPENCODE_PROJECT_CONFIG_PATH,
+        OPENCODE_CANDIDATE_MODULE_PATH,
+        OPENCODE_CANDIDATE_METADATA_PATH,
+        OPENCODE_NOTES_PATH,
+        OPENCODE_RUN_LOG_PATH,
+        OPENCODE_FILE_HASH_MANIFEST_PATH,
+    )
+    resolved_workspace = workspace_path.resolve()
+    permissions = {
+        "*": "deny",
+        "*.env": "deny",
+        "*.env.*": "deny",
+        "*.env.example": "deny",
+    }
+    for relative in readable_workspace_files:
+        permissions[relative] = "allow"
+        permissions[f"./{relative}"] = "allow"
+        permissions[(resolved_workspace / _relative_path(relative)).as_posix()] = "allow"
+    return permissions
+
+
 def _build_opencode_env(
     config: OpenCodeHarnessConfig,
     run_dir: Path,
     root: Path,
+    *,
+    workspace_path: Path,
 ) -> tuple[dict[str, str], tuple[str, ...]]:
     allowlist = set(config.env_allowlist)
     if config.credential_env_var:
@@ -1007,6 +1053,7 @@ def _build_opencode_env(
     home = config.opencode_home or run_dir / "opencode_home"
     home.mkdir(parents=True, exist_ok=True)
     env["HOME"] = str(home)
+    env["GIT_CEILING_DIRECTORIES"] = str(workspace_path.parent.resolve())
     credential_values = (credential_value,) if credential_value else ()
     return env, credential_values
 

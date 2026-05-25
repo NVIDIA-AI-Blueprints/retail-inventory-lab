@@ -381,6 +381,140 @@ class CandidatePolicy:
     assert sim_import_result.findings[0].category == "semantic_drift"
 
 
+def test_static_scan_allows_optional_tensor_guards_and_metadata_checks(
+    tmp_path: Path,
+) -> None:
+    safe_dir = tmp_path / "safe"
+    risky_dir = tmp_path / "risky"
+    risky_membership_dir = tmp_path / "risky_membership"
+    safe_dir.mkdir()
+    risky_dir.mkdir()
+    risky_membership_dir.mkdir()
+    safe_candidate = _candidate_file(
+        safe_dir,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        features = observation
+        if isinstance(observation, dict):
+            for name in ("features", "inventory"):
+                if name in observation:
+                    value = observation[name]
+                    if torch.is_tensor(value):
+                        features = value
+            if "features" in observation.keys():
+                value = observation["features"]
+                if torch.is_tensor(value):
+                    features = value
+        if features is None:
+            return torch.zeros(
+                1,
+                context.action_dim,
+                dtype=torch.float32,
+            )
+        if features is not None and features.dim() >= 2:
+            width = features.shape[1]
+        else:
+            width = context.action_dim
+        if features.shape[0] > 0 and features.numel() >= width:
+            return torch.zeros(
+                features.shape[0],
+                context.action_dim,
+                dtype=torch.float32,
+                device=features.device,
+            )
+        return torch.zeros(
+            features.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=features.device,
+        )
+""",
+    )
+    risky_candidate = _candidate_file(
+        risky_dir,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        if observation.sum() > 0:
+            return torch.ones(
+                observation.shape[0],
+                context.action_dim,
+                dtype=torch.float32,
+                device=observation.device,
+            )
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+    )
+    risky_membership_candidate = _candidate_file(
+        risky_membership_dir,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        candidates = [observation]
+        if observation in candidates:
+            return torch.ones(
+                observation.shape[0],
+                context.action_dim,
+                dtype=torch.float32,
+                device=observation.device,
+            )
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+    )
+    candidate_config = DiscoveryCandidateConfig(
+        family="direct_policy",
+        representations=["direct_policy"],
+        action_shape="(B, 37)",
+        allowed_imports=["torch"],
+        mutation_scope=["candidate_policy"],
+    )
+
+    safe_result = scan_candidate_file(safe_candidate, candidate_config)
+    risky_result = scan_candidate_file(risky_candidate, candidate_config)
+    risky_membership_result = scan_candidate_file(risky_membership_candidate, candidate_config)
+
+    assert safe_result.passed, safe_result.failure_reason()
+    assert not risky_result.passed
+    assert risky_result.findings[0].category == "static_check_failed"
+    assert not risky_membership_result.passed
+    assert risky_membership_result.findings[0].category == "static_check_failed"
+
+
 def test_static_scan_rejects_neural_label_on_constant_template(tmp_path: Path) -> None:
     metadata = _default_candidate_metadata()
     metadata.update(

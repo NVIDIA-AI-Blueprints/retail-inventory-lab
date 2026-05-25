@@ -12,12 +12,12 @@ from inventory_lab.discovery.artifacts import DiscoveryArtifactStore
 from inventory_lab.discovery.ideas import create_idea_record, write_idea_records
 from inventory_lab.researcher_ui.discovery_console import (
     StepContext,
-    build_phase3_step_launch_spec,
-    build_phase4_step_launch_spec,
-    phase3_console_blueprints,
-    phase4_console_blueprints,
+    build_discovery_console_step_launch_spec,
+    build_smoke_and_ts1_step_launch_spec,
+    full_console_blueprints,
     promotion_candidate_node_id_for_preview,
     resolve_step_readiness,
+    smoke_and_ts1_console_blueprints,
     validate_command_outputs,
     validate_idea_selection_event,
     validate_output_check,
@@ -76,7 +76,7 @@ def _write_discovery_config(tmp_path: Path) -> Path:
     _write_seed_bundle(promotion, split="promotion", visible=False)
 
     config = {
-        "name": "phase1_console_unit",
+        "name": "console_unit",
         "schema_version": 1,
         "artifact_root": str(tmp_path / "discovery"),
         "trusted_external_artifact_store": True,
@@ -363,16 +363,16 @@ def test_explicit_idea_selection_preview_is_non_interactive(tmp_path: Path) -> N
     assert preview.dry_run_status == "passed"
 
 
-def test_phase3_blueprints_are_limited_to_smoke_and_ts1_step_through() -> None:
-    blueprints = phase3_console_blueprints()
+def test_smoke_ts1_blueprints_are_limited_to_smoke_and_ts1_step_through() -> None:
+    blueprints = smoke_and_ts1_console_blueprints()
 
     assert {blueprint.workflow for blueprint in blueprints} == {"smoke", "ts1_step_through"}
     assert "ts1-one-click-runner" not in {blueprint.step_id for blueprint in blueprints}
     assert "promotion-build-package" not in {blueprint.step_id for blueprint in blueprints}
 
 
-def test_phase4_blueprints_include_runner_ts2_and_promotion_cards() -> None:
-    blueprints = phase4_console_blueprints()
+def test_full_console_blueprints_include_runner_ts2_and_promotion_cards() -> None:
+    blueprints = full_console_blueprints()
     step_ids = {blueprint.step_id for blueprint in blueprints}
 
     assert {
@@ -389,11 +389,11 @@ def test_phase4_blueprints_include_runner_ts2_and_promotion_cards() -> None:
     assert "promotion-build-package" in step_ids
 
 
-def test_phase4_trainable_checkpoint_preview_is_stage_pinned(tmp_path: Path) -> None:
+def test_full_console_trainable_checkpoint_preview_is_stage_pinned(tmp_path: Path) -> None:
     config_path = _write_discovery_config(tmp_path)
-    run_dir = tmp_path / "discovery" / "phase4-trainable"
+    run_dir = tmp_path / "discovery" / "console-trainable"
 
-    spec = build_phase4_step_launch_spec(
+    spec = build_discovery_console_step_launch_spec(
         "ts1-trainable-checkpoint",
         _context(run_dir, config_path),
         training_experiment=TS1_EXPERIMENT,
@@ -433,18 +433,18 @@ def test_trainable_checkpoint_command_outputs_validate_typed_artifacts(tmp_path:
     assert all(check.status == "passed" for check in checks)
 
 
-def test_phase4_discover_run_omits_config_defaults_until_overridden(
+def test_discover_run_omits_config_defaults_until_overridden(
     tmp_path: Path,
 ) -> None:
     config_path = _write_discovery_config(tmp_path)
-    run_dir = tmp_path / "discovery" / "phase4-runner"
+    run_dir = tmp_path / "discovery" / "console-runner"
     run_dir.mkdir(parents=True)
 
-    default_spec = build_phase4_step_launch_spec(
+    default_spec = build_discovery_console_step_launch_spec(
         "ts1-one-click-runner",
         _context(run_dir, config_path),
     )
-    override_spec = build_phase4_step_launch_spec(
+    override_spec = build_discovery_console_step_launch_spec(
         "ts1-one-click-runner",
         _context(run_dir, config_path),
         runner_gate="ts1_search_ranking",
@@ -465,15 +465,15 @@ def test_phase4_discover_run_omits_config_defaults_until_overridden(
     assert override_spec.preview.command_preview[-3:-1] == ("--gate", "ts1_search_ranking")
 
 
-def test_phase4_ts2_stress_preview_is_pinned_to_single_gate(tmp_path: Path) -> None:
+def test_ts2_stress_preview_is_pinned_to_single_gate(tmp_path: Path) -> None:
     config_path = _write_discovery_config(tmp_path)
-    run_dir = tmp_path / "discovery" / "phase4-ts2"
+    run_dir = tmp_path / "discovery" / "console-ts2"
     _write_json(
         run_dir / "candidate_store.json",
         [{"node_id": "node_ts2", "status": "passed", "candidate_ref": "builtin:no_order"}],
     )
 
-    spec = build_phase4_step_launch_spec(
+    spec = build_discovery_console_step_launch_spec(
         "ts2-stress-evaluate",
         _context(run_dir, config_path, candidate_node_id="node_ts2"),
         candidate_node_id="node_ts2",
@@ -486,12 +486,12 @@ def test_phase4_ts2_stress_preview_is_pinned_to_single_gate(tmp_path: Path) -> N
     assert "builtin:no_order" in spec.preview.command_preview
 
 
-def test_phase4_held_out_promotion_run_is_pinned_and_redacted(tmp_path: Path) -> None:
+def test_held_out_promotion_run_is_pinned_and_redacted(tmp_path: Path) -> None:
     config_path = _write_discovery_config(tmp_path)
-    run_dir = tmp_path / "discovery" / "phase4-held-out"
+    run_dir = tmp_path / "discovery" / "console-held-out"
     run_dir.mkdir(parents=True)
 
-    spec = build_phase4_step_launch_spec(
+    spec = build_discovery_console_step_launch_spec(
         "promotion-held-out-run",
         _context(run_dir, config_path, candidate_node_id="node_promote"),
         candidate_node_id="node_promote",
@@ -505,15 +505,15 @@ def test_phase4_held_out_promotion_run_is_pinned_and_redacted(tmp_path: Path) ->
     assert spec.preview.leak_scan_status == "passed"
 
 
-def test_phase3_plan_candidates_spec_uses_explicit_noninteractive_selection(
+def test_smoke_ts1_plan_candidates_spec_uses_explicit_noninteractive_selection(
     tmp_path: Path,
 ) -> None:
     config_path = _write_discovery_config(tmp_path)
-    run_dir = tmp_path / "discovery" / "phase3-plan"
+    run_dir = tmp_path / "discovery" / "smoke-ts1-plan"
     _write_ts1_baseline(run_dir)
     _write_valid_ideas(run_dir, ["idea_alpha", "idea_beta"])
 
-    spec = build_phase3_step_launch_spec(
+    spec = build_smoke_and_ts1_step_launch_spec(
         "ts1-plan-candidates",
         _context(run_dir, config_path),
         selected_idea_ids=("idea_alpha", "idea_beta"),
@@ -532,14 +532,14 @@ def test_phase3_plan_candidates_spec_uses_explicit_noninteractive_selection(
     assert spec.selection_events
 
 
-def test_phase3_implement_candidate_requires_explicit_task_packet_selection(
+def test_smoke_ts1_implement_candidate_requires_explicit_task_packet_selection(
     tmp_path: Path,
 ) -> None:
     config_path = _write_discovery_config(tmp_path)
-    run_dir = tmp_path / "discovery" / "phase3-implement"
+    run_dir = tmp_path / "discovery" / "smoke-ts1-implement"
     run_dir.mkdir(parents=True)
 
-    spec = build_phase3_step_launch_spec(
+    spec = build_smoke_and_ts1_step_launch_spec(
         "ts1-implement-candidate",
         _context(run_dir, config_path),
     )
@@ -619,13 +619,13 @@ def test_blocked_champion_review_surfaces_package_status_and_blockers(
     assert "hidden_seed_leak" not in _finding_codes(check)
 
 
-def test_phase4_promotion_package_uses_resolver_candidate_and_allow_blocked(
+def test_promotion_package_uses_resolver_candidate_and_allow_blocked(
     tmp_path: Path,
 ) -> None:
     config_path = _write_discovery_config(tmp_path)
     run_dir = _write_promotion_ready_run(tmp_path, config_path)
 
-    spec = build_phase4_step_launch_spec(
+    spec = build_discovery_console_step_launch_spec(
         "promotion-build-package",
         _context(run_dir, config_path),
     )
@@ -642,13 +642,13 @@ def test_phase4_promotion_package_uses_resolver_candidate_and_allow_blocked(
     )
 
 
-def test_phase4_human_acceptance_requires_confirmation_and_audit_fields(
+def test_human_acceptance_requires_confirmation_and_audit_fields(
     tmp_path: Path,
 ) -> None:
     config_path = _write_discovery_config(tmp_path)
     run_dir = _write_promotion_ready_run(tmp_path, config_path)
 
-    blocked = build_phase4_step_launch_spec(
+    blocked = build_discovery_console_step_launch_spec(
         "promotion-human-decision",
         _context(run_dir, config_path),
         human_decision="accepted",
@@ -656,7 +656,7 @@ def test_phase4_human_acceptance_requires_confirmation_and_audit_fields(
         human_rationale="Held-out evidence reviewed.",
         human_accepted_confirmed=False,
     )
-    confirmed = build_phase4_step_launch_spec(
+    confirmed = build_discovery_console_step_launch_spec(
         "promotion-human-decision",
         _context(run_dir, config_path),
         human_decision="accepted",

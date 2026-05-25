@@ -68,8 +68,9 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     assert packet.baseline_pack_id == "baseline_pack_001"
     assert packet.allowed_mutation_surface == ["candidate_policy", "candidate_config"]
     assert packet.candidate_api_contract["action_shape"] == "(B, 37)"
-    assert "raw_representation outputs are evaluator-decoded" in (
-        packet.candidate_api_contract["return_tensor"]
+    assert (
+        "raw_representation outputs are evaluator-decoded"
+        in (packet.candidate_api_contract["return_tensor"])
     )
     assert packet.candidate_metadata_template["mdp_declaration"]["objective_function"] == {
         "training_proxy": None,
@@ -102,6 +103,7 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     assert "`task_packet.json`" in prompt_markdown
     assert "`candidate_metadata_template.json`" in prompt_markdown
     assert "act(observation, context)" in prompt_markdown
+    assert "torch.nn.Module-backed" in prompt_markdown
     assert "per-environment Python loops" in prompt_markdown
     assert "do not write nested candidate artifact paths" in prompt_markdown
     assert prompt_metadata["prompt_hash"] == packet.prompt_hash
@@ -161,6 +163,7 @@ def test_task_packet_preserves_neural_representation_contract(
     assert template["uses_observation"] is True
     assert template["action_decoder"] == "evaluator_owned_nonnegativity_decode"
     assert template["feature_contract"]["message_passing"] is True
+    assert "torch.nn.Module-backed" in bundle.prompt_path.read_text(encoding="utf-8")
     assert template["mdp_declaration"]["state_variables"]["reads"] == [
         "on-hand inventory I[n,k]",
         "pipeline inventory P[e,k,tau]",

@@ -107,6 +107,19 @@ _FORBIDDEN_CALL_NAMES = frozenset(
     }
 )
 _TENSOR_TO_PYTHON_NAMES = frozenset({"bool", "int", "float", "list", "tuple"})
+_MAPPING_GUARD_TYPE_NAMES = frozenset(
+    {
+        "abc.Mapping",
+        "abc.MutableMapping",
+        "collections.abc.Mapping",
+        "collections.abc.MutableMapping",
+        "dict",
+        "Mapping",
+        "MutableMapping",
+        "typing.Mapping",
+        "typing.MutableMapping",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -222,19 +235,7 @@ def scan_candidate_file(
                 )
             continue
 
-        if isinstance(node, ast.If | ast.While | ast.Assert) and _is_tensor_expression(
-            node.test, tensor_context
-        ):
-            findings.append(
-                StaticFinding(
-                    category="static_check_failed",
-                    message=(
-                        "static host-synchronization risk: tensor value used as a "
-                        "Python truth value"
-                    ),
-                    line=node.lineno,
-                )
-            )
+    _check_tensor_truthiness(tree, tensor_context, findings)
 
     return StaticScanResult(passed=not findings, findings=findings)
 
@@ -620,6 +621,74 @@ def _collect_tensor_context(tree: ast.AST) -> _TensorContext:
     return context
 
 
+def _check_tensor_truthiness(
+    tree: ast.AST,
+    tensor_context: _TensorContext,
+    findings: list[StaticFinding],
+) -> None:
+    _TensorTruthinessVisitor(tensor_context=tensor_context, findings=findings).visit(tree)
+
+
+class _TensorTruthinessVisitor(ast.NodeVisitor):
+    def __init__(
+        self,
+        *,
+        tensor_context: _TensorContext,
+        findings: list[StaticFinding],
+    ) -> None:
+        self._tensor_context = tensor_context
+        self._findings = findings
+        self._mapping_names: frozenset[str] = frozenset()
+
+    def visit_If(self, node: ast.If) -> None:
+        self._check_test(node.test, node.lineno)
+        base_mapping_names = self._mapping_names
+        body_mapping_names = base_mapping_names | _mapping_guard_names_for_truthy_branch(node.test)
+        orelse_mapping_names = base_mapping_names | _mapping_guard_names_for_falsy_branch(node.test)
+        self._visit_with_mapping_names(node.body, body_mapping_names)
+        self._visit_with_mapping_names(node.orelse, orelse_mapping_names)
+
+    def visit_While(self, node: ast.While) -> None:
+        self._check_test(node.test, node.lineno)
+        base_mapping_names = self._mapping_names
+        body_mapping_names = base_mapping_names | _mapping_guard_names_for_truthy_branch(node.test)
+        self._visit_with_mapping_names(node.body, body_mapping_names)
+        self._visit_with_mapping_names(node.orelse, base_mapping_names)
+
+    def visit_Assert(self, node: ast.Assert) -> None:
+        self._check_test(node.test, node.lineno)
+
+    def _check_test(self, test: ast.AST, line: int | None) -> None:
+        if not _is_tensor_truthiness_test(
+            test,
+            self._tensor_context,
+            self._mapping_names,
+        ):
+            return
+        self._findings.append(
+            StaticFinding(
+                category="static_check_failed",
+                message=(
+                    "static host-synchronization risk: tensor value used as a Python truth value"
+                ),
+                line=line,
+            )
+        )
+
+    def _visit_with_mapping_names(
+        self,
+        statements: list[ast.stmt],
+        mapping_names: frozenset[str],
+    ) -> None:
+        previous_mapping_names = self._mapping_names
+        self._mapping_names = mapping_names
+        try:
+            for statement in statements:
+                self.visit(statement)
+        finally:
+            self._mapping_names = previous_mapping_names
+
+
 def _is_tensor_expression(node: ast.AST | None, context: _TensorContext) -> bool:
     if node is None:
         return False
@@ -655,6 +724,160 @@ def _is_tensor_expression(node: ast.AST | None, context: _TensorContext) -> bool
             if _is_tensor_expression(func.value, context):
                 return func.attr not in _TENSOR_METADATA_METHODS
     return False
+
+
+def _is_tensor_truthiness_test(
+    node: ast.AST | None,
+    context: _TensorContext,
+    mapping_names: frozenset[str],
+) -> bool:
+    if node is None:
+        return False
+    if isinstance(node, ast.BoolOp):
+        if isinstance(node.op, ast.And):
+            scoped_mapping_names = mapping_names
+            for value in node.values:
+                if _is_tensor_truthiness_test(value, context, scoped_mapping_names):
+                    return True
+                scoped_mapping_names = (
+                    scoped_mapping_names | _mapping_guard_names_for_truthy_branch(value)
+                )
+            return False
+        return any(
+            _is_tensor_truthiness_test(value, context, mapping_names) for value in node.values
+        )
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        return _is_tensor_truthiness_test(node.operand, context, mapping_names)
+    if isinstance(node, ast.Compare):
+        return _is_tensor_value_comparison(node, context, mapping_names)
+    if _is_tensor_metadata_expression(node, context):
+        return False
+    return _is_tensor_expression(node, context)
+
+
+def _is_tensor_value_comparison(
+    node: ast.Compare,
+    context: _TensorContext,
+    mapping_names: frozenset[str],
+) -> bool:
+    operands = [node.left, *node.comparators]
+    for index, operator in enumerate(node.ops):
+        if isinstance(operator, ast.Is | ast.IsNot):
+            continue
+        if isinstance(operator, ast.In | ast.NotIn):
+            left = operands[index]
+            right = operands[index + 1]
+            if _is_tensor_value_operand(left, context):
+                return True
+            if _is_known_mapping_membership_container(right, mapping_names):
+                continue
+            if _is_tensor_value_operand(right, context):
+                return True
+            continue
+        if _is_tensor_value_operand(operands[index], context) or _is_tensor_value_operand(
+            operands[index + 1], context
+        ):
+            return True
+    return False
+
+
+def _is_known_mapping_membership_container(
+    node: ast.AST,
+    mapping_names: frozenset[str],
+) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id in mapping_names
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        return node.func.attr == "keys" and _is_known_mapping_membership_container(
+            node.func.value,
+            mapping_names,
+        )
+    return False
+
+
+def _mapping_guard_names_for_truthy_branch(node: ast.AST | None) -> frozenset[str]:
+    if node is None:
+        return frozenset()
+    if guarded_name := _mapping_isinstance_guard_name(node):
+        return frozenset({guarded_name})
+    if isinstance(node, ast.BoolOp):
+        if isinstance(node.op, ast.And):
+            names: set[str] = set()
+            for value in node.values:
+                names.update(_mapping_guard_names_for_truthy_branch(value))
+            return frozenset(names)
+        if not node.values:
+            return frozenset()
+        guaranteed_names = set(_mapping_guard_names_for_truthy_branch(node.values[0]))
+        for value in node.values[1:]:
+            guaranteed_names.intersection_update(_mapping_guard_names_for_truthy_branch(value))
+        return frozenset(guaranteed_names)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        return _mapping_guard_names_for_falsy_branch(node.operand)
+    return frozenset()
+
+
+def _mapping_guard_names_for_falsy_branch(node: ast.AST | None) -> frozenset[str]:
+    if node is None:
+        return frozenset()
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        return _mapping_guard_names_for_truthy_branch(node.operand)
+    if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+        names: set[str] = set()
+        for value in node.values:
+            names.update(_mapping_guard_names_for_falsy_branch(value))
+        return frozenset(names)
+    return frozenset()
+
+
+def _mapping_isinstance_guard_name(node: ast.AST) -> str | None:
+    if not isinstance(node, ast.Call):
+        return None
+    if not isinstance(node.func, ast.Name) or node.func.id != "isinstance":
+        return None
+    if len(node.args) < 2 or not isinstance(node.args[0], ast.Name):
+        return None
+    if not _is_mapping_type_expression(node.args[1]):
+        return None
+    return node.args[0].id
+
+
+def _is_mapping_type_expression(node: ast.AST) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id in _MAPPING_GUARD_TYPE_NAMES
+    if isinstance(node, ast.Attribute):
+        return (_dotted_name(node) or "") in _MAPPING_GUARD_TYPE_NAMES
+    if isinstance(node, ast.Tuple | ast.List):
+        return any(_is_mapping_type_expression(elt) for elt in node.elts)
+    return False
+
+
+def _is_tensor_value_operand(node: ast.AST, context: _TensorContext) -> bool:
+    if _is_none_literal(node) or _is_tensor_metadata_expression(node, context):
+        return False
+    return _is_tensor_expression(node, context)
+
+
+def _is_tensor_metadata_expression(node: ast.AST | None, context: _TensorContext) -> bool:
+    if node is None:
+        return False
+    if isinstance(node, ast.Subscript):
+        return _is_tensor_metadata_expression(node.value, context)
+    if isinstance(node, ast.Attribute):
+        return node.attr == "shape" and _is_tensor_expression(node.value, context)
+    if isinstance(node, ast.Call):
+        func = node.func
+        if isinstance(func, ast.Attribute):
+            if func.attr == "is_tensor" and _is_torch_namespace(func.value, context):
+                return True
+            return func.attr in _TENSOR_METADATA_METHODS and _is_tensor_expression(
+                func.value, context
+            )
+    return False
+
+
+def _is_none_literal(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and node.value is None
 
 
 def _is_tensor_annotation(annotation: ast.AST | None) -> bool:

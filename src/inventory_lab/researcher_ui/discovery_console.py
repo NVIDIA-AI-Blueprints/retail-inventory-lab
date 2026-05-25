@@ -162,8 +162,8 @@ _DEFAULT_WORKFLOW_CONFIGS: dict[CommandKind, Path] = {
 }
 _PROMOTION_READY_STATUSES = {"needs_human_review"}
 _PROMOTION_BLOCKED_STATUSES = {"blocked"}
-PHASE3_WORKFLOWS: frozenset[BlueprintWorkflow] = frozenset({"smoke", "ts1_step_through"})
-PHASE4_WORKFLOWS: frozenset[BlueprintWorkflow] = frozenset(
+SMOKE_TS1_WORKFLOWS: frozenset[BlueprintWorkflow] = frozenset({"smoke", "ts1_step_through"})
+FULL_CONSOLE_WORKFLOWS: frozenset[BlueprintWorkflow] = frozenset(
     {
         "smoke",
         "ts1_step_through",
@@ -561,25 +561,25 @@ def blueprint_by_id(step_id: str) -> StepBlueprint:
     raise KeyError(f"unknown discovery console step: {step_id}")
 
 
-def phase3_console_blueprints() -> tuple[StepBlueprint, ...]:
-    """Return only the smoke and TS1 step-through cards enabled in Phase 3."""
+def smoke_and_ts1_console_blueprints() -> tuple[StepBlueprint, ...]:
+    """Return the smoke and TS1 step-through cards."""
     return tuple(
         blueprint
         for blueprint in DISCOVERY_CONSOLE_BLUEPRINTS
-        if blueprint.workflow in PHASE3_WORKFLOWS
+        if blueprint.workflow in SMOKE_TS1_WORKFLOWS
     )
 
 
-def phase4_console_blueprints() -> tuple[StepBlueprint, ...]:
-    """Return all Phase 4-enabled console cards."""
+def full_console_blueprints() -> tuple[StepBlueprint, ...]:
+    """Return all discovery console cards."""
     return tuple(
         blueprint
         for blueprint in DISCOVERY_CONSOLE_BLUEPRINTS
-        if blueprint.workflow in PHASE4_WORKFLOWS
+        if blueprint.workflow in FULL_CONSOLE_WORKFLOWS
     )
 
 
-def build_phase3_step_launch_spec(
+def build_smoke_and_ts1_step_launch_spec(
     blueprint: str | StepBlueprint,
     context: StepContext,
     *,
@@ -594,10 +594,10 @@ def build_phase3_step_launch_spec(
     readiness to ``StepRunner`` after explicit approval.
     """
     step = blueprint_by_id(blueprint) if isinstance(blueprint, str) else blueprint
-    if step.workflow not in PHASE3_WORKFLOWS:
-        raise ValueError(f"{step.step_id} is outside Phase 3 console scope")
+    if step.workflow not in SMOKE_TS1_WORKFLOWS:
+        raise ValueError(f"{step.step_id} is outside smoke/TS1 console scope")
 
-    base_context, selection_payloads = _phase3_context_with_controls(
+    base_context, selection_payloads = _base_context_with_controls(
         step,
         context,
         selected_idea_ids=selected_idea_ids,
@@ -605,7 +605,7 @@ def build_phase3_step_launch_spec(
         actor=actor,
     )
     readiness = resolve_step_readiness(step, base_context)
-    preview = _phase3_step_preview(step, base_context, task_packet=task_packet)
+    preview = _smoke_ts1_step_preview(step, base_context, task_packet=task_packet)
     return ConsoleStepLaunchSpec(
         blueprint=step,
         context=base_context,
@@ -615,7 +615,7 @@ def build_phase3_step_launch_spec(
     )
 
 
-def build_phase4_step_launch_spec(
+def build_discovery_console_step_launch_spec(
     blueprint: str | StepBlueprint,
     context: StepContext,
     *,
@@ -634,24 +634,24 @@ def build_phase4_step_launch_spec(
     human_accepted_confirmed: bool = False,
     actor: str = "local_user_or_service_identity",
 ) -> ConsoleStepLaunchSpec:
-    """Build a Phase 4 preview/readiness bundle for all enabled console cards."""
+    """Build a preview/readiness bundle for all discovery console cards."""
     step = blueprint_by_id(blueprint) if isinstance(blueprint, str) else blueprint
-    if step.workflow not in PHASE4_WORKFLOWS:
-        raise ValueError(f"{step.step_id} is outside Phase 4 console scope")
+    if step.workflow not in FULL_CONSOLE_WORKFLOWS:
+        raise ValueError(f"{step.step_id} is outside discovery console scope")
 
-    base_context, selection_payloads = _phase3_context_with_controls(
+    base_context, selection_payloads = _base_context_with_controls(
         step,
         context,
         selected_idea_ids=selected_idea_ids,
         task_packet=task_packet,
         actor=actor,
     )
-    base_context = _phase4_context_with_controls(
+    base_context = _promotion_context_with_controls(
         step,
         base_context,
         candidate_node_id=candidate_node_id,
     )
-    promotion_payloads = _phase4_selection_events(
+    promotion_payloads = _promotion_selection_events(
         step,
         base_context,
         decision=human_decision,
@@ -661,7 +661,7 @@ def build_phase4_step_launch_spec(
         actor=actor,
     )
     readiness = resolve_step_readiness(step, base_context)
-    preview = _phase4_step_preview(
+    preview = _discovery_console_step_preview(
         step,
         base_context,
         task_packet=task_packet,
@@ -685,7 +685,7 @@ def build_phase4_step_launch_spec(
     )
 
 
-def _phase3_context_with_controls(
+def _base_context_with_controls(
     step: StepBlueprint,
     context: StepContext,
     *,
@@ -737,7 +737,7 @@ def _phase3_context_with_controls(
     return next_context, tuple(selection_payloads)
 
 
-def _phase4_context_with_controls(
+def _promotion_context_with_controls(
     step: StepBlueprint,
     context: StepContext,
     *,
@@ -769,7 +769,7 @@ def _phase4_context_with_controls(
     )
 
 
-def _phase4_selection_events(
+def _promotion_selection_events(
     step: StepBlueprint,
     context: StepContext,
     *,
@@ -804,7 +804,7 @@ def _phase4_selection_events(
     return tuple(events)
 
 
-def _phase3_step_preview(
+def _smoke_ts1_step_preview(
     step: StepBlueprint,
     context: StepContext,
     *,
@@ -878,10 +878,10 @@ def _phase3_step_preview(
             all_evaluated=True,
             nat_workflow_config=workflow_config,
         )
-    return _missing_launch_preview(step, f"{step.step_id} is not launchable in Phase 3.")
+    return _missing_launch_preview(step, f"{step.step_id} is not launchable in smoke/TS1 scope.")
 
 
-def _phase4_step_preview(
+def _discovery_console_step_preview(
     step: StepBlueprint,
     context: StepContext,
     *,
@@ -897,8 +897,8 @@ def _phase4_step_preview(
     human_rationale: str,
     human_accepted_confirmed: bool,
 ) -> LaunchPreview:
-    if step.workflow in PHASE3_WORKFLOWS:
-        return _phase3_step_preview(step, context, task_packet=task_packet)
+    if step.workflow in SMOKE_TS1_WORKFLOWS:
+        return _smoke_ts1_step_preview(step, context, task_packet=task_packet)
     config_path = context.discovery_config_path
     run_dir = context.run_dir
     if run_dir is None:
@@ -996,7 +996,7 @@ def _phase4_step_preview(
             reviewer=human_reviewer,
             rationale=human_rationale,
         )
-    return _missing_launch_preview(step, f"{step.step_id} is not launchable in Phase 4.")
+    return _missing_launch_preview(step, f"{step.step_id} is not launchable in console scope.")
 
 
 def _missing_launch_preview(step: StepBlueprint, message: str) -> LaunchPreview:
@@ -1176,7 +1176,7 @@ def validate_command_outputs(
     command_kind: CommandKind,
     context: StepContext,
 ) -> tuple[OutputCheck, ...]:
-    """Validate the output checks declared in Phase 0 command metadata."""
+    """Validate the output checks declared in launch command metadata."""
     meta = command_meta_for(command_kind)
     return tuple(
         validate_output_check(check_id, context, command_kind=command_kind)
@@ -3826,8 +3826,8 @@ def _hidden_seed_leak_findings(path: Path, context: StepContext, kind: str) -> l
 
 __all__ = [
     "DISCOVERY_CONSOLE_BLUEPRINTS",
-    "PHASE3_WORKFLOWS",
-    "PHASE4_WORKFLOWS",
+    "FULL_CONSOLE_WORKFLOWS",
+    "SMOKE_TS1_WORKFLOWS",
     "ArtifactEvidence",
     "CheckFinding",
     "CheckStatus",
@@ -3840,16 +3840,16 @@ __all__ = [
     "StepContext",
     "StepReadiness",
     "blueprint_by_id",
-    "build_phase3_step_launch_spec",
-    "build_phase4_step_launch_spec",
-    "phase3_console_blueprints",
-    "phase4_console_blueprints",
+    "build_discovery_console_step_launch_spec",
+    "build_smoke_and_ts1_step_launch_spec",
+    "full_console_blueprints",
     "promotion_candidate_node_id_for_preview",
     "resolve_all_step_readiness",
     "resolve_input_check",
     "resolve_preflight_checks",
     "resolve_promotion_candidate_selection",
     "resolve_step_readiness",
+    "smoke_and_ts1_console_blueprints",
     "validate_command_outputs",
     "validate_idea_selection_event",
     "validate_output_check",

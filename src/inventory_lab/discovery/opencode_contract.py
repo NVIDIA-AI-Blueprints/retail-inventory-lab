@@ -6,6 +6,7 @@ import re
 
 OPENCODE_CANDIDATE_MODULE_PATH = "candidate.py"
 OPENCODE_CANDIDATE_METADATA_PATH = "candidate_metadata.json"
+OPENCODE_FORBIDDEN_GENERIC_OUTPUT_PATH = "output.json"
 OPENCODE_METADATA_TEMPLATE_PATH = "candidate_metadata_template.json"
 OPENCODE_PROMPT_PATH = "prompt.md"
 OPENCODE_RUN_LOG_PATH = "run/opencode.log"
@@ -20,6 +21,7 @@ OPENCODE_PROMPT_REQUIRED_TOKENS = (
     "candidate_metadata",
     OPENCODE_TASK_PACKET_PATH,
     OPENCODE_METADATA_TEMPLATE_PATH,
+    "torch.nn.module",
     "act(observation, context)",
     ".cpu()",
     ".numpy()",
@@ -188,6 +190,7 @@ __all__ = [
     "OPENCODE_CANDIDATE_METADATA_PATH",
     "OPENCODE_CANDIDATE_MODULE_PATH",
     "OPENCODE_FILE_HASH_MANIFEST_PATH",
+    "OPENCODE_FORBIDDEN_GENERIC_OUTPUT_PATH",
     "OPENCODE_METADATA_TEMPLATE_PATH",
     "OPENCODE_NOTES_PATH",
     "OPENCODE_PROMPT_PATH",

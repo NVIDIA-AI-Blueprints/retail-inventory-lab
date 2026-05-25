@@ -15,15 +15,27 @@ def test_find_seed_id_leaks_matches_structured_ints_and_standalone_tokens() -> N
     assert find_seed_id_leaks(value, [2101, 2202, 3303, 4404]) == [2101, 2202, 3303]
 
 
-def test_find_seed_id_leaks_ignores_hash_path_slug_and_float_digit_runs() -> None:
+def test_find_seed_id_leaks_rejects_separator_delimited_path_slug_and_query_tokens() -> None:
     value = {
         "hash": "abc2101def",
-        "path": "artifacts/discovery/run-2101/candidate_2202/score.json",
+        "path": "artifacts/discovery/hidden_promotion/run-2101/candidate_2202/score.json",
         "metric": "mean_total_cost=2101.0",
         "slug": "candidate_3303",
+        "query": "seed=4404",
     }
 
-    assert find_seed_id_leaks(value, [2101, 2202, 3303]) == []
+    assert find_seed_id_leaks(value, [2101, 2202, 3303, 4404]) == [2101, 2202, 3303, 4404]
+
+
+def test_find_seed_id_leaks_ignores_explicit_hash_fields_and_float_digit_runs() -> None:
+    value = {
+        "hash": "abc2101def",
+        "prompt_hash": "2202abcd",
+        "metric": "mean_total_cost=3303.0",
+        "metadata": {"file_hash": "4404abcd"},
+    }
+
+    assert find_seed_id_leaks(value, [2101, 2202, 3303, 4404]) == []
 
 
 def test_redact_seed_id_tokens_uses_same_standalone_matching_rules() -> None:
@@ -34,6 +46,6 @@ def test_redact_seed_id_tokens_uses_same_standalone_matching_rules() -> None:
     assert "candidate saw 2101" not in redacted
     assert "4404" not in redacted
     assert "abc2101def" in redacted
-    assert "hidden_2202" in redacted
+    assert "hidden_2202" not in redacted
     assert "3303.5" in redacted
-    assert redacted.count("[REDACTED_HIDDEN_PROMOTION_SEED]") == 2
+    assert redacted.count("[REDACTED_HIDDEN_PROMOTION_SEED]") == 3

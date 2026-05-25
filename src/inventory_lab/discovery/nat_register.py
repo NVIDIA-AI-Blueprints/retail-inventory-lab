@@ -11,6 +11,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
@@ -77,7 +78,11 @@ from .nat_tools import (
     resolve_hidden_seed_ids_for_nat_payload,
     write_nat_trace_record,
 )
-from .opencode_contract import candidate_artifact_output_dir, task_packet_expected_outputs
+from .opencode_contract import (
+    OPENCODE_FORBIDDEN_GENERIC_OUTPUT_PATH,
+    candidate_artifact_output_dir,
+    task_packet_expected_outputs,
+)
 from .opencode_harness import OpenCodeHarnessConfig, opencode_command_template_hash
 from .prompts import (
     candidate_api_contract,
@@ -86,7 +91,7 @@ from .prompts import (
     prompt_contract_refs,
     prompt_evaluation_plan,
 )
-from .seed_visibility import find_seed_id_leaks
+from .seed_visibility import find_seed_id_leaks, redact_seed_id_tokens
 from .selector import write_selector_decision
 
 logger = logging.getLogger(__name__)
@@ -112,6 +117,7 @@ _DEFAULT_NAT_PROMPT_METADATA_BUDGET = DiscoveryContextBudgetConfig(
 _FORBIDDEN_PROMPT_METADATA_CONTEXT_KEYS = frozenset(
     {"context", "idea_catalog", "candidate_evidence"}
 )
+_REDACTED_HIDDEN_PROMOTION_SEED = "[REDACTED_HIDDEN_PROMOTION_SEED]"
 
 
 class _StrictFunctionConfig(FunctionBaseConfig):
@@ -346,7 +352,7 @@ def _task_packet_from_nat_payload(
         "context_pack_ref": resolved_context_pack_ref,
         "context_pack_budget_report": resolved_context_pack_budget_report,
         "contract_refs": resolved_contract_refs,
-        "budget_report": dict(proposal.budget_report),
+        "budget_report": {},
         "human_approval_id": proposal.human_approval_id,
         "coding_agent_profile": proposal.coding_agent_profile,
         "repair_context": (
@@ -355,12 +361,7 @@ def _task_packet_from_nat_payload(
         "ablation_plan_id": proposal.ablation_plan_id,
         "combination_parent_ids": list(proposal.combination_parent_ids),
     }
-    if not task_packet_payload["budget_report"]:
-        task_packet_payload = _finalize_nat_task_packet_budget(task_packet_payload)
-    else:
-        hash_payload = dict(task_packet_payload)
-        hash_payload["task_packet_hash"] = "pending"
-        task_packet_payload["task_packet_hash"] = _stable_nat_hash(hash_payload)
+    task_packet_payload = _finalize_nat_task_packet_budget(task_packet_payload)
     return CodingTaskPacket.model_validate(task_packet_payload)
 
 
@@ -582,6 +583,130 @@ def _finalize_nat_prompt_metadata(
     return finalized
 
 
+def _sanitize_hidden_seed_text(text: str, hidden_seed_ids: list[int]) -> str:
+    return redact_seed_id_tokens(text, hidden_seed_ids)
+
+
+def _sanitize_hidden_seed_substrings(text: str, hidden_seed_ids: list[int]) -> str:
+    redacted = _sanitize_hidden_seed_text(text, hidden_seed_ids)
+    for seed_id in hidden_seed_ids:
+        redacted = redacted.replace(str(seed_id), _REDACTED_HIDDEN_PROMOTION_SEED)
+    return redacted
+
+
+def _sanitize_hidden_seed_payload(value: Any, hidden_seed_ids: list[int]) -> Any:
+    hidden = {int(seed_id) for seed_id in hidden_seed_ids}
+    if isinstance(value, str):
+        return _sanitize_hidden_seed_substrings(value, hidden_seed_ids)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return _REDACTED_HIDDEN_PROMOTION_SEED if value in hidden else value
+    if isinstance(value, list):
+        return [_sanitize_hidden_seed_payload(item, hidden_seed_ids) for item in value]
+    if isinstance(value, tuple):
+        return [_sanitize_hidden_seed_payload(item, hidden_seed_ids) for item in value]
+    if isinstance(value, dict):
+        sanitized: dict[str, Any] = {}
+        for key, item in value.items():
+            sanitized_key = _sanitize_hidden_seed_text(str(key), hidden_seed_ids)
+            sanitized[sanitized_key] = _sanitize_hidden_seed_payload(item, hidden_seed_ids)
+        return sanitized
+    return value
+
+
+def _sanitize_prompt_id_component(value: str, hidden_seed_ids: list[int]) -> str:
+    redacted = _sanitize_hidden_seed_substrings(value.lower(), hidden_seed_ids)
+    cleaned = re.sub(r"[^a-z0-9_-]+", "_", redacted)
+    cleaned = re.sub(r"_+", "_", cleaned).strip("_-")
+    return cleaned[:48] or "candidate"
+
+
+def _repo_owned_prompt_id(
+    payload: NatPromptArtifactInput,
+    *,
+    context_pack_ref: dict[str, Any],
+    prompt_hash: str,
+    hidden_seed_ids: list[int],
+) -> str:
+    idea_ids_raw = context_pack_ref.get("selected_idea_ids")
+    if not isinstance(idea_ids_raw, list) or not idea_ids_raw:
+        idea_ids_raw = payload.prompt_metadata.get("idea_ids")
+    idea_ids = [str(item) for item in idea_ids_raw] if isinstance(idea_ids_raw, list) else []
+    visible_slug_source = idea_ids[0] if idea_ids else payload.prompt_id
+    if visible_slug_source.startswith("idea_"):
+        visible_slug_source = visible_slug_source.removeprefix("idea_")
+    slug = _sanitize_prompt_id_component(visible_slug_source, hidden_seed_ids)
+    id_hash = _stable_nat_hash(
+        {
+            "context_pack_hash": context_pack_ref.get("context_pack_hash"),
+            "idea_ids": idea_ids,
+            "prompt_hash": prompt_hash,
+        }
+    )
+    return f"prompt_{slug}_{id_hash[:12]}"
+
+
+def _write_nat_prompt_artifact_payload(
+    payload: NatPromptArtifactInput,
+) -> NatPromptArtifactOutput:
+    store = DiscoveryArtifactStore(Path(payload.run_dir))
+    hidden_seed_ids = _hidden_seed_ids_for_payload(payload)
+    context_pack_ref, context_pack_budget_report = _nat_context_pack_reference(payload)
+    sanitized_markdown = _sanitize_hidden_seed_text(payload.prompt_markdown, hidden_seed_ids)
+    prompt_text = sanitized_markdown + "\n"
+    prompt_hash = _prompt_markdown_artifact_hash(prompt_text)
+    prompt_id = _repo_owned_prompt_id(
+        payload,
+        context_pack_ref=context_pack_ref,
+        prompt_hash=prompt_hash,
+        hidden_seed_ids=hidden_seed_ids,
+    )
+    _assert_nat_text_has_no_hidden_seed_leaks(
+        prompt_text,
+        hidden_seed_ids=hidden_seed_ids,
+        artifact_name=f"{prompt_id}.md",
+    )
+    sanitized_metadata = _sanitize_hidden_seed_payload(payload.prompt_metadata, hidden_seed_ids)
+    if not isinstance(sanitized_metadata, dict):
+        sanitized_metadata = {}
+    hidden_seed_redaction_applied = (
+        sanitized_markdown != payload.prompt_markdown
+        or sanitized_metadata != payload.prompt_metadata
+    )
+    prompt_metadata = _finalize_nat_prompt_metadata(
+        prompt_text=prompt_text,
+        prompt_metadata={
+            **sanitized_metadata,
+            "prompt_id": prompt_id,
+            "prompt_hash": prompt_hash,
+            "seed_redaction": {
+                "hidden_seed_ids_visible": False,
+                "hidden_seed_tokens_redacted": hidden_seed_redaction_applied,
+                "repo_owned_prompt_id": True,
+                "llm_prompt_id_discarded": payload.prompt_id != prompt_id,
+            },
+        },
+        context_pack_ref=context_pack_ref,
+        context_pack_budget_report=context_pack_budget_report,
+    )
+    prompt_path = store.path_for(Path("prompts") / f"{prompt_id}.md")
+    prompt_path.parent.mkdir(parents=True, exist_ok=True)
+    prompt_path.write_text(prompt_text, encoding="utf-8")
+    store.write_json(
+        Path("prompts") / f"{prompt_id}.json",
+        prompt_metadata,
+        hidden_seed_ids=hidden_seed_ids,
+        scan_for_seed_leaks=True,
+    )
+    return NatPromptArtifactOutput(
+        prompt_id=prompt_id,
+        prompt_hash=prompt_hash,
+        output_artifact_ids=payload.output_artifact_ids,
+        redaction_status="passed",
+    )
+
+
 def _assert_nat_text_has_no_hidden_seed_leaks(
     text: str,
     *,
@@ -590,7 +715,10 @@ def _assert_nat_text_has_no_hidden_seed_leaks(
 ) -> None:
     leaked = find_seed_id_leaks(text, hidden_seed_ids)
     if leaked:
-        raise ValueError(f"{artifact_name} leaked hidden promotion seed IDs: {leaked}")
+        raise ValueError(
+            f"{artifact_name} leaked hidden promotion seed IDs; "
+            f"{len(leaked)} token(s) were redacted from diagnostics"
+        )
 
 
 def _assert_nat_budget_within_limits(
@@ -1411,21 +1539,50 @@ def _domain_guidance_for_step(
             "imports, mutation scope, budgets, and metadata fields, and keep "
             "candidate_metadata.json aligned with CANDIDATE_METADATA.\n"
             "- The prompt must require the exact act(observation, context) API "
-            "and repeat the rollout-facing hot-path constraints: no .cpu(), "
-            ".numpy(), .item(), tolist(), tensor truthiness, tensor-to-Python "
-            "conversion, per-environment Python loops, filesystem, network, "
-            "subprocess, or agent calls in act().\n"
+            "and repeat the rollout-facing hot-path constraints without "
+            "paraphrasing or merging them: no .cpu(), no .numpy(), no .item(), "
+            "no tolist(), no tensor truthiness, no tensor-to-Python conversion, "
+            "no per-environment Python loops, no filesystem calls in act(), "
+            "no network calls in act(), no subprocess calls in act(), and no "
+            "agent calls in act().\n"
+            "- The prompt must state that if candidate_metadata_template.json "
+            "names centralized_mlp, decentralized_mlp, or gnn_policy as the "
+            "policy_search_representation, CandidatePolicy must be "
+            "torch.nn.Module-backed.\n"
             "- The candidate must emit a simulator-compatible nonnegative action "
             "tensor with shape (B, |F|) over eligible edge-SKU pairs; the simulator "
             "and evaluator own transition, feasibility, costs, KPIs, seeds, and "
             "ranking.\n"
-            "- Do not ask for output.json, numbered lists of candidate plans, "
-            "multiple candidate prompts, or prose-only plans. This artifact is "
+            "- Do not ask for generic single-result JSON output files, numbered "
+            "lists of candidate plans, multiple candidate prompts, or prose-only "
+            "plans. This artifact is "
             "consumed by write_task_packet and the OpenCode harness as "
             "implementation instructions.\n"
             "- Keep hidden promotion seeds, hidden stress details, ambient "
             "credential values, and candidate-invisible paths out of "
             "prompt_markdown and prompt_metadata.\n"
+        )
+    if (
+        workflow_purpose in {"plan_candidates", "discovery_loop"}
+        and function_name == "write_task_packet"
+        and input_model == "NatTaskPacketInput"
+    ):
+        return (
+            "Coding task-packet guidance:\n"
+            "- Return a top-level NatTaskPacketInput JSON object with a task_packet "
+            "object containing only the LLM-authorable operational fields from "
+            "the schema.\n"
+            "- Do not include task_packet_id, created_at, task_packet_hash, or "
+            "budget_report inside task_packet; inventory-lab computes those "
+            "repo-owned artifact fields after validation.\n"
+            "- Use previous_outputs.prompt_artifact for prompt_id and prompt_hash "
+            "provenance, and previous_outputs.selector_decision for selected "
+            "idea IDs and selector_decision_id.\n"
+            "- Keep expected_outputs anchored to OpenCode workspace files "
+            "candidate.py and candidate_metadata.json. The simulator and evaluator "
+            "own transition, feasibility, costs, KPIs, seeds, and ranking.\n"
+            "- Keep hidden promotion seeds, hidden stress details, ambient "
+            "credential values, and candidate-invisible paths out of task_packet.\n"
         )
     if (
         workflow_purpose in {"analyze", "discovery_loop"}
@@ -1637,7 +1794,30 @@ def _extract_type_mismatch_field_paths(error: Exception) -> list[str]:
     return paths
 
 
-def _validation_feedback(response_text: str, error: Exception) -> str:
+def _sanitize_validation_feedback_text(
+    text: str,
+    *,
+    forbidden_literals: tuple[str, ...],
+    hidden_seed_ids: list[int] | None = None,
+) -> str:
+    sanitized = _sanitize_hidden_seed_substrings(text, hidden_seed_ids or [])
+    for literal in forbidden_literals:
+        sanitized = re.sub(
+            re.escape(literal),
+            "the forbidden generic JSON output path",
+            sanitized,
+            flags=re.IGNORECASE,
+        )
+    return sanitized
+
+
+def _validation_feedback(
+    response_text: str,
+    error: Exception,
+    *,
+    forbidden_literals: tuple[str, ...] = (),
+    hidden_seed_ids: list[int] | None = None,
+) -> str:
     # The retry loop in ``_build_step_payload`` only catches
     # ``(ValueError, ValidationError)``. If summarizing the error itself raises
     # (e.g., a future regression in ``_validation_error_summary``), that
@@ -1648,6 +1828,11 @@ def _validation_feedback(response_text: str, error: Exception) -> str:
         summary = _validation_error_summary(error)
     except Exception as summary_exc:
         summary = f"{error!s} (summary unavailable: {summary_exc!r})"
+    summary = _sanitize_validation_feedback_text(
+        summary,
+        forbidden_literals=forbidden_literals,
+        hidden_seed_ids=hidden_seed_ids,
+    )
     missing_paths = _extract_missing_required_field_paths(error)
     if missing_paths:
         missing_preamble = (
@@ -1668,14 +1853,27 @@ def _validation_feedback(response_text: str, error: Exception) -> str:
         )
     else:
         type_mismatch_preamble = ""
+    contract_token_preamble = (
+        "MISSING CONTRACT TOKENS (include each listed missing token exactly as "
+        "written in the corrected response; do not paraphrase or merge it into "
+        "a broader sentence):\n"
+        if "missing tokens:" in summary
+        else ""
+    )
+    invalid_response_text = _sanitize_validation_feedback_text(
+        response_text.strip()[:4000],
+        forbidden_literals=forbidden_literals,
+        hidden_seed_ids=hidden_seed_ids,
+    )
     return (
         f"{missing_preamble}"
         f"{type_mismatch_preamble}"
+        f"{contract_token_preamble}"
         f"Validation error: {type(error).__name__}: {summary}\n"
         "Return strict JSON with literal values only; do not use Python-style "
         'expressions such as "a" * 64.\n'
         "Invalid response text:\n"
-        f"{response_text.strip()[:4000]}"
+        f"{invalid_response_text}"
     )
 
 
@@ -2201,6 +2399,7 @@ async def _build_step_payload(
     base_payload: dict[str, Any],
     runtime_inputs: dict[str, Any],
     previous_outputs: dict[str, Any],
+    hidden_seed_ids: list[int] | None = None,
 ) -> dict[str, Any]:
     if input_model_name == "NatPromotionDraftInput":
         base_payload = _bind_runtime_owned_promotion_output_dir(base_payload, runtime_inputs)
@@ -2213,9 +2412,15 @@ async def _build_step_payload(
     model_registry = nat_function_model_registry()
     input_model = model_registry[input_model_name]
     input_schema = input_model.model_json_schema()
+    hidden_seed_ids = list(hidden_seed_ids or [])
     validation_feedback: str | None = None
     last_error: Exception | None = None
     attempt_history: list[dict[str, Any]] = []
+    repair_forbidden_literals = (
+        (OPENCODE_FORBIDDEN_GENERIC_OUTPUT_PATH,)
+        if input_model_name in {"NatPromptArtifactInput", "NatTaskPacketInput"}
+        else ()
+    )
     for attempt_index in range(max(1, llm_profile.retries + 1)):
         prompt = _build_model_prompt(
             workflow_name=workflow_name,
@@ -2259,17 +2464,39 @@ async def _build_step_payload(
             return payload
         except (ValueError, ValidationError) as exc:
             last_error = exc
-            validation_feedback = _validation_feedback(response_text, exc)
+            validation_feedback = _validation_feedback(
+                response_text,
+                exc,
+                forbidden_literals=repair_forbidden_literals,
+                hidden_seed_ids=hidden_seed_ids,
+            )
+            error_summary = _sanitize_validation_feedback_text(
+                _validation_error_summary(exc),
+                forbidden_literals=repair_forbidden_literals,
+                hidden_seed_ids=hidden_seed_ids,
+            )
             attempt_history.append(
                 {
                     "attempt": attempt_index,
                     "error_type": type(exc).__name__,
-                    "error_summary": _validation_error_summary(exc),
+                    "error_summary": error_summary,
                     "missing_required_paths": _extract_missing_required_field_paths(exc),
-                    "raw_response_text": response_text[:8000],
+                    "raw_response_text": _sanitize_validation_feedback_text(
+                        response_text[:8000],
+                        forbidden_literals=repair_forbidden_literals,
+                        hidden_seed_ids=hidden_seed_ids,
+                    ),
                 }
             )
-    error_summary = _validation_error_summary(last_error) if last_error is not None else "unknown"
+    error_summary = (
+        _sanitize_validation_feedback_text(
+            _validation_error_summary(last_error),
+            forbidden_literals=repair_forbidden_literals,
+            hidden_seed_ids=hidden_seed_ids,
+        )
+        if last_error is not None
+        else "unknown"
+    )
     _record_step_payload_failure(
         run_dir=base_payload.get("run_dir"),
         workflow_name=workflow_name,
@@ -2554,6 +2781,7 @@ async def register_inventory_lab_discovery_workflow(
                     base_payload=base_payload,
                     runtime_inputs=runtime_inputs,
                     previous_outputs=previous_outputs,
+                    hidden_seed_ids=hidden_seed_ids,
                 )
                 function = await builder.get_function(step.function)
                 result = await function.ainvoke(step_payload)
@@ -2678,41 +2906,7 @@ async def register_write_prompt_artifact(
     _builder: Builder,
 ) -> Any:
     async def _run(payload: NatPromptArtifactInput) -> NatPromptArtifactOutput:
-        store = DiscoveryArtifactStore(Path(payload.run_dir))
-        hidden_seed_ids = _hidden_seed_ids_for_payload(payload)
-        context_pack_ref, context_pack_budget_report = _nat_context_pack_reference(payload)
-        prompt_text = payload.prompt_markdown + "\n"
-        prompt_hash = _prompt_markdown_artifact_hash(prompt_text)
-        _assert_nat_text_has_no_hidden_seed_leaks(
-            prompt_text,
-            hidden_seed_ids=hidden_seed_ids,
-            artifact_name=f"{payload.prompt_id}.md",
-        )
-        prompt_metadata = _finalize_nat_prompt_metadata(
-            prompt_text=prompt_text,
-            prompt_metadata={
-                **payload.prompt_metadata,
-                "prompt_id": payload.prompt_id,
-                "prompt_hash": prompt_hash,
-            },
-            context_pack_ref=context_pack_ref,
-            context_pack_budget_report=context_pack_budget_report,
-        )
-        prompt_path = store.path_for(Path("prompts") / f"{payload.prompt_id}.md")
-        prompt_path.parent.mkdir(parents=True, exist_ok=True)
-        prompt_path.write_text(prompt_text, encoding="utf-8")
-        store.write_json(
-            Path("prompts") / f"{payload.prompt_id}.json",
-            prompt_metadata,
-            hidden_seed_ids=hidden_seed_ids,
-            scan_for_seed_leaks=True,
-        )
-        return NatPromptArtifactOutput(
-            prompt_id=payload.prompt_id,
-            prompt_hash=prompt_hash,
-            output_artifact_ids=payload.output_artifact_ids,
-            redaction_status="passed",
-        )
+        return _write_nat_prompt_artifact_payload(payload)
 
     yield FunctionInfo.from_fn(
         _run,

@@ -249,6 +249,12 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
             f"- Return tensor: {api['return_tensor']}",
             f"- Expected device: {api['expected_device']}",
             f"- Hot-path constraints: {'; '.join(api['hot_path_constraints'])}",
+            (
+                "- Neural representation rule: if `candidate_metadata_template.json` "
+                "sets `policy_search_representation` to `centralized_mlp`, "
+                "`decentralized_mlp`, or `gnn_policy`, implement `CandidatePolicy` "
+                "as a torch.nn.Module-backed policy."
+            ),
             "",
             "## Governance Constraints",
             "",
@@ -299,6 +305,11 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
                 "editing outputs; they are the source of truth for representation, "
                 "action format, allowed imports, mutation scope, budgets, and "
                 "metadata fields."
+            ),
+            (
+                "- Preserve representation-specific static-scan requirements from "
+                f"`{OPENCODE_METADATA_TEMPLATE_PATH}`; neural policy-search "
+                "representations must be torch.nn.Module-backed."
             ),
             (
                 "- Implement `act(observation, context)` directly; do not use "

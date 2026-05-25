@@ -83,7 +83,9 @@ from inventory_lab.discovery.nat_tools import (
     validate_nat_permissions,
     write_nat_trace_record,
 )
+from inventory_lab.discovery.opencode_contract import OPENCODE_FORBIDDEN_GENERIC_OUTPUT_PATH
 from inventory_lab.discovery.planning import run_discover_plan_candidates
+from inventory_lab.discovery.seed_visibility import find_seed_id_leaks
 from inventory_lab.discovery.selector import EvidenceBackedSelector, write_selector_decision
 from inventory_lab.discovery.task_packets import write_task_packet_for_selector_decision
 
@@ -99,7 +101,9 @@ def _concrete_opencode_prompt_markdown(prefix: str = "# Candidate Implementation
         "Implement candidate.py and candidate_metadata.json. Define CandidatePolicy "
         "and CANDIDATE_METADATA. Read task_packet.json and "
         "candidate_metadata_template.json before writing outputs. Implement "
-        "act(observation, context). Do not use .cpu(), .numpy(), .item(), "
+        "act(observation, context). If the metadata template names a neural "
+        "policy-search representation, use a torch.nn.Module-backed policy. "
+        "Do not use .cpu(), .numpy(), .item(), "
         "tolist(), tensor truthiness, tensor-to-Python conversion, "
         "per-environment Python loops, filesystem, network, subprocess, or "
         "agent calls in act()."
@@ -1163,9 +1167,9 @@ def test_nat_task_packet_input_schema_exposes_proposal_contract() -> None:
     ):
         assert field in proposal, f"task packet proposal must advertise {field!r}"
         assert field in required, f"{field!r} must be required for the LLM to produce"
-    for repo_owned in ("task_packet_id", "created_at", "task_packet_hash"):
+    for repo_owned in ("task_packet_id", "created_at", "task_packet_hash", "budget_report"):
         assert repo_owned not in proposal, (
-            f"{repo_owned!r} is repo-owned audit metadata and must not be exposed to the LLM"
+            f"{repo_owned!r} is repo-owned artifact metadata and must not be exposed to the LLM"
         )
 
 
@@ -1209,6 +1213,7 @@ def test_nat_prompt_artifact_input_requires_task_packet_and_hot_path_contract(
     assert "task_packet.json" in message
     assert "candidate_metadata_template.json" in message
     assert "act(observation, context)" in message
+    assert "torch.nn.Module" in message
     assert "per-environment python loops" in message
 
 
@@ -1229,6 +1234,8 @@ def test_nat_prompt_artifact_input_accepts_documented_class_method_signature(
             "def act(self, observation, context):\n"
             "    ...\n"
             "```\n\n"
+            "If the metadata template names a neural policy-search representation, "
+            "use a torch.nn.Module-backed policy.\n\n"
             "Do not use .cpu(), .numpy(), .item(), tolist(), tensor truthiness, "
             "tensor-to-Python conversion, per-environment Python loops, "
             "filesystem, network, subprocess, or agent calls in act()."
@@ -1256,11 +1263,13 @@ def test_nat_prompt_artifact_input_accepts_typed_act_constraints_section(
             "- `act(self, observation: torch.Tensor, context: dict) -> torch.Tensor`\n\n"
             "## act() Requirements\n"
             "- Return tensor of shape (B, |F|), nonnegative, same device as observation.\n"
+            "- If the metadata template names a neural policy-search representation, "
+            "use a torch.nn.Module-backed policy.\n"
             "- **Constraints in act()**:\n"
             "  - No .cpu(), .numpy(), .item(), tolist(), tensor-to-Python conversion.\n"
             "  - No tensor truthiness.\n"
             "  - No per-environment Python loops.\n"
-            "  - No filesystem, network, subprocess, agent calls.\n\n"
+            "  - No filesystem, network, subprocess, or agent calls in act().\n\n"
             "## Using Templates\n"
             "- Read `task_packet.json` and `candidate_metadata_template.json` from "
             "the workspace before writing outputs."
@@ -1303,8 +1312,7 @@ def test_nat_prompt_artifact_input_rejects_candidate_plan_prompt(
             output_artifact_ids=["prompts/latest", "nat_trace"],
             prompt_id="write_candidate_prompt",
             prompt_markdown=(
-                _concrete_opencode_prompt_markdown()
-                + "\n\n"
+                _concrete_opencode_prompt_markdown() + "\n\n"
                 "Generate up to 4 candidate plans for implementing the selected idea. "
                 "Output each candidate plan as a separate section, then mention "
                 "candidate.py, candidate_metadata.json, CandidatePolicy, and "
@@ -1377,7 +1385,7 @@ def test_nat_task_packet_input_rejects_plan_style_output_contract(
             task_packet=payload,
         )
 
-    assert "output.json" in str(exc_info.value)
+    assert "forbidden generic JSON outputs" in str(exc_info.value)
 
 
 def test_nat_task_packet_input_rejects_nested_workspace_candidate_outputs(
@@ -1488,6 +1496,25 @@ def test_nat_task_packet_input_rejects_empty_contract_maps(
         )
 
 
+def test_nat_task_packet_input_rejects_llm_authored_budget_report(
+    tmp_path: Path,
+) -> None:
+    payload = _nat_task_packet_proposal_payload()
+    payload["budget_report"] = {"budget_used": 4096}
+
+    with pytest.raises(ValidationError) as exc_info:
+        NatTaskPacketInput(
+            run_dir=str(tmp_path),
+            input_artifacts=_nat_input_artifact_refs(),
+            output_artifact_ids=["task_packets/latest", "nat_trace"],
+            task_packet=payload,
+        )
+
+    message = str(exc_info.value)
+    assert "budget_report" in message
+    assert "Extra inputs are not permitted" in message
+
+
 def test_nat_task_packet_materializer_owns_contract_refs(tmp_path: Path) -> None:
     payload = _nat_task_packet_proposal_payload()
     payload["contract_refs"] = {
@@ -1555,6 +1582,10 @@ def test_nat_task_packet_proposals_materialize_repo_owned_metadata(
     )
     assert task_packet.candidate_metadata_template["artifact_output_dir"] == (
         task_packet.artifact_output_dir
+    )
+    assert set(task_packet.budget_report) == {"task_packet"}
+    assert task_packet.budget_report["task_packet"].inclusion_reason == (
+        "compact_nat_task_packet_context_pack_and_contract_refs"
     )
 
 
@@ -2215,11 +2246,172 @@ def test_plan_candidates_prompt_artifact_guides_concrete_opencode_prompt() -> No
         "task_packet.json",
         "candidate_metadata_template.json",
         "act(observation, context)",
+        "torch.nn.Module-backed",
         "per-environment Python loops",
-        "Do not ask for output.json",
+        "no agent calls in act()",
+        "Do not ask for generic single-result JSON output files",
         "write_task_packet and the OpenCode harness",
     ):
         assert phrase in prompt
+    assert OPENCODE_FORBIDDEN_GENERIC_OUTPUT_PATH not in prompt
+
+
+def test_prompt_artifact_repair_prompt_does_not_reinject_forbidden_output_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    profile = load_nat_workflow_config(NAT_CONFIG_DIR / "plan_candidates.yaml").llms["prompt_agent"]
+    calls: list[str] = []
+    invalid_response = json.dumps(
+        {
+            "prompt_id": "candidate_prompt_v1",
+            "prompt_markdown": (
+                _concrete_opencode_prompt_markdown()
+                + f" Do not write {OPENCODE_FORBIDDEN_GENERIC_OUTPUT_PATH}."
+            ),
+            "prompt_metadata": {"idea_ids": ["idea_centralized_mlp_c9d7186154a4"]},
+        }
+    )
+    repaired_response = json.dumps(
+        {
+            "prompt_id": "candidate_prompt_v1",
+            "prompt_markdown": _concrete_opencode_prompt_markdown(),
+            "prompt_metadata": {"idea_ids": ["idea_centralized_mlp_c9d7186154a4"]},
+        }
+    )
+
+    def _fake_invoke(_profile: Any, prompt: str, **kwargs: Any) -> str:
+        calls.append(prompt)
+        assert kwargs["response_schema_name"] == "NatPromptArtifactInput"
+        assert kwargs["response_schema"]["title"] == "NatPromptArtifactInput"
+        assert OPENCODE_FORBIDDEN_GENERIC_OUTPUT_PATH not in prompt
+        return invalid_response if len(calls) == 1 else repaired_response
+
+    monkeypatch.setattr(nat_register, "_invoke_model_profile", _fake_invoke)
+
+    payload = asyncio.run(
+        nat_register._build_step_payload(
+            builder=object(),  # type: ignore[arg-type]
+            llm_profile=profile,
+            workflow_name="discovery_nat_plan_candidates",
+            workflow_purpose="plan_candidates",
+            step_name="write_candidate_prompt",
+            agent_role="prompt_agent",
+            function_name="write_prompt_artifact",
+            input_model_name="NatPromptArtifactInput",
+            base_payload={
+                "schema_version": 1,
+                "run_dir": "artifacts/discovery/ts1_run",
+                "input_artifacts": _nat_input_artifact_refs(),
+                "output_artifact_ids": ["prompts/latest", "nat_trace"],
+                "hidden_seed_ids_redacted": True,
+            },
+            runtime_inputs={
+                "candidate_budget": 4,
+                "idea_budget": 4,
+                "idea_ids": ["idea_centralized_mlp_c9d7186154a4"],
+            },
+            previous_outputs={
+                "select_candidate_plan": {
+                    "selector_decision_id": "selector_001",
+                    "selector_decision": {
+                        "selected_idea_ids": ["idea_centralized_mlp_c9d7186154a4"]
+                    },
+                }
+            },
+        )
+    )
+
+    assert len(calls) == 2
+    assert "Previous response validation error" in calls[1]
+    assert OPENCODE_FORBIDDEN_GENERIC_OUTPUT_PATH not in calls[1]
+    assert payload["prompt_markdown"] == _concrete_opencode_prompt_markdown()
+
+
+def test_nat_prompt_artifact_writer_redacts_hidden_seed_fields_and_prompt_id(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(NAT_HIDDEN_SEED_IDS_ENV, json.dumps([999_991]))
+    payload = NatPromptArtifactInput(
+        run_dir=str(tmp_path),
+        output_artifact_ids=["prompts/latest", "nat_trace"],
+        prompt_id="prompt_hidden_999991",
+        prompt_markdown=(
+            _concrete_opencode_prompt_markdown() + "\n\nDo not expose hidden promotion seed 999991."
+        ),
+        prompt_metadata={
+            "idea_ids": ["idea_gnn_priority_faedcb24c072"],
+            "debug_seed": 999_991,
+            "nested": {"note": "model repeated seed 999991"},
+        },
+    )
+
+    output = nat_register._write_nat_prompt_artifact_payload(payload)
+
+    assert output.prompt_id.startswith("prompt_gnn_priority_faedcb24c072_")
+    assert "999991" not in output.prompt_id
+    prompt_path = tmp_path / "prompts" / f"{output.prompt_id}.md"
+    metadata_path = tmp_path / "prompts" / f"{output.prompt_id}.json"
+    prompt_text = prompt_path.read_text(encoding="utf-8")
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    assert find_seed_id_leaks(prompt_text, [999_991]) == []
+    assert find_seed_id_leaks(metadata, [999_991]) == []
+    assert "999991" not in prompt_path.name
+    assert "999991" not in metadata_path.name
+    assert metadata["prompt_id"] == output.prompt_id
+    assert metadata["prompt_hash"] == output.prompt_hash
+    assert metadata["seed_redaction"]["hidden_seed_ids_visible"] is False
+    assert metadata["seed_redaction"]["hidden_seed_tokens_redacted"] is True
+    assert metadata["seed_redaction"]["llm_prompt_id_discarded"] is True
+
+
+def test_step_payload_failure_diagnostic_redacts_hidden_seed_response(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    profile = load_nat_workflow_config(NAT_CONFIG_DIR / "plan_candidates.yaml").llms["prompt_agent"]
+    invalid_response = json.dumps(
+        {
+            "prompt_id": "prompt_hidden_999991",
+            "prompt_metadata": {"debug_seed": 999_991},
+        }
+    )
+
+    def _fake_invoke(_profile: Any, _prompt: str, **_kwargs: Any) -> str:
+        return invalid_response
+
+    monkeypatch.setattr(nat_register, "_invoke_model_profile", _fake_invoke)
+
+    with pytest.raises(ValueError) as exc_info:
+        asyncio.run(
+            nat_register._build_step_payload(
+                builder=object(),  # type: ignore[arg-type]
+                llm_profile=profile,
+                workflow_name="discovery_nat_plan_candidates",
+                workflow_purpose="plan_candidates",
+                step_name="write_candidate_prompt",
+                agent_role="prompt_agent",
+                function_name="write_prompt_artifact",
+                input_model_name="NatPromptArtifactInput",
+                base_payload={
+                    "schema_version": 1,
+                    "run_dir": str(tmp_path),
+                    "input_artifacts": [],
+                    "output_artifact_ids": ["prompts/latest", "nat_trace"],
+                    "hidden_seed_ids_redacted": True,
+                },
+                runtime_inputs={},
+                previous_outputs={},
+                hidden_seed_ids=[999_991],
+            )
+        )
+
+    failure_paths = sorted((tmp_path / "nat" / "failures").glob("*.json"))
+    assert failure_paths
+    diagnostic_text = failure_paths[-1].read_text(encoding="utf-8")
+    assert "999991" not in str(exc_info.value)
+    assert "999991" not in diagnostic_text
+    assert "[REDACTED_HIDDEN_PROMOTION_SEED]" in diagnostic_text
 
 
 def test_step_payload_repairs_invalid_mdp_proposal_response(
@@ -2714,6 +2906,43 @@ def test_validation_feedback_enumerates_wrong_type_field_paths_first() -> None:
     ) in feedback
 
 
+def test_validation_feedback_tells_prompt_artifact_repairs_not_to_paraphrase_tokens(
+    tmp_path: Path,
+) -> None:
+    response_text = json.dumps(
+        {
+            "prompt_id": "candidate_prompt_v1",
+            "prompt_markdown": _concrete_opencode_prompt_markdown().replace(
+                "filesystem, network, subprocess, or agent calls in act().",
+                "filesystem, network, subprocess, or agent calls.",
+            ),
+            "prompt_metadata": {},
+        }
+    )
+    try:
+        NatPromptArtifactInput.model_validate(
+            {
+                "schema_version": 1,
+                "run_dir": str(tmp_path),
+                "output_artifact_ids": ["prompts/latest", "nat_trace"],
+                **json.loads(response_text),
+            }
+        )
+    except ValidationError as exc:
+        feedback = _validation_feedback(
+            response_text,
+            exc,
+            forbidden_literals=(OPENCODE_FORBIDDEN_GENERIC_OUTPUT_PATH,),
+        )
+    else:  # pragma: no cover - guarded fixture
+        pytest.fail("expected ValidationError for paraphrased agent-call constraint")
+
+    assert "MISSING CONTRACT TOKENS" in feedback
+    assert "do not paraphrase or merge" in feedback
+    assert "agent calls in act" in feedback
+    assert OPENCODE_FORBIDDEN_GENERIC_OUTPUT_PATH not in feedback
+
+
 def test_build_model_prompt_enumerates_top_level_and_per_def_required_fields() -> None:
     input_schema = NatWriteIdeaRecordInput.model_json_schema()
     prompt = _build_model_prompt(
@@ -2916,6 +3145,33 @@ def test_live_nat_executor_invokes_materialized_native_config(tmp_path: Path) ->
     assert native_config_path.parent == tmp_path / "run" / "nat" / "runtime"
     assert native_config_path != NAT_CONFIG_DIR / "suggest.yaml"
     assert native["workflow"]["_type"] == "inventory_lab_discovery_workflow"
+
+
+def test_live_nat_executor_redacts_hidden_seed_failure_output(tmp_path: Path) -> None:
+    fake_nat = tmp_path / "nat"
+    fake_nat.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        "print('prompt artifact leaked hidden promotion seed 999991', file=sys.stderr)\n"
+        "sys.exit(7)\n",
+        encoding="utf-8",
+    )
+    fake_nat.chmod(0o755)
+    executor = NatWorkflowExecutor(nat_command=str(fake_nat))
+
+    with pytest.raises(NatWorkflowExecutionError) as exc_info:
+        executor.run(
+            NAT_CONFIG_DIR / "suggest.yaml",
+            run_dir=tmp_path / "run",
+            input_artifact_ids=["baseline/baseline_evidence_pack.json"],
+            output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+            proposed_command_or_task="discover-suggest",
+            hidden_seed_ids=[999_991],
+        )
+
+    message = str(exc_info.value)
+    assert "999991" not in message
+    assert "[REDACTED_HIDDEN_PROMOTION_SEED]" in message
 
 
 def test_live_nat_executor_loads_dotenv_credentials_without_serializing_secret(
@@ -3489,17 +3745,32 @@ def test_read_redacted_artifacts_never_exceeds_tiny_total_preview_budget(
     assert all(summary["content_truncated"] for summary in summaries)
 
 
+def _write_hidden_seed_run_artifacts(run_dir: Path, seed_ids: list[int]) -> None:
+    seed_bundle = run_dir / "seeds" / "hidden_promotion.yaml"
+    seed_bundle.parent.mkdir(parents=True, exist_ok=True)
+    seed_bundle.write_text(yaml.safe_dump({"seed_ids": seed_ids}), encoding="utf-8")
+    discovery_config = run_dir / "resolved_discovery_config.yaml"
+    discovery_config.write_text(
+        yaml.safe_dump({"seeds": {"promotion": str(seed_bundle)}}),
+        encoding="utf-8",
+    )
+    (run_dir / "run_summary.json").write_text(
+        json.dumps({"resolved_discovery_config": str(discovery_config)}),
+        encoding="utf-8",
+    )
+
+
 def test_registered_read_redacted_artifacts_uses_trusted_hidden_seed_context(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     store = DiscoveryArtifactStore(tmp_path)
+    hidden_seed = 2101
+    _write_hidden_seed_run_artifacts(tmp_path, [hidden_seed])
     artifact_path = "summaries/promotion_summary.json"
     store.write_json(
         artifact_path,
-        {"seed": 2101, "note": "promotion evidence for seed 2101"},
+        {"seed": hidden_seed, "note": f"promotion evidence for seed {hidden_seed}"},
     )
-    monkeypatch.setenv(NAT_HIDDEN_SEED_IDS_ENV, json.dumps([2101]))
 
     payload = NatReadRedactedArtifactsInput(
         run_dir=str(tmp_path),
@@ -3514,7 +3785,36 @@ def test_registered_read_redacted_artifacts_uses_trusted_hidden_seed_context(
     rendered = json.dumps(summaries, sort_keys=True)
 
     assert summaries[0]["redacted"] is True
-    assert "2101" not in rendered
+    assert str(hidden_seed) not in rendered
+
+
+def test_registered_read_redacted_artifacts_rejects_stale_env_seed_context(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = DiscoveryArtifactStore(tmp_path)
+    artifact_seed = 2101
+    stale_env_seed = 2202
+    _write_hidden_seed_run_artifacts(tmp_path, [artifact_seed])
+    artifact_path = "summaries/promotion_summary.json"
+    store.write_json(
+        artifact_path,
+        {"seed": artifact_seed, "note": f"promotion evidence for seed {artifact_seed}"},
+    )
+    monkeypatch.setenv(NAT_HIDDEN_SEED_IDS_ENV, json.dumps([stale_env_seed]))
+
+    payload = NatReadRedactedArtifactsInput(
+        run_dir=str(tmp_path),
+        input_artifacts=[
+            {
+                "artifact_id": artifact_path,
+                "artifact_kind": "score",
+            }
+        ],
+    )
+
+    with pytest.raises(ValueError, match="does not match hidden promotion seeds"):
+        _read_redacted_artifacts_for_payload(payload)
 
 
 def test_registered_read_redacted_artifacts_rejects_unreadable_or_tampered_refs(

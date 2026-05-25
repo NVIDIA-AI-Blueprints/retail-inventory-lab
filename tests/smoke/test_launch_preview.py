@@ -61,7 +61,7 @@ def _write_discovery_config(tmp_path: Path) -> Path:
     _write_seed_bundle(promotion, split="promotion", visible=False)
 
     config = {
-        "name": "phase4_preview",
+        "name": "console_preview",
         "schema_version": 1,
         "artifact_root": str(tmp_path / "discovery"),
         "trusted_external_artifact_store": True,
@@ -152,7 +152,7 @@ def test_denied_launch_audit_record_does_not_start_execution() -> None:
 def test_discover_run_preview_builds_preview_only_audit_record() -> None:
     preview = build_discover_run_preview(
         DISCOVERY_CONFIG,
-        output="artifacts/discovery/phase4-preview",
+        output="artifacts/discovery/console-preview",
         max_candidates=8,
         max_workers=2,
         automation_level="adaptive",
@@ -176,7 +176,7 @@ def test_discover_run_preview_builds_preview_only_audit_record() -> None:
         "discover-run",
         str(DISCOVERY_CONFIG),
         "--output",
-        "artifacts/discovery/phase4-preview",
+        "artifacts/discovery/console-preview",
         "--max-candidates",
         "8",
         "--max-workers",
@@ -234,12 +234,12 @@ def test_discover_evaluate_preview_validates_candidate_reference() -> None:
     builtin_preview = build_discover_evaluate_preview(
         DISCOVERY_CONFIG,
         candidate="builtin:no_order",
-        output="artifacts/discovery/phase4-preview/node_001",
+        output="artifacts/discovery/console-preview/node_001",
     )
     missing_preview = build_discover_evaluate_preview(
         DISCOVERY_CONFIG,
         candidate="missing_candidate.py",
-        output="artifacts/discovery/phase4-preview/node_002",
+        output="artifacts/discovery/console-preview/node_002",
     )
 
     assert builtin_preview.dry_run_status == "passed"
@@ -355,6 +355,8 @@ def test_artifact_browser_attaches_discovery_launch_preview(tmp_path: Path) -> N
 
     run = load_discovery_run(run_dir)
 
-    assert len(run.launch_previews) == 1
-    assert run.launch_previews[0].command_kind == "discover-run"
-    assert run.launch_previews[0].dry_run_status == "passed"
+    previews_by_kind = {preview.command_kind: preview for preview in run.launch_previews}
+
+    assert set(previews_by_kind) == {"discover-run", "discover-trainable-checkpoint"}
+    assert previews_by_kind["discover-run"].dry_run_status == "passed"
+    assert previews_by_kind["discover-trainable-checkpoint"].dry_run_status == "passed"

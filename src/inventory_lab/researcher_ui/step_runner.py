@@ -961,18 +961,18 @@ class StepRunner:
         if readiness is not None:
             if readiness.blueprint.command_kind != state.command_kind:
                 return _blocked(
-                    "phase1_readiness",
+                    "launch_readiness",
                     "step_readiness_command_mismatch",
-                    "Phase 1 readiness does not match the requested command kind",
+                    "Launch readiness does not match the requested command kind",
                     launch_id=state.launch_id,
                     expected=state.command_kind,
                     actual=readiness.blueprint.command_kind,
                 )
             if not readiness.launch_ready:
                 return _blocked(
-                    "phase1_readiness",
+                    "launch_readiness",
                     "step_readiness_failed",
-                    "Phase 1 step readiness is not launch-ready",
+                    "Step readiness is not launch-ready",
                     launch_id=state.launch_id,
                     findings=[_finding_payload(finding) for finding in readiness.findings],
                 )
@@ -981,9 +981,9 @@ class StepRunner:
             ]
             if readiness_failed_preflights:
                 return _blocked(
-                    "phase1_readiness",
+                    "launch_readiness",
                     "step_readiness_preflight_failed",
-                    "Phase 1 readiness carries failed preflight checks",
+                    "Launch readiness carries failed preflight checks",
                     launch_id=state.launch_id,
                     checks=[
                         {
@@ -996,9 +996,9 @@ class StepRunner:
                 )
             if _meta_requires_preflight(meta) and not readiness.preflight_checks:
                 return _blocked(
-                    "phase1_readiness",
+                    "launch_readiness",
                     "step_readiness_preflights_missing",
-                    "NAT/OpenCode-backed readiness must include Phase 1 preflight checks",
+                    "NAT/OpenCode-backed readiness must include preflight checks",
                     launch_id=state.launch_id,
                 )
             return None
@@ -1009,9 +1009,9 @@ class StepRunner:
             or meta.requires_workflow_config
         ):
             return _blocked(
-                "phase1_readiness",
+                "launch_readiness",
                 "step_context_missing",
-                "NAT/OpenCode-backed launches require a Phase 1 StepContext",
+                "NAT/OpenCode-backed launches require a StepContext",
                 launch_id=state.launch_id,
             )
         if context is not None:
@@ -1027,9 +1027,9 @@ class StepRunner:
             ]
             if failed:
                 return _blocked(
-                    "phase1_readiness",
+                    "launch_readiness",
                     "preflight_failed",
-                    "Phase 1 preflight checks blocked launch",
+                    "Preflight checks blocked launch",
                     launch_id=state.launch_id,
                     checks=[
                         {

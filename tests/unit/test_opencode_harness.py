@@ -128,7 +128,9 @@ def _prompt_text() -> str:
         "Implement `candidate.py` and `candidate_metadata.json` using "
         "`task_packet.json` and `candidate_metadata_template.json`. Define "
         "`CandidatePolicy` and `CANDIDATE_METADATA`. Implement "
-        "`act(observation, context)`. Do not use .cpu(), .numpy(), .item(), "
+        "`act(observation, context)`. If the metadata template names a neural "
+        "policy-search representation, use a torch.nn.Module-backed policy. "
+        "Do not use .cpu(), .numpy(), .item(), "
         "tolist(), tensor truthiness, tensor-to-Python conversion, "
         "per-environment Python loops, filesystem, network, subprocess, or "
         "agent calls in act()."
@@ -283,6 +285,9 @@ def test_opencode_harness_success_uses_prompt_file_and_finalizes_artifacts(
     assert opencode_config["permission"]["codesearch"] == "deny"
     assert opencode_config["permission"]["doom_loop"] == "deny"
     assert opencode_config["permission"]["external_directory"] == "deny"
+    assert opencode_config["permission"]["glob"] == "deny"
+    assert opencode_config["permission"]["grep"] == "deny"
+    assert opencode_config["permission"]["list"] == "deny"
     assert opencode_config["permission"]["lsp"] == "deny"
     assert opencode_config["permission"]["question"] == "deny"
     assert opencode_config["permission"]["skill"] == "deny"
@@ -290,6 +295,26 @@ def test_opencode_harness_success_uses_prompt_file_and_finalizes_artifacts(
     assert opencode_config["permission"]["todowrite"] == "deny"
     assert opencode_config["permission"]["webfetch"] == "deny"
     assert opencode_config["permission"]["websearch"] == "deny"
+    read_permissions = opencode_config["permission"]["read"]
+    assert read_permissions["*"] == "deny"
+    assert read_permissions["*.env"] == "deny"
+    assert read_permissions["*.env.*"] == "deny"
+    assert read_permissions["*.env.example"] == "deny"
+    assert read_permissions["task_packet.json"] == "allow"
+    assert read_permissions["candidate_metadata_template.json"] == "allow"
+    assert read_permissions["candidate.py"] == "allow"
+    assert read_permissions["candidate_metadata.json"] == "allow"
+    assert read_permissions[str(Path(result.manifest.workspace_path) / "task_packet.json")] == (
+        "allow"
+    )
+    assert "docs/**" not in read_permissions
+    assert "src/**" not in read_permissions
+    assert str(repo_root / "docs" / "researcher_ui_contract.md") not in read_permissions
+    assert str(repo_root / "src" / "inventory_lab" / "cli.py") not in read_permissions
+    assert (
+        str(Path(result.manifest.workspace_path).parent / "sibling" / "task_packet.json")
+        not in read_permissions
+    )
     assert opencode_config["mcp"] == {}
     assert _prompt_text() not in runner.argv
     assert runner.argv[:8] == [
@@ -310,6 +335,7 @@ def test_opencode_harness_success_uses_prompt_file_and_finalizes_artifacts(
     assert "OPENAI_API_KEY" not in runner.env
     assert Path(runner.env["HOME"]).is_relative_to(Path(result.manifest.run_dir))
     assert not Path(runner.env["HOME"]).is_relative_to(Path(result.manifest.workspace_path))
+    assert runner.env["GIT_CEILING_DIRECTORIES"] == str(Path(result.manifest.workspace_path).parent)
 
 
 def test_opencode_harness_rejects_prompt_missing_task_packet_contract_before_launch(
@@ -353,7 +379,9 @@ def test_opencode_harness_rejects_permissive_unsafe_prompt_before_launch(
             "Implement candidate.py and candidate_metadata.json using "
             "task_packet.json and candidate_metadata_template.json. Define "
             "CandidatePolicy and CANDIDATE_METADATA. Implement "
-            "act(observation, context). You may use .cpu(), .numpy(), .item(), "
+            "act(observation, context). If the metadata template names a neural "
+            "policy-search representation, use a torch.nn.Module-backed policy. "
+            "You may use .cpu(), .numpy(), .item(), "
             "tolist(), per-environment Python loops, filesystem, network, "
             "subprocess, and agent calls in act() when useful."
         ),

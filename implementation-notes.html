@@ -29,6 +29,229 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-25 - Code-review finding fixes pass 2</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated all five
+            <code>code-review.md</code> findings as actionable. The fixes stay
+            at discovery, NAT/OpenCode, UI launch, and formatting boundaries;
+            they do not change simulator transition, reward, cost, KPI, graph,
+            seed-split, or GPU rollout semantics.
+          </li>
+          <li>
+            <strong>Changes:</strong> Tightened hidden-seed scanning for
+            separator-delimited path and slug tokens while keeping hash-field
+            suppression explicit; changed OpenCode read permissions to a closed
+            workspace-file allowlist; made NAT hidden-seed redaction prefer
+            run-artifact/config sources and reject mismatched environment
+            transport; renamed completed console phase labels to semantic
+            launch/workflow names; and applied Ruff formatting.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept environment-carried NAT hidden
+            seeds as a subprocess transport fallback only when no run artifact
+            source exists, rather than removing the transport in this pass.
+            Removed first-party UI phase-number exports instead of adding
+            compatibility aliases, because the reviewed issue was those names
+            becoming public runtime contract names.
+          </li>
+          <li>
+            <strong>Validation:</strong> Required collection, Ruff lint, and
+            Ruff format checks passed. Targeted seed-visibility, NAT config,
+            OpenCode, task-packet, baseline, researcher UI, console integration,
+            and launch-preview tests passed.
+          </li>
+          <li>
+            <strong>Validation gap:</strong> The broad
+            <code>pytest -m &quot;not gpu and not slow&quot;</code> gate still has
+            unrelated pre-existing failures in one governance-doc skill
+            reference test and planning fixture tests that now hit
+            representation/action-format strictness from the existing dirty
+            prompt/config work. Those failures do not exercise the scanner,
+            OpenCode read boundary, NAT hidden-seed source precedence, UI phase
+            rename, or formatting fixes from this pass.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-25 - Static scan mapping membership guard</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept tensor truthiness rejection strict
+            and made the scanner path-sensitive for local
+            <code>isinstance(..., dict)</code> guards instead of whitelisting
+            generated candidate text.
+          </li>
+          <li>
+            <strong>Changes:</strong> Moved tensor truthiness checks into a
+            visitor that carries mapping guard facts into nested bodies and
+            short-circuited <code>and</code> expressions, then treats
+            string-key membership on known mappings as safe while preserving
+            rejection for tensor membership and tensor-valued comparisons.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The scanner still avoids broad runtime
+            type inference; it only trusts explicit mapping guards that are
+            visible in candidate source.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted static-scan regression, full
+            discovery review regression file, ruff on edited Python files, a
+            direct scan of the generated blocked candidate, and the exact
+            blocked <code>discover-implement-candidate</code> command passed.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-25 - NAT task-packet budget report ownership</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept
+            <code>CodingTaskPacket</code> validation strict and made task-packet
+            <code>budget_report</code> repo-owned instead of LLM-authored NAT
+            proposal content.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed <code>budget_report</code> from
+            the LLM task-packet proposal schema, added task-packet repair
+            guidance that tells NAT not to author repo-owned budget telemetry,
+            and made the materializer always compute the structured
+            <code>DiscoveryContextBudgetReport</code> map before hashing and
+            validation.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Did not relax the strict artifact model
+            or patch stale generated artifacts; future task packets are
+            regenerated through the repaired producer path.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted NAT task-packet regressions,
+            pytest collection, ruff, and the exact delegated
+            <code>discover-plan-candidates</code> command passed.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-25 - NAT prompt hidden-seed redaction boundary</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept hidden-seed scanners strict for
+            candidate-visible artifacts, but made prompt artifact identity
+            repo-owned and sanitized hidden-seed tokens before prompt markdown,
+            metadata, diagnostics, or NAT executor errors are persisted.
+          </li>
+          <li>
+            <strong>Changes:</strong> Derived safe prompt IDs from visible
+            idea/context inputs, redacted LLM-authored prompt markdown and
+            metadata, sanitized retry diagnostics, and redacted NAT subprocess
+            failure details before surfacing them to CLI callers.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Did not relax artifact leak checks,
+            expose hidden seed identifiers, or patch generated prompt artifacts
+            under the run directory in place.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added targeted NAT prompt redaction
+            and executor-error regressions; exact delegated command rerun and
+            repository gates are recorded in the repair report.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-25 - Static scan tensor guard repair</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept tensor truthiness as a hard
+            OpenCode/evaluator rejection, but narrowed the static predicate so
+            optional tensor guards and metadata checks are not treated as
+            host-synchronizing Python truth-value use.
+          </li>
+          <li>
+            <strong>Changes:</strong> Split tensor truthiness detection from the
+            broader tensor-expression helper and allowed identity checks plus
+            <code>.dim()</code>, <code>.numel()</code>, <code>.size()</code>,
+            and <code>.shape</code> metadata expressions in branch conditions.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Did not edit generated OpenCode
+            candidate artifacts or relax checks for tensor-valued comparisons,
+            reductions, or direct <code>if tensor</code> branches.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added targeted static-scan coverage;
+            exact delegated command rerun and repository gates are recorded in
+            the repair report.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-25 - NAT prompt artifact output contract repair</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept prompt artifact validation strict:
+            OpenCode prompts may only target the candidate workspace contract and
+            must not mention the legacy generic JSON output path, even as a
+            negative instruction.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed the forbidden legacy output
+            filename from NAT-visible prompt-artifact guidance and schema text,
+            sanitized retry feedback for this boundary, and strengthened repair
+            guidance so missing prompt contract tokens are included verbatim
+            instead of paraphrased.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Did not relax validators or edit stale
+            generated artifacts; live NAT reruns regenerate prompt and task
+            packet artifacts through the repaired producer path.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted NAT prompt-artifact regressions,
+            pytest collection, ruff, and the exact delegated
+            <code>discover-plan-candidates</code> command passed.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-25 - OpenCode workspace read boundary</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the OpenCode timeout as a
+            controlled-workspace contract failure because the generated session
+            read repo internals after producing candidate-local files.
+          </li>
+          <li>
+            <strong>Changes:</strong> Restricted generated
+            <code>opencode.json</code> permissions to workspace contract files
+            and candidate-local outputs, and denied repo-wide list, glob, and
+            grep tools.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Did not increase timeouts or patch
+            generated candidate artifacts; clean parent runs should regenerate
+            the workspace through the tighter harness producer.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted harness regression and the
+            delegated failing command are the relevant checks for this repair.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-25 - Review fixes for trainable console contracts</h2>
         <ul>
           <li>

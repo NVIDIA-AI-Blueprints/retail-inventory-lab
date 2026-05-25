@@ -45,6 +45,7 @@ from .models import (
 from .opencode_contract import (
     OPENCODE_CANDIDATE_METADATA_PATH,
     OPENCODE_CANDIDATE_MODULE_PATH,
+    OPENCODE_FORBIDDEN_GENERIC_OUTPUT_PATH,
     missing_opencode_prompt_contract_tokens,
     opencode_allowed_output_paths,
     opencode_required_outputs,
@@ -564,8 +565,10 @@ class NatPromptArtifactInput(NatToolInputBase):
             "implementation. It must require candidate.py, candidate_metadata.json, "
             "CandidatePolicy, CANDIDATE_METADATA, task_packet.json, "
             "candidate_metadata_template.json, the act(observation, context) API, "
-            "and hot-path constraints; it must not ask for candidate plans, "
-            "generated prompts, or output.json."
+            "hot-path constraints, and the torch.nn.Module-backed requirement for "
+            "centralized_mlp, decentralized_mlp, and gnn_policy templates; it must "
+            "not ask for candidate plans, generated prompts, or generic single-result "
+            "JSON artifacts."
         )
     )
     prompt_metadata: dict[str, Any] = Field(
@@ -584,12 +587,13 @@ class NatPromptArtifactInput(NatToolInputBase):
                 "and explicitly require candidate.py, candidate_metadata.json, "
                 "CandidatePolicy, CANDIDATE_METADATA, task_packet.json, "
                 "candidate_metadata_template.json, act(observation, context), "
-                "and hot-path constraints; missing tokens: "
+                "torch.nn.Module-backed neural policy handling, and hot-path "
+                "constraints; missing tokens: "
                 f"{missing}"
             )
-        if "output.json" in normalized:
+        if OPENCODE_FORBIDDEN_GENERIC_OUTPUT_PATH in normalized:
             raise ValueError(
-                "prompt_markdown must not ask OpenCode to write output.json; "
+                "prompt_markdown must not reference forbidden generic JSON outputs; "
                 "the candidate harness requires candidate.py and candidate_metadata.json"
             )
         for pattern in _OPENCODE_PROMPT_FORBIDDEN_META_PROMPT_PATTERNS:
@@ -625,7 +629,7 @@ class NatCodingTaskPacketProposal(BaseModel):
     ``nat_register._task_packet_from_nat_payload``. This keeps the prompt
     schema and ``_build_step_payload`` repair loop aligned with the actual
     LLM-author-able surface instead of asking the model to produce stable
-    hashes and IDs alongside content.
+    hashes, IDs, and budget reports alongside content.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -700,10 +704,6 @@ class NatCodingTaskPacketProposal(BaseModel):
             "Version/hash references for candidate_api_contract, "
             "governance_constraints, and evaluation_plan."
         ),
-    )
-    budget_report: dict[str, Any] = Field(
-        default_factory=dict,
-        description="Task-packet budget report using plan-wide budget units.",
     )
     human_approval_id: str | None = Field(
         default=None,
@@ -799,6 +799,11 @@ class NatCodingTaskPacketProposal(BaseModel):
         value: dict[str, Any],
     ) -> dict[str, Any]:
         normalized = " ".join(_json_string_values(value)).lower()
+        if OPENCODE_FORBIDDEN_GENERIC_OUTPUT_PATH in normalized:
+            raise ValueError(
+                "expected_outputs must not target forbidden generic JSON outputs; "
+                "OpenCode implementation jobs require candidate.py and candidate_metadata.json"
+            )
         candidate_file = _expected_workspace_output(
             value,
             "candidate_file",
@@ -833,11 +838,6 @@ class NatCodingTaskPacketProposal(BaseModel):
                 "expected_outputs must cite the OpenCode candidate workspace files "
                 f"candidate.py and candidate_metadata.json; missing: {missing}"
             )
-        if "output.json" in normalized:
-            raise ValueError(
-                "expected_outputs must not target output.json; OpenCode implementation "
-                "jobs require candidate.py and candidate_metadata.json"
-            )
         return value
 
     @model_validator(mode="after")
@@ -868,10 +868,10 @@ class NatTaskPacketInput(NatToolInputBase):
 
     ``task_packet`` carries the strict ``NatCodingTaskPacketProposal`` LLM
     payload. Repo-owned audit fields (``task_packet_id``, ``created_at``,
-    ``task_packet_hash``) are materialized in ``register_write_task_packet``
-    via ``_task_packet_from_nat_payload``; the LLM never authors them. Typing
-    this field as the proposal Pydantic model surfaces the real
-    ``CodingTaskPacket`` contract in the prompt schema and lets
+    ``task_packet_hash``) and task-packet ``budget_report`` are materialized in
+    ``register_write_task_packet`` via ``_task_packet_from_nat_payload``; the
+    LLM never authors them. Typing this field as the proposal Pydantic model
+    surfaces the real ``CodingTaskPacket`` contract in the prompt schema and lets
     ``_build_step_payload`` repair shape drift before it reaches the strict
     ``CodingTaskPacket`` artifact validator.
     """
@@ -1879,20 +1879,13 @@ def resolve_hidden_seed_ids_for_nat_payload(
     The IDs are used only for local redaction and seed-leak scans. They are not
     sourced from agent-authored text and are not returned to the NAT workflow.
     """
+    artifact_seeds = _hidden_seed_ids_from_nat_artifacts(run_dir, input_artifacts)
     env_seeds = _hidden_seed_ids_from_env()
-    if env_seeds is not None:
-        return env_seeds
-
-    summary_seeds = _hidden_seed_ids_from_run_summary(run_dir)
-    if summary_seeds:
-        return summary_seeds
-
-    resolved_config = run_dir / "resolved_discovery_config.json"
-    resolved_seeds = _hidden_seed_ids_from_discovery_config_file(resolved_config)
-    if resolved_seeds:
-        return resolved_seeds
-
-    return _hidden_seed_ids_from_input_artifacts(run_dir, input_artifacts)
+    if artifact_seeds:
+        if env_seeds is not None:
+            _assert_hidden_seed_sources_match(env_seeds, artifact_seeds)
+        return artifact_seeds
+    return env_seeds or []
 
 
 def create_nat_trace_record(
@@ -2066,6 +2059,30 @@ def _hidden_seed_ids_from_env() -> list[int] | None:
     if not isinstance(payload, list):
         raise ValueError(f"{NAT_HIDDEN_SEED_IDS_ENV} must be a JSON list")
     return _coerce_seed_ids(payload, NAT_HIDDEN_SEED_IDS_ENV)
+
+
+def _hidden_seed_ids_from_nat_artifacts(
+    run_dir: Path,
+    input_artifacts: Sequence[NatArtifactRef],
+) -> list[int]:
+    summary_seeds = _hidden_seed_ids_from_run_summary(run_dir)
+    if summary_seeds:
+        return summary_seeds
+
+    resolved_config = run_dir / "resolved_discovery_config.json"
+    resolved_seeds = _hidden_seed_ids_from_discovery_config_file(resolved_config)
+    if resolved_seeds:
+        return resolved_seeds
+
+    return _hidden_seed_ids_from_input_artifacts(run_dir, input_artifacts)
+
+
+def _assert_hidden_seed_sources_match(env_seeds: list[int], artifact_seeds: list[int]) -> None:
+    if sorted(env_seeds) != sorted(artifact_seeds):
+        raise ValueError(
+            f"{NAT_HIDDEN_SEED_IDS_ENV} does not match hidden promotion seeds "
+            "resolved from run artifacts"
+        )
 
 
 def _hidden_seed_ids_from_run_summary(run_dir: Path) -> list[int]:

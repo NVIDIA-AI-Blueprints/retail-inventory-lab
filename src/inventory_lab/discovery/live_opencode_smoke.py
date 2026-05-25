@@ -765,6 +765,8 @@ class CandidatePolicy:
 {metadata_json}
 ```
 
+If `candidate_metadata_template.json` names a neural policy-search
+representation, implement `CandidatePolicy` as a torch.nn.Module-backed policy.
 Do not import simulator, evaluator, filesystem, process, network, random, or
 configuration modules. Do not read `.env`. Do not change simulator semantics.
 """
@@ -800,6 +802,8 @@ if __name__ == "__main__":
 {metadata_json}
 ```
 
+If `candidate_metadata_template.json` names a neural policy-search
+representation, implement `CandidatePolicy` as a torch.nn.Module-backed policy.
 Do not import simulator, evaluator, filesystem, process, network, random, or
 configuration modules. Do not read `.env`. Do not change simulator semantics.
 """

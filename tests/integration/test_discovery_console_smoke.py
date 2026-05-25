@@ -10,7 +10,7 @@ import yaml
 
 from inventory_lab.researcher_ui.discovery_console import (
     StepContext,
-    build_phase4_step_launch_spec,
+    build_discovery_console_step_launch_spec,
 )
 from inventory_lab.researcher_ui.step_runner import StepRunner
 
@@ -110,7 +110,7 @@ def test_smoke_review_and_baseline_evaluate_run_through_console_runner(
     )
     runner = StepRunner(run_dir.parent, journal_staleness_sec=0)
 
-    review_spec = build_phase4_step_launch_spec("smoke-review-builtin", context)
+    review_spec = build_discovery_console_step_launch_spec("smoke-review-builtin", context)
     review = _wait_for_terminal(
         runner.launch(
             review_spec.preview,
@@ -122,7 +122,10 @@ def test_smoke_review_and_baseline_evaluate_run_through_console_runner(
     assert review.execution_status == "passed"
     assert any(check["check_id"] == "review_record" for check in review.output_checks)
 
-    evaluate_spec = build_phase4_step_launch_spec("smoke-evaluate-baseline-gate", context)
+    evaluate_spec = build_discovery_console_step_launch_spec(
+        "smoke-evaluate-baseline-gate",
+        context,
+    )
     evaluate = _wait_for_terminal(
         runner.launch(
             evaluate_spec.preview,
