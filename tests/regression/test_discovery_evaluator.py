@@ -876,6 +876,46 @@ def test_runtime_hot_path_gate_writes_timing_artifact(tmp_path: Path) -> None:
     assert timing_path.exists()
 
 
+def test_runtime_hot_path_cpu_ratio_excess_is_diagnostic_not_rejection(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path)
+    raw = yaml.safe_load(config.read_text(encoding="utf-8"))
+    raw["gates"].append(
+        {
+            "name": "runtime_gpu_hot_path",
+            "kind": "runtime_gpu_hot_path",
+            "seed_split": "search",
+            "budget": {
+                "timeout_sec": 20,
+                "memory_bytes": -1,
+                "device": "cpu",
+                "num_envs": 2,
+                "episode_horizon": 2,
+                "act_timing_warmup": 1,
+                "act_timing_repeats": 2,
+                "max_act_time_ratio": 1.0e-12,
+                "runtime_sync_policy": "cpu_diagnostic",
+            },
+        }
+    )
+    hot_path_config = _write_yaml(tmp_path / "hot_path_cpu_diagnostic.yaml", raw)
+
+    result = run_discover_evaluate(
+        hot_path_config,
+        candidate=str(_zero_candidate(tmp_path)),
+        output=tmp_path / "hot_path_cpu_diagnostic",
+        gate_name="runtime_gpu_hot_path",
+    )
+
+    assert result.score.status == "passed"
+    gate = result.score.gates[-1]
+    assert gate.details["runtime_category"] == "cpu_runtime_diagnostic"
+    assert gate.details["act_time_ratio_budget_exceeded"] is True
+    assert gate.details["act_time_ratio_enforced"] is False
+    assert "diagnostic only" in gate.details["act_time_ratio_note"]
+
+
 def test_runtime_hot_path_cuda_required_blocks_cpu_only_evidence(tmp_path: Path) -> None:
     config = _discovery_config(tmp_path)
     raw = yaml.safe_load(config.read_text(encoding="utf-8"))

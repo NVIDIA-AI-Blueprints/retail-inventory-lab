@@ -59,6 +59,9 @@ Console workflows map to the command tiers:
   `discover-analyze`.
 - TS1 runner: `discover-run` against the selected run directory, with optional
   explicit controls for gate, single-gate, resume, max candidates, and workers.
+- Trainable TS1 checkpoint: `discover-trainable-checkpoint` against the
+  selected run directory when the evidence claim depends on
+  `trainable.ts1_ranking_training`.
 - TS2 stress: `discover-evaluate --gate ts2_scaled_stress --single-gate` for a
   selected finalist candidate node.
 - Promotion review: held-out `discover-run --gate held_out_promotion
@@ -201,6 +204,13 @@ candidates, but it does not run hidden promotion gates or record human
 acceptance. Do not feed `baseline_smoke` packs into TS1 planning; generate the
 baseline pack with `--gate ts1_search_ranking`.
 
+When a selected idea targets `centralized_mlp`, `decentralized_mlp`, or
+`gnn_policy`, use the repo-local
+`.cursor/skills/ts1-neural-candidate-implementer/` and
+`.cursor/skills/candidate-mechanism-reviewer/` runbooks before evaluation.
+After each batch, use `.cursor/skills/discovery-evidence-curator/` so the next
+planning turn sees real candidate outcomes rather than stale or empty context.
+
 ```bash
 uv run inventory-lab discover-baseline configs/discovery/baseline.yaml \
   --output artifacts/discovery/<run_id> \
@@ -254,13 +264,17 @@ not ranking evidence. Ranking-quality trainable evidence uses
 and then flows through the evaluator-owned `ts1_search_ranking` score path.
 
 ```bash
-uv run inventory-lab train configs/experiments/ts1_experiment.yaml
-
-uv run inventory-lab discover-evaluate configs/discovery/baseline.yaml \
-  --candidate <checkpoint_backed_candidate_ref> \
-  --gate ts1_search_ranking \
-  --output artifacts/discovery/<run_id>/checkpoints/<candidate_id>
+uv run inventory-lab discover-trainable-checkpoint configs/discovery/baseline.yaml \
+  --run-dir artifacts/discovery/<run_id> \
+  --training-experiment configs/experiments/ts1_experiment.yaml \
+  --stage ts1_ranking_training
 ```
+
+This command derives a trainable-only discovery config from the source config,
+runs the stage gate in single-gate mode so the checkpoint is trained once,
+writes a reusable `checkpoint_candidate.py`, and refreshes
+`candidate_store.json`, `experiment_tree.json`, `automated_review.json`, and
+`candidate_evidence/candidate_evidence_pack.json` for the next planning turn.
 
 Do not use loss curves, smoke checkpoint fixtures, or search-only evidence as
 promotion readiness. Promotion still requires hidden held-out evaluation and

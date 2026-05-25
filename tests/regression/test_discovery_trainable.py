@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 from inventory_lab.discovery.evaluator import run_discover_evaluate
+from inventory_lab.discovery.trainable_checkpoint import run_trainable_checkpoint_workflow
 from inventory_lab.run import run_train
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -368,3 +369,65 @@ def test_checkpoint_backed_candidate_uses_evaluator_loaded_policy(
     assert Path(result.candidate_record.checkpoint_path or "") == candidate_checkpoint
     assert result.candidate_record.checkpoint_hash == _sha256(candidate_checkpoint)
     assert result.score.baseline_comparisons
+
+
+def test_trainable_checkpoint_workflow_records_ranking_stage_evidence(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path)
+    payload = yaml.safe_load(config.read_text(encoding="utf-8"))
+    payload["trainable"]["stages"]["ts1_ranking_training"].update(
+        {
+            "gate_name": "tiny_invariant_rollout",
+            "max_wall_clock_sec": 120,
+            "min_total_steps": 1,
+            "checkpoint_selection_metric": "latest_env_steps",
+        }
+    )
+    _write_yaml(config, payload)
+
+    result = run_trainable_checkpoint_workflow(
+        config,
+        run_dir=tmp_path / "trainable_run",
+        training_experiment_path=REPO_ROOT / TINY_TRAINING_EXPERIMENT,
+        stage_name="ts1_ranking_training",
+        gate_name="tiny_invariant_rollout",
+        candidate_id="trainable_centralized_mlp_rank",
+    )
+
+    assert result.evaluation_result.score.status == "passed"
+    assert result.candidate_node.status == "passed"
+    assert result.candidate_node.source_kind == "trainable"
+    assert result.candidate_node.implementation_mechanism == "trainable_module"
+    assert result.candidate_store_path.is_file()
+    assert result.candidate_evidence_pack_path.is_file()
+    assert result.experiment_tree_path.is_file()
+    assert result.automated_review_path.is_file()
+
+    record = result.evaluation_result.candidate_record
+    assert record.family == "trainable_policy"
+    assert record.representation == "centralized_mlp"
+    assert record.training_evidence_tier == "ts1_ranking_training"
+    assert record.training_ranking_eligible is True
+    assert record.checkpoint_hash
+    assert record.training_config_hash
+
+    workflow = json.loads(result.workflow_record_path.read_text(encoding="utf-8"))
+    assert workflow["stage"] == "trainable.ts1_ranking_training"
+    assert workflow["gate_execution_mode"] == "single_gate"
+    assert workflow["selected_checkpoint_hash"] == record.checkpoint_hash
+    assert workflow["candidate_evidence_pack_path"] == str(result.candidate_evidence_pack_path)
+
+    assert result.checkpoint_candidate_path is not None
+    checkpoint_source = result.checkpoint_candidate_path.read_text(encoding="utf-8")
+    assert "'implementation_mechanism': 'trained_checkpoint'" in checkpoint_source
+    assert "checkpoint_candidate_artifacts/checkpoint_000001.pt" in checkpoint_source
+    checkpoint_copy = (
+        result.checkpoint_candidate_path.parent
+        / "checkpoint_candidate_artifacts"
+        / "checkpoint_000001.pt"
+    )
+    assert checkpoint_copy.is_file()
+
+    evidence = json.loads(result.candidate_evidence_pack_path.read_text(encoding="utf-8"))
+    assert evidence["sections"], "workflow must feed checkpoint evidence into planning memory"

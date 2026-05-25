@@ -306,7 +306,15 @@ def _run_successful_harness(
     return run_opencode_harness(
         manifest=manifest,
         task_packet=task_packet,
-        prompt_text="Implement only the candidate-local policy.",
+        prompt_text=(
+            "Implement `candidate.py` and `candidate_metadata.json` using "
+            "`task_packet.json` and `candidate_metadata_template.json`. Define "
+            "`CandidatePolicy` and `CANDIDATE_METADATA`. Implement "
+            "`act(observation, context)`. Do not use .cpu(), .numpy(), .item(), "
+            "tolist(), tensor truthiness, tensor-to-Python conversion, "
+            "per-environment Python loops, filesystem, network, subprocess, or "
+            "agent calls in act()."
+        ),
         hidden_seed_ids=[999_991, 999_992],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
@@ -316,41 +324,14 @@ def _run_successful_harness(
 
 
 def _candidate_metadata(task_packet: CodingTaskPacket) -> dict[str, Any]:
-    return {
-        "family": "direct_policy",
-        "representation": "direct_policy",
-        "policy_search_representation": "direct_policy",
-        "action_format": "simulator_action",
-        "implementation_mechanism": "opencode_candidate",
-        "hypothesis": "OpenCode-authored zero-order candidate for Phase 4 handoff tests",
-        "mdp_declaration": {
-            "state_variables": {"reads": ["observation"], "changes": []},
-            "decision_variables": {
-                "emits": "(B, |F|) nonnegative shipment quantities over eligible edge-SKU pairs",
-                "changes": [],
-            },
-            "exogenous_information": {"reads": [], "changes": []},
-            "transition_function": {"reads": "simulator outputs only", "changes": []},
-            "objective_function": {
-                "training_proxy": None,
-                "final_metric": "mean_total_cost",
-                "changes": [],
-            },
-        },
-        "allowed_imports": ["torch"],
-        "mutation_scope": ["candidate_policy"],
-        "device": "cpu",
-        "budgets": {"timeout_sec": 20, "memory_bytes": -1, "device": "cpu"},
-        "task_packet_id": task_packet.task_packet_id,
+    metadata = dict(task_packet.candidate_metadata_template)
+    metadata["hypothesis"] = "OpenCode-authored zero-order candidate for Phase 4 handoff tests"
+    metadata["lineage"] = {
+        "mutation_kind": "llm_edit",
         "idea_ids": list(task_packet.idea_ids),
         "selector_decision_id": task_packet.selector_decision_id,
-        "artifact_output_dir": task_packet.artifact_output_dir,
-        "lineage": {
-            "mutation_kind": "llm_edit",
-            "idea_ids": list(task_packet.idea_ids),
-            "selector_decision_id": task_packet.selector_decision_id,
-        },
     }
+    return metadata
 
 
 def _manifest(run_dir: Path, task_packet: CodingTaskPacket) -> OpenCodeJobManifest:

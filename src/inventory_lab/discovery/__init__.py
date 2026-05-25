@@ -156,6 +156,10 @@ from .task_packets import (
     build_coding_task_packet,
     write_task_packet_for_selector_decision,
 )
+from .trainable_checkpoint import (
+    TrainableCheckpointWorkflowResult,
+    run_trainable_checkpoint_workflow,
+)
 
 __all__ = [
     "OPENCODE_REQUIRED_CODING_PROFILE",
@@ -237,6 +241,7 @@ __all__ = [
     "TaskPacketArtifactBundle",
     "TaskPacketBoundaryError",
     "TrainableCandidate",
+    "TrainableCheckpointWorkflowResult",
     "append_solution_database_records",
     "assert_analysis_evidence_pack_redacted",
     "assert_context_pack_redacted",
@@ -276,6 +281,7 @@ __all__ = [
     "run_live_opencode_smoke",
     "run_opencode_harness",
     "run_opencode_job",
+    "run_trainable_checkpoint_workflow",
     "select_promotion_review_candidate",
     "validate_analysis_evidence_pack_hash",
     "validate_context_pack_hash",

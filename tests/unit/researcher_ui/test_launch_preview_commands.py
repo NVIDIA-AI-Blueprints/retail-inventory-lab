@@ -25,6 +25,7 @@ from inventory_lab.researcher_ui.launch_preview import (
     build_discover_run_preview,
     build_discover_select_candidate_preview,
     build_discover_suggest_preview,
+    build_discover_trainable_checkpoint_preview,
     build_evaluate_preview,
     build_launch_audit_record,
 )
@@ -190,6 +191,12 @@ def test_all_command_builders_return_metadata_backed_previews(tmp_path: Path) ->
             run_dir=run_dir,
             task_packet="task_001",
         ),
+        build_discover_trainable_checkpoint_preview(
+            config_path,
+            run_dir=artifact_root / "trainable_run",
+            training_experiment=BASELINE_EXPERIMENT,
+            stage="ts1_ranking_training",
+        ),
         build_discover_run_preview(config_path, output=artifact_root / "runner_run"),
         build_discover_analyze_preview(run_dir, all_evaluated=True),
         build_discover_human_decision_preview(
@@ -232,6 +239,22 @@ def test_evaluate_requires_explicit_output_dir() -> None:
 
     assert preview.dry_run_status == "failed"
     assert any(issue.field == "output_dir" for issue in preview.issues)
+
+
+def test_discover_trainable_checkpoint_rejects_missing_training_experiment(
+    tmp_path: Path,
+) -> None:
+    config_path, artifact_root = _write_discovery_config(tmp_path)
+
+    preview = build_discover_trainable_checkpoint_preview(
+        config_path,
+        run_dir=artifact_root / "trainable_run",
+        training_experiment=tmp_path / "missing_experiment.yaml",
+        stage="ts1_ranking_training",
+    )
+
+    assert preview.dry_run_status == "failed"
+    assert any(issue.field == "training_experiment" for issue in preview.issues)
 
 
 def test_discover_promote_allow_blocked_and_auto_rejection(tmp_path: Path) -> None:

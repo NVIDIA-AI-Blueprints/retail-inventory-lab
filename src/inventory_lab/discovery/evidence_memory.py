@@ -67,6 +67,9 @@ _ARTIFACT_KIND_KEYS = {
     "manifest": "evaluation_manifest",
     "review_record": "review_record",
     "training_config_snapshot": "training_config_snapshot",
+    "training_curve": "training_curve",
+    "training_stage": "training_stage",
+    "checkpoint_path": "checkpoint",
 }
 
 
@@ -344,6 +347,8 @@ class CandidateEvidenceMemory:
                 continue
             for key, value in artifact_paths.items():
                 if key == "run_dir" or value is None:
+                    continue
+                if str(key).endswith("_dir"):
                     continue
                 kind = _ARTIFACT_KIND_KEYS.get(str(key), str(key))
                 raw_paths.append((str(value), kind, True))

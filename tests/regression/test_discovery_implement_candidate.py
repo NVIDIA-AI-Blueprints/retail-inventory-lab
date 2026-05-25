@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from inventory_lab.discovery.artifacts import DiscoveryArtifactStore
 from inventory_lab.discovery.implementation import run_discover_implement_candidate
 from inventory_lab.discovery.models import CodingTaskPacket, OpenCodeJobManifest
@@ -238,7 +240,38 @@ def test_discover_implement_candidate_default_home_survives_workspace_state(
     )
 
 
-def test_discover_implement_candidate_skips_evaluation_when_review_rejects(
+def test_discover_implement_candidate_rejects_stale_prompt_before_nat(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir, bundle = _task_packet_bundle(tmp_path, config)
+    bundle.prompt_path.write_text(
+        "# Candidate Implementation\n\n"
+        "Implement candidate.py and candidate_metadata.json with CandidatePolicy "
+        "and CANDIDATE_METADATA.\n",
+        encoding="utf-8",
+    )
+    nat_executor = FakeNatImplementExecutor()
+
+    with pytest.raises(ValueError, match="OpenCode prompt artifact missing"):
+        run_discover_implement_candidate(
+            config,
+            run_dir=run_dir,
+            task_packet=bundle.task_packet.task_packet_id,
+            gate_name="tiny_invariant_rollout",
+            cascade=False,
+            nat_executor=nat_executor,
+            opencode_runner=FakeOpenCodeRunner(
+                candidate_source=_candidate_source(_candidate_metadata(bundle.task_packet)),
+                candidate_metadata=_candidate_metadata(bundle.task_packet),
+            ),
+            repo_root=tmp_path,
+        )
+
+    assert nat_executor.calls == []
+
+
+def test_discover_implement_candidate_rejects_task_packet_metadata_drift_before_review(
     tmp_path: Path,
 ) -> None:
     config = _discovery_config(tmp_path)
@@ -260,13 +293,16 @@ def test_discover_implement_candidate_skips_evaluation_when_review_rejects(
         repo_root=tmp_path,
     )
 
-    assert result.opencode_result.run_record.status == "succeeded"
-    assert result.review_result is not None
-    assert result.review_result.review_record.review_status == "rejected"
+    assert result.opencode_result.run_record.status == "rejected"
+    assert result.opencode_result.run_record.failure_category == "semantic_drift"
+    assert "idea_ids" in str(result.opencode_result.run_record.failure_reason)
+    assert result.review_result is None
     assert result.evaluation_result is None
     handoff = json.loads(result.handoff_path.read_text(encoding="utf-8"))
+    assert handoff["opencode"]["status"] == "rejected"
+    assert handoff["review"]["status"] == "skipped"
     assert handoff["evaluation"]["status"] == "skipped"
-    assert handoff["evaluation"]["failure_reason"] == "review_status_not_accepted"
+    assert handoff["evaluation"]["failure_reason"] == "opencode_harness_not_succeeded"
 
 
 def test_discover_implement_candidate_skips_review_when_opencode_generates_no_code(
@@ -318,16 +354,8 @@ def _task_packet_bundle(tmp_path: Path, config: Path):
 
 
 def _candidate_metadata(task_packet: CodingTaskPacket) -> dict[str, Any]:
-    metadata = {
-        "family": "direct_policy",
-        "representation": "direct_policy",
-        "policy_search_representation": "direct_policy",
-        **_default_candidate_metadata(),
-        "task_packet_id": task_packet.task_packet_id,
-        "idea_ids": list(task_packet.idea_ids),
-        "selector_decision_id": task_packet.selector_decision_id,
-        "artifact_output_dir": task_packet.artifact_output_dir,
-    }
+    metadata = dict(task_packet.candidate_metadata_template)
+    metadata.setdefault("hypothesis", _default_candidate_metadata()["hypothesis"])
     return metadata
 
 

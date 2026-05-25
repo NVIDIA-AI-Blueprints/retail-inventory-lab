@@ -77,7 +77,7 @@ from .static_scan import scan_candidate_file
 from .task_packets import TaskPacketArtifactBundle
 
 RunnerNodeStatus = Literal["generated", "passed", "failed"]
-RunnerSourceKind = Literal["builtin", "template", "mutation", "opencode"]
+RunnerSourceKind = Literal["builtin", "template", "mutation", "opencode", "trainable"]
 
 
 class RunnerNode(BaseModel):
@@ -2127,6 +2127,21 @@ def _record_evaluation_result(
     node: RunnerNode,
     result: DiscoveryEvaluateResult,
 ) -> None:
+    record_evaluation_result(store, journal, node, result)
+
+
+def record_evaluation_result(
+    store: CandidateStore,
+    journal: DiscoveryJournal,
+    node: RunnerNode,
+    result: DiscoveryEvaluateResult,
+) -> RunnerNode:
+    """Persist an evaluator result into the runner candidate store.
+
+    External first-class workflows use the same store normalization and journal
+    event contract as the autonomous runner, so candidate evidence and
+    experiment-tree readers do not need a parallel ingestion path.
+    """
     result = _normalize_evaluation_artifact_refs(result)
     evaluated_node = _node_with_result(node, result, store_root=store.root)
     store.upsert(evaluated_node)
@@ -2142,6 +2157,7 @@ def _record_evaluation_result(
             "peak_memory_bytes": evaluated_node.peak_memory_bytes,
         },
     )
+    return evaluated_node
 
 
 def _record_evaluation_exception(
@@ -3273,5 +3289,6 @@ __all__ = [
     "StubMutationEngine",
     "build_experiment_tree_from_runner",
     "build_prompt_context",
+    "record_evaluation_result",
     "run_discovery_runner",
 ]

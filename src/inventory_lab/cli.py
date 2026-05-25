@@ -14,6 +14,7 @@ Commands
 - ``inventory-lab discover-plan-candidates <discovery.yaml>``
   (selector, combinations, prompts, and task packets)
 - ``inventory-lab discover-implement-candidate <discovery.yaml>``
+- ``inventory-lab discover-trainable-checkpoint <discovery.yaml>``
 - ``inventory-lab discover-run <discovery.yaml>``
 - ``inventory-lab discover-analyze <run-dir>``
 - ``inventory-lab discover-human-decision <run-dir> <candidate-node-id>``
@@ -787,6 +788,110 @@ def discover_implement_candidate(
     except Exception as exc:
         _exit_with_error(
             "[red]Discovery implementation failed:[/red]",
+            exc,
+            verbose=verbose,
+        )
+
+
+@app.command("discover-trainable-checkpoint")
+def discover_trainable_checkpoint(
+    discovery_yaml: DiscoveryArg,
+    run_dir: Annotated[
+        Path,
+        typer.Option(
+            "--run-dir",
+            "-r",
+            "--output",
+            "-o",
+            help="Discovery run directory that receives checkpoint, store, and evidence artifacts.",
+            file_okay=False,
+        ),
+    ],
+    training_experiment: Annotated[
+        Path | None,
+        typer.Option(
+            "--training-experiment",
+            help=(
+                "Training experiment YAML. Defaults to target.experiment from the "
+                "discovery config."
+            ),
+            exists=True,
+            readable=True,
+        ),
+    ] = None,
+    stage: Annotated[
+        str,
+        typer.Option(
+            "--stage",
+            help="Trainable stage to run; ranking workflow defaults to ts1_ranking_training.",
+        ),
+    ] = "ts1_ranking_training",
+    representation: Annotated[
+        str,
+        typer.Option(
+            "--representation",
+            help="Policy-search representation for the trained checkpoint candidate.",
+        ),
+    ] = "centralized_mlp",
+    gate: Annotated[
+        str | None,
+        typer.Option(
+            "--gate",
+            help="Evaluator gate override. Defaults to trainable.<stage>.gate_name.",
+        ),
+    ] = None,
+    candidate_id: Annotated[
+        str | None,
+        typer.Option(
+            "--candidate-id",
+            help="Optional stable candidate node id for the generated checkpoint workflow.",
+        ),
+    ] = None,
+    resume: Annotated[
+        bool,
+        typer.Option(
+            "--resume/--no-resume",
+            help="Read any existing candidate_store.json before assigning the next node id.",
+        ),
+    ] = True,
+    verbose: VerboseOpt = False,
+) -> None:
+    """Train and evaluate a ranking-stage checkpoint-backed discovery candidate."""
+    _setup_logging(verbose)
+    from inventory_lab.run import run_discover_trainable_checkpoint
+
+    try:
+        result = run_discover_trainable_checkpoint(
+            discovery_yaml,
+            run_dir=run_dir,
+            training_experiment=training_experiment,
+            stage=stage,
+            representation=representation,
+            gate=gate,
+            candidate_id=candidate_id,
+            resume=resume,
+        )
+        if result.evaluation_result.score.status == "passed":
+            console.print(
+                "[green]Trainable checkpoint workflow passed:[/green] "
+                f"{result.evaluation_result.score_path}"
+            )
+            console.print(f"Workflow record: {result.workflow_record_path}")
+            if result.checkpoint_candidate_path is not None:
+                console.print(f"Checkpoint candidate: {result.checkpoint_candidate_path}")
+        else:
+            score = result.evaluation_result.score
+            console.print(
+                "[red]Trainable checkpoint workflow failed:[/red] "
+                f"{score.failure_category}: {score.failure_reason}"
+            )
+            console.print(f"Workflow record: {result.workflow_record_path}")
+            raise typer.Exit(code=1)
+    except typer.Exit:
+        raise
+    except Exception as exc:
+        _exit_with_error(
+            "[red]Trainable checkpoint workflow failed:[/red]",
             exc,
             verbose=verbose,
         )

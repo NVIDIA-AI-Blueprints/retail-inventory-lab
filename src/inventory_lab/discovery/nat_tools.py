@@ -45,6 +45,7 @@ from .models import (
 from .opencode_contract import (
     OPENCODE_CANDIDATE_METADATA_PATH,
     OPENCODE_CANDIDATE_MODULE_PATH,
+    missing_opencode_prompt_contract_tokens,
     opencode_allowed_output_paths,
     opencode_required_outputs,
 )
@@ -95,12 +96,6 @@ _FORBIDDEN_INVENTORY_SEMANTICS = tuple(
         # multi-agent-MDP framing drift.
         r"\bbackorders?\b",
     )
-)
-_OPENCODE_PROMPT_REQUIRED_TOKENS = (
-    OPENCODE_CANDIDATE_MODULE_PATH,
-    OPENCODE_CANDIDATE_METADATA_PATH,
-    "candidatepolicy",
-    "candidate_metadata",
 )
 _OPENCODE_PROMPT_FORBIDDEN_META_PROMPT_PATTERNS = (
     re.compile(r"\bcandidate\s+prompt\s+generation\b"),
@@ -567,8 +562,10 @@ class NatPromptArtifactInput(NatToolInputBase):
         description=(
             "Concrete markdown prompt to hand directly to OpenCode for one candidate "
             "implementation. It must require candidate.py, candidate_metadata.json, "
-            "CandidatePolicy, and CANDIDATE_METADATA, and must not ask for candidate "
-            "plans, generated prompts, or output.json."
+            "CandidatePolicy, CANDIDATE_METADATA, task_packet.json, "
+            "candidate_metadata_template.json, the act(observation, context) API, "
+            "and hot-path constraints; it must not ask for candidate plans, "
+            "generated prompts, or output.json."
         )
     )
     prompt_metadata: dict[str, Any] = Field(
@@ -580,12 +577,14 @@ class NatPromptArtifactInput(NatToolInputBase):
     def prompt_targets_opencode_candidate_outputs(cls, value: str) -> str:
         cleaned = _non_empty(value, "prompt_markdown")
         normalized = cleaned.replace("`", "").lower()
-        missing = [token for token in _OPENCODE_PROMPT_REQUIRED_TOKENS if token not in normalized]
+        missing = missing_opencode_prompt_contract_tokens(cleaned)
         if missing:
             raise ValueError(
                 "prompt_markdown must target OpenCode candidate implementation "
                 "and explicitly require candidate.py, candidate_metadata.json, "
-                "CandidatePolicy, and CANDIDATE_METADATA; missing tokens: "
+                "CandidatePolicy, CANDIDATE_METADATA, task_packet.json, "
+                "candidate_metadata_template.json, act(observation, context), "
+                "and hot-path constraints; missing tokens: "
                 f"{missing}"
             )
         if "output.json" in normalized:

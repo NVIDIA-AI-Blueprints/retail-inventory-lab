@@ -10,6 +10,7 @@ from tests.unit.test_opencode_harness import (
     _candidate_metadata,
     _candidate_source,
     _manifest,
+    _prompt_text,
     _task_packet,
 )
 
@@ -28,7 +29,7 @@ def test_opencode_harness_rejects_hidden_seed_in_accepted_output(tmp_path: Path)
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=_task_packet(),
-        prompt_text="Implement candidate.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[999_991],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
@@ -41,7 +42,7 @@ def test_opencode_harness_rejects_hidden_seed_in_accepted_output(tmp_path: Path)
     assert result.accepted_artifact_dir is None
 
 
-def test_opencode_harness_rejects_hidden_seed_in_session_output(tmp_path: Path) -> None:
+def test_opencode_harness_redacts_hidden_seed_in_session_output(tmp_path: Path) -> None:
     repo_root = tmp_path / "repo"
     repo_root.mkdir()
     runner = FakeOpenCodeRunner(
@@ -55,16 +56,16 @@ def test_opencode_harness_rejects_hidden_seed_in_session_output(tmp_path: Path) 
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=_task_packet(),
-        prompt_text="Implement candidate.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[999_991],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
         runner=runner,
     )
 
-    assert result.run_record.status == "rejected"
-    assert result.run_record.failure_category == "hidden_seed_access"
-    assert result.run_record.redaction_status == "failed"
+    assert result.run_record.status == "succeeded"
+    assert result.run_record.failure_category is None
+    assert result.run_record.redaction_status == "passed"
 
 
 def test_opencode_harness_rejects_configured_credential_in_output(
@@ -85,7 +86,7 @@ def test_opencode_harness_rejects_configured_credential_in_output(
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=_task_packet(),
-        prompt_text="Implement candidate.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),

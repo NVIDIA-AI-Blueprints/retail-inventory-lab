@@ -37,19 +37,23 @@ from .models import (
     OpenCodeRunRecord,
     OpenCodeRunStatus,
 )
-from .opencode_contract import OPENCODE_CANDIDATE_METADATA_PATH
+from .opencode_contract import (
+    OPENCODE_CANDIDATE_METADATA_PATH,
+    OPENCODE_METADATA_TEMPLATE_PATH,
+    OPENCODE_PROMPT_PATH,
+    OPENCODE_TASK_PACKET_PATH,
+    missing_opencode_prompt_contract_tokens,
+)
 from .seed_visibility import find_seed_id_leaks, redact_seed_id_tokens
 from .static_scan import scan_candidate_file
 
 OPENCODE_SESSION_OUTPUT_PATH = "run/opencode_session.jsonl"
 OPENCODE_STDERR_PATH = "run/opencode.stderr"
-OPENCODE_TASK_PACKET_PATH = "task_packet.json"
-OPENCODE_PROMPT_PATH = "prompt.md"
-OPENCODE_METADATA_TEMPLATE_PATH = "candidate_metadata_template.json"
 OPENCODE_PROJECT_CONFIG_PATH = "opencode.json"
 OPENCODE_RUN_MESSAGE = (
-    "Implement the candidate using the attached prompt file. "
-    "Write only the allowlisted candidate-local output files."
+    "Implement the candidate using prompt.md plus the workspace task_packet.json "
+    "and candidate_metadata_template.json contracts. Write only the allowlisted "
+    "candidate-local output files."
 )
 
 _DEFAULT_ENV_ALLOWLIST = ("PATH",)
@@ -278,6 +282,7 @@ def run_opencode_harness(
             workspace_path,
             config,
         )
+        _validate_prompt_text_contract(prompt_text)
         env, credential_values = _build_opencode_env(config, run_dir, root)
         workspace_path.mkdir(parents=True, exist_ok=True)
         _materialize_workspace_inputs(
@@ -543,6 +548,18 @@ def opencode_command_template_hash(config: OpenCodeHarnessConfig | None = None) 
         OPENCODE_PROMPT_PATH,
     ]
     return _sha256_text(json.dumps(template, separators=(",", ":"), sort_keys=True))
+
+
+def _validate_prompt_text_contract(prompt_text: str) -> None:
+    missing = missing_opencode_prompt_contract_tokens(prompt_text)
+    if missing:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(
+                "OpenCode prompt artifact missing required implementation "
+                f"contract token(s): {missing}"
+            ),
+        )
 
 
 def _validate_runtime_config(config: OpenCodeHarnessConfig) -> None:
@@ -1150,6 +1167,10 @@ def _validate_candidate_outputs(
             category="static_check_failed",
             reason=f"candidate metadata is invalid: {_validation_summary(exc)}",
         ) from exc
+    _validate_candidate_metadata_matches_task_packet(
+        metadata_payload,
+        task_packet=task_packet,
+    )
 
     scan_config = _static_scan_config(metadata, task_packet)
     scan_result = scan_candidate_file(candidate_path, scan_config)
@@ -1162,6 +1183,45 @@ def _validate_candidate_outputs(
             reason=scan_result.failure_reason(),
         )
     return metadata
+
+
+def _validate_candidate_metadata_matches_task_packet(
+    metadata_payload: Mapping[str, Any],
+    *,
+    task_packet: CodingTaskPacket,
+) -> None:
+    template = task_packet.candidate_metadata_template
+    contract_fields = (
+        "family",
+        "representation",
+        "policy_search_representation",
+        "implementation_mechanism",
+        "action_format",
+        "allowed_imports",
+        "mutation_scope",
+        "device",
+        "budgets",
+        "task_packet_id",
+        "idea_ids",
+        "selector_decision_id",
+        "artifact_output_dir",
+    )
+    mismatches: list[str] = []
+    for field_name in contract_fields:
+        if field_name not in template:
+            continue
+        if metadata_payload.get(field_name) != template[field_name]:
+            mismatches.append(field_name)
+    if mismatches:
+        raise OpenCodeHarnessError(
+            category="semantic_drift",
+            reason=(
+                "candidate_metadata.json changed task-packet-owned contract field(s): "
+                f"{mismatches}. OpenCode must preserve candidate_metadata_template "
+                "for representation, action format, mechanism, lineage, imports, "
+                "mutation scope, device, and budgets."
+            ),
+        )
 
 
 def _apply_pending_implementation_provenance(

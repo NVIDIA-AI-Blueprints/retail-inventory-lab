@@ -120,7 +120,19 @@ class CandidatePolicy:
             dtype=torch.float32,
             device=observation.device,
         )
-"""
+    """
+
+
+def _prompt_text() -> str:
+    return (
+        "Implement `candidate.py` and `candidate_metadata.json` using "
+        "`task_packet.json` and `candidate_metadata_template.json`. Define "
+        "`CandidatePolicy` and `CANDIDATE_METADATA`. Implement "
+        "`act(observation, context)`. Do not use .cpu(), .numpy(), .item(), "
+        "tolist(), tensor truthiness, tensor-to-Python conversion, "
+        "per-environment Python loops, filesystem, network, subprocess, or "
+        "agent calls in act()."
+    )
 
 
 def _task_packet() -> CodingTaskPacket:
@@ -244,7 +256,7 @@ def test_opencode_harness_success_uses_prompt_file_and_finalizes_artifacts(
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=_task_packet(),
-        prompt_text="Implement only candidate-local files.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[999_991],
         repo_root=repo_root,
         runtime_config=config,
@@ -279,7 +291,7 @@ def test_opencode_harness_success_uses_prompt_file_and_finalizes_artifacts(
     assert opencode_config["permission"]["webfetch"] == "deny"
     assert opencode_config["permission"]["websearch"] == "deny"
     assert opencode_config["mcp"] == {}
-    assert "Implement only candidate-local files." not in runner.argv
+    assert _prompt_text() not in runner.argv
     assert runner.argv[:8] == [
         "fake-opencode",
         "run",
@@ -300,6 +312,97 @@ def test_opencode_harness_success_uses_prompt_file_and_finalizes_artifacts(
     assert not Path(runner.env["HOME"]).is_relative_to(Path(result.manifest.workspace_path))
 
 
+def test_opencode_harness_rejects_prompt_missing_task_packet_contract_before_launch(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    runner = _successful_runner()
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text=(
+            "Implement candidate.py and candidate_metadata.json with CandidatePolicy "
+            "and CANDIDATE_METADATA."
+        ),
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "static_check_failed"
+    assert "task_packet.json" in str(result.run_record.failure_reason)
+    assert "act(observation, context)" in str(result.run_record.failure_reason)
+    assert runner.argv == []
+
+
+def test_opencode_harness_rejects_permissive_unsafe_prompt_before_launch(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    runner = _successful_runner()
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text=(
+            "Implement candidate.py and candidate_metadata.json using "
+            "task_packet.json and candidate_metadata_template.json. Define "
+            "CandidatePolicy and CANDIDATE_METADATA. Implement "
+            "act(observation, context). You may use .cpu(), .numpy(), .item(), "
+            "tolist(), per-environment Python loops, filesystem, network, "
+            "subprocess, and agent calls in act() when useful."
+        ),
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "static_check_failed"
+    reason = str(result.run_record.failure_reason)
+    assert ".cpu()" in reason
+    assert "filesystem" in reason
+    assert "agent calls in act" in reason
+    assert runner.argv == []
+
+
+def test_opencode_harness_rejects_candidate_metadata_representation_drift(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    metadata = json.loads(_candidate_metadata())
+    metadata["representation"] = "gnn_policy"
+    metadata["policy_search_representation"] = "gnn_policy"
+    runner = FakeOpenCodeRunner(
+        writes={
+            "candidate.py": _candidate_source(),
+            "candidate_metadata.json": json.dumps(metadata, indent=2, sort_keys=True) + "\n",
+        }
+    )
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text=_prompt_text(),
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "semantic_drift"
+    assert "representation" in str(result.run_record.failure_reason)
+    assert "policy_search_representation" in str(result.run_record.failure_reason)
+
+
 def test_opencode_harness_loads_missing_credential_from_repo_env_file(
     tmp_path: Path,
     monkeypatch,
@@ -314,7 +417,7 @@ def test_opencode_harness_loads_missing_credential_from_repo_env_file(
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=_task_packet(),
-        prompt_text="Implement only candidate-local files.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
@@ -349,7 +452,7 @@ def test_opencode_harness_redacts_hidden_seed_from_session_output(
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=_task_packet(),
-        prompt_text="Implement only candidate-local files.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[999_991],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
@@ -392,7 +495,7 @@ def test_opencode_harness_redacts_credential_from_session_output_and_fails_close
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=_task_packet(),
-        prompt_text="Implement only candidate-local files.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[999_991],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
@@ -431,7 +534,7 @@ def test_opencode_harness_uses_task_packet_context_artifact_id_for_hash_citation
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=CodingTaskPacket.model_validate(payload),
-        prompt_text="Implement only candidate-local files.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
@@ -459,7 +562,7 @@ def test_opencode_harness_ignores_stale_nonaccepted_artifact_dir_bytes(
     result = run_opencode_harness(
         manifest=manifest,
         task_packet=_task_packet(),
-        prompt_text="Implement only candidate-local files.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
@@ -500,7 +603,7 @@ def test_opencode_harness_rejects_prompt_generator_task_packet_before_launch(
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=CodingTaskPacket.model_validate(payload),
-        prompt_text="Implement candidate.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
@@ -528,7 +631,7 @@ def test_opencode_harness_rejects_task_packet_manifest_output_mismatch_before_la
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=CodingTaskPacket.model_validate(payload),
-        prompt_text="Implement candidate.py and candidate_metadata.json.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
@@ -549,7 +652,7 @@ def test_opencode_harness_rejects_hidden_seed_before_writing_prompt(tmp_path: Pa
     result = run_opencode_harness(
         manifest=manifest,
         task_packet=_task_packet(),
-        prompt_text="Do not reveal hidden promotion seed 999991.",
+        prompt_text=_prompt_text() + " Do not reveal hidden promotion seed 999991.",
         hidden_seed_ids=[999_991],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
@@ -576,7 +679,7 @@ def test_opencode_harness_rejects_nonallowlisted_workspace_file(tmp_path: Path) 
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=_task_packet(),
-        prompt_text="Implement candidate.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
@@ -602,7 +705,7 @@ def test_opencode_harness_ignores_legacy_workspace_home_state(tmp_path: Path) ->
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=_task_packet(),
-        prompt_text="Implement candidate.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
@@ -628,7 +731,7 @@ def test_opencode_harness_rejects_source_tree_side_effect(tmp_path: Path) -> Non
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=_task_packet(),
-        prompt_text="Implement candidate.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
@@ -648,7 +751,7 @@ def test_opencode_harness_rejects_command_template_mismatch(tmp_path: Path) -> N
     result = run_opencode_harness(
         manifest=manifest,
         task_packet=_task_packet(),
-        prompt_text="Implement candidate.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
@@ -671,7 +774,7 @@ def test_opencode_harness_requires_pure_safe_mode_flag(tmp_path: Path) -> None:
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=_task_packet(),
-        prompt_text="Implement candidate.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[],
         repo_root=repo_root,
         runtime_config=config,
@@ -696,7 +799,7 @@ def test_opencode_harness_rejects_dangerous_permission_bypass_flag(
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=_task_packet(),
-        prompt_text="Implement candidate.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[],
         repo_root=repo_root,
         runtime_config=config,
@@ -724,7 +827,7 @@ def test_opencode_harness_rejects_opencode_config_modification(
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=_task_packet(),
-        prompt_text="Implement candidate.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
@@ -744,7 +847,7 @@ def test_opencode_harness_maps_timeout_to_timeout_category(tmp_path: Path) -> No
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=_task_packet(),
-        prompt_text="Implement candidate.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
@@ -766,7 +869,7 @@ def test_opencode_harness_maps_nonzero_without_candidate_to_import_failed(
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=_task_packet(),
-        prompt_text="Implement candidate.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
@@ -787,7 +890,7 @@ def test_opencode_harness_maps_nonzero_with_candidate_to_static_check_failed(
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=_task_packet(),
-        prompt_text="Implement candidate.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
@@ -810,7 +913,7 @@ def test_opencode_harness_maps_invalid_metadata_to_static_check_failed(
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=_task_packet(),
-        prompt_text="Implement candidate.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[],
         repo_root=repo_root,
         runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
@@ -834,7 +937,7 @@ def test_opencode_harness_maps_accepted_bytes_budget_to_memory_budget(
     result = run_opencode_harness(
         manifest=_manifest(repo_root),
         task_packet=_task_packet(),
-        prompt_text="Implement candidate.",
+        prompt_text=_prompt_text(),
         hidden_seed_ids=[],
         repo_root=repo_root,
         runtime_config=config,

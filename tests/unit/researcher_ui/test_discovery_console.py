@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from hashlib import sha256
 from pathlib import Path
 
 import yaml
@@ -17,6 +18,7 @@ from inventory_lab.researcher_ui.discovery_console import (
     phase4_console_blueprints,
     promotion_candidate_node_id_for_preview,
     resolve_step_readiness,
+    validate_command_outputs,
     validate_idea_selection_event,
     validate_output_check,
 )
@@ -220,12 +222,14 @@ def _context(
     *,
     env: dict[str, str] | None = None,
     candidate_node_id: str | None = None,
+    expected_gate: str | None = None,
 ) -> StepContext:
     return StepContext(
         run_dir=run_dir,
         artifact_root=run_dir.parent,
         discovery_config_path=config_path,
         candidate_node_id=candidate_node_id,
+        expected_gate=expected_gate,
         env=env if env is not None else {"inf_key": "unit-test"},
         executable_resolver=lambda executable: f"/usr/bin/{executable}",
     )
@@ -371,12 +375,62 @@ def test_phase4_blueprints_include_runner_ts2_and_promotion_cards() -> None:
     blueprints = phase4_console_blueprints()
     step_ids = {blueprint.step_id for blueprint in blueprints}
 
-    assert {"smoke", "ts1_step_through", "one_click_runner", "ts2_stress", "promotion_review"} == {
-        blueprint.workflow for blueprint in blueprints
-    }
+    assert {
+        "smoke",
+        "ts1_step_through",
+        "ts1_trainable_checkpoint",
+        "one_click_runner",
+        "ts2_stress",
+        "promotion_review",
+    } == {blueprint.workflow for blueprint in blueprints}
+    assert "ts1-trainable-checkpoint" in step_ids
     assert "ts1-one-click-runner" in step_ids
     assert "ts2-stress-evaluate" in step_ids
     assert "promotion-build-package" in step_ids
+
+
+def test_phase4_trainable_checkpoint_preview_is_stage_pinned(tmp_path: Path) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = tmp_path / "discovery" / "phase4-trainable"
+
+    spec = build_phase4_step_launch_spec(
+        "ts1-trainable-checkpoint",
+        _context(run_dir, config_path),
+        training_experiment=TS1_EXPERIMENT,
+    )
+
+    assert spec.preview.command_kind == "discover-trainable-checkpoint"
+    assert spec.preview.command_preview[spec.preview.command_preview.index("--stage") + 1] == (
+        "ts1_ranking_training"
+    )
+    assert spec.readiness.launch_ready is True
+
+
+def test_trainable_checkpoint_command_outputs_validate_typed_artifacts(tmp_path: Path) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = tmp_path / "discovery" / "trainable-outputs"
+    _write_trainable_checkpoint_outputs(run_dir)
+
+    checks = validate_command_outputs(
+        "discover-trainable-checkpoint",
+        _context(
+            run_dir,
+            config_path,
+            candidate_node_id="node_trainable",
+            expected_gate="ts1_search_ranking",
+        ),
+    )
+
+    assert {check.check_id for check in checks} == {
+        "trainable_checkpoint_workflow",
+        "checkpoint_candidate",
+        "discovery_score",
+        "candidate_record",
+        "candidate_store",
+        "candidate_evidence_pack",
+        "experiment_tree",
+    }
+    assert all(check.status == "passed" for check in checks)
 
 
 def test_phase4_discover_run_omits_config_defaults_until_overridden(
@@ -623,6 +677,251 @@ def test_phase4_human_acceptance_requires_confirmation_and_audit_fields(
     assert audit_event["reviewer"] == "reviewer@example.com"
     assert audit_event["rationale"] == "Held-out evidence reviewed."
     assert audit_event["accepted_confirmed"] is True
+
+
+def _write_trainable_checkpoint_outputs(run_dir: Path) -> None:
+    node_id = "node_trainable"
+    candidate_id = "candidate_trainable"
+    candidate_dir = run_dir / "candidates" / node_id
+    workflow_dir = run_dir / "trainable_checkpoints" / node_id
+    score_path = run_dir / "evaluations" / node_id / "score.json"
+    candidate_record_path = run_dir / "evaluations" / node_id / "candidate_record.json"
+    checkpoint_copy = candidate_dir / "checkpoint_candidate_artifacts" / "checkpoint_000001.pt"
+    checkpoint_copy.parent.mkdir(parents=True, exist_ok=True)
+    checkpoint_copy.write_bytes(b"unit-checkpoint")
+    checkpoint_hash = sha256(checkpoint_copy.read_bytes()).hexdigest()
+    candidate_path = candidate_dir / "candidate.py"
+    checkpoint_candidate_path = candidate_dir / "checkpoint_candidate.py"
+    trainable_config_path = workflow_dir / "trainable_discovery_config.yaml"
+    training_snapshot_path = candidate_dir / "training_experiment_snapshot.yaml"
+    candidate_store_path = run_dir / "candidate_store.json"
+    candidate_evidence_path = run_dir / "candidate_evidence" / "candidate_evidence_pack.json"
+    experiment_tree_path = run_dir / "experiment_tree.json"
+    automated_review_path = run_dir / "automated_review.json"
+
+    candidate_path.parent.mkdir(parents=True, exist_ok=True)
+    candidate_path.write_text(
+        "CANDIDATE_METADATA = {}\nclass CandidatePolicy: ...\n",
+        encoding="utf-8",
+    )
+    checkpoint_candidate_path.write_text(
+        "\n".join(
+            [
+                "CANDIDATE_METADATA = {",
+                "    'implementation_mechanism': 'trained_checkpoint',",
+                "    'checkpoint_path': 'checkpoint_candidate_artifacts/checkpoint_000001.pt',",
+                "}",
+                "class CandidatePolicy:",
+                "    pass",
+                "def checkpoint_loader_reference(self, checkpoint_path):",
+                "    return checkpoint_path",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    trainable_config_path.parent.mkdir(parents=True, exist_ok=True)
+    trainable_config_path.write_text("name: trainable\n", encoding="utf-8")
+    training_snapshot_path.write_text("name: training\n", encoding="utf-8")
+    _write_json(
+        score_path,
+        _score_payload(candidate_id=candidate_id, gate_name="ts1_search_ranking"),
+    )
+    _write_json(
+        candidate_record_path,
+        {
+            "schema_version": 1,
+            "candidate_id": candidate_id,
+            "family": "trainable_policy",
+            "representation": "centralized_mlp",
+            "policy_search_representation": "centralized_mlp",
+            "action_format": "raw_representation",
+            "implementation_mechanism": "trained_checkpoint",
+            "hypothesis": "Checkpoint-backed TS1 trainable candidate.",
+            "lineage": {
+                "parent_ids": [],
+                "mutation_kind": "trainable.ts1_ranking_training",
+                "idea_ids": [],
+            },
+            "hashes": {
+                "candidate_code": "hash-candidate",
+                "candidate_config": "hash-config",
+                "resolved_config": "hash-resolved",
+            },
+            "mdp_declaration": {
+                "state_variables": {"reads": ["observation"], "changes": []},
+                "decision_variables": {"emits": "(B, |F|)", "changes": []},
+                "exogenous_information": {"reads": [], "changes": []},
+                "transition_function": {"reads": "simulator outputs only", "changes": []},
+                "objective_function": {"final_metric": "mean_total_cost", "changes": []},
+            },
+            "allowed_imports": ["torch"],
+            "mutation_scope": ["candidate_policy", "candidate_config", "training_config"],
+            "budgets": {"timeout_sec": 30, "memory_bytes": -1, "device": "cpu"},
+            "expected_device": "cpu",
+            "model_class": "inventory_lab.policies.mlp_policy.MLPPolicy",
+            "training_config_snapshot": str(training_snapshot_path),
+            "training_config_hash": "hash-training-config",
+            "training_evidence_tier": "ts1_ranking_training",
+            "training_ranking_eligible": True,
+            "training_budget": {"evidence_tier": "ranking"},
+            "selected_checkpoint_metric": {"name": "latest_env_steps", "value": 1},
+            "checkpoint_path": str(checkpoint_copy),
+            "checkpoint_hash": checkpoint_hash,
+            "evaluation_score_path": str(score_path),
+            "prompt_summary": "Seed-redacted checkpoint-backed trainable candidate.",
+            "artifact_paths": {
+                "training_stage": str(workflow_dir / "training_stage.json"),
+                "training_curve": str(workflow_dir / "training_curve.json"),
+            },
+        },
+    )
+    _write_json(
+        candidate_store_path,
+        [
+            {
+                "node_id": node_id,
+                "status": "passed",
+                "evaluator_candidate_id": candidate_id,
+                "score_path": f"evaluations/{node_id}/score.json",
+                "candidate_record_path": f"evaluations/{node_id}/candidate_record.json",
+                "candidate_ref": str(checkpoint_candidate_path),
+            }
+        ],
+    )
+    _write_json(
+        candidate_evidence_path,
+        {
+            "schema_version": 1,
+            "evidence_pack_id": "candidate_evidence_unit",
+            "evidence_pack_hash": "hash-candidate-evidence",
+            "created_at": NOW,
+            "hash_basis": "canonical_json",
+            "source_artifact_refs": [
+                {
+                    "artifact_id": f"evaluations/{node_id}/score.json",
+                    "path": f"evaluations/{node_id}/score.json",
+                    "kind": "score",
+                    "hash": "hash-score",
+                    "candidate_visible": True,
+                    "hash_basis": "persisted_bytes",
+                }
+            ],
+            "sections": [
+                {
+                    "section_id": "elites",
+                    "section_type": "elites",
+                    "entries": [{"candidate_id": candidate_id, "summary": "lower cost"}],
+                    "inclusion_reason": "trainable checkpoint evidence",
+                    "omitted_count": 0,
+                    "source_score_hashes": {f"evaluations/{node_id}/score.json": "hash-score"},
+                    "source_record_hashes": {
+                        f"evaluations/{node_id}/candidate_record.json": "hash-record"
+                    },
+                }
+            ],
+            "budget_report": {
+                "candidate_evidence_pack": {
+                    "max_items": 4,
+                    "max_chars_per_item": 512,
+                    "max_total_chars": 2048,
+                    "max_bytes": 4096,
+                    "raw_source_count": 1,
+                    "included_count": 1,
+                    "omitted_count": 0,
+                    "emitted_chars": 100,
+                    "emitted_bytes": 120,
+                    "truncation_reason": None,
+                    "inclusion_reason": "bounded_candidate_evidence_pack",
+                }
+            },
+            "redaction_audit": {
+                "hidden_seed_ids_absent": True,
+                "hidden_stress_paths_absent": True,
+                "promotion_per_seed_traces_absent": True,
+                "scanned_artifact_paths": [f"evaluations/{node_id}/score.json"],
+            },
+            "consumer_contract": {
+                "allowed_consumers": [
+                    "discover-plan-candidates",
+                    "discover-run-resume-planning",
+                    "discover-analyze",
+                ],
+                "fail_closed_requirements": [
+                    "missing_evidence_pack",
+                    "evidence_pack_hash_mismatch",
+                    "failed_redaction_audit",
+                ],
+                "required_downstream_citation_fields": ["evidence_pack_hash"],
+            },
+        },
+    )
+    _write_json(
+        experiment_tree_path,
+        {
+            "schema_version": 1,
+            "nodes": [
+                {
+                    "schema_version": 1,
+                    "node_id": "exp_node_trainable",
+                    "node_type": "aggregation",
+                    "status": "passed",
+                    "candidate_node_id": node_id,
+                    "evaluator_candidate_id": candidate_id,
+                    "candidate_ref": str(checkpoint_candidate_path),
+                    "hypothesis": "Checkpoint-backed TS1 trainable candidate.",
+                    "gate_name": "ts1_search_ranking",
+                    "seed_split": "search",
+                    "scenario": "test_structure_1",
+                    "metrics": {"mean_total_cost": 8.0},
+                    "artifact_paths": {"score": f"evaluations/{node_id}/score.json"},
+                    "runtime_sec": 1.0,
+                    "peak_memory_bytes": 1024,
+                }
+            ],
+        },
+    )
+    _write_json(automated_review_path, {"schema_version": 1, "status": "needs_human_review"})
+    _write_json(workflow_dir / "training_stage.json", {"selected_checkpoint_hash": checkpoint_hash})
+    _write_json(workflow_dir / "training_curve.json", {"points": []})
+    _write_json(
+        workflow_dir / "workflow.json",
+        {
+            "schema_version": 1,
+            "workflow": "trainable_checkpoint",
+            "created_at": NOW,
+            "stage": "trainable.ts1_ranking_training",
+            "stage_config": {"evidence_tier": "ranking", "ranking_eligible": True},
+            "gate_name": "ts1_search_ranking",
+            "gate_execution_mode": "single_gate",
+            "representation": "centralized_mlp",
+            "source_discovery_config_path": "discovery.yaml",
+            "trainable_discovery_config_path": str(trainable_config_path),
+            "training_experiment_source": str(TS1_EXPERIMENT),
+            "training_experiment_snapshot": str(training_snapshot_path),
+            "candidate_node_id": node_id,
+            "candidate_status": "passed",
+            "candidate_ref": str(candidate_path),
+            "candidate_path": str(candidate_path),
+            "checkpoint_candidate_path": str(checkpoint_candidate_path),
+            "score_path": str(score_path),
+            "candidate_record_path": str(candidate_record_path),
+            "candidate_store_path": str(candidate_store_path),
+            "candidate_evidence_pack_path": str(candidate_evidence_path),
+            "experiment_tree_path": str(experiment_tree_path),
+            "automated_review_path": str(automated_review_path),
+            "selected_checkpoint_path": str(checkpoint_copy),
+            "selected_checkpoint_hash": checkpoint_hash,
+            "training_config_hash": "hash-training-config",
+            "selected_checkpoint_metric": {"name": "latest_env_steps", "value": 1},
+            "ranking_eligible": True,
+            "mdp_contract": {
+                "simulator_semantics_changed": False,
+                "final_metric": "mean_total_cost",
+                "candidate_family": "trainable_policy",
+            },
+        },
+    )
 
 
 def _write_valid_ideas(run_dir: Path, idea_ids: list[str]) -> None:

@@ -74,6 +74,7 @@ Allowed future launch commands are limited to documented CLI workflows:
 - `inventory-lab discover-suggest`
 - `inventory-lab discover-plan-candidates`
 - `inventory-lab discover-implement-candidate`
+- `inventory-lab discover-trainable-checkpoint`
 - `inventory-lab discover-run`
 - `inventory-lab discover-analyze`
 - `inventory-lab discover-human-decision`
@@ -108,6 +109,7 @@ any rendered `--interactive` flag.
 | `discover-suggest` | `batch` | yes | no | yes | yes | no | false | yes | no | `idea_index`, `nat_trace` |
 | `discover-plan-candidates` | `batch` | yes | no | yes | yes | no | false | yes | no | `selector_decision`, `context_pack`, `task_packet`, `nat_trace` |
 | `discover-implement-candidate` | `batch` | yes | yes | yes | yes | no | false | yes | no | `opencode_run_record`, `implementation_handoff`, `review_record`, `discovery_score`, `nat_trace` |
+| `discover-trainable-checkpoint` | `batch` | no | no | no | no | no | false | yes | no | `trainable_checkpoint_workflow`, `checkpoint_candidate`, `discovery_score`, `candidate_record`, `candidate_store`, `candidate_evidence_pack`, `experiment_tree` |
 | `discover-run` | `batch` | yes | yes | yes | yes | no | false | yes | no | `candidate_store`, `journal`, `experiment_tree`, `run_summary`, `throughput_summary` |
 | `discover-analyze` | `batch` | yes | no | yes | yes | no | false | yes | no | `analysis_summary`, `analysis_reports`, `analysis_evidence_pack`, `solution_database`, `nat_trace` |
 | `discover-human-decision` | `batch` | no | no | no | no | yes | false | yes | no | `human_decision_record`, `solution_database` |
@@ -199,6 +201,7 @@ The implemented Discovery Loop Console exposes these workflows:
 | --- | --- | --- |
 | `smoke` | `smoke-review-builtin`, `smoke-evaluate-baseline-gate` | `discover-review`, `discover-evaluate --gate baseline_smoke --single-gate` |
 | `ts1_step_through` | `ts1-baseline-pack`, `ts1-suggest-ideas`, `ts1-plan-candidates`, `ts1-implement-candidate`, `ts1-analyze` | `discover-baseline`, `discover-suggest`, non-interactive `discover-plan-candidates`, `discover-implement-candidate`, `discover-analyze` |
+| `ts1_trainable_checkpoint` | `ts1-trainable-checkpoint` | `discover-trainable-checkpoint --stage ts1_ranking_training` |
 | `one_click_runner` | `ts1-one-click-runner` | `discover-run` with omitted optional defaults unless overridden |
 | `ts2_stress` | `ts2-stress-evaluate` | `discover-evaluate --gate ts2_scaled_stress --single-gate` |
 | `promotion_review` | `promotion-held-out-run`, `promotion-analyze`, `promotion-select-candidate`, `promotion-build-package`, `promotion-human-decision` | held-out `discover-run`, `discover-analyze`, resolver-only `discover-select-candidate`, `discover-promote --allow-blocked`, `discover-human-decision` |
@@ -227,7 +230,7 @@ Minimum `ui_launch_request` fields:
   "actor": "local_user_or_service_identity",
   "requested_at": "ISO-8601 UTC",
   "permission_state": "preview_only|approved|denied",
-  "command_kind": "evaluate|dashboard|discover-baseline|discover-evaluate|discover-review|discover-suggest|discover-plan-candidates|discover-implement-candidate|discover-run|discover-analyze|discover-human-decision|discover-select-candidate|discover-promote",
+  "command_kind": "evaluate|dashboard|discover-baseline|discover-evaluate|discover-review|discover-suggest|discover-plan-candidates|discover-implement-candidate|discover-trainable-checkpoint|discover-run|discover-analyze|discover-human-decision|discover-select-candidate|discover-promote",
   "command_preview": ["inventory-lab", "discover-run", "..."],
   "replay_command": ["inventory-lab", "discover-run", "..."],
   "command_meta": {

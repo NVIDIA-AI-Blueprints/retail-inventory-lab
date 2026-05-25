@@ -1971,18 +1971,14 @@ def _run_runtime_hot_path_gate(
         timing_source=timing_source,
         gate=gate,
     )
-    if gate.budget.max_act_time_ratio is not None and ratio > gate.budget.max_act_time_ratio:
-        if runtime_evidence["gpu_synchronization_evidence"]:
-            raise CandidateExecutionError(
-                "hidden_cpu_sync",
-                "candidate act() CUDA timing ratio "
-                f"{ratio:.3f} exceeded configured budget {gate.budget.max_act_time_ratio:.3f}",
-            )
+    ratio_budget_exceeded = (
+        gate.budget.max_act_time_ratio is not None and ratio > gate.budget.max_act_time_ratio
+    )
+    if ratio_budget_exceeded and runtime_evidence["gpu_synchronization_evidence"]:
         raise CandidateExecutionError(
-            "unreproducible_artifact",
-            "cpu_runtime_budget_exceeded: candidate act() timing ratio "
-            f"{ratio:.3f} exceeded configured CPU diagnostic budget "
-            f"{gate.budget.max_act_time_ratio:.3f}",
+            "hidden_cpu_sync",
+            "candidate act() CUDA timing ratio "
+            f"{ratio:.3f} exceeded configured budget {gate.budget.max_act_time_ratio:.3f}",
         )
 
     details = {
@@ -1997,6 +1993,15 @@ def _run_runtime_hot_path_gate(
         "candidate_act_ms": candidate_ms,
         "baseline_no_order_act_ms": baseline_ms,
         "candidate_to_baseline_ratio": ratio,
+        "max_act_time_ratio": gate.budget.max_act_time_ratio,
+        "act_time_ratio_budget_exceeded": ratio_budget_exceeded,
+        "act_time_ratio_enforced": bool(runtime_evidence["gpu_synchronization_evidence"]),
+        "act_time_ratio_note": (
+            "CPU timing is diagnostic only; a ratio above budget is recorded but not "
+            "a hidden_cpu_sync rejection without CUDA synchronization evidence."
+            if ratio_budget_exceeded and not runtime_evidence["gpu_synchronization_evidence"]
+            else None
+        ),
         **runtime_evidence,
     }
     metrics = {

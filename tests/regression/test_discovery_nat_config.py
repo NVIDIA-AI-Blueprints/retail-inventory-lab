@@ -93,6 +93,19 @@ BASELINE_DISCOVERY_CONFIG = REPO_ROOT / "configs" / "discovery" / "baseline.yaml
 NOW = "2026-05-06T00:00:00+00:00"
 
 
+def _concrete_opencode_prompt_markdown(prefix: str = "# Candidate Implementation") -> str:
+    return (
+        f"{prefix}\n\n"
+        "Implement candidate.py and candidate_metadata.json. Define CandidatePolicy "
+        "and CANDIDATE_METADATA. Read task_packet.json and "
+        "candidate_metadata_template.json before writing outputs. Implement "
+        "act(observation, context). Do not use .cpu(), .numpy(), .item(), "
+        "tolist(), tensor truthiness, tensor-to-Python conversion, "
+        "per-environment Python loops, filesystem, network, subprocess, or "
+        "agent calls in act()."
+    )
+
+
 def _nat_test_task_packet(task_packet_id: str = "task_001") -> CodingTaskPacket:
     return CodingTaskPacket(
         task_packet_id=task_packet_id,
@@ -1176,6 +1189,88 @@ def test_nat_prompt_artifact_input_rejects_plan_only_output_json_prompt(
     assert "candidate_metadata.json" in message
 
 
+def test_nat_prompt_artifact_input_requires_task_packet_and_hot_path_contract(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        NatPromptArtifactInput(
+            run_dir=str(tmp_path),
+            output_artifact_ids=["prompts/latest", "nat_trace"],
+            prompt_id="candidate_prompt_v1",
+            prompt_markdown=(
+                "# Candidate Implementation\n\n"
+                "Implement candidate.py and candidate_metadata.json with "
+                "CandidatePolicy and CANDIDATE_METADATA."
+            ),
+            prompt_metadata={},
+        )
+
+    message = str(exc_info.value)
+    assert "task_packet.json" in message
+    assert "candidate_metadata_template.json" in message
+    assert "act(observation, context)" in message
+    assert "per-environment python loops" in message
+
+
+def test_nat_prompt_artifact_input_accepts_documented_class_method_signature(
+    tmp_path: Path,
+) -> None:
+    payload = NatPromptArtifactInput(
+        run_dir=str(tmp_path),
+        output_artifact_ids=["prompts/latest", "nat_trace"],
+        prompt_id="candidate_prompt_v1",
+        prompt_markdown=(
+            "# Candidate Implementation\n\n"
+            "Implement candidate.py and candidate_metadata.json. Define "
+            "CandidatePolicy and CANDIDATE_METADATA. Read task_packet.json and "
+            "candidate_metadata_template.json before writing outputs. Define "
+            "the CandidatePolicy method exactly as a class method:\n\n"
+            "```python\n"
+            "def act(self, observation, context):\n"
+            "    ...\n"
+            "```\n\n"
+            "Do not use .cpu(), .numpy(), .item(), tolist(), tensor truthiness, "
+            "tensor-to-Python conversion, per-environment Python loops, "
+            "filesystem, network, subprocess, or agent calls in act()."
+        ),
+        prompt_metadata={},
+    )
+
+    assert "def act(self, observation, context)" in payload.prompt_markdown
+
+
+def test_nat_prompt_artifact_input_accepts_typed_act_constraints_section(
+    tmp_path: Path,
+) -> None:
+    payload = NatPromptArtifactInput(
+        run_dir=str(tmp_path),
+        output_artifact_ids=["prompts/latest", "nat_trace"],
+        prompt_id="candidate_prompt_v1",
+        prompt_markdown=(
+            "# Candidate Policy Implementation\n\n"
+            "## Files to Create\n"
+            "- `candidate.py`: Define class `CandidatePolicy`.\n"
+            "- `candidate_metadata.json`: Expose `CANDIDATE_METADATA`.\n\n"
+            "## Class Definition\n"
+            "- `__init__(self, task_packet, metadata_template)`\n"
+            "- `act(self, observation: torch.Tensor, context: dict) -> torch.Tensor`\n\n"
+            "## act() Requirements\n"
+            "- Return tensor of shape (B, |F|), nonnegative, same device as observation.\n"
+            "- **Constraints in act()**:\n"
+            "  - No .cpu(), .numpy(), .item(), tolist(), tensor-to-Python conversion.\n"
+            "  - No tensor truthiness.\n"
+            "  - No per-environment Python loops.\n"
+            "  - No filesystem, network, subprocess, agent calls.\n\n"
+            "## Using Templates\n"
+            "- Read `task_packet.json` and `candidate_metadata_template.json` from "
+            "the workspace before writing outputs."
+        ),
+        prompt_metadata={},
+    )
+
+    assert "act(self, observation: torch.Tensor, context: dict)" in payload.prompt_markdown
+
+
 def test_nat_prompt_artifact_input_rejects_prompt_generation_meta_prompt(
     tmp_path: Path,
 ) -> None:
@@ -1185,7 +1280,8 @@ def test_nat_prompt_artifact_input_rejects_prompt_generation_meta_prompt(
             output_artifact_ids=["prompts/latest", "nat_trace"],
             prompt_id="write_candidate_prompt",
             prompt_markdown=(
-                "# OpenCode Candidate Prompt Generation\n\n"
+                _concrete_opencode_prompt_markdown("# OpenCode Candidate Prompt Generation")
+                + "\n\n"
                 "You are tasked with generating candidate prompts that require "
                 "candidate.py, candidate_metadata.json, CandidatePolicy, and "
                 "CANDIDATE_METADATA.\n\n"
@@ -1207,7 +1303,8 @@ def test_nat_prompt_artifact_input_rejects_candidate_plan_prompt(
             output_artifact_ids=["prompts/latest", "nat_trace"],
             prompt_id="write_candidate_prompt",
             prompt_markdown=(
-                "# Candidate Implementation\n\n"
+                _concrete_opencode_prompt_markdown()
+                + "\n\n"
                 "Generate up to 4 candidate plans for implementing the selected idea. "
                 "Output each candidate plan as a separate section, then mention "
                 "candidate.py, candidate_metadata.json, CandidatePolicy, and "
@@ -2115,6 +2212,10 @@ def test_plan_candidates_prompt_artifact_guides_concrete_opencode_prompt() -> No
         "candidate_metadata.json",
         "CandidatePolicy",
         "CANDIDATE_METADATA",
+        "task_packet.json",
+        "candidate_metadata_template.json",
+        "act(observation, context)",
+        "per-environment Python loops",
         "Do not ask for output.json",
         "write_task_packet and the OpenCode harness",
     ):

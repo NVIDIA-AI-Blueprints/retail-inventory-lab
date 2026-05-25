@@ -1114,6 +1114,36 @@ def run_discover_implement_candidate(
     )
 
 
+def run_discover_trainable_checkpoint(
+    discovery_yaml: Path,
+    *,
+    run_dir: str | Path,
+    training_experiment: str | Path | None = None,
+    stage: str = "ts1_ranking_training",
+    representation: str = "centralized_mlp",
+    gate: str | None = None,
+    candidate_id: str | None = None,
+    resume: bool = True,
+) -> Any:
+    """Run the first-class trainable checkpoint workflow."""
+    from inventory_lab.discovery.trainable_checkpoint import (
+        run_trainable_checkpoint_workflow as _run,
+    )
+
+    return _run(
+        discovery_yaml,
+        run_dir=Path(run_dir),
+        training_experiment_path=(
+            Path(training_experiment) if training_experiment is not None else None
+        ),
+        stage_name=stage,
+        representation=representation,
+        gate_name=gate,
+        candidate_id=candidate_id,
+        resume=resume,
+    )
+
+
 def run_discover_analyze(
     run_dir: Path,
     *,
@@ -1298,6 +1328,7 @@ __all__ = [
     "run_discover_plan_candidates",
     "run_discover_review",
     "run_discover_suggest",
+    "run_discover_trainable_checkpoint",
     "run_discovery_promote",
     "run_discovery_runner",
     "run_evaluate",

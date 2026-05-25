@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Literal, TypeVar
 
 import yaml
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from inventory_lab.discovery.artifacts import read_json_artifact, read_jsonl_artifacts
 from inventory_lab.discovery.evaluator import load_discovery_config, load_seed_bundle
@@ -66,6 +66,7 @@ from inventory_lab.researcher_ui.launch_preview import (
     build_discover_run_preview,
     build_discover_select_candidate_preview,
     build_discover_suggest_preview,
+    build_discover_trainable_checkpoint_preview,
     build_idea_selection_event,
     command_meta_for,
     validate_discovery_config,
@@ -79,6 +80,7 @@ CheckStatus = Literal["passed", "warning", "failed", "not_applicable"]
 BlueprintWorkflow = Literal[
     "smoke",
     "ts1_step_through",
+    "ts1_trainable_checkpoint",
     "one_click_runner",
     "ts2_stress",
     "promotion_review",
@@ -113,6 +115,43 @@ InputCheckId = Literal[
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
+
+class TrainableCheckpointWorkflowArtifact(BaseModel):
+    """Typed UI-side schema for ``trainable_checkpoints/*/workflow.json``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1]
+    workflow: Literal["trainable_checkpoint"]
+    created_at: str
+    stage: str
+    stage_config: dict[str, Any]
+    gate_name: str
+    gate_execution_mode: Literal["single_gate"]
+    representation: str
+    source_discovery_config_path: str
+    trainable_discovery_config_path: str
+    training_experiment_source: str
+    training_experiment_snapshot: str
+    candidate_node_id: str
+    candidate_status: str
+    candidate_ref: str
+    candidate_path: str
+    checkpoint_candidate_path: str | None
+    score_path: str
+    candidate_record_path: str
+    candidate_store_path: str
+    candidate_evidence_pack_path: str
+    experiment_tree_path: str
+    automated_review_path: str
+    selected_checkpoint_path: str | None
+    selected_checkpoint_hash: str | None
+    training_config_hash: str | None
+    selected_checkpoint_metric: dict[str, Any] | None
+    ranking_eligible: bool | None
+    mdp_contract: dict[str, Any]
+
+
 _DEFAULT_WORKFLOW_CONFIGS: dict[CommandKind, Path] = {
     "discover-suggest": Path("configs/discovery/nat/suggest.yaml"),
     "discover-plan-candidates": Path("configs/discovery/nat/plan_candidates.yaml"),
@@ -125,7 +164,14 @@ _PROMOTION_READY_STATUSES = {"needs_human_review"}
 _PROMOTION_BLOCKED_STATUSES = {"blocked"}
 PHASE3_WORKFLOWS: frozenset[BlueprintWorkflow] = frozenset({"smoke", "ts1_step_through"})
 PHASE4_WORKFLOWS: frozenset[BlueprintWorkflow] = frozenset(
-    {"smoke", "ts1_step_through", "one_click_runner", "ts2_stress", "promotion_review"}
+    {
+        "smoke",
+        "ts1_step_through",
+        "ts1_trainable_checkpoint",
+        "one_click_runner",
+        "ts2_stress",
+        "promotion_review",
+    }
 )
 
 
@@ -381,6 +427,27 @@ DISCOVERY_CONSOLE_BLUEPRINTS: tuple[StepBlueprint, ...] = (
         ),
     ),
     StepBlueprint(
+        step_id="ts1-trainable-checkpoint",
+        workflow="ts1_trainable_checkpoint",
+        title="Run TS1 Trainable Checkpoint",
+        command_kind="discover-trainable-checkpoint",
+        description=(
+            "Train and evaluate a checkpoint-backed TS1 candidate, then write "
+            "candidate evidence for the next planning turn."
+        ),
+        input_checks=("discovery_config",),
+        output_checks=(
+            "trainable_checkpoint_workflow",
+            "checkpoint_candidate",
+            "discovery_score",
+            "candidate_record",
+            "candidate_store",
+            "candidate_evidence_pack",
+            "experiment_tree",
+        ),
+        expected_gate="ts1_search_ranking",
+    ),
+    StepBlueprint(
         step_id="ts1-one-click-runner",
         workflow="one_click_runner",
         title="Run TS1 Discovery Loop",
@@ -555,6 +622,7 @@ def build_phase4_step_launch_spec(
     selected_idea_ids: Sequence[str] = (),
     task_packet: str | Path | None = None,
     candidate_node_id: str | None = None,
+    training_experiment: str | Path | None = None,
     runner_gate: str | None = None,
     runner_single_gate: bool = False,
     runner_resume: bool | None = None,
@@ -597,6 +665,7 @@ def build_phase4_step_launch_spec(
         step,
         base_context,
         task_packet=task_packet,
+        training_experiment=training_experiment,
         runner_gate=runner_gate,
         runner_single_gate=runner_single_gate,
         runner_resume=runner_resume,
@@ -817,6 +886,7 @@ def _phase4_step_preview(
     context: StepContext,
     *,
     task_packet: str | Path | None,
+    training_experiment: str | Path | None,
     runner_gate: str | None,
     runner_single_gate: bool,
     runner_resume: bool | None,
@@ -834,6 +904,15 @@ def _phase4_step_preview(
     if run_dir is None:
         return _missing_launch_preview(step, "Discovery run directory is required.")
     workflow_config = _workflow_config_path(context, step.command_kind)
+    if step.step_id == "ts1-trainable-checkpoint":
+        if config_path is None:
+            return _missing_launch_preview(step, "Discovery config is required.")
+        return build_discover_trainable_checkpoint_preview(
+            config_path,
+            run_dir=run_dir,
+            training_experiment=training_experiment,
+            stage="ts1_ranking_training",
+        )
     if step.step_id == "ts1-one-click-runner":
         if config_path is None:
             return _missing_launch_preview(step, "Discovery config is required.")
@@ -2065,6 +2144,264 @@ def _validate_implementation_handoff(
     )
 
 
+def _validate_trainable_checkpoint_workflow(
+    context: StepContext, command_kind: CommandKind
+) -> OutputCheck:
+    path = _trainable_workflow_path(context)
+    workflow, findings = _read_model(
+        path,
+        TrainableCheckpointWorkflowArtifact,
+        "trainable_checkpoint_workflow",
+    )
+    metadata: dict[str, Any] = {}
+    if workflow is not None:
+        metadata.update(
+            {
+                "candidate_node_id": workflow.candidate_node_id,
+                "candidate_status": workflow.candidate_status,
+                "stage": workflow.stage,
+                "gate_name": workflow.gate_name,
+                "representation": workflow.representation,
+                "ranking_eligible": workflow.ranking_eligible,
+                "selected_checkpoint_hash": workflow.selected_checkpoint_hash,
+            }
+        )
+        if (
+            context.candidate_node_id is not None
+            and workflow.candidate_node_id != context.candidate_node_id
+        ):
+            findings.append(
+                _finding(
+                    "error",
+                    "trainable_workflow_wrong_candidate",
+                    "workflow.json candidate_node_id does not match the requested candidate",
+                    path=str(path),
+                    expected=context.candidate_node_id,
+                    actual=workflow.candidate_node_id,
+                )
+            )
+        if context.expected_gate is not None and workflow.gate_name != context.expected_gate:
+            findings.append(
+                _finding(
+                    "error",
+                    "trainable_workflow_wrong_gate",
+                    "workflow.json gate_name does not match the expected console gate",
+                    path=str(path),
+                    expected=context.expected_gate,
+                    actual=workflow.gate_name,
+                )
+            )
+        if workflow.stage != "trainable.ts1_ranking_training":
+            findings.append(
+                _finding(
+                    "error",
+                    "trainable_workflow_wrong_stage",
+                    "workflow.json must describe the TS1 ranking training stage",
+                    path=str(path),
+                    expected="trainable.ts1_ranking_training",
+                    actual=workflow.stage,
+                )
+            )
+        if workflow.ranking_eligible is not True:
+            findings.append(
+                _finding(
+                    "error",
+                    "trainable_workflow_not_ranking_eligible",
+                    "TS1 trainable checkpoint workflow must be ranking eligible",
+                    path=str(path),
+                    expected=True,
+                    actual=workflow.ranking_eligible,
+                )
+            )
+        if not workflow.selected_checkpoint_path or not workflow.selected_checkpoint_hash:
+            findings.append(
+                _finding(
+                    "error",
+                    "trainable_workflow_missing_checkpoint",
+                    "workflow.json must cite the selected checkpoint path and hash",
+                    path=str(path),
+                )
+            )
+        for field_name in (
+            "trainable_discovery_config_path",
+            "training_experiment_snapshot",
+            "candidate_path",
+            "score_path",
+            "candidate_record_path",
+            "candidate_store_path",
+            "candidate_evidence_pack_path",
+            "experiment_tree_path",
+            "automated_review_path",
+        ):
+            artifact_path = _resolve_run_path(context, Path(str(getattr(workflow, field_name))))
+            if not artifact_path.exists() or artifact_path.is_dir():
+                findings.append(
+                    _finding(
+                        "error",
+                        "trainable_workflow_referenced_artifact_missing",
+                        f"workflow.json references a missing artifact: {field_name}",
+                        path=str(artifact_path),
+                        artifact_kind="trainable_checkpoint_workflow",
+                    )
+                )
+    return _output_from_path(
+        "trainable_checkpoint_workflow",
+        command_kind,
+        "Trainable checkpoint workflow",
+        path,
+        findings,
+        metadata=metadata,
+    )
+
+
+def _validate_checkpoint_candidate(context: StepContext, command_kind: CommandKind) -> OutputCheck:
+    workflow_path = _trainable_workflow_path(context)
+    workflow, workflow_findings = _read_model(
+        workflow_path,
+        TrainableCheckpointWorkflowArtifact,
+        "trainable_checkpoint_workflow",
+    )
+    path = _checkpoint_candidate_path(context, workflow)
+    findings: list[CheckFinding] = []
+    metadata: dict[str, Any] = {}
+    if workflow is None and workflow_findings:
+        findings.append(
+            _finding(
+                "error",
+                "checkpoint_candidate_workflow_unavailable",
+                "checkpoint candidate validation requires a valid workflow.json path reference",
+                path=str(workflow_path),
+                artifact_kind="checkpoint_candidate",
+            )
+        )
+    elif workflow is not None:
+        metadata.update(
+            {
+                "candidate_node_id": workflow.candidate_node_id,
+                "selected_checkpoint_hash": workflow.selected_checkpoint_hash,
+            }
+        )
+        if workflow.checkpoint_candidate_path is None:
+            findings.append(
+                _finding(
+                    "error",
+                    "checkpoint_candidate_path_missing",
+                    "workflow.json did not record checkpoint_candidate_path",
+                    path=str(workflow_path),
+                    artifact_kind="checkpoint_candidate",
+                )
+            )
+    if not path.exists() or path.is_dir():
+        findings.append(
+            _missing(path, "checkpoint_candidate", "checkpoint_candidate.py is missing.")
+        )
+    else:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            findings.append(
+                _finding(
+                    "error",
+                    "checkpoint_candidate_unreadable",
+                    f"checkpoint_candidate.py is unreadable: {exc}",
+                    path=str(path),
+                    artifact_kind="checkpoint_candidate",
+                )
+            )
+        else:
+            required_markers = {
+                "CANDIDATE_METADATA": "checkpoint_candidate_missing_metadata",
+                "class CandidatePolicy": "checkpoint_candidate_missing_policy",
+                "trained_checkpoint": "checkpoint_candidate_not_checkpoint_backed",
+                "checkpoint_loader_reference": "checkpoint_candidate_missing_loader",
+            }
+            for marker, code in required_markers.items():
+                if marker not in text:
+                    findings.append(
+                        _finding(
+                            "error",
+                            code,
+                            f"checkpoint_candidate.py is missing marker {marker!r}",
+                            path=str(path),
+                            artifact_kind="checkpoint_candidate",
+                        )
+                    )
+    artifact_dir = path.parent / "checkpoint_candidate_artifacts"
+    checkpoint_copies = sorted(artifact_dir.glob("*.pt")) if artifact_dir.exists() else []
+    if not checkpoint_copies:
+        findings.append(
+            _missing(
+                artifact_dir / "*.pt",
+                "checkpoint_candidate",
+                "checkpoint candidate artifact copy is missing.",
+            )
+        )
+    elif workflow is not None and workflow.selected_checkpoint_hash:
+        copy_hashes = [
+            _artifact_evidence(candidate, "checkpoint_candidate").sha256
+            for candidate in checkpoint_copies
+        ]
+        if workflow.selected_checkpoint_hash not in copy_hashes:
+            findings.append(
+                _finding(
+                    "error",
+                    "checkpoint_candidate_hash_mismatch",
+                    "checkpoint candidate artifact copy does not match selected_checkpoint_hash",
+                    path=str(artifact_dir),
+                    expected=workflow.selected_checkpoint_hash,
+                    actual=copy_hashes,
+                )
+            )
+        metadata["checkpoint_artifact_count"] = len(checkpoint_copies)
+    return _output_from_path(
+        "checkpoint_candidate",
+        command_kind,
+        "Checkpoint-backed candidate",
+        path,
+        findings,
+        metadata=metadata,
+    )
+
+
+def _validate_candidate_evidence_pack(
+    context: StepContext, command_kind: CommandKind
+) -> OutputCheck:
+    path = _root_file(context, "candidate_evidence/candidate_evidence_pack.json")
+    pack, findings = _read_model(path, DiscoveryEvidencePack, "candidate_evidence_pack")
+    metadata: dict[str, Any] = {}
+    if pack is not None:
+        consumers = list(pack.consumer_contract.allowed_consumers)
+        metadata.update(
+            {
+                "evidence_pack_id": pack.evidence_pack_id,
+                "evidence_pack_hash": pack.evidence_pack_hash,
+                "section_count": len(pack.sections),
+                "allowed_consumers": consumers,
+            }
+        )
+        required_consumers = {"discover-plan-candidates", "discover-run-resume-planning"}
+        missing_consumers = sorted(required_consumers.difference(consumers))
+        if missing_consumers:
+            findings.append(
+                _finding(
+                    "error",
+                    "candidate_evidence_pack_missing_consumers",
+                    "candidate evidence pack is not reusable by downstream planning",
+                    path=str(path),
+                    expected=sorted(required_consumers),
+                    actual=consumers,
+                )
+            )
+    return _output_from_path(
+        "candidate_evidence_pack",
+        command_kind,
+        "Candidate evidence pack",
+        path,
+        findings,
+        metadata=metadata,
+    )
+
+
 def _validate_candidate_store(context: StepContext, command_kind: CommandKind) -> OutputCheck:
     path = _root_file(context, "candidate_store.json")
     payload, findings = _load_json_list(path, "candidate_store")
@@ -2612,6 +2949,9 @@ _OUTPUT_VALIDATORS: dict[
     "task_packet": _validate_task_packet,
     "opencode_run_record": _validate_opencode_run_record,
     "implementation_handoff": _validate_implementation_handoff,
+    "trainable_checkpoint_workflow": _validate_trainable_checkpoint_workflow,
+    "checkpoint_candidate": _validate_checkpoint_candidate,
+    "candidate_evidence_pack": _validate_candidate_evidence_pack,
     "candidate_store": _validate_candidate_store,
     "journal": _validate_journal,
     "experiment_tree": _validate_experiment_tree,
@@ -3316,6 +3656,28 @@ def _task_packet_path(context: StepContext) -> Path:
     root = _require_run_dir(context)
     paths = sorted((root / "task_packets").glob("task_*.json"))
     return _latest_path(paths) or root / "task_packets" / "task.json"
+
+
+def _trainable_workflow_path(context: StepContext) -> Path:
+    root = context.effective_root or context.run_dir or Path("__missing_output_root__")
+    if context.candidate_node_id is not None:
+        return root / "trainable_checkpoints" / context.candidate_node_id / "workflow.json"
+    workflow_root = root / "trainable_checkpoints"
+    paths = sorted(workflow_root.glob("*/workflow.json")) if workflow_root.exists() else []
+    return _latest_path(paths) or workflow_root / "missing" / "workflow.json"
+
+
+def _checkpoint_candidate_path(
+    context: StepContext,
+    workflow: TrainableCheckpointWorkflowArtifact | None,
+) -> Path:
+    if workflow is not None and workflow.checkpoint_candidate_path:
+        return _resolve_run_path(context, Path(workflow.checkpoint_candidate_path))
+    root = context.effective_root or context.run_dir or Path("__missing_output_root__")
+    node_id = context.candidate_node_id or (
+        workflow.candidate_node_id if workflow is not None else "missing"
+    )
+    return root / "candidates" / node_id / "checkpoint_candidate.py"
 
 
 def _latest_selector_path(root: Path) -> Path:

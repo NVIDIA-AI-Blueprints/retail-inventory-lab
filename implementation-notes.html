@@ -29,6 +29,208 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-25 - Review fixes for trainable console contracts</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Wired the documented
+            <code>ts1_trainable_checkpoint</code> console workflow to the
+            existing <code>discover-trainable-checkpoint</code> preview builder
+            instead of narrowing the UI contract.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added typed output checks for
+            <code>workflow.json</code>, <code>checkpoint_candidate.py</code>,
+            and <code>candidate_evidence_pack.json</code>, added a
+            repo-relative readable training experiment preview check, and made
+            OpenCode prompt contract validation require prohibitive wording for
+            forbidden hot-path constructs and side effects.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The checkpoint candidate validator uses
+            workflow references plus artifact markers and checkpoint hash
+            matching; it does not import generated candidate code in the UI
+            resolver.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused unit tests and ruff were run
+            for the touched Python surfaces.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-25 - Trainable checkpoint workflow</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added a dedicated
+            <code>discover-trainable-checkpoint</code> workflow instead of
+            weakening the default <code>direct_policy</code> discovery config.
+            The workflow derives a trainable-only config and runs the selected
+            trainable stage in single-gate mode so cascade evaluation does not
+            retrain the same checkpoint candidate once per gate.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added the workflow module, CLI/run
+            wrapper, UI launch-preview metadata, artifact-browser preview, and
+            trainable-policy orchestrator skill. The workflow writes a
+            <code>workflow.json</code>, reusable
+            <code>checkpoint_candidate.py</code>, candidate-store entry,
+            experiment tree, automated review, and candidate-evidence pack.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The automated checkpoint workflow is
+            intentionally limited to <code>centralized_mlp</code> because the
+            committed PPO checkpoint loader is <code>MLPPolicy</code>. GNN and
+            decentralized checkpoint workflows need their own real model classes
+            and loaders before they can be labeled as those representations.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ran trainable workflow regressions,
+            CLI help tests, UI launch-preview tests, and artifact-browser smoke
+            tests for the affected surfaces.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Add real decentralized/GNN trainable
+            model classes and checkpoint loaders before automating those
+            representations.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-25 - TS1 neural discovery contract repair</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the GNN-to-zero-action failure
+            as a cross-artifact contract bug, not a model-quality issue. Neural
+            ideas must preserve representation, action format, implementation
+            mechanism, and metadata lineage from selector through task packet,
+            OpenCode output, review, and evaluator handoff.
+          </li>
+          <li>
+            <strong>Changes:</strong> Expanded the default discovery config's
+            direct OpenCode search surface to include TS1 neural representations,
+            made task-packet representation mismatches fail closed, clarified
+            raw-representation action semantics, validated OpenCode metadata
+            against the task-packet template, made CPU hot-path ratio excess
+            diagnostic-only, and added neural discovery skills under
+            <code>.cursor/skills/</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept deterministic runner-generated
+            candidates limited to smoke-only <code>action_scale_probe</code>;
+            real MLP/GNN candidates must come from accepted OpenCode or
+            trainable/checkpoint artifacts. Checkpoint orchestration is a
+            separate ranking workflow, not a smoke substitute.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused regression tests, discovery doc
+            guardrails, ruff, and pytest collection were used for this repair.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> The checkpoint workflow is now covered
+            by the 2026-05-25 trainable checkpoint entry above; remaining
+            follow-up is representation-specific decentralized/GNN training.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-25 - Typed OpenCode act prompt contract</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the failed
+            <code>discover-plan-candidates</code> rerun as prompt-contract
+            recognizer drift, not as a reason to weaken NAT schema validation.
+            A concrete prompt that names a typed
+            <code>act(self, observation, context)</code> method and puts
+            <code>agent calls</code> under an <code>act()</code> constraints
+            section still satisfies the candidate API and hot-path contract.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated the shared OpenCode prompt
+            contract helper to recognize typed class-method signatures and
+            section-scoped negative agent-call constraints, and added a NAT
+            schema regression for the observed prompt shape.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept prompt validation fail-closed for
+            meta prompts, missing task-packet inputs, missing output files, and
+            missing hot-path constraints; no generated artifacts were edited.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted NAT regression, pytest
+            collection, ruff, and the delegated command rerun were used for this
+            repair.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-25 - OpenCode act API prompt matching</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the failed
+            <code>discover-plan-candidates</code> rerun as strict prompt-contract
+            matching drift: the validator required the bound-call text
+            <code>act(observation, context)</code> but the documented
+            <code>CandidatePolicy</code> class API is commonly rendered as
+            <code>def act(self, observation, context)</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated the shared OpenCode prompt-contract
+            helper to accept the documented class method signature while still
+            failing closed when no candidate <code>act</code> API is present, and
+            added NAT schema regression coverage for that spelling.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Did not relax hot-path constraints,
+            candidate permissions, evaluator guardrails, seed handling, or
+            generated artifacts; all OpenCode prompt consumers continue to share
+            one strict helper.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted NAT config regression, pytest
+            collection, ruff, and the delegated command rerun were used for this
+            repair.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-25 - OpenCode prompt contract enforcement</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the runtime-budget failure as a
+            prompt-boundary contract drift: OpenCode prompt artifacts must carry
+            the task packet, metadata-template, API, and hot-path constraints
+            before candidate generation starts.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added shared required prompt-contract
+            tokens, enforced them in NAT prompt inputs and the OpenCode harness,
+            updated the deterministic prompt renderer and run message, and added
+            producer/consumer regression coverage.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Did not relax the CPU runtime budget,
+            change evaluator guardrails, or patch stale generated artifacts in
+            the run directory; stale prompts must be regenerated by the parent
+            workflow.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted prompt-boundary tests, pytest
+            collection, ruff, and the delegated command rerun were used for this
+            repair.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-24 - OpenCode session telemetry redaction</h2>
         <ul>
           <li>

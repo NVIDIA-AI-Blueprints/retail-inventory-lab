@@ -31,6 +31,7 @@ from inventory_lab.researcher_ui.launch_preview import (
     build_dashboard_preview,
     build_discover_promote_preview,
     build_discover_run_preview,
+    build_discover_trainable_checkpoint_preview,
     redact_for_ui,
 )
 
@@ -1347,6 +1348,14 @@ def _discovery_launch_previews(
             build_discover_run_preview(
                 config_path,
                 output=run_dir,
+                resume=True,
+            )
+        )
+        previews.append(
+            build_discover_trainable_checkpoint_preview(
+                config_path,
+                run_dir=run_dir,
+                stage="ts1_ranking_training",
                 resume=True,
             )
         )

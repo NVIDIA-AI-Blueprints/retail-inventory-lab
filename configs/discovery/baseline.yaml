@@ -14,11 +14,18 @@ candidate:
     - base_stock
     - dynamic_threshold
     - ss_policy_adapter
+    - centralized_mlp
+    - decentralized_mlp
+    - gnn_policy
     - action_scale_probe
   policy_search_representations:
+    - centralized_mlp
+    - decentralized_mlp
+    - gnn_policy
     - action_scale_probe
   implementation_mechanisms:
     - builtin_policy
+    - opencode_candidate
     - action_scale_probe
   action_formats:
     - simulator_action
@@ -281,7 +288,8 @@ notes:
     Discovery evaluator default. This file anchors the schema, seed bundles,
     progressive evaluation cascade, Pareto-ready scoring hooks, automation run
     controls, TS1 ranking budgets, runtime hot-path timing gate, and hidden
-    promotion/champion gates for discover-evaluate runs. Runner-generated
-    constant raw-action candidates are limited to the explicit
-    action_scale_probe smoke representation and cannot be labeled as MLP/GNN
-    policy-search candidates.
+    promotion/champion gates for discover-evaluate runs. Selected TS1 neural
+    ideas preserve centralized_mlp, decentralized_mlp, or gnn_policy through
+    task-packet and OpenCode handoff contracts. Runner-generated constant
+    raw-action candidates are limited to the explicit action_scale_probe smoke
+    representation and cannot be labeled as MLP/GNN policy-search candidates.

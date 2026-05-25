@@ -322,9 +322,8 @@ The fenced bash block below is the authoritative sequence consumed by
 `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`. It is kept
 concrete for unattended repair runs: no placeholders, no pipes, and no shell
 chaining. Later tier snippets are operator references, not the automated repair
-sequence. Trainable/checkpoint search remains operator-specific because the
-concrete checkpoint-backed candidate reference is produced by a selected
-training run.
+sequence. Trainable/checkpoint ranking has a separate first-class command so
+the expensive `trainable.ts1_ranking_training` checkpoint run is explicit.
 
 ```bash
 # Check discovery documentation and retired namespace guardrails.
@@ -530,16 +529,30 @@ checkpoint wiring only. TS1 ranking claims require the configured
 normal evaluator score against the configured baselines.
 
 ```bash
-# Run the committed TS1 training experiment; keep checkpoints and config hashes.
-uv run inventory-lab train configs/experiments/ts1_experiment.yaml
-
-# Evaluate a checkpoint-backed candidate through the discovery evaluator.
-uv run inventory-lab discover-evaluate \
+# Train, select, and evaluate a checkpoint-backed centralized MLP candidate.
+uv run inventory-lab discover-trainable-checkpoint \
   configs/discovery/baseline.yaml \
-  --candidate <checkpoint_backed_candidate_ref> \
-  --gate ts1_search_ranking \
-  --output artifacts/discovery/ts1_run/checkpoints/<candidate_id>
+  --run-dir artifacts/discovery/ts1_run \
+  --training-experiment configs/experiments/ts1_experiment.yaml \
+  --stage ts1_ranking_training
 ```
+
+The workflow derives a trainable-only discovery config, runs the stage gate in
+single-gate mode so the ranking checkpoint is trained once, writes
+`trainable_checkpoints/<candidate_id>/workflow.json`, creates a reusable
+`checkpoint_candidate.py`, and updates `candidate_store.json`,
+`experiment_tree.json`, `automated_review.json`, and
+`candidate_evidence/candidate_evidence_pack.json`.
+
+Neural candidate implementation and review should use the repo-local skills in
+`.cursor/skills/ts1-neural-candidate-implementer/`,
+`.cursor/skills/candidate-mechanism-reviewer/`,
+`.cursor/skills/discovery-evidence-curator/`, and
+`.cursor/skills/gate-runtime-calibrator/`. Trainable checkpoint runs should use
+`.cursor/skills/trainable-policy-orchestrator/`. These skills are operational
+guardrails for preserving the selected representation, rejecting mechanism
+drift, refreshing evidence before the next planning turn, and keeping runtime
+diagnostics from suppressing meaningful policies.
 
 Promotion review workflow, long-running:
 
@@ -828,9 +841,9 @@ A typical researcher path through the repo:
    budget reports, redaction audits, inclusion reasons, and omitted-count
    summaries before assuming context is missing.
 
-   For trainable/checkpoint search, use the ranking-quality
-   `trainable.ts1_ranking_training` budget rather than `trainable_smoke` before
-   making TS1 ranking claims.
+   For trainable/checkpoint search, run `discover-trainable-checkpoint` with
+   the ranking-quality `trainable.ts1_ranking_training` budget rather than
+   `trainable_smoke` before making TS1 ranking claims.
 
 10. Run TS2 finalist stress evidence explicitly when the claim depends on
     scaled behavior. Omitting `--gate` remains TS1 search ranking.

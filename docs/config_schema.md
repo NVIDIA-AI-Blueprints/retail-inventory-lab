@@ -742,9 +742,12 @@ target:
 
 candidate:
   family: direct_policy
-  representations: [no_order, base_stock, dynamic_threshold, ss_policy_adapter, action_scale_probe]
-  policy_search_representations: [action_scale_probe]
-  implementation_mechanisms: [builtin_policy, action_scale_probe]
+  representations:
+    [no_order, base_stock, dynamic_threshold, ss_policy_adapter, centralized_mlp,
+     decentralized_mlp, gnn_policy, action_scale_probe]
+  policy_search_representations:
+    [centralized_mlp, decentralized_mlp, gnn_policy, action_scale_probe]
+  implementation_mechanisms: [builtin_policy, opencode_candidate, action_scale_probe]
   action_formats: [simulator_action, raw_representation]
   action_shape: "(B, 375)"
   allowed_imports: [torch]

@@ -23,6 +23,7 @@ from .nat_runner import (
     NatWorkflowExecutor,
     NatWorkflowExecutorProtocol,
 )
+from .opencode_contract import missing_opencode_prompt_contract_tokens
 from .opencode_harness import (
     OpenCodeHarnessConfig,
     OpenCodeHarnessResult,
@@ -74,6 +75,8 @@ def run_discover_implement_candidate(
     resolved_task_packet_path = _resolve_task_packet_path(resolved_run_dir, task_packet)
     task_packet_model = read_json_artifact(resolved_task_packet_path, CodingTaskPacket)
     prompt_path = _resolve_prompt_path(resolved_run_dir, task_packet_model)
+    prompt_text = prompt_path.read_text(encoding="utf-8")
+    _validate_prompt_artifact_contract(prompt_text, prompt_path)
 
     workflow_path = nat_workflow_config or _DEFAULT_IMPLEMENT_WORKFLOW
     manifest_artifact_id = _manifest_artifact_id(task_packet_model)
@@ -100,7 +103,6 @@ def run_discover_implement_candidate(
 
     manifest_path = resolved_run_dir / manifest_artifact_id
     manifest = read_json_artifact(manifest_path, OpenCodeJobManifest)
-    prompt_text = prompt_path.read_text(encoding="utf-8")
     opencode_result = run_opencode_harness(
         manifest=manifest,
         task_packet=task_packet_model,
@@ -218,6 +220,15 @@ def _resolve_prompt_path(run_dir: Path, task_packet: CodingTaskPacket) -> Path:
     if not prompt_path.exists():
         raise FileNotFoundError(f"prompt artifact not found for task packet: {prompt_path}")
     return prompt_path.resolve()
+
+
+def _validate_prompt_artifact_contract(prompt_text: str, prompt_path: Path) -> None:
+    missing = missing_opencode_prompt_contract_tokens(prompt_text)
+    if missing:
+        raise ValueError(
+            "OpenCode prompt artifact missing required implementation contract "
+            f"token(s) before NAT/OpenCode launch: {prompt_path}: {missing}"
+        )
 
 
 def _manifest_artifact_id(task_packet: CodingTaskPacket) -> str:

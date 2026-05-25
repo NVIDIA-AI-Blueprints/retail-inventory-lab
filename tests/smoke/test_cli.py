@@ -53,6 +53,7 @@ class TestCLIHelp:
             "discover-suggest",
             "discover-plan-candidates",
             "discover-implement-candidate",
+            "discover-trainable-checkpoint",
             "discover-run",
             "discover-analyze",
             "discover-human-decision",
@@ -129,6 +130,13 @@ class TestCLIHelp:
         result = runner.invoke(app, ["discover-implement-candidate", "--help"])
         assert result.exit_code == 0
         assert "task-packet" in result.stdout.lower()
+        assert "run-dir" in result.stdout.lower()
+
+    def test_discover_trainable_checkpoint_help(self) -> None:
+        result = runner.invoke(app, ["discover-trainable-checkpoint", "--help"])
+        assert result.exit_code == 0
+        assert "ts1_ranking_training" in result.stdout
+        assert "training-experiment" in result.stdout.lower()
         assert "run-dir" in result.stdout.lower()
 
     def test_discover_promote_help(self) -> None:
@@ -227,13 +235,22 @@ class TestCLIHelp:
 class TestDiscoverRunCommand:
     """discover-run forwards additive automation controls to the runner."""
 
-    def test_discovery_baseline_uses_explicit_smoke_probe_contract(self) -> None:
+    def test_discovery_baseline_exposes_neural_search_and_smoke_probe_contract(self) -> None:
         from inventory_lab.discovery.evaluator import load_discovery_config
         from inventory_lab.discovery.models import BaselineEvidencePack
 
         config = load_discovery_config(DISCOVERY_YAML)
 
-        assert config.candidate.policy_search_representations == ["action_scale_probe"]
+        assert config.candidate.policy_search_representations == [
+            "centralized_mlp",
+            "decentralized_mlp",
+            "gnn_policy",
+            "action_scale_probe",
+        ]
+        assert {"centralized_mlp", "decentralized_mlp", "gnn_policy"}.issubset(
+            set(config.candidate.representations)
+        )
+        assert "opencode_candidate" in config.candidate.implementation_mechanisms
         assert "action_scale_probe" in config.candidate.representations
         assert "action_scale_probe" in config.candidate.implementation_mechanisms
         assert "raw_representation" in config.candidate.action_formats

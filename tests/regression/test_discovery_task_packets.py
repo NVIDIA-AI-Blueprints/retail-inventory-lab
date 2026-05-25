@@ -68,6 +68,9 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     assert packet.baseline_pack_id == "baseline_pack_001"
     assert packet.allowed_mutation_surface == ["candidate_policy", "candidate_config"]
     assert packet.candidate_api_contract["action_shape"] == "(B, 37)"
+    assert "raw_representation outputs are evaluator-decoded" in (
+        packet.candidate_api_contract["return_tensor"]
+    )
     assert packet.candidate_metadata_template["mdp_declaration"]["objective_function"] == {
         "training_proxy": None,
         "final_metric": "mean_total_cost",
@@ -96,8 +99,72 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     assert "999991" not in prompt_markdown
     assert "`candidate.py` at the OpenCode workspace root" in prompt_markdown
     assert "`candidate_metadata.json` at the OpenCode workspace root" in prompt_markdown
+    assert "`task_packet.json`" in prompt_markdown
+    assert "`candidate_metadata_template.json`" in prompt_markdown
+    assert "act(observation, context)" in prompt_markdown
+    assert "per-environment Python loops" in prompt_markdown
     assert "do not write nested candidate artifact paths" in prompt_markdown
     assert prompt_metadata["prompt_hash"] == packet.prompt_hash
+
+
+def test_task_packet_rejects_selected_neural_idea_when_config_only_allows_smoke(
+    tmp_path: Path,
+) -> None:
+    config = _smoke_only_discovery_config(tmp_path)
+    run_dir = tmp_path / "representation_mismatch_run"
+    idea = _idea("idea_gnn", tag="gnn_policy")
+    decision = EvidenceBackedSelector(idea_budget=1).select(
+        ideas=[idea],
+        input_artifact_ids=["idea_gnn"],
+        created_at=NOW,
+    )
+
+    with pytest.raises(ValueError, match="selected idea representation is not allowed"):
+        write_task_packet_for_selector_decision(
+            config,
+            run_dir=run_dir,
+            ideas=[idea],
+            selector_decision=decision,
+            created_at=NOW,
+        )
+
+
+def test_task_packet_preserves_neural_representation_contract(
+    tmp_path: Path,
+) -> None:
+    config = _mixed_neural_discovery_config(tmp_path)
+    run_dir = tmp_path / "neural_contract_run"
+    idea = _idea(
+        "idea_gnn",
+        tag="gnn_policy",
+        state_features=["on-hand inventory I[n,k]", "pipeline inventory P[e,k,tau]"],
+    )
+    decision = EvidenceBackedSelector(idea_budget=1).select(
+        ideas=[idea],
+        input_artifact_ids=["idea_gnn"],
+        created_at=NOW,
+    )
+
+    bundle = write_task_packet_for_selector_decision(
+        config,
+        run_dir=run_dir,
+        ideas=[idea],
+        selector_decision=decision,
+        created_at=NOW,
+    )
+
+    template = bundle.task_packet.candidate_metadata_template
+    assert template["representation"] == "gnn_policy"
+    assert template["policy_search_representation"] == "gnn_policy"
+    assert template["implementation_mechanism"] == "opencode_candidate"
+    assert template["action_format"] == "raw_representation"
+    assert template["uses_observation"] is True
+    assert template["action_decoder"] == "evaluator_owned_nonnegativity_decode"
+    assert template["feature_contract"]["message_passing"] is True
+    assert template["mdp_declaration"]["state_variables"]["reads"] == [
+        "on-hand inventory I[n,k]",
+        "pipeline inventory P[e,k,tau]",
+    ]
 
 
 def test_plan_candidates_writes_prompt_and_task_packet(tmp_path: Path) -> None:
@@ -224,6 +291,8 @@ def _idea(
     *,
     mutation_surface: list[str] | None = None,
     mechanism: str | None = None,
+    tag: str = "direct_policy",
+    state_features: list[str] | None = None,
 ) -> IdeaRecord:
     return create_idea_record(
         idea_id=idea_id,
@@ -231,12 +300,18 @@ def _idea(
         source="baseline_pack_001",
         mechanism=mechanism or f"{idea_id} candidate-local policy mechanism",
         expected_kpi_impact={"mean_total_cost": "decrease"},
-        novelty_diversity_tag="centralized_mlp",
+        novelty_diversity_tag=tag,
         risk="low",
         mutation_surface=mutation_surface or ["candidate_policy"],
         prior_evidence_artifact_ids=["baseline_pack_001"],
         evaluation_cost_estimate={"gate": "search"},
         ablation_requirements=["single_idea"],
+        mdp_grounding={
+            "state_features": state_features or ["on-hand inventory I[n,k]"],
+            "action_mapping": "emit edge-SKU shipment requests over F",
+            "objective_kpi_hypothesis": {"mean_total_cost": "decrease"},
+            "evaluation_plan": ["compare against configured sS baseline"],
+        },
     )
 
 
@@ -406,3 +481,33 @@ def _discovery_config(tmp_path: Path) -> Path:
             ],
         },
     )
+
+
+def _smoke_only_discovery_config(tmp_path: Path) -> Path:
+    path = _discovery_config(tmp_path)
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw["candidate"].update(
+        {
+            "family": "policy_representation",
+            "representations": ["action_scale_probe"],
+            "policy_search_representations": ["action_scale_probe"],
+            "implementation_mechanisms": ["action_scale_probe"],
+            "action_formats": ["raw_representation"],
+        }
+    )
+    return _write_yaml(tmp_path / "discovery_smoke_only.yaml", raw)
+
+
+def _mixed_neural_discovery_config(tmp_path: Path) -> Path:
+    path = _discovery_config(tmp_path)
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw["candidate"].update(
+        {
+            "family": "policy_representation",
+            "representations": ["action_scale_probe", "gnn_policy"],
+            "policy_search_representations": ["action_scale_probe", "gnn_policy"],
+            "implementation_mechanisms": ["action_scale_probe", "opencode_candidate"],
+            "action_formats": ["simulator_action", "raw_representation"],
+        }
+    )
+    return _write_yaml(tmp_path / "discovery_mixed_neural.yaml", raw)

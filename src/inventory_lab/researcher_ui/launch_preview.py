@@ -21,6 +21,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import ValidationError
 
+from inventory_lab.config.compute import find_repo_root
 from inventory_lab.config.discovery import DiscoveryConfig
 from inventory_lab.config.experiment import load_experiment
 from inventory_lab.discovery.seed_visibility import find_seed_id_leaks
@@ -34,6 +35,7 @@ CommandKind = Literal[
     "discover-suggest",
     "discover-plan-candidates",
     "discover-implement-candidate",
+    "discover-trainable-checkpoint",
     "discover-run",
     "discover-analyze",
     "discover-human-decision",
@@ -60,6 +62,9 @@ OutputCheck = Literal[
     "task_packet",
     "opencode_run_record",
     "implementation_handoff",
+    "trainable_checkpoint_workflow",
+    "checkpoint_candidate",
+    "candidate_evidence_pack",
     "candidate_store",
     "journal",
     "experiment_tree",
@@ -242,6 +247,27 @@ COMMAND_META: dict[CommandKind, CommandMeta] = {
             "review_record",
             "discovery_score",
             "nat_trace",
+        ),
+    ),
+    "discover-trainable-checkpoint": CommandMeta(
+        command_kind="discover-trainable-checkpoint",
+        requires_nat_credentials=False,
+        requires_opencode_binary=False,
+        requires_inf_key=False,
+        requires_workflow_config=False,
+        requires_promotion_redaction=False,
+        interactive_allowed=False,
+        launch_kind="batch",
+        persistent_output_required=True,
+        allow_blocked_supported=False,
+        output_checks=(
+            "trainable_checkpoint_workflow",
+            "checkpoint_candidate",
+            "discovery_score",
+            "candidate_record",
+            "candidate_store",
+            "candidate_evidence_pack",
+            "experiment_tree",
         ),
     ),
     "discover-run": CommandMeta(
@@ -891,6 +917,78 @@ def build_discover_implement_candidate_preview(
             "opencode/runs/*.json",
             "reviews/*.json",
             "evaluations/*/score.json",
+        ),
+    )
+
+
+def build_discover_trainable_checkpoint_preview(
+    discovery_config_path: str | Path,
+    *,
+    run_dir: str | Path,
+    training_experiment: str | Path | None = None,
+    stage: str | None = None,
+    representation: str | None = None,
+    gate: str | None = None,
+    candidate_id: str | None = None,
+    resume: bool | None = None,
+) -> LaunchPreview:
+    """Preview ``inventory-lab discover-trainable-checkpoint`` without training."""
+    validation = validate_discovery_config(discovery_config_path)
+    command = [
+        "uv",
+        "run",
+        "inventory-lab",
+        "discover-trainable-checkpoint",
+        str(discovery_config_path),
+        "--run-dir",
+        str(run_dir),
+    ]
+    if training_experiment is not None:
+        command.extend(["--training-experiment", str(training_experiment)])
+    if stage is not None:
+        command.extend(["--stage", stage])
+    if representation is not None:
+        command.extend(["--representation", representation])
+    if gate is not None:
+        command.extend(["--gate", gate])
+    if candidate_id is not None:
+        command.extend(["--candidate-id", candidate_id])
+    if resume is not None:
+        command.append("--resume" if resume else "--no-resume")
+
+    issues = list(validation.issues)
+    _validate_discovery_output_path(validation, run_dir, issues)
+    _validate_optional_repo_existing_file(
+        training_experiment,
+        "training_experiment",
+        issues,
+    )
+    if stage is not None and not stage.strip():
+        issues.append(LaunchPreviewIssue("error", "stage must not be empty."))
+    if representation is not None and not representation.strip():
+        issues.append(LaunchPreviewIssue("error", "representation must not be empty."))
+    if candidate_id is not None and not candidate_id.strip():
+        issues.append(LaunchPreviewIssue("error", "candidate_id must not be empty."))
+    return _launch_preview(
+        command_kind="discover-trainable-checkpoint",
+        label="Run Trainable Checkpoint",
+        command=command,
+        validation=validation,
+        issues=issues,
+        input_artifact_ids=_input_ids(
+            str(discovery_config_path),
+            str(training_experiment) if training_experiment is not None else None,
+        ),
+        output_root=str(run_dir),
+        expected_outputs=(
+            "trainable_checkpoints/*/workflow.json",
+            "candidates/*/checkpoint_candidate.py",
+            "evaluations/*/score.json",
+            "evaluations/*/candidate_record.json",
+            "candidate_store.json",
+            "candidate_evidence/candidate_evidence_pack.json",
+            "experiment_tree.json",
+            "automated_review.json",
         ),
     )
 
@@ -1780,6 +1878,49 @@ def _validate_optional_existing_file(
         )
 
 
+def _validate_optional_repo_existing_file(
+    value: str | Path | None,
+    field: str,
+    issues: list[LaunchPreviewIssue],
+) -> None:
+    if value is None:
+        return
+    resolved = _resolve_repo_relative_file(Path(value))
+    if resolved is None:
+        issues.append(
+            LaunchPreviewIssue(
+                "error",
+                f"{field} file does not exist.",
+                str(value),
+                field,
+            )
+        )
+        return
+    try:
+        with resolved.open("rb"):
+            pass
+    except OSError as exc:
+        issues.append(
+            LaunchPreviewIssue(
+                "error",
+                f"{field} file is not readable: {exc}",
+                str(resolved),
+                field,
+            )
+        )
+
+
+def _resolve_repo_relative_file(path: Path) -> Path | None:
+    candidates = [path]
+    if not path.is_absolute():
+        repo_root = find_repo_root(Path(__file__))
+        candidates.append(repo_root / path)
+    for candidate in dict.fromkeys(candidates):
+        if candidate.exists() and candidate.is_file():
+            return candidate
+    return None
+
+
 def _validate_nonempty_strings(
     values: Sequence[str],
     field: str,
@@ -2014,6 +2155,7 @@ __all__ = [
     "build_discover_run_preview",
     "build_discover_select_candidate_preview",
     "build_discover_suggest_preview",
+    "build_discover_trainable_checkpoint_preview",
     "build_evaluate_preview",
     "build_idea_selection_event",
     "build_launch_audit_record",

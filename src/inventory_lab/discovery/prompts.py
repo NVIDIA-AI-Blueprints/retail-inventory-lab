@@ -27,7 +27,15 @@ from .models import (
 from .opencode_contract import (
     OPENCODE_CANDIDATE_METADATA_PATH,
     OPENCODE_CANDIDATE_MODULE_PATH,
+    OPENCODE_METADATA_TEMPLATE_PATH,
     OPENCODE_NOTES_PATH,
+    OPENCODE_TASK_PACKET_PATH,
+)
+from .representations import (
+    NEURAL_IMPLEMENTATION_MECHANISMS,
+    NEURAL_POLICY_REPRESENTATIONS,
+    SMOKE_IMPLEMENTATION_MECHANISMS,
+    SMOKE_ONLY_REPRESENTATIONS,
 )
 from .reproducibility import gate_action_shape, gate_target
 from .seed_visibility import find_seed_id_leaks
@@ -240,6 +248,7 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
             f"- act: {api['act_signature']}",
             f"- Return tensor: {api['return_tensor']}",
             f"- Expected device: {api['expected_device']}",
+            f"- Hot-path constraints: {'; '.join(api['hot_path_constraints'])}",
             "",
             "## Governance Constraints",
             "",
@@ -285,6 +294,19 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
                 "workspace root with JSON matching `CANDIDATE_METADATA`."
             ),
             (
+                f"- Read `{OPENCODE_TASK_PACKET_PATH}` and "
+                f"`{OPENCODE_METADATA_TEMPLATE_PATH}` from the workspace before "
+                "editing outputs; they are the source of truth for representation, "
+                "action format, allowed imports, mutation scope, budgets, and "
+                "metadata fields."
+            ),
+            (
+                "- Implement `act(observation, context)` directly; do not use "
+                ".cpu(), .numpy(), .item(), tolist(), tensor truthiness, "
+                "tensor-to-Python conversion, per-environment Python loops, "
+                "filesystem, network, subprocess, or agent calls in act()."
+            ),
+            (
                 f"- Optional notes may be written only to `{OPENCODE_NOTES_PATH}`; "
                 "do not write nested candidate artifact paths."
             ),
@@ -292,7 +314,7 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
                 "- The repo harness copies accepted outputs into the task packet "
                 "`artifact_output_dir` after validation."
             ),
-            "- No network calls, subprocesses, hidden seed access, or hot-path CPU sync.",
+            "- No hidden seed access or hot-path CPU sync.",
             "",
         ]
     )
@@ -331,13 +353,25 @@ def candidate_api_contract(discovery_config: DiscoveryConfig) -> dict[str, Any]:
         "reset_signature": "reset(*, batch_size: int, device: str) -> None",
         "act_signature": "act(observation, context) -> torch.Tensor",
         "return_tensor": (
-            f"nonnegative finite tensor with shape {discovery_config.candidate.action_shape} "
-            "over eligible edge-SKU shipment actions"
+            f"finite tensor compatible with shape {discovery_config.candidate.action_shape}; "
+            "simulator_action outputs are nonnegative shipment quantities, while "
+            "raw_representation outputs are evaluator-decoded logits/raw values and may be "
+            "negative before decoding"
         ),
         "action_shape": discovery_config.candidate.action_shape,
         "action_semantics": (
             "requested per-edge per-SKU shipment quantities over the compiled eligible action set F"
         ),
+        "action_format_semantics": {
+            "simulator_action": (
+                "candidate returns nonnegative finite shipment quantities with shape "
+                f"{discovery_config.candidate.action_shape}"
+            ),
+            "raw_representation": (
+                "candidate returns finite raw logits/features with the configured raw shape; "
+                "the evaluator owns nonnegativity decoding before simulator execution"
+            ),
+        },
         "expected_device": _candidate_expected_device(discovery_config),
         "hot_path_constraints": [
             (
@@ -361,14 +395,14 @@ def candidate_metadata_template(
         discovery_config,
         representation,
     )
-    return {
+    metadata = {
         "family": discovery_config.candidate.family,
         "representation": representation,
         "policy_search_representation": representation,
         "implementation_mechanism": implementation_mechanism,
         "hypothesis": _combined_hypothesis(ideas),
         "mdp_declaration": {
-            "state_variables": {"reads": [], "changes": []},
+            "state_variables": {"reads": _idea_state_features(ideas), "changes": []},
             "decision_variables": {
                 "emits": discovery_config.candidate.action_shape,
                 "changes": [],
@@ -387,6 +421,15 @@ def candidate_metadata_template(
         "budgets": _candidate_budget_declaration(discovery_config),
         "action_format": action_format,
     }
+    if representation in NEURAL_POLICY_REPRESENTATIONS:
+        metadata.update(
+            {
+                "uses_observation": True,
+                "action_decoder": "evaluator_owned_nonnegativity_decode",
+                "feature_contract": _neural_feature_contract(representation, ideas),
+            }
+        )
+    return metadata
 
 
 def governance_constraints(discovery_config: DiscoveryConfig) -> dict[str, Any]:
@@ -775,6 +818,12 @@ def _preferred_representation(
     for idea in ideas:
         if idea.novelty_diversity_tag in allowed:
             return idea.novelty_diversity_tag
+        if idea.novelty_diversity_tag in _KNOWN_POLICY_SEARCH_REPRESENTATIONS:
+            raise ValueError(
+                "selected idea representation is not allowed by discovery config: "
+                f"{idea.idea_id} declares {idea.novelty_diversity_tag!r}; allowed "
+                f"policy_search_representations={list(preferred)!r}"
+            )
     if preferred:
         return preferred[0]
     if discovery_config.candidate.representations:
@@ -783,7 +832,13 @@ def _preferred_representation(
 
 
 def _preferred_action_format(discovery_config: DiscoveryConfig, representation: str) -> str:
-    if representation in {"smoke_template", "action_scale_probe"}:
+    if representation in SMOKE_ONLY_REPRESENTATIONS:
+        if "raw_representation" not in discovery_config.candidate.action_formats:
+            raise ValueError(f"{representation} requires raw_representation action format")
+        return "raw_representation"
+    if representation in NEURAL_POLICY_REPRESENTATIONS:
+        if "raw_representation" not in discovery_config.candidate.action_formats:
+            raise ValueError(f"{representation} requires raw_representation action format")
         return "raw_representation"
     return discovery_config.candidate.action_formats[0]
 
@@ -792,14 +847,65 @@ def _preferred_implementation_mechanism(
     discovery_config: DiscoveryConfig,
     representation: str,
 ) -> str:
-    if representation == "action_scale_probe":
-        return "action_scale_probe"
-    if representation == "smoke_template":
-        return "smoke_template"
+    if representation in SMOKE_ONLY_REPRESENTATIONS:
+        for mechanism in discovery_config.candidate.implementation_mechanisms:
+            if mechanism in SMOKE_IMPLEMENTATION_MECHANISMS:
+                return mechanism
+        raise ValueError(f"{representation} requires a smoke implementation mechanism")
+    if representation in NEURAL_POLICY_REPRESENTATIONS:
+        for mechanism in discovery_config.candidate.implementation_mechanisms:
+            if mechanism in NEURAL_IMPLEMENTATION_MECHANISMS:
+                return mechanism
+        raise ValueError(
+            f"{representation} requires opencode_candidate, trainable_module, "
+            "or trained_checkpoint implementation mechanism"
+        )
     for mechanism in discovery_config.candidate.implementation_mechanisms:
         if mechanism != "builtin_policy":
             return mechanism
     return discovery_config.candidate.implementation_mechanisms[0]
+
+
+_KNOWN_POLICY_SEARCH_REPRESENTATIONS = NEURAL_POLICY_REPRESENTATIONS | SMOKE_ONLY_REPRESENTATIONS
+
+
+def _idea_state_features(ideas: Sequence[IdeaRecord]) -> list[str]:
+    features: list[str] = []
+    for idea in ideas:
+        if idea.mdp_grounding is None:
+            continue
+        for feature in idea.mdp_grounding.state_features:
+            if feature not in features:
+                features.append(feature)
+    return features
+
+
+def _neural_feature_contract(representation: str, ideas: Sequence[IdeaRecord]) -> dict[str, Any]:
+    state_features = _idea_state_features(ideas)
+    common: dict[str, Any] = {
+        "state_features": state_features,
+        "action_decoder": "evaluator_owned_nonnegativity_decode",
+    }
+    if representation == "centralized_mlp":
+        return {
+            **common,
+            "observation_scope": "global",
+        }
+    if representation == "decentralized_mlp":
+        return {
+            **common,
+            "observation_scope": "role_scoped",
+            "local_features": state_features or ["node_role", "inventory", "pipeline"],
+        }
+    if representation == "gnn_policy":
+        return {
+            **common,
+            "observation_scope": "graph",
+            "graph_features": state_features
+            or ["node_features", "edge_features", "sku_features", "eligible_action_index"],
+            "message_passing": True,
+        }
+    return common
 
 
 def _combined_hypothesis(ideas: Sequence[IdeaRecord]) -> str:
