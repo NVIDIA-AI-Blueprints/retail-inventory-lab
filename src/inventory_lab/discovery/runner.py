@@ -235,6 +235,10 @@ class SearchStopDecision(BaseModel):
     failure_rate: float | None = None
     consecutive_failures: int = 0
     no_improvement_batches: int = 0
+    target_nn_candidates: int | None = None
+    completed_nn_candidates: int | None = None
+    remaining_nn_candidates: int | None = None
+    target_nn_candidates_satisfied: bool | None = None
 
 
 class SearchGateDecision(BaseModel):
@@ -342,6 +346,83 @@ _EXPENSIVE_GATE_KINDS = {
     "champion_bakeoff",
 }
 _PROMOTION_GATE_KINDS = {"held_out_promotion", "champion_bakeoff"}
+_NN_POLICY_SEARCH_REPRESENTATIONS = frozenset(
+    {"centralized_mlp", "decentralized_mlp", "gnn_policy"}
+)
+_NN_IMPLEMENTATION_MECHANISMS = frozenset(
+    {"opencode_candidate", "trainable_module", "trained_checkpoint"}
+)
+_TRAINED_NN_IMPLEMENTATION_MECHANISMS = frozenset(
+    {"trainable_module", "trained_checkpoint"}
+)
+_NN_SOURCE_KINDS = frozenset({"opencode", "trainable"})
+_TS1_RANKING_GATE_KINDS = frozenset({"ts1_search_ranking", "ts1_validation_ranking"})
+_TS1_SCENARIO = "test_structure_1"
+
+
+NNCandidateCountStatus = Literal[
+    "completed",
+    "attempted_failed",
+    "non_counting",
+    "artifact_missing",
+    "artifact_invalid",
+]
+
+
+class NNCandidateArtifactEvidence(BaseModel):
+    """Artifact-backed classification for one runner candidate.
+
+    This is a workflow accounting record only. Score values and baseline
+    comparisons remain evaluator-owned.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    node_id: str
+    candidate_id: str | None = None
+    count_status: NNCandidateCountStatus
+    counts_toward_target: bool
+    attempted_candidate: bool
+    terminal_ts1_outcome: bool
+    reason: str
+    source_kind: str
+    family: str
+    representation: str
+    policy_search_representation: str
+    action_format: str
+    implementation_mechanism: str
+    runner_status: str
+    score_status: str | None = None
+    seed_split: str | None = None
+    scenario: str | None = None
+    score_path: str | None = None
+    candidate_record_path: str | None = None
+    checkpoint_hash: str | None = None
+    training_artifact_paths: dict[str, str] = Field(default_factory=dict)
+    baseline_comparison_ids: list[str] = Field(default_factory=list)
+    has_configured_baseline_comparison: bool = False
+    has_trivial_policy_comparison: bool = False
+    failure_category: str | None = None
+    failure_reason: str | None = None
+
+
+class NNStudyProgress(BaseModel):
+    """Persisted progress toward the Phase 1 ten-NN TS1 target."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    target_nn_candidates: Literal[10]
+    completed_count: int
+    attempted_count: int
+    failed_attempt_count: int
+    remaining_count: int
+    target_satisfied: bool
+    completed_node_ids: list[str] = Field(default_factory=list)
+    attempted_failed_node_ids: list[str] = Field(default_factory=list)
+    non_counting_node_ids: list[str] = Field(default_factory=list)
+    candidates: list[NNCandidateArtifactEvidence] = Field(default_factory=list)
 
 
 class DeterministicSearchController:
@@ -390,6 +471,11 @@ class DeterministicSearchController:
         no_improvement_batches = _no_improvement_batches(
             store.nodes,
             batch_size=self.automation_policy.batch_size,
+        )
+        nn_study_progress = build_nn_study_progress(
+            self.discovery_config,
+            store.nodes,
+            run_dir=store.root,
         )
         should_stop = False
         reason = "continue"
@@ -444,6 +530,10 @@ class DeterministicSearchController:
             failure_rate=failure_rate,
             consecutive_failures=consecutive_failures,
             no_improvement_batches=no_improvement_batches,
+            target_nn_candidates=nn_study_progress.target_nn_candidates,
+            completed_nn_candidates=nn_study_progress.completed_count,
+            remaining_nn_candidates=nn_study_progress.remaining_count,
+            target_nn_candidates_satisfied=nn_study_progress.target_satisfied,
         )
         if record and should_stop:
             self.stop_events.append(decision)
@@ -635,6 +725,11 @@ class DeterministicSearchController:
 
     def summary(self, *, store: CandidateStore, runtime_sec: float) -> dict[str, Any]:
         stop_decision = self.stop_decision(store)
+        nn_study_progress = build_nn_study_progress(
+            self.discovery_config,
+            store.nodes,
+            run_dir=store.root,
+        )
         return {
             "schema_version": 1,
             "mode": "deterministic_search_controller",
@@ -643,6 +738,7 @@ class DeterministicSearchController:
             "batches_planned": len(self.batch_plans),
             "candidate_decisions": len(self.candidate_decisions),
             "stop_decision": stop_decision.model_dump(mode="json"),
+            "nn_study_progress": nn_study_progress.model_dump(mode="json"),
             "promotion_blocking": self._promotion_blocking_summary(),
         }
 
@@ -653,6 +749,11 @@ class DeterministicSearchController:
         selected: list[RunnerNode],
         runtime_sec: float,
     ) -> dict[str, Any]:
+        nn_study_progress = build_nn_study_progress(
+            self.discovery_config,
+            store.nodes,
+            run_dir=store.root,
+        )
         return {
             "schema_version": 1,
             "mode": "deterministic_search_controller",
@@ -671,6 +772,7 @@ class DeterministicSearchController:
             ],
             "stop_events": [event.model_dump(mode="json") for event in self.stop_events],
             "stop_decision": self.stop_decision(store).model_dump(mode="json"),
+            "nn_study_progress": nn_study_progress.model_dump(mode="json"),
             "selected_node_ids": [node.node_id for node in selected],
             "promotion_blocking": self._promotion_blocking_summary(),
             "seed_visibility": {
@@ -1275,6 +1377,11 @@ def run_discovery_runner(
     )
     prompt_context = build_prompt_context(discovery_config, store.nodes, selected)
     runtime_sec = time.perf_counter() - start
+    nn_study_progress = build_nn_study_progress(
+        discovery_config,
+        store.nodes,
+        run_dir=output,
+    )
     search_controller_summary = search_controller.summary(store=store, runtime_sec=runtime_sec)
     search_controller_path = output / "search_controller.json"
     _write_search_controller_artifact(
@@ -1299,6 +1406,7 @@ def run_discovery_runner(
         runtime_sec=runtime_sec,
         gpu_visibility=gpu_visibility,
         search_controller_summary=search_controller_summary,
+        nn_study_progress=nn_study_progress,
     )
     throughput_path = output / "throughput_summary.json"
     _write_json(throughput_path, throughput)
@@ -1311,6 +1419,7 @@ def run_discovery_runner(
         max_workers=max_workers,
         selector_decision=planning_artifacts.selector_decision,
         search_controller_summary=search_controller_summary,
+        nn_study_progress=nn_study_progress,
     )
     task_packet_artifacts = {
         "task_packet_path": (
@@ -1339,6 +1448,7 @@ def run_discovery_runner(
         "evaluated_count": store.evaluated_count(),
         "passed_count": sum(1 for node in store.nodes if node.status == "passed"),
         "failed_count": sum(1 for node in store.nodes if node.status == "failed"),
+        "nn_study_progress": nn_study_progress.model_dump(mode="json"),
         "selected_node_ids": [node.node_id for node in selected],
         "prompt_context": prompt_context,
         "experiment_tree_path": str(experiment_tree.path),
@@ -1490,6 +1600,7 @@ def run_discovery_runner(
             "analysis_evidence_pack_hash": analysis_result.analysis_evidence_pack_hash,
             "analysis_summary_path": str(analysis_result.summary_path),
             "solution_database_path": str(analysis_result.solution_database.database_path),
+            "nn_study_progress": nn_study_progress.model_dump(mode="json"),
         },
     )
     return DiscoveryRunnerResult(
@@ -1640,6 +1751,7 @@ def _automation_controls(
     max_workers: int,
     selector_decision: SelectorDecision | None,
     search_controller_summary: dict[str, Any] | None = None,
+    nn_study_progress: NNStudyProgress | None = None,
 ) -> dict[str, Any]:
     """Summarize autonomous budgets and stop conditions as explicit artifacts."""
     evaluated_count = store.evaluated_count()
@@ -1667,6 +1779,15 @@ def _automation_controls(
         },
         "stop_conditions": {
             "max_candidates_reached": evaluated_count >= automation_policy.candidate_budget,
+            "target_nn_candidates_satisfied": (
+                nn_study_progress.target_satisfied if nn_study_progress is not None else None
+            ),
+            "completed_nn_candidates": (
+                nn_study_progress.completed_count if nn_study_progress is not None else None
+            ),
+            "target_nn_candidates": (
+                nn_study_progress.target_nn_candidates if nn_study_progress is not None else None
+            ),
             "pending_candidates": pending_count,
             "max_failure_rate": automation_policy.max_failure_rate,
             "max_repeated_failures": automation_policy.max_repeated_failures,
@@ -1689,6 +1810,9 @@ def _automation_controls(
         },
         "promotion_permissions": promotion_permissions,
         "search_controller": search_controller_summary,
+        "nn_study_progress": (
+            nn_study_progress.model_dump(mode="json") if nn_study_progress is not None else None
+        ),
     }
 
 
@@ -1813,6 +1937,7 @@ def build_prompt_context(
         "implementation_mechanisms": discovery_config.candidate.implementation_mechanisms,
         "action_formats": discovery_config.candidate.action_formats,
         "action_shape": discovery_config.candidate.action_shape,
+        "target_nn_candidates": discovery_config.workflow.target_nn_candidates,
         "mutation_scope": discovery_config.candidate.mutation_scope,
         "allowed_imports": discovery_config.candidate.allowed_imports,
         "visible_seed_bundles": visible_seed_bundles,
@@ -1907,6 +2032,9 @@ def _node_with_result(
             "score_path": score_path,
             "candidate_record_path": record_path,
             "run_dir": evaluation_run_dir,
+            "family": result.candidate_record.family,
+            "representation": result.candidate_record.representation,
+            "policy_search_representation": result.candidate_record.policy_search_representation,
             "action_format": result.candidate_record.action_format,
             "implementation_mechanism": result.candidate_record.implementation_mechanism,
             "prompt_summary": result.candidate_record.prompt_summary,
@@ -2851,6 +2979,380 @@ def _node_score_seed_split(node: RunnerNode) -> str | None:
     return seed_split if isinstance(seed_split, str) else None
 
 
+def build_nn_study_progress(
+    discovery_config: DiscoveryConfig,
+    nodes: list[RunnerNode],
+    *,
+    run_dir: Path,
+) -> NNStudyProgress:
+    """Classify persisted artifacts against the Phase 1 ten-NN TS1 contract."""
+    target = discovery_config.workflow.target_nn_candidates
+    candidates = [
+        _nn_candidate_artifact_evidence(node, run_dir=run_dir)
+        for node in sorted(nodes, key=lambda item: item.sequence)
+    ]
+    completed = [candidate for candidate in candidates if candidate.counts_toward_target]
+    failed_attempts = [
+        candidate for candidate in candidates if candidate.count_status == "attempted_failed"
+    ]
+    non_counting = [
+        candidate
+        for candidate in candidates
+        if not candidate.counts_toward_target and candidate.count_status != "attempted_failed"
+    ]
+    completed_count = len(completed)
+    return NNStudyProgress(
+        target_nn_candidates=target,
+        completed_count=completed_count,
+        attempted_count=completed_count + len(failed_attempts),
+        failed_attempt_count=len(failed_attempts),
+        remaining_count=max(0, target - completed_count),
+        target_satisfied=completed_count >= target,
+        completed_node_ids=[candidate.node_id for candidate in completed],
+        attempted_failed_node_ids=[candidate.node_id for candidate in failed_attempts],
+        non_counting_node_ids=[candidate.node_id for candidate in non_counting],
+        candidates=candidates,
+    )
+
+
+def _nn_candidate_artifact_evidence(
+    node: RunnerNode,
+    *,
+    run_dir: Path,
+) -> NNCandidateArtifactEvidence:
+    score_path = _runner_artifact_path(run_dir, node.score_path)
+    record_path = _runner_artifact_path(run_dir, node.candidate_record_path)
+    if not node.evaluated:
+        return _nn_artifact_evidence(
+            node,
+            count_status="non_counting",
+            reason="candidate_not_evaluated",
+            score_path=score_path,
+            record_path=record_path,
+        )
+    if (
+        score_path is None
+        or record_path is None
+        or not score_path.exists()
+        or not record_path.exists()
+    ):
+        return _nn_artifact_evidence(
+            node,
+            count_status="artifact_missing",
+            reason="score_or_candidate_record_artifact_missing",
+            score_path=score_path,
+            record_path=record_path,
+        )
+    try:
+        score = DiscoveryScore.model_validate(json.loads(score_path.read_text(encoding="utf-8")))
+        record = CandidateRecord.model_validate(
+            json.loads(record_path.read_text(encoding="utf-8"))
+        )
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        return _nn_artifact_evidence(
+            node,
+            count_status="artifact_invalid",
+            reason=f"score_or_candidate_record_artifact_invalid: {type(exc).__name__}",
+            score_path=score_path,
+            record_path=record_path,
+        )
+
+    baseline_ids = [comparison.baseline_id for comparison in score.baseline_comparisons]
+    has_trivial = any(_is_trivial_baseline_id(baseline_id) for baseline_id in baseline_ids)
+    has_configured = any(
+        not _is_trivial_baseline_id(baseline_id) for baseline_id in baseline_ids
+    )
+    terminal_ts1 = _score_is_ts1_ranking_terminal(score)
+    training_artifacts = _training_artifact_paths(record, run_dir=run_dir)
+    training_attempted = _training_attempted(record, score)
+    metadata_matches = (
+        node.family == record.family
+        and node.representation == record.representation
+        and node.policy_search_representation == record.policy_search_representation
+        and node.action_format == record.action_format
+        and node.implementation_mechanism == record.implementation_mechanism
+    )
+    neural_representation = (
+        node.policy_search_representation in _NN_POLICY_SEARCH_REPRESENTATIONS
+        and record.policy_search_representation in _NN_POLICY_SEARCH_REPRESENTATIONS
+    )
+    nn_mechanism = (
+        node.implementation_mechanism in _NN_IMPLEMENTATION_MECHANISMS
+        and record.implementation_mechanism in _NN_IMPLEMENTATION_MECHANISMS
+    )
+    real_nn_source = node.source_kind in _NN_SOURCE_KINDS
+    training_complete = _training_artifacts_complete(record, run_dir=run_dir)
+    opencode_complete = (
+        record.implementation_mechanism != "opencode_candidate"
+        or record.implementation_provenance is not None
+    )
+    counts_toward_target = (
+        node.status == "passed"
+        and score.status == "passed"
+        and real_nn_source
+        and neural_representation
+        and nn_mechanism
+        and metadata_matches
+        and terminal_ts1
+        and has_configured
+        and has_trivial
+        and training_complete
+        and opencode_complete
+    )
+    if counts_toward_target:
+        return _nn_artifact_evidence(
+            node,
+            count_status="completed",
+            reason="completed_ts1_neural_candidate_artifacts_present",
+            score=score,
+            record=record,
+            score_path=score_path,
+            record_path=record_path,
+            baseline_ids=baseline_ids,
+            has_configured=has_configured,
+            has_trivial=has_trivial,
+            terminal_ts1=terminal_ts1,
+            training_artifacts=training_artifacts,
+            attempted=True,
+        )
+    if (
+        node.status == "failed"
+        and score.status == "failed"
+        and neural_representation
+        and nn_mechanism
+        and training_attempted
+    ):
+        return _nn_artifact_evidence(
+            node,
+            count_status="attempted_failed",
+            reason="neural_training_attempt_failed_with_typed_score_metadata",
+            score=score,
+            record=record,
+            score_path=score_path,
+            record_path=record_path,
+            baseline_ids=baseline_ids,
+            has_configured=has_configured,
+            has_trivial=has_trivial,
+            terminal_ts1=terminal_ts1,
+            training_artifacts=training_artifacts,
+            attempted=True,
+        )
+
+    reason = _nn_non_counting_reason(
+        node=node,
+        score=score,
+        record=record,
+        real_nn_source=real_nn_source,
+        neural_representation=neural_representation,
+        nn_mechanism=nn_mechanism,
+        metadata_matches=metadata_matches,
+        terminal_ts1=terminal_ts1,
+        has_configured=has_configured,
+        has_trivial=has_trivial,
+        training_complete=training_complete,
+        opencode_complete=opencode_complete,
+    )
+    return _nn_artifact_evidence(
+        node,
+        count_status="non_counting",
+        reason=reason,
+        score=score,
+        record=record,
+        score_path=score_path,
+        record_path=record_path,
+        baseline_ids=baseline_ids,
+        has_configured=has_configured,
+        has_trivial=has_trivial,
+        terminal_ts1=terminal_ts1,
+        training_artifacts=training_artifacts,
+        attempted=False,
+    )
+
+
+def _nn_artifact_evidence(
+    node: RunnerNode,
+    *,
+    count_status: NNCandidateCountStatus,
+    reason: str,
+    score_path: Path | None,
+    record_path: Path | None,
+    score: DiscoveryScore | None = None,
+    record: CandidateRecord | None = None,
+    baseline_ids: list[str] | None = None,
+    has_configured: bool = False,
+    has_trivial: bool = False,
+    terminal_ts1: bool = False,
+    training_artifacts: dict[str, str] | None = None,
+    attempted: bool = False,
+) -> NNCandidateArtifactEvidence:
+    counts_toward_target = count_status == "completed"
+    return NNCandidateArtifactEvidence(
+        node_id=node.node_id,
+        candidate_id=score.candidate_id if score is not None else node.evaluator_candidate_id,
+        count_status=count_status,
+        counts_toward_target=counts_toward_target,
+        attempted_candidate=attempted,
+        terminal_ts1_outcome=terminal_ts1,
+        reason=reason,
+        source_kind=node.source_kind,
+        family=record.family if record is not None else node.family,
+        representation=record.representation if record is not None else node.representation,
+        policy_search_representation=(
+            record.policy_search_representation
+            if record is not None
+            else node.policy_search_representation
+        ),
+        action_format=record.action_format if record is not None else node.action_format,
+        implementation_mechanism=(
+            record.implementation_mechanism
+            if record is not None
+            else node.implementation_mechanism
+        ),
+        runner_status=node.status,
+        score_status=score.status if score is not None else None,
+        seed_split=score.seed_split if score is not None else None,
+        scenario=score.scenario if score is not None else None,
+        score_path=str(score_path) if score_path is not None else node.score_path,
+        candidate_record_path=(
+            str(record_path) if record_path is not None else node.candidate_record_path
+        ),
+        checkpoint_hash=record.checkpoint_hash if record is not None else None,
+        training_artifact_paths=training_artifacts or {},
+        baseline_comparison_ids=baseline_ids or [],
+        has_configured_baseline_comparison=has_configured,
+        has_trivial_policy_comparison=has_trivial,
+        failure_category=(
+            score.failure_category if score is not None else node.failure_category
+        ),
+        failure_reason=score.failure_reason if score is not None else node.failure_reason,
+    )
+
+
+def _runner_artifact_path(run_dir: Path, value: str | None) -> Path | None:
+    if value is None:
+        return None
+    path = Path(value)
+    return path if path.is_absolute() else run_dir / path
+
+
+def _score_is_ts1_ranking_terminal(score: DiscoveryScore) -> bool:
+    if score.scenario != _TS1_SCENARIO:
+        return False
+    for gate in score.gates:
+        gate_kind = str(gate.details.get("kind") or gate.name)
+        if gate.name in _TS1_RANKING_GATE_KINDS or gate_kind in _TS1_RANKING_GATE_KINDS:
+            return gate.status in {"passed", "failed"}
+    return False
+
+
+def _training_attempted(record: CandidateRecord, score: DiscoveryScore) -> bool:
+    artifacts = {**record.artifact_paths, **score.artifacts}
+    return bool(
+        "training_failure" in artifacts
+        or record.training_config_snapshot
+        or record.training_config_hash
+        or record.training_evidence_tier
+    )
+
+
+def _training_artifacts_complete(record: CandidateRecord, *, run_dir: Path) -> bool:
+    if record.implementation_mechanism not in _TRAINED_NN_IMPLEMENTATION_MECHANISMS:
+        return True
+    required_values = (
+        record.training_config_snapshot,
+        record.training_config_hash,
+        record.training_evidence_tier,
+        record.checkpoint_path,
+        record.checkpoint_hash,
+    )
+    if any(value in {None, ""} for value in required_values):
+        return False
+    if record.training_ranking_eligible is not True:
+        return False
+    for path_value in (
+        record.training_config_snapshot,
+        record.checkpoint_path,
+        record.artifact_paths.get("training_stage"),
+        record.artifact_paths.get("training_curve"),
+    ):
+        path = _runner_artifact_path(run_dir, path_value)
+        if path is None or not path.exists():
+            return False
+    checkpoint_path = _runner_artifact_path(run_dir, record.checkpoint_path)
+    return (
+        checkpoint_path is not None
+        and record.checkpoint_hash == _hash_text_or_file(str(checkpoint_path))
+    )
+
+
+def _training_artifact_paths(record: CandidateRecord, *, run_dir: Path) -> dict[str, str]:
+    keys = (
+        "training_config_snapshot",
+        "training_curve",
+        "training_stage",
+        "training_failure",
+        "checkpoint_path",
+        "checkpoint_dir",
+    )
+    paths: dict[str, str] = {}
+    if record.training_config_snapshot:
+        paths["training_config_snapshot"] = str(
+            _runner_artifact_path(run_dir, record.training_config_snapshot)
+        )
+    if record.checkpoint_path:
+        paths["checkpoint_path"] = str(_runner_artifact_path(run_dir, record.checkpoint_path))
+    for key in keys:
+        value = record.artifact_paths.get(key)
+        if value:
+            paths[key] = str(_runner_artifact_path(run_dir, value))
+    return paths
+
+
+def _nn_non_counting_reason(
+    *,
+    node: RunnerNode,
+    score: DiscoveryScore,
+    record: CandidateRecord,
+    real_nn_source: bool,
+    neural_representation: bool,
+    nn_mechanism: bool,
+    metadata_matches: bool,
+    terminal_ts1: bool,
+    has_configured: bool,
+    has_trivial: bool,
+    training_complete: bool,
+    opencode_complete: bool,
+) -> str:
+    if node.source_kind in {"builtin", "template", "mutation"}:
+        return "smoke_builtin_or_runner_generated_candidate"
+    if not real_nn_source:
+        return "candidate_source_kind_is_not_neural_handoff"
+    if not neural_representation:
+        return "policy_search_representation_is_not_neural"
+    if not nn_mechanism:
+        return "implementation_mechanism_is_not_neural_candidate"
+    if not metadata_matches:
+        return "runner_node_and_candidate_record_metadata_do_not_match"
+    if score.status != "passed" or node.status != "passed":
+        return "candidate_did_not_pass_completed_ts1_score"
+    if not terminal_ts1:
+        return "score_is_not_terminal_ts1_ranking_evidence"
+    if not has_configured or not has_trivial:
+        return "score_missing_configured_or_trivial_baseline_comparison"
+    if not training_complete:
+        return "trainable_candidate_missing_ranking_training_checkpoint_artifacts"
+    if not opencode_complete:
+        return "opencode_candidate_missing_accepted_implementation_provenance"
+    if record.family not in {"direct_policy", "trainable_policy"}:
+        return "candidate_family_is_not_policy_candidate"
+    return "does_not_satisfy_completed_nn_candidate_contract"
+
+
+def _is_trivial_baseline_id(baseline_id: str) -> bool:
+    normalized = baseline_id.lower()
+    return "trivial" in normalized or "no_order" in normalized or "no-order" in normalized
+
+
 def _make_candidate_with_controller_plan(
     mutation_engine: CandidateMutationEngine,
     *,
@@ -2900,6 +3402,7 @@ def _build_throughput_summary(
     runtime_sec: float,
     gpu_visibility: dict[str, Any],
     search_controller_summary: dict[str, Any] | None = None,
+    nn_study_progress: NNStudyProgress | None = None,
 ) -> dict[str, Any]:
     evaluated = [node for node in nodes if node.evaluated]
     passed = [node for node in evaluated if node.status == "passed"]
@@ -2934,6 +3437,9 @@ def _build_throughput_summary(
         "evaluated_this_run": evaluated_this_run,
         "passed_count": len(passed),
         "failed_count": len(failed),
+        "nn_study_progress": (
+            nn_study_progress.model_dump(mode="json") if nn_study_progress is not None else None
+        ),
         "valid_rate": _rate(len(passed), len(evaluated)),
         "timeout_rate": _rate(failure_counts.get("timeout", 0), len(evaluated)),
         "failure_categories": dict(sorted(failure_counts.items())),
@@ -3359,10 +3865,17 @@ def _write_runner_manifest(
         "seeds": seed_split_summaries(discovery_config),
         "automation_policy": summary_payload.get("automation_policy"),
         "automation_controls": summary_payload.get("automation_controls"),
+        "nn_study_progress": summary_payload.get("nn_study_progress"),
         "summary": {
             "evaluated_count": len(evaluated),
             "passed_count": sum(1 for node in evaluated if node.status == "passed"),
             "failed_count": len(failed),
+            "completed_nn_candidates": summary_payload.get("nn_study_progress", {}).get(
+                "completed_count"
+            ),
+            "target_nn_candidates": summary_payload.get("nn_study_progress", {}).get(
+                "target_nn_candidates"
+            ),
             "selected_node_ids": [node.node_id for node in selected],
             "runtime_sec": summary_payload.get("runtime_sec"),
             "throughput": summary_payload.get("throughput"),
@@ -3464,6 +3977,7 @@ def _write_runner_manifest(
                     "allow_human_decision_synthesis",
                 )
             ),
+            "target_nn_candidate_count_artifact_backed": True,
             "multi_node_candidate_training_requires_explicit_approval": True,
         },
         "manifest_hash": "pending",
@@ -3530,6 +4044,8 @@ __all__ = [
     "DiscoveryJournal",
     "DiscoveryRunnerResult",
     "DiversitySelector",
+    "NNCandidateArtifactEvidence",
+    "NNStudyProgress",
     "PlanningArtifactBundle",
     "RunnerNode",
     "SearchBatchPlan",
@@ -3539,6 +4055,7 @@ __all__ = [
     "SearchStopDecision",
     "StubMutationEngine",
     "build_experiment_tree_from_runner",
+    "build_nn_study_progress",
     "build_prompt_context",
     "record_evaluation_result",
     "run_discovery_runner",

@@ -817,6 +817,18 @@ class DiscoveryAutomationConfig(BaseModel):
         return self
 
 
+class DiscoveryWorkflowConfig(BaseModel):
+    """Artifact-counting contract for the bounded discovery workflow.
+
+    The count is workflow metadata only. It does not redefine simulator,
+    evaluator, rollout, seed, reward, cost, KPI, graph, or promotion semantics.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_nn_candidates: Literal[10] = 10
+
+
 class DiscoveryNatConfig(BaseModel):
     """NAT orchestration settings for discovery agent commands.
 
@@ -966,6 +978,7 @@ class DiscoveryConfig(BaseModel):
     baseline_evidence: dict[str, DiscoveryBaselineEvidenceConfig] = Field(default_factory=dict)
     trainable: DiscoveryTrainableConfig = Field(default_factory=DiscoveryTrainableConfig)
     automation: DiscoveryAutomationConfig = Field(default_factory=DiscoveryAutomationConfig)
+    workflow: DiscoveryWorkflowConfig = Field(default_factory=DiscoveryWorkflowConfig)
     context_budgets: dict[str, DiscoveryContextBudgetConfig] = Field(
         default_factory=_default_context_budgets
     )
@@ -1116,6 +1129,7 @@ __all__ = [
     "DiscoveryTrainableConfig",
     "DiscoveryTrainableStageConfig",
     "DiscoveryTs1ReadinessConfig",
+    "DiscoveryWorkflowConfig",
     "RuntimeSyncPolicy",
     "SeedSplit",
     "TrainableEvidenceTier",

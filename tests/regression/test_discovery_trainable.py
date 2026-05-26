@@ -308,6 +308,12 @@ def test_ranking_trainable_stage_rejects_tiny_smoke_budget(tmp_path: Path) -> No
     assert result.score.failure_category == "timeout"
     assert "min_total_steps" in (result.score.failure_reason or "")
     assert "training_failure" in result.score.artifacts
+    assert result.candidate_record.representation == "centralized_mlp"
+    assert result.candidate_record.implementation_mechanism == "trainable_module"
+    assert result.candidate_record.training_evidence_tier == "ts1_ranking_training"
+    assert result.candidate_record.training_ranking_eligible is True
+    assert result.candidate_record.training_config_hash
+    assert "training_failure" in result.candidate_record.artifact_paths
 
 
 def test_training_failure_maps_to_hard_rejection_category(
@@ -334,6 +340,11 @@ def test_training_failure_maps_to_hard_rejection_category(
     assert result.score.status == "failed"
     assert result.score.failure_category == "nan_or_inf"
     assert "training_failure" in result.score.artifacts
+    assert result.candidate_record.representation == "centralized_mlp"
+    assert result.candidate_record.implementation_mechanism == "trainable_module"
+    assert result.candidate_record.training_evidence_tier == "trainable_smoke"
+    assert result.candidate_record.training_ranking_eligible is False
+    assert result.candidate_record.training_config_hash
     failure_path = result.run_dir / result.score.candidate_id / "training_failure.json"
     payload = json.loads(failure_path.read_text(encoding="utf-8"))
     assert payload["failure_category"] == "nan_or_inf"

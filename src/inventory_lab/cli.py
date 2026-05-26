@@ -1025,6 +1025,14 @@ def discover_run(
             "[green]Discovery runner finished:[/green] "
             f"{len(result.nodes)} stored candidates, summary {result.summary_path}"
         )
+        summary = json.loads(result.summary_path.read_text(encoding="utf-8"))
+        progress = summary.get("nn_study_progress")
+        if isinstance(progress, dict):
+            console.print(
+                "NN study progress: "
+                f"{progress.get('completed_count')}/{progress.get('target_nn_candidates')} "
+                "completed TS1 neural candidates"
+            )
     except Exception as exc:
         _exit_with_error("[red]Discovery runner failed:[/red]", exc, verbose=verbose)
 

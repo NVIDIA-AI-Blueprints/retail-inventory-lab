@@ -26,6 +26,8 @@ candidate:
   implementation_mechanisms:
     - builtin_policy
     - opencode_candidate
+    - trainable_module
+    - trained_checkpoint
     - action_scale_probe
   action_formats:
     - simulator_action
@@ -162,6 +164,9 @@ automation:
   allow_pr_creation: false
   allow_champion_status: false
   allow_human_decision_synthesis: false
+
+workflow:
+  target_nn_candidates: 10
 
 nat:
   workflow_config: configs/discovery/nat/discovery_loop.yaml

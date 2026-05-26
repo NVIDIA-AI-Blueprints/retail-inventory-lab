@@ -484,14 +484,27 @@ def run_discover_evaluate(
             status="rejected",
         )
         if record is None:
-            record = _build_failure_candidate_record(
-                candidate_id,
-                candidate,
-                discovery_config,
-                selected_gate,
-                run_dir,
-                candidate_snapshot,
-                score_path,
+            record = (
+                _build_metadata_failure_candidate_record(
+                    candidate_id=candidate_id,
+                    candidate=candidate,
+                    candidate_metadata=candidate_metadata,
+                    discovery_config=discovery_config,
+                    selected_gate=selected_gate,
+                    run_dir=run_dir,
+                    candidate_snapshot=candidate_snapshot,
+                    score_path=score_path,
+                )
+                if candidate_metadata is not None
+                else _build_failure_candidate_record(
+                    candidate_id,
+                    candidate,
+                    discovery_config,
+                    selected_gate,
+                    run_dir,
+                    candidate_snapshot,
+                    score_path,
+                )
             )
         if review_path is not None:
             record.artifact_paths["review_record"] = str(review_path)
@@ -533,14 +546,27 @@ def run_discover_evaluate(
             status="blocked",
         )
         if record is None:
-            record = _build_failure_candidate_record(
-                candidate_id,
-                candidate,
-                discovery_config,
-                selected_gate,
-                run_dir,
-                candidate_snapshot,
-                score_path,
+            record = (
+                _build_metadata_failure_candidate_record(
+                    candidate_id=candidate_id,
+                    candidate=candidate,
+                    candidate_metadata=candidate_metadata,
+                    discovery_config=discovery_config,
+                    selected_gate=selected_gate,
+                    run_dir=run_dir,
+                    candidate_snapshot=candidate_snapshot,
+                    score_path=score_path,
+                )
+                if candidate_metadata is not None
+                else _build_failure_candidate_record(
+                    candidate_id,
+                    candidate,
+                    discovery_config,
+                    selected_gate,
+                    run_dir,
+                    candidate_snapshot,
+                    score_path,
+                )
             )
         if review_path is not None:
             record.artifact_paths["review_record"] = str(review_path)
@@ -582,14 +608,27 @@ def run_discover_evaluate(
             status="blocked",
         )
         if record is None:
-            record = _build_failure_candidate_record(
-                candidate_id,
-                candidate,
-                discovery_config,
-                selected_gate,
-                run_dir,
-                candidate_snapshot,
-                score_path,
+            record = (
+                _build_metadata_failure_candidate_record(
+                    candidate_id=candidate_id,
+                    candidate=candidate,
+                    candidate_metadata=candidate_metadata,
+                    discovery_config=discovery_config,
+                    selected_gate=selected_gate,
+                    run_dir=run_dir,
+                    candidate_snapshot=candidate_snapshot,
+                    score_path=score_path,
+                )
+                if candidate_metadata is not None
+                else _build_failure_candidate_record(
+                    candidate_id,
+                    candidate,
+                    discovery_config,
+                    selected_gate,
+                    run_dir,
+                    candidate_snapshot,
+                    score_path,
+                )
             )
         if review_path is not None:
             record.artifact_paths["review_record"] = str(review_path)
@@ -2779,12 +2818,118 @@ def _build_candidate_record(
         checkpoint_path=checkpoint_path,
         checkpoint_hash=checkpoint_hash,
         evaluation_score_path=str(score_path) if trainable_artifacts is not None else None,
+        implementation_provenance=candidate_metadata.implementation_provenance,
         idea_ids=list(_metadata_extra(candidate_metadata, "idea_ids", [])),
         selector_decision_id=_metadata_extra(candidate_metadata, "selector_decision_id", None),
         combination_plan_id=_metadata_extra(candidate_metadata, "combination_plan_id", None),
         ablation_arm_id=_metadata_extra(candidate_metadata, "ablation_arm_id", None),
         prompt_summary=prompt_summary,
         artifact_paths={**paths, "run_dir": str(run_dir)},
+    )
+
+
+def _build_metadata_failure_candidate_record(
+    *,
+    candidate_id: str,
+    candidate: str,
+    candidate_metadata: CandidateMetadata,
+    discovery_config: DiscoveryConfig,
+    selected_gate: DiscoveryGateConfig,
+    run_dir: Path,
+    candidate_snapshot: Path | None,
+    score_path: Path,
+) -> CandidateRecord:
+    paths = {"score": str(score_path), "run_dir": str(run_dir)}
+    if candidate_snapshot is not None:
+        paths["candidate_snapshot"] = str(candidate_snapshot)
+
+    training_config_snapshot: str | None = None
+    training_config_hash: str | None = None
+    training_evidence_tier: str | None = None
+    training_ranking_eligible: bool | None = None
+    training_budget: dict[str, Any] | None = None
+    model_class: str | None = None
+    evaluation_score_path: str | None = None
+    if candidate_metadata.family == "trainable_policy":
+        model_class = candidate_metadata.model_class
+        evaluation_score_path = str(score_path)
+        stage_name = (
+            candidate_metadata.training_evidence_tier or discovery_config.trainable.default_stage
+        )
+        stage = discovery_config.trainable.stages.get(stage_name)
+        if stage is not None:
+            training_evidence_tier = stage_name
+            training_ranking_eligible = stage.ranking_eligible
+            try:
+                training_experiment_path = _resolve_training_experiment_path(
+                    candidate_metadata,
+                    candidate,
+                )
+                training_budget = _training_budget_payload(training_experiment_path, stage)
+            except CandidateExecutionError:
+                training_budget = {
+                    "evidence_tier": stage.evidence_tier,
+                    "ranking_eligible": stage.ranking_eligible,
+                    "candidate_context_role": stage.candidate_context_role,
+                    "gate_name": stage.gate_name,
+                    "max_wall_clock_sec": stage.max_wall_clock_sec,
+                    "min_total_steps": stage.min_total_steps,
+                }
+        candidate_dir = run_dir / candidate_id
+        snapshot_path = candidate_dir / "training_config_snapshot.json"
+        if snapshot_path.exists():
+            training_config_snapshot = str(snapshot_path)
+            training_config_hash = _hash_file(snapshot_path)
+            paths["training_config_snapshot"] = str(snapshot_path)
+        failure_path = candidate_dir / "training_failure.json"
+        if failure_path.exists():
+            paths["training_failure"] = str(failure_path)
+
+    lineage_raw = _metadata_extra(candidate_metadata, "lineage", {})
+    lineage = lineage_raw if isinstance(lineage_raw, dict) else {}
+    idea_ids_raw = _metadata_extra(candidate_metadata, "idea_ids", [])
+    idea_ids = [str(item) for item in idea_ids_raw if isinstance(item, str)]
+    return CandidateRecord(
+        candidate_id=candidate_id,
+        family=candidate_metadata.family,
+        representation=candidate_metadata.representation,
+        policy_search_representation=candidate_metadata.policy_search_representation,
+        action_format=candidate_metadata.action_format,
+        implementation_mechanism=candidate_metadata.implementation_mechanism,
+        hypothesis=candidate_metadata.hypothesis,
+        lineage=CandidateLineage(**lineage),
+        hashes=CandidateHashes(
+            candidate_code=_candidate_code_hash(candidate),
+            candidate_config=_hash_json(candidate_metadata.model_dump(mode="json")),
+            resolved_config=_hash_json(discovery_config.model_dump(mode="json")),
+        ),
+        mdp_declaration=candidate_metadata.mdp_declaration.model_dump(mode="json"),
+        allowed_imports=candidate_metadata.allowed_imports,
+        mutation_scope=candidate_metadata.mutation_scope,
+        budgets=CandidateBudgets(
+            timeout_sec=candidate_metadata.budgets.timeout_sec,
+            memory_bytes=candidate_metadata.budgets.memory_bytes,
+            device=candidate_metadata.budgets.device or selected_gate.budget.device,
+        ),
+        expected_device=candidate_metadata.device,
+        model_class=model_class,
+        training_config_snapshot=training_config_snapshot,
+        training_config_hash=training_config_hash,
+        training_evidence_tier=training_evidence_tier,
+        training_ranking_eligible=training_ranking_eligible,
+        training_budget=training_budget,
+        evaluation_score_path=evaluation_score_path,
+        implementation_provenance=candidate_metadata.implementation_provenance,
+        idea_ids=idea_ids,
+        selector_decision_id=_metadata_extra(candidate_metadata, "selector_decision_id", None),
+        combination_plan_id=_metadata_extra(candidate_metadata, "combination_plan_id", None),
+        ablation_arm_id=_metadata_extra(candidate_metadata, "ablation_arm_id", None),
+        prompt_summary=_candidate_visible_prompt_summary(
+            discovery_config,
+            None,
+            gate=selected_gate,
+        ),
+        artifact_paths=paths,
     )
 
 

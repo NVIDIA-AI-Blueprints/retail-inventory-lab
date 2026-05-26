@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import threading
 import time
@@ -20,12 +21,14 @@ from inventory_lab.discovery.models import (
     CandidateRecord,
     DiscoveryContextPack,
     DiscoveryScore,
+    GateResult,
 )
 from inventory_lab.discovery.runner import (
     DiversitySelector,
     RunnerNode,
     _write_run_summary,
     _write_runner_manifest,
+    build_nn_study_progress,
     build_prompt_context,
     run_discovery_runner,
 )
@@ -281,6 +284,28 @@ class _FakeEvaluator:
         )
 
 
+def _with_fake_gate_seed_split(
+    result: DiscoveryEvaluateResult,
+    *,
+    gate_name: str | None,
+) -> DiscoveryEvaluateResult:
+    seed_split = "promotion" if gate_name == "held_out_promotion" else "search"
+    if result.score.seed_split == seed_split:
+        return result
+    score = result.score.model_copy(update={"seed_split": seed_split})
+    result.score_path.write_text(
+        json.dumps(score.model_dump(mode="json"), sort_keys=True),
+        encoding="utf-8",
+    )
+    return DiscoveryEvaluateResult(
+        score=score,
+        candidate_record=result.candidate_record,
+        run_dir=result.run_dir,
+        score_path=result.score_path,
+        candidate_record_path=result.candidate_record_path,
+    )
+
+
 class _GateModeAwareFakeEvaluator(_FakeEvaluator):
     def __init__(self) -> None:
         super().__init__()
@@ -307,23 +332,7 @@ class _GateModeAwareFakeEvaluator(_FakeEvaluator):
             output=output,
             gate_name=gate_name,
         )
-        seed_split = (
-            "promotion"
-            if gate_name == "held_out_promotion" and gate_execution_mode == "single_gate"
-            else "search"
-        )
-        score = result.score.model_copy(update={"seed_split": seed_split})
-        result.score_path.write_text(
-            json.dumps(score.model_dump(mode="json"), sort_keys=True),
-            encoding="utf-8",
-        )
-        return DiscoveryEvaluateResult(
-            score=score,
-            candidate_record=result.candidate_record,
-            run_dir=result.run_dir,
-            score_path=result.score_path,
-            candidate_record_path=result.candidate_record_path,
-        )
+        return _with_fake_gate_seed_split(result, gate_name=gate_name)
 
 
 class _ConcurrentFakeEvaluator:
@@ -696,7 +705,7 @@ def test_runner_records_explicit_hidden_promotion_gate_requests(tmp_path: Path) 
         output=tmp_path / "explicit_promotion_runner",
         max_candidates=1,
         gate_name="held_out_promotion",
-        evaluate_fn=_FakeEvaluator(),
+        evaluate_fn=_GateModeAwareFakeEvaluator(),
         nat_executor=MockNatExecutor(),
     )
 
@@ -826,16 +835,17 @@ def test_runner_forwards_cascade_override_to_evaluator(tmp_path: Path) -> None:
             cascade: bool | None = None,
         ) -> DiscoveryEvaluateResult:
             self.cascade_values.append(cascade)
-            return super().__call__(
+            result = super().__call__(
                 discovery_config_path,
                 candidate=candidate,
                 output=output,
                 gate_name=gate_name,
             )
+            return _with_fake_gate_seed_split(result, gate_name=gate_name)
 
     evaluator = CascadeAwareEvaluator()
 
-    run_discovery_runner(
+    result = run_discovery_runner(
         _discovery_config(tmp_path, include_promotion_gate=True),
         output=tmp_path / "single_gate_runner",
         max_candidates=1,
@@ -846,6 +856,13 @@ def test_runner_forwards_cascade_override_to_evaluator(tmp_path: Path) -> None:
     )
 
     assert evaluator.cascade_values == [False]
+    assert len(evaluator.calls) == 1
+    candidate = result.nodes[0]
+    assert candidate.score_path is not None
+    score = json.loads(
+        _run_artifact_path(result.run_dir, candidate.score_path).read_text(encoding="utf-8")
+    )
+    assert score["seed_split"] == "promotion"
 
 
 def test_runner_process_pool_carries_single_gate_mode(tmp_path: Path) -> None:
@@ -1218,6 +1235,112 @@ def test_runner_schedules_trainable_checkpoint_workflow_handoff(tmp_path: Path) 
     assert node.policy_search_representation == "centralized_mlp"
 
 
+def test_nn_study_progress_counts_only_completed_neural_artifacts(tmp_path: Path) -> None:
+    config = _discovery_config(
+        tmp_path,
+        scenario="test_structure_1",
+        experiment="configs/experiments/ts1_experiment.yaml",
+        action_shape="(B, 375)",
+        candidate={
+            "family": "trainable_policy",
+            "representations": [
+                "centralized_mlp",
+                "decentralized_mlp",
+                "gnn_policy",
+                "action_scale_probe",
+            ],
+            "policy_search_representations": [
+                "centralized_mlp",
+                "decentralized_mlp",
+                "gnn_policy",
+                "action_scale_probe",
+            ],
+            "implementation_mechanisms": [
+                "builtin_policy",
+                "trainable_module",
+                "trained_checkpoint",
+                "action_scale_probe",
+            ],
+            "action_formats": ["simulator_action", "raw_representation"],
+            "action_shape": "(B, 375)",
+            "allowed_imports": ["torch"],
+            "mutation_scope": ["candidate_policy", "candidate_config", "training_config"],
+        },
+    )
+    discovery_config = load_discovery_config(config)
+    run_dir = tmp_path / "nn_progress"
+    completed = [
+        _write_progress_node(
+            run_dir,
+            sequence=idx,
+            representation="centralized_mlp",
+            source_kind="trainable",
+            implementation_mechanism="trainable_module",
+            status="passed",
+        )
+        for idx in range(10)
+    ]
+    smoke = _write_progress_node(
+        run_dir,
+        sequence=10,
+        representation="action_scale_probe",
+        source_kind="template",
+        implementation_mechanism="action_scale_probe",
+        status="passed",
+    )
+    builtin = _write_progress_node(
+        run_dir,
+        sequence=11,
+        representation="no_order",
+        source_kind="builtin",
+        implementation_mechanism="builtin_policy",
+        status="passed",
+    )
+    failed_training = _write_progress_node(
+        run_dir,
+        sequence=12,
+        representation="centralized_mlp",
+        source_kind="trainable",
+        implementation_mechanism="trainable_module",
+        status="failed",
+        failure_category="nan_or_inf",
+        include_training_failure=True,
+    )
+
+    progress = build_nn_study_progress(
+        discovery_config,
+        [*completed, smoke, builtin, failed_training],
+        run_dir=run_dir,
+    )
+
+    assert progress.target_nn_candidates == 10
+    assert progress.completed_count == 10
+    assert progress.remaining_count == 0
+    assert progress.target_satisfied is True
+    assert progress.completed_node_ids == [node.node_id for node in completed]
+    assert progress.attempted_count == 11
+    assert progress.failed_attempt_count == 1
+    assert progress.attempted_failed_node_ids == [failed_training.node_id]
+
+    completed_evidence = [
+        item for item in progress.candidates if item.count_status == "completed"
+    ]
+    assert len(completed_evidence) == 10
+    assert all(item.has_configured_baseline_comparison for item in completed_evidence)
+    assert all(item.has_trivial_policy_comparison for item in completed_evidence)
+    assert all(item.checkpoint_hash for item in completed_evidence)
+    assert all(item.terminal_ts1_outcome for item in completed_evidence)
+
+    by_id = {item.node_id: item for item in progress.candidates}
+    assert by_id[smoke.node_id].count_status == "non_counting"
+    assert by_id[smoke.node_id].reason == "smoke_builtin_or_runner_generated_candidate"
+    assert by_id[builtin.node_id].count_status == "non_counting"
+    assert by_id[failed_training.node_id].count_status == "attempted_failed"
+    assert by_id[failed_training.node_id].attempted_candidate is True
+    assert by_id[failed_training.node_id].failure_category == "nan_or_inf"
+    assert "training_failure" in by_id[failed_training.node_id].training_artifact_paths
+
+
 def test_prompt_context_seed_audit_ignores_metric_digit_substrings(tmp_path: Path) -> None:
     config = load_discovery_config(_discovery_config(tmp_path, promotion_seeds=[2101]))
     selected = _node("metric_substring", 0, "centralized_mlp", 12101.5)
@@ -1268,6 +1391,215 @@ def test_stub_engine_generates_static_scan_clean_candidates(tmp_path: Path) -> N
             continue
         scan = scan_candidate_file(Path(node.candidate_ref), config.candidate)
         assert scan.passed, scan.failure_reason()
+
+
+def _write_progress_node(
+    run_dir: Path,
+    *,
+    sequence: int,
+    representation: str,
+    source_kind: str,
+    implementation_mechanism: str,
+    status: str,
+    failure_category: str | None = None,
+    include_training_failure: bool = False,
+) -> RunnerNode:
+    node_id = f"node_{sequence:02d}_{representation}_{implementation_mechanism}"
+    score_dir = run_dir / "scores" / node_id
+    record_dir = run_dir / "records" / node_id
+    training_dir = run_dir / "training" / node_id
+    score_dir.mkdir(parents=True, exist_ok=True)
+    record_dir.mkdir(parents=True, exist_ok=True)
+    training_dir.mkdir(parents=True, exist_ok=True)
+    score_path = score_dir / "score.json"
+    record_path = record_dir / "candidate_record.json"
+
+    policy_representation = representation
+    action_format = (
+        "raw_representation"
+        if implementation_mechanism
+        in {"trainable_module", "trained_checkpoint", "action_scale_probe"}
+        else "simulator_action"
+    )
+    family = "trainable_policy" if implementation_mechanism in {
+        "trainable_module",
+        "trained_checkpoint",
+    } else "direct_policy"
+    artifact_paths = {"score": str(score_path), "run_dir": str(score_dir)}
+    training_config_snapshot: str | None = None
+    training_config_hash: str | None = None
+    checkpoint_path: str | None = None
+    checkpoint_hash: str | None = None
+    training_evidence_tier: str | None = None
+    training_ranking_eligible: bool | None = None
+    training_budget: dict[str, object] | None = None
+    selected_checkpoint_metric: dict[str, object] | None = None
+    if implementation_mechanism in {"trainable_module", "trained_checkpoint"}:
+        snapshot_path = training_dir / "training_config_snapshot.json"
+        curve_path = training_dir / "training_curve.json"
+        stage_path = training_dir / "training_stage.json"
+        snapshot_path.write_text('{"schema_version": 1}\n', encoding="utf-8")
+        curve_path.write_text('{"schema_version": 1, "update_metrics": []}\n', encoding="utf-8")
+        stage_path.write_text('{"schema_version": 1}\n', encoding="utf-8")
+        training_config_snapshot = str(snapshot_path)
+        training_config_hash = _sha256_bytes(snapshot_path.read_bytes())
+        training_evidence_tier = "ts1_ranking_training"
+        training_ranking_eligible = True
+        training_budget = {
+            "evidence_tier": "ranking",
+            "ranking_eligible": True,
+            "gate_name": "ts1_search_ranking",
+        }
+        artifact_paths.update(
+            {
+                "training_config_snapshot": str(snapshot_path),
+                "training_curve": str(curve_path),
+                "training_stage": str(stage_path),
+            }
+        )
+        if status == "passed":
+            checkpoint = training_dir / "checkpoint_000001.pt"
+            checkpoint.write_bytes(f"checkpoint {node_id}".encode())
+            checkpoint_path = str(checkpoint)
+            checkpoint_hash = _sha256_bytes(checkpoint.read_bytes())
+            selected_checkpoint_metric = {
+                "name": "latest_env_steps",
+                "value": 1,
+                "checkpoint_update": 1,
+                "checkpoint_env_steps": 1,
+            }
+            artifact_paths.update(
+                {
+                    "checkpoint_path": str(checkpoint),
+                    "checkpoint_dir": str(training_dir),
+                    "evaluation_score_path": str(score_path),
+                }
+            )
+        if include_training_failure:
+            failure_path = training_dir / "training_failure.json"
+            failure_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "failure_category": failure_category,
+                        "failure_reason": "fixture training failure",
+                    },
+                    sort_keys=True,
+                ),
+                encoding="utf-8",
+            )
+            artifact_paths["training_failure"] = str(failure_path)
+
+    record = CandidateRecord(
+        candidate_id=f"candidate_{sequence:02d}",
+        family=family,
+        representation=representation,
+        policy_search_representation=policy_representation,
+        action_format=action_format,
+        implementation_mechanism=implementation_mechanism,
+        hypothesis="artifact-backed progress fixture",
+        lineage=CandidateLineage(parent_ids=[], mutation_kind="fixture"),
+        hashes=CandidateHashes(
+            candidate_code=_sha256_bytes(node_id.encode()),
+            candidate_config=_sha256_bytes(f"{node_id}:config".encode()),
+            resolved_config=_sha256_bytes(f"{node_id}:resolved".encode()),
+        ),
+        mdp_declaration={},
+        allowed_imports=["torch"],
+        mutation_scope=["candidate_policy", "candidate_config", "training_config"],
+        budgets=CandidateBudgets(timeout_sec=5, memory_bytes=-1, device="cpu"),
+        model_class=(
+            "inventory_lab.policies.mlp_policy.MLPPolicy"
+            if family == "trainable_policy"
+            else None
+        ),
+        training_config_snapshot=training_config_snapshot,
+        training_config_hash=training_config_hash,
+        training_evidence_tier=training_evidence_tier,
+        training_ranking_eligible=training_ranking_eligible,
+        training_budget=training_budget,
+        selected_checkpoint_metric=selected_checkpoint_metric,
+        checkpoint_path=checkpoint_path,
+        checkpoint_hash=checkpoint_hash,
+        evaluation_score_path=str(score_path) if family == "trainable_policy" else None,
+        prompt_summary="Fixture candidate; promotion seed IDs are withheld.",
+        artifact_paths=artifact_paths,
+    )
+    score = DiscoveryScore(
+        candidate_id=record.candidate_id,
+        status=status,  # type: ignore[arg-type]
+        metrics=_fake_metrics(sequence) if status == "passed" else {},
+        baseline_comparisons=(
+            [
+                BaselineComparison(
+                    baseline_id="ss_baseline_paper",
+                    delta_mean_total_cost=0.0,
+                    percent_delta_mean_total_cost=0.0,
+                    common_random_numbers=True,
+                ),
+                BaselineComparison(
+                    baseline_id="trivial_no_order",
+                    delta_mean_total_cost=0.0,
+                    percent_delta_mean_total_cost=0.0,
+                    common_random_numbers=True,
+                ),
+            ]
+            if status == "passed"
+            else []
+        ),
+        seed_split="search",
+        scenario="test_structure_1",
+        failure_category=failure_category,  # type: ignore[arg-type]
+        failure_reason="fixture training failure" if failure_category else None,
+        runtime_sec=1.0,
+        peak_memory_bytes=0,
+        gates=[
+            GateResult(
+                name="ts1_search_ranking",
+                runtime_sec=1.0,
+                peak_memory_bytes=0,
+                status=status,  # type: ignore[arg-type]
+                details={"kind": "ts1_search_ranking", "seed_split": "search"},
+            )
+        ],
+        artifacts={**artifact_paths, "candidate_record": str(record_path)},
+    )
+    record_path.write_text(
+        json.dumps(record.model_dump(mode="json"), sort_keys=True),
+        encoding="utf-8",
+    )
+    score_path.write_text(
+        json.dumps(score.model_dump(mode="json"), sort_keys=True),
+        encoding="utf-8",
+    )
+    return RunnerNode(
+        node_id=node_id,
+        sequence=sequence,
+        generation=0,
+        candidate_ref=f"fixture:{node_id}",
+        source_kind=source_kind,  # type: ignore[arg-type]
+        family=family,
+        representation=representation,
+        policy_search_representation=policy_representation,
+        action_format=action_format,
+        implementation_mechanism=implementation_mechanism,
+        mutation_kind="fixture",
+        diversity_key=representation,
+        hypothesis="artifact-backed progress fixture",
+        status=status,  # type: ignore[arg-type]
+        primary_metric=float(sequence) if status == "passed" else None,
+        failure_category=failure_category,
+        failure_reason="fixture training failure" if failure_category else None,
+        evaluator_candidate_id=record.candidate_id,
+        score_path=str(score_path),
+        candidate_record_path=str(record_path),
+        run_dir=str(score_dir),
+        expected_device="cpu",
+    )
+
+
+def _sha256_bytes(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
 
 
 def _node(node_id: str, sequence: int, representation: str, metric: float) -> RunnerNode:
