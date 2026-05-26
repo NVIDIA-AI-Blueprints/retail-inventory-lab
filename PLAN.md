@@ -59,7 +59,13 @@ reported metric, not the skill's binary success condition.
 - `configs/discovery/seeds/`
 - `configs/discovery/nat/*.yaml`
 - `configs/experiments/ts1_experiment.yaml`
-- TS2 experiment/config paths referenced by `ts2_scaled_stress`
+- `configs/experiments/ts2_smoke_experiment.yaml`
+- `configs/experiments/ts2_experiment.yaml`
+- `configs/experiments/ts2_multigpu_fast_experiment.yaml`
+- `configs/experiments/ts2_multigpu_scaleout_experiment.yaml`
+- `configs/networks/test_structure_2/`
+- `configs/simulator/gpu_batched_ts2.yaml`
+- `configs/simulator/gpu_batched_ts2_multigpu.yaml`
 
 ## Non-Goals
 
@@ -148,7 +154,8 @@ contract before implementation changes.
 - `docs/discovery_operations.md`
 - `docs/algorithmic-discovery/discovery-subsystem.md`
 - `scripts/check_discovery_docs.py`
-- Existing tests that validate discovery documentation or CLI smoke behavior.
+- `tests/regression/test_agent_governance_docs.py`
+- `tests/smoke/test_cli.py`
 
 **Expected write surfaces:**
 
@@ -156,13 +163,15 @@ contract before implementation changes.
 - `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`
 - `.claude/commands/run-discovery-workflow-and-repair-errors.md` only if its
   wrapper text becomes stale
-- optional `run-discovery-workflow-and-resolve-errors` compatibility wrapper
-  if operator docs keep that invocation name
+- `.claude/commands/run-discovery-workflow-and-resolve-errors.md` if operator
+  docs keep the `run-discovery-workflow-and-resolve-errors` invocation name
 - `docs/discovery_operations.md`
 - `docs/algorithmic-discovery/discovery-subsystem.md`
 - `docs/researcher_ui_contract.md` only if console operator semantics change
 - `scripts/check_discovery_docs.py`
-- tests for documentation/workflow contract parsing
+- `tests/regression/test_agent_governance_docs.py`
+- `tests/smoke/test_cli.py`
+- `PLAN.md` phase bookkeeping
 - `implementation-notes.html`
 
 **Implementation order:**
@@ -254,8 +263,12 @@ policies toward the target.
 - `src/inventory_lab/discovery/candidates.py`
 - `src/inventory_lab/discovery/models.py`
 - CLI wiring in `src/inventory_lab/cli.py`
-- regression tests under `tests/regression/test_discovery_*.py`
+- `tests/regression/test_discovery_runner.py`
+- `tests/regression/test_discovery_trainable.py`
+- `tests/regression/test_discovery_implement_candidate.py`
+- `tests/regression/test_discovery_evaluator.py`
 - smoke tests under `tests/smoke/`
+- `PLAN.md` phase bookkeeping
 - `implementation-notes.html`
 
 **Implementation order:**
@@ -326,7 +339,10 @@ artifact-backed exclusion.
 - `docs/discovery_operations.md`
 - `docs/algorithmic-discovery/discovery-subsystem.md`
 - `configs/experiments/ts1_experiment.yaml`
-- TS2 experiment/config paths referenced by `ts2_scaled_stress`
+- `configs/experiments/ts2_smoke_experiment.yaml`
+- `configs/experiments/ts2_experiment.yaml`
+- `configs/networks/test_structure_2/`
+- `configs/simulator/gpu_batched_ts2.yaml`
 - `tests/regression/test_discovery_selector.py`
 - `tests/regression/test_discovery_runner.py`
 - `tests/regression/test_discovery_evaluator.py`
@@ -339,8 +355,14 @@ artifact-backed exclusion.
 - `src/inventory_lab/discovery/experiment_tree.py`
 - `src/inventory_lab/discovery/models.py`
 - CLI commands in `src/inventory_lab/cli.py`
-- README and operations docs for TS2 workflow commands
-- regression tests for selector and TS2 pass-through behavior
+- `README.md`
+- `docs/discovery_operations.md`
+- `docs/algorithmic-discovery/discovery-subsystem.md`
+- `tests/regression/test_discovery_selector.py`
+- `tests/regression/test_discovery_runner.py`
+- `tests/regression/test_discovery_evaluator.py`
+- `tests/regression/test_discovery_experiment_tree.py`
+- `PLAN.md` phase bookkeeping
 - `implementation-notes.html`
 
 **Implementation order:**
@@ -415,9 +437,14 @@ study and classifies the result without requiring baseline outperformance.
 - `src/inventory_lab/discovery/promotion.py`
 - `src/inventory_lab/discovery/solution_db.py`
 - report models in `src/inventory_lab/discovery/models.py`
-- CLI command or workflow output for report generation
-- README and operations docs
-- tests under `tests/regression/test_discovery_analysis.py` and related files
+- CLI command or workflow output in `src/inventory_lab/cli.py`
+- `README.md`
+- `docs/discovery_operations.md`
+- `docs/algorithmic-discovery/discovery-subsystem.md`
+- `tests/regression/test_discovery_analysis.py`
+- `tests/regression/test_discovery_promotion.py`
+- `tests/regression/test_discovery_artifacts.py`
+- `PLAN.md` phase bookkeeping
 - `implementation-notes.html`
 
 **Implementation order:**
@@ -482,15 +509,23 @@ long-running runs, restarts, and no-winner outcomes.
 - `scripts/check_discovery_docs.py`
 - `src/inventory_lab/discovery/runner.py`
 - `src/inventory_lab/discovery/analysis.py`
-- Existing workflow parsing or documentation validation tests.
+- `tests/regression/test_agent_governance_docs.py`
+- `tests/regression/test_discovery_runner.py`
+- `tests/regression/test_discovery_analysis.py`
 
 **Expected write surfaces:**
 
 - `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`
 - `.cursor/skills/terminal-error-fix/SKILL.md` only if its parent-mode contract
   needs a new non-repair classification
-- README runnable workflow
-- docs/tests that parse or validate workflow commands
+- `README.md`
+- `docs/discovery_operations.md`
+- `docs/algorithmic-discovery/discovery-subsystem.md`
+- `scripts/check_discovery_docs.py`
+- `tests/regression/test_agent_governance_docs.py`
+- `tests/regression/test_discovery_runner.py`
+- `tests/regression/test_discovery_analysis.py`
+- `PLAN.md` phase bookkeeping
 - `implementation-notes.html`
 
 **Implementation order:**
@@ -550,7 +585,13 @@ and document exact operator expectations for live 10-NN runs.
 - `docs/agent_roles_and_routing.md`
 - `configs/runtime/compute.yaml`
 - `configs/experiments/ts1_experiment.yaml`
-- TS2 experiment/config paths referenced by `ts2_scaled_stress`
+- `configs/experiments/ts2_smoke_experiment.yaml`
+- `configs/experiments/ts2_experiment.yaml`
+- `configs/experiments/ts2_multigpu_fast_experiment.yaml`
+- `configs/experiments/ts2_multigpu_scaleout_experiment.yaml`
+- `configs/networks/test_structure_2/`
+- `configs/simulator/gpu_batched_ts2.yaml`
+- `configs/simulator/gpu_batched_ts2_multigpu.yaml`
 - `scripts/check_discovery_docs.py`
 - `tests/performance/test_ts1_structure.py`
 - `tests/performance/test_ts2_structure.py`
@@ -558,11 +599,16 @@ and document exact operator expectations for live 10-NN runs.
 
 **Expected write surfaces:**
 
-- README
+- `README.md`
 - `docs/discovery_operations.md`
 - `docs/algorithmic-discovery/discovery-subsystem.md`
-- validation notes in `implementation-notes.html`
-- targeted tests if validation exposes contract gaps
+- `implementation-notes.html`
+- `tests/regression/test_agent_governance_docs.py`
+- `tests/regression/test_discovery_analysis.py`
+- `tests/regression/test_discovery_runner.py`
+- `tests/performance/test_ts1_structure.py`
+- `tests/performance/test_ts2_structure.py`
+- `PLAN.md` phase bookkeeping
 
 **Implementation order:**
 

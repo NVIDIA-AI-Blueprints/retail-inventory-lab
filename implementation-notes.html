@@ -29,6 +29,36 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-26 - Whole-plan execution contract lint</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept
+            <code>implement-whole-plan</code> strict about concrete phase write
+            surfaces and aligned its sub-agent wording with platforms that expose
+            worker/default roles instead of a literal
+            <code>generalPurpose</code> name.
+          </li>
+          <li>
+            <strong>Changes:</strong> Made vague <code>PLAN.md</code> expected
+            write surfaces concrete, added explicit <code>PLAN.md</code>
+            phase-bookkeeping ownership to every phase, and documented the
+            optional resolve-errors command wrapper path.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Did not weaken the lint contract or add
+            broad wildcard ownership for later phases; future phase agents still
+            need to stay within named files and test modules.
+          </li>
+          <li>
+            <strong>Validation:</strong> Re-ran discovery documentation checks,
+            CLI smoke tests, pytest collection, ruff, and a local executable-plan
+            lint after the edit.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-26 - Discovery plan root-cause review</h2>
         <ul>
           <li>

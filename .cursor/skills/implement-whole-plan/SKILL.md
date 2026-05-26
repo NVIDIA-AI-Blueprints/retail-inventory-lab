@@ -26,8 +26,10 @@ This skill implements this workflow:
   and `PLAN.md` before launching any sub-agent.
 - Never run phase sub-agents in parallel. Launch the next sub-agent only after
   the previous one reports a completed phase with passing finish-phase checks.
-- Use one fresh foreground `generalPurpose` sub-agent per phase. Do not resume a
-  prior phase sub-agent for the next phase.
+- Use one fresh foreground phase-implementation sub-agent per phase. Prefer the
+  platform's `worker` role when available; if the platform names the same role
+  `generalPurpose` or `default`, use that equivalent. Do not resume a prior
+  phase sub-agent for the next phase.
 - Treat the user's `/implement-whole-plan` request as approval to proceed through
   phases sequentially and to create parent-owned local checkpoint commits after
   each completed phase, unless the user explicitly disables commits. Give each
@@ -167,8 +169,9 @@ For each phase, capture:
 
 ## Step 3. Launch One Phase Sub-Agent
 
-For the next unresolved phase, launch exactly one foreground `generalPurpose`
-sub-agent. The prompt must include:
+For the next unresolved phase, launch exactly one fresh foreground
+phase-implementation sub-agent using the available worker/general-purpose role.
+The prompt must include:
 
 ```text
 You are implementing exactly one inventory-lab PLAN.md phase: [Phase N - Title].
@@ -194,6 +197,9 @@ this assigned phase. Run the required validation, verify acceptance criteria, an
 perform phase bookkeeping allowed by finish-phase. Do not commit, push, create a
 PR, merge, stash, rebase, reset, revert files, or start the next phase. The
 parent coordinator owns phase checkpoint commits.
+
+You are not alone in the codebase. Preserve user and other-agent changes, and do
+not revert edits you did not make.
 
 Return a concise structured report:
 - Phase:
