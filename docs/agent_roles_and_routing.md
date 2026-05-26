@@ -233,6 +233,11 @@ permissions, remote model profile, endpoint, credential variable name, timeout,
 retry, temperature policy, input/output artifacts, telemetry mode, eval
 dataset/replay cases when applicable, evaluator metrics and thresholds when
 applicable, and fail-closed behavior for missing or invalid NAT execution.
+Researcher UI agent-copilot surfaces use the same endpoint contract: an enabled
+copilot must use a configured remote endpoint class (`nvidia_inference_api`,
+`nim`, `openai_compatible`, or `nat`) or remain disabled with an explicit
+diagnostic. Local mock action cards are test fixtures only and are not a
+production fallback for missing or invalid model routing.
 
 ---
 

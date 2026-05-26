@@ -129,6 +129,18 @@ class CommandMeta:
         }
 
 
+@dataclass(frozen=True)
+class HiddenSeedLookup:
+    """Hidden promotion seed IDs plus evidence that lookup actually ran."""
+
+    available: bool
+    seed_ids: tuple[int, ...] = ()
+    reason: str | None = None
+
+
+_HIDDEN_SEED_LOOKUP_ERROR = "Cannot verify hidden promotion seed redaction"
+
+
 COMMAND_META: dict[CommandKind, CommandMeta] = {
     "evaluate": CommandMeta(
         command_kind="evaluate",
@@ -1095,10 +1107,10 @@ def build_discover_run_preview(
             "throughput_summary.json",
         ),
         promotion_redaction=promotion_redaction,
-        hidden_seed_ids=(
-            _hidden_promotion_seed_ids_from_config(Path(discovery_config_path))
+        hidden_seed_lookup=(
+            _hidden_promotion_seed_lookup_from_config(Path(discovery_config_path))
             if promotion_redaction
-            else ()
+            else None
         ),
     )
 
@@ -1202,7 +1214,7 @@ def build_discover_human_decision_preview(
         input_artifact_ids=(str(run_path), candidate_node_id),
         output_root=str(run_path / "human_decisions"),
         expected_outputs=("human_decisions/*.json", "solution_database.jsonl"),
-        hidden_seed_ids=_hidden_promotion_seed_ids_for_run(run_path),
+        hidden_seed_lookup=_hidden_promotion_seed_lookup_for_run(run_path),
     )
 
 
@@ -1328,7 +1340,7 @@ def build_discover_promote_preview(
         output_root=str(output_root),
         expected_outputs=("champion_review.json", "champion_pr.md"),
         allow_blocked=allow_blocked,
-        hidden_seed_ids=_hidden_promotion_seed_ids_for_run(run_path),
+        hidden_seed_lookup=_hidden_promotion_seed_lookup_for_run(run_path),
     )
 
 
@@ -1535,6 +1547,7 @@ def _launch_preview(
     service_endpoint: Mapping[str, Any] | None = None,
     allow_blocked: bool = False,
     hidden_seed_ids: Sequence[int] | None = None,
+    hidden_seed_lookup: HiddenSeedLookup | None = None,
     promotion_redaction: bool = False,
 ) -> LaunchPreview:
     meta = command_meta_for(command_kind)
@@ -1545,7 +1558,9 @@ def _launch_preview(
         _render_preview_surfaces(
             command,
             meta=meta,
-            hidden_seed_ids=hidden_seed_ids or (),
+            hidden_seed_lookup=hidden_seed_lookup
+            if hidden_seed_lookup is not None
+            else _hidden_seed_lookup_from_ids(hidden_seed_ids),
             promotion_redaction=promotion_redaction,
             issues=rendered_issues,
         )
@@ -1637,7 +1652,7 @@ def _render_preview_surfaces(
     command: Sequence[str],
     *,
     meta: CommandMeta,
-    hidden_seed_ids: Sequence[int],
+    hidden_seed_lookup: HiddenSeedLookup,
     promotion_redaction: bool,
     issues: list[LaunchPreviewIssue],
 ) -> tuple[tuple[str, ...], bool, dict[str, Any], LeakScanStatus]:
@@ -1655,13 +1670,23 @@ def _render_preview_surfaces(
         "redactor": "redact_for_ui",
         "promotion_context": True,
         "changed": changed,
-        "hidden_seed_ids_checked": bool(hidden_seed_ids),
+        "hidden_seed_ids_checked": hidden_seed_lookup.available
+        and bool(hidden_seed_lookup.seed_ids),
+        "hidden_seed_lookup_available": hidden_seed_lookup.available,
+        "hidden_seed_lookup_reason": hidden_seed_lookup.reason,
         "leaked_seed_ids": [],
     }
-    if not hidden_seed_ids:
+    if not hidden_seed_lookup.available or not hidden_seed_lookup.seed_ids:
+        issues.append(
+            LaunchPreviewIssue(
+                "error",
+                hidden_seed_lookup.reason or "Cannot verify hidden promotion seed redaction.",
+                field="leak_scan_status",
+            )
+        )
         return rendered, changed, summary, "not_available"
 
-    leaked = _hidden_seed_leaks_in_rendered(rendered, hidden_seed_ids)
+    leaked = _hidden_seed_leaks_in_rendered(rendered, hidden_seed_lookup.seed_ids)
     summary["leaked_seed_ids"] = leaked
     if leaked:
         issues.append(
@@ -2058,53 +2083,76 @@ def _candidate_node_exists(run_dir: Path, candidate_node_id: str) -> bool:
     )
 
 
-def _hidden_promotion_seed_ids_for_run(run_dir: Path) -> tuple[int, ...]:
+def _hidden_seed_lookup_from_ids(seed_ids: Sequence[int] | None) -> HiddenSeedLookup:
+    if seed_ids is None:
+        return _hidden_seed_lookup_unavailable("seed lookup did not run")
+    normalized = tuple(int(seed) for seed in seed_ids)
+    if not normalized:
+        return _hidden_seed_lookup_unavailable("seed lookup returned no seed IDs")
+    return HiddenSeedLookup(available=True, seed_ids=normalized)
+
+
+def _hidden_seed_lookup_unavailable(reason: str) -> HiddenSeedLookup:
+    return HiddenSeedLookup(
+        available=False,
+        reason=f"{_HIDDEN_SEED_LOOKUP_ERROR}: {reason}.",
+    )
+
+
+def _hidden_promotion_seed_lookup_for_run(run_dir: Path) -> HiddenSeedLookup:
     summary_path = run_dir / "run_summary.json"
     if not summary_path.exists():
-        return ()
+        return _hidden_seed_lookup_unavailable(f"{summary_path} is missing")
     try:
         raw = json.loads(summary_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return ()
+        return _hidden_seed_lookup_unavailable(f"{summary_path} is unreadable")
     if not isinstance(raw, Mapping):
-        return ()
+        return _hidden_seed_lookup_unavailable(f"{summary_path} is malformed")
     config_value = raw.get("discovery_config") or raw.get("discovery_config_path")
     if not isinstance(config_value, str) or not config_value.strip():
-        return ()
+        return _hidden_seed_lookup_unavailable("run_summary.json has no discovery_config path")
     config_path = Path(config_value)
     if not config_path.exists():
         fallback = run_dir / config_path
         if fallback.exists():
             config_path = fallback
     if not config_path.exists():
-        return ()
-    return _hidden_promotion_seed_ids_from_config(config_path)
+        return _hidden_seed_lookup_unavailable(f"discovery config {config_path} is missing")
+    return _hidden_promotion_seed_lookup_from_config(config_path)
 
 
-def _hidden_promotion_seed_ids_from_config(config_path: Path) -> tuple[int, ...]:
+def _hidden_promotion_seed_lookup_from_config(config_path: Path) -> HiddenSeedLookup:
     raw = _load_yaml_mapping(config_path, [])
     if raw is None:
-        return ()
+        return _hidden_seed_lookup_unavailable(f"{config_path} is unreadable")
     seeds = raw.get("seeds")
     if not isinstance(seeds, Mapping):
-        return ()
+        return _hidden_seed_lookup_unavailable(f"{config_path} has no seeds mapping")
     promotion_value = seeds.get("promotion")
     if not isinstance(promotion_value, str) or not promotion_value.strip():
-        return ()
+        return _hidden_seed_lookup_unavailable(f"{config_path} has no promotion seed bundle")
     promotion_path = Path(promotion_value)
     if not promotion_path.exists():
         fallback = config_path.parent / promotion_path
         if fallback.exists():
             promotion_path = fallback
     if not promotion_path.exists():
-        return ()
+        return _hidden_seed_lookup_unavailable(f"promotion seed bundle {promotion_path} is missing")
     try:
         bundle = yaml.safe_load(promotion_path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
-        return ()
+        return _hidden_seed_lookup_unavailable(
+            f"promotion seed bundle {promotion_path} is unreadable"
+        )
     if not isinstance(bundle, Mapping) or not isinstance(bundle.get("seed_ids"), list):
-        return ()
-    return tuple(int(seed) for seed in bundle["seed_ids"])
+        return _hidden_seed_lookup_unavailable(
+            f"promotion seed bundle {promotion_path} has no seed_ids list"
+        )
+    seed_ids = tuple(int(seed) for seed in bundle["seed_ids"])
+    if not seed_ids:
+        return _hidden_seed_lookup_unavailable(f"promotion seed bundle {promotion_path} is empty")
+    return HiddenSeedLookup(available=True, seed_ids=seed_ids)
 
 
 def _file_sha256(path: Path) -> str | None:

@@ -1,4 +1,4 @@
-"""Phase 5 human interaction, explicit decisions, and stop-condition tests."""
+"""Human interaction, explicit decisions, and stop-condition tests."""
 
 from __future__ import annotations
 

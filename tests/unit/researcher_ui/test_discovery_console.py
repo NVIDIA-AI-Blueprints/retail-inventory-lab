@@ -619,6 +619,30 @@ def test_blocked_champion_review_surfaces_package_status_and_blockers(
     assert "hidden_seed_leak" not in _finding_codes(check)
 
 
+def test_champion_review_fails_when_hidden_seed_scan_is_unavailable(
+    tmp_path: Path,
+) -> None:
+    config_path = _write_discovery_config(tmp_path)
+    run_dir = tmp_path / "discovery" / "missing-hidden-seed-context"
+    _write_json(
+        run_dir / "node_blocked" / "champion_review.json",
+        _blocked_champion_review_payload(run_dir),
+    )
+
+    check = validate_output_check(
+        "champion_review",
+        _context(
+            run_dir,
+            config_path.with_name("missing_discovery.yaml"),
+            candidate_node_id="node_blocked",
+        ),
+        command_kind="discover-promote",
+    )
+
+    assert check.status == "failed"
+    assert "hidden_seed_scan_unavailable" in _finding_codes(check)
+
+
 def test_promotion_package_uses_resolver_candidate_and_allow_blocked(
     tmp_path: Path,
 ) -> None:

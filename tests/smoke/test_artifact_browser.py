@@ -72,7 +72,7 @@ def _write_console_discovery_config(root: Path) -> Path:
     path.write_text(
         yaml.safe_dump(
             {
-                "name": "phase3_console_smoke",
+                "name": "planning_console_smoke",
                 "schema_version": 1,
                 "artifact_root": str(root / "discovery"),
                 "trusted_external_artifact_store": True,

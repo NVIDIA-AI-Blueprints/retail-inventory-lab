@@ -202,6 +202,7 @@ def agent_settings_from_env(
     )  # type: ignore[assignment]
     endpoint = env.get("INVENTORY_LAB_AGENT_ENDPOINT_CLASS")
     endpoint_class: EndpointClass = _endpoint_class(endpoint, is_enabled)
+    effective_enabled = is_enabled and endpoint_class != "disabled"
     endpoint_url = env.get("INVENTORY_LAB_AGENT_ENDPOINT_URL")
     if endpoint_url is None and endpoint_class == "nvidia_inference_api":
         endpoint_url = "https://inference-api.nvidia.com/v1/chat/completions"
@@ -213,16 +214,23 @@ def agent_settings_from_env(
         timeout_sec = max(float(timeout_raw), 1.0)
     except ValueError:
         timeout_sec = 30.0
+    disabled_reason = None
+    if not effective_enabled:
+        disabled_reason = (
+            "Agent endpoint class is invalid or missing."
+            if is_enabled
+            else "Agent workflows disabled by configuration."
+        )
     return AgentCopilotSettings(
-        enabled=is_enabled,
-        model_profile=env.get("INVENTORY_LAB_AGENT_MODEL_PROFILE") if is_enabled else None,
+        enabled=effective_enabled,
+        model_profile=env.get("INVENTORY_LAB_AGENT_MODEL_PROFILE") if effective_enabled else None,
         endpoint_class=endpoint_class,
-        endpoint_url=endpoint_url if is_enabled else None,
-        credential_env=credential_env if is_enabled else None,
-        permissions=permissions if is_enabled else "read_only",
+        endpoint_url=endpoint_url if effective_enabled else None,
+        credential_env=credential_env if effective_enabled else None,
+        permissions=permissions if effective_enabled else "read_only",
         timeout_sec=timeout_sec,
         audit_root=env.get("INVENTORY_LAB_AGENT_AUDIT_ROOT"),
-        disabled_reason=None if is_enabled else "Agent workflows disabled by configuration.",
+        disabled_reason=disabled_reason,
     )
 
 
@@ -383,7 +391,6 @@ def build_requested_agent_action_card(
     citations = context.scope.artifact_ids
     candidate = _select_candidate(run, context.scope.candidate_id)
     summary, provider_issues = _agent_response_summary(
-        run,
         context,
         role=role,
         requested_action=requested_action,
@@ -689,8 +696,8 @@ def write_agent_telemetry_record(
 def _endpoint_class(value: str | None, enabled: bool) -> EndpointClass:
     if not enabled:
         return "disabled"
-    allowed = {"mock", "nvidia_inference_api", "nim", "openai_compatible", "nat"}
-    return value if value in allowed else "mock"  # type: ignore[return-value]
+    allowed = {"nvidia_inference_api", "nim", "openai_compatible", "nat"}
+    return value if value in allowed else "disabled"  # type: ignore[return-value]
 
 
 def _select_candidate(run: ArtifactRun, candidate_id: str | None) -> CandidatePreview | None:
@@ -812,7 +819,6 @@ def _first_launch_preview(run: ArtifactRun) -> Any | None:
 
 
 def _agent_response_summary(
-    run: ArtifactRun,
     context: AgentCopilotContext,
     *,
     role: AgentRole,
@@ -824,33 +830,16 @@ def _agent_response_summary(
             (AgentCopilotIssue("error", "Agent workflow is disabled."),),
         )
     if context.endpoint_class == "mock":
-        summary = _mock_response_summary(
-            run,
-            context,
-            role=role,
-            requested_action=requested_action,
+        return (
+            "Mock agent endpoint is test-only; no model response was generated.",
+            (
+                AgentCopilotIssue(
+                    "error",
+                    "Mock agent endpoint is test-only and is not a production copilot endpoint.",
+                ),
+            ),
         )
-        return summary, ()
     return _remote_response_summary(context, role=role, requested_action=requested_action)
-
-
-def _mock_response_summary(
-    run: ArtifactRun,
-    context: AgentCopilotContext,
-    *,
-    role: AgentRole,
-    requested_action: str,
-) -> str:
-    candidate = _select_candidate(run, context.scope.candidate_id)
-    if role == "triage":
-        return f"{_run_summary(run)} Request: {requested_action.strip() or 'triage'}"
-    if role == "repair_proposal" and candidate is not None:
-        return _repair_summary(candidate)
-    if role == "next_experiment":
-        return "Proposed next experiment is based on the selected launch preview and artifacts."
-    if role == "review_draft":
-        return "Draft review material should cite the selected artifacts and remain human-reviewed."
-    return "No artifact-backed summary was available for the selected request."
 
 
 def _remote_response_summary(

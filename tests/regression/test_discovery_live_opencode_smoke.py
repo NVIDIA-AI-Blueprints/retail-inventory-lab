@@ -1,4 +1,4 @@
-"""Phase 5 live OpenCode smoke coverage."""
+"""Live OpenCode smoke coverage."""
 
 from __future__ import annotations
 

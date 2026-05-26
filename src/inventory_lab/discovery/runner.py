@@ -3277,17 +3277,12 @@ def _write_run_summary(
     _write_json(summary_path, summary_payload)
 
 
-def _artifact_section(
-    summary_payload: dict[str, Any],
-    current_key: str,
-    *legacy_keys: str,
-) -> dict[str, Any]:
-    """Return a current artifact section with legacy read compatibility."""
-    for key in (current_key, *legacy_keys):
-        value = summary_payload.get(key)
-        if isinstance(value, dict):
-            return value
-    return {}
+def _required_artifact_section(summary_payload: dict[str, Any], current_key: str) -> dict[str, Any]:
+    """Return a semantic artifact section from the current runner summary contract."""
+    value = summary_payload.get(current_key)
+    if not isinstance(value, dict):
+        raise ValueError(f"run summary is missing required artifact section {current_key!r}")
+    return value
 
 
 def _write_runner_manifest(
@@ -3336,23 +3331,9 @@ def _write_runner_manifest(
                 "run_dir": node.run_dir,
             }
         )
-    planning_artifacts = _artifact_section(
-        summary_payload,
-        "planning_artifacts",
-        "phase3_artifacts",
-    )
-    task_packet_artifacts = _artifact_section(
-        summary_payload,
-        "task_packet_artifacts",
-        "phase5_artifacts",
-        "phase3_artifacts",
-    )
-    analysis_artifacts = _artifact_section(
-        summary_payload,
-        "analysis_artifacts",
-        "phase4_artifacts",
-        "phase8_artifacts",
-    )
+    planning_artifacts = _required_artifact_section(summary_payload, "planning_artifacts")
+    task_packet_artifacts = _required_artifact_section(summary_payload, "task_packet_artifacts")
+    analysis_artifacts = _required_artifact_section(summary_payload, "analysis_artifacts")
     payload = {
         "schema_version": 1,
         "artifact_type": "discovery_runner_manifest",

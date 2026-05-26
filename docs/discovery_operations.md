@@ -420,8 +420,8 @@ Use file artifacts as the source of truth:
    source artifact refs and full append-only archives.
 7. If NAT analysis traces list raw `score.json`, review, candidate-record, or
    solution-database artifacts as input IDs, treat the run as invalid for
-   Phase 5 and rerun `discover-analyze` after fixing the analysis evidence-pack
-   wiring.
+   promotion review and rerun `discover-analyze` after fixing the analysis
+   evidence-pack wiring.
 
 GPU-sensitive failures require checking `runtime_hot_path_gate.json` when
 present and the GPU visibility block in `manifest.json`. Do not add rollout-loop

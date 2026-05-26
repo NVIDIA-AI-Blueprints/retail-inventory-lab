@@ -29,6 +29,38 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-26 - Code review fix pass</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Promotion-aware UI previews and output
+            checks now fail closed when hidden promotion seed lookup evidence is
+            unavailable. Agent copilot environment routing no longer accepts
+            mock or unknown endpoint classes as enabled production endpoints.
+            Runner manifest writing now requires semantic artifact sections
+            instead of phase-number aliases.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added typed hidden-seed lookup diagnostics,
+            removed automatic mock action-card rendering from the Dash copilot
+            section, rejected legacy manifest alias inputs, and renamed remaining
+            reviewed phase-number doc/test labels to semantic workflow names.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept the deterministic mock action-card
+            builder available for explicit tests, but removed it from env-based
+            production routing and initial UI rendering.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused UI/copilot/manifest tests,
+            collection, ruff, and discovery docs checks passed. The broad
+            non-GPU/non-slow gate was stopped after unrelated existing failures
+            in discovery experiment-tree and planning fixture tests.
+          </li>
+          <li><strong>Follow-up:</strong> Triage the unrelated broad-suite discovery planning failures separately.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-25 - Discovery workflow blocker closeout</h2>
         <ul>
           <li>

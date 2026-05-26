@@ -20,7 +20,6 @@ from inventory_lab.researcher_ui.agent_copilot import (
     AgentCopilotSettings,
     agent_settings_from_env,
     build_copilot_context,
-    build_mock_agent_action_cards,
     build_requested_agent_action_card,
     write_agent_action_card,
 )
@@ -1320,7 +1319,6 @@ def _render_launch_preview(preview: Any) -> Any:
 
 def _render_agent_copilot_section(run: ArtifactRun) -> Any:
     context = build_copilot_context(run, settings=get_cached_agent_settings())
-    cards = build_mock_agent_action_cards(run, context)
     status_color = "success" if context.enabled else "secondary"
     children: list[Any] = [
         html.H5("Artifact-Grounded Agent Copilot", className="mt-4"),
@@ -1341,9 +1339,6 @@ def _render_agent_copilot_section(run: ArtifactRun) -> Any:
         html.Div(id="agent-copilot-result", className="mt-3"),
         _render_agent_artifact_table(context),
     ]
-    if cards:
-        children.append(html.H6("Action Cards", className="mt-3"))
-        children.append(html.Div([_render_agent_action_card(card) for card in cards]))
     return html.Div(children, id="artifact-grounded-agent-copilot")
 
 

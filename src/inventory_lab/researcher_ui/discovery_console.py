@@ -3772,44 +3772,75 @@ def _discovery_config_path_from_run(run_dir: Path | None) -> Path | None:
     return None
 
 
-def _hidden_seed_ids(context: StepContext) -> list[int]:
+@dataclass(frozen=True)
+class _HiddenSeedLookup:
+    available: bool
+    seed_ids: tuple[int, ...] = ()
+    reason: str = "Cannot verify hidden promotion seed redaction."
+
+
+def _hidden_seed_unavailable(reason: str) -> _HiddenSeedLookup:
+    return _HiddenSeedLookup(
+        available=False,
+        reason=f"Cannot verify hidden promotion seed redaction: {reason}.",
+    )
+
+
+def _hidden_seed_ids(context: StepContext) -> _HiddenSeedLookup:
     config_path = context.discovery_config_path or _discovery_config_path_from_run(context.run_dir)
     if config_path is not None and config_path.exists():
         try:
             config = load_discovery_config(config_path)
-            return load_seed_bundle(config.seeds.promotion).seed_ids
+            seed_bundle = load_seed_bundle(config.seeds.promotion)
+            seed_ids = tuple(int(seed) for seed in seed_bundle.seed_ids)
+            if not seed_ids:
+                return _hidden_seed_unavailable("promotion seed bundle is empty")
+            return _HiddenSeedLookup(available=True, seed_ids=seed_ids)
         except Exception:
             return _hidden_seed_ids_from_yaml(config_path)
-    return []
+    return _hidden_seed_unavailable("discovery config path is unavailable")
 
 
-def _hidden_seed_ids_from_yaml(config_path: Path) -> list[int]:
+def _hidden_seed_ids_from_yaml(config_path: Path) -> _HiddenSeedLookup:
     try:
         raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
-        return []
+        return _hidden_seed_unavailable(f"{config_path} is unreadable")
     if not isinstance(raw, dict):
-        return []
+        return _hidden_seed_unavailable(f"{config_path} is malformed")
     seeds = raw.get("seeds")
     if not isinstance(seeds, Mapping) or not isinstance(seeds.get("promotion"), str):
-        return []
+        return _hidden_seed_unavailable(f"{config_path} has no promotion seed bundle")
     promotion = Path(str(seeds["promotion"]))
     if not promotion.is_absolute() and not promotion.exists():
         promotion = config_path.parent / promotion
     try:
         bundle = yaml.safe_load(promotion.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError):
-        return []
+        return _hidden_seed_unavailable(f"promotion seed bundle {promotion} is unreadable")
     if not isinstance(bundle, Mapping) or not isinstance(bundle.get("seed_ids"), list):
-        return []
-    return [int(seed) for seed in bundle["seed_ids"]]
+        return _hidden_seed_unavailable(f"promotion seed bundle {promotion} has no seed_ids list")
+    seed_ids = tuple(int(seed) for seed in bundle["seed_ids"])
+    if not seed_ids:
+        return _hidden_seed_unavailable(f"promotion seed bundle {promotion} is empty")
+    return _HiddenSeedLookup(available=True, seed_ids=seed_ids)
 
 
 def _hidden_seed_leak_findings(path: Path, context: StepContext, kind: str) -> list[CheckFinding]:
-    hidden_ids = _hidden_seed_ids(context)
-    if not hidden_ids or not path.exists() or path.is_dir():
+    if not path.exists() or path.is_dir():
         return []
-    leaked = find_seed_id_leaks(path.read_text(encoding="utf-8", errors="ignore"), hidden_ids)
+    lookup = _hidden_seed_ids(context)
+    if not lookup.available or not lookup.seed_ids:
+        return [
+            _finding(
+                "error",
+                "hidden_seed_scan_unavailable",
+                lookup.reason,
+                path=str(path),
+                artifact_kind=kind,
+            )
+        ]
+    leaked = find_seed_id_leaks(path.read_text(encoding="utf-8", errors="ignore"), lookup.seed_ids)
     if not leaked:
         return []
     return [

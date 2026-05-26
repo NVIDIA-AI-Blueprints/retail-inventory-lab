@@ -415,15 +415,38 @@ def test_requested_remote_card_uses_configured_endpoint_without_credential_leak(
     assert "secret-value" not in rendered
 
 
-def test_ui_callback_generates_and_persists_agent_action_card(tmp_path: Path) -> None:
+def test_ui_callback_generates_and_persists_agent_action_card(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
     run_dir = _write_discovery_run(tmp_path)
     audit_root = tmp_path / "agent_audit"
+
+    class _FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps(
+                {"choices": [{"message": {"content": "Use artifact citations only."}}]}
+            ).encode("utf-8")
+
+    monkeypatch.setenv("inf_key", "secret-value")
+    monkeypatch.setattr(
+        "inventory_lab.researcher_ui.agent_copilot.urllib.request.urlopen",
+        lambda *args, **kwargs: _FakeResponse(),
+    )
     create_app(
         tmp_path,
         agent_settings=AgentCopilotSettings(
             enabled=True,
-            model_profile="mock/repair",
-            endpoint_class="mock",
+            model_profile="nvidia/nemotron",
+            endpoint_class="nvidia_inference_api",
+            endpoint_url="https://example.test/v1/chat/completions",
+            credential_env="inf_key",
             permissions="propose_only",
             audit_root=str(audit_root),
             disabled_reason=None,
@@ -463,3 +486,17 @@ def test_agent_settings_from_env_keeps_credentials_out_of_profile_metadata() -> 
     assert settings.model_profile == "nvidia/nemotron"
     assert settings.endpoint_class == "nvidia_inference_api"
     assert "secret" not in json.dumps(settings.__dict__, sort_keys=True)
+
+
+def test_agent_settings_from_env_disables_invalid_endpoint_class() -> None:
+    settings = agent_settings_from_env(
+        {
+            "INVENTORY_LAB_AGENT_COPILOT_ENABLED": "true",
+            "INVENTORY_LAB_AGENT_MODEL_PROFILE": "mock/triage",
+            "INVENTORY_LAB_AGENT_ENDPOINT_CLASS": "mock",
+        }
+    )
+
+    assert not settings.enabled
+    assert settings.endpoint_class == "disabled"
+    assert settings.disabled_reason == "Agent endpoint class is invalid or missing."

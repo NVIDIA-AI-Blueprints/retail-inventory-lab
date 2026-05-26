@@ -316,6 +316,24 @@ def test_promotion_preview_fails_closed_when_post_redaction_scan_finds_seed(
     assert any(issue.field == "command_preview" for issue in preview.issues)
 
 
+def test_promotion_preview_fails_closed_when_hidden_seed_lookup_unavailable(
+    tmp_path: Path,
+) -> None:
+    config_path, artifact_root = _write_discovery_config(tmp_path)
+    run_dir = _write_run_dir(artifact_root, config_path)
+    (run_dir / "run_summary.json").unlink()
+
+    preview = build_discover_promote_preview(
+        run_dir,
+        candidate_node_id="node_repair",
+    )
+
+    assert preview.dry_run_status == "failed"
+    assert preview.leak_scan_status == "not_available"
+    assert preview.redaction_summary["hidden_seed_lookup_available"] is False
+    assert any(issue.field == "leak_scan_status" for issue in preview.issues)
+
+
 @pytest.mark.parametrize(
     "builder_name",
     [

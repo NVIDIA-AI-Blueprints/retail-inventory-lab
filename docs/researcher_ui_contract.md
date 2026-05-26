@@ -151,7 +151,9 @@ Each preview has two command surfaces:
 
 - `command_preview`: display argv rendered through `redact_for_ui`. Commands
   requiring promotion redaction must also pass a hidden-seed leak scan before
-  the preview can pass dry-run validation.
+  the preview can pass dry-run validation. If the run summary, discovery
+  config, or promotion seed bundle cannot be read, the preview records
+  `leak_scan_status: not_available` and fails closed.
 - `replay_command`: sealed argv retained in audit and reservation payloads for
   exact replay. It may contain values redacted from `command_preview`.
 

@@ -519,7 +519,7 @@ remain in the archive for audit and rerun; planning receives only the bounded
 evidence-pack artifact ID. Promotion-split scores are excluded from planning
 packs, and hidden promotion seed IDs or hidden stress paths fail redaction.
 
-Phase 5 implements analysis evidence with
+The analysis-evidence workflow writes
 `analysis_evidence/analysis_evidence_pack.json`. `discover-analyze` builds this
 bounded pack before invoking NAT and passes it as the only analysis input
 artifact. The pack summarizes selected candidate attempts and existing solution
@@ -561,7 +561,7 @@ Consumers must fail closed for missing packs, hash mismatches, malformed source
 refs, failed redaction audits, budget-report gaps, unknown consumers, and
 missing downstream `context_pack_hash` citations.
 
-Phase 3 planning writes `context/context_pack.json` before NAT candidate
+Candidate-planning writes `context/context_pack.json` before NAT candidate
 planning. Standalone `discover-plan-candidates` and the `discover-run --resume`
 planning path pass that pack as the NAT input artifact and require traces,
 workflow input metadata, run summaries, and manifests to cite its
@@ -619,9 +619,9 @@ Default gates:
 8. Held-out promotion on hidden seeds/scenarios.
 9. Champion bakeoff with KPI decomposition, artifacts, and human review.
 
-At least three tiers must exist before Phase 5 acceptance. Phase 1 only needs a
-deterministic subset, but its score and artifact schema must be compatible with
-this cascade.
+At least three tiers must exist before promotion-review acceptance. Early
+smoke validation only needs a deterministic subset, but its score and artifact
+schema must be compatible with this cascade.
 
 When a TS1 discovery config includes a TS2 gate, the TS2 gate must declare its
 own gate-level target so `test_structure_2` resolves through TS2 configs instead
@@ -703,7 +703,7 @@ Before TS1 ranking can support representation claims:
   observation/action schema is the intended one.
 
 Current posture: TS1 policy-family work before readiness closure is an interface
-and artifact conformance check only. Phase 3 may load `centralized_mlp`,
+and artifact conformance check only. Discovery candidate implementations may load `centralized_mlp`,
 `decentralized_mlp`, and `gnn_policy`, decode `(B, 375)` actions, run smoke
 rollouts, and write conformant score artifacts. It may not make representation
 ranking claims against `(s, S)` until both `docs/future-work.md` items are resolved or

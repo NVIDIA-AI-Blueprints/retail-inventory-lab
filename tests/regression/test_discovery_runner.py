@@ -573,7 +573,7 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert len(evaluator.calls) == 100
 
 
-def test_runner_manifest_accepts_legacy_summary_artifact_keys(tmp_path: Path) -> None:
+def test_runner_manifest_rejects_legacy_summary_artifact_keys(tmp_path: Path) -> None:
     config_path = _discovery_config(tmp_path)
     discovery_config = load_discovery_config(config_path)
     run_dir = tmp_path / "run"
@@ -582,41 +582,36 @@ def test_runner_manifest_accepts_legacy_summary_artifact_keys(tmp_path: Path) ->
     task_packet_path = run_dir / "task_packet.json"
     analysis_path = run_dir / "analysis_summary.json"
 
-    _write_runner_manifest(
-        manifest_path=manifest_path,
-        discovery_config_path=config_path,
-        discovery_config=discovery_config,
-        run_dir=run_dir,
-        summary_payload={
-            "automation_controls": {},
-            "runtime_sec": 0.0,
-            "throughput": {},
-            "phase3_artifacts": {
-                "idea_paths": [str(run_dir / "ideas.json")],
-                "selector_decision_path": str(selector_path),
-                "combination_plan_path": None,
+    with pytest.raises(ValueError, match="planning_artifacts"):
+        _write_runner_manifest(
+            manifest_path=manifest_path,
+            discovery_config_path=config_path,
+            discovery_config=discovery_config,
+            run_dir=run_dir,
+            summary_payload={
+                "automation_controls": {},
+                "runtime_sec": 0.0,
+                "throughput": {},
+                "phase3_artifacts": {
+                    "idea_paths": [str(run_dir / "ideas.json")],
+                    "selector_decision_path": str(selector_path),
+                    "combination_plan_path": None,
+                },
+                "phase5_artifacts": {
+                    "task_packet_path": str(task_packet_path),
+                    "prompt_path": str(run_dir / "prompt.md"),
+                    "prompt_metadata_path": str(run_dir / "prompt_metadata.json"),
+                },
+                "phase4_artifacts": {
+                    "analysis_summary_path": str(analysis_path),
+                    "analysis_report_paths": [str(run_dir / "report.md")],
+                },
             },
-            "phase5_artifacts": {
-                "task_packet_path": str(task_packet_path),
-                "prompt_path": str(run_dir / "prompt.md"),
-                "prompt_metadata_path": str(run_dir / "prompt_metadata.json"),
-            },
-            "phase4_artifacts": {
-                "analysis_summary_path": str(analysis_path),
-                "analysis_report_paths": [str(run_dir / "report.md")],
-            },
-        },
-        nodes=[],
-        selected=[],
-        prompt_context={},
-        artifact_paths={},
-    )
-
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    reports = manifest["prompts_traces_reports"]
-    assert reports["selector_decision_path"] == str(selector_path)
-    assert reports["task_packet_path"] == str(task_packet_path)
-    assert reports["analysis_summary_path"] == str(analysis_path)
+            nodes=[],
+            selected=[],
+            prompt_context={},
+            artifact_paths={},
+        )
 
 
 def test_runner_search_controller_stops_on_failure_rate_and_redacts_seeds(
