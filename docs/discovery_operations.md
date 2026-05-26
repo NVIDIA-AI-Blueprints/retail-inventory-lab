@@ -44,7 +44,7 @@ Use the smallest tier that answers the operational question.
 | Discovery smoke | Minutes on CPU or a single visible GPU. | One reviewed built-in candidate, `baseline_smoke` only. | Non-ranking wiring evidence; no TS1 ranking or promotion claims. |
 | TS1 10-NN study | GPU-visible search and training, typically hours per complete study batch. | 10 completed NN candidates with `ts1_search_ranking` and full TS1 training/evaluation evidence. | Planning context must use ranking-eligible baseline evidence and must redact promotion seeds. Phase 1 enforces the count from artifacts rather than `--max-candidates` alone. |
 | Trainable/checkpoint search | GPU training plus evaluator rollout, commonly multi-hour per ranking candidate. | `trainable.ts1_ranking_training` for ranking; `trainable_smoke` only for wiring. | Checkpoint hashes and training config hashes are evidence; training curves alone are not. |
-| TS2 pass-through | Explicit TS2 stress runs after TS1. | Every TS1-passing NN candidate receives TS2 evidence or a typed artifact-backed exclusion. | TS2 is requested explicitly and must not leak hidden promotion seeds or hidden stress details. Phase 2 adds the candidate-set resolver. |
+| TS2 pass-through | Explicit TS2 stress runs after TS1. | Every TS1-passing NN candidate receives TS2 evidence or a typed artifact-backed exclusion. | `discover-ts2-pass-through` requests TS2 explicitly and must not leak hidden promotion seeds or hidden stress details. |
 | Final report and promotion review | Artifact-bound report generation first; optional long-running held-out evaluation for promotion review. | Winner, no-winner, no-TS1-passer, and no-TS2-passer report outcomes; one selected promotion-reviewed candidate only when promotion packaging is attempted. | Hidden held-out summaries only, deterministic package, explicit human review. Phase 3 adds the report schema and command. |
 
 ## Discovery Loop Console Operations
@@ -74,9 +74,10 @@ Console workflows map to the command tiers:
 - Trainable TS1 checkpoint: `discover-trainable-checkpoint` against the
   selected run directory when the evidence claim depends on
   `trainable.ts1_ranking_training`.
-- TS2 pass-through: `discover-evaluate --gate ts2_scaled_stress --single-gate`
-  for each TS1-passing NN candidate, or a typed exclusion record when Phase 2
-  resolver evidence excludes a candidate.
+- TS2 pass-through: `discover-ts2-pass-through` resolves the TS1-passing NN
+  candidate set, runs evaluator-owned `ts2_scaled_stress --single-gate` for
+  selected candidates, and writes typed exclusion records when artifact-backed
+  evidence excludes a candidate.
 - Final report and promotion review: generate the final findings report after
   TS1/TS2 evidence; optional held-out `discover-run --gate held_out_promotion
   --single-gate`, `discover-analyze`, resolver-backed `discover-select-candidate`,
@@ -268,17 +269,15 @@ uv run inventory-lab discover-analyze artifacts/discovery/<run_id> \
 ```
 
 Request TS2 pass-through stress evidence explicitly for every TS1-passing NN
-candidate when the claim depends on scaled behavior. Phase 2 adds the
-artifact-backed TS1-passer set resolver and typed exclusion records; until then,
+candidate when the claim depends on scaled behavior. The pass-through command
+uses the artifact-backed TS1-passer set resolver and typed exclusion records;
 one-candidate selector commands are compatibility probes only and do not
 satisfy the pass-through contract by themselves:
 
 ```bash
-uv run inventory-lab discover-evaluate configs/discovery/baseline.yaml \
-  --candidate <candidate_ref> \
-  --gate ts2_scaled_stress \
-  --single-gate \
-  --output artifacts/discovery/<run_id>/ts2_stress/<candidate_id>
+uv run inventory-lab discover-ts2-pass-through configs/discovery/baseline.yaml \
+  artifacts/discovery/<run_id> \
+  --output artifacts/discovery/<run_id>/ts2_stress
 ```
 
 ### Trainable/Checkpoint Search
@@ -378,15 +377,14 @@ uv run inventory-lab discover-run configs/discovery/baseline.yaml \
   --max-workers 1
 ```
 
-For TS2 pass-through stress evidence, run a TS2 evaluation for each
-artifact-resolved TS1-passing NN candidate, or record a typed exclusion:
+For TS2 pass-through stress evidence, run the candidate-set TS2 pass-through
+command. It evaluates each artifact-resolved TS1-passing NN candidate or records
+a typed exclusion:
 
 ```bash
-uv run inventory-lab discover-evaluate configs/discovery/baseline.yaml \
-  --candidate <candidate_ref> \
-  --gate ts2_scaled_stress \
-  --single-gate \
-  --output artifacts/discovery/<run_id>/ts2_stress/<candidate_id>
+uv run inventory-lab discover-ts2-pass-through configs/discovery/baseline.yaml \
+  artifacts/discovery/<run_id> \
+  --output artifacts/discovery/<run_id>/ts2_stress
 ```
 
 ## Resume A Run

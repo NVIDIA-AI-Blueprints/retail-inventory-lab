@@ -33,6 +33,26 @@ FailureCategory = Literal[
 
 DiscoveryScoreStatus = Literal["passed", "failed"]
 GateStatus = Literal["passed", "failed", "skipped"]
+TS2PassThroughResolverStatus = Literal["selected", "excluded"]
+TS2PassThroughStatus = Literal["passed", "failed", "excluded"]
+TS2PassThroughExclusionReason = Literal[
+    "candidate_ref_missing",
+    "candidate_ref_not_artifact_backed",
+    "missing_candidate_record_artifact",
+    "missing_score_artifact",
+    "malformed_candidate_record_artifact",
+    "malformed_score_artifact",
+    "metadata_mismatch",
+    "missing_ts1_baseline_comparison",
+    "missing_training_artifact",
+    "non_neural_candidate_metadata",
+    "non_passing_ts1_score",
+    "non_ts1_terminal_score",
+    "opencode_provenance_missing",
+    "ts2_gate_not_configured",
+    "ts2_gate_target_mismatch",
+    "evaluation_exception",
+]
 CandidateStatus = Literal[
     "generated",
     "review_rejected",
@@ -458,6 +478,128 @@ class CandidateRecord(BaseModel):
     ablation_arm_id: str | None = None
     prompt_summary: str
     artifact_paths: dict[str, str] = Field(default_factory=dict)
+
+
+class TS2PassThroughArtifactRef(BaseModel):
+    """Run-relative artifact reference used by the TS2 pass-through resolver."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: str
+    path: str
+    hash: str | None = None
+    node_ids: list[str] = Field(default_factory=list)
+    record_ids: list[str] = Field(default_factory=list)
+
+
+class TS2PassThroughResolvedCandidate(BaseModel):
+    """Resolver outcome for one candidate-store NN candidate."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    node_id: str
+    candidate_id: str | None = None
+    resolver_status: TS2PassThroughResolverStatus
+    exclusion_reason: TS2PassThroughExclusionReason | None = None
+    exclusion_message: str | None = None
+    candidate_ref: str | None = None
+    candidate_ref_for_cli: str | None = None
+    source_kind: str
+    family: str
+    representation: str
+    policy_search_representation: str
+    action_format: str
+    implementation_mechanism: str
+    runner_status: str
+    ts1_score_status: str | None = None
+    ts1_seed_split: str | None = None
+    ts1_scenario: str | None = None
+    primary_metric: float | None = None
+    baseline_comparison_ids: list[str] = Field(default_factory=list)
+    score_path: str | None = None
+    candidate_record_path: str | None = None
+    artifact_refs: list[TS2PassThroughArtifactRef] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def exclusion_fields_match_status(self) -> TS2PassThroughResolvedCandidate:
+        if self.resolver_status == "selected" and self.exclusion_reason is not None:
+            raise ValueError("selected TS2 candidates must not include an exclusion reason")
+        if self.resolver_status == "excluded" and self.exclusion_reason is None:
+            raise ValueError("excluded TS2 candidates must include an exclusion reason")
+        return self
+
+
+class TS2PassThroughResolution(BaseModel):
+    """Artifact-backed resolver output for TS1-passing NN candidates."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    run_dir: str
+    candidate_store_path: str
+    selected_count: int
+    excluded_count: int
+    candidates: list[TS2PassThroughResolvedCandidate] = Field(default_factory=list)
+
+
+class TS2PassThroughCandidateResult(BaseModel):
+    """Per-candidate TS2 pass-through status persisted by the batch workflow."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    node_id: str
+    candidate_id: str | None = None
+    status: TS2PassThroughStatus
+    gate_name: str
+    gate_kind: str
+    gate_target: dict[str, Any]
+    gate_action_shape: str | None = None
+    candidate_ref: str | None = None
+    ts1_score_path: str | None = None
+    ts1_candidate_record_path: str | None = None
+    ts2_score_path: str | None = None
+    ts2_candidate_record_path: str | None = None
+    ts2_run_dir: str | None = None
+    ts2_gate_artifact_path: str | None = None
+    primary_metric: float | None = None
+    runtime_sec: float | None = None
+    peak_memory_bytes: int | None = None
+    exclusion_reason: TS2PassThroughExclusionReason | None = None
+    exclusion_message: str | None = None
+    artifact_refs: list[TS2PassThroughArtifactRef] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def result_fields_match_status(self) -> TS2PassThroughCandidateResult:
+        if self.status == "excluded" and self.exclusion_reason is None:
+            raise ValueError("excluded TS2 pass-through results require an exclusion reason")
+        if self.status in {"passed", "failed"} and self.ts2_score_path is None:
+            raise ValueError("evaluated TS2 pass-through results require a score path")
+        return self
+
+
+class TS2PassThroughManifest(BaseModel):
+    """Aggregate TS2 pass-through artifact for a discovery run."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    artifact_type: Literal["ts2_pass_through_manifest"] = "ts2_pass_through_manifest"
+    created_at: str
+    discovery_config_path: str
+    run_dir: str
+    output_dir: str
+    gate_name: str
+    gate_kind: str
+    gate_target: dict[str, Any]
+    gate_action_shape: str | None = None
+    candidate_store_path: str
+    resolver: TS2PassThroughResolution
+    candidate_results: list[TS2PassThroughCandidateResult] = Field(default_factory=list)
+    counts: dict[str, int]
+    redaction_audit: dict[str, Any]
+    artifact_paths: dict[str, Any]
 
 
 class BaselineEvidencePack(BaseModel):

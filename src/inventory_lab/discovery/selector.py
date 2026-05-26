@@ -17,12 +17,17 @@ from .evaluator import load_discovery_config, load_seed_bundle
 from .experiment_tree import ExperimentTreeNode, ExperimentTreeStore
 from .models import (
     AnalysisReport,
+    CandidateRecord,
     CandidateStatus,
     DiscoveryScore,
     IdeaRecord,
     PromotionFinding,
     SelectorDecision,
     SolutionDatabaseRecord,
+    TS2PassThroughArtifactRef,
+    TS2PassThroughExclusionReason,
+    TS2PassThroughResolution,
+    TS2PassThroughResolvedCandidate,
 )
 from .seed_visibility import find_seed_id_leaks
 from .solution_db import load_solution_database
@@ -33,6 +38,18 @@ _INTERESTING_FAILURE_STATUSES = {"interesting_failure"}
 _RISK_PENALTY = {"low": 0.0, "medium": 0.15, "high": 0.35}
 _PROMOTION_STAGE_NODE_TYPES = {"replication", "aggregation"}
 _TRIVIAL_BASELINE_MARKERS = ("trivial", "no_order", "no-order")
+_TS1_SCENARIO = "test_structure_1"
+_TS1_RANKING_GATE_KINDS = frozenset({"ts1_search_ranking", "ts1_validation_ranking"})
+_NN_POLICY_SEARCH_REPRESENTATIONS = frozenset(
+    {"centralized_mlp", "decentralized_mlp", "gnn_policy"}
+)
+_NN_IMPLEMENTATION_MECHANISMS = frozenset(
+    {"opencode_candidate", "trainable_module", "trained_checkpoint"}
+)
+_TRAINED_NN_IMPLEMENTATION_MECHANISMS = frozenset(
+    {"trainable_module", "trained_checkpoint"}
+)
+_NN_SOURCE_KINDS = frozenset({"opencode", "trainable"})
 _KPI_METRIC_KEYS = {
     "fill_rate",
     "service_level",
@@ -165,7 +182,9 @@ class _PromotionSelectorCandidateNode(BaseModel):
     candidate_ref: str | None = None
     source_kind: str | None = None
     family: str | None = None
+    representation: str | None = None
     policy_search_representation: str | None = None
+    action_format: str | None = None
     implementation_mechanism: str | None = None
     score_path: str | None = None
     candidate_record_path: str | None = None
@@ -514,6 +533,35 @@ def select_ts2_finalist_candidate(run_dir: Path) -> FinalistCandidateSelection:
     )
 
 
+def resolve_ts2_pass_through_candidates(run_dir: Path) -> TS2PassThroughResolution:
+    """Resolve TS1-passing NN candidates for TS2 pass-through from artifacts.
+
+    The resolver is intentionally artifact-bound: candidate-store entries provide
+    the candidate set, while score and candidate-record artifacts prove TS1 NN
+    eligibility. Candidates that look like TS1-passed NN candidates from the
+    store but lack enough artifact evidence are retained as typed exclusions
+    rather than silently dropped.
+    """
+    run_dir = Path(run_dir)
+    candidates = [
+        _ts2_resolve_candidate(run_dir, candidate)
+        for candidate in sorted(
+            _load_promotion_selector_candidate_nodes(run_dir),
+            key=lambda item: item.node_id,
+        )
+        if _ts2_candidate_store_nn_candidate(candidate)
+    ]
+    selected_count = sum(1 for candidate in candidates if candidate.resolver_status == "selected")
+    excluded_count = sum(1 for candidate in candidates if candidate.resolver_status == "excluded")
+    return TS2PassThroughResolution(
+        run_dir=str(run_dir),
+        candidate_store_path=str(run_dir / "candidate_store.json"),
+        selected_count=selected_count,
+        excluded_count=excluded_count,
+        candidates=candidates,
+    )
+
+
 def select_promotion_review_candidate(run_dir: Path) -> PromotionEligibilitySelection:
     """Select the single candidate eligible for promotion review.
 
@@ -786,6 +834,419 @@ def _load_promotion_score(
             ),
         )
     return score, score_ref, None
+
+
+def _ts2_candidate_store_nn_candidate(candidate: _PromotionSelectorCandidateNode) -> bool:
+    return (
+        candidate.status == "passed"
+        and candidate.source_kind in _NN_SOURCE_KINDS
+        and candidate.policy_search_representation in _NN_POLICY_SEARCH_REPRESENTATIONS
+        and candidate.implementation_mechanism in _NN_IMPLEMENTATION_MECHANISMS
+    )
+
+
+def _ts2_resolve_candidate(
+    run_dir: Path,
+    candidate: _PromotionSelectorCandidateNode,
+) -> TS2PassThroughResolvedCandidate:
+    artifact_refs = _ts2_base_artifact_refs(run_dir, candidate)
+    score, score_ref, score_reason = _load_ts2_score(run_dir, candidate)
+    if score_ref is not None:
+        artifact_refs.append(score_ref)
+    if score_reason is not None:
+        return _excluded_ts2_candidate(
+            run_dir,
+            candidate,
+            reason=score_reason[0],
+            message=score_reason[1],
+            artifact_refs=artifact_refs,
+        )
+
+    record, record_ref, record_reason = _load_ts2_candidate_record(run_dir, candidate)
+    if record_ref is not None:
+        artifact_refs.append(record_ref)
+    if record_reason is not None:
+        return _excluded_ts2_candidate(
+            run_dir,
+            candidate,
+            reason=record_reason[0],
+            message=record_reason[1],
+            score=score,
+            artifact_refs=artifact_refs,
+        )
+    if score is None or record is None:
+        return _excluded_ts2_candidate(
+            run_dir,
+            candidate,
+            reason="missing_score_artifact",
+            message="candidate score and record artifacts are required for TS2 resolution",
+            artifact_refs=artifact_refs,
+        )
+
+    eligibility_reason = _ts2_score_record_exclusion_reason(run_dir, candidate, score, record)
+    if eligibility_reason is not None:
+        return _excluded_ts2_candidate(
+            run_dir,
+            candidate,
+            reason=eligibility_reason[0],
+            message=eligibility_reason[1],
+            score=score,
+            artifact_refs=artifact_refs,
+        )
+
+    candidate_ref = str(candidate.candidate_ref or "").strip()
+    candidate_ref_path = Path(candidate_ref)
+    if candidate_ref.startswith("builtin:"):
+        return _excluded_ts2_candidate(
+            run_dir,
+            candidate,
+            reason="candidate_ref_not_artifact_backed",
+            message="TS2 pass-through requires an artifact-backed NN candidate ref",
+            score=score,
+            artifact_refs=artifact_refs,
+        )
+    if not candidate_ref or not _candidate_ref_exists(run_dir, candidate_ref):
+        return _excluded_ts2_candidate(
+            run_dir,
+            candidate,
+            reason="candidate_ref_missing",
+            message=f"candidate ref is missing or unreadable: {candidate.candidate_ref!r}",
+            score=score,
+            artifact_refs=artifact_refs,
+        )
+    candidate_ref_artifact = _ts2_artifact_ref(
+        run_dir,
+        candidate_ref_path,
+        kind="candidate_snapshot",
+        node_ids=[candidate.node_id],
+    )
+    if candidate_ref_artifact is not None:
+        artifact_refs.append(candidate_ref_artifact)
+
+    return TS2PassThroughResolvedCandidate(
+        node_id=candidate.node_id,
+        candidate_id=score.candidate_id,
+        resolver_status="selected",
+        candidate_ref=candidate_ref,
+        candidate_ref_for_cli=_candidate_ref_for_cli(run_dir, candidate_ref),
+        source_kind=str(candidate.source_kind),
+        family=str(candidate.family),
+        representation=str(record.representation),
+        policy_search_representation=str(record.policy_search_representation),
+        action_format=str(record.action_format),
+        implementation_mechanism=str(record.implementation_mechanism),
+        runner_status=candidate.status,
+        ts1_score_status=score.status,
+        ts1_seed_split=score.seed_split,
+        ts1_scenario=score.scenario,
+        primary_metric=score.metrics.get(score.primary_metric),
+        baseline_comparison_ids=[
+            comparison.baseline_id for comparison in score.baseline_comparisons
+        ],
+        score_path=candidate.score_path,
+        candidate_record_path=candidate.candidate_record_path,
+        artifact_refs=_dedupe_ts2_artifact_refs(artifact_refs),
+    )
+
+
+def _ts2_base_artifact_refs(
+    run_dir: Path,
+    candidate: _PromotionSelectorCandidateNode,
+) -> list[TS2PassThroughArtifactRef]:
+    ref = _ts2_artifact_ref(
+        run_dir,
+        Path("candidate_store.json"),
+        kind="candidate_store",
+        node_ids=[candidate.node_id],
+    )
+    return [ref] if ref is not None else []
+
+
+def _load_ts2_score(
+    run_dir: Path,
+    candidate: _PromotionSelectorCandidateNode,
+) -> tuple[
+    DiscoveryScore | None,
+    TS2PassThroughArtifactRef | None,
+    tuple[TS2PassThroughExclusionReason, str] | None,
+]:
+    if candidate.score_path is None or not str(candidate.score_path).strip():
+        return (
+            None,
+            _ts2_artifact_ref(
+                run_dir,
+                Path("evaluations") / candidate.node_id / "score.json",
+                kind="score",
+                node_ids=[candidate.node_id],
+            ),
+            ("missing_score_artifact", "candidate has no TS1 score_path"),
+        )
+    score_ref = _ts2_artifact_ref(
+        run_dir,
+        Path(candidate.score_path),
+        kind="score",
+        node_ids=[candidate.node_id],
+    )
+    score_path = _resolve_run_artifact_path(run_dir, Path(candidate.score_path))
+    if score_path is None or not score_path.exists() or score_path.is_dir():
+        return (
+            None,
+            score_ref,
+            (
+                "missing_score_artifact",
+                f"TS1 score artifact is missing or unreadable: {candidate.score_path}",
+            ),
+        )
+    try:
+        raw = json.loads(score_path.read_text(encoding="utf-8"))
+        return DiscoveryScore.model_validate(raw), score_ref, None
+    except Exception as exc:
+        return (
+            None,
+            score_ref,
+            (
+                "malformed_score_artifact",
+                f"TS1 score artifact is not valid DiscoveryScore metadata: {exc}",
+            ),
+        )
+
+
+def _load_ts2_candidate_record(
+    run_dir: Path,
+    candidate: _PromotionSelectorCandidateNode,
+) -> tuple[
+    CandidateRecord | None,
+    TS2PassThroughArtifactRef | None,
+    tuple[TS2PassThroughExclusionReason, str] | None,
+]:
+    if candidate.candidate_record_path is None or not str(candidate.candidate_record_path).strip():
+        return (
+            None,
+            _ts2_artifact_ref(
+                run_dir,
+                Path("evaluations") / candidate.node_id / "candidate_record.json",
+                kind="candidate_record",
+                node_ids=[candidate.node_id],
+            ),
+            ("missing_candidate_record_artifact", "candidate has no candidate_record_path"),
+        )
+    record_ref = _ts2_artifact_ref(
+        run_dir,
+        Path(candidate.candidate_record_path),
+        kind="candidate_record",
+        node_ids=[candidate.node_id],
+    )
+    record_path = _resolve_run_artifact_path(run_dir, Path(candidate.candidate_record_path))
+    if record_path is None or not record_path.exists() or record_path.is_dir():
+        return (
+            None,
+            record_ref,
+            (
+                "missing_candidate_record_artifact",
+                (
+                    "TS1 candidate record artifact is missing or unreadable: "
+                    f"{candidate.candidate_record_path}"
+                ),
+            ),
+        )
+    try:
+        raw = json.loads(record_path.read_text(encoding="utf-8"))
+        return CandidateRecord.model_validate(raw), record_ref, None
+    except Exception as exc:
+        return (
+            None,
+            record_ref,
+            (
+                "malformed_candidate_record_artifact",
+                f"TS1 candidate record is not valid CandidateRecord metadata: {exc}",
+            ),
+        )
+
+
+def _ts2_score_record_exclusion_reason(
+    run_dir: Path,
+    candidate: _PromotionSelectorCandidateNode,
+    score: DiscoveryScore,
+    record: CandidateRecord,
+) -> tuple[TS2PassThroughExclusionReason, str] | None:
+    if score.status != "passed":
+        return ("non_passing_ts1_score", f"TS1 score status is {score.status!r}")
+    if not _score_is_passing_ts1_ranking_terminal(score):
+        return (
+            "non_ts1_terminal_score",
+            "score does not contain a passed TS1 ranking gate on test_structure_1",
+        )
+    baseline_ids = [comparison.baseline_id for comparison in score.baseline_comparisons]
+    if not any(_is_trivial_baseline_comparison({"baseline_id": item}) for item in baseline_ids):
+        return (
+            "missing_ts1_baseline_comparison",
+            "TS1 score must include a trivial-policy baseline comparison",
+        )
+    if not any(
+        not _is_trivial_baseline_comparison({"baseline_id": item}) for item in baseline_ids
+    ):
+        return (
+            "missing_ts1_baseline_comparison",
+            "TS1 score must include a configured baseline comparison",
+        )
+
+    metadata_matches = (
+        candidate.family == record.family
+        and candidate.representation == record.representation
+        and candidate.policy_search_representation == record.policy_search_representation
+        and candidate.implementation_mechanism == record.implementation_mechanism
+    )
+    if not metadata_matches:
+        return (
+            "metadata_mismatch",
+            "candidate_store metadata does not match candidate_record metadata",
+        )
+    if (
+        candidate.source_kind not in _NN_SOURCE_KINDS
+        or record.policy_search_representation not in _NN_POLICY_SEARCH_REPRESENTATIONS
+        or record.implementation_mechanism not in _NN_IMPLEMENTATION_MECHANISMS
+    ):
+        return (
+            "non_neural_candidate_metadata",
+            "candidate artifacts are not a recognized TS1 NN candidate",
+        )
+    if (
+        record.implementation_mechanism == "opencode_candidate"
+        and record.implementation_provenance is None
+    ):
+        return (
+            "opencode_provenance_missing",
+            "OpenCode NN candidates require accepted implementation provenance",
+        )
+    if not _ts2_training_artifacts_complete(record, run_dir=run_dir):
+        return (
+            "missing_training_artifact",
+            "trained NN candidate lacks ranking-eligible training/checkpoint artifacts",
+        )
+    return None
+
+
+def _score_is_passing_ts1_ranking_terminal(score: DiscoveryScore) -> bool:
+    if score.scenario != _TS1_SCENARIO:
+        return False
+    for gate in score.gates:
+        gate_kind = str(gate.details.get("kind") or gate.name)
+        if gate.name in _TS1_RANKING_GATE_KINDS or gate_kind in _TS1_RANKING_GATE_KINDS:
+            return gate.status == "passed"
+    return False
+
+
+def _ts2_training_artifacts_complete(record: CandidateRecord, *, run_dir: Path) -> bool:
+    if record.implementation_mechanism not in _TRAINED_NN_IMPLEMENTATION_MECHANISMS:
+        return True
+    required_values = (
+        record.training_config_snapshot,
+        record.training_config_hash,
+        record.training_evidence_tier,
+        record.checkpoint_path,
+        record.checkpoint_hash,
+    )
+    if any(value in {None, ""} for value in required_values):
+        return False
+    if record.training_ranking_eligible is not True:
+        return False
+    for path_value in (
+        record.training_config_snapshot,
+        record.checkpoint_path,
+        record.artifact_paths.get("training_stage"),
+        record.artifact_paths.get("training_curve"),
+    ):
+        path = _resolve_run_artifact_path(run_dir, Path(str(path_value))) if path_value else None
+        if path is None or not path.exists():
+            return False
+    checkpoint_path = _resolve_run_artifact_path(run_dir, Path(str(record.checkpoint_path)))
+    return (
+        checkpoint_path is not None
+        and record.checkpoint_hash == _hash_text_or_file(str(checkpoint_path))
+    )
+
+
+def _excluded_ts2_candidate(
+    run_dir: Path,
+    candidate: _PromotionSelectorCandidateNode,
+    *,
+    reason: TS2PassThroughExclusionReason,
+    message: str,
+    artifact_refs: Sequence[TS2PassThroughArtifactRef],
+    score: DiscoveryScore | None = None,
+) -> TS2PassThroughResolvedCandidate:
+    return TS2PassThroughResolvedCandidate(
+        node_id=candidate.node_id,
+        candidate_id=score.candidate_id if score is not None else None,
+        resolver_status="excluded",
+        exclusion_reason=reason,
+        exclusion_message=message,
+        candidate_ref=candidate.candidate_ref,
+        candidate_ref_for_cli=(
+            _candidate_ref_for_cli(run_dir, candidate.candidate_ref)
+            if candidate.candidate_ref
+            else None
+        ),
+        source_kind=str(candidate.source_kind),
+        family=str(candidate.family),
+        representation=str(candidate.representation),
+        policy_search_representation=str(candidate.policy_search_representation),
+        action_format=str(candidate.action_format),
+        implementation_mechanism=str(candidate.implementation_mechanism),
+        runner_status=candidate.status,
+        ts1_score_status=score.status if score is not None else None,
+        ts1_seed_split=score.seed_split if score is not None else None,
+        ts1_scenario=score.scenario if score is not None else None,
+        primary_metric=score.metrics.get(score.primary_metric) if score is not None else None,
+        baseline_comparison_ids=(
+            [comparison.baseline_id for comparison in score.baseline_comparisons]
+            if score is not None
+            else []
+        ),
+        score_path=candidate.score_path,
+        candidate_record_path=candidate.candidate_record_path,
+        artifact_refs=_dedupe_ts2_artifact_refs(artifact_refs),
+    )
+
+
+def _ts2_artifact_ref(
+    run_dir: Path,
+    path: Path,
+    *,
+    kind: str,
+    node_ids: Sequence[str] = (),
+    record_ids: Sequence[str] = (),
+) -> TS2PassThroughArtifactRef | None:
+    ref = _artifact_ref(
+        run_dir,
+        path,
+        kind=kind,
+        node_ids=node_ids,
+        record_ids=record_ids,
+    )
+    if ref is None:
+        return None
+    return TS2PassThroughArtifactRef(
+        kind=ref.kind,
+        path=ref.path,
+        hash=ref.hash,
+        node_ids=ref.node_ids,
+        record_ids=ref.record_ids,
+    )
+
+
+def _dedupe_ts2_artifact_refs(
+    refs: Sequence[TS2PassThroughArtifactRef],
+) -> list[TS2PassThroughArtifactRef]:
+    by_key = {(ref.kind, ref.path, tuple(ref.node_ids), tuple(ref.record_ids)): ref for ref in refs}
+    return [by_key[key] for key in sorted(by_key)]
+
+
+def _hash_text_or_file(value: str) -> str:
+    path = Path(value)
+    if path.exists() and path.is_file():
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def _score_primary_metric(run_dir: Path, candidate: _PromotionSelectorCandidateNode) -> float:
@@ -1453,10 +1914,12 @@ __all__ = [
     "PromotionEligibilitySelection",
     "PromotionEligibilitySelectionError",
     "SelectorCandidateEvidence",
+    "TS2PassThroughResolution",
     "candidate_evidence_from_runner_node",
     "evaluate_promotion_review_candidates",
     "load_latest_selector_decision",
     "promotion_review_preflight_findings",
+    "resolve_ts2_pass_through_candidates",
     "select_promotion_review_candidate",
     "select_ts2_finalist_candidate",
     "write_selector_decision",

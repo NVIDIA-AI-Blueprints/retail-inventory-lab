@@ -16,6 +16,7 @@ Commands
 - ``inventory-lab discover-implement-candidate <discovery.yaml>``
 - ``inventory-lab discover-trainable-checkpoint <discovery.yaml>``
 - ``inventory-lab discover-run <discovery.yaml>``
+- ``inventory-lab discover-ts2-pass-through <discovery.yaml> <run-dir>``
 - ``inventory-lab discover-analyze <run-dir>``
 - ``inventory-lab discover-human-decision <run-dir> <candidate-node-id>``
 - ``inventory-lab discover-select-candidate <run-dir>``
@@ -1035,6 +1036,42 @@ def discover_run(
             )
     except Exception as exc:
         _exit_with_error("[red]Discovery runner failed:[/red]", exc, verbose=verbose)
+
+
+@app.command("discover-ts2-pass-through")
+def discover_ts2_pass_through(
+    discovery_yaml: DiscoveryArg,
+    run_dir: DiscoveryRunDirArg,
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Output directory for TS2 pass-through results. Defaults to <run-dir>/ts2_stress.",
+            file_okay=False,
+        ),
+    ] = None,
+    verbose: VerboseOpt = False,
+) -> None:
+    """Run TS2 stress for every artifact-resolved TS1-passing NN candidate."""
+    _setup_logging(verbose)
+    from inventory_lab.discovery.runner import run_ts2_pass_through
+
+    try:
+        manifest = run_ts2_pass_through(
+            discovery_yaml,
+            run_dir=run_dir,
+            output=output,
+        )
+        console.print(
+            "[green]TS2 pass-through complete:[/green] "
+            f"{manifest.counts['passed']} passed, "
+            f"{manifest.counts['failed']} failed, "
+            f"{manifest.counts['excluded']} excluded"
+        )
+        console.print(f"Manifest: {manifest.artifact_paths['manifest']}")
+    except Exception as exc:
+        _exit_with_error("[red]TS2 pass-through failed:[/red]", exc, verbose=verbose)
 
 
 @app.command("discover-analyze")

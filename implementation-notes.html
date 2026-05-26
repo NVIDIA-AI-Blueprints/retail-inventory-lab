@@ -29,6 +29,42 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-26 - Phase 2 TS2 pass-through resolver</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Implemented TS2 as an artifact-backed
+            pass-through workflow over TS1-passing neural candidates instead of
+            reusing the one-candidate finalist selector. The finalist selector
+            remains only as compatibility support for downstream single-candidate
+            review paths.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added typed resolver and manifest models,
+            the <code>discover-ts2-pass-through</code> CLI command, evaluator-owned
+            <code>ts2_scaled_stress</code> single-gate orchestration, per-candidate
+            result or exclusion artifacts, experiment-tree/run-summary updates,
+            docs updates, and regression tests for selection, exclusions, gate
+            metadata, and redaction.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Resolver eligibility is conservative: a
+            candidate-store NN entry must be artifact-backed by TS1 score and
+            candidate-record evidence, configured and trivial baseline
+            comparisons, and required NN provenance or training artifacts before
+            TS2 execution. Missing or mismatched evidence is persisted as a typed
+            exclusion rather than being silently ignored.
+          </li>
+          <li>
+            <strong>Validation:</strong> Phase 2 targeted regression, evaluator,
+            ruff, and scaled TS1/TS2 structure validation are recorded in the
+            phase closeout report.
+          </li>
+          <li><strong>Follow-up:</strong> Phase 3 owns durable final findings
+            report generation and no-winner/no-passer classification.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-26 - Phase 1 NN target stop boundary</h2>
         <ul>
           <li>

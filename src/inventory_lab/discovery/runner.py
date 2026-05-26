@@ -14,7 +14,7 @@ import json
 import multiprocessing as mp
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import (
     FIRST_COMPLETED,
     Future,
@@ -33,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from inventory_lab.config.discovery import (
     DiscoveryAutomationConfig,
     DiscoveryConfig,
+    DiscoveryGateConfig,
     GateExecutionMode,
 )
 
@@ -48,6 +49,11 @@ from .evaluator import (
     run_discover_evaluate,
 )
 from .experiment_tree import (
+    ExperimentNodeStatus,
+    ExperimentTreeNode,
+    ExperimentTreeStore,
+    _budget_from_gate,
+    _stopping_criteria,
     build_experiment_tree_from_runner,
     review_experiment_tree,
     write_automated_review_report,
@@ -61,18 +67,26 @@ from .models import (
     DiscoveryScore,
     IdeaRecord,
     SelectorDecision,
+    TS2PassThroughArtifactRef,
+    TS2PassThroughCandidateResult,
+    TS2PassThroughExclusionReason,
+    TS2PassThroughManifest,
+    TS2PassThroughResolvedCandidate,
 )
 from .nat_runner import NatWorkflowExecutorProtocol
 from .representations import SMOKE_ONLY_REPRESENTATIONS
 from .reproducibility import (
     build_gate_catalog,
+    gate_action_shape,
+    gate_kind,
+    gate_target,
     seed_split_summaries,
 )
 from .reproducibility import (
     stable_hash as stable_repro_hash,
 )
 from .seed_visibility import find_seed_id_leaks
-from .selector import load_latest_selector_decision
+from .selector import load_latest_selector_decision, resolve_ts2_pass_through_candidates
 from .static_scan import scan_candidate_file
 from .task_packets import TaskPacketArtifactBundle
 
@@ -320,6 +334,10 @@ class CandidateMutationEngine(Protocol):
 
 
 EvaluateCandidateFn = Callable[..., DiscoveryEvaluateResult]
+
+_TS2_PASS_THROUGH_GATE_NAME = "ts2_scaled_stress"
+_TS2_PASS_THROUGH_SCENARIO = "test_structure_2"
+_TS2_PASS_THROUGH_ACTION_SHAPE = "(B, 7740)"
 
 _BUILTIN_SEEDS: tuple[tuple[str, str, str], ...] = (
     ("builtin:no_order", "no_order", "Never ordering seed baseline."),
@@ -1656,6 +1674,596 @@ def run_discovery_runner(
         analysis_evidence_pack_path=analysis_result.analysis_evidence_pack_path,
         analysis_evidence_pack_hash=analysis_result.analysis_evidence_pack_hash,
     )
+
+
+def run_ts2_pass_through(
+    discovery_config_path: Path,
+    *,
+    run_dir: Path,
+    output: Path | None = None,
+    evaluate_fn: EvaluateCandidateFn = run_discover_evaluate,
+) -> TS2PassThroughManifest:
+    """Evaluate every artifact-resolved TS1-passing NN candidate on TS2.
+
+    This workflow is orchestration only. Candidate resolution comes from
+    persisted TS1 artifacts, and every TS2 score is produced by the existing
+    evaluator with the explicit ``ts2_scaled_stress`` single-gate request.
+    """
+    discovery_config = load_discovery_config(discovery_config_path)
+    run_dir = Path(run_dir)
+    output_dir = Path(output) if output is not None else run_dir / "ts2_stress"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    resolver = resolve_ts2_pass_through_candidates(run_dir)
+    gate = _ts2_pass_through_gate(discovery_config)
+    gate_kind_value = gate_kind(gate) if gate is not None else "missing"
+    gate_target_value = (
+        gate_target(discovery_config, gate)
+        if gate is not None
+        else {
+            "scenario": None,
+            "experiment": None,
+            "primary_metric": discovery_config.target.primary_metric,
+            "uses_gate_override": False,
+        }
+    )
+    gate_action_shape_value = (
+        gate_action_shape(discovery_config, gate) if gate is not None else None
+    )
+    gate_exclusion = _ts2_gate_exclusion(
+        discovery_config,
+        gate,
+        gate_kind_value=gate_kind_value,
+        gate_target_value=gate_target_value,
+        gate_action_shape_value=gate_action_shape_value,
+    )
+
+    resolver_payload = resolver.model_dump(mode="json")
+    _assert_runner_artifact_hides_promotion_seeds(
+        discovery_config,
+        resolver_payload,
+        artifact_name="ts2_pass_through_resolution.json",
+    )
+    resolution_path = output_dir / "ts2_pass_through_resolution.json"
+    _write_json(resolution_path, resolver_payload)
+
+    candidate_results: list[TS2PassThroughCandidateResult] = []
+    candidate_result_paths: dict[str, str] = {}
+    for candidate in resolver.candidates:
+        if candidate.resolver_status == "excluded":
+            result = _ts2_exclusion_result(
+                candidate,
+                gate_name=_TS2_PASS_THROUGH_GATE_NAME,
+                gate_kind_value=gate_kind_value,
+                gate_target_value=gate_target_value,
+                gate_action_shape_value=gate_action_shape_value,
+                reason=candidate.exclusion_reason or "non_ts1_terminal_score",
+                message=candidate.exclusion_message or "candidate excluded by TS1 resolver",
+            )
+        elif gate_exclusion is not None:
+            result = _ts2_exclusion_result(
+                candidate,
+                gate_name=_TS2_PASS_THROUGH_GATE_NAME,
+                gate_kind_value=gate_kind_value,
+                gate_target_value=gate_target_value,
+                gate_action_shape_value=gate_action_shape_value,
+                reason=gate_exclusion[0],
+                message=gate_exclusion[1],
+            )
+        else:
+            if gate is None:
+                raise ValueError("unreachable missing TS2 gate state")
+            result = _evaluate_ts2_pass_through_candidate(
+                discovery_config_path=discovery_config_path,
+                discovery_config=discovery_config,
+                gate=gate,
+                candidate=candidate,
+                run_dir=run_dir,
+                output_dir=output_dir,
+                evaluate_fn=evaluate_fn,
+            )
+        result_path = output_dir / candidate.node_id / "ts2_pass_through_result.json"
+        result_payload = result.model_dump(mode="json")
+        _assert_runner_artifact_hides_promotion_seeds(
+            discovery_config,
+            result_payload,
+            artifact_name=f"{candidate.node_id}/ts2_pass_through_result.json",
+        )
+        _write_json(result_path, result_payload)
+        result_ref = TS2PassThroughArtifactRef(
+            kind="ts2_pass_through_result",
+            path=_path_for_manifest(run_dir, result_path),
+            node_ids=[candidate.node_id],
+        )
+        artifact_refs = _dedupe_ts2_manifest_refs([*result.artifact_refs, result_ref])
+        result = result.model_copy(update={"artifact_refs": artifact_refs})
+        result_payload = result.model_dump(mode="json")
+        _assert_runner_artifact_hides_promotion_seeds(
+            discovery_config,
+            result_payload,
+            artifact_name=f"{candidate.node_id}/ts2_pass_through_result.json",
+        )
+        _write_json(result_path, result_payload)
+        candidate_results.append(result)
+        candidate_result_paths[candidate.node_id] = _path_for_manifest(run_dir, result_path)
+
+    counts = {
+        "total": len(candidate_results),
+        "selected_by_resolver": resolver.selected_count,
+        "resolver_excluded": resolver.excluded_count,
+        "passed": sum(1 for result in candidate_results if result.status == "passed"),
+        "failed": sum(1 for result in candidate_results if result.status == "failed"),
+        "excluded": sum(1 for result in candidate_results if result.status == "excluded"),
+    }
+    manifest_path = output_dir / "ts2_pass_through_manifest.json"
+    artifact_paths: dict[str, Any] = {
+        "manifest": _path_for_manifest(run_dir, manifest_path),
+        "resolution": _path_for_manifest(run_dir, resolution_path),
+        "candidate_results": candidate_result_paths,
+    }
+    redaction_audit = _ts2_pass_through_redaction_audit(
+        discovery_config,
+        {
+            "resolver": resolver.model_dump(mode="json"),
+            "candidate_results": [result.model_dump(mode="json") for result in candidate_results],
+            "artifact_paths": artifact_paths,
+        },
+    )
+    manifest = TS2PassThroughManifest(
+        created_at=datetime.now(UTC).isoformat(),
+        discovery_config_path=str(discovery_config_path),
+        run_dir=str(run_dir),
+        output_dir=str(output_dir),
+        gate_name=_TS2_PASS_THROUGH_GATE_NAME,
+        gate_kind=gate_kind_value,
+        gate_target=gate_target_value,
+        gate_action_shape=gate_action_shape_value,
+        candidate_store_path=str(run_dir / "candidate_store.json"),
+        resolver=resolver,
+        candidate_results=candidate_results,
+        counts=counts,
+        redaction_audit=redaction_audit,
+        artifact_paths=artifact_paths,
+    )
+    _assert_runner_artifact_hides_promotion_seeds(
+        discovery_config,
+        manifest.model_dump(mode="json"),
+        artifact_name=manifest_path.name,
+    )
+    _write_json(manifest_path, manifest.model_dump(mode="json"))
+
+    tree_store = record_ts2_pass_through_experiment_tree(
+        discovery_config,
+        discovery_config_path=discovery_config_path,
+        run_dir=run_dir,
+        manifest=manifest,
+    )
+    review = review_experiment_tree(tree_store)
+    review_path = write_automated_review_report(run_dir, review)
+    _refresh_ts2_pass_through_run_summary(
+        run_dir=run_dir,
+        manifest=manifest,
+        experiment_tree_path=tree_store.path,
+        automated_review_path=review_path,
+        discovery_config=discovery_config,
+    )
+    return manifest
+
+
+def record_ts2_pass_through_experiment_tree(
+    discovery_config: DiscoveryConfig,
+    *,
+    discovery_config_path: Path,
+    run_dir: Path,
+    manifest: TS2PassThroughManifest,
+) -> ExperimentTreeStore:
+    """Attach TS2 pass-through result records to the run experiment tree."""
+    store = ExperimentTreeStore(run_dir, resume=True)
+    gate = _ts2_pass_through_gate(discovery_config)
+    if gate is None:
+        return store
+    by_node = {candidate.node_id: candidate for candidate in manifest.resolver.candidates}
+    for result in manifest.candidate_results:
+        candidate = by_node.get(result.node_id)
+        if candidate is None:
+            continue
+        score_payload = _load_json_payload(result.ts2_score_path, base_dir=run_dir)
+        gate_payloads = _load_evaluation_gate_payloads_for_ts2(score_payload, base_dir=run_dir)
+        status: ExperimentNodeStatus
+        if result.status == "passed":
+            status = "passed"
+        elif result.status == "failed":
+            status = "failed"
+        else:
+            status = "blocked"
+        node = ExperimentTreeNode(
+            node_id=f"exp_ts2_pass_through_{result.node_id}",
+            node_type="replication",
+            status=status,
+            candidate_node_id=result.node_id,
+            evaluator_candidate_id=result.candidate_id,
+            candidate_ref=result.candidate_ref,
+            parent_node_ids=[f"exp_viability_{result.node_id}"],
+            hypothesis=f"Run TS2 pass-through scaled stress for {result.node_id}.",
+            command=(
+                f"inventory-lab discover-evaluate {discovery_config_path} "
+                f"--candidate {result.candidate_ref or '<excluded>'} "
+                f"--gate {_TS2_PASS_THROUGH_GATE_NAME} --single-gate"
+            ),
+            gate_name=_TS2_PASS_THROUGH_GATE_NAME,
+            seed_split=gate.seed_split,
+            scenario=str(manifest.gate_target.get("scenario")),
+            budget=_budget_from_gate(gate),
+            stopping_criteria=_stopping_criteria("replication"),
+            metrics=_ts2_float_metrics(score_payload.get("metrics", {})),
+            baseline_comparisons=list(score_payload.get("baseline_comparisons", [])),
+            evaluation_gate_result_ids=[
+                str(payload.get("gate_result_id"))
+                for payload in gate_payloads
+                if isinstance(payload.get("gate_result_id"), str)
+            ],
+            pareto_vector=_ts2_pareto_vector_from_gate_payloads(gate_payloads),
+            scoring_summary=_ts2_scoring_summary_from_gate_payloads(gate_payloads),
+            artifact_paths=_compact_str_paths({
+                "ts1_score": result.ts1_score_path,
+                "ts1_candidate_record": result.ts1_candidate_record_path,
+                "ts2_score": result.ts2_score_path,
+                "ts2_candidate_record": result.ts2_candidate_record_path,
+                "ts2_run_dir": result.ts2_run_dir,
+                "ts2_gate_artifact": result.ts2_gate_artifact_path,
+                "ts2_pass_through_manifest": manifest.artifact_paths.get("manifest"),
+            }),
+            runtime_sec=result.runtime_sec,
+            peak_memory_bytes=result.peak_memory_bytes,
+            failure_category=(
+                str(result.exclusion_reason)
+                if result.status == "excluded"
+                else _optional_text(score_payload.get("failure_category"))
+            ),
+            failure_reason=(
+                result.exclusion_message
+                if result.status == "excluded"
+                else _optional_text(score_payload.get("failure_reason"))
+            ),
+        )
+        store.upsert(node, replace=True)
+    store.relink_children()
+    return store
+
+
+def _ts2_pass_through_gate(config: DiscoveryConfig) -> DiscoveryGateConfig | None:
+    for gate in config.gates:
+        if gate.name == _TS2_PASS_THROUGH_GATE_NAME:
+            return gate
+    return None
+
+
+def _ts2_gate_exclusion(
+    config: DiscoveryConfig,
+    gate: DiscoveryGateConfig | None,
+    *,
+    gate_kind_value: str,
+    gate_target_value: dict[str, Any],
+    gate_action_shape_value: str | None,
+) -> tuple[TS2PassThroughExclusionReason, str] | None:
+    del config
+    if gate is None:
+        return (
+            "ts2_gate_not_configured",
+            "discovery config does not define ts2_scaled_stress",
+        )
+    if gate_kind_value != "ts2_scaled_ranking":
+        return (
+            "ts2_gate_target_mismatch",
+            f"ts2_scaled_stress kind must be ts2_scaled_ranking, got {gate_kind_value!r}",
+        )
+    if gate_target_value.get("scenario") != _TS2_PASS_THROUGH_SCENARIO:
+        return (
+            "ts2_gate_target_mismatch",
+            (
+                "ts2_scaled_stress target.scenario must be test_structure_2, got "
+                f"{gate_target_value.get('scenario')!r}"
+            ),
+        )
+    if gate_action_shape_value != _TS2_PASS_THROUGH_ACTION_SHAPE:
+        return (
+            "ts2_gate_target_mismatch",
+            (
+                "ts2_scaled_stress action shape must be (B, 7740), got "
+                f"{gate_action_shape_value!r}"
+            ),
+        )
+    return None
+
+
+def _evaluate_ts2_pass_through_candidate(
+    *,
+    discovery_config_path: Path,
+    discovery_config: DiscoveryConfig,
+    gate: DiscoveryGateConfig,
+    candidate: TS2PassThroughResolvedCandidate,
+    run_dir: Path,
+    output_dir: Path,
+    evaluate_fn: EvaluateCandidateFn,
+) -> TS2PassThroughCandidateResult:
+    candidate_output = output_dir / candidate.node_id
+    if candidate.candidate_ref_for_cli is None:
+        return _ts2_exclusion_result(
+            candidate,
+            gate_name=gate.name,
+            gate_kind_value=gate_kind(gate),
+            gate_target_value=gate_target(discovery_config, gate),
+            gate_action_shape_value=gate_action_shape(discovery_config, gate),
+            reason="candidate_ref_missing",
+            message="candidate resolver did not provide a CLI candidate ref",
+        )
+    try:
+        result = evaluate_fn(
+            discovery_config_path,
+            candidate=candidate.candidate_ref_for_cli,
+            output=candidate_output,
+            gate_name=gate.name,
+            gate_execution_mode="single_gate",
+        )
+    except Exception as exc:
+        return _ts2_exclusion_result(
+            candidate,
+            gate_name=gate.name,
+            gate_kind_value=gate_kind(gate),
+            gate_target_value=gate_target(discovery_config, gate),
+            gate_action_shape_value=gate_action_shape(discovery_config, gate),
+            reason="evaluation_exception",
+            message=_redact_hidden_promotion_seed_text(
+                f"{type(exc).__name__}: {exc}",
+                discovery_config=discovery_config,
+            ),
+        )
+
+    gate_artifact_path = _ts2_gate_artifact_path(result.score, gate.name)
+    artifact_refs = list(candidate.artifact_refs)
+    for kind, path in (
+        ("ts2_score", result.score_path),
+        ("ts2_candidate_record", result.candidate_record_path),
+        ("ts2_gate_artifact", Path(gate_artifact_path) if gate_artifact_path else None),
+        ("ts2_run_dir", result.run_dir),
+    ):
+        if path is None:
+            continue
+        ref = _ts2_manifest_artifact_ref(
+            run_dir,
+            path,
+            kind=kind,
+            node_ids=[candidate.node_id],
+        )
+        if ref is not None:
+            artifact_refs.append(ref)
+    primary_metric = result.score.metrics.get(result.score.primary_metric)
+    return TS2PassThroughCandidateResult(
+        node_id=candidate.node_id,
+        candidate_id=result.score.candidate_id,
+        status=result.score.status,
+        gate_name=gate.name,
+        gate_kind=gate_kind(gate),
+        gate_target=gate_target(discovery_config, gate),
+        gate_action_shape=gate_action_shape(discovery_config, gate),
+        candidate_ref=candidate.candidate_ref_for_cli,
+        ts1_score_path=candidate.score_path,
+        ts1_candidate_record_path=candidate.candidate_record_path,
+        ts2_score_path=_path_for_manifest(run_dir, result.score_path),
+        ts2_candidate_record_path=_path_for_manifest(run_dir, result.candidate_record_path),
+        ts2_run_dir=_path_for_manifest(run_dir, result.run_dir),
+        ts2_gate_artifact_path=(
+            _path_for_manifest(run_dir, Path(gate_artifact_path))
+            if gate_artifact_path is not None
+            else None
+        ),
+        primary_metric=float(primary_metric) if isinstance(primary_metric, int | float) else None,
+        runtime_sec=result.score.runtime_sec,
+        peak_memory_bytes=result.score.peak_memory_bytes,
+        artifact_refs=_dedupe_ts2_manifest_refs(artifact_refs),
+    )
+
+
+def _ts2_exclusion_result(
+    candidate: TS2PassThroughResolvedCandidate,
+    *,
+    gate_name: str,
+    gate_kind_value: str,
+    gate_target_value: dict[str, Any],
+    gate_action_shape_value: str | None,
+    reason: TS2PassThroughExclusionReason,
+    message: str,
+) -> TS2PassThroughCandidateResult:
+    return TS2PassThroughCandidateResult(
+        node_id=candidate.node_id,
+        candidate_id=candidate.candidate_id,
+        status="excluded",
+        gate_name=gate_name,
+        gate_kind=gate_kind_value,
+        gate_target=gate_target_value,
+        gate_action_shape=gate_action_shape_value,
+        candidate_ref=candidate.candidate_ref_for_cli,
+        ts1_score_path=candidate.score_path,
+        ts1_candidate_record_path=candidate.candidate_record_path,
+        exclusion_reason=reason,
+        exclusion_message=message,
+        artifact_refs=candidate.artifact_refs,
+    )
+
+
+def _ts2_gate_artifact_path(score: DiscoveryScore, gate_name: str) -> str | None:
+    for key in (f"evaluation_gate_result_{gate_name}", "evaluation_gate_result"):
+        value = score.artifacts.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    return None
+
+
+def _ts2_manifest_artifact_ref(
+    run_dir: Path,
+    path: Path,
+    *,
+    kind: str,
+    node_ids: list[str],
+) -> TS2PassThroughArtifactRef | None:
+    file_hash = (
+        _file_sha256_for_runner_ref(path) if path.exists() and path.is_file() else None
+    )
+    return TS2PassThroughArtifactRef(
+        kind=kind,
+        path=_path_for_manifest(run_dir, path),
+        hash=file_hash,
+        node_ids=node_ids,
+    )
+
+
+def _dedupe_ts2_manifest_refs(
+    refs: Sequence[TS2PassThroughArtifactRef],
+) -> list[TS2PassThroughArtifactRef]:
+    by_key = {(ref.kind, ref.path, tuple(ref.node_ids), tuple(ref.record_ids)): ref for ref in refs}
+    return [by_key[key] for key in sorted(by_key)]
+
+
+def _path_for_manifest(run_dir: Path, path: Path) -> str:
+    try:
+        return path.resolve().relative_to(run_dir.resolve()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def _ts2_pass_through_redaction_audit(
+    discovery_config: DiscoveryConfig,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    promotion = load_seed_bundle(discovery_config.seeds.promotion)
+    leaked = find_seed_id_leaks(payload, promotion.seed_ids)
+    if leaked:
+        raise ValueError(f"TS2 pass-through artifacts would leak hidden promotion seeds: {leaked}")
+    return {
+        "hidden_promotion_seed_ids_visible": False,
+        "hidden_stress_details_in_candidate_context": False,
+        "unsafe_surfaces": [],
+        "scanned_artifact_kinds": [
+            "ts2_pass_through_resolution",
+            "ts2_pass_through_result",
+            "ts2_pass_through_manifest",
+        ],
+    }
+
+
+def _refresh_ts2_pass_through_run_summary(
+    *,
+    run_dir: Path,
+    manifest: TS2PassThroughManifest,
+    experiment_tree_path: Path,
+    automated_review_path: Path,
+    discovery_config: DiscoveryConfig,
+) -> None:
+    summary_path = run_dir / "run_summary.json"
+    payload: dict[str, Any] = {}
+    if summary_path.exists():
+        raw = json.loads(summary_path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            payload = raw
+    payload["ts2_pass_through"] = {
+        "manifest_path": manifest.artifact_paths.get("manifest"),
+        "gate_name": manifest.gate_name,
+        "gate_kind": manifest.gate_kind,
+        "gate_target": manifest.gate_target,
+        "gate_action_shape": manifest.gate_action_shape,
+        "counts": manifest.counts,
+        "candidate_result_paths": manifest.artifact_paths.get("candidate_results", {}),
+        "redaction_audit": manifest.redaction_audit,
+    }
+    payload["experiment_tree_path"] = str(experiment_tree_path)
+    payload["automated_review_path"] = str(automated_review_path)
+    _write_run_summary(summary_path, payload, discovery_config=discovery_config)
+
+
+def _load_json_payload(path: str | None, *, base_dir: Path) -> dict[str, Any]:
+    if path is None:
+        return {}
+    file_path = _resolve_optional_artifact_path(base_dir, Path(path))
+    if file_path is None:
+        return {}
+    if not file_path.exists() or file_path.is_dir():
+        return {}
+    raw = json.loads(file_path.read_text(encoding="utf-8"))
+    return raw if isinstance(raw, dict) else {}
+
+
+def _load_evaluation_gate_payloads_for_ts2(
+    score_payload: dict[str, Any],
+    *,
+    base_dir: Path,
+) -> list[dict[str, Any]]:
+    artifacts = score_payload.get("artifacts", {})
+    if not isinstance(artifacts, dict):
+        return []
+    payloads: list[dict[str, Any]] = []
+    for key, value in artifacts.items():
+        if not str(key).startswith("evaluation_gate_result") or not isinstance(value, str):
+            continue
+        path = _resolve_optional_artifact_path(base_dir, Path(value))
+        if path is None:
+            continue
+        if not path.exists() or path.is_dir():
+            continue
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            payloads.append(raw)
+    return payloads
+
+
+def _resolve_optional_artifact_path(base_dir: Path, path: Path) -> Path | None:
+    candidates = [path] if path.is_absolute() else [base_dir / path, path]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+    return candidates[0] if candidates else None
+
+
+def _ts2_float_metrics(raw: Any) -> dict[str, float]:
+    if not isinstance(raw, dict):
+        return {}
+    return {str(key): float(value) for key, value in raw.items() if isinstance(value, int | float)}
+
+
+def _ts2_pareto_vector_from_gate_payloads(payloads: list[dict[str, Any]]) -> dict[str, float]:
+    for payload in reversed(payloads):
+        vector = payload.get("pareto_vector")
+        if isinstance(vector, dict):
+            return _ts2_float_metrics(vector)
+    return {}
+
+
+def _ts2_scoring_summary_from_gate_payloads(payloads: list[dict[str, Any]]) -> dict[str, Any]:
+    if not payloads:
+        return {}
+    latest = payloads[-1]
+    return {
+        "gate_result_id": latest.get("gate_result_id"),
+        "gate_name": latest.get("gate_name"),
+        "gate_kind": latest.get("gate_kind"),
+        "component_kpis": latest.get("component_kpis", {}),
+        "escalation_decision": latest.get("escalation_decision"),
+    }
+
+
+def _compact_str_paths(paths: Mapping[str, Any]) -> dict[str, str]:
+    return {key: str(value) for key, value in paths.items() if value is not None}
+
+
+def _optional_text(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _file_sha256_for_runner_ref(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _run_agent_planning_artifacts(
@@ -4070,5 +4678,7 @@ __all__ = [
     "build_nn_study_progress",
     "build_prompt_context",
     "record_evaluation_result",
+    "record_ts2_pass_through_experiment_tree",
     "run_discovery_runner",
+    "run_ts2_pass_through",
 ]

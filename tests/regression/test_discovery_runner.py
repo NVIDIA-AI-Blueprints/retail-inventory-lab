@@ -17,6 +17,7 @@ from inventory_lab.discovery.models import (
     BaselineComparison,
     CandidateBudgets,
     CandidateHashes,
+    CandidateImplementationProvenance,
     CandidateLineage,
     CandidateRecord,
     DiscoveryContextPack,
@@ -33,6 +34,7 @@ from inventory_lab.discovery.runner import (
     build_nn_study_progress,
     build_prompt_context,
     run_discovery_runner,
+    run_ts2_pass_through,
 )
 from inventory_lab.discovery.seed_visibility import find_seed_id_leaks
 from inventory_lab.discovery.static_scan import scan_candidate_file
@@ -85,6 +87,7 @@ def _discovery_config(
     promotion_seeds: list[int] | None = None,
     automation: dict | None = None,
     include_promotion_gate: bool = False,
+    include_ts2_gate: bool = False,
     candidate: dict | None = None,
 ) -> Path:
     search = _seed_bundle(
@@ -169,6 +172,26 @@ def _discovery_config(
                 "name": "held_out_promotion",
                 "kind": "held_out_promotion",
                 "seed_split": "promotion",
+                "budget": {
+                    "timeout_sec": 120,
+                    "memory_bytes": -1,
+                    "device": device,
+                    "num_envs": 1,
+                    "episode_horizon": 1,
+                },
+            }
+        )
+    if include_ts2_gate:
+        raw["gates"].append(
+            {
+                "name": "ts2_scaled_stress",
+                "kind": "ts2_scaled_ranking",
+                "seed_split": "search",
+                "target": {
+                    "scenario": "test_structure_2",
+                    "experiment": "configs/experiments/ts2_smoke_experiment.yaml",
+                    "primary_metric": "mean_total_cost",
+                },
                 "budget": {
                     "timeout_sec": 120,
                     "memory_bytes": -1,
@@ -1492,6 +1515,349 @@ def test_stub_engine_generates_static_scan_clean_candidates(tmp_path: Path) -> N
             continue
         scan = scan_candidate_file(Path(node.candidate_ref), config.candidate)
         assert scan.passed, scan.failure_reason()
+
+
+def test_ts2_pass_through_runs_selected_candidates_and_persists_manifest(
+    tmp_path: Path,
+) -> None:
+    config_path = _discovery_config(
+        tmp_path,
+        scenario="test_structure_1",
+        experiment="configs/experiments/ts1_experiment.yaml",
+        action_shape="(B, 375)",
+        include_ts2_gate=True,
+        candidate={
+            "family": "direct_policy",
+            "representations": ["centralized_mlp"],
+            "policy_search_representations": ["centralized_mlp"],
+            "implementation_mechanisms": ["opencode_candidate"],
+            "action_formats": ["raw_representation"],
+            "action_shape": "(B, 375)",
+            "allowed_imports": ["torch"],
+            "mutation_scope": ["candidate_policy"],
+        },
+    )
+    run_dir = tmp_path / "ts1_run"
+    _write_ts1_nn_candidate_artifacts(run_dir, node_id="candidate_a")
+    evaluator = _TS2PassThroughFakeEvaluator()
+
+    manifest = run_ts2_pass_through(
+        config_path,
+        run_dir=run_dir,
+        output=run_dir / "ts2_stress",
+        evaluate_fn=evaluator,
+    )
+
+    assert evaluator.calls == [str(run_dir / "candidates" / "candidate_a.py")]
+    assert evaluator.gate_names == ["ts2_scaled_stress"]
+    assert evaluator.gate_execution_modes == ["single_gate"]
+    assert manifest.counts == {
+        "total": 1,
+        "selected_by_resolver": 1,
+        "resolver_excluded": 0,
+        "passed": 1,
+        "failed": 0,
+        "excluded": 0,
+    }
+    assert manifest.gate_target["scenario"] == "test_structure_2"
+    assert manifest.gate_action_shape == "(B, 7740)"
+    result = manifest.candidate_results[0]
+    assert result.status == "passed"
+    assert result.ts2_score_path == "ts2_stress/candidate_a/score.json"
+    assert result.ts2_gate_artifact_path == "ts2_stress/candidate_a/gates/ts2_scaled_stress.json"
+    assert (run_dir / "ts2_stress" / "candidate_a" / "ts2_pass_through_result.json").exists()
+    manifest_payload = json.loads(
+        (run_dir / "ts2_stress" / "ts2_pass_through_manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert manifest_payload["redaction_audit"]["hidden_promotion_seed_ids_visible"] is False
+    tree = json.loads((run_dir / "experiment_tree.json").read_text(encoding="utf-8"))
+    nodes = {node["node_id"]: node for node in tree["nodes"]}
+    ts2_node = nodes["exp_ts2_pass_through_candidate_a"]
+    assert ts2_node["status"] == "passed"
+    assert ts2_node["gate_name"] == "ts2_scaled_stress"
+    assert ts2_node["scenario"] == "test_structure_2"
+    assert ts2_node["artifact_paths"]["ts2_pass_through_manifest"].endswith(
+        "ts2_pass_through_manifest.json"
+    )
+    summary = json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))
+    assert summary["ts2_pass_through"]["counts"]["passed"] == 1
+    _assert_no_hidden_seed_leaks(summary)
+
+
+def test_ts2_pass_through_records_typed_gate_exclusion_without_evaluator(
+    tmp_path: Path,
+) -> None:
+    config_path = _discovery_config(
+        tmp_path,
+        scenario="test_structure_1",
+        experiment="configs/experiments/ts1_experiment.yaml",
+        action_shape="(B, 375)",
+        candidate={
+            "family": "direct_policy",
+            "representations": ["centralized_mlp"],
+            "policy_search_representations": ["centralized_mlp"],
+            "implementation_mechanisms": ["opencode_candidate"],
+            "action_formats": ["raw_representation"],
+            "action_shape": "(B, 375)",
+            "allowed_imports": ["torch"],
+            "mutation_scope": ["candidate_policy"],
+        },
+    )
+    run_dir = tmp_path / "ts1_run"
+    _write_ts1_nn_candidate_artifacts(run_dir, node_id="candidate_a")
+    evaluator = _TS2PassThroughFakeEvaluator()
+
+    manifest = run_ts2_pass_through(
+        config_path,
+        run_dir=run_dir,
+        output=run_dir / "ts2_stress",
+        evaluate_fn=evaluator,
+    )
+
+    assert evaluator.calls == []
+    assert manifest.counts == {
+        "total": 1,
+        "selected_by_resolver": 1,
+        "resolver_excluded": 0,
+        "passed": 0,
+        "failed": 0,
+        "excluded": 1,
+    }
+    result = manifest.candidate_results[0]
+    assert result.status == "excluded"
+    assert result.exclusion_reason == "ts2_gate_not_configured"
+    assert result.gate_name == "ts2_scaled_stress"
+    assert result.gate_kind == "missing"
+    assert result.ts2_score_path is None
+    result_path = run_dir / "ts2_stress" / "candidate_a" / "ts2_pass_through_result.json"
+    result_payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert result_payload["exclusion_reason"] == "ts2_gate_not_configured"
+    summary = json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))
+    assert summary["ts2_pass_through"]["counts"]["excluded"] == 1
+    _assert_no_hidden_seed_leaks(summary)
+
+
+def test_ts2_pass_through_rejects_hidden_seed_leaks_before_writing_results(
+    tmp_path: Path,
+) -> None:
+    config_path = _discovery_config(
+        tmp_path,
+        scenario="test_structure_1",
+        experiment="configs/experiments/ts1_experiment.yaml",
+        action_shape="(B, 375)",
+        promotion_seeds=[2101],
+        include_ts2_gate=True,
+        candidate={
+            "family": "direct_policy",
+            "representations": ["centralized_mlp"],
+            "policy_search_representations": ["centralized_mlp"],
+            "implementation_mechanisms": ["opencode_candidate"],
+            "action_formats": ["raw_representation"],
+            "action_shape": "(B, 375)",
+            "allowed_imports": ["torch"],
+            "mutation_scope": ["candidate_policy"],
+        },
+    )
+    run_dir = tmp_path / "ts1_run"
+    _write_ts1_nn_candidate_artifacts(run_dir, node_id="candidate_2101")
+
+    with pytest.raises(ValueError, match="ts2_pass_through_resolution"):
+        run_ts2_pass_through(
+            config_path,
+            run_dir=run_dir,
+            output=run_dir / "ts2_stress",
+            evaluate_fn=_TS2PassThroughFakeEvaluator(),
+        )
+
+    assert not (run_dir / "ts2_stress" / "ts2_pass_through_resolution.json").exists()
+    assert not (
+        run_dir / "ts2_stress" / "candidate_2101" / "ts2_pass_through_result.json"
+    ).exists()
+
+
+class _TS2PassThroughFakeEvaluator:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.gate_names: list[str | None] = []
+        self.gate_execution_modes: list[str | None] = []
+
+    def __call__(
+        self,
+        discovery_config_path: Path,
+        *,
+        candidate: str,
+        output: Path,
+        gate_name: str | None = None,
+        gate_execution_mode: str | None = None,
+        cascade: bool | None = None,
+    ) -> DiscoveryEvaluateResult:
+        del discovery_config_path, cascade
+        self.calls.append(candidate)
+        self.gate_names.append(gate_name)
+        self.gate_execution_modes.append(gate_execution_mode)
+        output.mkdir(parents=True, exist_ok=True)
+        score_path = output / "score.json"
+        record_path = output / "candidate_record.json"
+        gate_path = output / "gates" / "ts2_scaled_stress.json"
+        gate_path.parent.mkdir(parents=True, exist_ok=True)
+        gate_path.write_text(
+            json.dumps(
+                {
+                    "gate_result_id": "gate_ts2_candidate_a",
+                    "gate_name": "ts2_scaled_stress",
+                    "gate_kind": "ts2_scaled_ranking",
+                    "pareto_vector": {"mean_total_cost": 8.0},
+                    "component_kpis": {},
+                    "escalation_decision": None,
+                },
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
+        score = DiscoveryScore(
+            candidate_id="eval_ts2_candidate_a",
+            status="passed",
+            metrics={"mean_total_cost": 8.0},
+            baseline_comparisons=_fake_baseline_comparisons(0),
+            seed_split="search",
+            scenario="test_structure_2",
+            runtime_sec=2.0,
+            peak_memory_bytes=256,
+            gates=[
+                GateResult(
+                    name="ts2_scaled_stress",
+                    runtime_sec=2.0,
+                    peak_memory_bytes=256,
+                    status="passed",
+                    details={"kind": "ts2_scaled_ranking"},
+                )
+            ],
+            artifacts={"evaluation_gate_result_ts2_scaled_stress": str(gate_path)},
+        )
+        record = _nn_candidate_record(candidate_id=score.candidate_id)
+        score_path.write_text(
+            json.dumps(score.model_dump(mode="json"), sort_keys=True),
+            encoding="utf-8",
+        )
+        record_path.write_text(
+            json.dumps(record.model_dump(mode="json"), sort_keys=True),
+            encoding="utf-8",
+        )
+        return DiscoveryEvaluateResult(
+            score=score,
+            candidate_record=record,
+            run_dir=output,
+            score_path=score_path,
+            candidate_record_path=record_path,
+        )
+
+
+def _write_ts1_nn_candidate_artifacts(run_dir: Path, *, node_id: str) -> None:
+    candidate_path = run_dir / "candidates" / f"{node_id}.py"
+    score_path = run_dir / "evaluations" / node_id / "score.json"
+    record_path = run_dir / "evaluations" / node_id / "candidate_record.json"
+    candidate_path.parent.mkdir(parents=True, exist_ok=True)
+    score_path.parent.mkdir(parents=True, exist_ok=True)
+    candidate_path.write_text("# artifact-backed NN candidate\n", encoding="utf-8")
+    score = DiscoveryScore(
+        candidate_id=f"eval_{node_id}",
+        status="passed",
+        metrics={"mean_total_cost": 9.0},
+        baseline_comparisons=[
+            *_fake_baseline_comparisons(0),
+            BaselineComparison(
+                baseline_id="trivial_no_order",
+                delta_mean_total_cost=-4.0,
+                percent_delta_mean_total_cost=-40.0,
+                common_random_numbers=True,
+            ),
+        ],
+        seed_split="search",
+        scenario="test_structure_1",
+        runtime_sec=1.0,
+        peak_memory_bytes=128,
+        gates=[
+            GateResult(
+                name="ts1_search_ranking",
+                runtime_sec=1.0,
+                peak_memory_bytes=128,
+                status="passed",
+                details={"kind": "ts1_search_ranking"},
+            )
+        ],
+    )
+    record = _nn_candidate_record(candidate_id=score.candidate_id)
+    score_path.write_text(
+        json.dumps(score.model_dump(mode="json"), sort_keys=True),
+        encoding="utf-8",
+    )
+    record_path.write_text(
+        json.dumps(record.model_dump(mode="json"), sort_keys=True),
+        encoding="utf-8",
+    )
+    (run_dir / "candidate_store.json").write_text(
+        json.dumps(
+            [
+                {
+                    "schema_version": 1,
+                    "node_id": node_id,
+                    "sequence": 0,
+                    "generation": 0,
+                    "candidate_ref": f"candidates/{node_id}.py",
+                    "source_kind": "opencode",
+                    "family": "direct_policy",
+                    "representation": "centralized_mlp",
+                    "policy_search_representation": "centralized_mlp",
+                    "action_format": "raw_representation",
+                    "implementation_mechanism": "opencode_candidate",
+                    "mutation_kind": "seed",
+                    "diversity_key": "centralized_mlp",
+                    "hypothesis": "artifact-backed neural candidate",
+                    "status": "passed",
+                    "primary_metric": 9.0,
+                    "score_path": f"evaluations/{node_id}/score.json",
+                    "candidate_record_path": f"evaluations/{node_id}/candidate_record.json",
+                }
+            ],
+            indent=2,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+
+
+def _nn_candidate_record(*, candidate_id: str) -> CandidateRecord:
+    return CandidateRecord(
+        candidate_id=candidate_id,
+        family="direct_policy",
+        representation="centralized_mlp",
+        policy_search_representation="centralized_mlp",
+        action_format="raw_representation",
+        implementation_mechanism="opencode_candidate",
+        hypothesis="artifact-backed neural candidate",
+        lineage=CandidateLineage(),
+        hashes=CandidateHashes(
+            candidate_code="code_hash",
+            candidate_config="config_hash",
+            resolved_config="resolved_hash",
+        ),
+        mdp_declaration={},
+        allowed_imports=["torch"],
+        mutation_scope=["candidate_policy"],
+        budgets=CandidateBudgets(timeout_sec=5, memory_bytes=-1, device="cpu"),
+        implementation_provenance=CandidateImplementationProvenance(
+            task_packet_hash="task_hash",
+            prompt_hash="prompt_hash",
+            source_diff_hash="diff_hash",
+            output_summary_hash="summary_hash",
+            review_status="accepted",
+            accepted_rejected_reason="review accepted",
+            review_record_path="reviews/review_candidate_a.json",
+        ),
+        prompt_summary="Scenario test_structure_1; promotion seed IDs withheld.",
+    )
 
 
 def _write_progress_node(

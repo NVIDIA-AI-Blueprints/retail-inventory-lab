@@ -648,8 +648,11 @@ research outcome when the evidence is complete.
 
 TS2 pass-through applies to every TS1-passing NN candidate. Each such candidate
 must have a TS2 evaluation artifact for `ts2_scaled_stress` or a typed exclusion
-record citing the artifact-backed eligibility rule that excluded it. A
-one-candidate selector can be a compatibility probe, but it is not the final
+record citing the artifact-backed eligibility rule that excluded it.
+`discover-ts2-pass-through` resolves that set from `candidate_store.json`, TS1
+score artifacts, and candidate records, then invokes evaluator-owned
+`ts2_scaled_stress` in single-gate mode for each selected candidate. A
+one-candidate selector can be a compatibility probe, but it is not the
 pass-through contract.
 
 The required final findings report is a first-class artifact. It must be

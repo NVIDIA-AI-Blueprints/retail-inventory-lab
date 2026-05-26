@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 2 - TS2 Pass-Through Evaluation
+**Current Phase:** Phase 3 - Final Findings Report
 
 **Status:** pending
 
-**Next Phase:** Phase 3 - Final Findings Report
+**Next Phase:** Phase 4 - Workflow Skill Integration And Resume Safety
 
 **Approval Gate:** Waiting for parent `implement-whole-plan` coordinator or
-human approval before Phase 2 implementation; Phase 1 checkpoint is ready.
+human approval before Phase 3 implementation; Phase 2 checkpoint is ready.
 
 This roadmap replaces the completed Discovery Loop Console roadmap. Completed
 UI launch work has been removed. The active plan focuses on making
@@ -314,7 +314,7 @@ uv run python -m pytest tests/regression/test_discovery_evaluator.py -q
 that evaluates every TS1-passing NN candidate on TS2 or records an explicit
 artifact-backed exclusion.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

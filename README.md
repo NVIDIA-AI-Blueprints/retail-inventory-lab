@@ -317,7 +317,7 @@ produces and which claims it can back:
 | Discovery smoke | Cheap docs, review, and baseline wiring diagnostics only. | Minutes on CPU or a single visible GPU. | One reviewed built-in candidate and the `baseline_smoke` single gate. | No hidden promotion gates; not ranking evidence. |
 | TS1 10-NN study | Ranking-eligible TS1 planning, full TS1 training/evaluation, and baseline/trivial comparisons for 10 completed NN candidates. | GPU-visible run, typically hours per complete study batch. | 10 completed NN candidates; Phases 1-3 add the artifact resolvers that enforce this by persisted evidence rather than `discover-run --max-candidates` alone. | Candidate-visible search/validation summaries only; no hidden promotion seeds. |
 | Trainable/checkpoint search | Checkpoint-backed neural-policy evidence. | GPU training, commonly multi-hour per candidate for ranking-quality budgets. | Use `trainable.ts1_ranking_training`; smoke checkpoint wiring remains non-ranking. | Training curves and checkpoint hashes are visible; promotion seeds stay hidden. |
-| TS2 pass-through | Scaled stress evidence for every TS1-passing NN candidate, or a typed artifact-backed exclusion. | TS2 runs are explicitly requested and may require single-GPU smoke or multi-GPU budgets. | Candidate set is all TS1-passing NN candidates; Phase 2 replaces the current one-candidate selector with a set resolver. | Hidden promotion seeds remain redacted; TS2 stress details stay out of candidate prompts. |
+| TS2 pass-through | Scaled stress evidence for every TS1-passing NN candidate, or a typed artifact-backed exclusion. | TS2 runs are explicitly requested and may require single-GPU smoke or multi-GPU budgets. | Candidate set is resolved from TS1 score and candidate-record artifacts by `discover-ts2-pass-through`; one-candidate selector output is compatibility-only. | Hidden promotion seeds remain redacted; TS2 stress details stay out of candidate prompts. |
 | Final report and promotion review | Durable findings report first; optional deterministic held-out package for human review after enough evidence exists. | Report generation is artifact-bound; promotion is long-running and GPU-visible. | Winner, no-winner, no-TS1-passer, and no-TS2-passer outcomes are valid when evidence is complete. | Hidden held-out and champion gates remain redacted and human-reviewed. |
 
 The fenced bash block consumed by
@@ -419,9 +419,11 @@ authoritative command sequence; the numbered prose below maps to its
 
 7. Run TS2 pass-through evidence explicitly for every TS1-passing NN candidate,
    or record a typed artifact-backed exclusion for each excluded candidate.
-   Omitting `--gate` on `discover-evaluate` stays on the TS1 search gate. Phase
-   2 replaces the current one-candidate TS2 selector with the artifact-backed
-   TS1-passer set resolver. Commands live under the `# Step 7` comment.
+   Omitting `--gate` on `discover-evaluate` stays on the TS1 search gate. The
+   `discover-ts2-pass-through` command resolves the TS1-passing NN candidate set
+   from artifacts, invokes evaluator-owned `ts2_scaled_stress` for selected
+   candidates, and writes per-candidate TS2 result or exclusion records.
+   Commands live under the `# Step 7` comment.
 
 8. Write the final findings report from persisted artifacts. The report must
    cite TS1 training/evaluation evidence, TS2 result or exclusion status for
@@ -525,26 +527,22 @@ uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
   --nat-workflow-config configs/discovery/nat/analyze.yaml
 
 # Step 7: TS2 pass-through - collect scaled-stress evidence for every TS1
-# passing NN candidate, or record artifact-backed exclusions. Phase 2 replaces
-# the current single-candidate selector with a TS1-passer set resolver.
-
-# Current compatibility selector: resolve one artifact-backed TS2 candidate ref.
-# Hardcoded built-ins are smoke diagnostics, not TS2 pass-through evidence.
-DISCOVERY_FINALIST_CANDIDATE_REF=$(uv run inventory-lab discover-select-candidate \
-  artifacts/discovery/ts1_run \
-  --eligibility ts2-finalist \
-  --format candidate-ref)
-
-uv run inventory-lab discover-evaluate \
+# passing NN candidate, or record artifact-backed exclusions.
+uv run inventory-lab discover-ts2-pass-through \
   configs/discovery/baseline.yaml \
-  --candidate "$DISCOVERY_FINALIST_CANDIDATE_REF" \
-  --gate ts2_scaled_stress \
-  --single-gate \
-  --output artifacts/discovery/ts1_run/ts2_stress/compat_selected_candidate
+  artifacts/discovery/ts1_run \
+  --output artifacts/discovery/ts1_run/ts2_stress
 
 # Step 8: Final findings report contract and optional promotion status evidence.
 # Phase 3 adds the durable final findings report command. Until then, missing
 # final-report artifacts are blocked artifact-contract evidence, not success.
+
+# Compatibility selector for downstream one-candidate review surfaces only.
+# TS2 pass-through evidence is produced by discover-ts2-pass-through above.
+DISCOVERY_FINALIST_CANDIDATE_REF=$(uv run inventory-lab discover-select-candidate \
+  artifacts/discovery/ts1_run \
+  --eligibility ts2-finalist \
+  --format candidate-ref)
 
 # Run explicit held-out promotion evidence only as optional promotion-status
 # input for the final report; promotion remains human-reviewed.
@@ -632,6 +630,9 @@ Discovery outputs include:
 - per-candidate `score.json`, `candidate_record.json`,
   `evaluation_diagnosis.json`, and `manifest.json`
 - per-gate `gates/*.json` when cascade gate artifacts are emitted
+- TS2 pass-through `ts2_stress/ts2_pass_through_manifest.json`,
+  `ts2_stress/ts2_pass_through_resolution.json`, and per-candidate
+  `ts2_pass_through_result.json` records
 - per-candidate `analysis_report.json` and `report.md`
 - final findings report artifact after Phase 3 report generation is available
 - promotion `champion_review.json` and `champion_pr.md` when optional
@@ -693,7 +694,7 @@ Console workflow tiers:
 | Smoke | Review `builtin:no_order`, then run the `baseline_smoke` single gate. | `reviews/*.json`, `score.json`, `candidate_record.json`, and `resolved_config.json`; non-ranking wiring evidence only. |
 | TS1 10-NN step-through | Create TS1 baseline evidence, suggest ideas, plan explicit idea selections, implement selected task packets, train NN candidates, and analyze evaluated candidates. | Ranking-eligible `baseline/baseline_evidence_pack.json`, live `ideas/index.jsonl`, `context/context_pack.json`, task packets, OpenCode/trainable handoff records, evaluator scores, `analysis_evidence/analysis_evidence_pack.json`, and solution memory. Phase 1 adds the exact 10-NN artifact resolver. |
 | TS1 runner | Run or resume the artifact-backed discovery controller with optional explicit overrides. | `candidate_store.json`, `journal.jsonl`, `experiment_tree.json`, `run_summary.json`, and `throughput_summary.json`; UI launch state is provenance only and does not define the 10-NN count. |
-| TS2 pass-through | Run `discover-evaluate --gate ts2_scaled_stress --single-gate` for every TS1-passing NN candidate, or record a typed exclusion. | TS2 stress `score.json`, `candidate_record.json`, exclusion records, and resolved configs; TS2 evidence is requested explicitly. Phase 2 adds the candidate-set resolver. |
+| TS2 pass-through | Run `discover-ts2-pass-through` to evaluate every TS1-passing NN candidate with `ts2_scaled_stress` or record a typed exclusion. | TS2 stress `score.json`, `candidate_record.json`, per-candidate pass-through result records, the aggregate manifest, and resolved configs; TS2 evidence is requested explicitly. |
 | Final report and promotion review | Generate the final findings report, then optionally run held-out promotion, refresh analysis, resolve one promotion-reviewed candidate, build a package, and record an explicit human decision. | Final report classification, TS1/TS2 evidence, configured-baseline/trivial comparisons, KPI movement, redaction checks, promotion-split evaluator evidence when attempted, `champion_review.json`, `champion_pr.md`, and manual `human_decisions/*.json` records. Phase 3 adds the durable report schema and command. |
 
 Preview controls preserve config defaults. Optional CLI flags such as
