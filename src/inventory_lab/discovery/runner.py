@@ -3247,6 +3247,15 @@ def _prompt_candidate_summary(node: RunnerNode) -> dict[str, Any]:
 def _ts1_readiness_limit(discovery_config: DiscoveryConfig) -> str | None:
     if discovery_config.target.scenario != "test_structure_1":
         return None
+    readiness = discovery_config.ts1_readiness
+    if (
+        readiness.claim_mode == "representation_ranking"
+        and readiness.baseline_calibration_ready
+        and readiness.observation_feature_ready
+        and readiness.candidate_visible_state_ready
+        and readiness.validation_tests_passed
+    ):
+        return None
     return (
         "Discovery TS1 results are interface and artifact conformance checks only until "
         "the TS1 (s, S) baseline calibration and candidate-visible pipeline observation "

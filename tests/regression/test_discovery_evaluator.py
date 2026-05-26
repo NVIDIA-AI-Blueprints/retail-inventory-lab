@@ -1019,16 +1019,17 @@ def test_baseline_runtime_hot_path_cpu_compute_is_diagnostic(tmp_path: Path) -> 
     assert gate.budget.runtime_sync_policy == "cpu_diagnostic"
 
 
-def test_ts1_readiness_marks_interface_only_claim_gate() -> None:
+def test_ts1_readiness_marks_human_accepted_ranking_claim_gate() -> None:
     config = load_discovery_config(REPO_ROOT / "configs" / "discovery" / "baseline.yaml")
     gate = next(gate for gate in config.gates if gate.name == "ts1_search_ranking")
 
     readiness = _ts1_readiness(config, gate)
 
     assert readiness["required"] is True
-    assert readiness["claim_scope"] == "interface_only"
-    assert readiness["representation_ranking_claim_allowed"] is False
-    assert readiness["limitation_label"] == "interface_only_ts1_readiness_limitation"
+    assert readiness["claim_scope"] == "representation_ranking"
+    assert readiness["representation_ranking_claim_allowed"] is True
+    assert readiness["limitation_label"] is None
+    assert readiness["ranking_claim_limit"] is None
     assert "baseline_calibration" in readiness["checklist"]
     assert readiness["validation_tests_passed"] is True
 

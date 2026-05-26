@@ -690,7 +690,8 @@ decomposition, runtime/memory, and validation commands.
 
 ## TS1 Readiness Preconditions
 
-Before TS1 ranking can support representation claims:
+TS1 ranking supports representation claims after these readiness items are
+recorded and accepted:
 
 - The TS1 `(s, S)` baseline calibration status must be recorded. The current
   `docs/future-work.md` note says warehouse/DC parameters are simplified and should
@@ -698,25 +699,23 @@ Before TS1 ranking can support representation claims:
 - The candidate-visible observation schema must be explicit. The current
   pipeline observation aggregates away lead-time bucket and inbound-edge
   information, which is a known partial-observability limitation.
-- If these are not resolved before Phase 1 ranking, evaluator output and prompt
-  context must label them as limitations, and Phase 1 tests must prove the chosen
-  observation/action schema is the intended one.
+- If either item is neither resolved nor human accepted, evaluator output and
+  prompt context must label it as a limitation, and Phase 1 tests must prove the
+  chosen observation/action schema is the intended one.
 
-Current posture: TS1 policy-family work before readiness closure is an interface
-and artifact conformance check only. Discovery candidate implementations may load `centralized_mlp`,
-`decentralized_mlp`, and `gnn_policy`, decode `(B, 375)` actions, run smoke
-rollouts, and write conformant score artifacts. It may not make representation
-ranking claims against `(s, S)` until both `docs/future-work.md` items are resolved or
-an explicit human review accepts the remaining limitation.
+Current posture: the baseline-calibration and candidate-visible observation
+readiness items are human accepted for TS1 representation-ranking claims. The
+downstream-demand baseline refinement and richer pipeline-observation work stay
+tracked in `docs/future-work.md`, but they are not active blockers for TS1
+representation-ranking evidence.
 
 The evaluator artifact must include a TS1 readiness checklist with baseline
 calibration status, observation feature choice, candidate-visible state policy,
 and the test result that proves the selected observation/action schema.
-Representation-ranking analysis reports fail closed unless they cite this
-readiness artifact and either `representation_ranking_claim_allowed=true` or the
-explicit `interface_only_ts1_readiness_limitation` label. Promotion packages for
-TS1 neural/trainable candidates remain blocked while the checklist is
-interface-only.
+Representation-ranking analysis reports must cite this readiness artifact with
+`representation_ranking_claim_allowed=true`; otherwise they must carry an
+explicit limitation label and promotion packages for TS1 neural/trainable
+candidates remain blocked.
 
 ## TS2 Stress Target
 

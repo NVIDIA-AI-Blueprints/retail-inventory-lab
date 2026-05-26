@@ -375,7 +375,7 @@ def _render_baseline_comparisons(data: DashboardData) -> html.Div:
 
 
 def _render_ts1_readiness(data: DashboardData) -> html.Div:
-    """Render TS1 readiness limitations when evaluator artifacts provide them."""
+    """Render TS1 readiness status when evaluator artifacts provide it."""
     readiness = data.context.ts1_readiness
     if not readiness:
         return html.Div()

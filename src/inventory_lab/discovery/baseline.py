@@ -405,10 +405,11 @@ def _known_limitations(
     )
     if scenario != "test_structure_1":
         return []
-    return [
-        "TS1 ranking claims remain limited by documented baseline calibration and "
-        "candidate-visible observation readiness constraints.",
-    ]
+    readiness = _ts1_readiness(config, gate)
+    if readiness.get("representation_ranking_claim_allowed") is True:
+        return []
+    limitation = readiness.get("limitation_label") or "ts1_readiness_not_accepted"
+    return [f"TS1 representation-ranking claims are limited by {limitation}."]
 
 
 def _command_record(

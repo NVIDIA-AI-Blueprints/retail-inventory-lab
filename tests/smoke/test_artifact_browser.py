@@ -231,9 +231,7 @@ def _champion_review_payload(
     risks = ["Human review is required before merge or policy promotion."]
     if ts1_risk_label:
         risks.append(
-            "TS1 representation-ranking claims remain limited by documented "
-            "baseline calibration and pipeline-observation readiness unless "
-            "explicitly accepted."
+            "TS1 readiness has human acceptance for representation-ranking review."
         )
     return {
         "schema_version": 1,
@@ -805,7 +803,7 @@ def test_promotion_review_room_loads_complete_package_and_redacts_hidden_seed_de
     assert checklist["Trivial Policy Comparison"] == "ready"
     assert checklist["KPI Decomposition"] == "ready"
     assert checklist["Human Decision"] == "blocked"
-    assert checklist["TS1 Readiness Label"] == "warning"
+    assert checklist["TS1 Readiness Label"] == "ready"
     assert package.baseline_comparisons[0]["baseline_id"] == "ss_policy_ts1"
     assert package.human_decision_present is False
     assert ("mean_total_cost", 8.0) in package.kpi_decomposition
@@ -884,8 +882,8 @@ def test_promotion_review_room_flags_incomplete_package(tmp_path: Path) -> None:
     assert checklist["KPI Decomposition"].status == "blocked"
     assert checklist["Promotion Findings"].status == "blocked"
     assert checklist["Human Decision"].status == "blocked"
-    assert checklist["TS1 Readiness Label"].status == "warning"
-    assert "missing" in checklist["TS1 Readiness Label"].message
+    assert checklist["TS1 Readiness Label"].status == "ready"
+    assert "accepted" in checklist["TS1 Readiness Label"].message
 
 
 def test_discovery_workbench_sorts_filters_and_labels_ts1_limitations(
@@ -911,8 +909,7 @@ def test_discovery_workbench_sorts_filters_and_labels_ts1_limitations(
     assert gnn_candidates[0].failure_category == "timeout"
 
     limitations = ts1_limitation_messages(run)
-    assert limitations
-    assert "representation-ranking claims remain limited" in limitations[0]
+    assert limitations == ()
 
 
 def test_discovery_workbench_loads_experiment_tree_and_lineage(

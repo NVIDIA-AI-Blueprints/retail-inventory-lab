@@ -627,10 +627,10 @@ should cite the relevant pack hash instead of rebuilding context from raw
 The first serious ranking target is TS1 (`test_structure_1`). The
 `baseline_structure` scenario is a cheap smoke diagnostic; TS2 is a scaled
 finalist or stress gate wired as `ts2_scaled_stress` in the default discovery
-config. TS1 representation claims should stay limited until the baseline
-calibration and observation-schema readiness notes in
-[`docs/future-work.md`](docs/future-work.md) are resolved or explicitly accepted
-by human review.
+config. The TS1 baseline-calibration and observation-schema readiness notes in
+[`docs/future-work.md`](docs/future-work.md) are human accepted for
+representation-ranking discovery claims; they remain future-work items, not
+active blockers.
 
 ### Writing up results
 

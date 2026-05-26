@@ -2926,6 +2926,12 @@ def _ts1_readiness(
         readiness.claim_mode == "representation_ranking" and all_preconditions_met
     )
     claim_scope = "representation_ranking" if representation_claim_allowed else "interface_only"
+    ranking_claim_limit = None
+    if not representation_claim_allowed:
+        ranking_claim_limit = (
+            "interface and artifact conformance only until candidate-visible "
+            "pipeline-observation limitations are resolved or explicitly accepted"
+        )
     return {
         "required": True,
         "scenario": scenario,
@@ -2943,10 +2949,7 @@ def _ts1_readiness(
         "require_gpu_runtime_probe_for_promotion": (
             readiness.require_gpu_runtime_probe_for_promotion
         ),
-        "ranking_claim_limit": (
-            "interface and artifact conformance only until candidate-visible "
-            "pipeline-observation limitations are resolved or explicitly accepted"
-        ),
+        "ranking_claim_limit": ranking_claim_limit,
     }
 
 

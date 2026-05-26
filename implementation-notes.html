@@ -29,6 +29,100 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-26 - Discovery plan root-cause review</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the README workflow, repair
+            skill, and <code>PLAN.md</code> mismatch as a planning blocker
+            before implementation. The plan is now the source of truth because
+            <code>discover-readiness.md</code> is not present in the repository.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added high/medium root-cause findings to
+            <code>PLAN.md</code>, tightened Phase 0-4 actions around 10 NN
+            candidates, TS2 pass-through, final report artifacts, and the
+            resolve-vs-repair skill naming decision.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept this as a plan update only; README,
+            skills, workflow code, and tests still need phase implementation.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ran
+            <code>uv run python scripts/check_discovery_docs.py</code> and
+            <code>git diff --check -- PLAN.md</code>; both passed after
+            restoring the required <code>configs/discovery/seeds/</code>
+            reference.
+          </li>
+          <li><strong>Follow-up:</strong> Implement Phase 0 before running the
+            long-running discovery workflow.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-26 - Discovery workflow roadmap reset</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Replaced the completed Discovery Loop
+            Console roadmap in <code>PLAN.md</code> with a new phased
+            development plan derived from <code>discover-readiness.md</code>.
+            The active success contract is a completed 10-NN-candidate TS1
+            workflow, TS2 follow-up for TS1 passers, and an artifact-backed
+            findings report; beating <code>(s,S)</code> remains a reported
+            research objective rather than the skill's binary success condition.
+          </li>
+          <li>
+            <strong>Changes:</strong> Set Phase 0 as the current phase and
+            defined phases for workflow semantics, ten-candidate TS1 wiring,
+            TS2 pass-through evaluation, final reporting, skill integration,
+            and end-to-end validation.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept this as a planning-only update and
+            did not modify README, skills, configs, runner code, or tests in
+            this task.
+          </li>
+          <li>
+            <strong>Validation:</strong> Reviewed the updated
+            <code>PLAN.md</code> content and diff. No tests were run because the
+            request was a docs-only roadmap update.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Execute Phase 0 before changing
+            long-running discovery workflow behavior.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-26 - TS1 readiness human acceptance</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Recorded the human acceptance of the TS1
+            baseline-calibration and observation-schema readiness items in the
+            discovery config so generated evaluator artifacts can support
+            representation-ranking claims.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated TS1 readiness docs, default config,
+            baseline/run summary limitation text, promotion risks, artifact
+            browser readiness messaging, and focused tests so accepted TS1
+            readiness is not treated as an active blocker.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The underlying future-work items remain
+            documented as quality improvements; this change only records their
+            human-accepted status for current TS1 discovery claims.
+          </li>
+          <li>
+            <strong>Validation:</strong> Focused readiness tests and discovery
+            docs checks were run after the update.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-26 - Stable terminal KPI snapshots</h2>
         <ul>
           <li>
@@ -119,10 +213,10 @@
             creation instead of recording an unattended human rejection.
           </li>
           <li>
-            <strong>Tradeoffs:</strong> TS1 interface-only readiness is still a
-            surfaced promotion finding unless the checklist closes or a human
-            accepts the limitation; the workflow now treats that as review
-            material, not an automated accept/reject decision.
+            <strong>Tradeoffs:</strong> At closeout time, TS1 interface-only
+            readiness was still surfaced as review material until checklist
+            closure or human acceptance. This was superseded by the 2026-05-26
+            TS1 readiness human-acceptance entry above.
           </li>
           <li>
             <strong>Validation:</strong> Targeted runner, selector, CLI,
@@ -130,9 +224,8 @@
             execution. Broader validation is recorded in the closeout response.
           </li>
           <li>
-            <strong>Follow-up:</strong> Close the TS1 observation-schema and
-            baseline-readiness limitations before claiming unattended
-            representation-ranking promotion acceptance.
+            <strong>Follow-up:</strong> Superseded by the 2026-05-26 TS1
+            readiness human-acceptance entry above.
           </li>
         </ul>
       </article>

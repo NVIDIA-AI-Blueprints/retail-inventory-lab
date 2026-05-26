@@ -65,6 +65,6 @@ with shape `(B, 375)`.
 ## Discovery Role
 
 TS1 is the default first target for comparing `centralized_mlp`,
-`decentralized_mlp`, and `gnn_policy` candidate families after the TS1 readiness
-checklist closes. Before then, TS1 discovery gates are interface and artifact
-conformance checks only.
+`decentralized_mlp`, and `gnn_policy` candidate families. The TS1 readiness
+checklist is human accepted for representation-ranking claims; baseline and
+observation refinements remain future-work items, not active blockers.

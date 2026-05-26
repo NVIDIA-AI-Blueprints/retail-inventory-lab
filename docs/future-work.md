@@ -66,10 +66,10 @@
 - For a more realistic baseline, warehouse and DC reorder points should sum the demand of all downstream retailers they serve for each SKU, accounting for lead-time accumulation through the tiers.
 - Retailer-level parameters are computed correctly from per-SKU demand in `normal_iid_ts1.yaml`.
 - After tuning, re-run evaluation to compare fill rates and cost decomposition against the current baseline.
-- Until this calibration is complete or explicitly accepted in human review,
-  TS1 discovery artifacts must keep representation-family evidence labeled as
-  `interface_only_ts1_readiness_limitation` rather than a representation-ranking
-  claim.
+- This refinement is human accepted as future work and no longer blocks TS1
+  representation-ranking discovery claims. Discovery artifacts should record the
+  accepted readiness status while continuing to cite this item as a possible
+  future baseline-quality improvement.
 
 ### Observation: Pipeline feature is aggregated, not per-day
 
@@ -107,9 +107,9 @@
 - Also add a benchmark: train PPO with the current aggregated feature vs.
   option (2) on `baseline_structure` and `test_structure_1`, compare cost
   and fill rate. A cleanly winning option is the default going forward.
-- Until the selected observation feature policy is closed or explicitly accepted
-  in human review, TS1 discovery analysis may report interface and artifact
-  conformance only, not representation-ranking superiority.
+- The current aggregated observation feature policy is human accepted for TS1
+  representation-ranking discovery claims. Richer pipeline features remain
+  future work, not an active readiness blocker.
 
 ### Regularization: Reduce PPO overfitting
 - **Reduce update epochs**: `update_epochs` is currently 6. Reducing to 3-4 limits how many gradient steps are taken on the same rollout data — the most common fix for PPO overfitting.

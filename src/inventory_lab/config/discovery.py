@@ -880,17 +880,18 @@ class DiscoveryTs1ReadinessConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    claim_mode: Ts1ClaimMode = "interface_only"
+    claim_mode: Ts1ClaimMode = "representation_ranking"
     baseline_calibration_status: str = (
-        "accepted_for_phase_2: treated as calibrated by human direction; no "
-        "recalibration performed by discovery evaluator"
+        "human_accepted: the current TS1 (s, S) baseline calibration is accepted "
+        "for representation-ranking discovery claims"
     )
-    baseline_calibration_ready: bool = False
+    baseline_calibration_ready: bool = True
     observation_feature_status: str = (
         "pipeline observation aggregates inbound quantity per node/SKU across "
-        "lead-time bucket and inbound edge"
+        "lead-time bucket and inbound edge; this candidate-visible observation "
+        "policy is human accepted for TS1 representation-ranking claims"
     )
-    observation_feature_ready: bool = False
+    observation_feature_ready: bool = True
     candidate_visible_state_policy: str = (
         "candidate sees evaluator observation schema only; simulator state, "
         "transitions, and promotion seeds remain evaluator-owned"
@@ -902,7 +903,7 @@ class DiscoveryTs1ReadinessConfig(BaseModel):
         ]
     )
     validation_tests_passed: bool = True
-    limitation_label: str = "interface_only_ts1_readiness_limitation"
+    limitation_label: str = "human_accepted_ts1_readiness"
     require_gpu_runtime_probe_for_promotion: bool = True
 
     @field_validator(

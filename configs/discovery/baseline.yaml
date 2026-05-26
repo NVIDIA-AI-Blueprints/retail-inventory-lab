@@ -171,17 +171,17 @@ nat:
     - write_trace
 
 ts1_readiness:
-  claim_mode: interface_only
+  claim_mode: representation_ranking
   baseline_calibration_status: >
-    accepted_for_phase_2: treated as calibrated by human direction; warehouse
-    and DC (s, S) parameters still need downstream-demand calibration before
-    representation-ranking claims.
-  baseline_calibration_ready: false
+    human_accepted: the current TS1 (s, S) baseline calibration is accepted for
+    representation-ranking discovery claims. The downstream-demand calibration
+    refinement remains tracked as future work, not as a blocking readiness item.
+  baseline_calibration_ready: true
   observation_feature_status: >
     pipeline observation aggregates inbound quantity per node/SKU across
-    lead-time bucket and inbound edge, matching the documented current
-    interface-only limitation.
-  observation_feature_ready: false
+    lead-time bucket and inbound edge; this candidate-visible observation policy
+    is explicitly human accepted for TS1 representation-ranking claims.
+  observation_feature_ready: true
   candidate_visible_state_policy: >
     candidate sees evaluator observation schema only; simulator state,
     transitions, costs, KPIs, and promotion seeds remain evaluator-owned.
@@ -189,7 +189,7 @@ ts1_readiness:
   validation_tests:
     - uv run python -m pytest tests/performance/test_ts1_structure.py -q
   validation_tests_passed: true
-  limitation_label: interface_only_ts1_readiness_limitation
+  limitation_label: human_accepted_ts1_readiness
   require_gpu_runtime_probe_for_promotion: true
 
 gates:

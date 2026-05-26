@@ -1354,11 +1354,6 @@ def _risks(
     analysis_reports: list[AnalysisReport] | None = None,
 ) -> list[str]:
     risks = ["Human review is required before merge or policy promotion."]
-    if scenario == "test_structure_1":
-        risks.append(
-            "TS1 representation-ranking claims remain limited by documented baseline "
-            "calibration and pipeline-observation readiness unless explicitly accepted."
-        )
     risks.extend(
         finding.message for finding in automated_review.findings if finding.severity == "warning"
     )
