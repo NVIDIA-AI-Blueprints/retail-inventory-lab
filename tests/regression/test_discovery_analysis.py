@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
 import pytest
 import yaml
 
-from inventory_lab.discovery.analysis import run_discover_analyze
+from inventory_lab.discovery.analysis import (
+    generate_final_findings_report,
+    run_discover_analyze,
+)
 from inventory_lab.discovery.artifacts import DiscoveryArtifactStore
 from inventory_lab.discovery.constants import REQUIRED_REVIEW_AGENT_PROFILE
 from inventory_lab.discovery.experiment_tree import ExperimentTreeNode, ExperimentTreeStore
@@ -23,6 +27,10 @@ from inventory_lab.discovery.models import (
     GateResult,
     ReviewRecord,
     SolutionDatabaseRecord,
+    TS2PassThroughCandidateResult,
+    TS2PassThroughManifest,
+    TS2PassThroughResolution,
+    TS2PassThroughResolvedCandidate,
 )
 from inventory_lab.discovery.nat_register import _write_nat_analysis_report_artifacts
 from inventory_lab.discovery.nat_runner import (
@@ -454,6 +462,503 @@ def test_solution_database_index_supersedes_stale_win_status_from_latest_score(
     assert latest["status_superseded_by_score"] is True
     assert "search_win" not in index["status_counts"]
     assert index["status_counts"]["valid_but_worse"] == 1
+
+
+def test_final_findings_report_classifies_completed_no_winner_from_artifacts(
+    tmp_path: Path,
+) -> None:
+    run_dir, config_path = _final_report_run(
+        tmp_path,
+        ts1_status="passed",
+        ts2_status="passed",
+        configured_delta=4.0,
+    )
+
+    result = generate_final_findings_report(config_path, run_dir)
+
+    assert result.report_path.exists()
+    assert result.markdown_path.exists()
+    report = result.report
+    assert report.classification == "completed_no_winner"
+    assert report.summary["target_nn_candidates_satisfied"] is True
+    assert report.summary["completed_nn_candidates"] == 10
+    assert len(report.candidates) == 10
+    assert all(not candidate.beat_configured_ss for candidate in report.candidates)
+    assert all(not candidate.beat_trivial_policy for candidate in report.candidates)
+    assert {report.promotion_package.status} == {"not_applicable"}
+    assert report.redaction_audit.status == "passed"
+    assert "999991" not in result.report_path.read_text(encoding="utf-8")
+
+    for candidate in report.candidates:
+        assert candidate.artifact_refs
+        comparison_kinds = {
+            comparison.comparison_kind for comparison in candidate.baseline_comparisons
+        }
+        assert comparison_kinds == {"configured_ss", "trivial_policy"}
+        assert all(
+            comparison.source_artifact_paths
+            for comparison in candidate.baseline_comparisons
+        )
+        assert all(comparison.source_hashes for comparison in candidate.baseline_comparisons)
+    for ref in report.source_artifact_refs:
+        path = run_dir / ref.path
+        if path.exists() and path.is_file():
+            assert ref.hash and len(ref.hash) == 64
+
+
+def test_final_findings_report_classifies_no_ts2_passers(tmp_path: Path) -> None:
+    run_dir, config_path = _final_report_run(
+        tmp_path,
+        ts1_status="passed",
+        ts2_status="failed",
+        configured_delta=4.0,
+    )
+
+    result = generate_final_findings_report(config_path, run_dir)
+
+    assert result.report.classification == "completed_no_ts2_passers"
+    assert result.report.summary["ts2_counts"]["failed"] == 10
+    assert all(
+        candidate.ts2_status["status"] == "failed" for candidate in result.report.candidates
+    )
+
+
+def test_final_findings_report_classifies_no_ts1_passers(tmp_path: Path) -> None:
+    run_dir, config_path = _final_report_run(
+        tmp_path,
+        ts1_status="failed",
+        ts2_status=None,
+        configured_delta=4.0,
+    )
+
+    result = generate_final_findings_report(config_path, run_dir)
+
+    assert result.report.classification == "completed_no_ts1_passers"
+    assert result.report.summary["ts1_passing_candidates"] == []
+    assert all(
+        candidate.ts2_status["status"] == "not_attempted"
+        for candidate in result.report.candidates
+    )
+
+
+def test_final_findings_report_classifies_blocked_artifact_contract(
+    tmp_path: Path,
+) -> None:
+    run_dir = _analysis_run(tmp_path)
+    config_path = Path(
+        json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))[
+            "discovery_config"
+        ]
+    )
+
+    result = generate_final_findings_report(config_path, run_dir)
+
+    assert result.report.classification == "blocked_artifact_contract"
+    assert result.report.candidates == []
+    assert {blocker["category"] for blocker in result.report.blockers} >= {
+        "missing_candidate_store"
+    }
+
+
+def _final_report_run(
+    tmp_path: Path,
+    *,
+    ts1_status: str,
+    ts2_status: str | None,
+    configured_delta: float,
+) -> tuple[Path, Path]:
+    run_dir = tmp_path / "final_report_run"
+    run_dir.mkdir()
+    config_path = _final_report_discovery_config(tmp_path)
+    run_summary: dict[str, object] = {
+        "schema_version": 1,
+        "discovery_config": str(config_path),
+    }
+    (run_dir / "run_summary.json").write_text(
+        json.dumps(run_summary, indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    for index in range(10):
+        _write_final_report_candidate(
+            run_dir,
+            node_id=f"candidate_nn_{index:02d}",
+            sequence=index,
+            ts1_status=ts1_status,
+            configured_delta=configured_delta,
+        )
+    if ts2_status is not None:
+        manifest = _write_final_report_ts2_manifest(
+            run_dir,
+            config_path=config_path,
+            status=ts2_status,
+            configured_delta=configured_delta,
+        )
+        run_summary["ts2_pass_through"] = {
+            "manifest_path": manifest.artifact_paths["manifest"],
+            "counts": manifest.counts,
+        }
+        (run_dir / "run_summary.json").write_text(
+            json.dumps(run_summary, indent=2, sort_keys=True),
+            encoding="utf-8",
+        )
+    return run_dir, config_path
+
+
+def _final_report_discovery_config(tmp_path: Path) -> Path:
+    search = _seed_bundle(tmp_path, "final_search", "search", True, [101])
+    validation = _seed_bundle(tmp_path, "final_validation", "validation", True, [202])
+    promotion = _seed_bundle(
+        tmp_path,
+        "final_hidden_promotion",
+        "promotion",
+        False,
+        HIDDEN_SEEDS,
+    )
+    return _write_yaml(
+        tmp_path / "discovery_final_report.yaml",
+        {
+            "name": "discovery_final_report_test",
+            "schema_version": 1,
+            "artifact_root": "artifacts/discovery",
+            "target": {
+                "scenario": "test_structure_1",
+                "experiment": "configs/experiments/ts1_experiment.yaml",
+                "primary_metric": "mean_total_cost",
+            },
+            "candidate": {
+                "family": "trainable_policy",
+                "representations": ["centralized_mlp"],
+                "policy_search_representations": ["centralized_mlp"],
+                "implementation_mechanisms": ["trained_checkpoint"],
+                "action_formats": ["raw_representation"],
+                "action_shape": "(B, 375)",
+                "allowed_imports": ["torch"],
+                "mutation_scope": ["candidate_policy", "candidate_config"],
+            },
+            "seeds": {
+                "search": str(search),
+                "validation": str(validation),
+                "promotion": str(promotion),
+                "common_random_numbers": True,
+            },
+            "gates": [
+                {
+                    "name": "ts1_search_ranking",
+                    "kind": "ts1_search_ranking",
+                    "seed_split": "search",
+                    "budget": {"timeout_sec": 5, "memory_bytes": -1, "device": "cpu"},
+                },
+                {
+                    "name": "ts2_scaled_stress",
+                    "kind": "ts2_scaled_ranking",
+                    "seed_split": "search",
+                    "target": {
+                        "scenario": "test_structure_2",
+                        "experiment": "configs/experiments/ts2_smoke_experiment.yaml",
+                        "primary_metric": "mean_total_cost",
+                    },
+                    "budget": {"timeout_sec": 5, "memory_bytes": -1, "device": "cpu"},
+                },
+            ],
+            "workflow": {"target_nn_candidates": 10},
+        },
+    )
+
+
+def _write_final_report_candidate(
+    run_dir: Path,
+    *,
+    node_id: str,
+    sequence: int,
+    ts1_status: str,
+    configured_delta: float,
+) -> None:
+    output = run_dir / "evaluations" / node_id
+    output.mkdir(parents=True, exist_ok=True)
+    training_dir = run_dir / "training" / node_id
+    training_dir.mkdir(parents=True, exist_ok=True)
+    training_config_path = training_dir / "training_experiment_snapshot.yaml"
+    training_curve_path = training_dir / "training_curve.json"
+    training_stage_path = training_dir / "training_stage.json"
+    checkpoint_path = training_dir / "checkpoint.pt"
+    training_config_path.write_text("metadata:\n  name: final-report-fixture\n", encoding="utf-8")
+    training_curve_path.write_text('{"mean_total_cost": [110.0, 104.0]}', encoding="utf-8")
+    training_stage_path.write_text('{"stage": "ts1_ranking_training"}', encoding="utf-8")
+    checkpoint_path.write_bytes(f"checkpoint:{node_id}".encode())
+    checkpoint_hash = hashlib.sha256(checkpoint_path.read_bytes()).hexdigest()
+
+    record = CandidateRecord(
+        candidate_id=f"eval_{node_id}",
+        family="trainable_policy",
+        representation="centralized_mlp",
+        policy_search_representation="centralized_mlp",
+        action_format="raw_representation",
+        implementation_mechanism="trained_checkpoint",
+        hypothesis=f"{node_id} trained checkpoint hypothesis",
+        hashes=CandidateHashes(
+            candidate_code=f"code_hash_{node_id}",
+            candidate_config=f"config_hash_{node_id}",
+            resolved_config=f"resolved_hash_{node_id}",
+        ),
+        mdp_declaration={
+            "state_variables": {"reads": ["inventory", "pipeline"], "changes": []},
+            "decision_variables": {"reads": ["raw_replenishment_actions"], "changes": []},
+            "exogenous_information": {"reads": ["demand", "lead_time"], "changes": []},
+            "transition_function": {"reads": [], "changes": []},
+            "objective_function": {"final_metric": "mean_total_cost", "changes": []},
+        },
+        allowed_imports=["torch"],
+        mutation_scope=["candidate_policy", "candidate_config"],
+        budgets=CandidateBudgets(timeout_sec=5, memory_bytes=-1, device="cpu"),
+        expected_device="cpu",
+        model_class="MLPPolicy",
+        training_config_snapshot=_rel(run_dir, training_config_path),
+        training_config_hash=hashlib.sha256(training_config_path.read_bytes()).hexdigest(),
+        training_evidence_tier="ranking",
+        training_ranking_eligible=True,
+        checkpoint_path=_rel(run_dir, checkpoint_path),
+        checkpoint_hash=checkpoint_hash,
+        prompt_summary="Promotion seed IDs are withheld.",
+        artifact_paths={
+            "training_stage": _rel(run_dir, training_stage_path),
+            "training_curve": _rel(run_dir, training_curve_path),
+            "checkpoint_path": _rel(run_dir, checkpoint_path),
+            "training_config_snapshot": _rel(run_dir, training_config_path),
+        },
+    )
+    record_path = output / "candidate_record.json"
+    record_path.write_text(
+        json.dumps(record.model_dump(mode="json"), indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    failure_category = "timeout" if ts1_status == "failed" else None
+    score = _final_report_score(
+        node_id,
+        status=ts1_status,
+        scenario="test_structure_1",
+        seed_split="search",
+        gate_name="ts1_search_ranking",
+        gate_kind="ts1_search_ranking",
+        configured_delta=configured_delta,
+        score_path=output / "score.json",
+        record_path=record_path,
+        failure_category=failure_category,
+    )
+    score_path = output / "score.json"
+    score_path.write_text(
+        json.dumps(score.model_dump(mode="json"), indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    CandidateStore(run_dir).upsert(
+        RunnerNode(
+            node_id=node_id,
+            sequence=sequence,
+            generation=0,
+            candidate_ref=f"trained_checkpoint:{_rel(run_dir, checkpoint_path)}",
+            discovery_config_path=None,
+            source_kind="trainable",
+            family="trainable_policy",
+            representation="centralized_mlp",
+            policy_search_representation="centralized_mlp",
+            action_format="raw_representation",
+            implementation_mechanism="trained_checkpoint",
+            mutation_kind="seed",
+            parent_ids=[],
+            diversity_key=f"centralized_mlp:{sequence}",
+            hypothesis=f"{node_id} trained checkpoint hypothesis",
+            status=ts1_status,
+            primary_metric=104.0,
+            failure_category=failure_category,
+            evaluator_candidate_id=f"eval_{node_id}",
+            score_path=str(score_path),
+            candidate_record_path=str(record_path),
+            run_dir=str(output),
+            prompt_summary="Promotion seed IDs are withheld.",
+            runtime_sec=1.0,
+            peak_memory_bytes=2048,
+            expected_device="cpu",
+        )
+    )
+
+
+def _write_final_report_ts2_manifest(
+    run_dir: Path,
+    *,
+    config_path: Path,
+    status: str,
+    configured_delta: float,
+) -> TS2PassThroughManifest:
+    store = CandidateStore(run_dir)
+    output_dir = run_dir / "ts2_stress"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    resolved_candidates: list[TS2PassThroughResolvedCandidate] = []
+    candidate_results: list[TS2PassThroughCandidateResult] = []
+    result_paths: dict[str, str] = {}
+    for node in store.nodes:
+        ts2_dir = output_dir / node.node_id
+        ts2_dir.mkdir(parents=True, exist_ok=True)
+        score_path = ts2_dir / "score.json"
+        result_path = ts2_dir / "ts2_pass_through_result.json"
+        failure_category = "timeout" if status == "failed" else None
+        score = _final_report_score(
+            node.node_id,
+            status=status,
+            scenario="test_structure_2",
+            seed_split="validation",
+            gate_name="ts2_scaled_stress",
+            gate_kind="ts2_scaled_ranking",
+            configured_delta=configured_delta,
+            score_path=score_path,
+            record_path=Path(node.candidate_record_path or ""),
+            failure_category=failure_category,
+        )
+        score_path.write_text(
+            json.dumps(score.model_dump(mode="json"), indent=2, sort_keys=True),
+            encoding="utf-8",
+        )
+        resolved_candidates.append(
+            TS2PassThroughResolvedCandidate(
+                node_id=node.node_id,
+                candidate_id=node.evaluator_candidate_id,
+                resolver_status="selected",
+                candidate_ref=node.candidate_ref,
+                candidate_ref_for_cli=node.candidate_ref,
+                source_kind=node.source_kind,
+                family=node.family,
+                representation=node.representation,
+                policy_search_representation=node.policy_search_representation,
+                action_format=node.action_format,
+                implementation_mechanism=node.implementation_mechanism,
+                runner_status=node.status,
+                ts1_score_status="passed",
+                ts1_seed_split="search",
+                ts1_scenario="test_structure_1",
+                primary_metric=node.primary_metric,
+                baseline_comparison_ids=["ss_policy_ts1", "trivial_no_order"],
+                score_path=_rel(run_dir, Path(node.score_path or "")),
+                candidate_record_path=_rel(run_dir, Path(node.candidate_record_path or "")),
+            )
+        )
+        result = TS2PassThroughCandidateResult(
+            node_id=node.node_id,
+            candidate_id=node.evaluator_candidate_id,
+            status=status,
+            gate_name="ts2_scaled_stress",
+            gate_kind="ts2_scaled_ranking",
+            gate_target={"scenario": "test_structure_2"},
+            gate_action_shape="(B, 7740)",
+            candidate_ref=node.candidate_ref,
+            ts1_score_path=_rel(run_dir, Path(node.score_path or "")),
+            ts1_candidate_record_path=_rel(run_dir, Path(node.candidate_record_path or "")),
+            ts2_score_path=_rel(run_dir, score_path),
+            ts2_candidate_record_path=_rel(run_dir, Path(node.candidate_record_path or "")),
+            ts2_run_dir=_rel(run_dir, ts2_dir),
+            primary_metric=104.0,
+            runtime_sec=2.0,
+            peak_memory_bytes=4096,
+        )
+        result_path.write_text(
+            json.dumps(result.model_dump(mode="json"), indent=2, sort_keys=True),
+            encoding="utf-8",
+        )
+        candidate_results.append(result)
+        result_paths[node.node_id] = _rel(run_dir, result_path)
+    manifest = TS2PassThroughManifest(
+        created_at=NOW,
+        discovery_config_path=str(config_path),
+        run_dir=str(run_dir),
+        output_dir=str(output_dir),
+        gate_name="ts2_scaled_stress",
+        gate_kind="ts2_scaled_ranking",
+        gate_target={"scenario": "test_structure_2"},
+        gate_action_shape="(B, 7740)",
+        candidate_store_path="candidate_store.json",
+        resolver=TS2PassThroughResolution(
+            run_dir=str(run_dir),
+            candidate_store_path="candidate_store.json",
+            selected_count=len(candidate_results),
+            excluded_count=0,
+            candidates=resolved_candidates,
+        ),
+        candidate_results=candidate_results,
+        counts={
+            "total": len(candidate_results),
+            "selected_by_resolver": len(candidate_results),
+            "resolver_excluded": 0,
+            "passed": sum(1 for result in candidate_results if result.status == "passed"),
+            "failed": sum(1 for result in candidate_results if result.status == "failed"),
+            "excluded": 0,
+        },
+        redaction_audit={"hidden_promotion_seed_ids_visible": False},
+        artifact_paths={
+            "manifest": "ts2_stress/ts2_pass_through_manifest.json",
+            "candidate_results": result_paths,
+        },
+    )
+    manifest_path = output_dir / "ts2_pass_through_manifest.json"
+    manifest_path.write_text(
+        json.dumps(manifest.model_dump(mode="json"), indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    return manifest
+
+
+def _final_report_score(
+    node_id: str,
+    *,
+    status: str,
+    scenario: str,
+    seed_split: str,
+    gate_name: str,
+    gate_kind: str,
+    configured_delta: float,
+    score_path: Path,
+    record_path: Path,
+    failure_category: str | None,
+) -> DiscoveryScore:
+    return DiscoveryScore(
+        candidate_id=f"eval_{node_id}",
+        status=status,
+        metrics={"mean_total_cost": 104.0, "fill_rate": 0.97},
+        baseline_comparisons=[
+            BaselineComparison(
+                baseline_id="ss_policy_ts1",
+                delta_mean_total_cost=configured_delta,
+                percent_delta_mean_total_cost=configured_delta,
+                common_random_numbers=True,
+            ),
+            BaselineComparison(
+                baseline_id="trivial_no_order",
+                delta_mean_total_cost=configured_delta + 1.0,
+                percent_delta_mean_total_cost=configured_delta + 1.0,
+                common_random_numbers=True,
+            ),
+        ],
+        seed_split=seed_split,
+        scenario=scenario,
+        failure_category=failure_category,
+        failure_reason="fixture failure" if failure_category else None,
+        runtime_sec=1.0,
+        peak_memory_bytes=2048,
+        gates=[
+            GateResult(
+                name=gate_name,
+                runtime_sec=1.0,
+                peak_memory_bytes=2048,
+                status=status,
+                details={"kind": gate_kind},
+            )
+        ],
+        hardware={"device": "cpu", "gpu_name": "not_available_in_unit_test"},
+        artifacts={
+            "score": str(score_path),
+            "candidate_record": str(record_path),
+        },
+    )
+
+
+def _rel(root: Path, path: Path) -> str:
+    return path.relative_to(root).as_posix()
 
 
 def _analysis_run(tmp_path: Path) -> Path:

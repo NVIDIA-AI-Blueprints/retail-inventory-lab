@@ -21,6 +21,7 @@ Commands
 - ``inventory-lab discover-human-decision <run-dir> <candidate-node-id>``
 - ``inventory-lab discover-select-candidate <run-dir>``
 - ``inventory-lab discover-promote <run-dir> <candidate-node-id>``
+- ``inventory-lab discover-final-report <discovery.yaml> <run-dir>``
 - ``inventory-lab artifact-browser [artifact-root] [--port PORT]``
 - ``inventory-lab dashboard <results-dir> [--port PORT]``
 - ``inventory-lab sweep <sweep.yaml>`` (stub)
@@ -113,6 +114,15 @@ ValidationCommandOpt = Annotated[
 PromotionRiskOpt = Annotated[
     list[str] | None,
     typer.Option("--risk", help="Additional known risk to include in the champion PR draft."),
+]
+FinalReportOutputOpt = Annotated[
+    Path | None,
+    typer.Option(
+        "--output",
+        "-o",
+        help="Output directory for final_findings_report.json and final_findings_report.md.",
+        file_okay=False,
+    ),
 ]
 ArtifactRootArg = Annotated[
     Path,
@@ -1271,6 +1281,31 @@ def discover_promote(
         raise
     except Exception as exc:
         _exit_with_error("[red]Discovery promotion failed:[/red]", exc, verbose=verbose)
+
+
+@app.command("discover-final-report")
+def discover_final_report(
+    discovery_yaml: DiscoveryArg,
+    run_dir: DiscoveryRunDirArg,
+    output: FinalReportOutputOpt = None,
+    verbose: VerboseOpt = False,
+) -> None:
+    """Generate the artifact-backed final findings report."""
+    _setup_logging(verbose)
+    from inventory_lab.run import run_discover_final_report
+
+    try:
+        result = run_discover_final_report(
+            discovery_yaml,
+            run_dir,
+            output=output,
+        )
+        console.print(f"[green]Final findings report written:[/green] {result.report_path}")
+        console.print(f"Markdown report: {result.markdown_path}")
+        console.print(f"Classification: {result.report.classification}")
+        console.print(f"Promotion package status: {result.report.promotion_package.status}")
+    except Exception as exc:
+        _exit_with_error("[red]Final findings report failed:[/red]", exc, verbose=verbose)
 
 
 # ---------------------------------------------------------------------------

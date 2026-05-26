@@ -430,8 +430,7 @@ authoritative command sequence; the numbered prose below maps to its
    each TS1 passer, configured `(s, S)` and trivial-policy comparisons, KPI
    movement, hardware/runtime evidence, redaction checks, report
    classification, and promotion-package status if promotion review was
-   attempted. Phase 3 adds the durable report command and schema. Until that
-   command exists, unattended repair automation must treat a missing final
+   attempted. Unattended repair automation must treat a missing final
    findings report as a blocked artifact contract, not as success. Production
    promotion review remains optional and human-gated; never record accepted
    decisions from unattended automation. Commands live under the `# Step 8`
@@ -534,8 +533,9 @@ uv run inventory-lab discover-ts2-pass-through \
   --output artifacts/discovery/ts1_run/ts2_stress
 
 # Step 8: Final findings report contract and optional promotion status evidence.
-# Phase 3 adds the durable final findings report command. Until then, missing
-# final-report artifacts are blocked artifact-contract evidence, not success.
+# The final report is generated from persisted artifacts and records winner,
+# no-winner, no-passer, or blocked classifications without requiring baseline
+# outperformance as a generation precondition.
 
 # Compatibility selector for downstream one-candidate review surfaces only.
 # TS2 pass-through evidence is produced by discover-ts2-pass-through above.
@@ -574,6 +574,12 @@ uv run inventory-lab discover-promote \
   "$DISCOVERY_CANDIDATE_NODE_ID" \
   --nat-workflow-config configs/discovery/nat/promote.yaml \
   --allow-blocked
+
+# Generate the durable artifact-backed final report.
+uv run inventory-lab discover-final-report \
+  configs/discovery/baseline.yaml \
+  artifacts/discovery/ts1_run \
+  --output artifacts/discovery/ts1_run/final_report
 ```
 
 ### Trainable checkpoint tier
@@ -695,7 +701,7 @@ Console workflow tiers:
 | TS1 10-NN step-through | Create TS1 baseline evidence, suggest ideas, plan explicit idea selections, implement selected task packets, train NN candidates, and analyze evaluated candidates. | Ranking-eligible `baseline/baseline_evidence_pack.json`, live `ideas/index.jsonl`, `context/context_pack.json`, task packets, OpenCode/trainable handoff records, evaluator scores, `analysis_evidence/analysis_evidence_pack.json`, and solution memory. Phase 1 adds the exact 10-NN artifact resolver. |
 | TS1 runner | Run or resume the artifact-backed discovery controller with optional explicit overrides. | `candidate_store.json`, `journal.jsonl`, `experiment_tree.json`, `run_summary.json`, and `throughput_summary.json`; UI launch state is provenance only and does not define the 10-NN count. |
 | TS2 pass-through | Run `discover-ts2-pass-through` to evaluate every TS1-passing NN candidate with `ts2_scaled_stress` or record a typed exclusion. | TS2 stress `score.json`, `candidate_record.json`, per-candidate pass-through result records, the aggregate manifest, and resolved configs; TS2 evidence is requested explicitly. |
-| Final report and promotion review | Generate the final findings report, then optionally run held-out promotion, refresh analysis, resolve one promotion-reviewed candidate, build a package, and record an explicit human decision. | Final report classification, TS1/TS2 evidence, configured-baseline/trivial comparisons, KPI movement, redaction checks, promotion-split evaluator evidence when attempted, `champion_review.json`, `champion_pr.md`, and manual `human_decisions/*.json` records. Phase 3 adds the durable report schema and command. |
+| Final report and promotion review | Generate the final findings report, then optionally run held-out promotion, refresh analysis, resolve one promotion-reviewed candidate, build a package, and record an explicit human decision. | Final report classification, TS1/TS2 evidence, configured-baseline/trivial comparisons, KPI movement, redaction checks, promotion-split evaluator evidence when attempted, `champion_review.json`, `champion_pr.md`, and manual `human_decisions/*.json` records. |
 
 Preview controls preserve config defaults. Optional CLI flags such as
 `--max-candidates`, `--max-workers`, `--resume`, and gate overrides are omitted

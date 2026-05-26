@@ -35,6 +35,20 @@ DiscoveryScoreStatus = Literal["passed", "failed"]
 GateStatus = Literal["passed", "failed", "skipped"]
 TS2PassThroughResolverStatus = Literal["selected", "excluded"]
 TS2PassThroughStatus = Literal["passed", "failed", "excluded"]
+FinalReportClassification = Literal[
+    "winner_found",
+    "completed_no_winner",
+    "completed_no_ts1_passers",
+    "completed_no_ts2_passers",
+    "blocked_environment",
+    "blocked_artifact_contract",
+]
+PromotionPackageReportStatus = Literal[
+    "ready",
+    "blocked",
+    "not_applicable",
+    "not_attempted",
+]
 TS2PassThroughExclusionReason = Literal[
     "candidate_ref_missing",
     "candidate_ref_not_artifact_backed",
@@ -600,6 +614,185 @@ class TS2PassThroughManifest(BaseModel):
     counts: dict[str, int]
     redaction_audit: dict[str, Any]
     artifact_paths: dict[str, Any]
+
+
+class FinalReportArtifactRef(BaseModel):
+    """Hash-addressed artifact citation for the final findings report."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: str
+    path: str
+    hash: str | None = None
+    hash_basis: ContextHashBasis | None = "persisted_bytes"
+    candidate_visible: bool = False
+
+    @model_validator(mode="after")
+    def citation_fields_are_valid(self) -> FinalReportArtifactRef:
+        _non_empty_text(self.kind)
+        _relative_artifact_path(self.path, "final_report_artifact_ref.path")
+        if self.hash is not None:
+            _non_empty_text(self.hash)
+            if len(self.hash) != 64 or any(char not in "0123456789abcdef" for char in self.hash):
+                raise ValueError("final report artifact ref hash must be a sha256 hex digest")
+            if self.hash_basis is None:
+                raise ValueError("hash_basis is required when hash is present")
+        return self
+
+
+class FinalReportBaselineComparison(BaseModel):
+    """Reported comparison against configured `(s,S)` or trivial policy baselines."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    baseline_id: str
+    comparison_kind: Literal["configured_ss", "trivial_policy", "other"]
+    delta_mean_total_cost: float
+    percent_delta_mean_total_cost: float
+    common_random_numbers: bool
+    better_than_baseline: bool
+    reason: str | None = None
+    source_artifact_paths: list[str] = Field(default_factory=list)
+    source_hashes: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def comparison_cites_source(self) -> FinalReportBaselineComparison:
+        _non_empty_text(self.baseline_id)
+        if not self.source_artifact_paths:
+            raise ValueError("final report baseline comparisons require artifact paths")
+        for path in self.source_artifact_paths:
+            _relative_artifact_path(path, "baseline_comparison.source_artifact_paths")
+        return self
+
+
+class FinalReportCandidateFinding(BaseModel):
+    """One candidate's artifact-backed final-study finding."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    node_id: str
+    candidate_id: str | None = None
+    source_kind: str
+    family: str
+    representation: str
+    policy_search_representation: str
+    action_format: str
+    implementation_mechanism: str
+    lineage: dict[str, Any] = Field(default_factory=dict)
+    training_status: dict[str, Any] = Field(default_factory=dict)
+    ts1_status: dict[str, Any] = Field(default_factory=dict)
+    ts2_status: dict[str, Any] = Field(default_factory=dict)
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    baseline_comparisons: list[FinalReportBaselineComparison] = Field(default_factory=list)
+    beat_configured_ss: bool = False
+    beat_trivial_policy: bool = False
+    kpi_movement: dict[str, Any] = Field(default_factory=dict)
+    runtime_memory: dict[str, Any] = Field(default_factory=dict)
+    hardware: dict[str, Any] = Field(default_factory=dict)
+    failure_categories: list[str] = Field(default_factory=list)
+    blockers: list[str] = Field(default_factory=list)
+    artifact_refs: list[FinalReportArtifactRef] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def finding_has_citations(self) -> FinalReportCandidateFinding:
+        for value in (
+            self.node_id,
+            self.source_kind,
+            self.family,
+            self.representation,
+            self.policy_search_representation,
+            self.action_format,
+            self.implementation_mechanism,
+        ):
+            _non_empty_text(value)
+        if not self.artifact_refs:
+            raise ValueError("final report candidate findings require artifact citations")
+        return self
+
+
+class FinalReportPromotionPackageStatus(BaseModel):
+    """Report-level status of optional promotion package evidence."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: PromotionPackageReportStatus
+    reason: str
+    candidate_node_id: str | None = None
+    artifact_refs: list[FinalReportArtifactRef] = Field(default_factory=list)
+    blocker_categories: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def promotion_status_reason_is_present(self) -> FinalReportPromotionPackageStatus:
+        _non_empty_text(self.reason)
+        if self.status in {"ready", "blocked"} and not self.artifact_refs:
+            raise ValueError("attempted promotion package statuses require artifact citations")
+        return self
+
+
+class FinalReportRedactionAudit(BaseModel):
+    """Redaction result for report output and source artifacts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["passed", "failed"]
+    hidden_seed_ids_absent: bool
+    credentials_absent: bool
+    hidden_stress_paths_absent: bool
+    scanned_artifact_paths: list[str] = Field(default_factory=list)
+    findings: list[dict[str, Any]] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def redaction_status_matches_flags(self) -> FinalReportRedactionAudit:
+        for path in self.scanned_artifact_paths:
+            _relative_artifact_path(path, "redaction_audit.scanned_artifact_paths")
+        expected = (
+            self.hidden_seed_ids_absent
+            and self.credentials_absent
+            and self.hidden_stress_paths_absent
+        )
+        if (self.status == "passed") != expected:
+            raise ValueError("redaction audit status must match redaction flags")
+        return self
+
+
+class FinalFindingsReport(BaseModel):
+    """Durable artifact-backed closeout report for the 10-NN discovery study."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    artifact_type: Literal["final_findings_report"] = "final_findings_report"
+    report_id: str
+    report_hash: str
+    created_at: str
+    run_dir: str
+    discovery_config_path: str
+    classification: FinalReportClassification
+    summary: dict[str, Any]
+    study_contract: dict[str, Any]
+    candidates: list[FinalReportCandidateFinding] = Field(default_factory=list)
+    promotion_package: FinalReportPromotionPackageStatus
+    redaction_audit: FinalReportRedactionAudit
+    blockers: list[dict[str, Any]] = Field(default_factory=list)
+    source_artifact_refs: list[FinalReportArtifactRef] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def report_is_hash_addressed_and_cited(self) -> FinalFindingsReport:
+        for value in (
+            self.report_id,
+            self.report_hash,
+            self.created_at,
+            self.run_dir,
+            self.discovery_config_path,
+        ):
+            _non_empty_text(value)
+        if len(self.report_hash) != 64 or any(
+            char not in "0123456789abcdef" for char in self.report_hash
+        ):
+            raise ValueError("report_hash must be a sha256 hex digest")
+        if not self.source_artifact_refs:
+            raise ValueError("final findings reports require source artifact citations")
+        return self
 
 
 class BaselineEvidencePack(BaseModel):
@@ -1899,6 +2092,13 @@ __all__ = [
     "EvaluationGateResult",
     "EvidenceSectionType",
     "FailureCategory",
+    "FinalFindingsReport",
+    "FinalReportArtifactRef",
+    "FinalReportBaselineComparison",
+    "FinalReportCandidateFinding",
+    "FinalReportClassification",
+    "FinalReportPromotionPackageStatus",
+    "FinalReportRedactionAudit",
     "GateResult",
     "GateResultStatus",
     "GateStatus",
@@ -1916,6 +2116,7 @@ __all__ = [
     "OpenCodeRunStatus",
     "PromotionEvidenceNode",
     "PromotionFinding",
+    "PromotionPackageReportStatus",
     "PromotionSourceArtifactRef",
     "PromotionStatus",
     "ReviewRecord",

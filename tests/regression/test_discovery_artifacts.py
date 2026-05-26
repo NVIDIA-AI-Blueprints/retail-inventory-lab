@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from inventory_lab.discovery.analysis import generate_final_findings_report
 from inventory_lab.discovery.artifacts import (
     DiscoveryArtifactError,
     DiscoveryArtifactSeedLeakError,
@@ -46,6 +47,7 @@ from inventory_lab.discovery.models import (
     SolutionDatabaseRecord,
 )
 from inventory_lab.discovery.runner import CandidateStore
+from tests.regression.test_discovery_analysis import _analysis_run
 
 NOW = "2026-05-06T00:00:00+00:00"
 
@@ -131,6 +133,38 @@ def _redaction_audit() -> DiscoveryRedactionAudit:
         promotion_per_seed_traces_absent=True,
         scanned_artifact_paths=["ideas/index.jsonl"],
     )
+
+
+def test_final_findings_report_redaction_audit_blocks_leaky_source_artifacts(
+    tmp_path: Path,
+) -> None:
+    run_dir = _analysis_run(tmp_path)
+    summary_path = run_dir / "run_summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    summary["credential_probe"] = "Authorization: Bearer abcdefghijklmnop"
+    summary["hidden_seed_probe"] = "promotion seed 999991"
+    summary["hidden_stress_probe"] = "configs/hidden_stress/private.yaml"
+    summary_path.write_text(
+        json.dumps(summary, indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+
+    result = generate_final_findings_report(Path(summary["discovery_config"]), run_dir)
+
+    assert result.report.classification == "blocked_artifact_contract"
+    assert result.report.redaction_audit.status == "failed"
+    assert result.report.redaction_audit.credentials_absent is False
+    assert result.report.redaction_audit.hidden_seed_ids_absent is False
+    assert result.report.redaction_audit.hidden_stress_paths_absent is False
+    assert {finding["category"] for finding in result.report.redaction_audit.findings} >= {
+        "credential_leak",
+        "hidden_seed_leak",
+        "hidden_path_leak",
+    }
+    serialized = result.report_path.read_text(encoding="utf-8")
+    assert "abcdefghijklmnop" not in serialized
+    assert "999991" not in serialized
+    assert "hidden_stress/private" not in serialized
 
 
 def _consumer_contract(*, citation_field: str) -> DiscoveryConsumerContract:

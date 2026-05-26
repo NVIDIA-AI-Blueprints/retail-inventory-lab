@@ -45,7 +45,7 @@ Use the smallest tier that answers the operational question.
 | TS1 10-NN study | GPU-visible search and training, typically hours per complete study batch. | 10 completed NN candidates with `ts1_search_ranking` and full TS1 training/evaluation evidence. | Planning context must use ranking-eligible baseline evidence and must redact promotion seeds. Phase 1 enforces the count from artifacts rather than `--max-candidates` alone. |
 | Trainable/checkpoint search | GPU training plus evaluator rollout, commonly multi-hour per ranking candidate. | `trainable.ts1_ranking_training` for ranking; `trainable_smoke` only for wiring. | Checkpoint hashes and training config hashes are evidence; training curves alone are not. |
 | TS2 pass-through | Explicit TS2 stress runs after TS1. | Every TS1-passing NN candidate receives TS2 evidence or a typed artifact-backed exclusion. | `discover-ts2-pass-through` requests TS2 explicitly and must not leak hidden promotion seeds or hidden stress details. |
-| Final report and promotion review | Artifact-bound report generation first; optional long-running held-out evaluation for promotion review. | Winner, no-winner, no-TS1-passer, and no-TS2-passer report outcomes; one selected promotion-reviewed candidate only when promotion packaging is attempted. | Hidden held-out summaries only, deterministic package, explicit human review. Phase 3 adds the report schema and command. |
+| Final report and promotion review | Artifact-bound report generation first; optional long-running held-out evaluation for promotion review. | Winner, no-winner, no-TS1-passer, and no-TS2-passer report outcomes; one selected promotion-reviewed candidate only when promotion packaging is attempted. | Hidden held-out summaries only, deterministic package, explicit human review. |
 
 ## Discovery Loop Console Operations
 
@@ -315,9 +315,12 @@ persisted artifacts only. It classifies the run as `winner_found`,
 launch `terminal-error-fix` when the candidate store, score artifacts, TS2
 result or exclusion records, and redaction checks are internally valid.
 
-Phase 3 adds the durable report schema and executable report command. Until
-that exists, a missing final findings report is a blocked artifact contract for
-the repair workflow, not a successful run.
+Generate the durable report with `inventory-lab discover-final-report`. The
+command reads persisted discovery artifacts, cites artifact paths and hashes
+where available, records configured `(s,S)` and trivial-policy comparisons,
+and reports promotion package status as ready, blocked, not applicable, or not
+attempted. Baseline outperformance is reported but is not a precondition for
+report generation.
 
 Promotion review is a separate optional long-running validation target. It uses
 the production hidden promotion seed bundle from
@@ -351,6 +354,11 @@ uv run inventory-lab discover-promote artifacts/discovery/<run_id> \
   "$DISCOVERY_CANDIDATE_NODE_ID" \
   --nat-workflow-config configs/discovery/nat/promote.yaml \
   --allow-blocked
+
+uv run inventory-lab discover-final-report \
+  configs/discovery/baseline.yaml \
+  artifacts/discovery/<run_id> \
+  --output artifacts/discovery/<run_id>/final_report
 
 uv run inventory-lab discover-human-decision \
   artifacts/discovery/<run_id> "$DISCOVERY_CANDIDATE_NODE_ID" \

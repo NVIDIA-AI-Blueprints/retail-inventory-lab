@@ -22,7 +22,8 @@ The implementation namespace is **discovery**:
   journals, logs, and score artifacts.
 - CLI entry points: `inventory-lab discover-evaluate`,
   `inventory-lab discover-run`, `inventory-lab discover-analyze`,
-  `inventory-lab discover-human-decision`, and `inventory-lab discover-promote`.
+  `inventory-lab discover-human-decision`, `inventory-lab discover-promote`,
+  and `inventory-lab discover-final-report`.
 
 AlphaEvolve and ADRS are conceptual references. Historical pre-discovery
 namespace names are not new implementation paths unless a human explicitly
@@ -828,6 +829,15 @@ experiment-tree artifacts. It writes `champion_review.json` and `champion_pr.md`
 `artifacts/discovery/<run_id>/<candidate_id>/`, blocks packages without held-out
 promotion evidence, and redacts hidden promotion seed IDs. The command does not
 approve, merge, or redefine simulator semantics.
+
+`inventory-lab discover-final-report <discovery.yaml> <run-dir>` writes
+`final_report/final_findings_report.json` and a matching markdown summary from
+persisted artifacts only. The report classifies winner, no-winner, no-passer,
+environment-blocked, and artifact-contract-blocked outcomes; cites TS1/TS2
+scores, candidate records, baseline comparisons, runtime/hardware evidence, and
+hashes where files are available; audits hidden seed IDs, hidden stress paths,
+and credential material; and reports promotion package status without requiring
+configured `(s,S)` outperformance.
 
 ## Phase 0 Exit Checklist
 

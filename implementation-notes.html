@@ -122,6 +122,42 @@
       </article>
 
       <article>
+        <h2>2026-05-26 - Phase 3 final findings report</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made final reporting a persisted
+            artifact reader over discovery outputs rather than another
+            evaluator stage. The report records <code>winner_found</code>,
+            no-winner, no-passer, environment-blocked, and artifact-contract
+            classifications without requiring <code>(s,S)</code>
+            outperformance to generate.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added final report models, report
+            generation, the <code>discover-final-report</code> CLI command,
+            promotion package status reporting, redaction audits for hidden
+            seeds, hidden stress paths, and credentials, plus regression tests
+            for no-winner, no-passer, blocked, and promotion-status outcomes.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept the implementation downstream of
+            persisted candidate, TS1, TS2, analysis, solution-memory, and
+            promotion artifacts. Candidate generation, TS1 counting, TS2
+            execution, simulator, graph/config, demand, lead-time, reward,
+            cost, KPI, rollout, and seed semantics were not changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted Phase 3 regression commands
+            pass; finish-phase closeout validation is recorded in the final
+            phase report.
+          </li>
+          <li><strong>Follow-up:</strong> Phase 4 should wire the parent repair
+            skill to require the final report artifact and classify valid
+            no-winner outcomes as completed reports.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-26 - Phase 0 discovery workflow contract</h2>
         <ul>
           <li>

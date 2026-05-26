@@ -35,8 +35,16 @@ from inventory_lab.discovery.models import (
     DiscoveryScore,
     EvaluationGateResult,
     FailureCategory,
+    FinalFindingsReport,
+    FinalReportArtifactRef,
+    FinalReportBaselineComparison,
+    FinalReportCandidateFinding,
+    FinalReportPromotionPackageStatus,
+    FinalReportRedactionAudit,
     ReviewRecord,
     SolutionDatabaseRecord,
+    TS2PassThroughCandidateResult,
+    TS2PassThroughManifest,
 )
 from inventory_lab.discovery.nat_runner import (
     NatWorkflowExecutionResult,
@@ -55,7 +63,33 @@ from inventory_lab.discovery.solution_db import (
 _HIDDEN_SEED_TOKEN = "[hidden_promotion_seed]"
 _HIDDEN_PATH_TOKEN = "[REDACTED_HIDDEN_PATH]"
 _HIDDEN_PATH_MARKERS = ("hidden_promotion", "hidden_stress")
+_CREDENTIAL_TOKEN = "[REDACTED_CREDENTIAL]"
 _SAFE_PATH_RE = re.compile(r"[^0-9A-Za-z._-]+")
+_CREDENTIAL_PATTERNS = (
+    re.compile(
+        r"(?i)\b(api[_-]?key|token|secret|password|credential)\s*[:=]\s*"
+        r"['\"]?([A-Za-z0-9_./+=:-]{8,})"
+    ),
+    re.compile(r"(?i)\bauthorization\s*[:=]\s*bearer\s+[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{12,}"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{12,}"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+)
+_ENVIRONMENT_BLOCKER_MARKERS = (
+    "cuda unavailable",
+    "cuda not available",
+    "gpu unavailable",
+    "gpu visibility",
+    "missing gpu",
+    "inf_key missing",
+    "missing credential",
+    "credential missing",
+    "opencode not found",
+    "opencode unavailable",
+    "nat unavailable",
+    "nvidia inference api",
+)
 _STATIC_FAILURE_CATEGORIES = {
     "static_check_failed",
     "import_failed",
@@ -120,6 +154,17 @@ class DiscoveryAnalysisResult:
 
 
 @dataclass(frozen=True)
+class FinalFindingsReportResult:
+    """Returned by :func:`generate_final_findings_report`."""
+
+    run_dir: Path
+    output_dir: Path
+    report_path: Path
+    markdown_path: Path
+    report: FinalFindingsReport
+
+
+@dataclass(frozen=True)
 class _LoadedCandidateArtifacts:
     node: RunnerNode
     score: DiscoveryScore | None
@@ -130,6 +175,18 @@ class _LoadedCandidateArtifacts:
     experiment_nodes: list[ExperimentTreeNode]
     artifact_paths: dict[str, str]
     blocked_reasons: list[str]
+
+
+@dataclass(frozen=True)
+class _FinalReportCandidateInputs:
+    node: RunnerNode
+    ts1_score: DiscoveryScore | None
+    ts1_score_raw: dict[str, Any] | None
+    candidate_record: CandidateRecord | None
+    ts2_result: TS2PassThroughCandidateResult | None
+    ts2_score: DiscoveryScore | None
+    artifact_refs: list[FinalReportArtifactRef]
+    blockers: list[str]
 
 
 def run_discover_analyze(
@@ -196,6 +253,1197 @@ def run_discover_analyze(
         nat_result=nat_result,
         analysis_evidence=analysis_evidence,
     )
+
+
+def generate_final_findings_report(
+    discovery_config_path: Path,
+    run_dir: Path,
+    *,
+    output: Path | None = None,
+) -> FinalFindingsReportResult:
+    """Generate the durable final 10-NN study report from persisted artifacts.
+
+    The report is a reader over existing discovery artifacts. It does not run
+    evaluators, select candidates, invoke NAT, or change simulator semantics.
+    Missing evidence is represented as a typed blocked classification.
+    """
+    run_dir = Path(run_dir)
+    output_dir = Path(output) if output is not None else run_dir / "final_report"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    created_at = datetime.now(UTC).isoformat()
+    blockers: list[dict[str, Any]] = []
+    source_refs: list[FinalReportArtifactRef] = []
+
+    discovery_config = None
+    try:
+        discovery_config = load_discovery_config(discovery_config_path)
+    except Exception as exc:
+        blockers.append(
+            _report_blocker(
+                "artifact_contract",
+                "invalid_discovery_config",
+                f"{type(exc).__name__}: {exc}",
+                str(discovery_config_path),
+            )
+        )
+
+    hidden_seed_ids = (
+        load_seed_bundle(discovery_config.seeds.promotion).seed_ids
+        if discovery_config is not None
+        else _hidden_promotion_seed_ids(run_dir)
+    )
+
+    for ref in _base_source_refs(run_dir):
+        source_refs.append(ref)
+    candidate_store_path = run_dir / "candidate_store.json"
+    nodes = _load_runner_nodes_for_report(candidate_store_path, blockers=blockers)
+    if not candidate_store_path.exists():
+        source_refs.append(_artifact_ref(run_dir, "candidate_store.json", kind="candidate_store"))
+
+    nn_progress: dict[str, Any] | None = None
+    if discovery_config is not None and nodes:
+        try:
+            from inventory_lab.discovery.runner import build_nn_study_progress
+
+            nn_progress = build_nn_study_progress(
+                discovery_config,
+                nodes,
+                run_dir=run_dir,
+            ).model_dump(mode="json")
+        except Exception as exc:
+            blockers.append(
+                _report_blocker(
+                    "artifact_contract",
+                    "invalid_nn_study_progress",
+                    f"{type(exc).__name__}: {exc}",
+                    "candidate_store.json",
+                )
+            )
+
+    ts2_manifest = _load_ts2_manifest_for_report(run_dir, blockers=blockers)
+    if ts2_manifest is not None:
+        source_refs.extend(_ts2_manifest_source_refs(run_dir, ts2_manifest))
+    elif any(_node_has_ts1_passed_score(run_dir, node) for node in nodes):
+        blockers.append(
+            _report_blocker(
+                "artifact_contract",
+                "missing_ts2_pass_through_manifest",
+                "TS1-passing candidates require TS2 pass-through result or exclusion evidence.",
+                "ts2_stress/ts2_pass_through_manifest.json",
+            )
+        )
+
+    candidate_inputs = [
+        _load_final_report_candidate_inputs(
+            run_dir,
+            node,
+            ts2_result=_ts2_result_for_node(ts2_manifest, node.node_id),
+        )
+        for node in nodes
+    ]
+    candidates = [_candidate_final_finding(run_dir, item) for item in candidate_inputs]
+    for item in candidate_inputs:
+        for blocker in item.blockers:
+            blockers.append(
+                _report_blocker("artifact_contract", blocker, blocker, "candidate_store.json")
+            )
+    for candidate in candidates:
+        source_refs.extend(candidate.artifact_refs)
+
+    source_refs.extend(_analysis_and_solution_refs(run_dir))
+    promotion_package = _final_report_promotion_status(
+        run_dir,
+        candidates=candidates,
+    )
+    source_refs.extend(promotion_package.artifact_refs)
+    source_refs = _dedupe_report_refs(source_refs)
+
+    redaction_audit = _build_final_report_redaction_audit(
+        run_dir,
+        hidden_seed_ids=hidden_seed_ids,
+        source_refs=source_refs,
+    )
+    if redaction_audit.status == "failed":
+        blockers.append(
+            _report_blocker(
+                "artifact_contract",
+                "redaction_audit_failed",
+                (
+                    "One or more source artifacts contained hidden seed, hidden stress, "
+                    "or credential material."
+                ),
+                "final_report/final_findings_report.json",
+            )
+        )
+
+    classification = _final_report_classification(
+        candidates=candidates,
+        ts2_manifest=ts2_manifest,
+        blockers=blockers,
+        redaction_audit=redaction_audit,
+    )
+    summary = _final_report_summary(
+        nodes=nodes,
+        candidates=candidates,
+        ts2_manifest=ts2_manifest,
+        nn_progress=nn_progress,
+        blockers=blockers,
+    )
+    study_contract = _final_report_study_contract(
+        discovery_config_path,
+        discovery_config=discovery_config,
+        nn_progress=nn_progress,
+        ts2_manifest=ts2_manifest,
+    )
+    payload: dict[str, Any] = {
+        "schema_version": 1,
+        "artifact_type": "final_findings_report",
+        "report_id": f"final_findings_{_stable_hash(str(run_dir))[:12]}",
+        "report_hash": "0" * 64,
+        "created_at": created_at,
+        "run_dir": str(run_dir),
+        "discovery_config_path": str(discovery_config_path),
+        "classification": classification,
+        "summary": summary,
+        "study_contract": study_contract,
+        "candidates": [candidate.model_dump(mode="json") for candidate in candidates],
+        "promotion_package": promotion_package.model_dump(mode="json"),
+        "redaction_audit": redaction_audit.model_dump(mode="json"),
+        "blockers": blockers,
+        "source_artifact_refs": [ref.model_dump(mode="json") for ref in source_refs],
+    }
+    payload = _redact_final_report_payload(payload, hidden_seed_ids)
+    payload["report_hash"] = _stable_hash(
+        {key: value for key, value in payload.items() if key != "report_hash"}
+    )
+    report = FinalFindingsReport.model_validate(payload)
+    report_json = json.dumps(report.model_dump(mode="json"), indent=2, sort_keys=True)
+    _assert_no_hidden_detail_leaks(report_json, hidden_seed_ids, artifact_name="final_report")
+    _assert_no_credential_leaks(report_json, artifact_name="final_report")
+    report_path = output_dir / "final_findings_report.json"
+    report_path.write_text(report_json + "\n", encoding="utf-8")
+
+    markdown = _render_final_findings_markdown(report)
+    _assert_no_hidden_detail_leaks(markdown, hidden_seed_ids, artifact_name="final_report.md")
+    _assert_no_credential_leaks(markdown, artifact_name="final_report.md")
+    markdown_path = output_dir / "final_findings_report.md"
+    markdown_path.write_text(markdown, encoding="utf-8")
+
+    return FinalFindingsReportResult(
+        run_dir=run_dir,
+        output_dir=output_dir,
+        report_path=report_path,
+        markdown_path=markdown_path,
+        report=report,
+    )
+
+
+def _load_runner_nodes_for_report(
+    candidate_store_path: Path,
+    *,
+    blockers: list[dict[str, Any]],
+) -> list[RunnerNode]:
+    if not candidate_store_path.exists():
+        blockers.append(
+            _report_blocker(
+                "artifact_contract",
+                "missing_candidate_store",
+                "candidate_store.json is required to regenerate the final findings report.",
+                "candidate_store.json",
+            )
+        )
+        return []
+    try:
+        raw = json.loads(candidate_store_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        blockers.append(
+            _report_blocker(
+                "artifact_contract",
+                "malformed_candidate_store",
+                f"{type(exc).__name__}: {exc}",
+                "candidate_store.json",
+            )
+        )
+        return []
+    if not isinstance(raw, list):
+        blockers.append(
+            _report_blocker(
+                "artifact_contract",
+                "malformed_candidate_store",
+                "candidate_store.json must contain a JSON list.",
+                "candidate_store.json",
+            )
+        )
+        return []
+    nodes: list[RunnerNode] = []
+    for index, item in enumerate(raw):
+        try:
+            nodes.append(RunnerNode.model_validate(item))
+        except ValidationError as exc:
+            blockers.append(
+                _report_blocker(
+                    "artifact_contract",
+                    "invalid_candidate_store_node",
+                    f"candidate_store.json entry {index} failed schema validation: {exc}",
+                    "candidate_store.json",
+                )
+            )
+    return sorted(nodes, key=lambda node: node.sequence)
+
+
+def _load_ts2_manifest_for_report(
+    run_dir: Path,
+    *,
+    blockers: list[dict[str, Any]],
+) -> TS2PassThroughManifest | None:
+    candidates: list[Path] = []
+    summary = _load_json_dict(run_dir / "run_summary.json")
+    if isinstance(summary, Mapping):
+        ts2 = summary.get("ts2_pass_through")
+        if isinstance(ts2, Mapping) and isinstance(ts2.get("manifest_path"), str):
+            candidates.append(_resolve_report_path(run_dir, ts2["manifest_path"]))
+    candidates.append(run_dir / "ts2_stress" / "ts2_pass_through_manifest.json")
+    seen: set[Path] = set()
+    for candidate in candidates:
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        if not candidate.exists():
+            continue
+        try:
+            raw = json.loads(candidate.read_text(encoding="utf-8"))
+            return TS2PassThroughManifest.model_validate(raw)
+        except (OSError, json.JSONDecodeError, ValidationError) as exc:
+            blockers.append(
+                _report_blocker(
+                    "artifact_contract",
+                    "malformed_ts2_pass_through_manifest",
+                    f"{type(exc).__name__}: {exc}",
+                    _run_relative_path(run_dir, candidate),
+                )
+            )
+            return None
+    return None
+
+
+def _load_final_report_candidate_inputs(
+    run_dir: Path,
+    node: RunnerNode,
+    *,
+    ts2_result: TS2PassThroughCandidateResult | None,
+) -> _FinalReportCandidateInputs:
+    blockers: list[str] = []
+    refs = [_artifact_ref(run_dir, "candidate_store.json", kind="candidate_store")]
+    ts1_score_path = _resolve_report_path(run_dir, node.score_path)
+    ts1_score_raw = _load_json_dict_for_report(ts1_score_path, blockers, "ts1_score")
+    ts1_score = _load_model_for_report(ts1_score_path, DiscoveryScore, blockers, "ts1_score")
+    if node.evaluated and ts1_score is None:
+        blockers.append("missing_or_invalid_ts1_score")
+    if node.score_path is not None:
+        refs.append(_artifact_ref(run_dir, node.score_path, kind="ts1_score"))
+    candidate_record_path = _resolve_report_path(run_dir, node.candidate_record_path)
+    candidate_record = _load_model_for_report(
+        candidate_record_path,
+        CandidateRecord,
+        blockers,
+        "candidate_record",
+    )
+    if node.evaluated and candidate_record is None:
+        blockers.append("missing_or_invalid_candidate_record")
+    if node.candidate_record_path is not None:
+        refs.append(_artifact_ref(run_dir, node.candidate_record_path, kind="candidate_record"))
+    if node.run_dir is not None:
+        refs.append(_artifact_ref(run_dir, node.run_dir, kind="evaluation_run_dir"))
+    if ts1_score is not None:
+        refs.extend(_score_artifact_refs(run_dir, ts1_score, prefix="ts1"))
+    if candidate_record is not None:
+        refs.extend(_candidate_record_artifact_refs(run_dir, candidate_record))
+
+    ts2_score = None
+    if ts2_result is not None:
+        refs.extend(_ts2_result_artifact_refs(run_dir, ts2_result))
+        ts2_score = _load_model_for_report(
+            _resolve_report_path(run_dir, ts2_result.ts2_score_path),
+            DiscoveryScore,
+            blockers,
+            "ts2_score",
+        )
+        if ts2_result.status in {"passed", "failed"} and ts2_score is None:
+            blockers.append("missing_or_invalid_ts2_score")
+    return _FinalReportCandidateInputs(
+        node=node,
+        ts1_score=ts1_score,
+        ts1_score_raw=ts1_score_raw,
+        candidate_record=candidate_record,
+        ts2_result=ts2_result,
+        ts2_score=ts2_score,
+        artifact_refs=_dedupe_report_refs(refs),
+        blockers=sorted(dict.fromkeys(blockers)),
+    )
+
+
+def _candidate_final_finding(
+    run_dir: Path,
+    inputs: _FinalReportCandidateInputs,
+) -> FinalReportCandidateFinding:
+    node = inputs.node
+    record = inputs.candidate_record
+    ts1_score = inputs.ts1_score
+    ts2_score = inputs.ts2_score
+    comparisons = [
+        *_final_report_comparisons(run_dir, ts1_score, source_kind="ts1_score"),
+        *_final_report_comparisons(run_dir, ts2_score, source_kind="ts2_score"),
+    ]
+    metrics: dict[str, Any] = {}
+    if ts1_score is not None:
+        metrics["ts1"] = {
+            "status": ts1_score.status,
+            "primary_metric": ts1_score.primary_metric,
+            "values": ts1_score.metrics,
+        }
+    if ts2_score is not None:
+        metrics["ts2"] = {
+            "status": ts2_score.status,
+            "primary_metric": ts2_score.primary_metric,
+            "values": ts2_score.metrics,
+        }
+    failure_categories = [
+        value
+        for value in (
+            node.failure_category,
+            ts1_score.failure_category if ts1_score is not None else None,
+            ts2_score.failure_category if ts2_score is not None else None,
+            (
+                str(inputs.ts2_result.exclusion_reason)
+                if inputs.ts2_result is not None and inputs.ts2_result.exclusion_reason
+                else None
+            ),
+        )
+        if value
+    ]
+    lineage = (
+        record.lineage.model_dump(mode="json")
+        if record is not None
+        else {
+            "parent_ids": node.parent_ids,
+            "mutation_kind": node.mutation_kind,
+            "idea_ids": node.idea_ids,
+            "selector_decision_id": node.selector_decision_id,
+            "combination_plan_id": node.combination_plan_id,
+            "ablation_arm_id": node.ablation_arm_id,
+        }
+    )
+    return FinalReportCandidateFinding(
+        node_id=node.node_id,
+        candidate_id=(
+            ts1_score.candidate_id
+            if ts1_score is not None
+            else record.candidate_id
+            if record is not None
+            else node.evaluator_candidate_id
+        ),
+        source_kind=node.source_kind,
+        family=record.family if record is not None else node.family,
+        representation=record.representation if record is not None else node.representation,
+        policy_search_representation=(
+            record.policy_search_representation
+            if record is not None
+            else node.policy_search_representation
+        ),
+        action_format=record.action_format if record is not None else node.action_format,
+        implementation_mechanism=(
+            record.implementation_mechanism
+            if record is not None
+            else node.implementation_mechanism
+        ),
+        lineage=lineage,
+        training_status=_final_report_training_status(record),
+        ts1_status=_score_status_payload(run_dir, node.score_path, ts1_score),
+        ts2_status=_ts2_status_payload(run_dir, inputs.ts2_result, ts2_score),
+        metrics=metrics,
+        baseline_comparisons=comparisons,
+        beat_configured_ss=any(
+            comparison.comparison_kind == "configured_ss" and comparison.better_than_baseline
+            for comparison in comparisons
+        ),
+        beat_trivial_policy=any(
+            comparison.comparison_kind == "trivial_policy" and comparison.better_than_baseline
+            for comparison in comparisons
+        ),
+        kpi_movement=_final_report_kpi_movement(ts1_score, ts2_score),
+        runtime_memory=_final_report_runtime_memory(node, ts1_score, ts2_score, inputs.ts2_result),
+        hardware=_final_report_hardware(ts1_score, ts2_score),
+        failure_categories=sorted(dict.fromkeys(str(item) for item in failure_categories)),
+        blockers=inputs.blockers,
+        artifact_refs=_dedupe_report_refs(inputs.artifact_refs),
+    )
+
+
+def _final_report_comparisons(
+    run_dir: Path,
+    score: DiscoveryScore | None,
+    *,
+    source_kind: str,
+) -> list[FinalReportBaselineComparison]:
+    if score is None:
+        return []
+    score_path = score.artifacts.get("score")
+    if score_path is None:
+        score_path = "score_payload"
+    ref = _artifact_ref(run_dir, score_path, kind=source_kind)
+    source_hashes = {ref.path: ref.hash} if ref.hash is not None else {}
+    comparisons: list[FinalReportBaselineComparison] = []
+    for comparison in score.baseline_comparisons:
+        comparisons.append(
+            FinalReportBaselineComparison(
+                baseline_id=comparison.baseline_id,
+                comparison_kind=(
+                    "trivial_policy"
+                    if _is_trivial_baseline_id(comparison.baseline_id)
+                    else "configured_ss"
+                ),
+                delta_mean_total_cost=comparison.delta_mean_total_cost,
+                percent_delta_mean_total_cost=comparison.percent_delta_mean_total_cost,
+                common_random_numbers=comparison.common_random_numbers,
+                better_than_baseline=comparison.delta_mean_total_cost < 0.0,
+                reason=comparison.reason,
+                source_artifact_paths=[ref.path],
+                source_hashes=source_hashes,
+            )
+        )
+    return comparisons
+
+
+def _final_report_training_status(record: CandidateRecord | None) -> dict[str, Any]:
+    if record is None:
+        return {"status": "missing_candidate_record"}
+    attempted = bool(
+        record.training_config_snapshot
+        or record.training_config_hash
+        or record.training_evidence_tier
+        or record.checkpoint_path
+        or record.checkpoint_hash
+    )
+    complete = bool(
+        record.training_config_snapshot
+        and record.training_config_hash
+        and record.training_evidence_tier
+        and record.checkpoint_path
+        and record.checkpoint_hash
+        and record.training_ranking_eligible is True
+    )
+    return {
+        "attempted": attempted,
+        "complete": complete,
+        "evidence_tier": record.training_evidence_tier,
+        "ranking_eligible": record.training_ranking_eligible,
+        "training_config_snapshot": record.training_config_snapshot,
+        "training_config_hash": record.training_config_hash,
+        "checkpoint_path": record.checkpoint_path,
+        "checkpoint_hash": record.checkpoint_hash,
+        "implementation_mechanism": record.implementation_mechanism,
+    }
+
+
+def _score_status_payload(
+    run_dir: Path,
+    score_path: str | None,
+    score: DiscoveryScore | None,
+) -> dict[str, Any]:
+    if score is None:
+        return {"status": "missing", "score_path": _relative_path_or_none(run_dir, score_path)}
+    return {
+        "status": score.status,
+        "score_path": _relative_path_or_none(run_dir, score_path),
+        "seed_split": score.seed_split,
+        "scenario": score.scenario,
+        "primary_metric": score.primary_metric,
+        "primary_metric_value": score.metrics.get(score.primary_metric),
+        "failure_category": score.failure_category,
+        "failure_reason": score.failure_reason,
+    }
+
+
+def _ts2_status_payload(
+    run_dir: Path,
+    result: TS2PassThroughCandidateResult | None,
+    score: DiscoveryScore | None,
+) -> dict[str, Any]:
+    if result is None:
+        return {"status": "not_attempted", "reason": "no_ts2_pass_through_result"}
+    payload: dict[str, Any] = {
+        "status": result.status,
+        "gate_name": result.gate_name,
+        "gate_kind": result.gate_kind,
+        "gate_target": result.gate_target,
+        "gate_action_shape": result.gate_action_shape,
+        "ts2_score_path": result.ts2_score_path,
+        "ts2_gate_artifact_path": result.ts2_gate_artifact_path,
+        "exclusion_reason": result.exclusion_reason,
+        "exclusion_message": result.exclusion_message,
+    }
+    if score is not None:
+        payload["primary_metric_value"] = score.metrics.get(score.primary_metric)
+        payload["failure_category"] = score.failure_category
+        payload["failure_reason"] = score.failure_reason
+    return _redact_hidden_details(payload, _hidden_promotion_seed_ids(run_dir))
+
+
+def _final_report_kpi_movement(
+    ts1_score: DiscoveryScore | None,
+    ts2_score: DiscoveryScore | None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {}
+    if ts1_score is not None:
+        payload["ts1"] = _kpi_movement(ts1_score)
+    if ts2_score is not None:
+        payload["ts2"] = _kpi_movement(ts2_score)
+    return payload or {"status": "missing_scores"}
+
+
+def _final_report_runtime_memory(
+    node: RunnerNode,
+    ts1_score: DiscoveryScore | None,
+    ts2_score: DiscoveryScore | None,
+    ts2_result: TS2PassThroughCandidateResult | None,
+) -> dict[str, Any]:
+    return {
+        "runner_runtime_sec": node.runtime_sec,
+        "runner_peak_memory_bytes": node.peak_memory_bytes,
+        "ts1_runtime_sec": ts1_score.runtime_sec if ts1_score is not None else None,
+        "ts1_peak_memory_bytes": ts1_score.peak_memory_bytes if ts1_score is not None else None,
+        "ts2_runtime_sec": (
+            ts2_result.runtime_sec
+            if ts2_result is not None
+            else ts2_score.runtime_sec
+            if ts2_score is not None
+            else None
+        ),
+        "ts2_peak_memory_bytes": (
+            ts2_result.peak_memory_bytes
+            if ts2_result is not None
+            else ts2_score.peak_memory_bytes
+            if ts2_score is not None
+            else None
+        ),
+    }
+
+
+def _final_report_hardware(
+    ts1_score: DiscoveryScore | None,
+    ts2_score: DiscoveryScore | None,
+) -> dict[str, Any]:
+    return {
+        "ts1": ts1_score.hardware if ts1_score is not None else {},
+        "ts2": ts2_score.hardware if ts2_score is not None else {},
+    }
+
+
+def _final_report_classification(
+    *,
+    candidates: list[FinalReportCandidateFinding],
+    ts2_manifest: TS2PassThroughManifest | None,
+    blockers: list[dict[str, Any]],
+    redaction_audit: FinalReportRedactionAudit,
+) -> str:
+    if any(blocker.get("kind") == "environment" for blocker in blockers):
+        return "blocked_environment"
+    if redaction_audit.status == "failed":
+        return "blocked_artifact_contract"
+    artifact_blockers = [
+        blocker for blocker in blockers if blocker.get("kind") == "artifact_contract"
+    ]
+    if artifact_blockers:
+        return "blocked_artifact_contract"
+    ts1_passers = [
+        candidate
+        for candidate in candidates
+        if candidate.ts1_status.get("status") == "passed"
+        and candidate.ts1_status.get("scenario") == "test_structure_1"
+    ]
+    if not ts1_passers:
+        return "completed_no_ts1_passers"
+    if ts2_manifest is not None and ts2_manifest.resolver.selected_count > 0:
+        passed_ts2 = [
+            result for result in ts2_manifest.candidate_results if result.status == "passed"
+        ]
+        if not passed_ts2:
+            return "completed_no_ts2_passers"
+    elif ts2_manifest is not None and ts2_manifest.resolver.selected_count == 0:
+        return "completed_no_ts2_passers"
+    if any(candidate.beat_configured_ss for candidate in candidates):
+        return "winner_found"
+    return "completed_no_winner"
+
+
+def _final_report_summary(
+    *,
+    nodes: list[RunnerNode],
+    candidates: list[FinalReportCandidateFinding],
+    ts2_manifest: TS2PassThroughManifest | None,
+    nn_progress: dict[str, Any] | None,
+    blockers: list[dict[str, Any]],
+) -> dict[str, Any]:
+    evaluated = [node for node in nodes if node.evaluated]
+    return {
+        "candidate_store_count": len(nodes),
+        "evaluated_count": len(evaluated),
+        "passed_count": sum(1 for node in evaluated if node.status == "passed"),
+        "failed_count": sum(1 for node in evaluated if node.status == "failed"),
+        "target_nn_candidates": (
+            nn_progress.get("target_nn_candidates") if nn_progress is not None else 10
+        ),
+        "completed_nn_candidates": (
+            nn_progress.get("completed_count") if nn_progress is not None else None
+        ),
+        "target_nn_candidates_satisfied": (
+            nn_progress.get("target_satisfied") if nn_progress is not None else None
+        ),
+        "ts1_passing_candidates": [
+            candidate.node_id
+            for candidate in candidates
+            if candidate.ts1_status.get("status") == "passed"
+            and candidate.ts1_status.get("scenario") == "test_structure_1"
+        ],
+        "ts2_counts": ts2_manifest.counts if ts2_manifest is not None else None,
+        "winner_candidate_ids": [
+            candidate.node_id for candidate in candidates if candidate.beat_configured_ss
+        ],
+        "blocker_count": len(blockers),
+    }
+
+
+def _final_report_study_contract(
+    discovery_config_path: Path,
+    *,
+    discovery_config: Any | None,
+    nn_progress: dict[str, Any] | None,
+    ts2_manifest: TS2PassThroughManifest | None,
+) -> dict[str, Any]:
+    config_hash = _hash_path(discovery_config_path)
+    return {
+        "target_nn_candidates": 10,
+        "target_nn_candidates_evidence": nn_progress or {},
+        "ts1_first_ranking_target": True,
+        "ts2_pass_through_required_for_ts1_passers": True,
+        "ts2_pass_through_manifest": (
+            ts2_manifest.artifact_paths.get("manifest") if ts2_manifest is not None else None
+        ),
+        "baseline_outperformance_reported_not_required": True,
+        "simulator_semantics_changed": False,
+        "discovery_config_path": str(discovery_config_path),
+        "discovery_config_hash": config_hash,
+        "target": (
+            {
+                "scenario": discovery_config.target.scenario,
+                "experiment": str(discovery_config.target.experiment),
+                "primary_metric": discovery_config.target.primary_metric,
+                "candidate_action_shape": discovery_config.candidate.action_shape,
+            }
+            if discovery_config is not None
+            else {}
+        ),
+    }
+
+
+def _final_report_promotion_status(
+    run_dir: Path,
+    *,
+    candidates: list[FinalReportCandidateFinding],
+) -> FinalReportPromotionPackageStatus:
+    review_paths = sorted(run_dir.glob("*/champion_review.json"))
+    if not review_paths:
+        if any(candidate.beat_configured_ss for candidate in candidates):
+            return FinalReportPromotionPackageStatus(
+                status="not_attempted",
+                reason=(
+                    "At least one candidate beat the configured baseline, but no "
+                    "champion_review.json package was found."
+                ),
+            )
+        return FinalReportPromotionPackageStatus(
+            status="not_applicable",
+            reason=(
+                "No candidate had configured-baseline outperformance requiring "
+                "promotion packaging."
+            ),
+        )
+    from inventory_lab.discovery.promotion import load_champion_promotion_artifact
+
+    blocked: list[FinalReportPromotionPackageStatus] = []
+    for review_path in review_paths:
+        refs = [_artifact_ref(run_dir, review_path, kind="champion_review")]
+        pr_path = review_path.with_name("champion_pr.md")
+        if pr_path.exists():
+            refs.append(_artifact_ref(run_dir, pr_path, kind="champion_pr"))
+        try:
+            artifact = load_champion_promotion_artifact(review_path)
+        except Exception as exc:
+            blocked.append(
+                FinalReportPromotionPackageStatus(
+                    status="blocked",
+                    reason=f"promotion package could not be loaded: {type(exc).__name__}",
+                    artifact_refs=_dedupe_report_refs(refs),
+                    blocker_categories=["malformed_promotion_package"],
+                )
+            )
+            continue
+        if artifact.status == "needs_human_review":
+            return FinalReportPromotionPackageStatus(
+                status="ready",
+                reason="Promotion package is ready for explicit human review.",
+                candidate_node_id=artifact.candidate_node_id,
+                artifact_refs=_dedupe_report_refs(refs),
+                blocker_categories=[],
+            )
+        blocked.append(
+            FinalReportPromotionPackageStatus(
+                status="blocked",
+                reason=(
+                    "Promotion package was generated but deterministic promotion "
+                    "criteria are blocked."
+                ),
+                candidate_node_id=artifact.candidate_node_id,
+                artifact_refs=_dedupe_report_refs(refs),
+                blocker_categories=[finding.category for finding in artifact.blocker_findings],
+            )
+        )
+    if blocked:
+        return blocked[0]
+    return FinalReportPromotionPackageStatus(
+        status="not_attempted",
+        reason="No valid promotion package artifacts were found.",
+    )
+
+
+def _base_source_refs(run_dir: Path) -> list[FinalReportArtifactRef]:
+    refs: list[FinalReportArtifactRef] = []
+    for kind, relative in (
+        ("candidate_store", "candidate_store.json"),
+        ("run_summary", "run_summary.json"),
+        ("throughput_summary", "throughput_summary.json"),
+        ("manifest", "manifest.json"),
+        ("gate_catalog", "discovery_gate_catalog.json"),
+        ("search_controller", "search_controller.json"),
+        ("experiment_tree", "experiment_tree.json"),
+        ("automated_review", "automated_review.json"),
+    ):
+        path = run_dir / relative
+        if path.exists():
+            refs.append(_artifact_ref(run_dir, relative, kind=kind))
+    return refs
+
+
+def _analysis_and_solution_refs(run_dir: Path) -> list[FinalReportArtifactRef]:
+    refs: list[FinalReportArtifactRef] = []
+    for kind, relative in (
+        ("analysis_summary", "analysis_summary.json"),
+        ("analysis_evidence_pack", "analysis_evidence/analysis_evidence_pack.json"),
+        ("solution_database", "solution_database.jsonl"),
+        ("solution_database_index", "solution_database_index.json"),
+    ):
+        if (run_dir / relative).exists():
+            refs.append(_artifact_ref(run_dir, relative, kind=kind))
+    for path in sorted((run_dir / "analysis").glob("*/analysis_report.json")):
+        refs.append(_artifact_ref(run_dir, path, kind="analysis_report"))
+    return refs
+
+
+def _score_artifact_refs(
+    run_dir: Path,
+    score: DiscoveryScore,
+    *,
+    prefix: str,
+) -> list[FinalReportArtifactRef]:
+    refs: list[FinalReportArtifactRef] = []
+    for key, value in sorted(score.artifacts.items()):
+        if isinstance(value, str) and value.strip():
+            refs.append(_artifact_ref(run_dir, value, kind=f"{prefix}_{key}"))
+    return refs
+
+
+def _candidate_record_artifact_refs(
+    run_dir: Path,
+    record: CandidateRecord,
+) -> list[FinalReportArtifactRef]:
+    refs: list[FinalReportArtifactRef] = []
+    for key, value in sorted(record.artifact_paths.items()):
+        if isinstance(value, str) and value.strip():
+            refs.append(_artifact_ref(run_dir, value, kind=f"candidate_{key}"))
+    for kind, value in (
+        ("training_config_snapshot", record.training_config_snapshot),
+        ("checkpoint", record.checkpoint_path),
+    ):
+        if value:
+            refs.append(_artifact_ref(run_dir, value, kind=kind))
+    return refs
+
+
+def _ts2_manifest_source_refs(
+    run_dir: Path,
+    manifest: TS2PassThroughManifest,
+) -> list[FinalReportArtifactRef]:
+    refs: list[FinalReportArtifactRef] = []
+    for kind, value in (
+        ("ts2_pass_through_manifest", manifest.artifact_paths.get("manifest")),
+        ("ts2_pass_through_resolution", manifest.artifact_paths.get("resolution")),
+    ):
+        if isinstance(value, str) and value.strip():
+            refs.append(_artifact_ref(run_dir, value, kind=kind))
+    candidate_results = manifest.artifact_paths.get("candidate_results")
+    if isinstance(candidate_results, Mapping):
+        for node_id, value in sorted(candidate_results.items()):
+            if isinstance(value, str) and value.strip():
+                refs.append(_artifact_ref(run_dir, value, kind=f"ts2_result_{node_id}"))
+    return refs
+
+
+def _ts2_result_artifact_refs(
+    run_dir: Path,
+    result: TS2PassThroughCandidateResult,
+) -> list[FinalReportArtifactRef]:
+    refs: list[FinalReportArtifactRef] = []
+    for kind, value in (
+        ("ts1_score", result.ts1_score_path),
+        ("ts1_candidate_record", result.ts1_candidate_record_path),
+        ("ts2_score", result.ts2_score_path),
+        ("ts2_candidate_record", result.ts2_candidate_record_path),
+        ("ts2_run_dir", result.ts2_run_dir),
+        ("ts2_gate_artifact", result.ts2_gate_artifact_path),
+    ):
+        if value:
+            refs.append(_artifact_ref(run_dir, value, kind=kind))
+    for ref in result.artifact_refs:
+        refs.append(_artifact_ref(run_dir, ref.path, kind=ref.kind))
+    return refs
+
+
+def _ts2_result_for_node(
+    manifest: TS2PassThroughManifest | None,
+    node_id: str,
+) -> TS2PassThroughCandidateResult | None:
+    if manifest is None:
+        return None
+    for result in manifest.candidate_results:
+        if result.node_id == node_id:
+            return result
+    return None
+
+
+def _node_has_ts1_passed_score(run_dir: Path, node: RunnerNode) -> bool:
+    try:
+        score = _load_model(_resolve_report_path(run_dir, node.score_path), DiscoveryScore)
+    except (OSError, json.JSONDecodeError):
+        return False
+    return bool(
+        score is not None
+        and score.status == "passed"
+        and score.scenario == "test_structure_1"
+    )
+
+
+def _build_final_report_redaction_audit(
+    run_dir: Path,
+    *,
+    hidden_seed_ids: Iterable[int],
+    source_refs: list[FinalReportArtifactRef],
+) -> FinalReportRedactionAudit:
+    hidden_seed_absent = True
+    credentials_absent = True
+    hidden_stress_absent = True
+    findings: list[dict[str, Any]] = []
+    scanned: list[str] = []
+    for ref in source_refs:
+        path = run_dir / ref.path
+        if not path.exists() or not path.is_file():
+            continue
+        scanned.append(ref.path)
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            findings.append(
+                {
+                    "path": ref.path,
+                    "category": "unreadable_artifact",
+                    "message": f"{type(exc).__name__}: source artifact could not be scanned",
+                }
+            )
+            hidden_seed_absent = False
+            continue
+        leaked_seeds = find_seed_id_leaks(text, hidden_seed_ids)
+        if leaked_seeds:
+            hidden_seed_absent = False
+            findings.append(
+                {
+                    "path": ref.path,
+                    "category": "hidden_seed_leak",
+                    "count": len(leaked_seeds),
+                }
+            )
+        hidden_markers = [
+            marker
+            for value in _hidden_marker_scan_values(text)
+            for marker in _HIDDEN_PATH_MARKERS
+            if marker in value
+        ]
+        if hidden_markers:
+            hidden_stress_absent = False
+            findings.append(
+                {
+                    "path": ref.path,
+                    "category": "hidden_path_leak",
+                    "count": len(hidden_markers),
+                }
+            )
+        credential_count = _credential_leak_count(text)
+        if credential_count:
+            credentials_absent = False
+            findings.append(
+                {
+                    "path": ref.path,
+                    "category": "credential_leak",
+                    "count": credential_count,
+                }
+            )
+    status = (
+        "passed" if hidden_seed_absent and credentials_absent and hidden_stress_absent else "failed"
+    )
+    return FinalReportRedactionAudit(
+        status=status,
+        hidden_seed_ids_absent=hidden_seed_absent,
+        credentials_absent=credentials_absent,
+        hidden_stress_paths_absent=hidden_stress_absent,
+        scanned_artifact_paths=sorted(dict.fromkeys(scanned)),
+        findings=findings,
+    )
+
+
+def _report_blocker(kind: str, category: str, message: str, artifact_path: str) -> dict[str, Any]:
+    normalized = str(message).lower()
+    resolved_kind = (
+        "environment"
+        if kind == "environment"
+        or any(marker in normalized for marker in _ENVIRONMENT_BLOCKER_MARKERS)
+        else kind
+    )
+    return {
+        "kind": resolved_kind,
+        "category": category,
+        "message": _redact_credentials(str(message)),
+        "artifact_path": artifact_path,
+    }
+
+
+def _artifact_ref(
+    run_dir: Path,
+    raw_path: str | Path | None,
+    *,
+    kind: str,
+    candidate_visible: bool = False,
+) -> FinalReportArtifactRef:
+    path = _resolve_report_path(run_dir, raw_path)
+    relative = _run_relative_path(run_dir, path, raw_path=raw_path)
+    file_hash = _hash_path(path) if path.exists() and path.is_file() else None
+    return FinalReportArtifactRef(
+        kind=kind,
+        path=relative,
+        hash=file_hash if file_hash and len(file_hash) == 64 else None,
+        hash_basis="persisted_bytes" if file_hash else None,
+        candidate_visible=candidate_visible,
+    )
+
+
+def _resolve_report_path(run_dir: Path, raw_path: str | Path | None) -> Path:
+    if raw_path is None:
+        return run_dir / "missing_artifact_ref"
+    raw_text = str(raw_path).strip()
+    if not raw_text:
+        return run_dir / "missing_artifact_ref"
+    path = Path(raw_text)
+    if path.is_absolute():
+        return path
+    direct = run_dir / path
+    if direct.exists():
+        return direct
+    suffix = _legacy_run_suffix(run_dir, raw_text)
+    if suffix is not None:
+        return run_dir / suffix
+    return direct
+
+
+def _run_relative_path(
+    run_dir: Path,
+    path: Path,
+    raw_path: str | Path | None = None,
+) -> str:
+    try:
+        text = path.resolve().relative_to(run_dir.resolve()).as_posix()
+    except (OSError, ValueError):
+        raw_text = "" if raw_path is None else str(raw_path).replace("\\", "/")
+        suffix = _legacy_run_suffix(run_dir, raw_text)
+        if suffix is not None:
+            text = suffix.as_posix()
+        elif raw_text and not Path(raw_text).is_absolute():
+            text = raw_text
+        else:
+            text = f"external/{_safe_path_id(path.name or 'artifact')}"
+    if Path(text).is_absolute() or ".." in Path(text).parts:
+        text = f"invalid_artifact_ref/{_stable_hash(text)[:16]}"
+    return text
+
+
+def _relative_path_or_none(run_dir: Path, raw_path: str | Path | None) -> str | None:
+    if raw_path is None:
+        return None
+    return _run_relative_path(run_dir, _resolve_report_path(run_dir, raw_path), raw_path=raw_path)
+
+
+def _legacy_run_suffix(run_dir: Path, raw_text: str) -> Path | None:
+    parts = [part for part in raw_text.replace("\\", "/").split("/") if part]
+    if run_dir.name not in parts:
+        return None
+    index = parts.index(run_dir.name)
+    suffix = parts[index + 1 :]
+    return Path(*suffix) if suffix else None
+
+
+def _dedupe_report_refs(refs: list[FinalReportArtifactRef]) -> list[FinalReportArtifactRef]:
+    by_key = {(ref.kind, ref.path): ref for ref in refs}
+    return [by_key[key] for key in sorted(by_key)]
+
+
+def _load_json_dict_for_report(
+    path: Path,
+    blockers: list[str],
+    artifact_kind: str,
+) -> dict[str, Any] | None:
+    try:
+        return _load_json_dict(path)
+    except (OSError, json.JSONDecodeError):
+        blockers.append(f"malformed_{artifact_kind}")
+        return None
+
+
+def _load_model_for_report(
+    path: Path,
+    model_type: type[Any],
+    blockers: list[str],
+    artifact_kind: str,
+) -> Any | None:
+    try:
+        raw = _load_json_dict(path)
+    except (OSError, json.JSONDecodeError):
+        blockers.append(f"malformed_{artifact_kind}")
+        return None
+    if raw is None:
+        return None
+    try:
+        return model_type.model_validate(raw)
+    except ValidationError:
+        blockers.append(f"invalid_{artifact_kind}_schema")
+        return None
+
+
+def _redact_final_report_payload(payload: Any, hidden_seed_ids: Iterable[int]) -> Any:
+    return _redact_credentials_in_value(_redact_hidden_values(payload, hidden_seed_ids))
+
+
+def _redact_hidden_values(value: Any, hidden_seed_ids: Iterable[int]) -> Any:
+    hidden = sorted(
+        {int(seed) for seed in hidden_seed_ids},
+        key=lambda seed: len(str(seed)),
+        reverse=True,
+    )
+    if isinstance(value, Mapping):
+        return {key: _redact_hidden_values(item, hidden) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_redact_hidden_values(item, hidden) for item in value]
+    if isinstance(value, tuple):
+        return [_redact_hidden_values(item, hidden) for item in value]
+    if isinstance(value, int) and not isinstance(value, bool):
+        return _HIDDEN_SEED_TOKEN if value in hidden else value
+    if isinstance(value, str):
+        protected_seed_token = "\x00hidden_seed_token\x00"
+        redacted = value.replace(_HIDDEN_SEED_TOKEN, protected_seed_token)
+        for seed in hidden:
+            redacted = redacted.replace(str(seed), protected_seed_token)
+        for marker in _HIDDEN_PATH_MARKERS:
+            redacted = redacted.replace(marker, _HIDDEN_PATH_TOKEN)
+        return redacted.replace(protected_seed_token, _HIDDEN_SEED_TOKEN)
+    return value
+
+
+def _redact_credentials_in_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            _redact_credentials_in_value(key): _redact_credentials_in_value(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_credentials_in_value(item) for item in value]
+    if isinstance(value, tuple):
+        return [_redact_credentials_in_value(item) for item in value]
+    if isinstance(value, str):
+        return _redact_credentials(value)
+    return value
+
+
+def _redact_credentials(text: str) -> str:
+    redacted = text
+    for pattern in _CREDENTIAL_PATTERNS:
+        redacted = pattern.sub(_CREDENTIAL_TOKEN, redacted)
+    return redacted
+
+
+def _credential_leak_count(text: str) -> int:
+    return sum(len(pattern.findall(text)) for pattern in _CREDENTIAL_PATTERNS)
+
+
+def _assert_no_credential_leaks(payload: str, *, artifact_name: str) -> None:
+    count = _credential_leak_count(payload)
+    if count:
+        raise ValueError(f"{artifact_name} leaked credential material")
+
+
+def _render_final_findings_markdown(report: FinalFindingsReport) -> str:
+    lines = [
+        "# Final Findings Report",
+        "",
+        f"- Classification: {report.classification}",
+        f"- Report hash: {report.report_hash}",
+        f"- Candidate count: {report.summary.get('candidate_store_count')}",
+        f"- Completed NN candidates: {report.summary.get('completed_nn_candidates')}",
+        f"- TS2 counts: {report.summary.get('ts2_counts')}",
+        f"- Promotion package status: {report.promotion_package.status}",
+        f"- Redaction audit: {report.redaction_audit.status}",
+        "",
+        "## Candidates",
+    ]
+    for candidate in report.candidates:
+        lines.extend(
+            [
+                f"- {candidate.node_id}: {candidate.ts1_status.get('status')} "
+                f"TS1, {candidate.ts2_status.get('status')} TS2, "
+                f"beat (s,S): {candidate.beat_configured_ss}, "
+                f"beat trivial: {candidate.beat_trivial_policy}",
+            ]
+        )
+    lines.extend(["", "## Blockers"])
+    if report.blockers:
+        lines.extend(
+            f"- {blocker.get('kind')}:{blocker.get('category')} at {blocker.get('artifact_path')}"
+            for blocker in report.blockers
+        )
+    else:
+        lines.append("- none")
+    lines.extend(["", "## Artifact Citations"])
+    lines.extend(
+        f"- {ref.kind}: {ref.path}" + (f" ({ref.hash})" if ref.hash else "")
+        for ref in report.source_artifact_refs
+    )
+    lines.append("")
+    return "\n".join(lines)
+
 
 
 def _write_analysis_artifacts_for_mock(
@@ -1770,14 +3018,39 @@ def _assert_no_hidden_detail_leaks(
         raise ValueError(f"{artifact_name} leaked hidden promotion seed IDs: {leaked_seeds}")
     rendered = payload if isinstance(payload, str) else json.dumps(payload, default=str)
     rendered = rendered.replace(_HIDDEN_SEED_TOKEN, "")
-    leaked_markers = [marker for marker in _HIDDEN_PATH_MARKERS if marker in rendered]
+    leaked_markers = [
+        marker
+        for value in _hidden_marker_scan_values(rendered)
+        for marker in _HIDDEN_PATH_MARKERS
+        if marker in value
+    ]
     if leaked_markers:
         raise ValueError(f"{artifact_name} leaked hidden path markers: {leaked_markers}")
+
+
+def _hidden_marker_scan_values(payload: str) -> list[str]:
+    try:
+        raw = json.loads(payload)
+    except json.JSONDecodeError:
+        return [payload]
+    return list(_iter_string_values(raw))
+
+
+def _iter_string_values(value: Any) -> Iterable[str]:
+    if isinstance(value, Mapping):
+        for item in value.values():
+            yield from _iter_string_values(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _iter_string_values(item)
+    elif isinstance(value, str):
+        yield value
 
 
 __all__ = [
     "DiscoveryAnalysisCandidateResult",
     "DiscoveryAnalysisResult",
     "collect_nat_analysis_result",
+    "generate_final_findings_report",
     "run_discover_analyze",
 ]

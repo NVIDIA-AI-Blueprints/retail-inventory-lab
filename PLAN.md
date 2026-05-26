@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 3 - Final Findings Report
+**Current Phase:** Phase 4 - Workflow Skill Integration And Resume Safety
 
 **Status:** pending
 
-**Next Phase:** Phase 4 - Workflow Skill Integration And Resume Safety
+**Next Phase:** Phase 5 - End-To-End Validation And Operator Runbook
 
 **Approval Gate:** Waiting for parent `implement-whole-plan` coordinator or
-human approval before Phase 3 implementation; Phase 2 checkpoint is ready.
+human approval before Phase 4 implementation; Phase 3 checkpoint is ready.
 
 This roadmap replaces the completed Discovery Loop Console roadmap. Completed
 UI launch work has been removed. The active plan focuses on making
@@ -401,7 +401,7 @@ uv run python -m pytest tests/performance/test_ts1_structure.py tests/performanc
 **Goal:** Add a durable report artifact that summarizes the completed 10-NN
 study and classifies the result without requiring baseline outperformance.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

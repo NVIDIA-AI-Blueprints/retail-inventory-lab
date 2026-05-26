@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from inventory_lab.discovery.analysis import generate_final_findings_report
 from inventory_lab.discovery.experiment_tree import ExperimentTreeNode, ExperimentTreeStore
 from inventory_lab.discovery.models import (
     AnalysisReport,
@@ -264,6 +265,35 @@ def test_allow_blocked_path_keeps_worse_candidate_ineligible_with_deterministic_
     assert all(ref["hash"] and len(ref["hash"]) == 64 for ref in review["source_artifact_refs"])
     with pytest.raises(PromotionEligibilitySelectionError):
         select_promotion_review_candidate(run_dir)
+
+
+def test_final_findings_report_reports_blocked_promotion_package_status(
+    tmp_path: Path,
+) -> None:
+    run_dir, candidate_id = _promotion_run(
+        tmp_path,
+        held_out=True,
+        configured_baseline_delta=12.5,
+    )
+    package = build_champion_promotion_package(
+        run_dir,
+        candidate_node_id=candidate_id,
+        nat_executor=_NoStartNatExecutor(),
+    )
+    config_path = Path(
+        json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))[
+            "discovery_config"
+        ]
+    )
+
+    result = generate_final_findings_report(config_path, run_dir)
+
+    assert package.artifact.status == "blocked"
+    assert result.report.promotion_package.status == "blocked"
+    assert result.report.promotion_package.candidate_node_id == candidate_id
+    assert {
+        ref.kind for ref in result.report.promotion_package.artifact_refs
+    } >= {"champion_review", "champion_pr"}
 
 
 def test_pre_contract_champion_review_is_quarantined_on_load(tmp_path: Path) -> None:

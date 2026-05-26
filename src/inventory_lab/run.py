@@ -1166,6 +1166,22 @@ def run_discover_analyze(
     )
 
 
+def run_discover_final_report(
+    discovery_yaml: Path,
+    run_dir: Path,
+    *,
+    output: str | Path | None = None,
+) -> Any:
+    """Generate the durable final findings report from persisted discovery artifacts."""
+    from inventory_lab.discovery.analysis import generate_final_findings_report
+
+    return generate_final_findings_report(
+        Path(discovery_yaml),
+        Path(run_dir),
+        output=Path(output) if output is not None else None,
+    )
+
+
 def run_discover_human_decision(
     run_dir: Path,
     *,
@@ -1323,6 +1339,7 @@ __all__ = [
     "run_discover_analyze",
     "run_discover_baseline",
     "run_discover_evaluate",
+    "run_discover_final_report",
     "run_discover_human_decision",
     "run_discover_implement_candidate",
     "run_discover_plan_candidates",
