@@ -350,6 +350,39 @@ class TestCostKpis:
         torch.testing.assert_close(kpis["variable_cost"], costs[:, 3])
         torch.testing.assert_close(kpis["shipping_cost"], costs[:, 4])
 
+    def test_state_backed_kpis_survive_state_reset(self, graph):
+        """KPI outputs must snapshot mutable SimState accumulators."""
+        B = 2
+        device = _dev(graph)
+        state = _make_state(B, graph)
+        state.time_step[:] = 5
+        state.cumulative_cost[:] = torch.tensor([11.0, 29.0], device=device)
+        state.cumulative_costs_by_component[:] = torch.tensor(
+            [[1.0, 2.0, 3.0, 4.0, 1.0], [5.0, 6.0, 7.0, 8.0, 3.0]],
+            device=device,
+        )
+        state.cumulative_demand[:] = 13.0
+        state.cumulative_lost_sales[:] = 4.0
+
+        expected_total = state.cumulative_cost.clone()
+        expected_components = state.cumulative_costs_by_component.clone()
+        expected_demand = state.cumulative_demand.clone()
+        expected_lost = state.cumulative_lost_sales.clone()
+        kpis = compute_episode_kpis(state, graph)
+
+        state.reset(torch.ones(B, dtype=torch.bool, device=device))
+
+        torch.testing.assert_close(kpis["total_cost"], expected_total)
+        torch.testing.assert_close(kpis["cost_by_component"], expected_components)
+        torch.testing.assert_close(kpis["holding_cost"], expected_components[:, 0])
+        torch.testing.assert_close(kpis["cumulative_demand_by_node_sku"], expected_demand)
+        torch.testing.assert_close(kpis["cumulative_lost_sales_by_node_sku"], expected_lost)
+        assert kpis["total_cost"].data_ptr() != state.cumulative_cost.data_ptr()
+        assert (
+            kpis["cost_by_component"].data_ptr()
+            != state.cumulative_costs_by_component.data_ptr()
+        )
+
 
 # ---------------------------------------------------------------------------
 # Working capital proxy and inventory turns

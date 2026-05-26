@@ -121,7 +121,10 @@ def _run_distributed(args: argparse.Namespace, command: list[str]) -> int:
         raise RuntimeError("CUDA is not visible to all requested semantic-smoke ranks")
 
     torch.cuda.set_device(local_rank)
-    torch.distributed.init_process_group(backend="nccl")
+    torch.distributed.init_process_group(
+        backend="nccl",
+        device_id=torch.device(f"cuda:{local_rank}"),
+    )
     try:
         result = _distributed_loop(args, command, rank, local_rank, world_size)
         if rank == 0:

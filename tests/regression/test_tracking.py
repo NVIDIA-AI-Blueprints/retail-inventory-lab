@@ -46,7 +46,9 @@ class TestTrackingConfig:
         assert cfg.tensorboard.enabled is True
         assert cfg.tensorboard.log_dir == "runs"
         assert cfg.mlflow.enabled is False
-        assert cfg.mlflow.tracking_uri == "mlruns"
+        # SQLite default — see ``MLflowConfig.tracking_uri`` docstring.
+        # The prior ``mlruns`` filesystem store is deprecated upstream.
+        assert cfg.mlflow.tracking_uri == "sqlite:///mlflow.db"
 
     def test_tensorboard_only(self) -> None:
         cfg = TrackingConfig(

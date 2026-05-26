@@ -29,6 +29,42 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-26 - Stable terminal KPI snapshots</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Fixed the missing TensorBoard
+            <code>reward/mean_cost</code> data at the KPI contract boundary
+            rather than in PPO or TensorBoard. Simulator transition, reward,
+            cost equations, and masked auto-reset semantics are unchanged.
+          </li>
+          <li>
+            <strong>Changes:</strong> <code>compute_episode_kpis</code> now
+            snapshots mutable <code>SimState</code> accumulators before
+            returning terminal KPI tensors. Added regression checks that
+            returned cost and cumulative demand/lost-sales KPIs survive state
+            reset, and that PPO completed-episode/evaluation metrics include
+            nonzero cost values.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The added clones are GPU-to-GPU copies
+            of terminal KPI tensors and run only when episode KPIs are emitted,
+            not on every simulator step. Component cost KPIs are views of the
+            cloned component tensor to avoid extra per-component copies.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted CPU-capable KPI, vector-env,
+            PPO training/evaluation tests passed; touched-file ruff passed.
+            With <code>configs/runtime/compute.yaml</code> set to
+            <code>cuda</code>, real GPU visibility was verified outside the
+            sandbox (<code>nvidia-smi</code>: 8 H100s; PyTorch CUDA:
+            available, 8 devices) and the focused KPI/PPO regressions passed
+            on CPU and CUDA parametrizations.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-26 - Code review fix pass</h2>
         <ul>
           <li>

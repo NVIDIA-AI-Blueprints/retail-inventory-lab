@@ -12,8 +12,11 @@ backends by default via `tracking: configs/tracking/mlflow.yaml`:
 
 - **TensorBoard** is the live monitoring backend. Scalar curves stream to
   `runs/<run_name>/` during training and are scrubbable in real time.
-- **MLflow** is the system of record. Per-run params, metrics, and
-  artifacts land under `mlruns/` relative to the repo root.
+- **MLflow** is the system of record. Per-run params and metrics are stored
+  in a local SQLite database (`mlflow.db` in the repo root); artifacts land
+  under `mlruns/` relative to the repo root. The SQLite default replaced the
+  previous filesystem tracking store, which MLflow deprecated in February
+  2026; both `mlflow.db` and `mlruns/` are gitignored.
 
 Both backends run side-by-side via `CompositeTracker`. A failure in one
 (e.g. MLflow server unreachable) cannot break or slow the other; see
@@ -34,7 +37,7 @@ The startup log will show two enabled backends:
 
 ```
 TensorBoard tracker enabled (log_dir=runs)
-MLflow tracker enabled (uri=mlruns, experiment=inventory-lab)
+MLflow tracker enabled (uri=sqlite:///mlflow.db, experiment=inventory-lab)
 ```
 
 Open the live scalar dashboards in TensorBoard:
@@ -47,7 +50,7 @@ uv run tensorboard --logdir runs
 Browse historical runs, params, and tags in the MLflow UI:
 
 ```bash
-uv run mlflow ui --backend-store-uri ./mlruns
+uv run mlflow ui --backend-store-uri sqlite:///mlflow.db
 # browse http://127.0.0.1:5000
 ```
 
@@ -76,8 +79,8 @@ as the `artifact_location` for newly created experiments. TensorBoard
 
 | Tier | `MLFLOW_TRACKING_URI` | `MLFLOW_ARTIFACT_URI` | Use case |
 | --- | --- | --- | --- |
-| Dev (default, no env vars) | `mlruns` (local file store) | colocated under `mlruns/` | Single-user, ephemeral |
-| Persistent single-machine | `sqlite:///mlflow.db` | e.g. `/var/mlflow/artifacts` | Single-user, durable |
+| Dev (default, no env vars) | `sqlite:///mlflow.db` (local SQLite store) | unset → colocated under `mlruns/` | Single-user, durable single-machine |
+| Persistent shared-disk | `sqlite:///<shared>/mlflow.db` | e.g. `/var/mlflow/artifacts` | Single-host, durable, alternate path |
 | Team-shared | `http://mlflow.<org>.internal:5000` (Postgres-backed) | `s3://…`, `gs://…`, or `azure://…` | Multi-user, system-of-record |
 
 YAML is the default; environment variables override. Set the env vars on
@@ -231,10 +234,16 @@ TensorBoard logging and the local checkpoint/eval JSON writes continue
 unchanged**. Training does not abort and `runs/<name>/` artifacts on
 disk are intact.
 
-To force the local file store explicitly (e.g. while the team server is
-down) re-run with the env var pointed at the local path:
+To force the local SQLite store explicitly (e.g. while the team server is
+down) re-run with the env var pointed at a local SQLAlchemy URI:
 
 ```bash
-MLFLOW_TRACKING_URI=mlruns \
+MLFLOW_TRACKING_URI=sqlite:///mlflow.db \
 uv run inventory-lab train configs/experiments/baseline_experiment.yaml
 ```
+
+Pre-existing `./mlruns/` filesystem tracking data from the deprecated
+file-store backend remains on disk and is still readable by the legacy
+`uv run mlflow ui --backend-store-uri ./mlruns` invocation. MLflow ships
+a migration helper to move that history into a database backend; see
+<https://mlflow.org/docs/latest/self-hosting/migrate-from-file-store>.

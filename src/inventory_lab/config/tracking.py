@@ -36,7 +36,11 @@ class MLflowConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = False
-    tracking_uri: str = "mlruns"
+    # SQLite default: the file store (``./mlruns``) was deprecated by
+    # MLflow in February 2026. Switching the default to a SQLAlchemy
+    # URI silences the upstream FutureWarning and requires no extra
+    # daemon (MLflow auto-creates ``mlflow.db`` in CWD on first use).
+    tracking_uri: str = "sqlite:///mlflow.db"
     artifact_location: str | None = None
     experiment_name: str | None = None
     run_name: str | None = None

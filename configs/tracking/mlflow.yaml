@@ -4,7 +4,14 @@ tensorboard:
 
 mlflow:
   enabled: true
-  tracking_uri: mlruns
+  # SQLite-backed store. The filesystem store (e.g. ``./mlruns``) is
+  # deprecated upstream as of MLflow's February 2026 release; switching
+  # to a database backend silences the FutureWarning and unlocks the
+  # Model Registry features that require a non-file store. SQLite needs
+  # no extra daemon — MLflow auto-creates ``mlflow.db`` (gitignored) on
+  # first use. Operators wanting a remote tracking server still override
+  # via the ``MLFLOW_TRACKING_URI`` env var (see docs/mlflow-instructions.md).
+  tracking_uri: sqlite:///mlflow.db
   experiment_name: inventory-lab
   run_name: null
   tags:

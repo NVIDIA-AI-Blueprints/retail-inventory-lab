@@ -167,11 +167,13 @@ export MLFLOW_TRACKING_URI=http://mlflow.example.internal:5000
 export MLFLOW_ARTIFACT_URI=s3://inventory-lab-mlflow/artifacts
 ```
 
-The default file-backed `mlruns` URI is acceptable for local development and
-single-node smoke tests, but it is not a multi-node production topology unless
-it lives on a shared filesystem. MLflow pins `artifact_location` when an
-experiment is created, so verify the experiment's artifact root before relying
-on an existing experiment name.
+The default local SQLite URI (`sqlite:///mlflow.db`) is acceptable for
+local development and single-node smoke tests, but it is not a multi-node
+production topology: SQLite cannot serve concurrent writers across hosts,
+and the artifact root (`mlruns/`) is node-local unless it lives on a shared
+filesystem. MLflow pins `artifact_location` when an experiment is created,
+so verify the experiment's artifact root before relying on an existing
+experiment name.
 
 ## Common Failure Modes
 

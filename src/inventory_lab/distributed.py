@@ -100,7 +100,17 @@ def init_distributed(device: str) -> DistInfo:
 
     torch.cuda.set_device(local_rank)
     if not dist.is_initialized():
-        dist.init_process_group(backend="nccl")
+        # Bind the process group to this rank's CUDA device so NCCL knows
+        # the rank-to-GPU mapping. Without ``device_id`` PyTorch falls back
+        # to a guess on the first collective (typically ``barrier()``) and
+        # emits ``ProcessGroupNCCL`` "using GPU N to perform barrier as
+        # devices used by this process are currently unknown" warnings on
+        # every rank; the explicit binding also avoids the potential hang
+        # the warning calls out if the guess is wrong.
+        dist.init_process_group(
+            backend="nccl",
+            device_id=torch.device(f"cuda:{local_rank}"),
+        )
 
     _DIST_INFO = DistInfo(
         rank=rank,

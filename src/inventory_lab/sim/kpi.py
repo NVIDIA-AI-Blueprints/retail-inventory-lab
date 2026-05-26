@@ -107,8 +107,11 @@ def compute_episode_kpis(
     # ------------------------------------------------------------------
     # Cost breakdown
     # ------------------------------------------------------------------
-    total_cost = state.cumulative_cost  # (B,)
-    cost_by_component = state.cumulative_costs_by_component  # (B, 5)
+    # Snapshot state-backed accumulators before returning. InventoryVecEnv
+    # may auto-reset completed rows immediately after building info, and these
+    # KPI tensors must remain stable for downstream trainer/evaluator logging.
+    total_cost = state.cumulative_cost.clone()  # (B,)
+    cost_by_component = state.cumulative_costs_by_component.clone()  # (B, 5)
 
     # ------------------------------------------------------------------
     # Working capital proxy and inventory turns
@@ -142,8 +145,8 @@ def compute_episode_kpis(
         "fill_rate": fill_rate,  # (B,)
         "fill_rate_by_node_sku": fill_rate_by_node_sku,  # (B, N_ret, K)
         "stockout_rate_by_node_sku": stockout_rate,  # (B, N_ret, K)
-        "cumulative_lost_sales_by_node_sku": state.cumulative_lost_sales,  # (B, N_ret, K)
-        "cumulative_demand_by_node_sku": state.cumulative_demand,  # (B, N_ret, K)
+        "cumulative_lost_sales_by_node_sku": state.cumulative_lost_sales.clone(),  # (B, N_ret, K)
+        "cumulative_demand_by_node_sku": state.cumulative_demand.clone(),  # (B, N_ret, K)
         "service_level": service_level,  # (B,)
         "total_cost": total_cost,  # (B,)
         "cost_by_component": cost_by_component,  # (B, 5)

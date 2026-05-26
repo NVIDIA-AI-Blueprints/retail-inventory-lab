@@ -738,7 +738,7 @@ tracking layer.
 ```bash
 uv run inventory-lab train configs/experiments/baseline_experiment.yaml
 uv run tensorboard --logdir runs
-uv run mlflow ui --backend-store-uri ./mlruns
+uv run mlflow ui --backend-store-uri sqlite:///mlflow.db
 ```
 
 For team or durable tracking backends:

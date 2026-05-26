@@ -708,8 +708,13 @@ class TestTrainingCycle:
                 assert "mean_episode_return" in m
                 assert "mean_episode_raw_return" in m
                 assert "mean_episode_length" in m
+                assert "mean_total_cost" in m
                 assert m["episodes_completed"] > 0
                 assert m["mean_episode_length"] > 0
+                assert m["mean_total_cost"] > 0.0
+                assert m["mean_episode_raw_return"] == pytest.approx(
+                    -m["mean_total_cost"], rel=1e-5, abs=1e-3
+                )
 
 
 class TestCrossRolloutEpisodeTracking:
@@ -887,6 +892,9 @@ class TestPeriodicEvaluation:
         for m in eval_updates:
             assert "eval_episodes" in m
             assert m["eval_episodes"] >= 2
+            assert "eval_mean_cost" in m
+            assert m["eval_mean_cost"] > 0.0
+            assert m["eval_mean_reward"] < 0.0
 
     def test_eval_disabled_by_default(self, env, policy, ppo_config):
         """When eval_every_updates=0, no eval metrics appear."""

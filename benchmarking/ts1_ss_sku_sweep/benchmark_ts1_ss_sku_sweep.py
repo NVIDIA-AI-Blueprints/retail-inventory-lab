@@ -261,7 +261,10 @@ def _run_distributed_gpu_driver(args: argparse.Namespace) -> int:
         )
 
     torch.cuda.set_device(local_rank)
-    torch.distributed.init_process_group(backend="nccl")
+    torch.distributed.init_process_group(
+        backend="nccl",
+        device_id=torch.device(f"cuda:{local_rank}"),
+    )
     try:
         return _run_distributed_gpu_loop(args, rank, local_rank, world_size)
     finally:
