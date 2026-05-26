@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 1 - Ten-Candidate TS1 Workflow Wiring
+**Current Phase:** Phase 2 - TS2 Pass-Through Evaluation
 
 **Status:** pending
 
-**Next Phase:** Phase 2 - TS2 Pass-Through Evaluation
+**Next Phase:** Phase 3 - Final Findings Report
 
 **Approval Gate:** Waiting for parent `implement-whole-plan` coordinator or
-human approval before Phase 1 implementation; Phase 0 checkpoint is ready.
+human approval before Phase 2 implementation; Phase 1 checkpoint is ready.
 
 This roadmap replaces the completed Discovery Loop Console roadmap. Completed
 UI launch work has been removed. The active plan focuses on making
@@ -222,7 +222,7 @@ uv run python -m pytest tests/smoke/test_cli.py -q
 evaluates exactly 10 NN candidates on TS1 without counting smoke or built-in
 policies toward the target.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

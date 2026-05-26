@@ -11,6 +11,7 @@ Covers:
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -320,10 +321,22 @@ class TestDiscoverRunCommand:
         assert ts1_pack.candidate_context_role == "ts1_search_ranking_baseline_context"
 
     def test_discover_run_passes_automation_overrides(self, tmp_path: Path) -> None:
+        summary_path = tmp_path / "run_summary.json"
+        summary_path.write_text(
+            json.dumps(
+                {
+                    "nn_study_progress": {
+                        "completed_count": 0,
+                        "target_nn_candidates": 10,
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
         with patch("inventory_lab.run.run_discovery_runner") as mock_run:
             mock_run.return_value = SimpleNamespace(
                 nodes=[],
-                summary_path=tmp_path / "run_summary.json",
+                summary_path=summary_path,
             )
             result = runner.invoke(
                 app,

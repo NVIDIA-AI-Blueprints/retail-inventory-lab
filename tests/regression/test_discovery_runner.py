@@ -24,6 +24,8 @@ from inventory_lab.discovery.models import (
     GateResult,
 )
 from inventory_lab.discovery.runner import (
+    CandidateStore,
+    DeterministicSearchController,
     DiversitySelector,
     RunnerNode,
     _write_run_summary,
@@ -32,6 +34,7 @@ from inventory_lab.discovery.runner import (
     build_prompt_context,
     run_discovery_runner,
 )
+from inventory_lab.discovery.seed_visibility import find_seed_id_leaks
 from inventory_lab.discovery.static_scan import scan_candidate_file
 from tests.regression.test_discovery_nat_config import MockNatExecutor
 
@@ -206,6 +209,11 @@ def _fake_baseline_comparisons(sequence: int) -> list[BaselineComparison]:
             common_random_numbers=True,
         )
     ]
+
+
+def _assert_no_hidden_seed_leaks(payload: object, seeds: list[int] | None = None) -> None:
+    hidden_seeds = seeds or [999_991, 999_992]
+    assert find_seed_id_leaks(payload, hidden_seeds) == []
 
 
 class _FakeEvaluator:
@@ -500,8 +508,7 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
         for line in result.journal_path.read_text(encoding="utf-8").splitlines()
     ]
     assert journal_events.count("candidate_evaluated") == 100
-    assert "999991" not in json.dumps(result.prompt_context, sort_keys=True)
-    assert "999992" not in json.dumps(result.prompt_context, sort_keys=True)
+    _assert_no_hidden_seed_leaks(result.prompt_context)
     summary = json.loads(result.summary_path.read_text(encoding="utf-8"))
     assert summary["manifest_path"] == str(result.manifest_path)
     assert summary["gate_catalog_path"] == str(result.gate_catalog_path)
@@ -566,8 +573,7 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert manifest["artifacts"]["context_pack"] == str(result.context_pack_path)
     assert manifest["governance_contract"]["ts1_first_ranking_target"] is True
     assert all("implementation_mechanism" in item for item in manifest["candidates"])
-    assert "999991" not in json.dumps(manifest, sort_keys=True)
-    assert "999992" not in json.dumps(manifest, sort_keys=True)
+    _assert_no_hidden_seed_leaks(manifest)
 
     resumed = run_discovery_runner(
         config,
@@ -655,8 +661,7 @@ def test_runner_search_controller_stops_on_failure_rate_and_redacts_seeds(
     assert controller["stop_decision"]["reason"] == "max_failure_rate_exceeded"
     assert controller["promotion_blocking"]["automated_promotion_gates_blocked"] is True
     assert controller["candidate_decisions"]
-    assert "999991" not in json.dumps(controller, sort_keys=True)
-    assert "999992" not in json.dumps(controller, sort_keys=True)
+    _assert_no_hidden_seed_leaks(controller)
 
     summary = json.loads(result.summary_path.read_text(encoding="utf-8"))
     assert (
@@ -1339,6 +1344,102 @@ def test_nn_study_progress_counts_only_completed_neural_artifacts(tmp_path: Path
     assert by_id[failed_training.node_id].attempted_candidate is True
     assert by_id[failed_training.node_id].failure_category == "nan_or_inf"
     assert "training_failure" in by_id[failed_training.node_id].training_artifact_paths
+
+
+def test_search_controller_stops_from_persisted_nn_target_artifacts(tmp_path: Path) -> None:
+    config = _discovery_config(
+        tmp_path,
+        scenario="test_structure_1",
+        experiment="configs/experiments/ts1_experiment.yaml",
+        action_shape="(B, 375)",
+        candidate={
+            "family": "trainable_policy",
+            "representations": ["centralized_mlp"],
+            "policy_search_representations": ["centralized_mlp"],
+            "implementation_mechanisms": ["trainable_module", "trained_checkpoint"],
+            "action_formats": ["raw_representation"],
+            "action_shape": "(B, 375)",
+            "allowed_imports": ["torch"],
+            "mutation_scope": ["candidate_policy", "candidate_config", "training_config"],
+        },
+    )
+    discovery_config = load_discovery_config(config)
+    run_dir = tmp_path / "nn_target_stop"
+    store = CandidateStore(run_dir, resume=False)
+    for idx in range(10):
+        store.upsert(
+            _write_progress_node(
+                run_dir,
+                sequence=idx,
+                representation="centralized_mlp",
+                source_kind="trainable",
+                implementation_mechanism="trainable_module",
+                status="passed",
+            )
+        )
+    controller = DeterministicSearchController(
+        discovery_config=discovery_config,
+        automation_policy=discovery_config.automation,
+        gate_name=None,
+        gate_execution_mode="cascade",
+        started_at=time.perf_counter(),
+    )
+
+    decision = controller.stop_decision(store)
+
+    assert decision.should_stop is True
+    assert decision.reason == "target_nn_candidates_satisfied"
+    assert decision.completed_nn_candidates == 10
+    assert decision.target_nn_candidates_satisfied is True
+    assert decision.budget_remaining > 0
+
+
+def test_search_controller_reserves_in_flight_nn_target_slot(tmp_path: Path) -> None:
+    config = _discovery_config(
+        tmp_path,
+        scenario="test_structure_1",
+        experiment="configs/experiments/ts1_experiment.yaml",
+        action_shape="(B, 375)",
+        candidate={
+            "family": "trainable_policy",
+            "representations": ["centralized_mlp"],
+            "policy_search_representations": ["centralized_mlp"],
+            "implementation_mechanisms": ["trainable_module", "trained_checkpoint"],
+            "action_formats": ["raw_representation"],
+            "action_shape": "(B, 375)",
+            "allowed_imports": ["torch"],
+            "mutation_scope": ["candidate_policy", "candidate_config", "training_config"],
+        },
+    )
+    discovery_config = load_discovery_config(config)
+    run_dir = tmp_path / "nn_target_scheduled"
+    store = CandidateStore(run_dir, resume=False)
+    for idx in range(9):
+        store.upsert(
+            _write_progress_node(
+                run_dir,
+                sequence=idx,
+                representation="centralized_mlp",
+                source_kind="trainable",
+                implementation_mechanism="trainable_module",
+                status="passed",
+            )
+        )
+    controller = DeterministicSearchController(
+        discovery_config=discovery_config,
+        automation_policy=discovery_config.automation,
+        gate_name=None,
+        gate_execution_mode="cascade",
+        started_at=time.perf_counter(),
+    )
+
+    decision = controller.stop_decision(store, scheduled_count=1)
+
+    assert decision.should_stop is True
+    assert decision.reason == "target_nn_candidates_scheduled"
+    assert decision.completed_nn_candidates == 9
+    assert decision.remaining_nn_candidates == 1
+    assert decision.target_nn_candidates_satisfied is False
 
 
 def test_prompt_context_seed_audit_ignores_metric_digit_substrings(tmp_path: Path) -> None:

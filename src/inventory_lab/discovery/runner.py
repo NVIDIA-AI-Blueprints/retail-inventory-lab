@@ -477,10 +477,22 @@ class DeterministicSearchController:
             store.nodes,
             run_dir=store.root,
         )
+        target_nn_candidates_scheduled = (
+            scheduled_count > 0
+            and nn_study_progress.completed_count < nn_study_progress.target_nn_candidates
+            and nn_study_progress.completed_count + scheduled_count
+            >= nn_study_progress.target_nn_candidates
+        )
         should_stop = False
         reason = "continue"
 
-        if budget_remaining <= 0:
+        if nn_study_progress.target_satisfied:
+            should_stop = True
+            reason = "target_nn_candidates_satisfied"
+        elif target_nn_candidates_scheduled:
+            should_stop = True
+            reason = "target_nn_candidates_scheduled"
+        elif budget_remaining <= 0:
             should_stop = True
             reason = "candidate_budget_reached"
         elif scheduled_count == 0 and self._gate_candidate_pool_exhausted(store):

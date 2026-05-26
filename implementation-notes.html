@@ -29,6 +29,37 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-26 - Phase 1 NN target stop boundary</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the configured
+            <code>workflow.target_nn_candidates</code> contract as a persisted
+            artifact target, not as a synonym for the
+            <code>discover-run --max-candidates</code> budget.
+          </li>
+          <li>
+            <strong>Changes:</strong> The deterministic search controller now
+            stops when 10 completed TS1 neural candidates are already proven by
+            score and candidate-record artifacts, and it reserves an in-flight
+            slot when the next scheduled candidate could satisfy the target.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The stop decision uses conservative
+            in-flight accounting; if a scheduled item later fails or is
+            non-counting, the runner resumes scheduling from persisted
+            artifacts on the next loop instead of assuming success from stdout
+            or chat state.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added runner regressions for persisted
+            target satisfaction and in-flight target-slot reservation; Phase 1
+            validation commands were rerun.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-26 - Promotion-gate pytest unblock</h2>
         <ul>
           <li>
