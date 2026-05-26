@@ -196,6 +196,11 @@ def test_run_discovery_repair_skill_resolves_all_executable_readme_steps() -> No
     assert "Run one resolved step per Shell call" in skill
     assert "Do not chain README steps" in skill
     assert "substitute the literal captured value" in skill
+    assert "discover-trainable-checkpoint" in skill
+    assert "discover-ts2-pass-through" in skill
+    assert "discover-final-report" in skill
+    assert "optional promotion-path" in skill
+    assert "recovery described in Step 3b" in skill
 
 
 def test_discovery_workflow_docs_define_revised_10_nn_success_contract() -> None:
@@ -217,6 +222,11 @@ def test_discovery_workflow_docs_define_revised_10_nn_success_contract() -> None
     assert "TS1 workflow completion is independent of `(s,S)` outperformance" in subsystem
     assert "Success is not \"all README commands exited zero.\"" in skill
     assert "Do not launch `terminal-error-fix` for `completed_no_winner`" in skill
+    assert "optional_promotion_path_unavailable" in skill
+    assert "repair automation continues to" in readme
+    assert "`discover-final-report`" in readme
+    assert "unavailable one-candidate promotion-review selection is not a repairable" in operations
+    assert "One-candidate selector failures on optional promotion" in subsystem
 
     forbidden = [
         "Configured default is 100 candidates",
@@ -268,11 +278,31 @@ def test_discovery_repair_skills_have_long_running_journal_contract() -> None:
     assert "`journal.jsonl`, re-run" in run_skill
     assert "Git is not the resume mechanism" in run_skill
     assert "poll that session until it" in run_skill
+    assert "nn_candidate_count_observed" in run_skill
+    assert "ts1_completion_observed" in run_skill
+    assert "ts2_pass_through_completed" in run_skill
+    assert "final_report_located" in run_skill
+    assert "result_classified" in run_skill
 
     assert "validation_budget" in fix_skill
     assert "do not rerun the parent" in fix_skill
     assert "read only the" in fix_skill
     assert "tool/session limit" in fix_skill
+
+
+def test_run_discovery_repair_skill_handles_optional_promotion_no_winner_path() -> None:
+    skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
+
+    assert "optional one-candidate promotion selection failures" in skill
+    assert "no eligible" in skill
+    assert "TS2 finalist" in skill
+    assert "no promotion-reviewed candidate" in skill
+    assert "continue directly to the mandatory `discover-final-report` step" in skill
+    assert "Do not apply this recovery to `DISCOVERY_TASK_PACKET`" in skill
+    assert "hidden-seed or" in skill
+    assert "credential redaction failures" in skill
+    assert "If it is `winner_found`, `completed_no_winner`" in skill
+    assert "go to Step 6" in skill
 
 
 def test_run_discovery_repair_skill_bounds_sub_agent_usage() -> None:

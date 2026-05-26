@@ -59,6 +59,7 @@ REQUIRED_TOKENS = {
         "completed_no_winner",
         "blocked_artifact_contract",
         "`(s,S)` outperformance is a reported",
+        "repair automation continues to",
     ],
     "docs/config_schema.md": [
         "DiscoveryConfig",
@@ -84,6 +85,7 @@ REQUIRED_TOKENS = {
         "final findings report",
         "completed_no_winner",
         "`(s,S)` outperformance is a required reported metric",
+        "unavailable one-candidate promotion-review selection is not a repairable command",
     ],
     "docs/researcher_ui_contract.md": [
         "baseline/baseline_evidence_pack.json",
@@ -105,6 +107,7 @@ REQUIRED_TOKENS = {
         "final findings report",
         "completed_no_winner",
         "uv run python scripts/check_discovery_docs.py",
+        "they journal NN candidate count",
     ],
     ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md": [
         "## Workflow Outcome Contract",
@@ -115,6 +118,13 @@ REQUIRED_TOKENS = {
         "completed_no_winner",
         "blocked_artifact_contract",
         "Do not launch `terminal-error-fix` for `completed_no_winner`",
+        "nn_candidate_count_observed",
+        "ts1_completion_observed",
+        "ts2_pass_through_completed",
+        "final_report_located",
+        "result_classified",
+        "optional_promotion_path_unavailable",
+        "discover-final-report",
     ],
     ".claude/commands/run-discovery-workflow-and-resolve-errors.md": [
         ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md",

@@ -665,6 +665,12 @@ available; and classify the outcome as `winner_found`,
 `completed_no_ts2_passers`, `blocked_environment`, or
 `blocked_artifact_contract`. No-winner and no-passer classifications are not
 terminal errors when the report proves the workflow completed honestly.
+Parent repair workflows must make that distinction from artifacts, not stdout:
+they journal NN candidate count, TS1 completion, TS2 pass-through completion,
+final report path, result classification, redaction status, and git provenance
+before declaring success. One-candidate selector failures on optional promotion
+review paths may be valid no-winner/no-passer evidence only after the parent
+runs `discover-final-report` and validates a completed report classification.
 
 ## First Target: TS1
 

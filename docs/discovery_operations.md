@@ -322,6 +322,15 @@ and reports promotion package status as ready, blocked, not applicable, or not
 attempted. Baseline outperformance is reported but is not a precondition for
 report generation.
 
+The unattended repair parent journals workflow state under
+`artifacts/discovery/repair_workflows/` and keeps that directory outside the
+run-directory wipe boundary. On success, its operator report includes git
+provenance, artifact-backed candidate count, TS1 status, TS2 pass-through
+status, final report path, result classification, and redaction status. An
+unavailable one-candidate promotion-review selection is not a repairable command
+defect by itself; the parent proceeds to `discover-final-report` and lets the
+report classify no-winner or no-passer outcomes from persisted artifacts.
+
 Promotion review is a separate optional long-running validation target. It uses
 the production hidden promotion seed bundle from
 `configs/discovery/baseline.yaml`, passed promotion-split evidence,

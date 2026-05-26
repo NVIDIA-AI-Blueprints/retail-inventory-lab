@@ -677,6 +677,16 @@ candidate with comparison evidence, but absence of outperformance is not a
 skill failure when the report is complete. Do not use hidden promotion seed IDs
 or hidden stress details in future candidate prompts.
 
+Unattended repair runs persist their parent journal under
+`artifacts/discovery/repair_workflows/`, outside the run directory that is wiped
+between attempts. Their success report must include git provenance, candidate
+count, TS1 status, TS2 status, final report path, result classification, and
+redaction status. If the optional one-candidate promotion-review selector has
+no eligible candidate, repair automation continues to
+`discover-final-report`; valid `completed_no_winner`,
+`completed_no_ts1_passers`, and `completed_no_ts2_passers` classifications do
+not invoke `terminal-error-fix`.
+
 ## Discovery Loop Console
 
 The Dash artifact browser includes a launch-capable Discovery Loop Console for

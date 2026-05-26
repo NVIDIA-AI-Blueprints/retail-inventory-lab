@@ -29,6 +29,42 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-26 - Phase 4 workflow resume safety</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept Phase 4 in the parent repair skill
+            and operator documentation. The workflow success condition remains
+            the artifact-backed final report classification, not command-green
+            output or optional promotion-review selection.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added resume-safe journal events for NN
+            candidate count, TS1 completion, TS2 pass-through completion, final
+            report path, result classification, and optional promotion-path
+            unavailability. The repair skill now proceeds to
+            <code>discover-final-report</code> when a one-candidate promotion
+            selector has no eligible candidate, then classifies valid no-winner
+            or no-passer reports without launching <code>terminal-error-fix</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Did not change simulator, evaluator,
+            seed, graph, candidate generation, TS1 counting, TS2 execution, or
+            final report schema semantics. Real command, schema, artifact,
+            contract, environment, and redaction defects still delegate through
+            the existing repair boundary and restart from a wiped run directory
+            after accepted fixes.
+          </li>
+          <li>
+            <strong>Validation:</strong> Phase 4 targeted documentation,
+            runner, analysis, and governance checks are recorded in the phase
+            closeout report.
+          </li>
+          <li><strong>Follow-up:</strong> Phase 5 owns end-to-end validation and
+            operator runbook evidence for live or externally blocked runs.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-26 - Phase 2 TS2 pass-through resolver</h2>
         <ul>
           <li>

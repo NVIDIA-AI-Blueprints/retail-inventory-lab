@@ -62,9 +62,10 @@ outcomes, not command defects. Launch `terminal-error-fix` only for actual
 command, schema, producer/consumer, artifact-contract, environment, or
 redaction defects.
 
-Phase note: Phase 1 adds artifact-backed 10-NN counting, Phase 2 adds the TS2
-pass-through candidate-set resolver, and Phase 3 adds the durable final report
-command/schema. Until those artifacts exist, this skill must stop as
+The current workflow depends on the Phase 1 artifact-backed 10-NN count, the
+Phase 2 `discover-ts2-pass-through` resolver, and the Phase 3
+`discover-final-report` command/schema. If any of those contracts is absent or
+malformed in the checked-out code, this skill must stop as
 `blocked_artifact_contract` after command execution rather than declaring
 success from zero exit codes alone.
 
@@ -130,6 +131,21 @@ Append concise JSONL events for:
 - `workflow_started`: README block hash, resolved run directory, git preflight.
 - `command_started`: attempt, step index, command hash, log path.
 - `command_finished`: exit code, duration, stdout/stderr tail hashes.
+- `nn_candidate_count_observed`: artifact source, target NN count, completed
+  count, failed-attempt count, non-counting count, and whether the target is
+  satisfied.
+- `ts1_completion_observed`: TS1 artifact source, TS1 status, candidate counts,
+  and blocker summary if TS1 evidence is incomplete.
+- `ts2_pass_through_completed`: manifest path, resolver selected/excluded
+  counts, result counts, and redaction-check status.
+- `final_report_located`: final report path, report hash when available,
+  classification, and redaction-check status.
+- `result_classified`: result classification, success or stop decision, and
+  whether `terminal-error-fix` is forbidden for the classification.
+- `optional_promotion_path_unavailable`: selector or promotion-review command,
+  reason, and next mandatory final-report command when the one-candidate
+  promotion path is unavailable but report generation can still classify the
+  run.
 - `failure_context_emitted`: failure-context path or inline hash.
 - `repair_report_received`: root cause, files changed, validation summary.
 - `parent_gate`: accepted/rejected, reason, git diff summary.
@@ -266,8 +282,9 @@ Use shell-aware parsing, not ad hoc prefix matching:
 3. Join line continuations ending in `\` into one logical command.
 4. Preserve quoted strings and inline Python snippets exactly.
 5. Include durable variable assignments with command substitution, such as
-   `DISCOVERY_TASK_PACKET=$(...)` and
-   `DISCOVERY_FINALIST_CANDIDATE_REF=$(...)`, as executable steps.
+   `DISCOVERY_TASK_PACKET=$(...)`,
+   `DISCOVERY_FINALIST_CANDIDATE_REF=$(...)`, and
+   `DISCOVERY_CANDIDATE_NODE_ID=$(...)`, as executable steps.
 6. Include all `uv run ...` commands, whether the subcommand is
    `inventory-lab`, `python`, or another executable documented in README.
 7. If the parser sees shell control operators inside one logical command
@@ -284,9 +301,10 @@ Allowed durable assignment forms are:
 
 The `DISCOVERY_FINALIST_CANDIDATE_REF` assignment is a current CLI
 compatibility selector only. It does not satisfy the final TS2 pass-through
-contract by itself. Phase 2 must replace or supplement it with a resolver that
-enumerates every TS1-passing NN candidate and records either TS2 evidence or a
-typed artifact-backed exclusion for each one.
+contract by itself. The mandatory pass-through contract is the
+`discover-ts2-pass-through` command, which enumerates every TS1-passing NN
+candidate and records either TS2 evidence or a typed artifact-backed exclusion
+for each one.
 
 Do not add new command-substitution forms implicitly. If README needs another
 dynamic selection, update this skill and its regression tests first.
@@ -299,6 +317,19 @@ commands:
 
 If either command is omitted by resolution, stop and fix the resolver logic
 before executing the workflow.
+
+The current README block must also resolve the loop and report commands
+introduced by the 10-NN workflow phases:
+
+- `uv run inventory-lab discover-run ... --max-candidates 10 ... --resume`
+- `uv run inventory-lab discover-trainable-checkpoint ... --stage ts1_ranking_training`
+- `uv run inventory-lab discover-ts2-pass-through ... --output .../ts2_stress`
+- `uv run inventory-lab discover-final-report ... --output .../final_report`
+
+If any of these commands is missing from the resolved sequence while it is
+present in README, stop and fix the parser. If README itself lacks one of these
+mandatory commands, stop as `blocked_artifact_contract`; do not synthesize a
+replacement command in the parent.
 
 ### `discover-plan-candidates --interactive` adaptation
 
@@ -316,12 +347,13 @@ prompts on stdin for explicit idea selection (`_interactive_idea_ids` in
    without `--idea-id`. NAT will select ideas. If that downstream step then
    fails, the repair loop in Step 4 handles it.
 
-No other commands in the README need adaptation. Run every other resolved step
-verbatim after durable variable substitution, including the standalone
-`uv run python -c ...` inspection commands, the ranking-eligible
-`discover-trainable-checkpoint` command, `--resume` on `discover-run`, and
-`--gate ts2_scaled_stress --single-gate` on the current TS2 compatibility
-evaluation.
+No other commands in the README are rewritten except the optional promotion-path
+recovery described in Step 3b. Run every other resolved step verbatim after
+durable variable substitution, including the standalone `uv run python -c ...`
+inspection commands, the ranking-eligible `discover-trainable-checkpoint`
+command, `--resume` on `discover-run`, the candidate-set
+`discover-ts2-pass-through` resolver, and the mandatory
+`discover-final-report` command.
 
 ### Candidate selection autonomy: centralized-MLP-first rule
 
@@ -449,27 +481,55 @@ For each attempt, run the resolved sequence in order from the repo root:
      `"$DISCOVERY_CANDIDATE_NODE_ID"` before execution. The command recorded in
      the failure envelope must be the exact command as executed after
      substitution.
+- Treat optional one-candidate promotion selection failures as report-recovery
+  candidates, not immediate repair delegation:
+  1. This applies only after the `discover-ts2-pass-through` command has
+     completed and only to `DISCOVERY_FINALIST_CANDIDATE_REF=...`,
+     `DISCOVERY_CANDIDATE_NODE_ID=...`, or README commands that depend solely on
+     a missing `DISCOVERY_CANDIDATE_NODE_ID` value.
+  2. If the failed selector or dependent promotion command indicates no eligible
+     TS2 finalist, no promotion-reviewed candidate, no TS2 passer, no winner, or
+     no promotion package candidate, append `optional_promotion_path_unavailable`
+     and continue directly to the mandatory `discover-final-report` step.
+  3. Do not apply this recovery to `DISCOVERY_TASK_PACKET`, to
+     `discover-ts2-pass-through`, to `discover-final-report`, to hidden-seed or
+     credential redaction failures, to malformed candidate-store/score/TS2
+     artifacts, to missing environment credentials, or to command syntax errors.
+     Those remain real failures and go to Step 4 or Step 7 as appropriate.
+  4. After `discover-final-report` runs, classify the run from the report
+     artifact. If it is `winner_found`, `completed_no_winner`,
+     `completed_no_ts1_passers`, or `completed_no_ts2_passers` with internally
+     valid source artifacts, go to Step 6. If it is `blocked_environment` or
+     `blocked_artifact_contract`, go to Step 7. If report generation itself
+     fails from a concrete command, schema, producer/consumer, artifact-contract,
+     environment, or redaction defect, go to Step 4.
 - After each Shell call, inspect the exit code:
   - Exit code `0` and no fatal stderr: append `command_finished` and continue
     to the next step.
   - Non-zero exit code, timeout, interrupted session, or fatal stderr: append
     `command_finished` with failure metadata and go to Step 4.
 
-If every step in the resolved sequence exits zero in a single attempt, verify
-the final findings report contract before going to Step 6:
+If every mandatory step in the resolved sequence exits zero in a single attempt,
+or if the only skipped steps were optional one-candidate promotion steps covered
+by `optional_promotion_path_unavailable`, verify the final findings report
+contract before going to Step 6:
 
 1. Locate the final report artifact recorded by the README workflow or, after
    Phase 3, by the report-generation command output. It must be under the
    resolved run directory or another documented discovery artifact root.
-2. Confirm the report contains a result classification, 10-NN TS1 study status,
-   TS2 pass-through status for every TS1-passing NN candidate or typed
-   exclusions, configured `(s, S)` and trivial-policy comparison summaries,
-   artifact citations, hashes where available, hardware/runtime evidence, and
-   redaction-check status.
-3. If the report classification is `winner_found`, `completed_no_winner`,
+2. Load `final_findings_report.json` and confirm it contains a result
+   classification, 10-NN TS1 study status, TS2 pass-through status for every
+   TS1-passing NN candidate or typed exclusions, configured `(s, S)` and
+   trivial-policy comparison summaries, artifact citations, hashes where
+   available, hardware/runtime evidence, and redaction-check status.
+3. Append `nn_candidate_count_observed`, `ts1_completion_observed`,
+   `ts2_pass_through_completed`, `final_report_located`, and
+   `result_classified` from the loaded artifacts before reporting success or a
+   stopped state.
+4. If the report classification is `winner_found`, `completed_no_winner`,
    `completed_no_ts1_passers`, or `completed_no_ts2_passers` and the cited
    artifacts are internally valid, go to Step 6.
-4. If all commands exited zero but no final report artifact exists, or if the
+5. If all mandatory commands exited zero but no final report artifact exists, or if the
    report cannot prove candidate count, TS2 pass-through/exclusion status, or
    redaction status from artifacts, append a `workflow_stopped` event with
    `blocked_artifact_contract` and go to Step 7. Do not declare success and do
@@ -645,7 +705,8 @@ Increment `attempt` immediately before returning to Step 3a and append
 
 ## Step 6. Success report
 
-When the full sequence exits zero in one attempt and the final findings report
+When the mandatory sequence exits zero in one attempt, any optional
+one-candidate promotion skips are journaled, and the final findings report
 contract is satisfied, report to the user:
 
 - Total attempts taken and a one-line summary of each repair sub-agent's root

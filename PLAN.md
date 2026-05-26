@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 4 - Workflow Skill Integration And Resume Safety
+**Current Phase:** Phase 5 - End-To-End Validation And Operator Runbook
 
 **Status:** pending
 
-**Next Phase:** Phase 5 - End-To-End Validation And Operator Runbook
+**Next Phase:** None
 
 **Approval Gate:** Waiting for parent `implement-whole-plan` coordinator or
-human approval before Phase 4 implementation; Phase 3 checkpoint is ready.
+human approval before Phase 5 implementation; Phase 4 checkpoint is ready.
 
 This roadmap replaces the completed Discovery Loop Console roadmap. Completed
 UI launch work has been removed. The active plan focuses on making
@@ -484,7 +484,7 @@ uv run python -m pytest tests/regression/test_discovery_artifacts.py -q
 **Goal:** Make the repair skill execute the revised workflow safely across
 long-running runs, restarts, and no-winner outcomes.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
