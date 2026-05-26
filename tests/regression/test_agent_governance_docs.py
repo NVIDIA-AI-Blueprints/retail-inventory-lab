@@ -35,9 +35,9 @@ def _line_count(path: Path) -> int:
 def _runnable_discovery_section() -> str:
     return (
         _text(README)
-        .split("Runnable discovery commands:", maxsplit=1)[1]
+        .split("### Runnable discovery workflow", maxsplit=1)[1]
         .split(
-            "Discovery outputs include:",
+            "### Trainable checkpoint tier",
             maxsplit=1,
         )[0]
     )
@@ -45,10 +45,9 @@ def _runnable_discovery_section() -> str:
 
 def _automated_repair_block() -> str:
     section = _runnable_discovery_section()
-    after_heading = section.split("Automated repair workflow sequence:", maxsplit=1)[1]
-    block_start = after_heading.index("```bash") + len("```bash")
-    block_end = after_heading.index("```", block_start)
-    return after_heading[block_start:block_end].strip()
+    block_start = section.index("```bash") + len("```bash")
+    block_end = section.index("```", block_start)
+    return section[block_start:block_end].strip()
 
 
 def _logical_bash_commands(block: str) -> list[str]:
@@ -79,7 +78,7 @@ def _shell_tokens(command: str) -> list[str]:
 
 def _allowed_assignment(command: str) -> re.Match[str] | None:
     return re.fullmatch(
-        r"(DISCOVERY_TASK_PACKET|DISCOVERY_CANDIDATE_NODE_ID)=\$\((.+)\)",
+        r"(DISCOVERY_TASK_PACKET|DISCOVERY_FINALIST_CANDIDATE_REF|DISCOVERY_CANDIDATE_NODE_ID)=\$\((.+)\)",
         command,
     )
 
@@ -137,6 +136,9 @@ def test_readme_runnable_discovery_commands_avoid_placeholders() -> None:
     assert "builtin:no_order" in block
     assert "DISCOVERY_TASK_PACKET" in block
     assert "print(packets[0].name)" in block
+    assert "DISCOVERY_FINALIST_CANDIDATE_REF" in block
+    assert "--eligibility ts2-finalist" in block
+    assert "--format candidate-ref" in block
     assert "DISCOVERY_CANDIDATE_NODE_ID" in block
 
 
@@ -153,6 +155,7 @@ def test_readme_automated_repair_block_is_shell_safe() -> None:
     assert "artifacts/discovery/ts1_run/analysis_evidence/analysis_evidence_pack.json" in joined
     assert assignment_commands == {
         "DISCOVERY_TASK_PACKET",
+        "DISCOVERY_FINALIST_CANDIDATE_REF",
         "DISCOVERY_CANDIDATE_NODE_ID",
     }
 
@@ -168,7 +171,7 @@ def test_readme_automated_repair_block_is_shell_safe() -> None:
 def test_run_discovery_repair_skill_resolves_all_executable_readme_steps() -> None:
     skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
 
-    assert "Automated repair workflow sequence" in skill
+    assert "### Runnable discovery workflow" in skill
     assert "EVERY executable statement" in skill
     assert "Do not filter by command prefix" in skill
     assert "DISCOVERY_TASK_PACKET" in skill

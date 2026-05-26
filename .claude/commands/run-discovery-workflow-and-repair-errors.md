@@ -2,8 +2,9 @@ Claude CLI compatibility wrapper for `/run-discovery-workflow-and-repair-errors`
 
 Read and follow `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`
 in full. That shared skill is the authoritative workflow body for executing the
-README "Runnable discovery commands" sequence and delegating any failing step
-to a sub-agent terminal-error-fix run, restarting from the beginning after each
-fix until the entire sequence completes green.
+README `## Discovery Workflow` section's `### Runnable discovery workflow` bash
+block and delegating any failing step to a sub-agent terminal-error-fix run,
+restarting from the beginning after each fix until the entire sequence
+completes green.
 
 Do not duplicate the workflow here; update the shared skill instead.

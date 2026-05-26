@@ -146,6 +146,7 @@ def run_trainable_checkpoint_workflow(
         sequence=sequence,
         generation=0,
         candidate_ref=str(candidate_path),
+        discovery_config_path=str(trainable_config_path),
         source_kind="trainable",
         family="trainable_policy",
         representation=representation,

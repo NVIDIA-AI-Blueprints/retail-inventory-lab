@@ -32,6 +32,7 @@ from inventory_lab.discovery.runner import CandidateStore, RunnerNode
 from inventory_lab.discovery.selector import (
     PromotionEligibilitySelectionError,
     select_promotion_review_candidate,
+    select_ts2_finalist_candidate,
 )
 from tests.regression.test_discovery_nat_config import MockNatExecutor
 
@@ -632,6 +633,76 @@ def test_promotion_review_selector_is_independent_of_candidate_store_order(
     result = select_promotion_review_candidate(run_dir)
 
     assert result.selected_candidate_id == eligible_id
+
+
+def test_ts2_finalist_selector_uses_artifact_backed_candidate_ref(tmp_path: Path) -> None:
+    run_dir = tmp_path / "ts2_finalist"
+    trainable_path = run_dir / "candidates" / "trainable" / "candidate.py"
+    smoke_path = run_dir / "candidates" / "smoke" / "candidate.py"
+    trainable_path.parent.mkdir(parents=True)
+    smoke_path.parent.mkdir(parents=True)
+    trainable_path.write_text("CANDIDATE_METADATA = {}\n", encoding="utf-8")
+    smoke_path.write_text("CANDIDATE_METADATA = {}\n", encoding="utf-8")
+    store = CandidateStore(run_dir)
+    store.upsert(
+        RunnerNode(
+            node_id="builtin_no_order",
+            sequence=0,
+            generation=0,
+            candidate_ref="builtin:no_order",
+            source_kind="builtin",
+            family="direct_policy",
+            representation="no_order",
+            policy_search_representation="no_order",
+            mutation_kind="seed",
+            diversity_key="no_order",
+            hypothesis="builtin should not be selected for TS2 finalist",
+            status="passed",
+            primary_metric=1.0,
+        )
+    )
+    store.upsert(
+        RunnerNode(
+            node_id="smoke_probe",
+            sequence=1,
+            generation=0,
+            candidate_ref=str(smoke_path),
+            source_kind="template",
+            family="direct_policy",
+            representation="action_scale_probe",
+            policy_search_representation="action_scale_probe",
+            implementation_mechanism="action_scale_probe",
+            mutation_kind="seed",
+            diversity_key="action_scale_probe",
+            hypothesis="smoke probe",
+            status="passed",
+            primary_metric=2.0,
+        )
+    )
+    store.upsert(
+        RunnerNode(
+            node_id="trainable_candidate",
+            sequence=2,
+            generation=0,
+            candidate_ref=str(trainable_path),
+            source_kind="trainable",
+            family="trainable_policy",
+            representation="centralized_mlp",
+            policy_search_representation="centralized_mlp",
+            implementation_mechanism="trained_checkpoint",
+            mutation_kind="trainable.ts1_ranking_training",
+            diversity_key="trainable_policy:centralized_mlp",
+            hypothesis="checkpoint-backed finalist",
+            status="passed",
+            primary_metric=10.0,
+        )
+    )
+
+    result = select_ts2_finalist_candidate(run_dir)
+
+    assert result.selected_candidate_id == "trainable_candidate"
+    assert result.selected_candidate_ref == str(trainable_path)
+    assert "builtin_no_order" not in result.rejected_candidate_ids
 
 
 def test_promotion_review_selector_fails_closed_for_ambiguous_candidates(

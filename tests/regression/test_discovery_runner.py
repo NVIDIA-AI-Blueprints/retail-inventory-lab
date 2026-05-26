@@ -749,6 +749,52 @@ def test_runner_single_gate_promotion_request_stores_promotion_score(
     aggregation = [node for node in tree["nodes"] if node["node_type"] == "aggregation"]
     assert aggregation
     assert {node["seed_split"] for node in aggregation} == {"promotion"}
+    assert {node["status"] for node in aggregation} == {"passed"}
+    assert all("mean_total_cost" in node["metrics"] for node in aggregation)
+
+
+def test_runner_resumed_promotion_gate_ignores_search_budget_count(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path, include_promotion_gate=True)
+    run_dir = tmp_path / "resumed_promotion_runner"
+    evaluator = _GateModeAwareFakeEvaluator()
+
+    search = run_discovery_runner(
+        config,
+        output=run_dir,
+        max_candidates=3,
+        gate_name="tiny_invariant_rollout",
+        gate_execution_mode="single_gate",
+        evaluate_fn=evaluator,
+        nat_executor=MockNatExecutor(),
+    )
+    assert len([node for node in search.nodes if node.evaluated]) == 3
+
+    before_promotion_calls = len(evaluator.calls)
+    promoted = run_discovery_runner(
+        config,
+        output=run_dir,
+        max_candidates=1,
+        gate_name="held_out_promotion",
+        gate_execution_mode="single_gate",
+        evaluate_fn=evaluator,
+        nat_executor=MockNatExecutor(),
+    )
+
+    assert len(evaluator.calls) == before_promotion_calls + 1
+    assert evaluator.gate_names[-1] == "held_out_promotion"
+    assert evaluator.gate_execution_modes[-1] == "single_gate"
+    promotion_nodes = []
+    for node in promoted.nodes:
+        if node.score_path is None:
+            continue
+        score = json.loads(
+            _run_artifact_path(promoted.run_dir, node.score_path).read_text(encoding="utf-8")
+        )
+        if score["seed_split"] == "promotion":
+            promotion_nodes.append(node)
+    assert len(promotion_nodes) == 1
 
 
 def test_runner_default_gate_execution_mode_remains_cascade(tmp_path: Path) -> None:
@@ -1078,6 +1124,103 @@ def test_runner_blocks_non_smoke_ts1_template_generation(tmp_path: Path) -> None
             evaluate_fn=_FakeEvaluator(),
             nat_executor=MockNatExecutor(),
         )
+
+
+def test_runner_schedules_trainable_checkpoint_workflow_handoff(tmp_path: Path) -> None:
+    config = _discovery_config(
+        tmp_path,
+        scenario="test_structure_1",
+        experiment="configs/experiments/ts1_experiment.yaml",
+        action_shape="(B, 375)",
+        candidate={
+            "family": "direct_policy",
+            "representations": ["centralized_mlp"],
+            "policy_search_representations": ["centralized_mlp"],
+            "implementation_mechanisms": ["trainable_module"],
+            "action_formats": ["raw_representation"],
+            "action_shape": "(B, 375)",
+            "allowed_imports": ["torch"],
+            "mutation_scope": ["candidate_policy", "candidate_config", "training_config"],
+        },
+    )
+    raw = yaml.safe_load(config.read_text(encoding="utf-8"))
+    raw["trainable"] = {
+        "enabled": True,
+        "default_stage": "ts1_ranking_training",
+        "stages": {
+            "ts1_ranking_training": {
+                "evidence_tier": "ranking",
+                "purpose": "TS1 ranking test stage.",
+                "gate_name": "tiny_invariant_rollout",
+                "ranking_eligible": True,
+                "candidate_context_role": "ts1_ranking_training_evidence",
+                "min_total_steps": 1,
+                "checkpoint_selection_metric": "latest_env_steps",
+            }
+        },
+    }
+    config.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    run_dir = tmp_path / "trainable_handoff_runner"
+    workflow_dir = run_dir / "trainable_checkpoints" / "node_trainable"
+    candidate_dir = run_dir / "candidates" / "node_trainable"
+    workflow_dir.mkdir(parents=True)
+    candidate_dir.mkdir(parents=True)
+    trainable_config = workflow_dir / "trainable_discovery_config.yaml"
+    trainable_config.write_text(config.read_text(encoding="utf-8"), encoding="utf-8")
+    candidate_path = candidate_dir / "candidate.py"
+    candidate_path.write_text(
+        "\n".join(
+            [
+                "CANDIDATE_METADATA = {",
+                "  'family': 'trainable_policy',",
+                "  'representation': 'centralized_mlp',",
+                "  'policy_search_representation': 'centralized_mlp',",
+                "  'implementation_mechanism': 'trainable_module',",
+                "  'action_format': 'raw_representation',",
+                "  'training_evidence_tier': 'ts1_ranking_training',",
+                "  'model_class': 'inventory_lab.policies.mlp_policy.MLPPolicy',",
+                "  'hypothesis': 'artifact-backed trainable handoff',",
+                "  'lineage': {'parent_ids': []},",
+                "}",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    workflow_path = workflow_dir / "workflow.json"
+    workflow_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "workflow": "trainable_checkpoint",
+                "stage": "trainable.ts1_ranking_training",
+                "ranking_eligible": True,
+                "candidate_node_id": "node_trainable",
+                "candidate_path": str(candidate_path),
+                "checkpoint_candidate_path": None,
+                "trainable_discovery_config_path": str(trainable_config),
+            },
+            indent=2,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    evaluator = _FakeEvaluator()
+
+    result = run_discovery_runner(
+        config,
+        output=run_dir,
+        max_candidates=1,
+        gate_name="tiny_invariant_rollout",
+        evaluate_fn=evaluator,
+        nat_executor=MockNatExecutor(),
+    )
+
+    assert evaluator.calls == [str(candidate_path)]
+    node = result.nodes[0]
+    assert node.node_id == "node_trainable"
+    assert node.source_kind == "trainable"
+    assert node.discovery_config_path == str(trainable_config)
+    assert node.policy_search_representation == "centralized_mlp"
 
 
 def test_prompt_context_seed_audit_ignores_metric_digit_substrings(tmp_path: Path) -> None:

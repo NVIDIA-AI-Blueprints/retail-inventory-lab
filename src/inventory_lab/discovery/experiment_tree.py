@@ -407,6 +407,32 @@ def _ensure_stage_chain(
     for node_type in _STAGE_CHAIN:
         stage_seed_split = _stage_seed_split(node_type, gate, score_seed_split=score_seed_split)
         status: ExperimentNodeStatus = "planned" if node_type == "tuning" else "blocked"
+        stage_metrics: dict[str, float] = {}
+        stage_comparisons: list[dict[str, Any]] = []
+        stage_kpi_guardrails: dict[str, Any] = {}
+        stage_pareto: dict[str, float] = {}
+        stage_scoring: dict[str, Any] = {}
+        stage_runtime_sec: float | None = None
+        stage_peak_memory_bytes: int | None = None
+        if (
+            gate.seed_split == "promotion"
+            and score_seed_split == "promotion"
+            and getattr(runner_node, "status", None) == "passed"
+            and node_type in {"replication", "aggregation"}
+        ):
+            status = "passed"
+            gate_payloads = _load_evaluation_gate_payloads(score_payload)
+            stage_metrics = _float_metrics(score_payload.get("metrics", {}))
+            stage_comparisons = list(score_payload.get("baseline_comparisons", []))
+            stage_pareto = _pareto_vector_from_gate_payloads(gate_payloads)
+            stage_scoring = _scoring_summary_from_gate_payloads(gate_payloads)
+            stage_runtime_sec = _optional_float(score_payload.get("runtime_sec"))
+            stage_peak_memory_bytes = _optional_int(score_payload.get("peak_memory_bytes"))
+            if any(key in stage_metrics for key in {"fill_rate", "service_level", "lost_sales"}):
+                stage_kpi_guardrails = {
+                    "source": "promotion_score_metrics",
+                    "status": "present",
+                }
         node = ExperimentTreeNode(
             node_id=_tree_node_id(runner_node.node_id, node_type),
             node_type=node_type,
@@ -429,7 +455,14 @@ def _ensure_stage_chain(
             scenario=discovery_config.target.scenario,
             budget=_budget_from_gate(gate),
             stopping_criteria=_stopping_criteria(node_type),
+            metrics=stage_metrics,
+            baseline_comparisons=stage_comparisons,
+            kpi_guardrails=stage_kpi_guardrails,
+            pareto_vector=stage_pareto,
+            scoring_summary=stage_scoring,
             artifact_paths=_runner_artifact_paths(runner_node),
+            runtime_sec=stage_runtime_sec,
+            peak_memory_bytes=stage_peak_memory_bytes,
         )
         store.upsert(node, replace=False)
         parent_id = node.node_id
@@ -705,8 +738,13 @@ def _stage_command(
     gate: DiscoveryGateConfig,
     seed_split: str | None = None,
 ) -> str:
+    node_config_path = getattr(runner_node, "discovery_config_path", None)
     config_ref = (
-        str(discovery_config_path) if discovery_config_path is not None else discovery_config.name
+        str(node_config_path)
+        if isinstance(node_config_path, str) and node_config_path.strip()
+        else str(discovery_config_path)
+        if discovery_config_path is not None
+        else discovery_config.name
     )
     single_gate = " --single-gate" if seed_split == "promotion" else ""
     if node_type == "aggregation":

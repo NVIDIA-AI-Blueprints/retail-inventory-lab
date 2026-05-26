@@ -129,6 +129,19 @@ class PromotionEligibilitySelection(BaseModel):
     rejected_candidates: list[PromotionCandidateEligibility] = Field(default_factory=list)
 
 
+class FinalistCandidateSelection(BaseModel):
+    """Artifact-backed TS2 finalist selection from candidate-store evidence."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: int = 1
+    eligibility: str = "ts2-finalist"
+    selected_candidate_id: str
+    selected_candidate_ref: str
+    explanation: list[str]
+    rejected_candidate_ids: list[str] = Field(default_factory=list)
+
+
 class PromotionEligibilitySelectionError(ValueError):
     """Raised when promotion candidate selection must fail closed."""
 
@@ -149,6 +162,11 @@ class _PromotionSelectorCandidateNode(BaseModel):
 
     node_id: str
     status: str
+    candidate_ref: str | None = None
+    source_kind: str | None = None
+    family: str | None = None
+    policy_search_representation: str | None = None
+    implementation_mechanism: str | None = None
     score_path: str | None = None
     candidate_record_path: str | None = None
     primary_metric: float | None = None
@@ -447,6 +465,55 @@ def load_latest_selector_decision(root: Path) -> SelectorDecision | None:
     return SelectorDecision.model_validate(raw)
 
 
+def select_ts2_finalist_candidate(run_dir: Path) -> FinalistCandidateSelection:
+    """Select one passed artifact-backed finalist for explicit TS2 stress."""
+    run_dir = Path(run_dir)
+    candidates = _load_promotion_selector_candidate_nodes(run_dir)
+    passed = [
+        candidate
+        for candidate in candidates
+        if candidate.status == "passed"
+        and candidate.candidate_ref
+        and not str(candidate.candidate_ref).startswith("builtin:")
+        and _candidate_ref_exists(run_dir, str(candidate.candidate_ref))
+    ]
+    if not passed:
+        raise ValueError("no passed artifact-backed candidate found for TS2 finalist stress")
+
+    def rank(candidate: _PromotionSelectorCandidateNode) -> tuple[int, float, str]:
+        mechanism = str(candidate.implementation_mechanism or "")
+        family = str(candidate.family or "")
+        source_kind = str(candidate.source_kind or "")
+        artifact_backed_rank = (
+            0
+            if mechanism in {"trainable_module", "trained_checkpoint", "opencode_candidate"}
+            or family == "trainable_policy"
+            or source_kind in {"trainable", "opencode"}
+            else 1
+        )
+        metric = (
+            float(candidate.primary_metric)
+            if candidate.primary_metric is not None
+            else _score_primary_metric(run_dir, candidate)
+        )
+        return (artifact_backed_rank, metric, candidate.node_id)
+
+    selected = sorted(passed, key=rank)[0]
+    rejected = [candidate.node_id for candidate in passed if candidate.node_id != selected.node_id]
+    return FinalistCandidateSelection(
+        selected_candidate_id=selected.node_id,
+        selected_candidate_ref=_candidate_ref_for_cli(run_dir, str(selected.candidate_ref)),
+        explanation=[
+            (
+                "Selected the lowest-cost passed artifact-backed candidate from "
+                "candidate_store.json, preferring OpenCode and trainable mechanisms over "
+                "deterministic smoke probes."
+            )
+        ],
+        rejected_candidate_ids=rejected,
+    )
+
+
 def select_promotion_review_candidate(run_dir: Path) -> PromotionEligibilitySelection:
     """Select the single candidate eligible for promotion review.
 
@@ -719,6 +786,27 @@ def _load_promotion_score(
             ),
         )
     return score, score_ref, None
+
+
+def _score_primary_metric(run_dir: Path, candidate: _PromotionSelectorCandidateNode) -> float:
+    score, _score_ref, _reason = _load_promotion_score(run_dir, candidate)
+    if score is None:
+        return float("inf")
+    value = score.metrics.get(score.primary_metric)
+    return float(value) if value is not None else float("inf")
+
+
+def _candidate_ref_exists(run_dir: Path, candidate_ref: str) -> bool:
+    path = Path(candidate_ref)
+    candidates = [path] if path.is_absolute() else [run_dir / path, path]
+    return any(candidate.exists() and candidate.is_file() for candidate in candidates)
+
+
+def _candidate_ref_for_cli(run_dir: Path, candidate_ref: str) -> str:
+    path = Path(candidate_ref)
+    if path.is_absolute() or path.exists():
+        return str(path)
+    return str(run_dir / path)
 
 
 def _score_rejection_reasons(
@@ -1358,6 +1446,7 @@ def _stable_hash(payload: Mapping[str, Any]) -> str:
 
 __all__ = [
     "EvidenceBackedSelector",
+    "FinalistCandidateSelection",
     "PromotionCandidateEligibility",
     "PromotionCandidateRejectionReason",
     "PromotionEligibilityArtifactRef",
@@ -1369,5 +1458,6 @@ __all__ = [
     "load_latest_selector_decision",
     "promotion_review_preflight_findings",
     "select_promotion_review_candidate",
+    "select_ts2_finalist_candidate",
     "write_selector_decision",
 ]

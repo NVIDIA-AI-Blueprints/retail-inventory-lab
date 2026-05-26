@@ -303,11 +303,9 @@ flowchart LR
     P --> H
 ```
 
-Runnable discovery commands:
-
-The commands are split by purpose. Use the tier whose evidence matches the
-claim; smoke evidence is non-ranking wiring evidence, search evidence is not
-promotion readiness, and unattended automation cannot accept a champion.
+The runnable end-to-end workflow lives in [`## Discovery Workflow`](#discovery-workflow)
+below. Evidence tiers describe what kind of evidence each part of that workflow
+produces and which claims it can back:
 
 | Tier | Evidence purpose | Expected runtime and hardware | Candidate budget | Hidden boundary |
 | --- | --- | --- | --- | --- |
@@ -316,16 +314,124 @@ promotion readiness, and unattended automation cannot accept a champion.
 | Trainable/checkpoint search | Checkpoint-backed neural-policy evidence. | GPU training, commonly multi-hour per candidate for ranking-quality budgets. | Use `trainable.ts1_ranking_training`; smoke checkpoint wiring remains non-ranking. | Training curves and checkpoint hashes are visible; promotion seeds stay hidden. |
 | Promotion review | Deterministic held-out package for human review. | Long-running GPU-visible held-out evaluation. | One selected eligible finalist at a time. | Hidden held-out and champion gates remain redacted and human-reviewed. |
 
-Automated repair workflow sequence:
+The fenced bash block consumed by
+`.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md` lives under
+[Runnable discovery workflow](#runnable-discovery-workflow) inside
+[Discovery Workflow](#discovery-workflow). It is kept literal for unattended
+repair runs: no placeholders, no pipes, and no shell chaining.
 
-The fenced bash block below is the authoritative sequence consumed by
-`.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`. It is kept
-concrete for unattended repair runs: no placeholders, no pipes, and no shell
-chaining. Later tier snippets are operator references, not the automated repair
-sequence. Trainable/checkpoint ranking has a separate first-class command so
-the expensive `trainable.ts1_ranking_training` checkpoint run is explicit.
+For discovery details, see
+[`docs/algorithmic-discovery/discovery-subsystem.md`](docs/algorithmic-discovery/discovery-subsystem.md),
+[`docs/discovery_operations.md`](docs/discovery_operations.md),
+[`docs/agent_roles_and_routing.md`](docs/agent_roles_and_routing.md) for canonical agent policy/routing, and
+[`docs/multi-agent-architecture.md`](docs/multi-agent-architecture.md) for the
+NAT technical architecture appendix.
+
+## Discovery Workflow
+
+This is the end-to-end workflow for discovering an algorithm that outperforms
+the configured `(s, S)` baseline. Each step produces simulator-backed artifacts
+that feed the next; the goal is a candidate with ranking-eligible TS1 evidence,
+optional TS2 stress evidence, and a held-out promotion-review package that a
+human can approve.
+
+Steps 1-4 calibrate expectations against the baseline. Steps 5-8 run the
+discovery loop and prepare a promotion-ready candidate. The fenced bash block
+under [Runnable discovery workflow](#runnable-discovery-workflow) is the single
+authoritative command sequence; the numbered prose below maps to its
+`# Step N: ...` section comments.
+
+1. Establish a simulator-owned `(s, S)` baseline score. This is the comparison
+   floor every discovery candidate must beat. The full reference command lives
+   in [`## Evaluate Policies`](#evaluate-policies):
+
+   ```bash
+   uv run inventory-lab baseline configs/experiments/baseline_experiment.yaml \
+     --output-dir artifacts/eval_runs
+   ```
+
+2. Optionally train a neural reference policy on the same experiment to bound
+   what a learned policy can achieve before discovery starts. See
+   [`## Train Neural Policies`](#train-neural-policies):
+
+   ```bash
+   uv run inventory-lab train configs/experiments/baseline_experiment.yaml
+   ```
+
+3. Evaluate that trained policy against simulator-owned KPIs and compare
+   against the baseline score from step 1. See
+   [`## Evaluate Policies`](#evaluate-policies):
+
+   ```bash
+   uv run inventory-lab evaluate configs/experiments/baseline_experiment.yaml \
+     --checkpoint runs/my_run/checkpoint_000050.pt \
+     --output-dir artifacts/eval_runs
+   ```
+
+4. Inspect baseline and reference-policy artifacts, manifests, and dashboards
+   before launching expensive discovery runs:
+
+   ```bash
+   uv run inventory-lab dashboard artifacts/eval_runs/<experiment_name>/<timestamp>
+   uv run inventory-lab artifact-browser artifacts
+   ```
+
+5. Run the discovery smoke tier to validate documentation guardrails, review,
+   and baseline wiring before any expensive run. This is non-ranking evidence;
+   it only confirms the pipeline is healthy. Commands live in
+   [Runnable discovery workflow](#runnable-discovery-workflow) under the
+   `# Step 5` comment.
+
+6. Run the TS1 search loop. This is where outperforming the baseline actually
+   happens. NAT produces seed-redacted ideas, selects a hypothesis, writes a
+   reviewed `CodingTaskPacket`, implements a candidate, and the deterministic
+   search controller schedules evaluator runs against the configured candidate
+   budget. Inspect `context/context_pack.json` and `analysis_evidence/` before
+   resuming or triaging. The `--interactive` flag on `discover-plan-candidates`
+   is terminal-only; repair automation adapts it to exactly one `--idea-id`.
+   Commands live under the `# Step 6` comment.
+
+   For trainable checkpoint candidates that learn from rollouts rather than
+   ship direct policy code, see
+   [Trainable checkpoint tier](#trainable-checkpoint-tier) below.
+
+   Neural candidate implementation and review should use the repo-local skills
+   in `.cursor/skills/ts1-neural-candidate-implementer/`,
+   `.cursor/skills/candidate-mechanism-reviewer/`,
+   `.cursor/skills/discovery-evidence-curator/`, and
+   `.cursor/skills/gate-runtime-calibrator/`. These guardrails preserve the
+   selected representation, reject mechanism drift, refresh evidence before the
+   next planning turn, and keep runtime diagnostics from suppressing meaningful
+   policies.
+
+7. Run TS2 finalist stress evidence explicitly when a TS2 claim depends on
+   scaled behavior. Omitting `--gate` on `discover-evaluate` stays on the TS1
+   search gate. Commands live under the `# Step 7` comment.
+
+8. Prepare a promotion-review package for a single artifact-backed finalist
+   after analysis, solution-memory updates, held-out evaluator evidence,
+   baseline and trivial-policy comparisons, KPI guardrail review, ablations,
+   and redaction checks. Production promotion review uses the hidden promotion
+   seed bundle in `configs/discovery/baseline.yaml`; reduced fixture configs
+   are for tests only. The package may be blocked, which is a valid
+   artifact-backed review outcome, not approval. Acceptance requires
+   deterministic promotion-review eligibility, a promotion-review artifact
+   reference, and an explicit human action after package review; never record
+   accepted decisions from unattended automation. Commands live under the
+   `# Step 8` comment.
+
+### Runnable discovery workflow
+
+The fenced bash block below is the authoritative command sequence consumed by
+[`.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`](.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md).
+Each `# Step N: ...` comment maps to the matching numbered step above. The
+block is kept literal for unattended repair runs: no placeholders, no pipes,
+and no shell chaining.
 
 ```bash
+# Step 5: Discovery smoke tier - validate docs, review, and baseline wiring
+# before any expensive run.
+
 # Check discovery documentation and retired namespace guardrails.
 uv run python scripts/check_discovery_docs.py
 
@@ -343,6 +449,8 @@ uv run inventory-lab discover-evaluate \
   --gate baseline_smoke \
   --single-gate \
   --output artifacts/discovery/smoke/evaluations/builtin_no_order
+
+# Step 6: TS1 search loop - produce ranking-eligible candidate evidence.
 
 # Establish a NAT-free baseline evidence pack for discovery prompts and gates.
 uv run inventory-lab discover-baseline \
@@ -376,6 +484,14 @@ uv run inventory-lab discover-implement-candidate \
   --task-packet "$DISCOVERY_TASK_PACKET" \
   --gate ts1_search_ranking
 
+# Train one checkpoint-backed centralized MLP candidate at the ranking-eligible
+# TS1 stage and register its evaluator-owned checkpoint evidence.
+uv run inventory-lab discover-trainable-checkpoint \
+  configs/discovery/baseline.yaml \
+  --run-dir artifacts/discovery/ts1_run \
+  --training-experiment configs/experiments/ts1_experiment.yaml \
+  --stage ts1_ranking_training
+
 # Inspect the bounded planning context consumed by NAT.
 uv run python -c "import json; from pathlib import Path; p=Path('artifacts/discovery/ts1_run/context/context_pack.json'); d=json.loads(p.read_text()); print(d['context_pack_hash']); print(d['budget_report'])"
 
@@ -391,12 +507,23 @@ uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
   --all-evaluated \
   --nat-workflow-config configs/discovery/nat/analyze.yaml
 
-# Run finalist stress evidence explicitly when a TS2 claim depends on scaled behavior.
+# Step 7: TS2 finalist stress - collect scaled-stress evidence for TS2 claims.
+
+# Resolve the artifact-backed finalist candidate ref; hardcoded built-ins are
+# smoke diagnostics, not TS2 finalist evidence.
+DISCOVERY_FINALIST_CANDIDATE_REF=$(uv run inventory-lab discover-select-candidate \
+  artifacts/discovery/ts1_run \
+  --eligibility ts2-finalist \
+  --format candidate-ref)
+
 uv run inventory-lab discover-evaluate \
   configs/discovery/baseline.yaml \
-  --candidate builtin:no_order \
+  --candidate "$DISCOVERY_FINALIST_CANDIDATE_REF" \
   --gate ts2_scaled_stress \
-  --output artifacts/discovery/ts1_run/ts2_stress/builtin_no_order
+  --single-gate \
+  --output artifacts/discovery/ts1_run/ts2_stress/finalist
+
+# Step 8: Promotion review - held-out gate, analyze, select, and package.
 
 # Run one explicit held-out promotion gate before building promotion material.
 uv run inventory-lab discover-run configs/discovery/baseline.yaml \
@@ -427,109 +554,19 @@ uv run inventory-lab discover-promote \
   "$DISCOVERY_CANDIDATE_NODE_ID" \
   --nat-workflow-config configs/discovery/nat/promote.yaml \
   --allow-blocked
-
-# Optional deterministic rejection for unresolved promotion findings.
-uv run inventory-lab discover-human-decision \
-  artifacts/discovery/ts1_run \
-  "$DISCOVERY_CANDIDATE_NODE_ID" \
-  --decision rejected \
-  --reviewer local_reviewer \
-  --rationale "Rejected until promotion findings are resolved by human review."
 ```
 
-Discovery smoke tier:
+### Trainable checkpoint tier
 
-```bash
-# Check discovery documentation and retired namespace guardrails.
-uv run python scripts/check_discovery_docs.py
-
-# Review a trusted built-in candidate before a cheap simulator smoke gate.
-uv run inventory-lab discover-review \
-  configs/discovery/baseline.yaml \
-  --candidate builtin:no_order \
-  --task-packet-id legacy_direct_evaluate \
-  --output artifacts/discovery/smoke/reviews/builtin_no_order_review.json
-
-# Run only the cheap baseline smoke gate, not the full cascade.
-uv run inventory-lab discover-evaluate \
-  configs/discovery/baseline.yaml \
-  --candidate builtin:no_order \
-  --gate baseline_smoke \
-  --single-gate \
-  --output artifacts/discovery/smoke/evaluations/builtin_no_order
-```
-
-TS1 search workflow:
-
-```bash
-# Establish a NAT-free baseline evidence pack for discovery prompts and gates.
-uv run inventory-lab discover-baseline \
-  configs/discovery/baseline.yaml \
-  --output artifacts/discovery/ts1_run \
-  --gate ts1_search_ranking
-
-# Ask NAT to produce seed-redacted ideas.
-uv run inventory-lab discover-suggest \
-  configs/discovery/baseline.yaml \
-  --output artifacts/discovery/ts1_run \
-  --baseline-pack artifacts/discovery/ts1_run/baseline/baseline_evidence_pack.json \
-  --nat-workflow-config configs/discovery/nat/suggest.yaml
-
-# Ask NAT to select ideas and write prompt/task-packet artifacts. --interactive
-# is terminal-only; UI previews use explicit --idea-id values instead.
-uv run inventory-lab discover-plan-candidates \
-  configs/discovery/baseline.yaml \
-  --run-dir artifacts/discovery/ts1_run \
-  --baseline-pack artifacts/discovery/ts1_run/baseline/baseline_evidence_pack.json \
-  --interactive \
-  --nat-workflow-config configs/discovery/nat/plan_candidates.yaml
-
-# Convert one selected task packet into reviewed candidate-local code.
-DISCOVERY_TASK_PACKET=$(uv run python -c "import sys; from pathlib import Path; packets=sorted(Path('artifacts/discovery/ts1_run/task_packets').glob('task_*.json')); len(packets) == 1 or sys.exit(f'expected exactly one task packet, found {len(packets)}'); print(packets[0].name)")
-
-uv run inventory-lab discover-implement-candidate \
-  configs/discovery/baseline.yaml \
-  --run-dir artifacts/discovery/ts1_run \
-  --task-packet "$DISCOVERY_TASK_PACKET" \
-  --gate ts1_search_ranking
-
-# Inspect the bounded planning context consumed by NAT.
-uv run python -c "import json; from pathlib import Path; p=Path('artifacts/discovery/ts1_run/context/context_pack.json'); d=json.loads(p.read_text()); print(d['context_pack_hash']); print(d['budget_report'])"
-
-# Run the configured discovery loop; it invokes NAT planning/analysis from config.
-uv run inventory-lab discover-run configs/discovery/baseline.yaml \
-  --output artifacts/discovery/ts1_run \
-  --max-candidates 100 \
-  --max-workers 1 \
-  --resume
-
-# Analyze retained candidates and append solution memory.
-uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
-  --all-evaluated \
-  --nat-workflow-config configs/discovery/nat/analyze.yaml
-```
-
-Run finalist stress evidence explicitly when a TS2 claim depends on scaled
-behavior:
-
-```bash
-uv run inventory-lab discover-evaluate \
-  configs/discovery/baseline.yaml \
-  --candidate builtin:no_order \
-  --gate ts2_scaled_stress \
-  --output artifacts/discovery/ts1_run/ts2_stress/builtin_no_order
-```
-
-Trainable/checkpoint search tier:
-
-Use this tier when the candidate claim depends on a trained policy rather than
-OpenCode-authored direct policy code. The cheap `trainable_smoke` stage proves
-checkpoint wiring only. TS1 ranking claims require the configured
+The runnable workflow includes the ranking-eligible trainable checkpoint command
+because unattended discovery must be able to train and register a
+checkpoint-backed neural finalist. Use this tier description when operating the
+trainable stage directly or triaging its artifacts. The cheap `trainable_smoke`
+stage proves checkpoint wiring only. TS1 ranking claims require the configured
 `ts1_ranking_training` stage, checkpoint hashes, training config hashes, and a
-normal evaluator score against the configured baselines.
+normal evaluator score against the configured baselines. The same command is:
 
 ```bash
-# Train, select, and evaluate a checkpoint-backed centralized MLP candidate.
 uv run inventory-lab discover-trainable-checkpoint \
   configs/discovery/baseline.yaml \
   --run-dir artifacts/discovery/ts1_run \
@@ -544,71 +581,7 @@ single-gate mode so the ranking checkpoint is trained once, writes
 `experiment_tree.json`, `automated_review.json`, and
 `candidate_evidence/candidate_evidence_pack.json`.
 
-Neural candidate implementation and review should use the repo-local skills in
-`.cursor/skills/ts1-neural-candidate-implementer/`,
-`.cursor/skills/candidate-mechanism-reviewer/`,
-`.cursor/skills/discovery-evidence-curator/`, and
-`.cursor/skills/gate-runtime-calibrator/`. Trainable checkpoint runs should use
-`.cursor/skills/trainable-policy-orchestrator/`. These skills are operational
-guardrails for preserving the selected representation, rejecting mechanism
-drift, refreshing evidence before the next planning turn, and keeping runtime
-diagnostics from suppressing meaningful policies.
-
-Promotion review workflow, long-running:
-
-The production promotion review target uses the hidden promotion seed bundle in
-`configs/discovery/baseline.yaml`, baseline and trivial-policy comparisons, KPI
-review, analysis artifacts, and redaction checks. Keep it out of the everyday
-smoke tier. Reduced fixture configs are for tests only.
-
-```bash
-
-# Run one explicit held-out promotion gate before building promotion material.
-uv run inventory-lab discover-run configs/discovery/baseline.yaml \
-  --output artifacts/discovery/ts1_run \
-  --max-candidates 21 \
-  --max-workers 1 \
-  --gate held_out_promotion \
-  --single-gate \
-  --resume
-
-# Refresh analysis and solution memory after the promotion-split evidence.
-uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
-  --all-evaluated \
-  --nat-workflow-config configs/discovery/nat/analyze.yaml
-
-# Inspect the bounded analysis context consumed by NAT.
-uv run python -c "import json; from pathlib import Path; p=Path('artifacts/discovery/ts1_run/analysis_evidence/analysis_evidence_pack.json'); d=json.loads(p.read_text()); print(d['evidence_pack_hash']); print(d['budget_report'])"
-
-# Select the single candidate with typed promotion-review eligibility. This
-# shell capture is for terminal use only; UI promotion selection must use the
-# resolver-backed selection event rather than captured stdout as truth.
-DISCOVERY_CANDIDATE_NODE_ID=$(uv run inventory-lab discover-select-candidate \
-  artifacts/discovery/ts1_run \
-  --eligibility promotion-reviewed \
-  --format id)
-
-# Build a human-review package for a promotion-evaluated candidate. The package
-# may be blocked; that is a valid artifact-backed review outcome, not approval.
-uv run inventory-lab discover-promote \
-  artifacts/discovery/ts1_run \
-  "$DISCOVERY_CANDIDATE_NODE_ID" \
-  --nat-workflow-config configs/discovery/nat/promote.yaml \
-  --allow-blocked
-
-# Optional deterministic rejection for unresolved promotion findings.
-uv run inventory-lab discover-human-decision \
-  artifacts/discovery/ts1_run \
-  "$DISCOVERY_CANDIDATE_NODE_ID" \
-  --decision rejected \
-  --reviewer local_reviewer \
-  --rationale "Rejected until promotion findings are resolved by human review."
-```
-
-Do not put accepted human decisions in unattended workflows. Accepted decisions
-require deterministic review eligibility, a promotion-review artifact reference,
-and explicit human action after reviewing the package; `record_human_decision`
-enforces those prerequisites.
+### Discovery outputs
 
 Discovery outputs include:
 
@@ -659,17 +632,18 @@ calibration and observation-schema readiness notes in
 [`docs/future-work.md`](docs/future-work.md) are resolved or explicitly accepted
 by human review.
 
-For discovery details, see
-[`docs/algorithmic-discovery/discovery-subsystem.md`](docs/algorithmic-discovery/discovery-subsystem.md),
-[`docs/discovery_operations.md`](docs/discovery_operations.md),
-[`docs/agent_roles_and_routing.md`](docs/agent_roles_and_routing.md) for canonical agent policy/routing, and
-[`docs/multi-agent-architecture.md`](docs/multi-agent-architecture.md) for the
-NAT technical architecture appendix.
+### Writing up results
+
+When writing up results, cite `manifest.json`, `discovery_gate_catalog.json`,
+resolved configs, code revision, seed summaries, hardware, baseline and
+trivial-policy comparisons, KPI decomposition, runtime/memory, prompts, traces,
+reports, validation commands, and artifact paths. Do not use hidden promotion
+seed IDs or hidden stress details in future candidate prompts.
 
 ## Discovery Loop Console
 
 The Dash artifact browser includes a launch-capable Discovery Loop Console for
-the documented discovery workflow tiers:
+the [`## Discovery Workflow`](#discovery-workflow) tiers:
 
 ```bash
 uv run inventory-lab artifact-browser artifacts --port 8051
@@ -718,191 +692,6 @@ credentials, `inf_key`, workflow configs, OpenCode, run traces, model telemetry,
 output summaries, and required reviews for NAT/OpenCode-backed steps. When any
 external contract is missing, record the missing contract rather than simulated
 evidence.
-
-## Researcher Workflow
-
-A typical researcher path through the repo:
-
-1. Read the current phase and governing rules before changing discovery,
-   simulator-facing, or agent-facing code.
-
-   ```bash
-   sed -n '1,120p' PLAN.md
-   sed -n '1,180p' docs/agent_governance.md
-   ```
-
-2. Set up the GPU environment and validate imports.
-
-   ```bash
-   uv sync --extra dev
-   nvidia-smi -L
-   uv run python -c "import torch; print(torch.cuda.is_available())"
-   ```
-
-3. Validate the experiment config.
-
-   ```bash
-   uv run inventory-lab validate configs/experiments/baseline_experiment.yaml
-   ```
-
-4. Establish a simulator-owned baseline for training/evaluation work.
-
-   ```bash
-   uv run inventory-lab baseline configs/experiments/baseline_experiment.yaml \
-     --output-dir artifacts/eval_runs
-   ```
-
-5. Train or select a policy.
-
-   ```bash
-   uv run inventory-lab train configs/experiments/baseline_experiment.yaml
-   ```
-
-6. Evaluate the policy against simulator-owned KPIs.
-
-   ```bash
-   uv run inventory-lab evaluate configs/experiments/baseline_experiment.yaml \
-     --checkpoint runs/my_run/checkpoint_000050.pt \
-     --output-dir artifacts/eval_runs
-   ```
-
-7. Inspect artifacts, manifests, gate catalogs, and dashboards.
-
-   ```bash
-   uv run inventory-lab dashboard artifacts/eval_runs/<experiment_name>/<timestamp>
-   uv run inventory-lab artifact-browser artifacts
-   ```
-
-8. For everyday discovery validation, run the smoke tier. This checks the
-   discovery docs guardrail and a cheap reviewed built-in candidate gate without
-   full TS1 search or hidden promotion budgets.
-
-   ```bash
-   uv run python scripts/check_discovery_docs.py
-
-   uv run inventory-lab discover-review configs/discovery/baseline.yaml \
-     --candidate builtin:no_order \
-     --task-packet-id legacy_direct_evaluate \
-     --output artifacts/discovery/smoke/reviews/builtin_no_order_review.json
-
-   uv run inventory-lab discover-evaluate configs/discovery/baseline.yaml \
-     --candidate builtin:no_order \
-     --gate baseline_smoke \
-     --single-gate \
-     --output artifacts/discovery/smoke/evaluations/builtin_no_order
-   ```
-
-9. Use the TS1 search workflow when you want the configured loop to write
-   baseline evidence, NAT planning artifacts, candidate evaluations, analysis
-   reports, run manifests, and append-only search controller history.
-
-   ```bash
-   uv run inventory-lab discover-baseline configs/discovery/baseline.yaml \
-     --output artifacts/discovery/ts1_run \
-     --gate ts1_search_ranking
-
-   uv run inventory-lab discover-suggest configs/discovery/baseline.yaml \
-     --output artifacts/discovery/ts1_run \
-     --baseline-pack artifacts/discovery/ts1_run/baseline/baseline_evidence_pack.json \
-     --nat-workflow-config configs/discovery/nat/suggest.yaml
-
-   # --interactive is terminal-only. UI launch previews use explicit
-   # --idea-id selections and must reject terminal interactive mode.
-   uv run inventory-lab discover-plan-candidates configs/discovery/baseline.yaml \
-     --run-dir artifacts/discovery/ts1_run \
-     --baseline-pack artifacts/discovery/ts1_run/baseline/baseline_evidence_pack.json \
-     --interactive \
-     --nat-workflow-config configs/discovery/nat/plan_candidates.yaml
-
-   DISCOVERY_TASK_PACKET=$(uv run python -c "import sys; from pathlib import Path; packets=sorted(Path('artifacts/discovery/ts1_run/task_packets').glob('task_*.json')); len(packets) == 1 or sys.exit(f'expected exactly one task packet, found {len(packets)}'); print(packets[0].name)")
-
-   uv run inventory-lab discover-implement-candidate configs/discovery/baseline.yaml \
-     --run-dir artifacts/discovery/ts1_run \
-     --task-packet "$DISCOVERY_TASK_PACKET" \
-     --gate ts1_search_ranking
-
-   uv run inventory-lab discover-run configs/discovery/baseline.yaml \
-     --output artifacts/discovery/ts1_run \
-     --max-candidates 100 \
-     --max-workers 1 \
-     --resume
-
-   uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
-     --all-evaluated \
-     --nat-workflow-config configs/discovery/nat/analyze.yaml
-   ```
-
-   Before resuming or triaging failures, inspect `manifest.json`,
-   `search_controller.json`, `run_summary.json`, `throughput_summary.json`, and
-   `discovery_gate_catalog.json`. Also inspect `ideas/index.jsonl`,
-   `candidate_evidence/candidate_evidence_pack.json`,
-   `context/context_pack.json`, and
-   `analysis_evidence/analysis_evidence_pack.json` for hash citations,
-   budget reports, redaction audits, inclusion reasons, and omitted-count
-   summaries before assuming context is missing.
-
-   For trainable/checkpoint search, run `discover-trainable-checkpoint` with
-   the ranking-quality `trainable.ts1_ranking_training` budget rather than
-   `trainable_smoke` before making TS1 ranking claims.
-
-10. Run TS2 finalist stress evidence explicitly when the claim depends on
-    scaled behavior. Omitting `--gate` remains TS1 search ranking.
-
-    ```bash
-    uv run inventory-lab discover-evaluate configs/discovery/baseline.yaml \
-      --candidate builtin:no_order \
-      --gate ts2_scaled_stress \
-      --output artifacts/discovery/ts1_run/ts2_stress/builtin_no_order
-    ```
-
-11. Treat promotion review as a separate long-running target. Prepare promotion
-    material only for artifact-backed candidates after analysis, solution-memory
-    updates, held-out evidence, baseline and trivial-policy comparisons, KPI
-    guardrail review, reproducibility checks, ablations, and redaction checks.
-    Reduced fixture configs are for tests only; production promotion review uses
-    the hidden promotion seed bundle in `configs/discovery/baseline.yaml`.
-
-    ```bash
-    uv run inventory-lab discover-run configs/discovery/baseline.yaml \
-      --output artifacts/discovery/ts1_run \
-      --max-candidates 21 \
-      --max-workers 1 \
-      --gate held_out_promotion \
-      --single-gate \
-      --resume
-
-    uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
-      --all-evaluated \
-      --nat-workflow-config configs/discovery/nat/analyze.yaml
-
-    # Terminal shell capture only; UI promotion selection must come from the
-    # resolver-backed selection event, not captured stdout.
-    DISCOVERY_CANDIDATE_NODE_ID=$(uv run inventory-lab discover-select-candidate \
-      artifacts/discovery/ts1_run \
-      --eligibility promotion-reviewed \
-      --format id)
-
-    uv run inventory-lab discover-promote artifacts/discovery/ts1_run \
-      "$DISCOVERY_CANDIDATE_NODE_ID" \
-      --nat-workflow-config configs/discovery/nat/promote.yaml \
-      --allow-blocked
-
-    uv run inventory-lab discover-human-decision \
-      artifacts/discovery/ts1_run "$DISCOVERY_CANDIDATE_NODE_ID" \
-      --decision rejected \
-      --reviewer local_reviewer \
-      --rationale "Rejected until promotion findings are resolved by human review."
-    ```
-
-    Never record accepted decisions from unattended automation. Acceptance
-    requires deterministic promotion-review eligibility, a promotion-review
-    artifact reference, and an explicit human action after package review.
-
-When writing up results, cite `manifest.json`, `discovery_gate_catalog.json`,
-resolved configs, code revision, seed summaries, hardware, baseline and
-trivial-policy comparisons, KPI decomposition, runtime/memory, prompts, traces,
-reports, validation commands, and artifact paths. Do not use hidden promotion
-seed IDs or hidden stress details in future candidate prompts.
 
 ## Repository Map
 

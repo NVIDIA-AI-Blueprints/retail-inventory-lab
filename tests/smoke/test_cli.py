@@ -150,6 +150,8 @@ class TestCLIHelp:
         assert result.exit_code == 0
         assert "eligibility" in result.stdout.lower()
         assert "promotion-reviewed" in result.stdout.lower()
+        assert "ts2-finalist" in result.stdout.lower()
+        assert "candidate-ref" in result.stdout.lower()
 
     def test_discover_promote_allow_blocked_exits_zero(self, tmp_path: Path) -> None:
         blocked_result = SimpleNamespace(

@@ -5,6 +5,8 @@ description: Review a discovery candidate for semantic equivalence between the s
 
 # Candidate Mechanism Reviewer
 
+Read and follow `docs/agent_governance.md` before using this skill.
+
 ## Purpose
 
 Reject candidates that satisfy the Python API while implementing a different

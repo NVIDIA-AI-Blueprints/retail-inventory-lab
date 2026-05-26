@@ -90,6 +90,7 @@ class RunnerNode(BaseModel):
     sequence: int
     generation: int
     candidate_ref: str
+    discovery_config_path: str | None = None
     source_kind: RunnerSourceKind
     family: str
     representation: str
@@ -140,6 +141,7 @@ class CandidatePlan:
     parent_ids: list[str]
     diversity_key: str
     hypothesis: str
+    discovery_config_path: str | None = None
     idea_ids: tuple[str, ...] = ()
     selector_decision_id: str | None = None
     combination_plan_id: str | None = None
@@ -376,7 +378,7 @@ class DeterministicSearchController:
         scheduled_count: int = 0,
         record: bool = False,
     ) -> SearchStopDecision:
-        evaluated_count = store.evaluated_count()
+        evaluated_count = self._budget_evaluated_count(store)
         budget_remaining = max(
             0,
             self.automation_policy.candidate_budget - evaluated_count - scheduled_count,
@@ -395,6 +397,9 @@ class DeterministicSearchController:
         if budget_remaining <= 0:
             should_stop = True
             reason = "candidate_budget_reached"
+        elif scheduled_count == 0 and self._gate_candidate_pool_exhausted(store):
+            should_stop = True
+            reason = "gate_candidate_pool_exhausted"
         elif (
             self.automation_policy.wall_clock_budget_sec is not None
             and wall_clock_sec >= self.automation_policy.wall_clock_budget_sec
@@ -444,6 +449,25 @@ class DeterministicSearchController:
             self.stop_events.append(decision)
         return decision
 
+    def _budget_evaluated_count(self, store: CandidateStore) -> int:
+        if not self._uses_existing_promotion_candidate_pool(store):
+            return store.evaluated_count()
+        return sum(
+            1
+            for node in store.nodes
+            if node.evaluated and _node_score_seed_split(node) == "promotion"
+        )
+
+    def _gate_candidate_pool_exhausted(self, store: CandidateStore) -> bool:
+        if not self._uses_existing_promotion_candidate_pool(store):
+            return False
+        return not _promotion_gate_reevaluation_candidates(store.nodes, scheduled_ids=set())
+
+    def _uses_existing_promotion_candidate_pool(self, store: CandidateStore) -> bool:
+        if not store.nodes or self.gate_name is None:
+            return False
+        return _gate_seed_split_for_name(self.discovery_config, self.gate_name) == "promotion"
+
     def plan_batch(
         self,
         store: CandidateStore,
@@ -451,7 +475,7 @@ class DeterministicSearchController:
         scheduled_count: int = 0,
     ) -> SearchBatchPlan:
         stop_decision = self.stop_decision(store, scheduled_count=scheduled_count)
-        evaluated_start = store.evaluated_count()
+        evaluated_start = self._budget_evaluated_count(store)
         batch_index = (evaluated_start + scheduled_count) // self.automation_policy.batch_size
         current_batch_used = (evaluated_start + scheduled_count) % self.automation_policy.batch_size
         planned_size = min(
@@ -726,6 +750,7 @@ class CandidateStore:
         payload = node.model_dump(mode="json")
         for field_name, kind, allow_directory, allow_missing in (
             ("candidate_ref", "candidate_snapshot", False, True),
+            ("discovery_config_path", "discovery_config", False, False),
             ("score_path", "score", False, False),
             ("candidate_record_path", "candidate_record", False, False),
             ("run_dir", "evaluation_run_dir", True, False),
@@ -746,6 +771,7 @@ class CandidateStore:
         updates: dict[str, str | None] = {}
         for field_name, kind, allow_directory, allow_missing in (
             ("candidate_ref", "candidate_snapshot", False, True),
+            ("discovery_config_path", "discovery_config", False, False),
             ("score_path", "score", False, False),
             ("candidate_record_path", "candidate_record", False, False),
             ("run_dir", "evaluation_run_dir", True, False),
@@ -1147,8 +1173,11 @@ def run_discovery_runner(
     """Run a resumable candidate loop with optional local concurrency.
 
     The resolved automation policy's ``candidate_budget`` counts evaluated
-    candidates. If a previous store is present and ``resume`` is true, already
-    evaluated nodes are retained and only missing work is scheduled.
+    candidates. For explicit promotion gates on a resumed run, the budget counts
+    promotion-split evaluator evidence for retained finalists rather than all
+    historical TS1 search evaluations. If a previous store is present and
+    ``resume`` is true, already evaluated nodes are retained and only missing
+    work is scheduled.
     ``max_workers`` controls local evaluator concurrency; it does not change
     simulator, seed, scoring, or artifact semantics.
     """
@@ -1820,6 +1849,7 @@ def _node_from_plan(plan: CandidatePlan) -> RunnerNode:
         sequence=plan.sequence,
         generation=plan.generation,
         candidate_ref=plan.candidate_ref,
+        discovery_config_path=plan.discovery_config_path,
         source_kind=plan.source_kind,
         family=plan.family,
         representation=plan.representation,
@@ -1973,10 +2003,11 @@ def _run_local_evaluation_loop(
                 )
                 scheduled_ids.add(node.node_id)
                 candidate_gate_name = batch_plan.gate_decision.requested_gate
+                node_config_path = _node_discovery_config_path(discovery_config_path, node)
                 if use_process_pool:
                     future = pool.submit(
                         _evaluate_candidate_job,
-                        discovery_config_path,
+                        node_config_path,
                         node.candidate_ref,
                         store.evaluation_dir(node),
                         candidate_gate_name,
@@ -1993,7 +2024,7 @@ def _run_local_evaluation_loop(
                         kwargs["cascade"] = cascade
                     if _callable_accepts_keyword(evaluate_fn, "gate_execution_mode"):
                         kwargs["gate_execution_mode"] = batch_plan.gate_decision.gate_execution_mode
-                    future = pool.submit(evaluate_fn, discovery_config_path, **kwargs)
+                    future = pool.submit(evaluate_fn, node_config_path, **kwargs)
                 futures[future] = (node, candidate_gate_name)
                 journal.append(
                     "candidate_evaluation_started",
@@ -2081,6 +2112,7 @@ def _run_serial_evaluation_loop(
             },
         )
         try:
+            node_config_path = _node_discovery_config_path(discovery_config_path, node)
             kwargs: dict[str, Any] = {
                 "candidate": node.candidate_ref,
                 "output": store.evaluation_dir(node),
@@ -2090,7 +2122,7 @@ def _run_serial_evaluation_loop(
                 kwargs["cascade"] = cascade
             if _callable_accepts_keyword(evaluate_fn, "gate_execution_mode"):
                 kwargs["gate_execution_mode"] = batch_plan.gate_decision.gate_execution_mode
-            result = evaluate_fn(discovery_config_path, **kwargs)
+            result = evaluate_fn(node_config_path, **kwargs)
         except Exception as exc:
             _record_evaluation_exception(
                 store,
@@ -2119,6 +2151,12 @@ def _evaluate_candidate_job(
         gate_execution_mode=gate_execution_mode,
         cascade=cascade,
     )
+
+
+def _node_discovery_config_path(default_path: Path, node: RunnerNode) -> Path:
+    if node.discovery_config_path is None:
+        return default_path
+    return Path(node.discovery_config_path)
 
 
 def _record_evaluation_result(
@@ -2432,6 +2470,69 @@ def _next_node_for_evaluation(
             search_controller.candidate_decisions[-1].model_dump(mode="json"),
         )
         return node
+    trainable_plan = _next_trainable_checkpoint_handoff_plan(
+        discovery_config=discovery_config,
+        store=store,
+        sequence=sequence,
+    )
+    if trainable_plan is not None:
+        node = _node_from_plan(trainable_plan)
+        store.upsert(node)
+        search_controller.record_candidate_decision(
+            node=node,
+            batch_index=batch_plan.batch_index,
+            acquisition_score=9.5,
+            reason="trainable_checkpoint_workflow_handoff",
+            gate_decision=batch_plan.gate_decision,
+            pending_candidate=False,
+            operator_plan=None,
+        )
+        journal.append(
+            "candidate_handoff_selected",
+            {
+                "node_id": node.node_id,
+                "candidate_ref": node.candidate_ref,
+                "discovery_config_path": node.discovery_config_path,
+                "representation": node.representation,
+                "policy_search_representation": node.policy_search_representation,
+                "implementation_mechanism": node.implementation_mechanism,
+                "action_format": node.action_format,
+                "mutation_kind": node.mutation_kind,
+                "idea_ids": node.idea_ids,
+                "selector_decision_id": node.selector_decision_id,
+                "combination_plan_id": node.combination_plan_id,
+                "ablation_arm_id": node.ablation_arm_id,
+            },
+        )
+        journal.append(
+            "search_controller_candidate_selected",
+            search_controller.candidate_decisions[-1].model_dump(mode="json"),
+        )
+        return node
+    promotion_node = _next_promotion_gate_reevaluation_node(
+        store=store,
+        selector=selector,
+        scheduled_ids=scheduled_ids,
+        search_controller=search_controller,
+        batch_plan=batch_plan,
+    )
+    if promotion_node is not None:
+        journal.append(
+            "candidate_gate_reevaluation_selected",
+            {
+                "node_id": promotion_node.node_id,
+                "candidate_ref": promotion_node.candidate_ref,
+                "discovery_config_path": promotion_node.discovery_config_path,
+                "gate_name": batch_plan.gate_decision.requested_gate,
+                "gate_execution_mode": batch_plan.gate_decision.gate_execution_mode,
+                "previous_score_path": promotion_node.score_path,
+            },
+        )
+        journal.append(
+            "search_controller_candidate_selected",
+            search_controller.candidate_decisions[-1].model_dump(mode="json"),
+        )
+        return promotion_node
     controller_plan = search_controller.operator_plan(sequence=sequence, store=store)
     plan = _make_candidate_with_controller_plan(
         mutation_engine,
@@ -2535,6 +2636,91 @@ def _next_accepted_opencode_handoff_plan(
     return None
 
 
+def _next_trainable_checkpoint_handoff_plan(
+    *,
+    discovery_config: DiscoveryConfig,
+    store: CandidateStore,
+    sequence: int,
+) -> CandidatePlan | None:
+    if not discovery_config.trainable.enabled:
+        return None
+    consumed = {
+        Path(node.candidate_ref).resolve()
+        for node in store.nodes
+        if not node.candidate_ref.startswith("builtin:")
+    }
+    for workflow_path in sorted((store.root / "trainable_checkpoints").glob("*/workflow.json")):
+        try:
+            workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            continue
+        if workflow.get("workflow") != "trainable_checkpoint":
+            continue
+        if workflow.get("ranking_eligible") is not True:
+            continue
+        raw_candidate_path = workflow.get("checkpoint_candidate_path") or workflow.get(
+            "candidate_path"
+        )
+        if not isinstance(raw_candidate_path, str) or not raw_candidate_path.strip():
+            continue
+        candidate_path = Path(raw_candidate_path)
+        if not candidate_path.exists() or candidate_path.resolve() in consumed:
+            continue
+        metadata = _candidate_metadata_from_source(candidate_path)
+        if metadata.get("family") != "trainable_policy":
+            continue
+        if metadata.get("implementation_mechanism") not in {
+            "trainable_module",
+            "trained_checkpoint",
+        }:
+            continue
+        representation = str(metadata.get("representation", "centralized_mlp"))
+        policy_representation = str(metadata.get("policy_search_representation", representation))
+        if policy_representation not in discovery_config.candidate.policy_search_representations:
+            continue
+        config_path = workflow.get("trainable_discovery_config_path")
+        if not isinstance(config_path, str) or not Path(config_path).exists():
+            continue
+        raw_node_id = workflow.get("candidate_node_id")
+        node_id = (
+            str(raw_node_id)
+            if isinstance(raw_node_id, str)
+            and raw_node_id.strip()
+            and store.get(str(raw_node_id)) is None
+            else _node_id(sequence, policy_representation, "trainable_checkpoint")
+        )
+        lineage = metadata.get("lineage") if isinstance(metadata.get("lineage"), dict) else {}
+        mutation_kind = str(
+            metadata.get("workflow_stage") or workflow.get("stage") or "trainable_checkpoint"
+        )
+        return CandidatePlan(
+            node_id=node_id,
+            sequence=sequence,
+            generation=1,
+            candidate_ref=str(candidate_path),
+            source_kind="trainable",
+            family="trainable_policy",
+            representation=representation,
+            policy_search_representation=policy_representation,
+            action_format=str(metadata.get("action_format", "raw_representation")),
+            implementation_mechanism=str(metadata.get("implementation_mechanism")),
+            mutation_kind=mutation_kind,
+            parent_ids=[
+                str(parent) for parent in lineage.get("parent_ids", []) if isinstance(parent, str)
+            ],
+            diversity_key=f"trainable_policy:{policy_representation}:{workflow.get('stage')}",
+            hypothesis=str(metadata.get("hypothesis", "trainable checkpoint workflow handoff")),
+            discovery_config_path=str(config_path),
+            idea_ids=tuple(
+                str(idea_id) for idea_id in metadata.get("idea_ids", []) if isinstance(idea_id, str)
+            ),
+            selector_decision_id=_optional_str(metadata.get("selector_decision_id")),
+            combination_plan_id=_optional_str(metadata.get("combination_plan_id")),
+            ablation_arm_id=_optional_str(metadata.get("ablation_arm_id")),
+        )
+    return None
+
+
 def _handoff_is_accepted_opencode(handoff: dict[str, Any]) -> bool:
     opencode = handoff.get("opencode")
     review = handoff.get("review")
@@ -2588,6 +2774,81 @@ def _candidate_metadata_from_source(candidate_path: Path) -> dict[str, Any]:
 
 def _optional_str(value: Any) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
+
+
+def _next_promotion_gate_reevaluation_node(
+    *,
+    store: CandidateStore,
+    selector: DiversitySelector,
+    scheduled_ids: set[str],
+    search_controller: DeterministicSearchController,
+    batch_plan: SearchBatchPlan,
+) -> RunnerNode | None:
+    if batch_plan.gate_decision.requested_gate is None:
+        return None
+    if (
+        _gate_seed_split_for_name(
+            search_controller.discovery_config,
+            batch_plan.gate_decision.requested_gate,
+        )
+        != "promotion"
+    ):
+        return None
+    candidates = _promotion_gate_reevaluation_candidates(
+        store.nodes,
+        scheduled_ids=scheduled_ids,
+    )
+    if not candidates:
+        return None
+    selected = selector.select(candidates, limit=1)
+    node = selected[0] if selected else sorted(candidates, key=_node_rank_key)[0]
+    search_controller.record_candidate_decision(
+        node=node,
+        batch_index=batch_plan.batch_index,
+        acquisition_score=9.0,
+        reason="explicit_promotion_gate_reevaluation",
+        gate_decision=batch_plan.gate_decision,
+        pending_candidate=False,
+        operator_plan=None,
+    )
+    return node
+
+
+def _promotion_gate_reevaluation_candidates(
+    nodes: list[RunnerNode],
+    *,
+    scheduled_ids: set[str],
+) -> list[RunnerNode]:
+    return [
+        node
+        for node in nodes
+        if node.node_id not in scheduled_ids
+        and node.status == "passed"
+        and _node_score_seed_split(node) != "promotion"
+    ]
+
+
+def _gate_seed_split_for_name(discovery_config: DiscoveryConfig, gate_name: str) -> str | None:
+    for gate in discovery_config.gates:
+        if gate.name == gate_name or gate.kind == gate_name:
+            return gate.seed_split
+    return None
+
+
+def _node_score_seed_split(node: RunnerNode) -> str | None:
+    if node.score_path is None:
+        return None
+    path = Path(node.score_path)
+    if not path.exists():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    seed_split = raw.get("seed_split")
+    return seed_split if isinstance(seed_split, str) else None
 
 
 def _make_candidate_with_controller_plan(

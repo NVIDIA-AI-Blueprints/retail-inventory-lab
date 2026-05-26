@@ -29,6 +29,107 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-25 - Discovery workflow blocker closeout</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept neural discovery artifact-backed:
+            the runner may schedule accepted OpenCode handoffs and
+            trainable-checkpoint workflow outputs, but it still does not
+            fabricate MLP/GNN candidates through the smoke renderer. Held-out
+            promotion reruns now count promotion-split evidence rather than
+            historical TS1 search evaluations.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added trainable workflow config ownership
+            to runner nodes, trainable handoff scheduling, promotion-gate
+            finalist re-evaluation, promotion metric-backed experiment-tree
+            nodes, TS2-finalist selector output, and CLI
+            <code>--eligibility ts2-finalist --format candidate-ref</code>.
+            Updated the README runnable block and repair skill so unattended
+            runs train a checkpoint candidate, stress the selected finalist
+            with <code>--single-gate</code>, and stop after promotion package
+            creation instead of recording an unattended human rejection.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> TS1 interface-only readiness is still a
+            surfaced promotion finding unless the checklist closes or a human
+            accepts the limitation; the workflow now treats that as review
+            material, not an automated accept/reject decision.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted runner, selector, CLI,
+            governance, docs, and ruff checks passed on CPU-configured
+            execution. Broader validation is recorded in the closeout response.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Close the TS1 observation-schema and
+            baseline-readiness limitations before claiming unattended
+            representation-ranking promotion acceptance.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-25 - Unify README discovery workflow</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Collapsed the duplicated
+            <code>## Researcher Workflow</code> section and the per-tier bash
+            snippets plus the <code>Automated repair workflow sequence</code>
+            block inside <code>## Multi-Agent Policy Discovery</code> into one
+            new <code>## Discovery Workflow</code> section modeled on the
+            former Researcher Workflow steps 4-11. The new section explicitly
+            frames the goal as discovering an algorithm that outperforms the
+            configured <code>(s, S)</code> baseline.
+          </li>
+          <li>
+            <strong>Changes:</strong> Trimmed
+            <code>## Multi-Agent Policy Discovery</code> to keep the
+            conceptual overview, mermaid diagram, tier table, and doc
+            pointers. Added <code>## Discovery Workflow</code> with eight
+            numbered steps and a single authoritative bash block under the new
+            <code>### Runnable discovery workflow</code> subheading whose
+            <code># Step N: ...</code> comments map back to the prose. Moved
+            the trainable checkpoint command, discovery outputs list, and
+            writeup guidance into the new section. Deleted the standalone
+            <code>## Researcher Workflow</code> section. Updated
+            <code>.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md</code>,
+            <code>.claude/commands/run-discovery-workflow-and-repair-errors.md</code>,
+            and the README-parsing helpers in
+            <code>tests/regression/test_agent_governance_docs.py</code> to
+            point at the new anchor headings.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept exactly one authoritative bash
+            block in the README so the existing
+            <code>run-discovery-workflow-and-repair-errors</code> skill and
+            regression tests stay parsing-trivial. The numbered prose for
+            steps 1-4 cross-links back to the existing
+            <code>## Train Neural Policies</code> and
+            <code>## Evaluate Policies</code> sections instead of duplicating
+            their commands.
+          </li>
+          <li>
+            <strong>Validation:</strong>
+            <code>pytest tests/regression/test_agent_governance_docs.py</code>
+            (12 of 13 pass; the one remaining failure,
+            <code>test_repo_skills_reference_canonical_governance</code> on
+            <code>candidate-mechanism-reviewer/SKILL.md</code>, is
+            pre-existing and unrelated, confirmed by re-running the test on a
+            clean checkout via <code>git stash</code>),
+            <code>python scripts/check_discovery_docs.py</code>, and
+            <code>ruff check tests/regression/test_agent_governance_docs.py</code>
+            all pass.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> The pre-existing
+            <code>candidate-mechanism-reviewer/SKILL.md</code> governance
+            reference gap is outside the scope of this change and should be
+            addressed separately.
+          </li>
+        </ul>
+      </article>
+      <article>
         <h2>2026-05-25 - Code-review finding fixes pass 2</h2>
         <ul>
           <li>

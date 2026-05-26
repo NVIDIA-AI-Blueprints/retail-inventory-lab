@@ -1,6 +1,6 @@
 ---
 name: run-discovery-workflow-and-repair-errors
-description: Resolve every executable statement in the README.md "Automated repair workflow sequence" bash block under "Runnable discovery commands", run it end-to-end against a fresh `artifacts/discovery/ts1_run/` each attempt, and delegate any failing command to a sub-agent terminal-error-fix run using a structured CommandFailureContext. After every successful fix, wipe the run directory and restart the sequence from the first command, continuing until the entire sequence completes. Use when the user invokes `/run-discovery-workflow-and-repair-errors`, or asks to execute the README discovery commands while auto-repairing terminal errors.
+description: Resolve every executable statement in the README.md `### Runnable discovery workflow` bash block inside the `## Discovery Workflow` section, run it end-to-end against a fresh `artifacts/discovery/ts1_run/` each attempt, and delegate any failing command to a sub-agent terminal-error-fix run using a structured CommandFailureContext. After every successful fix, wipe the run directory and restart the sequence from the first command, continuing until the entire sequence completes. Use when the user invokes `/run-discovery-workflow-and-repair-errors`, or asks to execute the README discovery commands while auto-repairing terminal errors.
 disable-model-invocation: true
 ---
 
@@ -199,14 +199,15 @@ separate cleanup pass.
 Read in order:
 
 1. `docs/agent_governance.md`.
-2. The `## Multi-Agent Policy Discovery` section of `README.md`, specifically
-   the fenced bash block under **"Automated repair workflow sequence:"** inside
-   **"Runnable discovery commands:"**. That block is the AUTHORITATIVE command
-   sequence. Later tier snippets are operator references only. Do not hardcode
-   the sequence into this skill; re-read it every run so README edits propagate.
+2. The `## Discovery Workflow` section of `README.md`, specifically the fenced
+   bash block under **`### Runnable discovery workflow`**. That block is the
+   AUTHORITATIVE command sequence. The numbered prose steps and the
+   `### Trainable checkpoint tier` subsection explain the command contracts,
+   but the fenced block is the only executable sequence. Do not hardcode the
+   sequence into this skill; re-read it every run so README edits propagate.
 
-If the section, the automated sequence heading, or its fenced bash block is
-missing or malformed, stop and ask the user.
+If the section, the `### Runnable discovery workflow` subheading, or its
+fenced bash block is missing or malformed, stop and ask the user.
 
 ## Step 2. Resolve the command sequence
 
@@ -223,7 +224,7 @@ Use shell-aware parsing, not ad hoc prefix matching:
 4. Preserve quoted strings and inline Python snippets exactly.
 5. Include durable variable assignments with command substitution, such as
    `DISCOVERY_TASK_PACKET=$(...)` and
-   `DISCOVERY_CANDIDATE_NODE_ID=$(...)`, as executable steps.
+   `DISCOVERY_FINALIST_CANDIDATE_REF=$(...)`, as executable steps.
 6. Include all `uv run ...` commands, whether the subcommand is
    `inventory-lab`, `python`, or another executable documented in README.
 7. If the parser sees shell control operators inside one logical command
@@ -235,6 +236,7 @@ Use shell-aware parsing, not ad hoc prefix matching:
 Allowed durable assignment forms are:
 
 - `DISCOVERY_TASK_PACKET=$(uv run python -c "...")`
+- `DISCOVERY_FINALIST_CANDIDATE_REF=$(uv run inventory-lab discover-select-candidate ... --eligibility ts2-finalist --format candidate-ref)`
 - `DISCOVERY_CANDIDATE_NODE_ID=$(uv run inventory-lab discover-select-candidate ...)`
 
 Do not add new command-substitution forms implicitly. If README needs another
@@ -267,8 +269,9 @@ prompts on stdin for explicit idea selection (`_interactive_idea_ids` in
 
 No other commands in the README need adaptation. Run every other resolved step
 verbatim after durable variable substitution, including the standalone
-`uv run python -c ...` inspection commands, `--resume` on `discover-run`, and
-`--gate ts2_scaled_stress` on the finalist stress evaluation.
+`uv run python -c ...` inspection commands, the ranking-eligible
+`discover-trainable-checkpoint` command, `--resume` on `discover-run`, and
+`--gate ts2_scaled_stress --single-gate` on the finalist stress evaluation.
 
 ### Candidate selection autonomy: centralized-MLP-first rule
 
@@ -377,7 +380,8 @@ For each attempt, run the resolved sequence in order from the repo root:
 - Do not chain README steps with `&&`, `;`, pipes, or a persistent shell solely
   to share transient state. Chaining stateful promotion commands makes the
   failure envelope ambiguous and can duplicate artifacts during repair reruns.
-- Treat `DISCOVERY_TASK_PACKET=$(...)` and
+- Treat `DISCOVERY_TASK_PACKET=$(...)`,
+  `DISCOVERY_FINALIST_CANDIDATE_REF=$(...)`, and
   `DISCOVERY_CANDIDATE_NODE_ID=$(...)` as durable selection steps:
   1. Run only the command substitution body as the Shell command, e.g.
      `uv run python -c "... print(...)"` or
@@ -388,6 +392,7 @@ For each attempt, run the resolved sequence in order from the repo root:
      failure and goes to Step 4.
   4. For later README steps, substitute the literal captured value for matching
      quoted variable references such as `"$DISCOVERY_TASK_PACKET"` and
+     `"$DISCOVERY_FINALIST_CANDIDATE_REF"` or
      `"$DISCOVERY_CANDIDATE_NODE_ID"` before execution. The command recorded in
      the failure envelope must be the exact command as executed after
      substitution.
@@ -560,8 +565,8 @@ not skip already-passed steps and do not preserve any artifact written by the
 previous attempt — the user's intent is to confirm the whole sequence is green
 from a clean `artifacts/discovery/ts1_run/` in a single uninterrupted run.
 
-If the README's "Runnable discovery commands" section was edited by the fix,
-re-resolve the sequence (Step 2) before re-running so Step 3a wipes the
+If the README's `### Runnable discovery workflow` section was edited by the
+fix, re-resolve the sequence (Step 2) before re-running so Step 3a wipes the
 correct run directory.
 
 Increment `attempt` immediately before returning to Step 3a and append
@@ -600,7 +605,7 @@ failure:
 
 Ask a code or architecture question only when blocked. Acceptable triggers:
 
-- The README automated repair workflow block is missing, malformed, or
+- The README `### Runnable discovery workflow` block is missing, malformed, or
   ambiguous and Step 2 cannot resolve a sequence.
 - A failure straddles two contracts (e.g., simulator + discovery) and only
   the user can pick which side to repair.

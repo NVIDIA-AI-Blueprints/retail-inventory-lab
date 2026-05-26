@@ -169,6 +169,7 @@ class PromotionEligibilityChoice(StrEnum):
     """CLI choice values for candidate eligibility selection."""
 
     promotion_reviewed = "promotion-reviewed"
+    ts2_finalist = "ts2-finalist"
 
 
 class CandidateSelectionOutput(StrEnum):
@@ -176,6 +177,7 @@ class CandidateSelectionOutput(StrEnum):
 
     json = "json"
     id = "id"
+    candidate_ref = "candidate-ref"
 
 
 # ---------------------------------------------------------------------------
@@ -1123,24 +1125,42 @@ def discover_select_candidate(
         CandidateSelectionOutput,
         typer.Option(
             "--format",
-            help="Output mode: json for structured explanation or id for shell use.",
+            help=(
+                "Output mode: json for structured explanation, id for shell use, "
+                "or candidate-ref for TS2 finalist evaluation."
+            ),
         ),
     ] = CandidateSelectionOutput.json,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Select the single promotion-reviewed eligible candidate from typed artifacts."""
+    """Select one candidate from typed discovery artifacts."""
     _setup_logging(verbose)
     from inventory_lab.discovery.selector import (
         PromotionEligibilitySelectionError,
         select_promotion_review_candidate,
+        select_ts2_finalist_candidate,
     )
 
     try:
-        if eligibility != PromotionEligibilityChoice.promotion_reviewed:
+        if eligibility == PromotionEligibilityChoice.promotion_reviewed:
+            result = select_promotion_review_candidate(run_dir)
+            selected_id = result.selected_candidate_id
+            selected_ref = None
+        elif eligibility == PromotionEligibilityChoice.ts2_finalist:
+            result = select_ts2_finalist_candidate(run_dir)
+            selected_id = result.selected_candidate_id
+            selected_ref = result.selected_candidate_ref
+        else:
             raise ValueError(f"unsupported eligibility policy: {eligibility}")
-        result = select_promotion_review_candidate(run_dir)
         if output_format == CandidateSelectionOutput.id:
-            console.print(result.selected_candidate_id)
+            console.print(selected_id)
+            return
+        if output_format == CandidateSelectionOutput.candidate_ref:
+            if selected_ref is None:
+                raise ValueError(
+                    "--format candidate-ref is only supported with --eligibility ts2-finalist"
+                )
+            console.print(selected_ref)
             return
         console.print(json.dumps(result.model_dump(mode="json"), indent=2, sort_keys=True))
     except PromotionEligibilitySelectionError as exc:
