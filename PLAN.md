@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 0 - Workflow Contract And Success Semantics
+**Current Phase:** Phase 1 - Ten-Candidate TS1 Workflow Wiring
 
 **Status:** pending
 
-**Next Phase:** Phase 1 - Ten-Candidate TS1 Workflow Wiring
+**Next Phase:** Phase 2 - TS2 Pass-Through Evaluation
 
-**Approval Gate:** Human review of the workflow contract before long-running
-GPU/NAT/OpenCode execution.
+**Approval Gate:** Waiting for parent `implement-whole-plan` coordinator or
+human approval before Phase 1 implementation; Phase 0 checkpoint is ready.
 
 This roadmap replaces the completed Discovery Loop Console roadmap. Completed
 UI launch work has been removed. The active plan focuses on making
@@ -133,7 +133,7 @@ state the missing contract exactly. Do not invent placeholders or lower gates.
 success semantics, no-winner semantics, TS2 pass-through rule, and final report
 contract before implementation changes.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

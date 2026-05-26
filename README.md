@@ -277,9 +277,14 @@ The simulator, rollout, training, evaluator, and baseline paths remain NAT-free.
 Agents may not change simulator semantics, see hidden promotion seed IDs, approve
 champions, or run in simulator/training/evaluator hot paths.
 
-The first ranking target is TS1. Omitting `--gate` on `discover-evaluate`
+The first ranking target is TS1. The revised discovery study target is 10
+completed neural-network candidates on TS1, where neural-network candidates are
+`centralized_mlp`, `decentralized_mlp`, or `gnn_policy` candidates backed by an
+actual NN implementation path such as OpenCode-authored code, a trainable
+module, or a trained checkpoint. Omitting `--gate` on `discover-evaluate`
 selects the TS1 search gate; TS2 evidence is requested explicitly with
-`--gate ts2_scaled_stress` for finalist stress checks.
+`--gate ts2_scaled_stress` for every TS1-passing NN candidate, unless the final
+report cites an artifact-backed exclusion reason.
 
 Conceptually, the workflow cycles through artifact-backed planning, candidate
 implementation, simulator-backed evaluation, and analysis. NAT writes and reads
@@ -292,7 +297,7 @@ flowchart LR
     B["Baseline evidence<br/>seed-redacted context"]
     N["NAT agent workflow<br/>ideas, selection,<br/>prompts, task packets"]
     C["Candidate implementation<br/>candidate-local code/config"]
-    E["Simulator-owned evaluator<br/>TS1 gates and<br/>explicit TS2 stress"]
+    E["Simulator-owned evaluator<br/>TS1 gates and<br/>TS2 pass-through"]
     A["Reproducible artifacts<br/>score, manifest,<br/>gate catalog, journal"]
     S["Analysis and selection<br/>solution memory"]
     P["Promotion package<br/>human review only"]
@@ -310,9 +315,10 @@ produces and which claims it can back:
 | Tier | Evidence purpose | Expected runtime and hardware | Candidate budget | Hidden boundary |
 | --- | --- | --- | --- | --- |
 | Discovery smoke | Cheap docs, review, and baseline wiring diagnostics only. | Minutes on CPU or a single visible GPU. | One reviewed built-in candidate and the `baseline_smoke` single gate. | No hidden promotion gates; not ranking evidence. |
-| TS1 search | Ranking-eligible TS1 planning and search evidence. | GPU-visible run, typically hours for a full batch. | Configured default is 100 candidates with TS1 search budgets. | Candidate-visible search/validation summaries only; no hidden promotion seeds. |
+| TS1 10-NN study | Ranking-eligible TS1 planning, full TS1 training/evaluation, and baseline/trivial comparisons for 10 completed NN candidates. | GPU-visible run, typically hours per complete study batch. | 10 completed NN candidates; Phases 1-3 add the artifact resolvers that enforce this by persisted evidence rather than `discover-run --max-candidates` alone. | Candidate-visible search/validation summaries only; no hidden promotion seeds. |
 | Trainable/checkpoint search | Checkpoint-backed neural-policy evidence. | GPU training, commonly multi-hour per candidate for ranking-quality budgets. | Use `trainable.ts1_ranking_training`; smoke checkpoint wiring remains non-ranking. | Training curves and checkpoint hashes are visible; promotion seeds stay hidden. |
-| Promotion review | Deterministic held-out package for human review. | Long-running GPU-visible held-out evaluation. | One selected eligible finalist at a time. | Hidden held-out and champion gates remain redacted and human-reviewed. |
+| TS2 pass-through | Scaled stress evidence for every TS1-passing NN candidate, or a typed artifact-backed exclusion. | TS2 runs are explicitly requested and may require single-GPU smoke or multi-GPU budgets. | Candidate set is all TS1-passing NN candidates; Phase 2 replaces the current one-candidate selector with a set resolver. | Hidden promotion seeds remain redacted; TS2 stress details stay out of candidate prompts. |
+| Final report and promotion review | Durable findings report first; optional deterministic held-out package for human review after enough evidence exists. | Report generation is artifact-bound; promotion is long-running and GPU-visible. | Winner, no-winner, no-TS1-passer, and no-TS2-passer outcomes are valid when evidence is complete. | Hidden held-out and champion gates remain redacted and human-reviewed. |
 
 The fenced bash block consumed by
 `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md` lives under
@@ -329,21 +335,25 @@ NAT technical architecture appendix.
 
 ## Discovery Workflow
 
-This is the end-to-end workflow for discovering an algorithm that outperforms
-the configured `(s, S)` baseline. Each step produces simulator-backed artifacts
-that feed the next; the goal is a candidate with ranking-eligible TS1 evidence,
-optional TS2 stress evidence, and a held-out promotion-review package that a
-human can approve.
+This is the end-to-end workflow contract for a bounded 10-NN discovery study.
+The workflow trains and evaluates 10 completed NN candidates on TS1, evaluates
+every TS1-passing NN candidate on TS2 or records an artifact-backed exclusion,
+and writes a final findings report from persisted artifacts. The report must
+state whether any candidate outperformed the configured `(s, S)` baseline, but
+`(s,S)` outperformance is a reported research metric rather than the binary
+skill success condition. A no-winner, no-TS1-passer, or no-TS2-passer result is
+a completed workflow outcome when the report cites complete artifact evidence.
 
 Steps 1-4 calibrate expectations against the baseline. Steps 5-8 run the
-discovery loop and prepare a promotion-ready candidate. The fenced bash block
+discovery study and prepare artifact-backed findings. The fenced bash block
 under [Runnable discovery workflow](#runnable-discovery-workflow) is the single
 authoritative command sequence; the numbered prose below maps to its
 `# Step N: ...` section comments.
 
-1. Establish a simulator-owned `(s, S)` baseline score. This is the comparison
-   floor every discovery candidate must beat. The full reference command lives
-   in [`## Evaluate Policies`](#evaluate-policies):
+1. Establish a simulator-owned `(s, S)` baseline score. This is the configured
+   baseline every discovery candidate is compared against and every final
+   report must summarize. The full reference command lives in
+   [`## Evaluate Policies`](#evaluate-policies):
 
    ```bash
    uv run inventory-lab baseline configs/experiments/baseline_experiment.yaml \
@@ -382,14 +392,17 @@ authoritative command sequence; the numbered prose below maps to its
    [Runnable discovery workflow](#runnable-discovery-workflow) under the
    `# Step 5` comment.
 
-6. Run the TS1 search loop. This is where outperforming the baseline actually
-   happens. NAT produces seed-redacted ideas, selects a hypothesis, writes a
-   reviewed `CodingTaskPacket`, implements a candidate, and the deterministic
-   search controller schedules evaluator runs against the configured candidate
-   budget. Inspect `context/context_pack.json` and `analysis_evidence/` before
-   resuming or triaging. The `--interactive` flag on `discover-plan-candidates`
-   is terminal-only; repair automation adapts it to exactly one `--idea-id`.
-   Commands live under the `# Step 6` comment.
+6. Run the TS1 10-NN study loop. NAT produces seed-redacted ideas, selects
+   hypotheses, writes reviewed `CodingTaskPacket` artifacts, implements neural
+   candidates, and the deterministic search controller schedules evaluator
+   runs. The Phase 0 README still uses existing commands; Phase 1 adds the
+   artifact-backed resolver that counts exactly 10 completed NN candidates by
+   lineage, mechanism, TS1 training evidence, evaluator score, and
+   baseline/trivial comparisons instead of trusting chat state, stdout, or
+   `--max-candidates` alone. Inspect `context/context_pack.json` and
+   `analysis_evidence/` before resuming or triaging. The `--interactive` flag
+   on `discover-plan-candidates` is terminal-only; repair automation adapts it
+   to exactly one `--idea-id`. Commands live under the `# Step 6` comment.
 
    For trainable checkpoint candidates that learn from rollouts rather than
    ship direct policy code, see
@@ -404,21 +417,23 @@ authoritative command sequence; the numbered prose below maps to its
    next planning turn, and keep runtime diagnostics from suppressing meaningful
    policies.
 
-7. Run TS2 finalist stress evidence explicitly when a TS2 claim depends on
-   scaled behavior. Omitting `--gate` on `discover-evaluate` stays on the TS1
-   search gate. Commands live under the `# Step 7` comment.
+7. Run TS2 pass-through evidence explicitly for every TS1-passing NN candidate,
+   or record a typed artifact-backed exclusion for each excluded candidate.
+   Omitting `--gate` on `discover-evaluate` stays on the TS1 search gate. Phase
+   2 replaces the current one-candidate TS2 selector with the artifact-backed
+   TS1-passer set resolver. Commands live under the `# Step 7` comment.
 
-8. Prepare a promotion-review package for a single artifact-backed finalist
-   after analysis, solution-memory updates, held-out evaluator evidence,
-   baseline and trivial-policy comparisons, KPI guardrail review, ablations,
-   and redaction checks. Production promotion review uses the hidden promotion
-   seed bundle in `configs/discovery/baseline.yaml`; reduced fixture configs
-   are for tests only. The package may be blocked, which is a valid
-   artifact-backed review outcome, not approval. Acceptance requires
-   deterministic promotion-review eligibility, a promotion-review artifact
-   reference, and an explicit human action after package review; never record
-   accepted decisions from unattended automation. Commands live under the
-   `# Step 8` comment.
+8. Write the final findings report from persisted artifacts. The report must
+   cite TS1 training/evaluation evidence, TS2 result or exclusion status for
+   each TS1 passer, configured `(s, S)` and trivial-policy comparisons, KPI
+   movement, hardware/runtime evidence, redaction checks, report
+   classification, and promotion-package status if promotion review was
+   attempted. Phase 3 adds the durable report command and schema. Until that
+   command exists, unattended repair automation must treat a missing final
+   findings report as a blocked artifact contract, not as success. Production
+   promotion review remains optional and human-gated; never record accepted
+   decisions from unattended automation. Commands live under the `# Step 8`
+   comment.
 
 ### Runnable discovery workflow
 
@@ -450,7 +465,9 @@ uv run inventory-lab discover-evaluate \
   --single-gate \
   --output artifacts/discovery/smoke/evaluations/builtin_no_order
 
-# Step 6: TS1 search loop - produce ranking-eligible candidate evidence.
+# Step 6: TS1 10-NN study loop - produce ranking-eligible neural candidate
+# evidence. Phase 1 makes the 10 completed NN count artifact-resolved; this
+# Phase 0 block uses the existing runner budget knob as a temporary upper bound.
 
 # Establish a NAT-free baseline evidence pack for discovery prompts and gates.
 uv run inventory-lab discover-baseline \
@@ -498,7 +515,7 @@ uv run python -c "import json; from pathlib import Path; p=Path('artifacts/disco
 # Run the configured discovery loop; it invokes NAT planning/analysis from config.
 uv run inventory-lab discover-run configs/discovery/baseline.yaml \
   --output artifacts/discovery/ts1_run \
-  --max-candidates 100 \
+  --max-candidates 10 \
   --max-workers 1 \
   --resume
 
@@ -507,10 +524,12 @@ uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
   --all-evaluated \
   --nat-workflow-config configs/discovery/nat/analyze.yaml
 
-# Step 7: TS2 finalist stress - collect scaled-stress evidence for TS2 claims.
+# Step 7: TS2 pass-through - collect scaled-stress evidence for every TS1
+# passing NN candidate, or record artifact-backed exclusions. Phase 2 replaces
+# the current single-candidate selector with a TS1-passer set resolver.
 
-# Resolve the artifact-backed finalist candidate ref; hardcoded built-ins are
-# smoke diagnostics, not TS2 finalist evidence.
+# Current compatibility selector: resolve one artifact-backed TS2 candidate ref.
+# Hardcoded built-ins are smoke diagnostics, not TS2 pass-through evidence.
 DISCOVERY_FINALIST_CANDIDATE_REF=$(uv run inventory-lab discover-select-candidate \
   artifacts/discovery/ts1_run \
   --eligibility ts2-finalist \
@@ -521,14 +540,17 @@ uv run inventory-lab discover-evaluate \
   --candidate "$DISCOVERY_FINALIST_CANDIDATE_REF" \
   --gate ts2_scaled_stress \
   --single-gate \
-  --output artifacts/discovery/ts1_run/ts2_stress/finalist
+  --output artifacts/discovery/ts1_run/ts2_stress/compat_selected_candidate
 
-# Step 8: Promotion review - held-out gate, analyze, select, and package.
+# Step 8: Final findings report contract and optional promotion status evidence.
+# Phase 3 adds the durable final findings report command. Until then, missing
+# final-report artifacts are blocked artifact-contract evidence, not success.
 
-# Run one explicit held-out promotion gate before building promotion material.
+# Run explicit held-out promotion evidence only as optional promotion-status
+# input for the final report; promotion remains human-reviewed.
 uv run inventory-lab discover-run configs/discovery/baseline.yaml \
   --output artifacts/discovery/ts1_run \
-  --max-candidates 21 \
+  --max-candidates 10 \
   --max-workers 1 \
   --gate held_out_promotion \
   --single-gate \
@@ -560,7 +582,7 @@ uv run inventory-lab discover-promote \
 
 The runnable workflow includes the ranking-eligible trainable checkpoint command
 because unattended discovery must be able to train and register a
-checkpoint-backed neural finalist. Use this tier description when operating the
+checkpoint-backed neural candidate. Use this tier description when operating the
 trainable stage directly or triaging its artifacts. The cheap `trainable_smoke`
 stage proves checkpoint wiring only. TS1 ranking claims require the configured
 `ts1_ranking_training` stage, checkpoint hashes, training config hashes, and a
@@ -611,7 +633,9 @@ Discovery outputs include:
   `evaluation_diagnosis.json`, and `manifest.json`
 - per-gate `gates/*.json` when cascade gate artifacts are emitted
 - per-candidate `analysis_report.json` and `report.md`
-- promotion `champion_review.json` and `champion_pr.md`
+- final findings report artifact after Phase 3 report generation is available
+- promotion `champion_review.json` and `champion_pr.md` when optional
+  promotion review is attempted
 
 For operator inspection, treat append-only archives as provenance and bounded
 packs as NAT working context. Inspect `context/context_pack.json` before
@@ -626,7 +650,7 @@ should cite the relevant pack hash instead of rebuilding context from raw
 
 The first serious ranking target is TS1 (`test_structure_1`). The
 `baseline_structure` scenario is a cheap smoke diagnostic; TS2 is a scaled
-finalist or stress gate wired as `ts2_scaled_stress` in the default discovery
+pass-through stress gate wired as `ts2_scaled_stress` in the default discovery
 config. The TS1 baseline-calibration and observation-schema readiness notes in
 [`docs/future-work.md`](docs/future-work.md) are human accepted for
 representation-ranking discovery claims; they remain future-work items, not
@@ -634,11 +658,17 @@ active blockers.
 
 ### Writing up results
 
-When writing up results, cite `manifest.json`, `discovery_gate_catalog.json`,
-resolved configs, code revision, seed summaries, hardware, baseline and
-trivial-policy comparisons, KPI decomposition, runtime/memory, prompts, traces,
-reports, validation commands, and artifact paths. Do not use hidden promotion
-seed IDs or hidden stress details in future candidate prompts.
+The final findings report is the workflow closeout artifact. It must cite
+`manifest.json`, `discovery_gate_catalog.json`, resolved configs, code revision,
+seed summaries, hardware, baseline and trivial-policy comparisons, KPI
+decomposition, runtime/memory, prompts, traces, reports, validation commands,
+artifact paths, and hashes where available. It must classify the run as
+`winner_found`, `completed_no_winner`, `completed_no_ts1_passers`,
+`completed_no_ts2_passers`, `blocked_environment`, or
+`blocked_artifact_contract`. `(s,S)` outperformance is reported for every
+candidate with comparison evidence, but absence of outperformance is not a
+skill failure when the report is complete. Do not use hidden promotion seed IDs
+or hidden stress details in future candidate prompts.
 
 ## Discovery Loop Console
 
@@ -661,10 +691,10 @@ Console workflow tiers:
 | Tier | Console workflow | Artifact authority |
 | --- | --- | --- |
 | Smoke | Review `builtin:no_order`, then run the `baseline_smoke` single gate. | `reviews/*.json`, `score.json`, `candidate_record.json`, and `resolved_config.json`; non-ranking wiring evidence only. |
-| TS1 step-through | Create TS1 baseline evidence, suggest ideas, plan explicit idea selections, implement a selected task packet, and analyze evaluated candidates. | Ranking-eligible `baseline/baseline_evidence_pack.json`, live `ideas/index.jsonl`, `context/context_pack.json`, task packets, OpenCode handoff records, evaluator scores, `analysis_evidence/analysis_evidence_pack.json`, and solution memory. |
-| TS1 runner | Run or resume the artifact-backed discovery controller with optional explicit overrides. | `candidate_store.json`, `journal.jsonl`, `experiment_tree.json`, `run_summary.json`, and `throughput_summary.json`; UI launch state is provenance only. |
-| TS2 stress | Run `discover-evaluate --gate ts2_scaled_stress --single-gate` for a selected finalist. | TS2 stress `score.json`, `candidate_record.json`, and resolved configs; TS2 evidence is requested explicitly. |
-| Promotion review | Run held-out promotion, refresh analysis, resolve one promotion-reviewed candidate, build a package, and record an explicit human decision. | Promotion-split evaluator evidence, baseline/trivial comparisons, `champion_review.json`, `champion_pr.md`, redaction checks, and a manual `human_decisions/*.json` record. |
+| TS1 10-NN step-through | Create TS1 baseline evidence, suggest ideas, plan explicit idea selections, implement selected task packets, train NN candidates, and analyze evaluated candidates. | Ranking-eligible `baseline/baseline_evidence_pack.json`, live `ideas/index.jsonl`, `context/context_pack.json`, task packets, OpenCode/trainable handoff records, evaluator scores, `analysis_evidence/analysis_evidence_pack.json`, and solution memory. Phase 1 adds the exact 10-NN artifact resolver. |
+| TS1 runner | Run or resume the artifact-backed discovery controller with optional explicit overrides. | `candidate_store.json`, `journal.jsonl`, `experiment_tree.json`, `run_summary.json`, and `throughput_summary.json`; UI launch state is provenance only and does not define the 10-NN count. |
+| TS2 pass-through | Run `discover-evaluate --gate ts2_scaled_stress --single-gate` for every TS1-passing NN candidate, or record a typed exclusion. | TS2 stress `score.json`, `candidate_record.json`, exclusion records, and resolved configs; TS2 evidence is requested explicitly. Phase 2 adds the candidate-set resolver. |
+| Final report and promotion review | Generate the final findings report, then optionally run held-out promotion, refresh analysis, resolve one promotion-reviewed candidate, build a package, and record an explicit human decision. | Final report classification, TS1/TS2 evidence, configured-baseline/trivial comparisons, KPI movement, redaction checks, promotion-split evaluator evidence when attempted, `champion_review.json`, `champion_pr.md`, and manual `human_decisions/*.json` records. Phase 3 adds the durable report schema and command. |
 
 Preview controls preserve config defaults. Optional CLI flags such as
 `--max-candidates`, `--max-workers`, `--resume`, and gate overrides are omitted

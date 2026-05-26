@@ -5,6 +5,6 @@ in full. That shared skill is the authoritative workflow body for executing the
 README `## Discovery Workflow` section's `### Runnable discovery workflow` bash
 block and delegating any failing step to a sub-agent terminal-error-fix run,
 restarting from the beginning after each fix until the entire sequence
-completes green.
+completes and the artifact-backed final findings report contract is satisfied.
 
 Do not duplicate the workflow here; update the shared skill instead.

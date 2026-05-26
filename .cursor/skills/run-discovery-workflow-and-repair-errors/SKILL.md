@@ -1,6 +1,6 @@
 ---
 name: run-discovery-workflow-and-repair-errors
-description: Resolve every executable statement in the README.md `### Runnable discovery workflow` bash block inside the `## Discovery Workflow` section, run it end-to-end against a fresh `artifacts/discovery/ts1_run/` each attempt, and delegate any failing command to a sub-agent terminal-error-fix run using a structured CommandFailureContext. After every successful fix, wipe the run directory and restart the sequence from the first command, continuing until the entire sequence completes. Use when the user invokes `/run-discovery-workflow-and-repair-errors`, or asks to execute the README discovery commands while auto-repairing terminal errors.
+description: Resolve every executable statement in the README.md `### Runnable discovery workflow` bash block inside the `## Discovery Workflow` section, run it end-to-end against a fresh `artifacts/discovery/ts1_run/` each attempt, and delegate failing commands to a sub-agent terminal-error-fix run using a structured CommandFailureContext. After every successful fix, wipe the run directory and restart the sequence from the first command, continuing until the sequence completes and the artifact-backed final findings report contract is satisfied. Use when the user invokes `/run-discovery-workflow-and-repair-errors`, `/run-discovery-workflow-and-resolve-errors`, or asks to execute the README discovery commands while auto-repairing terminal errors.
 disable-model-invocation: true
 ---
 
@@ -24,6 +24,49 @@ Inventory-lab governance still applies on every repair: do not soften
 simulator, discovery, GPU, seed, artifact, or wrapper contracts to make a
 command exit zero. The terminal-error-fix sub-agent enforces this; the parent
 must not undercut it.
+
+## Workflow Outcome Contract
+
+The workflow target is a bounded 10-NN discovery study, not an open-ended
+100-candidate search or a single-finalist tournament. A completed study has:
+
+- 10 completed TS1 neural-network candidates, counted from artifacts rather
+  than stdout, chat state, or `discover-run --max-candidates` alone;
+- full TS1 training/evaluation evidence, configured `(s, S)` baseline
+  comparisons, and trivial-policy comparisons for those completed NN
+  candidates;
+- TS2 pass-through evidence for every TS1-passing NN candidate, or a typed
+  artifact-backed exclusion for each candidate not evaluated on TS2;
+- a durable final findings report generated from persisted artifacts.
+
+Success is not "all README commands exited zero." Command-green is only the
+execution prerequisite. The parent may report `COMPLETE` only when the final
+findings report exists, cites the supporting artifacts, and classifies the run.
+The report must include whether any candidate outperformed `(s,S)`, but
+outperformance is a reported metric rather than a binary skill success
+condition.
+
+Valid final report classifications include:
+
+- `winner_found`
+- `completed_no_winner`
+- `completed_no_ts1_passers`
+- `completed_no_ts2_passers`
+- `blocked_environment`
+- `blocked_artifact_contract`
+
+Do not launch `terminal-error-fix` for `completed_no_winner`,
+`completed_no_ts1_passers`, or `completed_no_ts2_passers` when the final report
+and source artifacts are internally valid. Those are negative research
+outcomes, not command defects. Launch `terminal-error-fix` only for actual
+command, schema, producer/consumer, artifact-contract, environment, or
+redaction defects.
+
+Phase note: Phase 1 adds artifact-backed 10-NN counting, Phase 2 adds the TS2
+pass-through candidate-set resolver, and Phase 3 adds the durable final report
+command/schema. Until those artifacts exist, this skill must stop as
+`blocked_artifact_contract` after command execution rather than declaring
+success from zero exit codes alone.
 
 ## Sub-Agent and Skill Boundary
 
@@ -239,6 +282,12 @@ Allowed durable assignment forms are:
 - `DISCOVERY_FINALIST_CANDIDATE_REF=$(uv run inventory-lab discover-select-candidate ... --eligibility ts2-finalist --format candidate-ref)`
 - `DISCOVERY_CANDIDATE_NODE_ID=$(uv run inventory-lab discover-select-candidate ...)`
 
+The `DISCOVERY_FINALIST_CANDIDATE_REF` assignment is a current CLI
+compatibility selector only. It does not satisfy the final TS2 pass-through
+contract by itself. Phase 2 must replace or supplement it with a resolver that
+enumerates every TS1-passing NN candidate and records either TS2 evidence or a
+typed artifact-backed exclusion for each one.
+
 Do not add new command-substitution forms implicitly. If README needs another
 dynamic selection, update this skill and its regression tests first.
 
@@ -271,7 +320,8 @@ No other commands in the README need adaptation. Run every other resolved step
 verbatim after durable variable substitution, including the standalone
 `uv run python -c ...` inspection commands, the ranking-eligible
 `discover-trainable-checkpoint` command, `--resume` on `discover-run`, and
-`--gate ts2_scaled_stress --single-gate` on the finalist stress evaluation.
+`--gate ts2_scaled_stress --single-gate` on the current TS2 compatibility
+evaluation.
 
 ### Candidate selection autonomy: centralized-MLP-first rule
 
@@ -297,7 +347,10 @@ Apply this priority order, picking the first non-empty tier:
    (`index.jsonl`, `candidate_store.json`, etc.) deterministically.
 
 Within a tier, break ties by lexicographic `idea_id` / `node_id` so
-selection is reproducible across reruns.
+selection is reproducible across reruns. Biasing toward policies that can beat
+the configured `(s, S)` baseline supports the research objective, but a run
+that honestly reports no `(s,S)` outperformance can still be a completed
+workflow outcome.
 
 Architecture and code questions still go to the user (Step 8).
 
@@ -402,8 +455,26 @@ For each attempt, run the resolved sequence in order from the repo root:
   - Non-zero exit code, timeout, interrupted session, or fatal stderr: append
     `command_finished` with failure metadata and go to Step 4.
 
-If every step in the resolved sequence exits zero in a single attempt, go to
-Step 6.
+If every step in the resolved sequence exits zero in a single attempt, verify
+the final findings report contract before going to Step 6:
+
+1. Locate the final report artifact recorded by the README workflow or, after
+   Phase 3, by the report-generation command output. It must be under the
+   resolved run directory or another documented discovery artifact root.
+2. Confirm the report contains a result classification, 10-NN TS1 study status,
+   TS2 pass-through status for every TS1-passing NN candidate or typed
+   exclusions, configured `(s, S)` and trivial-policy comparison summaries,
+   artifact citations, hashes where available, hardware/runtime evidence, and
+   redaction-check status.
+3. If the report classification is `winner_found`, `completed_no_winner`,
+   `completed_no_ts1_passers`, or `completed_no_ts2_passers` and the cited
+   artifacts are internally valid, go to Step 6.
+4. If all commands exited zero but no final report artifact exists, or if the
+   report cannot prove candidate count, TS2 pass-through/exclusion status, or
+   redaction status from artifacts, append a `workflow_stopped` event with
+   `blocked_artifact_contract` and go to Step 7. Do not declare success and do
+   not launch `terminal-error-fix` unless a concrete producer/consumer or
+   command defect is identified.
 
 ## Step 4. Delegate the fix to a sub-agent
 
@@ -574,7 +645,8 @@ Increment `attempt` immediately before returning to Step 3a and append
 
 ## Step 6. Success report
 
-When the full sequence exits zero in one attempt, report to the user:
+When the full sequence exits zero in one attempt and the final findings report
+contract is satisfied, report to the user:
 
 - Total attempts taken and a one-line summary of each repair sub-agent's root
   cause + files changed.
@@ -582,20 +654,27 @@ When the full sequence exits zero in one attempt, report to the user:
 - Git provenance: branch, base commit, final HEAD, final `git status --short`,
   and any checkpoint commits created. In Audit Mode, state that no commits were
   made.
+- Final findings report path, result classification, candidate-count summary,
+  TS1 status, TS2 pass-through or exclusion summary, redaction-check status, and
+  whether any candidate outperformed the configured `(s, S)` baseline.
 - The artifact tree produced under `artifacts/discovery/ts1_run/` (top-level
   paths, e.g. `baseline/`, `ideas/`, `selector/`, `task_packets/`,
-  `evaluations/`, `human_decisions/`).
+  `evaluations/`, final report artifacts, and `human_decisions/` when present).
 - Reminder: this skill does not commit. Ask the user before staging or
   committing.
 
 ## Step 7. Stop on cap or unfixable failure
 
-If `repair_count >= MAX_REPAIRS` or the sub-agent reported an unfixable
-failure:
+If `repair_count >= MAX_REPAIRS`, the sub-agent reported an unfixable failure,
+or command execution finished but the final findings report contract is blocked:
 
 - Print the last failing command, exit code, and the captured output tail.
 - Summarize each prior repair attempt: root cause, files changed, why the
   sequence still failed afterward.
+- For `blocked_artifact_contract`, print the missing or invalid report contract
+  field, such as missing final report artifact, missing 10-NN artifact count,
+  missing TS2 pass-through/exclusion status, missing `(s,S)` comparison
+  summary, missing artifact citations, or missing redaction evidence.
 - Print the workflow journal directory and the last command log path.
 - Print the current git branch, base commit, final `git status --short`, and
   whether any protected initial dirty files were touched.

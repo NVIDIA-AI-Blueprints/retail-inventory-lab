@@ -368,8 +368,8 @@ category is reserved for CUDA-visible runtime evidence from
 `runtime_gpu_hot_path`: the gate must run on a CUDA device, use CUDA-event
 timing, and record `gpu_synchronization_evidence=true`. CPU-only timing runs are
 `cpu_runtime_diagnostic` evidence and may support smoke/ranking diagnostics, but
-they do not satisfy GPU-sensitive promotion claims. TS2 finalists may require
-`torch.profiler` or Nsight profile diffs before promotion.
+they do not satisfy GPU-sensitive promotion claims. TS2 pass-through candidates
+may require `torch.profiler` or Nsight profile diffs before promotion.
 
 ## Candidate Record
 
@@ -615,7 +615,8 @@ Default gates:
 4. `baseline_structure` smoke diagnostic.
 5. TS1 search ranking against configured `(s, S)` and trivial baselines.
 6. TS1 validation ranking on validation seeds.
-7. Optional TS2 scaled stress gate for finalists.
+7. Explicit TS2 scaled stress gate for every TS1-passing NN candidate, or a
+   typed artifact-backed exclusion.
 8. Held-out promotion on hidden seeds/scenarios.
 9. Champion bakeoff with KPI decomposition, artifacts, and human review.
 
@@ -626,7 +627,40 @@ schema must be compatible with this cascade.
 When a TS1 discovery config includes a TS2 gate, the TS2 gate must declare its
 own gate-level target so `test_structure_2` resolves through TS2 configs instead
 of reusing the TS1 experiment. Omitting `--gate` defaults to TS1 search ranking;
-operators request TS2 explicitly for finalist stress evidence.
+operators request TS2 explicitly for pass-through stress evidence.
+
+## Revised 10-NN Study Contract
+
+The operator-facing unattended discovery workflow targets exactly 10 completed
+TS1 neural-network candidates. A completed NN candidate has artifact-backed
+lineage, a neural policy-search representation (`centralized_mlp`,
+`decentralized_mlp`, or `gnn_policy`), an actual NN implementation mechanism
+such as `opencode_candidate`, `trainable_module`, or `trained_checkpoint`, TS1
+training metadata when applicable, evaluator scores, and configured-baseline
+plus trivial-policy comparisons. Smoke probes, built-ins, failed OpenCode runs,
+failed manifest preparations, and untrained placeholders do not satisfy the
+10-NN count.
+
+TS1 workflow completion is independent of `(s,S)` outperformance. The final
+findings report must state whether each candidate beat the configured `(s, S)`
+baseline and trivial baselines, but absence of a winner is a valid completed
+research outcome when the evidence is complete.
+
+TS2 pass-through applies to every TS1-passing NN candidate. Each such candidate
+must have a TS2 evaluation artifact for `ts2_scaled_stress` or a typed exclusion
+record citing the artifact-backed eligibility rule that excluded it. A
+one-candidate selector can be a compatibility probe, but it is not the final
+pass-through contract.
+
+The required final findings report is a first-class artifact. It must be
+regenerable from persisted artifacts without chat history; cite TS1/TS2 scores
+or exclusion records, baseline and trivial-policy comparisons, KPI movement,
+hardware/runtime evidence, redaction checks, artifact paths, and hashes where
+available; and classify the outcome as `winner_found`,
+`completed_no_winner`, `completed_no_ts1_passers`,
+`completed_no_ts2_passers`, `blocked_environment`, or
+`blocked_artifact_contract`. No-winner and no-passer classifications are not
+terminal errors when the report proves the workflow completed honestly.
 
 ## First Target: TS1
 
@@ -719,7 +753,8 @@ candidates remain blocked.
 
 ## TS2 Stress Target
 
-TS2 is a finalist or stress gate, not the first ranking target.
+TS2 is a pass-through stress gate for TS1-passing NN candidates, not the first
+ranking target.
 
 Default TS2 paths:
 

@@ -112,6 +112,19 @@ def test_claude_commands_delegate_to_shared_skills() -> None:
         assert "Do not duplicate the workflow here" in command_text
 
 
+def test_resolve_errors_command_alias_delegates_to_repair_skill() -> None:
+    command_path = (
+        REPO_ROOT / ".claude" / "commands" / "run-discovery-workflow-and-resolve-errors.md"
+    )
+    command_text = _text(command_path)
+
+    assert _line_count(command_path) <= 10
+    assert ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md" in command_text
+    assert "authoritative workflow body" in command_text
+    assert "final findings report contract" in command_text
+    assert "Do not duplicate the workflow here" in command_text
+
+
 def test_repo_skills_reference_canonical_governance() -> None:
     skill_paths = sorted((REPO_ROOT / ".cursor" / "skills").glob("*/SKILL.md"))
     assert skill_paths
@@ -140,6 +153,9 @@ def test_readme_runnable_discovery_commands_avoid_placeholders() -> None:
     assert "--eligibility ts2-finalist" in block
     assert "--format candidate-ref" in block
     assert "DISCOVERY_CANDIDATE_NODE_ID" in block
+    assert "--max-candidates 10" in block
+    assert "--max-candidates 100" not in block
+    assert "--max-candidates 101" not in block
 
 
 def test_readme_automated_repair_block_is_shell_safe() -> None:
@@ -180,6 +196,41 @@ def test_run_discovery_repair_skill_resolves_all_executable_readme_steps() -> No
     assert "Run one resolved step per Shell call" in skill
     assert "Do not chain README steps" in skill
     assert "substitute the literal captured value" in skill
+
+
+def test_discovery_workflow_docs_define_revised_10_nn_success_contract() -> None:
+    readme = _text(README)
+    operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
+    subsystem = _text(REPO_ROOT / "docs" / "algorithmic-discovery" / "discovery-subsystem.md")
+    skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
+
+    for text in (readme, operations, subsystem, skill):
+        assert "10" in text
+        assert "TS2 pass-through" in text
+        assert "final findings report" in text
+        assert "completed_no_winner" in text
+        assert "completed_no_ts1_passers" in text
+        assert "completed_no_ts2_passers" in text
+
+    assert "`(s,S)` outperformance is a reported" in readme
+    assert "`(s,S)` outperformance is a required reported metric" in operations
+    assert "TS1 workflow completion is independent of `(s,S)` outperformance" in subsystem
+    assert "Success is not \"all README commands exited zero.\"" in skill
+    assert "Do not launch `terminal-error-fix` for `completed_no_winner`" in skill
+
+    forbidden = [
+        "Configured default is 100 candidates",
+        "Default discovery budget is 100 candidates",
+        "--max-candidates 100",
+        "--max-candidates 101",
+        "TS2 finalist stress",
+        "completes green",
+    ]
+    for token in forbidden:
+        assert token not in readme
+        assert token not in operations
+
+    assert "When the full sequence exits zero in one attempt, report to the user:" not in skill
 
 
 def test_discovery_repair_skills_share_structured_failure_context_contract() -> None:

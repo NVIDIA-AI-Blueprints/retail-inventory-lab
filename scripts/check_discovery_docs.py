@@ -51,8 +51,14 @@ REQUIRED_TOKENS = {
         "Discovery smoke",
         "TS1 search",
         "Trainable/checkpoint search",
-        "Promotion review",
+        "promotion review",
         "non-ranking",
+        "10 completed NN candidates",
+        "TS2 pass-through",
+        "final findings report",
+        "completed_no_winner",
+        "blocked_artifact_contract",
+        "`(s,S)` outperformance is a reported",
     ],
     "docs/config_schema.md": [
         "DiscoveryConfig",
@@ -68,11 +74,16 @@ REQUIRED_TOKENS = {
         "### Cancellation, Resume, And Dashboard Services",
         "### Redaction And Failure Triage",
         "### Discovery Smoke",
-        "### TS1 Search",
+        "### TS1 10-NN Study",
         "### Trainable/Checkpoint Search",
-        "### Promotion Review",
+        "### Final Report And Promotion Review Workflow",
         "ranking-eligible baseline evidence",
         "non-ranking wiring evidence",
+        "10 completed NN candidates",
+        "TS2 pass-through",
+        "final findings report",
+        "completed_no_winner",
+        "`(s,S)` outperformance is a required reported metric",
     ],
     "docs/researcher_ui_contract.md": [
         "baseline/baseline_evidence_pack.json",
@@ -87,8 +98,28 @@ REQUIRED_TOKENS = {
     "docs/algorithmic-discovery/discovery-subsystem.md": [
         "## Execution Isolation",
         "### Common Random Numbers",
+        "## Revised 10-NN Study Contract",
         "Phase 1 default evaluator budgets",
+        "targets exactly 10 completed",
+        "TS2 pass-through applies to every TS1-passing NN candidate",
+        "final findings report",
+        "completed_no_winner",
         "uv run python scripts/check_discovery_docs.py",
+    ],
+    ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md": [
+        "## Workflow Outcome Contract",
+        "Success is not \"all README commands exited zero.\"",
+        "10 completed TS1 neural-network candidates",
+        "TS2 pass-through evidence for every TS1-passing NN candidate",
+        "durable final findings report",
+        "completed_no_winner",
+        "blocked_artifact_contract",
+        "Do not launch `terminal-error-fix` for `completed_no_winner`",
+    ],
+    ".claude/commands/run-discovery-workflow-and-resolve-errors.md": [
+        ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md",
+        "authoritative workflow body",
+        "final findings report contract",
     ],
 }
 
@@ -135,6 +166,38 @@ FORBIDDEN_DOC_CLAIMS = [
     "the UI may hide blockers",
     "the UI can hide blockers",
 ]
+
+FORBIDDEN_WORKFLOW_DRIFT = {
+    "README.md": [
+        "Configured default is 100 candidates",
+        "--max-candidates 100",
+        "--max-candidates 101",
+        "single artifact-backed finalist",
+        "One selected eligible finalist",
+        "TS2 finalist stress",
+        "completes green",
+    ],
+    "docs/discovery_operations.md": [
+        "Default discovery budget is 100 candidates",
+        "--max-candidates 100",
+        "--max-candidates 101",
+        "One selected eligible finalist",
+        "TS2 finalist stress",
+    ],
+    ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md": [
+        (
+            "If every step in the resolved sequence exits zero in a single attempt, "
+            "go to Step 6."
+        ),
+        "When the full sequence exits zero in one attempt, report to the user:",
+    ],
+    ".claude/commands/run-discovery-workflow-and-repair-errors.md": [
+        "completes green",
+    ],
+    ".claude/commands/run-discovery-workflow-and-resolve-errors.md": [
+        "completes green",
+    ],
+}
 
 
 def _read_text(path: Path) -> str:
@@ -192,6 +255,15 @@ def main() -> int:
         for claim in FORBIDDEN_DOC_CLAIMS:
             if claim.lower() in lowered:
                 failures.append(f"{relative} contains forbidden UI authority claim: {claim}")
+
+    for relative, tokens in FORBIDDEN_WORKFLOW_DRIFT.items():
+        path = ROOT / relative
+        if not path.exists():
+            continue
+        text = _read_text(path)
+        for token in tokens:
+            if token in text:
+                failures.append(f"{relative} contains retired workflow contract token: {token}")
 
     if failures:
         print("Discovery doc checks failed:")

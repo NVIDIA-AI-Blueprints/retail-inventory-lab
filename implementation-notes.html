@@ -29,6 +29,40 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-26 - Phase 0 discovery workflow contract</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Defined the unattended discovery
+            workflow as a 10-NN TS1 study with TS2 pass-through for every
+            TS1-passing NN candidate and a durable final findings report as the
+            success artifact. Beating <code>(s,S)</code> is required report
+            content, not the skill's binary success condition.
+          </li>
+          <li>
+            <strong>Changes:</strong> Aligned README, discovery operations,
+            discovery subsystem docs, the repair skill, Claude command wrappers,
+            and documentation guardrails around no-winner/no-passer completion
+            classes, TS2 artifact-backed exclusions, and final-report-required
+            success semantics.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Did not add runtime commands,
+            simulator/evaluator behavior, seed semantics, graph/config changes,
+            or final report generation. Phase 1 still owns 10-NN artifact
+            counting, Phase 2 owns the TS2 candidate-set resolver, and Phase 3
+            owns the report schema and executable generator.
+          </li>
+          <li>
+            <strong>Validation:</strong> Pre-edit discovery docs checks passed;
+            post-edit validation is recorded in the phase closeout report.
+          </li>
+          <li><strong>Follow-up:</strong> Execute Phases 1-3 before treating
+            the live repair workflow as able to complete the new report
+            contract end to end.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-26 - Whole-plan execution contract lint</h2>
         <ul>
           <li>
