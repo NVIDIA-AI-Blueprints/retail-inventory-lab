@@ -29,6 +29,35 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-27 - NAT observation argument prompt validation</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treat
+            <code>observation argument in act is a flat 2-D torch.Tensor</code>
+            as the same explicit OpenCode observation contract already accepted
+            for <code>observation in act is</code> wording.
+          </li>
+          <li>
+            <strong>Changes:</strong> Extended the shared OpenCode prompt
+            contract matcher to accept the narrow observation-argument phrasing
+            produced by the live NAT prompt step and added a regression for that
+            exact form.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept the fail-closed required-token
+            validator and did not edit generated NAT artifacts or remove any
+            OpenCode prompt requirements.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ran the targeted regression, a token
+            probe for the observed wording, pytest collection, ruff, and the
+            delegated failing command.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-27 - OpenCode prompt artifact path boundary</h2>
         <ul>
           <li>

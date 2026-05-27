@@ -43,6 +43,7 @@ _ACT_API_PROMPT_PATTERNS = (
 _OBSERVATION_CONTRACT_PROMPT_PATTERNS = (
     re.compile(
         r"\b(?:the\s+)?observation"
+        r"(?:\s+argument)?"
         r"(?:\s+(?:in|for|passed\s+to|provided\s+to)\s+act(?:\(\))?)?"
         r"\s+is\s+a\s+flat\s+2[-\s]?d\s+torch\.tensor\b"
     ),

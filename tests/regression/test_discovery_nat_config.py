@@ -1319,6 +1319,27 @@ def test_nat_prompt_artifact_input_accepts_observation_contract_scoped_to_act(
     assert "`observation` in `act` is a flat 2-D torch.tensor" in payload.prompt_markdown
 
 
+def test_nat_prompt_artifact_input_accepts_observation_argument_scoped_to_act(
+    tmp_path: Path,
+) -> None:
+    prompt_markdown = _concrete_opencode_prompt_markdown().replace(
+        "The observation is a flat 2-D torch.Tensor.",
+        "The `observation` argument in `act` is a flat 2-d torch.tensor.",
+    )
+
+    payload = NatPromptArtifactInput(
+        run_dir=str(tmp_path),
+        output_artifact_ids=["prompts/latest", "nat_trace"],
+        prompt_id="candidate_prompt_v1",
+        prompt_markdown=prompt_markdown,
+        prompt_metadata={},
+    )
+
+    assert "`observation` argument in `act` is a flat 2-d torch.tensor" in (
+        payload.prompt_markdown
+    )
+
+
 def test_nat_prompt_artifact_input_rejects_candidate_invisible_artifact_paths(
     tmp_path: Path,
 ) -> None:
