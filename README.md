@@ -335,7 +335,6 @@ NAT technical architecture appendix.
 
 ## Discovery Workflow
 
-This is the end-to-end workflow contract for a bounded 10-NN discovery study.
 The workflow trains and evaluates 10 completed NN candidates on TS1, evaluates
 every TS1-passing NN candidate on TS2 or records an artifact-backed exclusion,
 and writes a final findings report from persisted artifacts. The report must
@@ -343,98 +342,6 @@ state whether any candidate outperformed the configured `(s, S)` baseline, but
 `(s,S)` outperformance is a reported research metric rather than the binary
 skill success condition. A no-winner, no-TS1-passer, or no-TS2-passer result is
 a completed workflow outcome when the report cites complete artifact evidence.
-
-Steps 1-4 calibrate expectations against the baseline. Steps 5-8 run the
-discovery study and prepare artifact-backed findings. The fenced bash block
-under [Runnable discovery workflow](#runnable-discovery-workflow) is the single
-authoritative command sequence; the numbered prose below maps to its
-`# Step N: ...` section comments.
-
-1. Establish a simulator-owned `(s, S)` baseline score. This is the configured
-   baseline every discovery candidate is compared against and every final
-   report must summarize. The full reference command lives in
-   [`## Evaluate Policies`](#evaluate-policies):
-
-   ```bash
-   uv run inventory-lab baseline configs/experiments/baseline_experiment.yaml \
-     --output-dir artifacts/eval_runs
-   ```
-
-2. Optionally train a neural reference policy on the same experiment to bound
-   what a learned policy can achieve before discovery starts. See
-   [`## Train Neural Policies`](#train-neural-policies):
-
-   ```bash
-   uv run inventory-lab train configs/experiments/baseline_experiment.yaml
-   ```
-
-3. Evaluate that trained policy against simulator-owned KPIs and compare
-   against the baseline score from step 1. See
-   [`## Evaluate Policies`](#evaluate-policies):
-
-   ```bash
-   uv run inventory-lab evaluate configs/experiments/baseline_experiment.yaml \
-     --checkpoint runs/my_run/checkpoint_000050.pt \
-     --output-dir artifacts/eval_runs
-   ```
-
-4. Inspect baseline and reference-policy artifacts, manifests, and dashboards
-   before launching expensive discovery runs:
-
-   ```bash
-   uv run inventory-lab dashboard artifacts/eval_runs/<experiment_name>/<timestamp>
-   uv run inventory-lab artifact-browser artifacts
-   ```
-
-5. Run the discovery smoke tier to validate documentation guardrails, the
-   contract preflight, review, and baseline wiring before any expensive run.
-   This is non-ranking evidence; it only confirms the pipeline is healthy.
-   Commands live in
-   [Runnable discovery workflow](#runnable-discovery-workflow) under the
-   `# Step 5` comment.
-
-6. Run the TS1 10-NN study loop. NAT produces seed-redacted ideas, selects
-   hypotheses, writes reviewed `CodingTaskPacket` artifacts, implements neural
-   candidates, and the deterministic search controller schedules evaluator
-   runs. The artifact-backed resolver counts exactly 10 completed NN candidates by
-   lineage, mechanism, TS1 training evidence, evaluator score, and
-   baseline/trivial comparisons instead of trusting chat state, stdout, or
-   `--max-candidates` alone. Inspect `context/context_pack.json` and
-   `analysis_evidence/` before resuming or triaging. The `--interactive` flag
-   on `discover-plan-candidates` is terminal-only; repair automation adapts it
-   to exactly one `--idea-id`. Commands live under the `# Step 6` comment.
-
-   For trainable checkpoint candidates that learn from rollouts rather than
-   ship direct policy code, see
-   [Trainable checkpoint tier](#trainable-checkpoint-tier) below.
-
-   Neural candidate implementation and review should use the repo-local skills
-   in `.cursor/skills/ts1-neural-candidate-implementer/`,
-   `.cursor/skills/candidate-mechanism-reviewer/`,
-   `.cursor/skills/discovery-evidence-curator/`, and
-   `.cursor/skills/gate-runtime-calibrator/`. These guardrails preserve the
-   selected representation, reject mechanism drift, refresh evidence before the
-   next planning turn, and keep runtime diagnostics from suppressing meaningful
-   policies.
-
-7. Run TS2 pass-through evidence explicitly for every TS1-passing NN candidate,
-   or record a typed artifact-backed exclusion for each excluded candidate.
-   Omitting `--gate` on `discover-evaluate` stays on the TS1 search gate. The
-   `discover-ts2-pass-through` command resolves the TS1-passing NN candidate set
-   from artifacts, invokes evaluator-owned `ts2_scaled_stress` for selected
-   candidates, and writes per-candidate TS2 result or exclusion records.
-   Commands live under the `# Step 7` comment.
-
-8. Write the final findings report from persisted artifacts. The report must
-   cite TS1 training/evaluation evidence, TS2 result or exclusion status for
-   each TS1 passer, configured `(s, S)` and trivial-policy comparisons, KPI
-   movement, hardware/runtime evidence, redaction checks, report
-   classification, and promotion-package status if promotion review was
-   attempted. Unattended repair automation must treat a missing final
-   findings report as a blocked artifact contract, not as success. Production
-   promotion review remains optional and human-gated; never record accepted
-   decisions from unattended automation. Commands live under the `# Step 8`
-   comment.
 
 ### Contract diagnostic preflight
 
@@ -448,30 +355,28 @@ uv run inventory-lab discover-contract-check \
 
 Its full contract and owner map are defined in
 [`docs/algorithmic-discovery/discovery-subsystem.md`](docs/algorithmic-discovery/discovery-subsystem.md#contract-diagnostic-preflight).
-The command takes one required argument, `<discovery-yaml>`, optional
+The command takes one required `<discovery-yaml>` argument, optional
 `--run-dir <path>` and `--output <path>` arguments, and `--format human|json`
-for stdout. `--run-dir` lets the
-preflight inspect existing discovery artifacts for producer/consumer parity;
-without it, the default is a static offline check of README workflow parsing,
-validated discovery config target fields, prompt/task-packet contracts,
-OpenCode workspace-output constants, TS2 pass-through artifact contracts, and
-final-report blocked inputs. `--output` writes the JSON diagnostic report;
-the runnable workflow writes
+for stdout. Without `--run-dir`, the default is an offline check of README workflow parsing.
+The static pass also covers validated discovery config target fields,
+prompt/task-packet contracts, OpenCode workspace-output constants, TS2
+pass-through artifact contracts, and final-report blocked inputs. `--output`
+writes the JSON diagnostic report; the runnable workflow writes
 `artifacts/discovery/contract_checks/ts1_contract_preflight.json` before any
 candidate generation or evaluator work. Stdout defaults to a short human
 summary unless `--format json` is selected.
 
-The command is a preflight and diagnostic aid only. It does not replace
-evaluator evidence, TS2 pass-through, promotion review, or artifact-backed
-final findings, and it does not generate candidates, invoke NAT/OpenCode, run
-evaluator workloads, run TS1 or TS2, select candidates, or generate the final
-report.
+The command is a preflight and diagnostic aid only. It does not replace the
+README sequence, evaluator evidence, TS2 pass-through, promotion review, or
+artifact-backed final findings, and it does not generate candidates, invoke
+NAT/OpenCode, run evaluator workloads, run TS1 or TS2, select candidates, or
+generate the final report.
 
-Exit-code semantics are stable: `0` means the command ran and found no
-`error` or `fatal` contract diagnostics, `1` means contract diagnostics were
-found, `2` means invalid invocation or unreadable required input, and `3`
-means the preflight itself failed before producing a valid report. Diagnostic
-records always include `code`, `severity`, `classification_impact`,
+Exit-code semantics are stable: `0` means the command ran and found no `error`
+or `fatal` contract diagnostics, `1` means contract diagnostics were found, `2`
+means invalid invocation or unreadable required input, and `3` means the
+preflight itself failed before producing a valid report. Diagnostic records
+always include `code`, `severity`, `classification_impact`,
 `missing_or_invalid_field`, `producer`, `consumer`, `owning_contract`,
 `path_or_command`, and `redacted_remediation_hint`; hints must not expose hidden
 seed IDs, hidden stress details, credentials, or unredacted generated telemetry.
@@ -480,12 +385,11 @@ seed IDs, hidden stress details, credentials, or unredacted generated telemetry.
 
 The fenced bash block below is the authoritative command sequence consumed by
 [`.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`](.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md).
-Each `# Step N: ...` comment maps to the matching numbered step above. The
-block is kept literal for unattended repair runs: no placeholders, no pipes,
-and no shell chaining.
+It is kept literal for unattended repair runs: no placeholders, no pipes, and
+no shell chaining.
 
 ```bash
-# Step 5: Discovery smoke tier - validate docs, review, and baseline wiring
+# Discovery smoke tier - validate docs, review, and baseline wiring
 # before any expensive run.
 
 # Check discovery documentation and retired namespace guardrails.
@@ -511,10 +415,6 @@ uv run inventory-lab discover-evaluate \
   --gate baseline_smoke \
   --single-gate \
   --output artifacts/discovery/smoke/evaluations/builtin_no_order
-
-# Step 6: TS1 10-NN study loop - produce ranking-eligible neural candidate
-# evidence. The 10 completed NN count is artifact-resolved; --max-candidates 10
-# is a runner budget knob, not proof of study completion by itself.
 
 # Establish a NAT-free baseline evidence pack for discovery prompts and gates.
 uv run inventory-lab discover-baseline \
@@ -571,14 +471,14 @@ uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
   --all-evaluated \
   --nat-workflow-config configs/discovery/nat/analyze.yaml
 
-# Step 7: TS2 pass-through - collect scaled-stress evidence for every TS1
+# TS2 pass-through - collect scaled-stress evidence for every TS1
 # passing NN candidate, or record artifact-backed exclusions.
 uv run inventory-lab discover-ts2-pass-through \
   configs/discovery/baseline.yaml \
   artifacts/discovery/ts1_run \
   --output artifacts/discovery/ts1_run/ts2_stress
 
-# Step 8: Final findings report contract and optional promotion status evidence.
+# Final findings report contract and optional promotion status evidence.
 # The final report is generated from persisted artifacts and records winner,
 # no-winner, no-passer, or blocked classifications without requiring baseline
 # outperformance as a generation precondition.

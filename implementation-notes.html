@@ -29,6 +29,37 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-27 - README discovery workflow anchors</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept the streamlined README workflow but
+            restored the stable <code>## Discovery Workflow</code>,
+            <code>### Contract diagnostic preflight</code>, and
+            <code>### Runnable discovery workflow</code> anchors consumed by the
+            unattended repair skill and docs drift checks.
+          </li>
+          <li>
+            <strong>Changes:</strong> Reintroduced the compact preflight
+            command contract, exit-code semantics, diagnostic schema fields, and
+            non-replacement language without changing the runnable command
+            sequence itself.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Did not generalize the repair skill or
+            parser to multiple README layouts; the repository keeps one
+            authoritative runnable block shape so agents and tests fail closed
+            on documentation drift.
+          </li>
+          <li>
+            <strong>Validation:</strong> Passed discovery docs checks, targeted
+            governance regression tests, and whitespace diff checks for the
+            touched files.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-27 - Phase 5 end-to-end contract validation</h2>
         <ul>
           <li>
