@@ -1241,9 +1241,7 @@ def _ts2_exclusion_diagnostics(
     message: str,
     artifact_refs: Sequence[TS2PassThroughArtifactRef],
 ) -> list[ContractDiagnostic]:
-    impact = (
-        "blocked_artifact_contract" if reason in _TS2_CONTRACT_EXCLUSION_REASONS else "none"
-    )
+    impact = "blocked_artifact_contract" if reason in _TS2_CONTRACT_EXCLUSION_REASONS else "none"
     severity = "error" if impact == "blocked_artifact_contract" else "info"
     return [
         contract_diagnostic(

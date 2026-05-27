@@ -50,9 +50,10 @@ def test_readme_preflight_runs_before_candidate_and_evaluator_work() -> None:
         for index, command in enumerate(commands)
         if "uv run inventory-lab discover-contract-check" in command
     )
-    assert "artifacts/discovery/contract_checks/ts1_contract_preflight.json" in commands[
-        preflight_index
-    ]
+    assert (
+        "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
+        in commands[preflight_index]
+    )
 
     for token in (
         "uv run inventory-lab discover-review",

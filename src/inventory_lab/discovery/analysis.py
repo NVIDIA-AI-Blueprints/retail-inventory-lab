@@ -853,8 +853,7 @@ def _baseline_comparison_hash_diagnostics(
                         consumer="inventory-lab discover-final-report",
                         owner="Final report baseline comparison contract",
                         owning_contract=(
-                            "src/inventory_lab/discovery/models.py "
-                            "FinalReportBaselineComparison"
+                            "src/inventory_lab/discovery/models.py FinalReportBaselineComparison"
                         ),
                         path_or_command=path,
                         redacted_remediation_hint=(
@@ -1518,8 +1517,7 @@ def _final_report_diagnostics(
                 consumer="inventory-lab discover-final-report",
                 owner="Promotion package report contract",
                 owning_contract=(
-                    "src/inventory_lab/discovery/models.py "
-                    "FinalReportPromotionPackageStatus"
+                    "src/inventory_lab/discovery/models.py FinalReportPromotionPackageStatus"
                 ),
                 path_or_command=(
                     promotion_package.artifact_refs[0].path

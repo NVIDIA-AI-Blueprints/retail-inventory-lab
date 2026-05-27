@@ -105,10 +105,7 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     assert packet.evaluation_plan["candidate_visible_gates"][0]["seed_split"] == "search"
     assert "999991" not in prompt_markdown
     assert f"`{OPENCODE_CANDIDATE_MODULE_PATH}` at the OpenCode workspace root" in prompt_markdown
-    assert (
-        f"`{OPENCODE_CANDIDATE_METADATA_PATH}` at the OpenCode workspace root"
-        in prompt_markdown
-    )
+    assert f"`{OPENCODE_CANDIDATE_METADATA_PATH}` at the OpenCode workspace root" in prompt_markdown
     assert f"`{OPENCODE_TASK_PACKET_PATH}`" in prompt_markdown
     assert f"`{OPENCODE_METADATA_TEMPLATE_PATH}`" in prompt_markdown
     assert "`expected_outputs.required_metadata_fields`" in prompt_markdown

@@ -1694,10 +1694,7 @@ def test_ts2_pass_through_rejects_hidden_seed_leaks_before_writing_results(
 
     assert not (run_dir / TS2_PASS_THROUGH_OUTPUT_DIR / TS2_PASS_THROUGH_RESOLUTION_PATH).exists()
     assert not (
-        run_dir
-        / TS2_PASS_THROUGH_OUTPUT_DIR
-        / "candidate_2101"
-        / TS2_PASS_THROUGH_RESULT_PATH
+        run_dir / TS2_PASS_THROUGH_OUTPUT_DIR / "candidate_2101" / TS2_PASS_THROUGH_RESULT_PATH
     ).exists()
 
 

@@ -145,6 +145,7 @@ def ts2_pass_through_candidate_result_relative_path(node_id: str) -> str:
     """Return the canonical run-dir-relative TS2 result path for one candidate."""
     return f"{TS2_PASS_THROUGH_OUTPUT_DIR}/{node_id}/{TS2_PASS_THROUGH_RESULT_PATH}"
 
+
 __all__ = [
     "FINAL_FINDINGS_REPORT_JSON",
     "FINAL_FINDINGS_REPORT_MD",

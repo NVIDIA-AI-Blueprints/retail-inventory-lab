@@ -552,8 +552,7 @@ def test_final_findings_report_fails_closed_on_external_source_ref(
         "unscannable_artifact_ref"
     }
     assert all(
-        str(HIDDEN_SEEDS[0]) not in item.model_dump_json()
-        for item in result.report.diagnostics
+        str(HIDDEN_SEEDS[0]) not in item.model_dump_json() for item in result.report.diagnostics
     )
     assert any(ref.path.startswith("external/") for ref in result.report.source_artifact_refs)
     assert str(HIDDEN_SEEDS[0]) not in result.report_path.read_text(encoding="utf-8")

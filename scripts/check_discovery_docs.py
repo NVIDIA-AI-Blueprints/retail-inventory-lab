@@ -438,9 +438,7 @@ def main() -> int:
         failures.append(f"README runnable workflow could not be parsed: {type(exc).__name__}")
     else:
         preflight_indexes = [
-            index
-            for index, command in enumerate(commands)
-            if PREFLIGHT_COMMAND_TOKEN in command
+            index for index, command in enumerate(commands) if PREFLIGHT_COMMAND_TOKEN in command
         ]
         if not preflight_indexes:
             failures.append("README runnable workflow is missing discover-contract-check")
@@ -454,14 +452,9 @@ def main() -> int:
                     "README discover-contract-check is missing canonical JSON report path"
                 )
             for token in LONG_DISCOVERY_COMMAND_TOKENS:
-                long_indexes = [
-                    index for index, command in enumerate(commands) if token in command
-                ]
+                long_indexes = [index for index, command in enumerate(commands) if token in command]
                 if long_indexes and preflight_index > min(long_indexes):
-                    failures.append(
-                        "README discover-contract-check must appear before "
-                        f"{token}"
-                    )
+                    failures.append(f"README discover-contract-check must appear before {token}")
 
     if failures:
         print("Discovery doc checks failed:")

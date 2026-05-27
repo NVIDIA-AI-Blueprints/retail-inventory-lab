@@ -85,18 +85,12 @@ _DISCOVERY_WORKFLOW_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryW
 _DISCOVERY_CANDIDATE_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryCandidateConfig"
 _DISCOVERY_CONSTANTS_PATH = "src/inventory_lab/discovery/constants.py"
 _OPENCODE_REQUIRED_OUTPUTS_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} opencode_required_outputs"
-_OPENCODE_ALLOWED_OUTPUTS_CONTRACT = (
-    f"{_DISCOVERY_CONSTANTS_PATH} opencode_allowed_output_paths"
-)
-_OPENCODE_TASK_PACKET_OUTPUTS_CONTRACT = (
-    f"{_DISCOVERY_CONSTANTS_PATH} task_packet_expected_outputs"
-)
+_OPENCODE_ALLOWED_OUTPUTS_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} opencode_allowed_output_paths"
+_OPENCODE_TASK_PACKET_OUTPUTS_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} task_packet_expected_outputs"
 _OPENCODE_ARTIFACT_OUTPUT_DIR_CONTRACT = (
     f"{_DISCOVERY_CONSTANTS_PATH} candidate_artifact_output_dir"
 )
-_OPENCODE_PROMPT_TOKENS_CONTRACT = (
-    f"{_DISCOVERY_CONSTANTS_PATH} OPENCODE_PROMPT_REQUIRED_TOKENS"
-)
+_OPENCODE_PROMPT_TOKENS_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} OPENCODE_PROMPT_REQUIRED_TOKENS"
 _TS2_PASS_THROUGH_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} TS2_PASS_THROUGH_*"
 _REPAIR_SKILL_CONTRACT = ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md"
 _RUN_DIR_OPTION_CONTRACT = (
@@ -855,9 +849,7 @@ def _check_ts2_gate_contract(
                 owner="TS2 pass-through gate",
                 owning_contract=_TS2_PASS_THROUGH_CONTRACT,
                 path_or_command=TS2_PASS_THROUGH_GATE_NAME,
-                hint=(
-                    f"Restore the {TS2_PASS_THROUGH_GATE_NAME} gate before TS2 pass-through."
-                ),
+                hint=(f"Restore the {TS2_PASS_THROUGH_GATE_NAME} gate before TS2 pass-through."),
             )
         )
         return
@@ -899,9 +891,7 @@ def _check_ts2_gate_contract(
                 f"Keep TS2 pass-through action shape at {TS2_PASS_THROUGH_ACTION_SHAPE}.",
             )
         )
-    expected_manifest_path = (
-        f"{TS2_PASS_THROUGH_OUTPUT_DIR}/{TS2_PASS_THROUGH_MANIFEST_PATH}"
-    )
+    expected_manifest_path = f"{TS2_PASS_THROUGH_OUTPUT_DIR}/{TS2_PASS_THROUGH_MANIFEST_PATH}"
     if ts2_pass_through_manifest_relative_path() != expected_manifest_path:
         diagnostics.append(
             _diagnostic(
