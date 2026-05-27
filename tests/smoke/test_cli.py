@@ -100,6 +100,7 @@ class TestCLIHelp:
     def test_discover_contract_check_help(self) -> None:
         result = runner.invoke(app, ["discover-contract-check", "--help"])
         assert result.exit_code == 0
+        assert "offline" in result.stdout.lower()
         assert "run-dir" in result.stdout.lower()
         assert "output" in result.stdout.lower()
         assert "format" in result.stdout.lower()

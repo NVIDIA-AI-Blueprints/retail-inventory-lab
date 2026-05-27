@@ -120,7 +120,9 @@ Before a live 10-NN run or a long unattended repair loop, operators can use the
 offline preflight contract:
 
 ```bash
-uv run inventory-lab discover-contract-check configs/discovery/baseline.yaml
+uv run inventory-lab discover-contract-check \
+  configs/discovery/baseline.yaml \
+  --output artifacts/discovery/contract_checks/ts1_contract_preflight.json
 ```
 
 The command requires `<discovery-yaml>` and accepts optional `--run-dir <path>`,
@@ -129,8 +131,11 @@ stays static and offline: parse the README runnable workflow contract, load the
 validated discovery config, compare shared prompt/task-packet/OpenCode
 constants, and dry-run the TS2 and final-report contract surfaces. With
 `--run-dir`, it may inspect existing artifacts for missing or invalid
-producer/consumer fields. `--output` writes a JSON report; stdout defaults to a
-short human summary unless `--format json` is selected.
+producer/consumer fields. `--output` writes a JSON report; the runnable README
+workflow uses
+`artifacts/discovery/contract_checks/ts1_contract_preflight.json` before any
+candidate generation or evaluator work. Stdout defaults to a short human
+summary unless `--format json` is selected.
 
 This command is not a success substitute. It does not replace evaluator
 evidence, TS2 pass-through, promotion review, or final findings report
@@ -146,6 +151,41 @@ must name `code`, `severity`, `classification_impact`,
 `missing_or_invalid_field`, `producer`, `consumer`, `owning_contract`,
 `path_or_command`, and `redacted_remediation_hint`. The remediation hint and
 paths must preserve hidden-seed, hidden-stress, and credential redaction.
+
+Passing preflight example:
+
+```text
+discover-contract-check: passed
+Diagnostics: 0 errors, 0 warnings, 0 info
+Highest severity: none
+```
+
+Warning preflight example:
+
+```text
+discover-contract-check: passed
+Diagnostics: 0 errors, 1 warnings, 0 info
+Highest severity: warning
+- RUN_DIR_NOT_PRESENT [warning] ... Run-dir artifact inspection was skipped ...
+```
+
+Hard-error preflight example:
+
+```text
+discover-contract-check: failed
+Diagnostics: 1 errors, 0 warnings, 0 info
+Highest severity: error
+- README_WORKFLOW_SHELL_SHAPE_DRIFT [error] ... Remove shell chaining, pipes, and redirection ...
+```
+
+Warnings are triage context and may coexist with a passing preflight. Hard
+`error` or `fatal` diagnostics stop unattended repair before candidate
+generation or evaluator work. Source/config/docs drift diagnostics should be
+delegated as concrete code or contract defects. Diagnostics that identify
+missing persisted producer/consumer evidence remain
+`blocked_artifact_contract` until the owning producer artifact is regenerated
+or restored. In all cases, diagnostics explain contract blockers and do not
+replace final report evidence.
 
 The owner map for diagnostic surfaces lives in
 [`docs/algorithmic-discovery/discovery-subsystem.md`](algorithmic-discovery/discovery-subsystem.md#contract-ownership-map).
@@ -232,11 +272,15 @@ record the missing contract and do not synthesize evidence.
 ### Discovery Smoke
 
 The everyday runnable smoke tier verifies documentation hygiene and a cheap
-reviewed built-in candidate gate. It is non-ranking wiring evidence and does
-not require full TS1 search budgets or hidden promotion budgets.
+contract preflight before the reviewed built-in candidate gate. It is
+non-ranking wiring evidence and does not require full TS1 search budgets or
+hidden promotion budgets.
 
 ```bash
 uv run python scripts/check_discovery_docs.py
+
+uv run inventory-lab discover-contract-check configs/discovery/baseline.yaml \
+  --output artifacts/discovery/contract_checks/ts1_contract_preflight.json
 
 uv run inventory-lab discover-review configs/discovery/baseline.yaml \
   --candidate builtin:no_order \

@@ -2,15 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 4 - Workflow Skill And Operator Integration
+**Current Phase:** Phase 5 - End-To-End Contract Validation
 
 **Status:** pending
 
-**Next Phase:** Phase 5 - End-To-End Contract Validation
+**Next Phase:** None
 
 **Approval Gate:** Waiting for parent implement-whole-plan coordinator checkpoint
-or explicit human approval before starting workflow skill and operator
-integration.
+or explicit human approval before starting end-to-end contract validation.
 
 This roadmap replaces the completed 10-NN discovery workflow implementation
 roadmap. Completed phase bodies from that roadmap have been removed. The active
@@ -490,7 +489,7 @@ uv run python -m pytest tests/regression/test_discovery_opencode_redaction.py -q
 **Goal:** Wire the contract preflight and improved diagnostics into the README
 workflow, repair skill, and operator docs.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

@@ -43,6 +43,29 @@ def test_clean_repository_contract_passes_without_artifacts(tmp_path: Path) -> N
     assert not planned_run_dir.exists()
 
 
+def test_readme_preflight_runs_before_candidate_and_evaluator_work() -> None:
+    commands = _logical_readme_commands(README.read_text(encoding="utf-8"))
+    preflight_index = next(
+        index
+        for index, command in enumerate(commands)
+        if "uv run inventory-lab discover-contract-check" in command
+    )
+    assert "artifacts/discovery/contract_checks/ts1_contract_preflight.json" in commands[
+        preflight_index
+    ]
+
+    for token in (
+        "uv run inventory-lab discover-review",
+        "uv run inventory-lab discover-evaluate",
+        "uv run inventory-lab discover-baseline",
+        "uv run inventory-lab discover-run",
+        "uv run inventory-lab discover-ts2-pass-through",
+        "uv run inventory-lab discover-final-report",
+    ):
+        command_index = next(index for index, command in enumerate(commands) if token in command)
+        assert preflight_index < command_index
+
+
 def test_json_report_has_stable_repair_fields_for_config_drift(tmp_path: Path) -> None:
     config_path = _mutated_config(
         tmp_path,
@@ -220,3 +243,26 @@ def _codes(report: object) -> set[str]:
 
 def _diagnostic(payload: dict, code: str) -> dict:
     return next(item for item in payload["diagnostics"] if item["code"] == code)
+
+
+def _logical_readme_commands(readme: str) -> list[str]:
+    section = readme.split("### Runnable discovery workflow", maxsplit=1)[1]
+    section = section.split("### Trainable checkpoint tier", maxsplit=1)[0]
+    block_start = section.index("```bash") + len("```bash")
+    block_end = section.index("```", block_start)
+    block = section[block_start:block_end].strip()
+    commands: list[str] = []
+    current: list[str] = []
+    for raw_line in block.splitlines():
+        line = raw_line.rstrip()
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.endswith("\\"):
+            current.append(stripped[:-1].strip())
+            continue
+        current.append(stripped)
+        commands.append(" ".join(current))
+        current = []
+    assert not current
+    return commands

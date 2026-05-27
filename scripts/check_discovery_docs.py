@@ -64,6 +64,8 @@ REQUIRED_TOKENS = {
         "discover-contract-check",
         "Contract diagnostic preflight",
         "offline check of README workflow parsing",
+        "artifacts/discovery/contract_checks/ts1_contract_preflight.json",
+        "candidate generation or evaluator work",
         "--format human|json",
         "does not generate candidates",
         "`missing_or_invalid_field`",
@@ -97,8 +99,13 @@ REQUIRED_TOKENS = {
         "discover-contract-check",
         "Contract Diagnostic Preflight",
         "stays static and offline",
+        "artifacts/discovery/contract_checks/ts1_contract_preflight.json",
+        "Passing preflight example",
+        "Warning preflight example",
+        "Hard-error preflight example",
         "--format human|json",
         "does not invoke NAT/OpenCode",
+        "replace final report evidence",
         "redacted_remediation_hint",
     ],
     "docs/researcher_ui_contract.md": [
@@ -128,6 +135,12 @@ REQUIRED_TOKENS = {
         "Exit-code semantics",
         "`classification_impact`",
         "### Contract Ownership Map",
+        "artifacts/discovery/contract_checks/ts1_contract_preflight.json",
+        "preflight_report_path",
+        "diagnostic count",
+        "hard-error status",
+        "next action",
+        "replace final report evidence",
         "README runnable workflow command parsing",
         "Discovery config target and 10-NN count",
         "Prompt and task-packet expected outputs",
@@ -155,6 +168,29 @@ REQUIRED_TOKENS = {
         "discover-contract-check",
         "offline preflight",
         "diagnostic aid only",
+        "preflight_completed",
+        "preflight_report_path",
+        "diagnostic_count",
+        "hard_error",
+        "next_action",
+        "delegate_repair",
+        "blocked_artifact_contract",
+    ],
+    ".cursor/skills/terminal-error-fix/SKILL.md": [
+        "preflight_report_path",
+        "preflight_diagnostics",
+        "preflight_next_action",
+        "discover-contract-check",
+        "delegate_repair",
+        "blocked_artifact_contract",
+    ],
+    "src/inventory_lab/cli.py": [
+        '@app.command("discover-contract-check")',
+        "ContractCheckRunDirOpt",
+        "ContractCheckOutputOpt",
+        "ContractCheckFormatOpt",
+        "report_to_human",
+        "report_to_json",
     ],
     ".claude/commands/run-discovery-workflow-and-resolve-errors.md": [
         ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md",
@@ -262,6 +298,22 @@ CONTRACT_DIAGNOSTIC_FIELD_TOKENS = [
     "redacted_remediation_hint",
 ]
 
+PREFLIGHT_REPORT_PATH = "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
+PREFLIGHT_COMMAND_TOKEN = "uv run inventory-lab discover-contract-check"
+LONG_DISCOVERY_COMMAND_TOKENS = [
+    "uv run inventory-lab discover-review",
+    "uv run inventory-lab discover-evaluate",
+    "uv run inventory-lab discover-baseline",
+    "uv run inventory-lab discover-suggest",
+    "uv run inventory-lab discover-plan-candidates",
+    "uv run inventory-lab discover-implement-candidate",
+    "uv run inventory-lab discover-trainable-checkpoint",
+    "uv run inventory-lab discover-run",
+    "uv run inventory-lab discover-ts2-pass-through",
+    "uv run inventory-lab discover-promote",
+    "uv run inventory-lab discover-final-report",
+]
+
 
 def _read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
@@ -275,6 +327,34 @@ def _iter_text_files(path: Path) -> list[Path]:
         for candidate in path.rglob("*")
         if candidate.is_file() and candidate.suffix in {".md", ".py", ".yaml", ".yml", ".txt"}
     ]
+
+
+def _readme_runnable_workflow_block() -> str:
+    readme = _read_text(ROOT / "README.md")
+    section = readme.split("### Runnable discovery workflow", maxsplit=1)[1]
+    section = section.split("### Trainable checkpoint tier", maxsplit=1)[0]
+    block_start = section.index("```bash") + len("```bash")
+    block_end = section.index("```", block_start)
+    return section[block_start:block_end].strip()
+
+
+def _logical_bash_commands(block: str) -> list[str]:
+    commands: list[str] = []
+    current: list[str] = []
+    for raw_line in block.splitlines():
+        line = raw_line.rstrip()
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.endswith("\\"):
+            current.append(stripped[:-1].strip())
+            continue
+        current.append(stripped)
+        commands.append(" ".join(current))
+        current = []
+    if current:
+        raise ValueError("runnable workflow ended during a line continuation")
+    return commands
 
 
 def main() -> int:
@@ -351,6 +431,37 @@ def main() -> int:
         for token in CONTRACT_DIAGNOSTIC_FIELD_TOKENS:
             if token not in text:
                 failures.append(f"{relative} is missing diagnostic schema field: {token}")
+
+    try:
+        commands = _logical_bash_commands(_readme_runnable_workflow_block())
+    except (IndexError, ValueError) as exc:
+        failures.append(f"README runnable workflow could not be parsed: {type(exc).__name__}")
+    else:
+        preflight_indexes = [
+            index
+            for index, command in enumerate(commands)
+            if PREFLIGHT_COMMAND_TOKEN in command
+        ]
+        if not preflight_indexes:
+            failures.append("README runnable workflow is missing discover-contract-check")
+        else:
+            preflight_index = preflight_indexes[0]
+            preflight_command = commands[preflight_index]
+            if "configs/discovery/baseline.yaml" not in preflight_command:
+                failures.append("README discover-contract-check does not use baseline config")
+            if PREFLIGHT_REPORT_PATH not in preflight_command:
+                failures.append(
+                    "README discover-contract-check is missing canonical JSON report path"
+                )
+            for token in LONG_DISCOVERY_COMMAND_TOKENS:
+                long_indexes = [
+                    index for index, command in enumerate(commands) if token in command
+                ]
+                if long_indexes and preflight_index > min(long_indexes):
+                    failures.append(
+                        "README discover-contract-check must appear before "
+                        f"{token}"
+                    )
 
     if failures:
         print("Discovery doc checks failed:")

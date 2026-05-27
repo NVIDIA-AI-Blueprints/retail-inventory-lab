@@ -29,6 +29,38 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-27 - Phase 4 workflow preflight integration</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> The README runnable workflow now runs
+            <code>discover-contract-check</code> before candidate generation or
+            evaluator work, and writes its JSON report outside the wiped TS1 run
+            directory at
+            <code>artifacts/discovery/contract_checks/ts1_contract_preflight.json</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated the repair workflow skill to
+            journal the preflight report path, diagnostic counts, hard-error
+            status, and next action; hard preflight diagnostics stop long
+            discovery work and are classified as repair delegation,
+            <code>blocked_artifact_contract</code>, or
+            <code>blocked_environment</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept diagnostics as triage evidence only.
+            They explain contract blockers but do not replace evaluator, TS2, or
+            final findings report evidence.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ran the discovery docs checker, ruff for
+            touched Python files, and the focused governance, CLI, and
+            contract-check regression tests before full Phase 4 validation.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-27 - Phase 3 actionable blocked diagnostics</h2>
         <ul>
           <li>

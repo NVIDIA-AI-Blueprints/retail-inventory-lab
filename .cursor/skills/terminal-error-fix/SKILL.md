@@ -42,6 +42,20 @@ adapted_command: <optional adapted command>
 cwd: <working directory>
 exit_code: <integer>
 failure_kind: <optional nonzero_exit | fatal_stderr | timeout | interrupted | invalid_assignment_output>
+preflight_report_path: <optional JSON report path for discover-contract-check>
+preflight_diagnostic_count: <optional diagnostic count>
+preflight_hard_error: <optional true|false>
+preflight_next_action: <optional continue|delegate_repair|blocked_artifact_contract|blocked_environment>
+preflight_diagnostics:
+  - code: <stable diagnostic code>
+    severity: <info|warning|error|fatal>
+    classification_impact: <none|blocked_artifact_contract|blocked_environment>
+    missing_or_invalid_field: <field or null>
+    producer: <redacted producer>
+    consumer: <redacted consumer>
+    owning_contract: <redacted owning contract>
+    path_or_command: <redacted path or command>
+    redacted_remediation_hint: <redacted hint>
 stdout_tail: <last relevant stdout lines>
 stderr_tail: <last relevant stderr lines>
 command_log_path: <optional full command log or terminal transcript path>
@@ -117,6 +131,13 @@ as a delegated repair worker for a long-running parent workflow:
   checkout, or create a PR.
 - Treat the supplied `CommandFailureContext` and optional `command_log_path` as
   the only failure source. Do not scan Cursor terminals.
+- If the failing command is `discover-contract-check`, use
+  `preflight_report_path` and the redacted `preflight_diagnostics` as the
+  contract evidence. Repair only diagnostics with
+  `preflight_next_action=delegate_repair`; if the parent supplied
+  `preflight_next_action=blocked_artifact_contract` or
+  `preflight_next_action=blocked_environment`, report the blocker instead of
+  inventing a source fix.
 - Keep the fix scoped to one root cause for the one failing command. If the
   evidence reveals a second independent failure, report it as a follow-up or a
   new parent failure rather than broadening the repair.

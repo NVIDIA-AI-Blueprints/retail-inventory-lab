@@ -7,6 +7,7 @@ GOVERNANCE_DOC = REPO_ROOT / "docs" / "agent_governance.md"
 IMPLEMENTATION_NOTES = REPO_ROOT / "implementation-notes.html"
 README = REPO_ROOT / "README.md"
 ROOT_STUBS = [REPO_ROOT / "CLAUDE.md", REPO_ROOT / "AGENTS.md"]
+PREFLIGHT_REPORT_PATH = "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
 
 
 def _skill(name: str) -> Path:
@@ -147,6 +148,8 @@ def test_readme_runnable_discovery_commands_avoid_placeholders() -> None:
     assert "$(ls" not in _text(README)
     assert "| head" not in _text(README)
     assert "builtin:no_order" in block
+    assert "discover-contract-check" in block
+    assert PREFLIGHT_REPORT_PATH in block
     assert "DISCOVERY_TASK_PACKET" in block
     assert "print(packets[0].name)" in block
     assert "DISCOVERY_FINALIST_CANDIDATE_REF" in block
@@ -156,6 +159,34 @@ def test_readme_runnable_discovery_commands_avoid_placeholders() -> None:
     assert "--max-candidates 10" in block
     assert "--max-candidates 100" not in block
     assert "--max-candidates 101" not in block
+
+
+def test_readme_contract_preflight_precedes_candidate_and_evaluator_work() -> None:
+    commands = _logical_bash_commands(_automated_repair_block())
+    preflight_index = next(
+        index
+        for index, command in enumerate(commands)
+        if "uv run inventory-lab discover-contract-check" in command
+    )
+    preflight_command = commands[preflight_index]
+
+    assert "configs/discovery/baseline.yaml" in preflight_command
+    assert PREFLIGHT_REPORT_PATH in preflight_command
+
+    for token in (
+        "uv run inventory-lab discover-review",
+        "uv run inventory-lab discover-evaluate",
+        "uv run inventory-lab discover-baseline",
+        "uv run inventory-lab discover-suggest",
+        "uv run inventory-lab discover-plan-candidates",
+        "uv run inventory-lab discover-implement-candidate",
+        "uv run inventory-lab discover-trainable-checkpoint",
+        "uv run inventory-lab discover-run",
+        "uv run inventory-lab discover-ts2-pass-through",
+        "uv run inventory-lab discover-final-report",
+    ):
+        first_index = next(index for index, command in enumerate(commands) if token in command)
+        assert preflight_index < first_index
 
 
 def test_readme_automated_repair_block_is_shell_safe() -> None:
@@ -195,6 +226,8 @@ def test_run_discovery_repair_skill_resolves_all_executable_readme_steps() -> No
     assert "analysis_evidence/analysis_evidence_pack.json" in skill
     assert "Run one resolved step per Shell call" in skill
     assert "Do not chain README steps" in skill
+    assert "discover-contract-check" in skill
+    assert PREFLIGHT_REPORT_PATH in skill
     assert "substitute the literal captured value" in skill
     assert "discover-trainable-checkpoint" in skill
     assert "discover-ts2-pass-through" in skill
@@ -280,6 +313,18 @@ def test_discovery_contract_check_preflight_docs_are_consistent() -> None:
     assert "--format human|json" in readme
     assert "--format human|json" in operations
     assert "does not replace the README sequence" in skill
+    assert PREFLIGHT_REPORT_PATH in readme
+    assert PREFLIGHT_REPORT_PATH in operations
+    assert PREFLIGHT_REPORT_PATH in subsystem
+    assert "Passing preflight example" in operations
+    assert "Warning preflight example" in operations
+    assert "Hard-error preflight example" in operations
+    assert "preflight_report_path" in skill
+    assert "diagnostic_count" in skill
+    assert "hard_error" in skill
+    assert "next_action" in skill
+    assert "Do not run candidate generation" in skill
+    assert "diagnostics explain contract blockers" in skill
 
 
 def test_discovery_contract_diagnostic_schema_and_owner_map_are_documented() -> None:
@@ -326,6 +371,8 @@ def test_discovery_repair_skills_share_structured_failure_context_contract() -> 
     assert "workflow_run_id" in run_skill
     assert "command_log_path" in run_skill
     assert "validation_budget: parent_workflow_single_failure" in run_skill
+    assert "preflight_diagnostics" in run_skill
+    assert "preflight_next_action" in run_skill
     assert (
         "Require it to rerun the failing command from `CommandFailureContext.command`" in run_skill
     )
@@ -335,6 +382,8 @@ def test_discovery_repair_skills_share_structured_failure_context_contract() -> 
     assert "Prefer `CommandFailureContext` when present" in fix_skill
     assert "Parent Workflow Mode" in fix_skill
     assert "command_log_path" in fix_skill
+    assert "preflight_diagnostics" in fix_skill
+    assert "preflight_next_action" in fix_skill
     assert "do not scan Cursor terminals" in fix_skill
     assert "ROOT_CAUSE:" in fix_skill
     assert "GIT_ACTIONS: none" in fix_skill
@@ -349,6 +398,11 @@ def test_discovery_repair_skills_have_long_running_journal_contract() -> None:
     assert "journal.jsonl" in run_skill
     assert "workflow_logs" in run_skill
     assert "Do not paste full command logs" in run_skill
+    assert "preflight_completed" in run_skill
+    assert "preflight_report_path" in run_skill
+    assert "diagnostic_count" in run_skill
+    assert "hard_error" in run_skill
+    assert "next_action" in run_skill
     assert "`journal.jsonl`, re-run" in run_skill
     assert "Git is not the resume mechanism" in run_skill
     assert "poll that session until it" in run_skill

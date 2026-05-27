@@ -40,7 +40,9 @@ generation, promotion review, or any existing fail-closed validator.
 Required invocation:
 
 ```bash
-uv run inventory-lab discover-contract-check configs/discovery/baseline.yaml
+uv run inventory-lab discover-contract-check \
+  configs/discovery/baseline.yaml \
+  --output artifacts/discovery/contract_checks/ts1_contract_preflight.json
 ```
 
 Optional arguments:
@@ -54,6 +56,16 @@ Optional arguments:
   summary output still goes to stdout. The command must not rewrite discovery
   artifacts, generate candidates, invoke NAT/OpenCode, run evaluators, execute
   TS1/TS2 workloads, select candidates, or generate the final report.
+
+The runnable README workflow writes the preflight report to
+`artifacts/discovery/contract_checks/ts1_contract_preflight.json` before any
+candidate generation or evaluator work. Unattended repair automation records
+`preflight_report_path`, diagnostic count, hard-error status, and next action
+in its durable journal. Hard `error` or `fatal` diagnostics stop long discovery work:
+source/config/docs drift can be delegated as a concrete code or contract
+defect, while missing persisted producer/consumer evidence remains a
+`blocked_artifact_contract`. Diagnostics explain contract blockers and do not
+replace final report evidence.
 
 Default behavior is offline and cheap. It may parse `README.md`, load
 `DiscoveryConfig`, compare shared contract constants, render dry-run prompt and
