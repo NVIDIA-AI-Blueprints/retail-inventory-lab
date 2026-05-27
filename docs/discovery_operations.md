@@ -374,13 +374,15 @@ and then flows through the evaluator-owned `ts1_search_ranking` score path.
 ```bash
 uv run inventory-lab discover-trainable-checkpoint configs/discovery/baseline.yaml \
   --run-dir artifacts/discovery/<run_id> \
-  --training-experiment configs/experiments/ts1_experiment.yaml \
+  --training-experiment configs/experiments/ts1_multigpu_fast_experiment.yaml \
   --stage ts1_ranking_training
 ```
 
 This command derives a trainable-only discovery config from the source config,
 runs the stage gate in single-gate mode so the checkpoint is trained once,
-writes a reusable `checkpoint_candidate.py`, and refreshes
+launches DDP itself when the training experiment is multi-GPU and
+`compute.device: cuda` sees multiple GPUs, writes a reusable
+`checkpoint_candidate.py`, and refreshes
 `candidate_store.json`, `experiment_tree.json`, `automated_review.json`, and
 `candidate_evidence/candidate_evidence_pack.json` for the next planning turn.
 

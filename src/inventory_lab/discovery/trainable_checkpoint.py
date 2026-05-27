@@ -366,8 +366,7 @@ def _trainable_candidate_metadata(
         },
         "workflow_id": node_id,
         "workflow_stage": f"trainable.{stage_name}",
-        "num_training_ranks": 1,
-        "distributed_training": False,
+        "training_launcher": "compute_aware",
     }
 
 
@@ -394,6 +393,9 @@ def _write_checkpoint_candidate_reference(
         "checkpoint_path": f"{checkpoint_dir.name}/{checkpoint_copy.name}",
         "checkpoint_hash": evaluation_result.candidate_record.checkpoint_hash,
         "training_config_hash": evaluation_result.candidate_record.training_config_hash,
+        "source_training_launcher": evaluation_result.candidate_record.training_launcher,
+        "source_distributed_training": evaluation_result.candidate_record.distributed_training,
+        "source_num_training_ranks": evaluation_result.candidate_record.num_training_ranks,
         "training_stage_path": evaluation_result.candidate_record.artifact_paths.get(
             "training_stage"
         ),
@@ -534,6 +536,10 @@ def _write_workflow_record(
         "training_config_hash": result.candidate_record.training_config_hash,
         "selected_checkpoint_metric": result.candidate_record.selected_checkpoint_metric,
         "ranking_eligible": result.candidate_record.training_ranking_eligible,
+        "training_launcher": result.candidate_record.training_launcher,
+        "distributed_training": result.candidate_record.distributed_training,
+        "num_training_ranks": result.candidate_record.num_training_ranks,
+        "training_metrics_path": result.candidate_record.training_metrics_path,
         "mdp_contract": {
             "simulator_semantics_changed": False,
             "final_metric": "mean_total_cost",

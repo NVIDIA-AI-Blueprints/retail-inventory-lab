@@ -43,6 +43,29 @@ from inventory_lab.sim.state import build_initial_inventory_fn
 from inventory_lab.tracking.tracker import CompositeTracker, create_tracker
 
 _log = logging.getLogger(__name__)
+TRAIN_METRICS_FILENAME = "train_metrics.json"
+
+
+def train_metrics_payload(metrics: Any) -> dict[str, Any]:
+    """Serialize PPO training metrics for subprocess-backed workflows."""
+    return {
+        "schema_version": 1,
+        "total_env_steps": int(metrics.total_env_steps),
+        "total_updates": int(metrics.total_updates),
+        "wall_time_seconds": float(metrics.wall_time_seconds),
+        "throughput_steps_per_sec": float(metrics.throughput_steps_per_sec),
+        "early_stopped": bool(metrics.early_stopped),
+        "update_metrics": [dict(item) for item in metrics.update_metrics],
+    }
+
+
+def _write_train_metrics(checkpoint_dir: Path, metrics: Any) -> Path:
+    path = checkpoint_dir / TRAIN_METRICS_FILENAME
+    path.write_text(
+        json.dumps(train_metrics_payload(metrics), indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    return path
 
 
 # ---------------------------------------------------------------------------
@@ -645,6 +668,8 @@ def run_train(
             manifest.extra["total_env_steps"] = metrics.total_env_steps
             manifest.extra["throughput_steps_per_sec"] = metrics.throughput_steps_per_sec
             if checkpoint_dir:
+                metrics_path = _write_train_metrics(Path(checkpoint_dir), metrics)
+                tracker.log_artifact(metrics_path)
                 manifest_path = manifest.save(Path(checkpoint_dir))
                 tracker.log_artifact(manifest_path)
     finally:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,22 @@ TINY_TRAINING_EXPERIMENT = "tests/fixtures/experiment_trainable_tiny.yaml"
 def _write_yaml(path: Path, payload: dict) -> Path:
     path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
     return path
+
+
+def _multigpu_tiny_training_experiment(tmp_path: Path) -> Path:
+    sim_payload = yaml.safe_load(
+        (REPO_ROOT / "tests/fixtures/simulator_train_tiny.yaml").read_text(encoding="utf-8")
+    )
+    sim_payload["name"] = "train_tiny_multigpu_sim"
+    sim_payload["device"] = "cuda"
+    sim_path = _write_yaml(tmp_path / "simulator_train_tiny_multigpu.yaml", sim_payload)
+
+    experiment_payload = yaml.safe_load(
+        (REPO_ROOT / TINY_TRAINING_EXPERIMENT).read_text(encoding="utf-8")
+    )
+    experiment_payload["metadata"]["name"] = "discovery_trainable_tiny_multigpu"
+    experiment_payload["simulator"] = str(sim_path)
+    return _write_yaml(tmp_path / "experiment_trainable_tiny_multigpu.yaml", experiment_payload)
 
 
 def _seed_bundle(
@@ -284,6 +301,65 @@ def test_trainable_candidate_invokes_real_training_and_evaluates_checkpoint(
     assert stage["training_ranking_eligible"] is False
     assert curve["total_updates"] == 1
     assert curve["total_env_steps"] == 4
+    assert result.candidate_record.training_launcher == "in_process"
+    assert result.candidate_record.distributed_training is False
+    assert result.candidate_record.num_training_ranks == 1
+    assert result.candidate_record.training_metrics_path is not None
+    assert Path(result.candidate_record.training_metrics_path).is_file()
+
+
+def test_trainable_candidate_launches_torchrun_for_multigpu_training_experiment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _discovery_config(tmp_path)
+    training_experiment = _multigpu_tiny_training_experiment(tmp_path)
+    metadata = _default_metadata(implementation="trainable_module")
+    metadata["training_experiment_path"] = training_experiment.name
+    candidate = _candidate_file(tmp_path, metadata)
+    launched_commands: list[list[str]] = []
+    original_subprocess_run = subprocess.run
+
+    def fake_run(command, *args, **kwargs):  # type: ignore[no-untyped-def]
+        if "torch.distributed.run" not in [str(part) for part in command]:
+            return original_subprocess_run(command, *args, **kwargs)
+        launched_commands.append([str(part) for part in command])
+        assert kwargs["cwd"] == REPO_ROOT
+        assert kwargs["check"] is False
+        assert kwargs["timeout"] == 120
+        output_dir = Path(command[command.index("--output-dir") + 1])
+        run_train(REPO_ROOT / TINY_TRAINING_EXPERIMENT, output_dir=output_dir)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr("inventory_lab.discovery.evaluator.torch.cuda.device_count", lambda: 8)
+    monkeypatch.setattr("inventory_lab.discovery.evaluator.subprocess.run", fake_run)
+
+    result = run_discover_evaluate(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "eval_trainable_ddp",
+    )
+
+    assert result.score.status == "passed"
+    assert launched_commands
+    command = launched_commands[0]
+    assert "torch.distributed.run" in command
+    assert "--nproc_per_node=8" in command
+    assert result.candidate_record.training_launcher == "torchrun"
+    assert result.candidate_record.distributed_training is True
+    assert result.candidate_record.num_training_ranks == 8
+    assert result.candidate_record.training_metrics_path is not None
+    assert Path(result.candidate_record.training_metrics_path).is_file()
+
+    stage = json.loads(
+        Path(result.candidate_record.artifact_paths["training_stage"]).read_text(
+            encoding="utf-8"
+        )
+    )
+    assert stage["training_launcher"] == "torchrun"
+    assert stage["distributed_training"] is True
+    assert stage["num_training_ranks"] == 8
+    assert stage["training_metrics_path"] == result.candidate_record.training_metrics_path
 
 
 def test_ranking_trainable_stage_rejects_tiny_smoke_budget(tmp_path: Path) -> None:

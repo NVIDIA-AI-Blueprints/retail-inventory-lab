@@ -7,6 +7,8 @@ import hashlib
 import json
 import math
 import shutil
+import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,7 +34,7 @@ from inventory_lab.envs.actions import NonNegativityMethod
 from inventory_lab.envs.observations import ObservationConfig
 from inventory_lab.evaluation.monte_carlo import MonteCarloResult, run_monte_carlo_evaluation
 from inventory_lab.policies.ss_policy import SSPolicy
-from inventory_lab.run import _resolve_and_validate
+from inventory_lab.run import TRAIN_METRICS_FILENAME, _resolve_and_validate, train_metrics_payload
 
 from .candidates import (
     CandidateContext,
@@ -116,6 +118,30 @@ class TrainableCandidateArtifacts:
     model_class: str
     training_evidence_tier: str
     training_ranking_eligible: bool
+    training_launcher: str
+    distributed_training: bool
+    num_training_ranks: int
+    training_metrics_path: Path | None
+
+
+@dataclass(frozen=True)
+class TrainingLaunchPlan:
+    """Concrete command plan for a trainable candidate training stage."""
+
+    command: list[str]
+    entrypoint: str
+    launcher: str
+    distributed_training: bool
+    num_training_ranks: int
+    metrics_path: Path | None
+
+
+@dataclass(frozen=True)
+class TrainingStageExecution:
+    """Observed result of a trainable candidate training stage."""
+
+    curve_payload: dict[str, Any]
+    launch_plan: TrainingLaunchPlan
 
 
 @dataclass(frozen=True)
@@ -1482,12 +1508,12 @@ def _materialize_trainable_candidate(
 
     try:
         if candidate_metadata.implementation_mechanism == "trainable_module":
-            metrics = _run_real_training_stage(
+            training_execution = _run_real_training_stage(
                 training_experiment_path=training_experiment_path,
                 checkpoint_dir=checkpoint_dir,
                 stage=stage,
             )
-            _write_json(training_curve_path, _training_curve_payload(metrics))
+            _write_json(training_curve_path, training_execution.curve_payload)
             checkpoint_path, selected_metric = _select_training_checkpoint(
                 checkpoint_dir=checkpoint_dir,
                 training_curve_path=training_curve_path,
@@ -1504,6 +1530,17 @@ def _materialize_trainable_candidate(
                 metric_name=(
                     candidate_metadata.checkpoint_selection_metric
                     or stage.checkpoint_selection_metric
+                ),
+            )
+            training_execution = TrainingStageExecution(
+                curve_payload={"schema_version": 1, "update_metrics": []},
+                launch_plan=TrainingLaunchPlan(
+                    command=[],
+                    entrypoint="trained_checkpoint_metadata",
+                    launcher="pretrained_checkpoint",
+                    distributed_training=False,
+                    num_training_ranks=0,
+                    metrics_path=None,
                 ),
             )
         else:
@@ -1536,8 +1573,16 @@ def _materialize_trainable_candidate(
         {
             "schema_version": 1,
             "candidate_id": candidate_id,
-            "entrypoint": "inventory_lab.run.run_train",
-            "training_command": _training_command(training_experiment_path, checkpoint_dir),
+            "entrypoint": training_execution.launch_plan.entrypoint,
+            "training_command": training_execution.launch_plan.command,
+            "training_launcher": training_execution.launch_plan.launcher,
+            "distributed_training": training_execution.launch_plan.distributed_training,
+            "num_training_ranks": training_execution.launch_plan.num_training_ranks,
+            "training_metrics_path": (
+                str(training_execution.launch_plan.metrics_path)
+                if training_execution.launch_plan.metrics_path is not None
+                else None
+            ),
             "training_config_snapshot": str(snapshot_path),
             "training_config_hash": training_config_hash,
             "checkpoint_dir": str(checkpoint_dir),
@@ -1584,6 +1629,10 @@ def _materialize_trainable_candidate(
         model_class=model_class,
         training_evidence_tier=stage_name,
         training_ranking_eligible=stage.ranking_eligible,
+        training_launcher=training_execution.launch_plan.launcher,
+        distributed_training=training_execution.launch_plan.distributed_training,
+        num_training_ranks=training_execution.launch_plan.num_training_ranks,
+        training_metrics_path=training_execution.launch_plan.metrics_path,
     )
 
 
@@ -1656,7 +1705,10 @@ def _training_snapshot_payload(
     training_experiment_path: Path,
     stage: DiscoveryTrainableStageConfig,
 ) -> dict[str, Any]:
-    experiment_payload = load_experiment(training_experiment_path).model_dump(mode="json")
+    experiment_payload = load_experiment(
+        training_experiment_path,
+        base_dir=_repo_root(),
+    ).model_dump(mode="json")
     raw_training_config: dict[str, Any] | None = None
     if candidate_metadata.training_config is not None:
         raw_training_config = candidate_metadata.training_config
@@ -1679,35 +1731,173 @@ def _run_real_training_stage(
     training_experiment_path: Path,
     checkpoint_dir: Path,
     stage: DiscoveryTrainableStageConfig,
-) -> Any:
+) -> TrainingStageExecution:
     from inventory_lab.run import run_train
 
+    launch_plan = _training_launch_plan(training_experiment_path, checkpoint_dir)
     start = time.perf_counter()
-    metrics = run_train(training_experiment_path, output_dir=checkpoint_dir)
+    if launch_plan.distributed_training:
+        try:
+            completed = subprocess.run(
+                launch_plan.command,
+                cwd=_repo_root(),
+                check=False,
+                timeout=stage.max_wall_clock_sec,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise TimeoutError(
+                f"distributed training exceeded stage budget "
+                f"{stage.max_wall_clock_sec:.3f}s"
+            ) from exc
+        if completed.returncode != 0:
+            raise RuntimeError(
+                "distributed training command failed with exit code "
+                f"{completed.returncode}: {' '.join(launch_plan.command)}"
+            )
+        if launch_plan.metrics_path is None:
+            raise RuntimeError("distributed training did not declare a metrics artifact path")
+        curve_payload = _read_training_metrics_payload(launch_plan.metrics_path)
+        total_env_steps = int(curve_payload["total_env_steps"])
+    else:
+        metrics = run_train(training_experiment_path, output_dir=checkpoint_dir)
+        curve_payload = _training_curve_payload(metrics)
+        total_env_steps = int(metrics.total_env_steps)
+        metrics_path = checkpoint_dir / TRAIN_METRICS_FILENAME
+        if metrics_path.exists():
+            launch_plan = TrainingLaunchPlan(
+                command=launch_plan.command,
+                entrypoint=launch_plan.entrypoint,
+                launcher=launch_plan.launcher,
+                distributed_training=launch_plan.distributed_training,
+                num_training_ranks=launch_plan.num_training_ranks,
+                metrics_path=metrics_path,
+            )
     elapsed = time.perf_counter() - start
     if stage.max_wall_clock_sec is not None and elapsed > stage.max_wall_clock_sec:
         raise TimeoutError(
             f"training wall clock {elapsed:.3f}s exceeded stage budget "
             f"{stage.max_wall_clock_sec:.3f}s"
         )
-    if int(metrics.total_env_steps) < stage.min_total_steps:
+    if total_env_steps < stage.min_total_steps:
         raise TimeoutError(
-            f"training produced {int(metrics.total_env_steps)} env steps, below "
+            f"training produced {total_env_steps} env steps, below "
             f"stage min_total_steps={stage.min_total_steps}"
         )
-    return metrics
+    return TrainingStageExecution(curve_payload=curve_payload, launch_plan=launch_plan)
 
 
 def _training_curve_payload(metrics: Any) -> dict[str, Any]:
-    return {
-        "schema_version": 1,
-        "total_env_steps": int(metrics.total_env_steps),
-        "total_updates": int(metrics.total_updates),
-        "wall_time_seconds": float(metrics.wall_time_seconds),
-        "throughput_steps_per_sec": float(metrics.throughput_steps_per_sec),
-        "early_stopped": bool(metrics.early_stopped),
-        "update_metrics": [dict(item) for item in metrics.update_metrics],
+    return train_metrics_payload(metrics)
+
+
+def _read_training_metrics_payload(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        raise FileNotFoundError(f"training metrics artifact not found: {path}")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    required_fields = {
+        "schema_version",
+        "total_env_steps",
+        "total_updates",
+        "wall_time_seconds",
+        "throughput_steps_per_sec",
+        "early_stopped",
+        "update_metrics",
     }
+    missing = sorted(required_fields - set(payload))
+    if missing:
+        raise ValueError(f"training metrics artifact is missing fields: {missing}")
+    if payload["schema_version"] != 1:
+        raise ValueError(
+            f"training metrics artifact has unsupported schema_version={payload['schema_version']}"
+        )
+    if not isinstance(payload["update_metrics"], list):
+        raise ValueError("training metrics artifact update_metrics must be a list")
+    return payload
+
+
+def _training_launch_plan(
+    training_experiment_path: Path,
+    checkpoint_dir: Path,
+) -> TrainingLaunchPlan:
+    experiment = load_experiment(training_experiment_path, base_dir=_repo_root())
+    command = _training_command(training_experiment_path, checkpoint_dir)
+    device = experiment.simulator.device
+    if device != "cuda":
+        return TrainingLaunchPlan(
+            command=command,
+            entrypoint="inventory_lab.run.run_train",
+            launcher="in_process",
+            distributed_training=False,
+            num_training_ranks=1,
+            metrics_path=None,
+        )
+
+    gpu_count = torch.cuda.device_count()
+    if gpu_count < 1:
+        raise RuntimeError(
+            "training experiment requests device='cuda' but no CUDA devices are visible"
+        )
+    if gpu_count == 1:
+        return TrainingLaunchPlan(
+            command=command,
+            entrypoint="inventory_lab.run.run_train",
+            launcher="in_process",
+            distributed_training=False,
+            num_training_ranks=1,
+            metrics_path=None,
+        )
+
+    simulator_ref = _training_experiment_simulator_ref(training_experiment_path)
+    if "multigpu" not in simulator_ref.name:
+        raise RuntimeError(
+            "training experiment requests device='cuda' with "
+            f"{gpu_count} visible GPUs, but simulator config {simulator_ref} is not "
+            "sized for multi-rank execution; use a *_multigpu_*_experiment.yaml "
+            "or pin configs/runtime/compute.yaml to cuda:N"
+        )
+    return TrainingLaunchPlan(
+        command=_distributed_training_command(
+            training_experiment_path,
+            checkpoint_dir,
+            num_ranks=gpu_count,
+        ),
+        entrypoint="torch.distributed.run -m inventory_lab.cli train",
+        launcher="torchrun",
+        distributed_training=True,
+        num_training_ranks=gpu_count,
+        metrics_path=checkpoint_dir / TRAIN_METRICS_FILENAME,
+    )
+
+
+def _training_experiment_simulator_ref(training_experiment_path: Path) -> Path:
+    raw = yaml.safe_load(training_experiment_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict) or not raw.get("simulator"):
+        raise ValueError(
+            "experiment YAML has no top-level simulator field: "
+            f"{training_experiment_path}"
+        )
+    return Path(str(raw["simulator"]))
+
+
+def _distributed_training_command(
+    training_experiment_path: Path,
+    checkpoint_dir: Path,
+    *,
+    num_ranks: int,
+) -> list[str]:
+    return [
+        sys.executable,
+        "-m",
+        "torch.distributed.run",
+        "--standalone",
+        f"--nproc_per_node={num_ranks}",
+        "-m",
+        "inventory_lab.cli",
+        "train",
+        str(training_experiment_path),
+        "--output-dir",
+        str(checkpoint_dir),
+    ]
 
 
 def _select_training_checkpoint(
@@ -1773,7 +1963,7 @@ def _training_budget_payload(
     training_experiment_path: Path,
     stage: DiscoveryTrainableStageConfig,
 ) -> dict[str, Any]:
-    experiment = load_experiment(training_experiment_path)
+    experiment = load_experiment(training_experiment_path, base_dir=_repo_root())
     runtime = experiment.training.runtime
     return {
         "evidence_tier": stage.evidence_tier,
@@ -2766,6 +2956,10 @@ def _build_candidate_record(
     training_budget: dict[str, Any] | None = None
     selected_checkpoint_metric: dict[str, Any] | None = None
     checkpoint_hash: str | None = None
+    training_launcher: str | None = None
+    distributed_training: bool | None = None
+    num_training_ranks: int | None = None
+    training_metrics_path: str | None = None
     model_class: str | None = None
     if trainable_artifacts is not None:
         training_config_snapshot = str(trainable_artifacts.training_config_snapshot)
@@ -2776,12 +2970,22 @@ def _build_candidate_record(
         training_budget = trainable_artifacts.training_budget
         selected_checkpoint_metric = trainable_artifacts.selected_checkpoint_metric
         checkpoint_hash = trainable_artifacts.checkpoint_hash
+        training_launcher = trainable_artifacts.training_launcher
+        distributed_training = trainable_artifacts.distributed_training
+        num_training_ranks = trainable_artifacts.num_training_ranks
+        training_metrics_path = (
+            str(trainable_artifacts.training_metrics_path)
+            if trainable_artifacts.training_metrics_path is not None
+            else None
+        )
         model_class = trainable_artifacts.model_class
         paths["training_config_snapshot"] = training_config_snapshot
         paths["training_curve"] = str(trainable_artifacts.training_curve_path)
         paths["training_stage"] = str(trainable_artifacts.training_stage_path)
         paths["checkpoint_dir"] = str(trainable_artifacts.checkpoint_dir)
         paths["checkpoint_path"] = checkpoint_path
+        if training_metrics_path is not None:
+            paths["training_metrics"] = training_metrics_path
         paths["evaluation_score_path"] = str(score_path)
     return CandidateRecord(
         candidate_id=candidate_id,
@@ -2817,6 +3021,10 @@ def _build_candidate_record(
         selected_checkpoint_metric=selected_checkpoint_metric,
         checkpoint_path=checkpoint_path,
         checkpoint_hash=checkpoint_hash,
+        training_launcher=training_launcher,
+        distributed_training=distributed_training,
+        num_training_ranks=num_training_ranks,
+        training_metrics_path=training_metrics_path,
         evaluation_score_path=str(score_path) if trainable_artifacts is not None else None,
         implementation_provenance=candidate_metadata.implementation_provenance,
         idea_ids=list(_metadata_extra(candidate_metadata, "idea_ids", [])),

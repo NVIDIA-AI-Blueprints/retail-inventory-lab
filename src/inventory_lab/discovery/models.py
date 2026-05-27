@@ -536,6 +536,10 @@ class CandidateRecord(BaseModel):
     selected_checkpoint_metric: dict[str, Any] | None = None
     checkpoint_path: str | None = None
     checkpoint_hash: str | None = None
+    training_launcher: str | None = None
+    distributed_training: bool | None = None
+    num_training_ranks: int | None = None
+    training_metrics_path: str | None = None
     evaluation_score_path: str | None = None
     implementation_provenance: CandidateImplementationProvenance | None = None
     idea_ids: list[str] = Field(default_factory=list)

@@ -229,11 +229,13 @@ runs. Training metrics are useful diagnostics, but policy claims should be based
 on evaluator rollouts and baseline comparisons, not loss curves alone.
 
 > Discovery's trainable-checkpoint stage (`inventory-lab
-> discover-trainable-checkpoint`) is single-rank by contract today —
-> `src/inventory_lab/discovery/trainable_checkpoint.py` records
-> `num_training_ranks: 1` and `distributed_training: False`. `scripts/train.sh`
-> covers the standalone training path only; do not wrap discovery commands
-> with it.
+> discover-trainable-checkpoint`) owns its own compute-aware launch. With
+> `compute.device: cuda`, multiple visible GPUs, and a
+> `*_multigpu_*_experiment.yaml`, it launches `torch.distributed.run` for the
+> training stage and records `distributed_training` plus the actual rank count
+> in evaluator-owned artifacts. Do not wrap discovery commands with
+> `scripts/train.sh`; use `--training-experiment` to choose the single-GPU or
+> multi-GPU training budget.
 
 ## Evaluate Policies
 
@@ -497,7 +499,7 @@ uv run inventory-lab discover-implement-candidate \
 uv run inventory-lab discover-trainable-checkpoint \
   configs/discovery/baseline.yaml \
   --run-dir artifacts/discovery/ts1_run \
-  --training-experiment configs/experiments/ts1_experiment.yaml \
+  --training-experiment configs/experiments/ts1_multigpu_fast_experiment.yaml \
   --stage ts1_ranking_training
 
 # Inspect the bounded planning context consumed by NAT.
@@ -586,7 +588,7 @@ normal evaluator score against the configured baselines. The same command is:
 uv run inventory-lab discover-trainable-checkpoint \
   configs/discovery/baseline.yaml \
   --run-dir artifacts/discovery/ts1_run \
-  --training-experiment configs/experiments/ts1_experiment.yaml \
+  --training-experiment configs/experiments/ts1_multigpu_fast_experiment.yaml \
   --stage ts1_ranking_training
 ```
 

@@ -10,7 +10,8 @@ checkpoint-backed candidate rather than direct OpenCode policy code.
 - Discovery config, normally `configs/discovery/baseline.yaml`.
 - Discovery run directory under `artifacts/discovery/<run_id>`.
 - Repo-local training experiment YAML, normally
-  `configs/experiments/ts1_experiment.yaml`.
+  `configs/experiments/ts1_multigpu_fast_experiment.yaml` on the 8-GPU TS1
+  discovery host.
 - Trainable stage name, normally `ts1_ranking_training`.
 
 ## Workflow
@@ -23,7 +24,7 @@ checkpoint-backed candidate rather than direct OpenCode policy code.
    uv run inventory-lab discover-trainable-checkpoint \
      configs/discovery/baseline.yaml \
      --run-dir artifacts/discovery/<run_id> \
-     --training-experiment configs/experiments/ts1_experiment.yaml \
+     --training-experiment configs/experiments/ts1_multigpu_fast_experiment.yaml \
      --stage ts1_ranking_training
    ```
 
@@ -40,6 +41,8 @@ checkpoint-backed candidate rather than direct OpenCode policy code.
 
 - Do not use `trainable_smoke` as ranking evidence.
 - Do not hand-author absolute checkpoint paths in candidate metadata.
+- Do not wrap this discovery command with `scripts/train.sh`; the evaluator
+  launches DDP itself for multi-GPU training experiments.
 - Do not relabel a centralized MLP checkpoint as `gnn_policy` or
   `decentralized_mlp`; the committed automated checkpoint loader is MLPPolicy.
 - Do not make promotion claims from search evidence. Hidden held-out promotion

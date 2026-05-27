@@ -29,6 +29,44 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-27 - Discovery trainable checkpoint DDP launch</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made the evaluator-owned
+            <code>discover-trainable-checkpoint</code> training stage
+            compute-aware instead of asking operators to wrap discovery commands
+            with <code>scripts/train.sh</code>. Multi-GPU execution is enabled
+            only when the training experiment resolves to <code>device: cuda</code>,
+            more than one GPU is visible, and the experiment references a
+            simulator config whose basename contains <code>multigpu</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Rank 0 now writes
+            <code>train_metrics.json</code> from <code>inventory-lab train</code>.
+            The discovery evaluator launches <code>torch.distributed.run</code>
+            for eligible trainable-candidate training, reads that metrics
+            artifact, records launcher/rank metadata in
+            <code>training_stage.json</code> and <code>candidate_record.json</code>,
+            and the README runnable workflow now uses
+            <code>configs/experiments/ts1_multigpu_fast_experiment.yaml</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Candidate evaluation and artifact writes
+            remain in the parent discovery process; only the PPO training stage
+            is subprocess-launched under DDP. Single-GPU and CPU trainable
+            checkpoint tests continue through the in-process path.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added a regression that fakes the
+            DDP subprocess boundary while producing a real checkpoint and
+            metrics artifact, plus documentation drift checks. Full live 8-GPU
+            execution was not run in this implementation pass.
+          </li>
+          <li><strong>Follow-up:</strong> Run the README workflow on the target 8-GPU host.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-27 - Compute-aware training launcher (scripts/train.sh)</h2>
         <ul>
           <li>
