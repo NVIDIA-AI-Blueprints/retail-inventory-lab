@@ -42,6 +42,16 @@ from .combination import (
     IdeaCombinationPlan,
     load_latest_combination_plan,
 )
+from .constants import (
+    TS2_PASS_THROUGH_ACTION_SHAPE,
+    TS2_PASS_THROUGH_GATE_KIND,
+    TS2_PASS_THROUGH_GATE_NAME,
+    TS2_PASS_THROUGH_MANIFEST_PATH,
+    TS2_PASS_THROUGH_OUTPUT_DIR,
+    TS2_PASS_THROUGH_RESOLUTION_PATH,
+    TS2_PASS_THROUGH_RESULT_PATH,
+    TS2_PASS_THROUGH_SCENARIO,
+)
 from .evaluator import (
     DiscoveryEvaluateResult,
     load_discovery_config,
@@ -335,10 +345,6 @@ class CandidateMutationEngine(Protocol):
 
 EvaluateCandidateFn = Callable[..., DiscoveryEvaluateResult]
 
-_TS2_PASS_THROUGH_GATE_NAME = "ts2_scaled_stress"
-_TS2_PASS_THROUGH_SCENARIO = "test_structure_2"
-_TS2_PASS_THROUGH_ACTION_SHAPE = "(B, 7740)"
-
 _BUILTIN_SEEDS: tuple[tuple[str, str, str], ...] = (
     ("builtin:no_order", "no_order", "Never ordering seed baseline."),
     ("builtin:base_stock", "base_stock", "Simple base-stock seed policy."),
@@ -359,7 +365,7 @@ _MUTATION_KINDS = (
 )
 _EXPENSIVE_GATE_KINDS = {
     "ts1_validation_ranking",
-    "ts2_scaled_ranking",
+    TS2_PASS_THROUGH_GATE_KIND,
     "held_out_promotion",
     "champion_bakeoff",
 }
@@ -1693,7 +1699,7 @@ def run_ts2_pass_through(
     """
     discovery_config = load_discovery_config(discovery_config_path)
     run_dir = Path(run_dir)
-    output_dir = Path(output) if output is not None else run_dir / "ts2_stress"
+    output_dir = Path(output) if output is not None else run_dir / TS2_PASS_THROUGH_OUTPUT_DIR
     output_dir.mkdir(parents=True, exist_ok=True)
 
     resolver = resolve_ts2_pass_through_candidates(run_dir)
@@ -1724,9 +1730,9 @@ def run_ts2_pass_through(
     _assert_runner_artifact_hides_promotion_seeds(
         discovery_config,
         resolver_payload,
-        artifact_name="ts2_pass_through_resolution.json",
+        artifact_name=TS2_PASS_THROUGH_RESOLUTION_PATH,
     )
-    resolution_path = output_dir / "ts2_pass_through_resolution.json"
+    resolution_path = output_dir / TS2_PASS_THROUGH_RESOLUTION_PATH
     _write_json(resolution_path, resolver_payload)
 
     candidate_results: list[TS2PassThroughCandidateResult] = []
@@ -1735,7 +1741,7 @@ def run_ts2_pass_through(
         if candidate.resolver_status == "excluded":
             result = _ts2_exclusion_result(
                 candidate,
-                gate_name=_TS2_PASS_THROUGH_GATE_NAME,
+                gate_name=TS2_PASS_THROUGH_GATE_NAME,
                 gate_kind_value=gate_kind_value,
                 gate_target_value=gate_target_value,
                 gate_action_shape_value=gate_action_shape_value,
@@ -1745,7 +1751,7 @@ def run_ts2_pass_through(
         elif gate_exclusion is not None:
             result = _ts2_exclusion_result(
                 candidate,
-                gate_name=_TS2_PASS_THROUGH_GATE_NAME,
+                gate_name=TS2_PASS_THROUGH_GATE_NAME,
                 gate_kind_value=gate_kind_value,
                 gate_target_value=gate_target_value,
                 gate_action_shape_value=gate_action_shape_value,
@@ -1764,12 +1770,12 @@ def run_ts2_pass_through(
                 output_dir=output_dir,
                 evaluate_fn=evaluate_fn,
             )
-        result_path = output_dir / candidate.node_id / "ts2_pass_through_result.json"
+        result_path = output_dir / candidate.node_id / TS2_PASS_THROUGH_RESULT_PATH
         result_payload = result.model_dump(mode="json")
         _assert_runner_artifact_hides_promotion_seeds(
             discovery_config,
             result_payload,
-            artifact_name=f"{candidate.node_id}/ts2_pass_through_result.json",
+            artifact_name=f"{candidate.node_id}/{TS2_PASS_THROUGH_RESULT_PATH}",
         )
         _write_json(result_path, result_payload)
         result_ref = TS2PassThroughArtifactRef(
@@ -1783,7 +1789,7 @@ def run_ts2_pass_through(
         _assert_runner_artifact_hides_promotion_seeds(
             discovery_config,
             result_payload,
-            artifact_name=f"{candidate.node_id}/ts2_pass_through_result.json",
+            artifact_name=f"{candidate.node_id}/{TS2_PASS_THROUGH_RESULT_PATH}",
         )
         _write_json(result_path, result_payload)
         candidate_results.append(result)
@@ -1797,7 +1803,7 @@ def run_ts2_pass_through(
         "failed": sum(1 for result in candidate_results if result.status == "failed"),
         "excluded": sum(1 for result in candidate_results if result.status == "excluded"),
     }
-    manifest_path = output_dir / "ts2_pass_through_manifest.json"
+    manifest_path = output_dir / TS2_PASS_THROUGH_MANIFEST_PATH
     artifact_paths: dict[str, Any] = {
         "manifest": _path_for_manifest(run_dir, manifest_path),
         "resolution": _path_for_manifest(run_dir, resolution_path),
@@ -1816,7 +1822,7 @@ def run_ts2_pass_through(
         discovery_config_path=str(discovery_config_path),
         run_dir=str(run_dir),
         output_dir=str(output_dir),
-        gate_name=_TS2_PASS_THROUGH_GATE_NAME,
+        gate_name=TS2_PASS_THROUGH_GATE_NAME,
         gate_kind=gate_kind_value,
         gate_target=gate_target_value,
         gate_action_shape=gate_action_shape_value,
@@ -1890,9 +1896,9 @@ def record_ts2_pass_through_experiment_tree(
             command=(
                 f"inventory-lab discover-evaluate {discovery_config_path} "
                 f"--candidate {result.candidate_ref or '<excluded>'} "
-                f"--gate {_TS2_PASS_THROUGH_GATE_NAME} --single-gate"
+                f"--gate {TS2_PASS_THROUGH_GATE_NAME} --single-gate"
             ),
-            gate_name=_TS2_PASS_THROUGH_GATE_NAME,
+            gate_name=TS2_PASS_THROUGH_GATE_NAME,
             seed_split=gate.seed_split,
             scenario=str(manifest.gate_target.get("scenario")),
             budget=_budget_from_gate(gate),
@@ -1937,7 +1943,7 @@ def record_ts2_pass_through_experiment_tree(
 
 def _ts2_pass_through_gate(config: DiscoveryConfig) -> DiscoveryGateConfig | None:
     for gate in config.gates:
-        if gate.name == _TS2_PASS_THROUGH_GATE_NAME:
+        if gate.name == TS2_PASS_THROUGH_GATE_NAME:
             return gate
     return None
 
@@ -1954,25 +1960,32 @@ def _ts2_gate_exclusion(
     if gate is None:
         return (
             "ts2_gate_not_configured",
-            "discovery config does not define ts2_scaled_stress",
+            f"discovery config does not define {TS2_PASS_THROUGH_GATE_NAME}",
         )
-    if gate_kind_value != "ts2_scaled_ranking":
-        return (
-            "ts2_gate_target_mismatch",
-            f"ts2_scaled_stress kind must be ts2_scaled_ranking, got {gate_kind_value!r}",
-        )
-    if gate_target_value.get("scenario") != _TS2_PASS_THROUGH_SCENARIO:
+    if gate_kind_value != TS2_PASS_THROUGH_GATE_KIND:
         return (
             "ts2_gate_target_mismatch",
             (
-                "ts2_scaled_stress target.scenario must be test_structure_2, got "
+                f"{TS2_PASS_THROUGH_GATE_NAME} kind must be "
+                f"{TS2_PASS_THROUGH_GATE_KIND}, got {gate_kind_value!r}"
+            ),
+        )
+    if gate_target_value.get("scenario") != TS2_PASS_THROUGH_SCENARIO:
+        return (
+            "ts2_gate_target_mismatch",
+            (
+                f"{TS2_PASS_THROUGH_GATE_NAME} target.scenario must be "
+                f"{TS2_PASS_THROUGH_SCENARIO}, got "
                 f"{gate_target_value.get('scenario')!r}"
             ),
         )
-    if gate_action_shape_value != _TS2_PASS_THROUGH_ACTION_SHAPE:
+    if gate_action_shape_value != TS2_PASS_THROUGH_ACTION_SHAPE:
         return (
             "ts2_gate_target_mismatch",
-            (f"ts2_scaled_stress action shape must be (B, 7740), got {gate_action_shape_value!r}"),
+            (
+                f"{TS2_PASS_THROUGH_GATE_NAME} action shape must be "
+                f"{TS2_PASS_THROUGH_ACTION_SHAPE}, got {gate_action_shape_value!r}"
+            ),
         )
     return None
 
@@ -4576,7 +4589,8 @@ def _write_runner_manifest(
             "hidden_promotion_seed_ids_visible": False,
             "ts1_first_ranking_target": True,
             "ts2_finalist_stress_gate": any(
-                (gate.kind or gate.name) == "ts2_scaled_ranking" for gate in discovery_config.gates
+                (gate.kind or gate.name) == TS2_PASS_THROUGH_GATE_KIND
+                for gate in discovery_config.gates
             ),
             "promotion_permissions_fail_closed": all(
                 not bool(getattr(discovery_config.automation, field))

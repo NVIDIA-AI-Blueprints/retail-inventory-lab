@@ -10,6 +10,11 @@ import pytest
 import yaml
 
 from inventory_lab.discovery import contract_check
+from inventory_lab.discovery.constants import (
+    OPENCODE_CANDIDATE_MODULE_PATH,
+    TS2_PASS_THROUGH_GATE_NAME,
+    candidate_artifact_output_dir,
+)
 from inventory_lab.discovery.contract_check import (
     report_exit_code,
     report_to_json,
@@ -56,6 +61,17 @@ def test_json_report_has_stable_repair_fields_for_config_drift(tmp_path: Path) -
     assert diagnostic["owning_contract"]
     assert diagnostic["path_or_command"]
     assert diagnostic["redacted_remediation_hint"]
+
+
+def test_contract_check_reports_shared_constant_owners() -> None:
+    report = run_discovery_contract_check(DISCOVERY_CONFIG)
+
+    assert report.status == "passed"
+    assert contract_check.opencode_required_outputs()["candidate_module"] == (
+        OPENCODE_CANDIDATE_MODULE_PATH
+    )
+    raw = yaml.safe_load(DISCOVERY_CONFIG.read_text(encoding="utf-8"))
+    assert any(gate["name"] == TS2_PASS_THROUGH_GATE_NAME for gate in raw["gates"])
 
 
 def test_missing_optional_run_dir_warns_and_exits_zero(tmp_path: Path) -> None:
@@ -106,7 +122,9 @@ def test_opencode_expected_output_drift_produces_diagnostic(
 
     def drifted_expected_outputs(task_packet_id: str) -> dict[str, object]:
         expected = dict(original(task_packet_id))
-        expected["candidate_file"] = f"candidates/{task_packet_id}/candidate.py"
+        expected["candidate_file"] = (
+            f"{candidate_artifact_output_dir(task_packet_id)}/{OPENCODE_CANDIDATE_MODULE_PATH}"
+        )
         return expected
 
     monkeypatch.setattr(contract_check, "task_packet_expected_outputs", drifted_expected_outputs)
@@ -123,7 +141,7 @@ def test_prompt_token_source_drift_produces_diagnostic(
     monkeypatch.setattr(
         contract_check,
         "missing_opencode_prompt_contract_tokens",
-        lambda _markdown: ["candidate.py"],
+        lambda _markdown: [OPENCODE_CANDIDATE_MODULE_PATH],
     )
 
     report = run_discovery_contract_check(DISCOVERY_CONFIG)
@@ -135,7 +153,7 @@ def test_prompt_token_source_drift_produces_diagnostic(
 def test_ts2_gate_wiring_drift_produces_diagnostic(tmp_path: Path) -> None:
     def mutate(raw: dict) -> None:
         for gate in raw["gates"]:
-            if gate["name"] == "ts2_scaled_stress":
+            if gate["name"] == TS2_PASS_THROUGH_GATE_NAME:
                 gate["kind"] = "ts1_search_ranking"
 
     config_path = _mutated_config(tmp_path, mutate)

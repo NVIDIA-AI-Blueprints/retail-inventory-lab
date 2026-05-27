@@ -12,7 +12,11 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .constants import OPENCODE_REQUIRED_CODING_PROFILE, REQUIRED_REVIEW_AGENT_PROFILE
+from .constants import (
+    OPENCODE_REQUIRED_CODING_PROFILE,
+    OPENCODE_REQUIRED_OUTPUT_KEYS,
+    REQUIRED_REVIEW_AGENT_PROFILE,
+)
 
 FailureCategory = Literal[
     "static_check_failed",
@@ -122,12 +126,6 @@ NatRedactionStatus = Literal["passed", "failed", "not_scanned"]
 HumanDecision = Literal["accepted", "rejected"]
 OpenCodeRunStatus = Literal["succeeded", "failed", "timeout", "rejected"]
 
-_REQUIRED_OPENCODE_OUTPUT_KEYS = (
-    "candidate_module",
-    "candidate_metadata",
-    "run_log",
-    "file_hash_manifest",
-)
 _FORBIDDEN_ANALYSIS_KPI_KEYS = frozenset(
     {
         "accuracy",
@@ -1444,7 +1442,7 @@ class OpenCodeJobManifest(BaseModel):
         if not self.validation_intent:
             raise ValueError("validation_intent must not be empty")
 
-        missing = sorted(set(_REQUIRED_OPENCODE_OUTPUT_KEYS) - set(self.required_outputs))
+        missing = sorted(set(OPENCODE_REQUIRED_OUTPUT_KEYS) - set(self.required_outputs))
         if missing:
             raise ValueError(f"required_outputs missing keys: {missing}")
         allowed = set(self.allowed_output_paths)

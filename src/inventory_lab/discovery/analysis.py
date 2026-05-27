@@ -26,6 +26,12 @@ from inventory_lab.discovery.analysis_evidence import (
     AnalysisEvidencePackBuildResult,
 )
 from inventory_lab.discovery.artifacts import DiscoveryArtifactStore, read_json_artifact
+from inventory_lab.discovery.constants import (
+    FINAL_FINDINGS_REPORT_JSON,
+    FINAL_FINDINGS_REPORT_MD,
+    FINAL_REPORT_DIR,
+    ts2_pass_through_manifest_relative_path,
+)
 from inventory_lab.discovery.evaluator import load_discovery_config, load_seed_bundle
 from inventory_lab.discovery.experiment_tree import ExperimentTreeNode, ExperimentTreeStore
 from inventory_lab.discovery.models import (
@@ -268,7 +274,7 @@ def generate_final_findings_report(
     Missing evidence is represented as a typed blocked classification.
     """
     run_dir = Path(run_dir)
-    output_dir = Path(output) if output is not None else run_dir / "final_report"
+    output_dir = Path(output) if output is not None else run_dir / FINAL_REPORT_DIR
     output_dir.mkdir(parents=True, exist_ok=True)
     created_at = datetime.now(UTC).isoformat()
     blockers: list[dict[str, Any]] = []
@@ -329,7 +335,7 @@ def generate_final_findings_report(
                 "artifact_contract",
                 "missing_ts2_pass_through_manifest",
                 "TS1-passing candidates require TS2 pass-through result or exclusion evidence.",
-                "ts2_stress/ts2_pass_through_manifest.json",
+                ts2_pass_through_manifest_relative_path(),
             )
         )
 
@@ -372,7 +378,7 @@ def generate_final_findings_report(
                     "One or more source artifacts contained hidden seed, hidden stress, "
                     "or credential material."
                 ),
-                "final_report/final_findings_report.json",
+                f"{FINAL_REPORT_DIR}/{FINAL_FINDINGS_REPORT_JSON}",
             )
         )
 
@@ -420,13 +426,13 @@ def generate_final_findings_report(
     report_json = json.dumps(report.model_dump(mode="json"), indent=2, sort_keys=True)
     _assert_no_hidden_detail_leaks(report_json, hidden_seed_ids, artifact_name="final_report")
     _assert_no_credential_leaks(report_json, artifact_name="final_report")
-    report_path = output_dir / "final_findings_report.json"
+    report_path = output_dir / FINAL_FINDINGS_REPORT_JSON
     report_path.write_text(report_json + "\n", encoding="utf-8")
 
     markdown = _render_final_findings_markdown(report)
     _assert_no_hidden_detail_leaks(markdown, hidden_seed_ids, artifact_name="final_report.md")
     _assert_no_credential_leaks(markdown, artifact_name="final_report.md")
-    markdown_path = output_dir / "final_findings_report.md"
+    markdown_path = output_dir / FINAL_FINDINGS_REPORT_MD
     markdown_path.write_text(markdown, encoding="utf-8")
 
     return FinalFindingsReportResult(
@@ -502,7 +508,7 @@ def _load_ts2_manifest_for_report(
         ts2 = summary.get("ts2_pass_through")
         if isinstance(ts2, Mapping) and isinstance(ts2.get("manifest_path"), str):
             candidates.append(_resolve_report_path(run_dir, ts2["manifest_path"]))
-    candidates.append(run_dir / "ts2_stress" / "ts2_pass_through_manifest.json")
+    candidates.append(run_dir / ts2_pass_through_manifest_relative_path())
     seen: set[Path] = set()
     for candidate in candidates:
         if candidate in seen:

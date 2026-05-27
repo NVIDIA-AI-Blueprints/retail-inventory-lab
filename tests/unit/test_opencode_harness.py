@@ -8,7 +8,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from inventory_lab.discovery.constants import OPENCODE_REQUIRED_CODING_PROFILE
+from inventory_lab.discovery.constants import (
+    OPENCODE_CANDIDATE_METADATA_PATH,
+    OPENCODE_CANDIDATE_MODULE_PATH,
+    OPENCODE_NOTES_PATH,
+    OPENCODE_REQUIRED_CODING_PROFILE,
+    candidate_artifact_output_dir,
+    opencode_allowed_output_paths,
+    opencode_required_outputs,
+    task_packet_expected_outputs,
+)
 from inventory_lab.discovery.models import CodingTaskPacket, OpenCodeJobManifest
 from inventory_lab.discovery.opencode_harness import (
     OPENCODE_PROJECT_CONFIG_PATH,
@@ -153,11 +162,8 @@ def _task_packet() -> CodingTaskPacket:
         allowed_mutation_surface=["candidate_policy"],
         candidate_api_contract=api_contract,
         candidate_metadata_template=json.loads(_candidate_metadata()),
-        expected_outputs={
-            "candidate_file": "candidate.py",
-            "candidate_metadata_file": "candidate_metadata.json",
-        },
-        artifact_output_dir="candidates/task_001",
+        expected_outputs=task_packet_expected_outputs("task_001"),
+        artifact_output_dir=candidate_artifact_output_dir("task_001"),
         review_gate_requirements={"static_scan": True},
         evaluation_plan=evaluation,
         governance_constraints=governance,
@@ -208,12 +214,7 @@ def _task_packet() -> CodingTaskPacket:
 def _manifest(repo_root: Path) -> OpenCodeJobManifest:
     run_dir = repo_root / "artifacts" / "discovery" / "run_001"
     workspace_path = run_dir / "opencode" / "task_001"
-    required_outputs = {
-        "candidate_module": "candidate.py",
-        "candidate_metadata": "candidate_metadata.json",
-        "run_log": "run/opencode.log",
-        "file_hash_manifest": "run/file_hashes.json",
-    }
+    required_outputs = opencode_required_outputs()
     config = OpenCodeHarnessConfig(opencode_executable="fake-opencode")
     return OpenCodeJobManifest(
         manifest_id="opencode_job_001",
@@ -228,7 +229,7 @@ def _manifest(repo_root: Path) -> OpenCodeJobManifest:
         command_template_hash=opencode_command_template_hash(config),
         redaction_status="not_scanned",
         required_outputs=required_outputs,
-        allowed_output_paths=[*required_outputs.values(), "notes.md"],
+        allowed_output_paths=opencode_allowed_output_paths(),
         output_hashes={},
         validation_intent={"review": "discover-review", "evaluation": "discover-evaluate"},
     )
@@ -237,9 +238,9 @@ def _manifest(repo_root: Path) -> OpenCodeJobManifest:
 def _successful_runner() -> FakeOpenCodeRunner:
     return FakeOpenCodeRunner(
         writes={
-            "candidate.py": _candidate_source(),
-            "candidate_metadata.json": _candidate_metadata(),
-            "notes.md": "candidate-local implementation notes\n",
+            OPENCODE_CANDIDATE_MODULE_PATH: _candidate_source(),
+            OPENCODE_CANDIDATE_METADATA_PATH: _candidate_metadata(),
+            OPENCODE_NOTES_PATH: "candidate-local implementation notes\n",
         }
     )
 
@@ -270,8 +271,10 @@ def test_opencode_harness_success_uses_prompt_file_and_finalizes_artifacts(
     assert result.output_summary is not None
     assert result.manifest.redaction_status == "passed"
     assert result.manifest.output_hashes == result.run_record.output_hashes
+    assert result.manifest.required_outputs == opencode_required_outputs()
+    assert result.manifest.allowed_output_paths == opencode_allowed_output_paths()
     assert result.accepted_artifact_dir is not None
-    assert (result.accepted_artifact_dir / "candidate.py").exists()
+    assert (result.accepted_artifact_dir / OPENCODE_CANDIDATE_MODULE_PATH).exists()
     assert (Path(result.manifest.workspace_path) / OPENCODE_PROMPT_PATH).exists()
     opencode_config_path = Path(result.manifest.workspace_path) / OPENCODE_PROJECT_CONFIG_PATH
     assert opencode_config_path.exists()
@@ -303,8 +306,8 @@ def test_opencode_harness_success_uses_prompt_file_and_finalizes_artifacts(
     assert read_permissions["*.env.example"] == "deny"
     assert read_permissions["task_packet.json"] == "allow"
     assert read_permissions["candidate_metadata_template.json"] == "allow"
-    assert read_permissions["candidate.py"] == "allow"
-    assert read_permissions["candidate_metadata.json"] == "allow"
+    assert read_permissions[OPENCODE_CANDIDATE_MODULE_PATH] == "allow"
+    assert read_permissions[OPENCODE_CANDIDATE_METADATA_PATH] == "allow"
     assert read_permissions[str(Path(result.manifest.workspace_path) / "task_packet.json")] == (
         "allow"
     )
@@ -684,10 +687,12 @@ def test_opencode_harness_rejects_task_packet_manifest_output_mismatch_before_la
     repo_root = tmp_path / "repo"
     repo_root.mkdir()
     payload = _task_packet().model_dump(mode="json")
-    payload["expected_outputs"] = {
-        "candidate_file": "candidates/task_001/candidate.py",
-        "candidate_metadata_file": "candidates/task_001/candidate_metadata.json",
-    }
+    bad_outputs = task_packet_expected_outputs("task_001")
+    accepted_outputs = bad_outputs["accepted_artifacts_after_harness_copy"]
+    assert isinstance(accepted_outputs, dict)
+    bad_outputs["candidate_file"] = accepted_outputs["candidate_file"]
+    bad_outputs["candidate_metadata_file"] = accepted_outputs["candidate_metadata_file"]
+    payload["expected_outputs"] = bad_outputs
     runner = _successful_runner()
 
     result = run_opencode_harness(

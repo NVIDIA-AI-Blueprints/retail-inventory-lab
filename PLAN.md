@@ -2,15 +2,15 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 2 - Shared Discovery Contract Constants
+**Current Phase:** Phase 3 - Actionable Blocked Contract Diagnostics
 
 **Status:** pending
 
-**Next Phase:** Phase 3 - Actionable Blocked Contract Diagnostics
+**Next Phase:** Phase 4 - Workflow Skill And Operator Integration
 
 **Approval Gate:** Waiting for parent implement-whole-plan coordinator checkpoint
-or explicit human approval before centralizing shared discovery contract
-constants.
+or explicit human approval before starting actionable blocked contract
+diagnostics.
 
 This roadmap replaces the completed 10-NN discovery workflow implementation
 roadmap. Completed phase bodies from that roadmap have been removed. The active
@@ -306,7 +306,7 @@ uv run python scripts/check_discovery_docs.py
 **Goal:** Centralize shared contract constants so producers and consumers import
 one owner instead of duplicating literals.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

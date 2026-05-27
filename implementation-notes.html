@@ -29,6 +29,38 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-27 - Phase 2 shared discovery contract constants</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made
+            <code>src/inventory_lab/discovery/constants.py</code> the shared
+            owner for forbidden mutation surfaces, OpenCode prompt and workspace
+            contracts, task-packet output expectations, TS2 pass-through artifact
+            names, and final-report output names.
+          </li>
+          <li>
+            <strong>Changes:</strong> Refactored prompt rendering,
+            task-packet generation and validation, OpenCode manifest and harness
+            validation, contract preflight, TS2 runner/selector/analysis
+            consumers, and focused regressions to import the shared constants or
+            helper functions instead of repeating drift-prone literals.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Preserved existing rendered contract
+            contents and strict validator behavior. No simulator, graph/config,
+            demand, lead-time, reward, cost, KPI, rollout, seed, scoring, or
+            gate-eligibility semantics were changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Passed the Phase 2 targeted task-packet,
+            OpenCode harness, contract-check, runner, selector, and analysis
+            regression commands, plus repository ruff checks.
+          </li>
+          <li><strong>Follow-up:</strong> None for this phase.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-27 - Phase 1 discover contract check CLI</h2>
         <ul>
           <li>

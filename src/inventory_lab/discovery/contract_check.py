@@ -26,6 +26,31 @@ from inventory_lab.config.compute import (
 )
 from inventory_lab.config.discovery import DiscoveryConfig
 
+from .constants import (
+    FINAL_REPORT_DIR,
+    OPENCODE_CANDIDATE_METADATA_PATH,
+    OPENCODE_CANDIDATE_MODULE_PATH,
+    OPENCODE_FILE_HASH_MANIFEST_PATH,
+    OPENCODE_NOTES_PATH,
+    OPENCODE_PROMPT_REQUIRED_TOKENS,
+    OPENCODE_REQUIRED_OUTPUT_KEYS,
+    OPENCODE_RUN_LOG_PATH,
+    TASK_PACKET_REQUIRED_METADATA_FIELDS,
+    TS2_PASS_THROUGH_ACTION_SHAPE,
+    TS2_PASS_THROUGH_EXPERIMENT,
+    TS2_PASS_THROUGH_GATE_KIND,
+    TS2_PASS_THROUGH_GATE_NAME,
+    TS2_PASS_THROUGH_MANIFEST_PATH,
+    TS2_PASS_THROUGH_OUTPUT_DIR,
+    TS2_PASS_THROUGH_RESOLUTION_PATH,
+    TS2_PASS_THROUGH_RESULT_PATH,
+    TS2_PASS_THROUGH_SCENARIO,
+    candidate_artifact_output_dir,
+    opencode_allowed_output_paths,
+    opencode_required_outputs,
+    task_packet_expected_outputs,
+    ts2_pass_through_manifest_relative_path,
+)
 from .models import (
     ContractCheckDiagnostic,
     ContractCheckRedaction,
@@ -34,19 +59,7 @@ from .models import (
     ContractDiagnosticClassificationImpact,
     ContractDiagnosticSeverity,
 )
-from .opencode_contract import (
-    OPENCODE_CANDIDATE_METADATA_PATH,
-    OPENCODE_CANDIDATE_MODULE_PATH,
-    OPENCODE_FILE_HASH_MANIFEST_PATH,
-    OPENCODE_NOTES_PATH,
-    OPENCODE_PROMPT_REQUIRED_TOKENS,
-    OPENCODE_RUN_LOG_PATH,
-    candidate_artifact_output_dir,
-    missing_opencode_prompt_contract_tokens,
-    opencode_allowed_output_paths,
-    opencode_required_outputs,
-    task_packet_expected_outputs,
-)
+from .opencode_contract import missing_opencode_prompt_contract_tokens
 from .prompts import (
     candidate_api_contract,
     governance_constraints,
@@ -63,24 +76,26 @@ _ALLOWED_ASSIGNMENT_RE = re.compile(
     r"DISCOVERY_CANDIDATE_NODE_ID)=\$\((?P<body>.+)\)"
 )
 _FORBIDDEN_SHELL_TOKENS = {"|", "||", "&&", ";", "<", ">", ">>"}
-_TS2_GATE_NAME = "ts2_scaled_stress"
-_TS2_GATE_KIND = "ts2_scaled_ranking"
-_TS2_SCENARIO = "test_structure_2"
-_TS2_ACTION_SHAPE = "(B, 7740)"
-_TS2_EXPERIMENT = "configs/experiments/ts2_smoke_experiment.yaml"
 _DISCOVERY_CONFIG_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryConfig"
 _DISCOVERY_TARGET_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryTargetConfig"
 _DISCOVERY_WORKFLOW_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryWorkflowConfig"
 _DISCOVERY_CANDIDATE_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryCandidateConfig"
-_OPENCODE_CONTRACT_PATH = "src/inventory_lab/discovery/opencode_contract.py"
-_OPENCODE_REQUIRED_OUTPUTS_CONTRACT = f"{_OPENCODE_CONTRACT_PATH} opencode_required_outputs"
-_OPENCODE_ALLOWED_OUTPUTS_CONTRACT = f"{_OPENCODE_CONTRACT_PATH} opencode_allowed_output_paths"
-_OPENCODE_TASK_PACKET_OUTPUTS_CONTRACT = f"{_OPENCODE_CONTRACT_PATH} task_packet_expected_outputs"
-_OPENCODE_ARTIFACT_OUTPUT_DIR_CONTRACT = f"{_OPENCODE_CONTRACT_PATH} candidate_artifact_output_dir"
-_OPENCODE_PROMPT_TOKENS_CONTRACT = f"{_OPENCODE_CONTRACT_PATH} OPENCODE_PROMPT_REQUIRED_TOKENS"
+_DISCOVERY_CONSTANTS_PATH = "src/inventory_lab/discovery/constants.py"
+_OPENCODE_REQUIRED_OUTPUTS_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} opencode_required_outputs"
+_OPENCODE_ALLOWED_OUTPUTS_CONTRACT = (
+    f"{_DISCOVERY_CONSTANTS_PATH} opencode_allowed_output_paths"
+)
+_OPENCODE_TASK_PACKET_OUTPUTS_CONTRACT = (
+    f"{_DISCOVERY_CONSTANTS_PATH} task_packet_expected_outputs"
+)
+_OPENCODE_ARTIFACT_OUTPUT_DIR_CONTRACT = (
+    f"{_DISCOVERY_CONSTANTS_PATH} candidate_artifact_output_dir"
+)
+_OPENCODE_PROMPT_TOKENS_CONTRACT = (
+    f"{_DISCOVERY_CONSTANTS_PATH} OPENCODE_PROMPT_REQUIRED_TOKENS"
+)
+_TS2_PASS_THROUGH_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} TS2_PASS_THROUGH_*"
 _REPAIR_SKILL_CONTRACT = ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md"
-_TS2_MANIFEST_CONTRACT = "src/inventory_lab/discovery/models.py TS2PassThroughManifest"
-_FINAL_REPORT_CONTRACT = "src/inventory_lab/discovery/analysis.py generate_final_findings_report"
 _RUN_DIR_OPTION_CONTRACT = (
     "docs/algorithmic-discovery/discovery-subsystem.md Contract Diagnostic Preflight"
 )
@@ -146,7 +161,7 @@ _REQUIRED_README_COMMANDS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "discover-ts2-pass-through command",
         (
             "uv run inventory-lab discover-ts2-pass-through",
-            "--output artifacts/discovery/ts1_run/ts2_stress",
+            f"--output artifacts/discovery/ts1_run/{TS2_PASS_THROUGH_OUTPUT_DIR}",
         ),
     ),
     (
@@ -169,7 +184,7 @@ _REQUIRED_README_COMMANDS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "discover-final-report command",
         (
             "uv run inventory-lab discover-final-report",
-            "--output artifacts/discovery/ts1_run/final_report",
+            f"--output artifacts/discovery/ts1_run/{FINAL_REPORT_DIR}",
         ),
     ),
 )
@@ -563,17 +578,32 @@ def _check_opencode_task_packet_contract(
         "run_log": OPENCODE_RUN_LOG_PATH,
         "file_hash_manifest": OPENCODE_FILE_HASH_MANIFEST_PATH,
     }
+    expected_required_keys = set(OPENCODE_REQUIRED_OUTPUT_KEYS)
+    if set(required_outputs) != expected_required_keys:
+        diagnostics.append(
+            _diagnostic(
+                code="OPENCODE_REQUIRED_OUTPUT_KEYS_DRIFT",
+                severity="error",
+                field="opencode_required_outputs",
+                producer=_DISCOVERY_CONSTANTS_PATH,
+                consumer="src/inventory_lab/discovery/models.py OpenCodeJobManifest",
+                owner="OpenCode output contract",
+                owning_contract=_OPENCODE_REQUIRED_OUTPUTS_CONTRACT,
+                path_or_command=_DISCOVERY_CONSTANTS_PATH,
+                hint="Keep OpenCode required output keys aligned with OpenCodeJobManifest.",
+            )
+        )
     if required_outputs != expected_required_outputs:
         diagnostics.append(
             _diagnostic(
                 code="OPENCODE_REQUIRED_OUTPUTS_DRIFT",
                 severity="error",
                 field="opencode_required_outputs",
-                producer=_OPENCODE_CONTRACT_PATH,
+                producer=_DISCOVERY_CONSTANTS_PATH,
                 consumer="src/inventory_lab/discovery/opencode_harness.py OpenCodeJobManifest",
                 owner="OpenCode output contract",
                 owning_contract=_OPENCODE_REQUIRED_OUTPUTS_CONTRACT,
-                path_or_command=_OPENCODE_CONTRACT_PATH,
+                path_or_command=_DISCOVERY_CONSTANTS_PATH,
                 hint=(
                     "Restore the canonical OpenCode workspace output names "
                     "before launching OpenCode."
@@ -587,7 +617,7 @@ def _check_opencode_task_packet_contract(
                     code="OPENCODE_REQUIRED_OUTPUT_NOT_ALLOWLISTED",
                     severity="error",
                     field="opencode_allowed_output_paths",
-                    producer=_OPENCODE_CONTRACT_PATH,
+                    producer=_DISCOVERY_CONSTANTS_PATH,
                     consumer=(
                         "src/inventory_lab/discovery/opencode_harness.py workspace allowlist"
                     ),
@@ -603,7 +633,7 @@ def _check_opencode_task_packet_contract(
                 code="OPENCODE_OPTIONAL_NOTES_NOT_ALLOWLISTED",
                 severity="warning",
                 field="opencode_allowed_output_paths",
-                producer=_OPENCODE_CONTRACT_PATH,
+                producer=_DISCOVERY_CONSTANTS_PATH,
                 consumer="prompt expected-output guidance",
                 owner="OpenCode output contract",
                 owning_contract=_OPENCODE_ALLOWED_OUTPUTS_CONTRACT,
@@ -670,20 +700,7 @@ def _check_opencode_task_packet_contract(
     required_metadata_fields = expected_outputs.get("required_metadata_fields")
     if not isinstance(required_metadata_fields, list):
         required_metadata_fields = []
-    required_metadata = {
-        "task_packet_id",
-        "idea_ids",
-        "selector_decision_id",
-        "family",
-        "representation",
-        "policy_search_representation",
-        "hypothesis",
-        "mdp_declaration",
-        "allowed_imports",
-        "mutation_scope",
-        "device",
-        "budgets",
-    }
+    required_metadata = set(TASK_PACKET_REQUIRED_METADATA_FIELDS)
     missing_metadata = sorted(required_metadata - {str(item) for item in required_metadata_fields})
     if missing_metadata:
         diagnostics.append(
@@ -798,11 +815,11 @@ def _check_prompt_contract_tokens(
                 code="PROMPT_REQUIRED_TOKENS_EMPTY",
                 severity="error",
                 field="OPENCODE_PROMPT_REQUIRED_TOKENS",
-                producer=_OPENCODE_CONTRACT_PATH,
+                producer=_DISCOVERY_CONSTANTS_PATH,
                 consumer="OpenCode prompt validator",
                 owner="OpenCode prompt token contract",
                 owning_contract=_OPENCODE_PROMPT_TOKENS_CONTRACT,
-                path_or_command=_OPENCODE_CONTRACT_PATH,
+                path_or_command=_DISCOVERY_CONSTANTS_PATH,
                 hint="Keep the required prompt-token tuple populated.",
             )
         )
@@ -813,19 +830,21 @@ def _check_ts2_gate_contract(
     *,
     diagnostics: list[ContractCheckDiagnostic],
 ) -> None:
-    gate = next((item for item in config.gates if item.name == _TS2_GATE_NAME), None)
+    gate = next((item for item in config.gates if item.name == TS2_PASS_THROUGH_GATE_NAME), None)
     if gate is None:
         diagnostics.append(
             _diagnostic(
                 code="TS2_GATE_MISSING",
                 severity="error",
-                field="gates.ts2_scaled_stress",
+                field=f"gates.{TS2_PASS_THROUGH_GATE_NAME}",
                 producer="configs/discovery/baseline.yaml",
                 consumer="discover-ts2-pass-through, discover-final-report",
                 owner="TS2 pass-through gate",
-                owning_contract="src/inventory_lab/discovery/runner.py run_ts2_pass_through",
-                path_or_command=_TS2_GATE_NAME,
-                hint="Restore the ts2_scaled_stress gate before TS2 pass-through.",
+                owning_contract=_TS2_PASS_THROUGH_CONTRACT,
+                path_or_command=TS2_PASS_THROUGH_GATE_NAME,
+                hint=(
+                    f"Restore the {TS2_PASS_THROUGH_GATE_NAME} gate before TS2 pass-through."
+                ),
             )
         )
         return
@@ -833,31 +852,69 @@ def _check_ts2_gate_contract(
     actual_kind = gate_kind(gate)
     target = gate_target(config, gate)
     action_shape = gate_action_shape(config, gate)
-    if actual_kind != _TS2_GATE_KIND:
-        diagnostics.append(
-            _ts2_gate_diag("kind", f"Set ts2_scaled_stress kind to {_TS2_GATE_KIND}.")
-        )
-    if target.get("scenario") != _TS2_SCENARIO:
+    if actual_kind != TS2_PASS_THROUGH_GATE_KIND:
         diagnostics.append(
             _ts2_gate_diag(
-                "target.scenario", "Set ts2_scaled_stress target.scenario to test_structure_2."
+                "kind",
+                f"Set {TS2_PASS_THROUGH_GATE_NAME} kind to {TS2_PASS_THROUGH_GATE_KIND}.",
             )
         )
-    if str(target.get("experiment")) != _TS2_EXPERIMENT:
+    if target.get("scenario") != TS2_PASS_THROUGH_SCENARIO:
+        diagnostics.append(
+            _ts2_gate_diag(
+                "target.scenario",
+                (
+                    f"Set {TS2_PASS_THROUGH_GATE_NAME} target.scenario to "
+                    f"{TS2_PASS_THROUGH_SCENARIO}."
+                ),
+            )
+        )
+    if str(target.get("experiment")) != TS2_PASS_THROUGH_EXPERIMENT:
         diagnostics.append(
             _ts2_gate_diag(
                 "target.experiment",
                 (
-                    "Set ts2_scaled_stress target.experiment to "
-                    "configs/experiments/ts2_smoke_experiment.yaml."
+                    f"Set {TS2_PASS_THROUGH_GATE_NAME} target.experiment to "
+                    f"{TS2_PASS_THROUGH_EXPERIMENT}."
                 ),
             )
         )
-    if action_shape != _TS2_ACTION_SHAPE:
+    if action_shape != TS2_PASS_THROUGH_ACTION_SHAPE:
         diagnostics.append(
             _ts2_gate_diag(
                 "gate_action_shape",
-                "Keep TS2 pass-through action shape at (B, 7740).",
+                f"Keep TS2 pass-through action shape at {TS2_PASS_THROUGH_ACTION_SHAPE}.",
+            )
+        )
+    expected_manifest_path = (
+        f"{TS2_PASS_THROUGH_OUTPUT_DIR}/{TS2_PASS_THROUGH_MANIFEST_PATH}"
+    )
+    if ts2_pass_through_manifest_relative_path() != expected_manifest_path:
+        diagnostics.append(
+            _diagnostic(
+                code="TS2_PASS_THROUGH_ARTIFACT_NAME_DRIFT",
+                severity="error",
+                field="ts2_pass_through_manifest_relative_path",
+                producer=_DISCOVERY_CONSTANTS_PATH,
+                consumer="discover-ts2-pass-through, discover-final-report",
+                owner="TS2 pass-through artifacts",
+                owning_contract=_TS2_PASS_THROUGH_CONTRACT,
+                path_or_command=expected_manifest_path,
+                hint="Keep TS2 manifest path helpers aligned with the shared artifact names.",
+            )
+        )
+    if "/" in TS2_PASS_THROUGH_RESOLUTION_PATH or "/" in TS2_PASS_THROUGH_RESULT_PATH:
+        diagnostics.append(
+            _diagnostic(
+                code="TS2_PASS_THROUGH_ARTIFACT_NAME_DRIFT",
+                severity="error",
+                field="TS2_PASS_THROUGH_*_PATH",
+                producer=_DISCOVERY_CONSTANTS_PATH,
+                consumer="discover-ts2-pass-through, discover-final-report",
+                owner="TS2 pass-through artifacts",
+                owning_contract=_TS2_PASS_THROUGH_CONTRACT,
+                path_or_command=_DISCOVERY_CONSTANTS_PATH,
+                hint="Keep TS2 pass-through artifact filenames workspace-local.",
             )
         )
 
@@ -1095,10 +1152,14 @@ def _check_static_source_contracts(
                 )
     if runner_text is not None:
         for token in (
-            "ts2_pass_through_manifest.json",
-            "ts2_pass_through_resolution.json",
-            "ts2_pass_through_result.json",
-            '_TS2_PASS_THROUGH_GATE_NAME = "ts2_scaled_stress"',
+            "TS2_PASS_THROUGH_GATE_NAME",
+            "TS2_PASS_THROUGH_GATE_KIND",
+            "TS2_PASS_THROUGH_SCENARIO",
+            "TS2_PASS_THROUGH_ACTION_SHAPE",
+            "TS2_PASS_THROUGH_OUTPUT_DIR",
+            "TS2_PASS_THROUGH_MANIFEST_PATH",
+            "TS2_PASS_THROUGH_RESOLUTION_PATH",
+            "TS2_PASS_THROUGH_RESULT_PATH",
         ):
             if token not in runner_text:
                 diagnostics.append(
@@ -1109,19 +1170,21 @@ def _check_static_source_contracts(
                         producer="src/inventory_lab/discovery/runner.py",
                         consumer="discover-final-report and repair workflow closeout",
                         owner="TS2 pass-through artifacts",
-                        owning_contract=_TS2_MANIFEST_CONTRACT,
+                        owning_contract=_TS2_PASS_THROUGH_CONTRACT,
                         path_or_command="src/inventory_lab/discovery/runner.py",
                         hint=(
-                            "Restore the TS2 pass-through gate and artifact "
-                            "names used by final-report consumers."
+                            "Import TS2 pass-through gate and artifact names from the "
+                            "shared discovery constants owner."
                         ),
                     )
                 )
     if analysis_text is not None:
         for token in (
             "def generate_final_findings_report",
-            "final_findings_report.json",
-            "final_findings_report.md",
+            "FINAL_FINDINGS_REPORT_JSON",
+            "FINAL_FINDINGS_REPORT_MD",
+            "FINAL_REPORT_DIR",
+            "ts2_pass_through_manifest_relative_path",
             "blocked_artifact_contract",
             "missing_ts2_pass_through_manifest",
         ):
@@ -1134,11 +1197,11 @@ def _check_static_source_contracts(
                         producer="src/inventory_lab/discovery/analysis.py",
                         consumer="inventory-lab discover-final-report",
                         owner="Final findings report",
-                        owning_contract=_FINAL_REPORT_CONTRACT,
+                        owning_contract=_DISCOVERY_CONSTANTS_PATH,
                         path_or_command="src/inventory_lab/discovery/analysis.py",
                         hint=(
-                            "Restore the final findings report reader and "
-                            "blocked artifact contract names."
+                            "Import final-report and TS2 artifact paths from the "
+                            "shared discovery constants owner."
                         ),
                     )
                 )
@@ -1370,12 +1433,12 @@ def _ts2_gate_diag(field: str, hint: str) -> ContractCheckDiagnostic:
     return _diagnostic(
         code="TS2_GATE_WIRING_DRIFT",
         severity="error",
-        field=f"gates.ts2_scaled_stress.{field}",
+        field=f"gates.{TS2_PASS_THROUGH_GATE_NAME}.{field}",
         producer="configs/discovery/baseline.yaml",
         consumer="discover-ts2-pass-through, discover-final-report",
         owner="TS2 pass-through gate",
-        owning_contract="src/inventory_lab/discovery/runner.py run_ts2_pass_through",
-        path_or_command=_TS2_GATE_NAME,
+        owning_contract=_TS2_PASS_THROUGH_CONTRACT,
+        path_or_command=TS2_PASS_THROUGH_GATE_NAME,
         hint=hint,
     )
 

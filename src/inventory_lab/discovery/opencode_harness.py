@@ -25,7 +25,20 @@ from pydantic import ValidationError
 from inventory_lab.config.discovery import DiscoveryCandidateConfig
 
 from .artifacts import read_json_artifact, write_json_artifact
-from .constants import OPENCODE_REQUIRED_CODING_PROFILE
+from .constants import (
+    OPENCODE_CANDIDATE_METADATA_PATH,
+    OPENCODE_CANDIDATE_MODULE_PATH,
+    OPENCODE_FILE_HASH_MANIFEST_PATH,
+    OPENCODE_METADATA_TEMPLATE_PATH,
+    OPENCODE_NOTES_PATH,
+    OPENCODE_PROJECT_CONFIG_PATH,
+    OPENCODE_PROMPT_PATH,
+    OPENCODE_REQUIRED_CODING_PROFILE,
+    OPENCODE_RUN_LOG_PATH,
+    OPENCODE_SESSION_OUTPUT_PATH,
+    OPENCODE_STDERR_PATH,
+    OPENCODE_TASK_PACKET_PATH,
+)
 from .models import (
     CandidateImplementationProvenance,
     CandidateMetadata,
@@ -37,27 +50,14 @@ from .models import (
     OpenCodeRunRecord,
     OpenCodeRunStatus,
 )
-from .opencode_contract import (
-    OPENCODE_CANDIDATE_METADATA_PATH,
-    OPENCODE_CANDIDATE_MODULE_PATH,
-    OPENCODE_FILE_HASH_MANIFEST_PATH,
-    OPENCODE_METADATA_TEMPLATE_PATH,
-    OPENCODE_NOTES_PATH,
-    OPENCODE_PROMPT_PATH,
-    OPENCODE_RUN_LOG_PATH,
-    OPENCODE_TASK_PACKET_PATH,
-    missing_opencode_prompt_contract_tokens,
-)
+from .opencode_contract import missing_opencode_prompt_contract_tokens
 from .seed_visibility import find_seed_id_leaks, redact_seed_id_tokens
 from .static_scan import scan_candidate_file
 
-OPENCODE_SESSION_OUTPUT_PATH = "run/opencode_session.jsonl"
-OPENCODE_STDERR_PATH = "run/opencode.stderr"
-OPENCODE_PROJECT_CONFIG_PATH = "opencode.json"
 OPENCODE_RUN_MESSAGE = (
-    "Implement the candidate using prompt.md plus the workspace task_packet.json "
-    "and candidate_metadata_template.json contracts. Write only the allowlisted "
-    "candidate-local output files."
+    f"Implement the candidate using {OPENCODE_PROMPT_PATH} plus the workspace "
+    f"{OPENCODE_TASK_PACKET_PATH} and {OPENCODE_METADATA_TEMPLATE_PATH} contracts. "
+    "Write only the allowlisted candidate-local output files."
 )
 
 _DEFAULT_ENV_ALLOWLIST = ("PATH",)
