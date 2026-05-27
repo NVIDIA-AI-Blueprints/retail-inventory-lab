@@ -672,6 +672,29 @@ before declaring success. One-candidate selector failures on optional promotion
 review paths may be valid no-winner/no-passer evidence only after the parent
 runs `discover-final-report` and validates a completed report classification.
 
+### Operator Runbook Expectations
+
+Live 10-NN operation requires the same artifact contract plus the actual
+external execution contracts: visible CUDA hardware when
+`configs/runtime/compute.yaml` requests `cuda` or `cuda:N`, working NAT model
+profiles with `inf_key`, the repo-owned OpenCode harness and CLI, and a runtime
+budget large enough for multi-hour TS1 candidate training/evaluation. Missing
+GPU visibility, missing OpenCode, missing NAT credentials, failed model probes,
+or unavailable runtime budget are `blocked_environment` evidence. Missing or
+malformed candidate-store entries, score artifacts, TS2 result/exclusion
+records, hashes, citations, redaction audits, or final report artifacts are
+`blocked_artifact_contract` evidence.
+
+Operators should preserve and cite the run directory, `candidate_store.json`,
+`run_summary.json`, `throughput_summary.json`, per-candidate score and
+candidate-record artifacts, `ts2_stress/ts2_pass_through_manifest.json`, and
+`final_report/final_findings_report.json`. `winner_found` reports positive
+baseline outperformance. `completed_no_winner`, `completed_no_ts1_passers`, and
+`completed_no_ts2_passers` are complete negative research outcomes when the
+report proves TS1/TS2 status, configured-baseline and trivial-policy
+comparisons, KPI movement, hardware/runtime evidence, artifact citations, and
+redaction checks.
+
 ## First Target: TS1
 
 TS1 is the first serious ranking scenario. `baseline_structure` is only a cheap

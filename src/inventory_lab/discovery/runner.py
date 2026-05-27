@@ -460,12 +460,14 @@ class DeterministicSearchController:
         gate_name: str | None,
         gate_execution_mode: GateExecutionMode,
         started_at: float,
+        use_existing_promotion_candidate_pool: bool = False,
     ) -> None:
         self.discovery_config = discovery_config
         self.automation_policy = automation_policy
         self.gate_name = gate_name
         self.gate_execution_mode = gate_execution_mode
         self.started_at = started_at
+        self.use_existing_promotion_candidate_pool = use_existing_promotion_candidate_pool
         self.batch_plans: list[SearchBatchPlan] = []
         self.candidate_decisions: list[SearchCandidateDecision] = []
         self.stop_events: list[SearchStopDecision] = []
@@ -584,7 +586,8 @@ class DeterministicSearchController:
         return not _promotion_gate_reevaluation_candidates(store.nodes, scheduled_ids=set())
 
     def _uses_existing_promotion_candidate_pool(self, store: CandidateStore) -> bool:
-        if not store.nodes or self.gate_name is None:
+        del store
+        if self.gate_name is None or not self.use_existing_promotion_candidate_pool:
             return False
         return _gate_seed_split_for_name(self.discovery_config, self.gate_name) == "promotion"
 
@@ -1342,6 +1345,7 @@ def run_discovery_runner(
         gate_name=gate_name,
         gate_execution_mode=resolved_gate_execution_mode,
         started_at=start,
+        use_existing_promotion_candidate_pool=bool(store.nodes),
     )
     existing_evaluated = store.evaluated_count()
     gpu_visibility = _gpu_visibility_metadata()

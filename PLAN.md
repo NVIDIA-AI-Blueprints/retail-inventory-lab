@@ -2,14 +2,13 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 5 - End-To-End Validation And Operator Runbook
+**Current Phase:** None - all phases complete
 
-**Status:** pending
+**Status:** complete
 
 **Next Phase:** None
 
-**Approval Gate:** Waiting for parent `implement-whole-plan` coordinator or
-human approval before Phase 5 implementation; Phase 4 checkpoint is ready.
+**Approval Gate:** No further roadmap phase
 
 This roadmap replaces the completed Discovery Loop Console roadmap. Completed
 UI launch work has been removed. The active plan focuses on making
@@ -563,7 +562,7 @@ uv run python -m pytest tests/regression/test_discovery_analysis.py -q
 **Goal:** Validate the revised workflow at the highest practical evidence tier
 and document exact operator expectations for live 10-NN runs.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

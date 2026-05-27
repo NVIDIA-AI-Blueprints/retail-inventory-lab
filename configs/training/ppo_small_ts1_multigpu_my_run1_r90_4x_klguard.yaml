@@ -1,0 +1,57 @@
+name: ppo_mlp_small_ts1_multigpu_my_run1_r90_4x_klguard
+algorithm: ppo
+
+policy:
+  family: mlp
+  hidden_sizes: [256, 256]
+  activation: relu
+
+optimizer:
+  name: adam
+  lr: 2.0e-4
+  lr_schedule: constant
+  eps: 1.0e-5
+
+training:
+  total_steps: 13271040000
+  rollout_length: 90
+  minibatch_size: 524288
+  update_epochs: 6
+  gamma: 0.997
+  gae_lambda: 0.95
+  clip_ratio: 0.2
+  value_loss_coef: 0.5
+  entropy_coef: 0.005
+  max_grad_norm: 0.5
+  normalize_advantages: true
+  normalize_rewards: true
+  normalize_observations: true
+  log_std_min: -2.0
+  log_std_max: 1.5
+  target_kl: 0.5
+
+action:
+  method: softplus
+  scale: 30.0
+  round_to_int: true
+
+runtime:
+  mixed_precision: true
+  checkpoint_every_updates: 100
+  log_every_updates: 2
+  eval_every_updates: 100
+  eval_episodes: 1000
+  early_stop_patience: 0
+
+notes:
+  description: >
+    8-GPU TS1 PPO config for the my-run-1 r90 follow-up with 4x larger global
+    rollout batches and an explicit target-KL guard. Pair this with
+    gpu_batched_ts1_multigpu_my_run1_r90_4x_klguard.yaml. Under DDP,
+    simulator.num_envs=65536 gives 8192 environments per rank at WORLD_SIZE=8.
+    The 524288 global minibatch gives 65536 samples per rank and preserves the
+    4x batch scaling implied by the experiment name. total_steps=13271040000
+    keeps the same 2250 PPO-update budget as the my-run-1 r90 reproduction:
+    65536 global envs * 90 rollout steps * 2250 updates. target_kl=0.5 adds a
+    divergence guard without reverting to the old TS1 0.03 guard that blocked
+    productive exploration.

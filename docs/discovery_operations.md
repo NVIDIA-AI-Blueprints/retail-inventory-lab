@@ -42,7 +42,7 @@ Use the smallest tier that answers the operational question.
 | Tier | Runtime and hardware | Candidate budget | Evidence boundary |
 | --- | --- | --- | --- |
 | Discovery smoke | Minutes on CPU or a single visible GPU. | One reviewed built-in candidate, `baseline_smoke` only. | Non-ranking wiring evidence; no TS1 ranking or promotion claims. |
-| TS1 10-NN study | GPU-visible search and training, typically hours per complete study batch. | 10 completed NN candidates with `ts1_search_ranking` and full TS1 training/evaluation evidence. | Planning context must use ranking-eligible baseline evidence and must redact promotion seeds. Phase 1 enforces the count from artifacts rather than `--max-candidates` alone. |
+| TS1 10-NN study | GPU-visible search and training, typically hours per complete study batch. | 10 completed NN candidates with `ts1_search_ranking` and full TS1 training/evaluation evidence. | Planning context must use ranking-eligible baseline evidence and must redact promotion seeds. The count is enforced from artifacts rather than `--max-candidates` alone. |
 | Trainable/checkpoint search | GPU training plus evaluator rollout, commonly multi-hour per ranking candidate. | `trainable.ts1_ranking_training` for ranking; `trainable_smoke` only for wiring. | Checkpoint hashes and training config hashes are evidence; training curves alone are not. |
 | TS2 pass-through | Explicit TS2 stress runs after TS1. | Every TS1-passing NN candidate receives TS2 evidence or a typed artifact-backed exclusion. | `discover-ts2-pass-through` requests TS2 explicitly and must not leak hidden promotion seeds or hidden stress details. |
 | Final report and promotion review | Artifact-bound report generation first; optional long-running held-out evaluation for promotion review. | Winner, no-winner, no-TS1-passer, and no-TS2-passer report outcomes; one selected promotion-reviewed candidate only when promotion packaging is attempted. | Hidden held-out summaries only, deterministic package, explicit human review. |
@@ -68,7 +68,7 @@ Console workflows map to the command tiers:
 - TS1 10-NN step-through: `discover-baseline --gate ts1_search_ranking`,
   `discover-suggest`, non-interactive `discover-plan-candidates` from explicit
   `--idea-id` selections, `discover-implement-candidate`, and
-  `discover-analyze`. Phase 1 adds artifact-backed 10-NN completion checks.
+  `discover-analyze`, with artifact-backed 10-NN completion checks.
 - TS1 runner: `discover-run` against the selected run directory, with optional
   explicit controls for gate, single-gate, resume, max candidates, and workers.
 - Trainable TS1 checkpoint: `discover-trainable-checkpoint` against the
@@ -221,11 +221,10 @@ review, but it does not run hidden promotion gates or record human acceptance.
 Do not feed `baseline_smoke` packs into TS1 planning; generate the baseline
 pack with `--gate ts1_search_ranking`.
 
-Phase 1 adds the artifact resolver that distinguishes the 10 completed NN
-candidates from smoke probes, built-ins, failed OpenCode attempts, failed
-manifest preparations, and untrained placeholders. Until that resolver exists,
-operator docs may use `--max-candidates 10` only as a temporary runner budget
-knob; it is not itself proof that the 10-NN study contract was satisfied.
+The artifact resolver distinguishes the 10 completed NN candidates from smoke
+probes, built-ins, failed OpenCode attempts, failed manifest preparations, and
+untrained placeholders. `--max-candidates 10` is only a runner budget knob; it
+is not itself proof that the 10-NN study contract was satisfied.
 
 When a selected idea targets `centralized_mlp`, `decentralized_mlp`, or
 `gnn_policy`, use the repo-local
@@ -304,6 +303,66 @@ writes a reusable `checkpoint_candidate.py`, and refreshes
 Do not use loss curves, smoke checkpoint fixtures, or search-only evidence as
 10-NN completion, TS2 pass-through, final-report, or promotion-readiness
 evidence. Promotion still requires hidden held-out evaluation and human review.
+
+### Live 10-NN Operator Expectations
+
+Run live studies only after the local environment proves the external contracts:
+
+```bash
+uv sync --extra dev
+uv run python -c "import inventory_lab; print(inventory_lab.__version__)"
+uv run python -c "import yaml; print(yaml.safe_load(open('configs/runtime/compute.yaml'))['device'])"
+nvidia-smi -L
+uv run python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.device_count())"
+uv run python scripts/smoke_llm.py --env-file .env
+command -v opencode
+opencode --version
+```
+
+Do not print `.env`, `inf_key`, bearer tokens, or provider responses that may
+contain secrets. The LLM smoke command reports model availability without
+exposing the credential value. If OpenCode is missing, auth is incomplete,
+CUDA is hidden while `compute.yaml` requests CUDA, NAT model probes fail, or the
+operator cannot reserve the expected multi-hour runtime, record
+`blocked_environment` with the missing contract name instead of fabricating
+native fallback artifacts.
+
+Expected live runtime depends on the tier. The smoke tier is minutes. A TS1
+10-NN study is GPU-visible and commonly hours because each counted candidate
+needs TS1 training/evaluation evidence plus configured-baseline and
+trivial-policy comparisons. The configured `ts1_ranking_training` stage allows
+up to 7200 seconds per trainable candidate. The default TS2 pass-through gate
+uses `ts2_smoke_experiment.yaml` at the configured `ts2_scaled_stress` budget;
+the TS2 fast and scaleout experiments are explicit 8-H100-class multi-GPU
+targets and should be launched only with matching runtime and hardware budget.
+
+Use an explicit run directory such as `artifacts/discovery/ts1_run/`. Preserve
+the parent repair journal under `artifacts/discovery/repair_workflows/`.
+Operator evidence should cite:
+
+- `candidate_store.json`, `journal.jsonl`, `manifest.json`,
+  `discovery_gate_catalog.json`, `run_summary.json`, and
+  `throughput_summary.json`
+- `candidate_evidence/candidate_evidence_pack.json`,
+  `context/context_pack.json`, and
+  `analysis_evidence/analysis_evidence_pack.json`
+- per-candidate `score.json`, `candidate_record.json`, gate artifacts,
+  training snapshots, checkpoint hashes, runtime/memory, and hardware metadata
+- `ts2_stress/ts2_pass_through_manifest.json` plus per-candidate TS2 result or
+  exclusion records
+- `final_report/final_findings_report.json` and
+  `final_report/final_findings_report.md`
+
+Interpret the final report classification from the artifact, not stdout:
+`winner_found` means at least one candidate beat the configured `(s,S)`
+baseline. `completed_no_winner`, `completed_no_ts1_passers`, and
+`completed_no_ts2_passers` are completed research outcomes when citations,
+TS1/TS2 status, baseline/trivial comparisons, KPI movement, runtime/hardware
+evidence, and redaction checks are present. `blocked_environment` names a
+missing external contract. `blocked_artifact_contract` names an invalid or
+missing producer/consumer artifact, hash, citation, pass-through status, or
+redaction check. Do not lower production TS1, TS2, or promotion gates to turn a
+blocked or no-winner report into a winner.
 
 ### Final Report And Promotion Review Workflow
 

@@ -225,8 +225,16 @@ def test_discovery_workflow_docs_define_revised_10_nn_success_contract() -> None
     assert "optional_promotion_path_unavailable" in skill
     assert "repair automation continues to" in readme
     assert "`discover-final-report`" in readme
+    assert "### Live 10-NN Operator Expectations" in readme
+    assert "OpenCode" in readme
+    assert "final_report/final_findings_report.json" in readme
     assert "unavailable one-candidate promotion-review selection is not a repairable" in operations
+    assert "### Live 10-NN Operator Expectations" in operations
+    assert "blocked_environment" in operations
+    assert "Do not lower production TS1, TS2, or promotion gates" in operations
     assert "One-candidate selector failures on optional promotion" in subsystem
+    assert "### Operator Runbook Expectations" in subsystem
+    assert "missing OpenCode" in subsystem
 
     forbidden = [
         "Configured default is 100 candidates",

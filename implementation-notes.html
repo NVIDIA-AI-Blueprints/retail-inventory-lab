@@ -29,6 +29,96 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-27 - Phase 5 blocker repair</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the broad-suite failures as
+            producer/consumer contract drift, not as tests to relax. Promotion
+            gate orchestration now distinguishes a run that starts from an
+            existing candidate pool from a fresh promotion-gate run, and neural
+            discovery configs fail closed unless evaluator-owned
+            <code>raw_representation</code> action decoding is available.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added the missing shipped TS1 multi-GPU
+            KL-guard training config, aligned planning fixtures with the neural
+            representation contract, required promotion-preview smoke fixtures
+            to provide <code>run_summary.json</code> as the hidden-seed
+            redaction source, preserved strict preview failure when that source
+            is unavailable, and repaired the live OpenCode hello-world smoke so
+            <code>hello-world.py</code> is both executable and a
+            static-scan-clean candidate module.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Did not weaken launch-preview redaction,
+            selector validation, task-packet generation, experiment loading, or
+            hidden-promotion handling. The OpenCode harness still enforces the
+            candidate prompt/output contract; the smoke path was aligned with
+            that boundary instead. The new training YAML is loadable evidence
+            for the shipped experiment; it does not imply the long training run
+            was executed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Reran the nine blocker tests, config
+            and discovery contract regressions, and <code>ruff</code> for
+            <code>src/</code> and <code>tests/</code>. The broad non-live gate,
+            TS1/TS2 structure checks, adjacent OpenCode harness regressions, and
+            live OpenCode hello-world smoke passed.
+          </li>
+          <li>
+            <strong>Closeout note:</strong> Final Phase 5 closeout reran the
+            required non-live validation gates and the optional NAT/OpenCode live
+            smokes successfully. The long-running live 10-NN study was not
+            executed during this phase closeout because no multi-hour operator
+            runtime reservation was part of the assignment; the operator runbook
+            now records that runtime-budget contract explicitly.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-26 - Phase 5 validation and live runbook</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept Phase 5 to validation, operator
+            runbook coverage, and phase bookkeeping. No simulator, evaluator,
+            seed, graph, hidden-promotion, candidate generation, TS1 counting,
+            TS2 execution, final report schema, or promotion evidence semantics
+            were changed.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated the README, discovery operations
+            guide, and discovery subsystem guide with live 10-NN runtime
+            expectations, CUDA/OpenCode/NAT requirements, artifact locations,
+            final-report interpretation, no-winner handling, and blocked outcome
+            classifications. Added a governance regression guard for those
+            operator-facing contracts.
+          </li>
+          <li>
+            <strong>Validation:</strong> Documentation checks, targeted
+            governance, final-report analysis, runner, and TS1/TS2 structure
+            checks were run for Phase 5 evidence. CUDA was visible on 8 H100
+            GPUs, and the NAT model smoke passed with the configured
+            environment file.
+          </li>
+          <li>
+            <strong>Blockers:</strong> Required broad non-live validation
+            failed in discovery planning/experiment-tree, tracking config, and
+            launch-preview tests outside the Phase 5 write surface. OpenCode
+            live validation is externally blocked because the
+            <code>opencode</code> CLI is not installed in this environment.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Assign a repair phase or broaden scope
+            for the existing broad-suite failures before marking Phase 5
+            complete. Install and authenticate OpenCode before live OpenCode
+            smoke or long-running 10-NN workflow evidence is claimed.
+          </li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-26 - Phase 4 workflow resume safety</h2>
         <ul>
           <li>

@@ -479,7 +479,7 @@ def _hello_world_task_packet(*, created_at: str, prompt_hash: str) -> CodingTask
         "idea_ids": ["live_opencode_hello_world_smoke_idea"],
         "selector_decision_id": "live_opencode_hello_world_smoke_selector",
         "baseline_pack_id": "live_opencode_hello_world_smoke_baseline_pack",
-        "allowed_mutation_surface": ["smoke_program"],
+        "allowed_mutation_surface": ["candidate_policy", "smoke_program"],
         "candidate_api_contract": candidate_api,
         "candidate_metadata_template": metadata,
         "expected_outputs": {
@@ -700,7 +700,10 @@ def _hello_world_candidate_metadata() -> dict[str, Any]:
         "family": "direct_policy",
         "representation": "hello_world_program",
         "policy_search_representation": "direct_policy",
-        "hypothesis": "Live OpenCode smoke writes a hello-world program only.",
+        "hypothesis": (
+            "Live OpenCode smoke writes an executable hello-world program while "
+            "exposing the repo candidate module interface."
+        ),
         "mdp_declaration": {
             "state_variables": {"reads": [], "changes": []},
             "decision_variables": {"emits": [], "changes": []},
@@ -712,8 +715,8 @@ def _hello_world_candidate_metadata() -> dict[str, Any]:
                 "changes": [],
             },
         },
-        "allowed_imports": ["math"],
-        "mutation_scope": ["smoke_program"],
+        "allowed_imports": ["torch"],
+        "mutation_scope": ["candidate_policy", "smoke_program"],
         "device": "cpu",
         "budgets": {"timeout_sec": 30, "memory_bytes": -1, "device": "cpu"},
         "task_packet_id": _HELLO_WORLD_TASK_PACKET_ID,
@@ -774,6 +777,7 @@ configuration modules. Do not read `.env`. Do not change simulator semantics.
 
 def _hello_world_prompt() -> str:
     metadata_json = json.dumps(_hello_world_candidate_metadata(), indent=2, sort_keys=True)
+    program_source = _hello_world_program_source(_hello_world_candidate_metadata())
     return f"""# Live OpenCode Hello World Smoke
 
 Write exactly these candidate-local outputs and do not edit any other files:
@@ -782,18 +786,16 @@ Write exactly these candidate-local outputs and do not edit any other files:
 2. `candidate_metadata.json` at the workspace root
 3. optional `notes.md`
 
-`{_HELLO_WORLD_PROGRAM_PATH}` must contain this Python program:
+`{_HELLO_WORLD_PROGRAM_PATH}` is the manifest's candidate module for this smoke.
+Standard candidate jobs use `candidate.py`; this smoke maps the candidate module
+to `{_HELLO_WORLD_PROGRAM_PATH}` while preserving the same implementation
+contract. The workspace also contains `task_packet.json` and
+`candidate_metadata_template.json`.
+
+`{_HELLO_WORLD_PROGRAM_PATH}` must contain this static-scan-clean Python program:
 
 ```python
-{_HELLO_WORLD_MARKER} = True
-
-
-def main() -> None:
-    print("hello world")
-
-
-if __name__ == "__main__":
-    main()
+{program_source.rstrip()}
 ```
 
 `candidate_metadata.json` must contain this JSON object:
@@ -804,8 +806,43 @@ if __name__ == "__main__":
 
 If `candidate_metadata_template.json` names a neural policy-search
 representation, implement `CandidatePolicy` as a torch.nn.Module-backed policy.
-Do not import simulator, evaluator, filesystem, process, network, random, or
+Inside `act(observation, context)`, do not use `.cpu()`, `.numpy()`, `.item()`,
+`tolist()`, per-environment Python loops, filesystem, network, subprocess, or
+agent calls in act. Do not import simulator, evaluator, process, random, or
 configuration modules. Do not read `.env`. Do not change simulator semantics.
+"""
+
+
+def _hello_world_program_source(metadata: dict[str, Any]) -> str:
+    metadata_python = repr(metadata)
+    return f"""import torch
+
+CANDIDATE_METADATA = {metadata_python}
+{_HELLO_WORLD_MARKER} = True
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        self.batch_size = batch_size
+        self.device = device
+
+    def act(self, observation, context):
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+
+
+def main() -> None:
+    print("hello world")
+
+
+if __name__ == "__main__":
+    main()
 """
 
 

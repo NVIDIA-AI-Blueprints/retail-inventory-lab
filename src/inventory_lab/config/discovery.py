@@ -324,6 +324,11 @@ class DiscoveryCandidateConfig(BaseModel):
                 "centralized_mlp, decentralized_mlp, and gnn_policy cannot be backed "
                 "only by smoke implementation mechanisms"
             )
+        if neural_representations and "raw_representation" not in self.action_formats:
+            raise ValueError(
+                "centralized_mlp, decentralized_mlp, and gnn_policy require "
+                "raw_representation so evaluator-owned action decoding is explicit"
+            )
         if smoke_representations and "raw_representation" not in self.action_formats:
             raise ValueError(
                 "smoke/action-scale probe representations must allow raw_representation "

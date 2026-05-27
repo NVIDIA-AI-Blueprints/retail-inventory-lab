@@ -323,10 +323,15 @@ def test_held_out_discover_run_preview_uses_promotion_redaction(
 
 
 def test_discover_promote_preview_checks_candidate_store(tmp_path: Path) -> None:
+    config_path = _write_discovery_config(tmp_path)
     run_dir = tmp_path / "discovery" / "run-001"
     _write_json(
         run_dir / "candidate_store.json",
         [{"node_id": "node_repair", "status": "passed"}],
+    )
+    _write_json(
+        run_dir / "run_summary.json",
+        {"schema_version": 1, "discovery_config": str(config_path)},
     )
 
     preview = build_discover_promote_preview(run_dir, candidate_node_id="node_repair")

@@ -911,6 +911,7 @@ def _materialize_workspace_inputs(
             credential_env_var,
             workspace_path=workspace_path,
             repo_root=repo_root,
+            readable_output_paths=manifest.allowed_output_paths,
         ),
     }
     for path, content in scaffold_files.items():
@@ -958,6 +959,7 @@ def _opencode_project_config(
     *,
     workspace_path: Path,
     repo_root: Path,
+    readable_output_paths: Iterable[str] = (),
 ) -> str:
     model_id = OPENCODE_REQUIRED_CODING_PROFILE.split("/", 1)[1]
     resolved_credential_env_var = credential_env_var or "inf_key"
@@ -980,7 +982,11 @@ def _opencode_project_config(
                 },
             }
         },
-        "permission": _opencode_permission_config(workspace_path, repo_root=repo_root),
+        "permission": _opencode_permission_config(
+            workspace_path,
+            repo_root=repo_root,
+            readable_output_paths=readable_output_paths,
+        ),
         "mcp": {},
         "plugin": [],
         "share": "disabled",
@@ -988,13 +994,22 @@ def _opencode_project_config(
     return json.dumps(payload, indent=2, sort_keys=True) + "\n"
 
 
-def _opencode_permission_config(workspace_path: Path, *, repo_root: Path) -> dict[str, Any]:
+def _opencode_permission_config(
+    workspace_path: Path,
+    *,
+    repo_root: Path,
+    readable_output_paths: Iterable[str] = (),
+) -> dict[str, Any]:
     config: dict[str, Any] = {
         "edit": "allow",
         "glob": "deny",
         "grep": "deny",
         "list": "deny",
-        "read": _opencode_workspace_read_permissions(workspace_path, repo_root=repo_root),
+        "read": _opencode_workspace_read_permissions(
+            workspace_path,
+            repo_root=repo_root,
+            readable_output_paths=readable_output_paths,
+        ),
     }
     for permission in sorted(_DENIED_OPENCODE_PERMISSIONS):
         config[permission] = "deny"
@@ -1002,10 +1017,13 @@ def _opencode_permission_config(workspace_path: Path, *, repo_root: Path) -> dic
 
 
 def _opencode_workspace_read_permissions(
-    workspace_path: Path, *, repo_root: Path
+    workspace_path: Path,
+    *,
+    repo_root: Path,
+    readable_output_paths: Iterable[str] = (),
 ) -> dict[str, str]:
     """Allow OpenCode to read only the controlled workspace contract files."""
-    readable_workspace_files = (
+    readable_workspace_files = {
         OPENCODE_TASK_PACKET_PATH,
         OPENCODE_PROMPT_PATH,
         OPENCODE_METADATA_TEMPLATE_PATH,
@@ -1015,7 +1033,8 @@ def _opencode_workspace_read_permissions(
         OPENCODE_NOTES_PATH,
         OPENCODE_RUN_LOG_PATH,
         OPENCODE_FILE_HASH_MANIFEST_PATH,
-    )
+    }
+    readable_workspace_files.update(readable_output_paths)
     resolved_workspace = workspace_path.resolve()
     permissions = {
         "*": "deny",
@@ -1023,7 +1042,7 @@ def _opencode_workspace_read_permissions(
         "*.env.*": "deny",
         "*.env.example": "deny",
     }
-    for relative in readable_workspace_files:
+    for relative in sorted(readable_workspace_files):
         permissions[relative] = "allow"
         permissions[f"./{relative}"] = "allow"
         permissions[(resolved_workspace / _relative_path(relative)).as_posix()] = "allow"
