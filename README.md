@@ -445,14 +445,15 @@ uv run inventory-lab discover-contract-check configs/discovery/baseline.yaml
 
 Its full contract and owner map are defined in
 [`docs/algorithmic-discovery/discovery-subsystem.md`](docs/algorithmic-discovery/discovery-subsystem.md#contract-diagnostic-preflight).
-The command takes one required argument, `<discovery-yaml>`, and optional
-`--run-dir <path>` and `--output <path>` arguments. `--run-dir` lets the
+The command takes one required argument, `<discovery-yaml>`, optional
+`--run-dir <path>` and `--output <path>` arguments, and `--format human|json`
+for stdout. `--run-dir` lets the
 preflight inspect existing discovery artifacts for producer/consumer parity;
 without it, the default is a static offline check of README workflow parsing,
 validated discovery config target fields, prompt/task-packet contracts,
 OpenCode workspace-output constants, TS2 pass-through artifact contracts, and
-final-report blocked inputs. `--output` writes the JSON diagnostic report while
-stdout keeps a short human summary.
+final-report blocked inputs. `--output` writes the JSON diagnostic report;
+stdout defaults to a short human summary unless `--format json` is selected.
 
 The command is a preflight and diagnostic aid only. It does not replace
 evaluator evidence, TS2 pass-through, promotion review, or artifact-backed

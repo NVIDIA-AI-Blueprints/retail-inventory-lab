@@ -2,14 +2,15 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 1 - Discover Contract Check CLI
+**Current Phase:** Phase 2 - Shared Discovery Contract Constants
 
 **Status:** pending
 
-**Next Phase:** Phase 2 - Shared Discovery Contract Constants
+**Next Phase:** Phase 3 - Actionable Blocked Contract Diagnostics
 
 **Approval Gate:** Waiting for parent implement-whole-plan coordinator checkpoint
-or explicit human approval before adding runtime diagnostic code.
+or explicit human approval before centralizing shared discovery contract
+constants.
 
 This roadmap replaces the completed 10-NN discovery workflow implementation
 roadmap. Completed phase bodies from that roadmap have been removed. The active
@@ -214,7 +215,7 @@ git diff --check -- PLAN.md README.md docs/discovery_operations.md docs/algorith
 **Goal:** Implement an offline `inventory-lab discover-contract-check` preflight
 that detects contract drift before a long discovery run.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

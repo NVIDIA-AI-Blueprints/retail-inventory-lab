@@ -277,6 +277,8 @@ def test_discovery_contract_check_preflight_docs_are_consistent() -> None:
     assert "Default behavior is offline and cheap" in subsystem
     assert "stays static and offline" in operations
     assert "offline check of README workflow parsing" in readme
+    assert "--format human|json" in readme
+    assert "--format human|json" in operations
     assert "does not replace the README sequence" in skill
 
 
@@ -308,6 +310,7 @@ def test_discovery_contract_diagnostic_schema_and_owner_map_are_documented() -> 
         assert surface in subsystem
 
     assert "src/inventory_lab/discovery/opencode_contract.py" in subsystem
+    assert "src/inventory_lab/discovery/contract_check.py" in subsystem
     assert "src/inventory_lab/config/discovery.py" in subsystem
     assert "src/inventory_lab/discovery/analysis.py" in subsystem
     assert "without printing hidden seed IDs" in subsystem

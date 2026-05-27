@@ -43,6 +43,13 @@ FinalReportClassification = Literal[
     "blocked_environment",
     "blocked_artifact_contract",
 ]
+ContractDiagnosticSeverity = Literal["info", "warning", "error", "fatal"]
+ContractDiagnosticClassificationImpact = Literal[
+    "none",
+    "blocked_artifact_contract",
+    "blocked_environment",
+]
+ContractCheckStatus = Literal["passed", "failed", "invalid", "error"]
 PromotionPackageReportStatus = Literal[
     "ready",
     "blocked",
@@ -792,6 +799,100 @@ class FinalFindingsReport(BaseModel):
             raise ValueError("report_hash must be a sha256 hex digest")
         if not self.source_artifact_refs:
             raise ValueError("final findings reports require source artifact citations")
+        return self
+
+
+class ContractCheckDiagnostic(BaseModel):
+    """One offline discovery contract-check diagnostic."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    code: str
+    severity: ContractDiagnosticSeverity
+    classification_impact: ContractDiagnosticClassificationImpact
+    missing_or_invalid_field: str | None = None
+    producer: str
+    consumer: str
+    owner: str
+    owning_contract: str
+    path_or_command: str
+    redacted_remediation_hint: str
+
+    @model_validator(mode="after")
+    def diagnostic_fields_are_explicit(self) -> ContractCheckDiagnostic:
+        for value in (
+            self.code,
+            self.severity,
+            self.classification_impact,
+            self.producer,
+            self.consumer,
+            self.owner,
+            self.owning_contract,
+            self.path_or_command,
+            self.redacted_remediation_hint,
+        ):
+            _non_empty_text(value)
+        return self
+
+
+class ContractCheckSummary(BaseModel):
+    """Aggregated diagnostic counts for the contract-check report."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    diagnostic_count: int
+    error_count: int
+    warning_count: int
+    info_count: int
+    highest_severity: Literal["none", "info", "warning", "error", "fatal"]
+
+    @model_validator(mode="after")
+    def summary_counts_are_consistent(self) -> ContractCheckSummary:
+        for field_name in ("diagnostic_count", "error_count", "warning_count", "info_count"):
+            if getattr(self, field_name) < 0:
+                raise ValueError(f"{field_name} must be non-negative")
+        if self.error_count + self.warning_count + self.info_count > self.diagnostic_count:
+            raise ValueError("summary diagnostic counts exceed diagnostic_count")
+        return self
+
+
+class ContractCheckRedaction(BaseModel):
+    """Redaction flags for contract-check output."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    hidden_seed_ids_absent: bool
+    hidden_stress_details_absent: bool
+    credentials_absent: bool
+
+
+class ContractCheckReport(BaseModel):
+    """Machine-readable discovery contract preflight report."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    command: Literal["discover-contract-check"] = "discover-contract-check"
+    status: ContractCheckStatus
+    discovery_config_path: str
+    run_dir: str | None = None
+    offline: Literal[True] = True
+    summary: ContractCheckSummary
+    diagnostics: list[ContractCheckDiagnostic] = Field(default_factory=list)
+    redaction: ContractCheckRedaction
+
+    @model_validator(mode="after")
+    def report_status_matches_diagnostics(self) -> ContractCheckReport:
+        _non_empty_text(self.discovery_config_path)
+        if self.run_dir is not None:
+            _non_empty_text(self.run_dir)
+        has_hard_diagnostic = any(
+            diagnostic.severity in {"error", "fatal"} for diagnostic in self.diagnostics
+        )
+        if self.status == "passed" and has_hard_diagnostic:
+            raise ValueError("passed contract-check reports cannot include error diagnostics")
+        if self.status == "failed" and not has_hard_diagnostic:
+            raise ValueError("failed contract-check reports require error diagnostics")
         return self
 
 
@@ -2077,6 +2178,13 @@ __all__ = [
     "ChampionPromotionArtifact",
     "CodingTaskPacket",
     "ContextHashBasis",
+    "ContractCheckDiagnostic",
+    "ContractCheckRedaction",
+    "ContractCheckReport",
+    "ContractCheckStatus",
+    "ContractCheckSummary",
+    "ContractDiagnosticClassificationImpact",
+    "ContractDiagnosticSeverity",
     "DiscoveryCandidateEvidenceRef",
     "DiscoveryConsumerContract",
     "DiscoveryContextBudgetReport",

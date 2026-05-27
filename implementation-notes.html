@@ -29,6 +29,46 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-27 - Phase 1 discover contract check CLI</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Implemented
+            <code>discover-contract-check</code> as an offline static
+            producer/consumer preflight. The command loads the validated
+            discovery config and inspects README, prompt/task-packet/OpenCode,
+            TS2 pass-through, final-report, and optional run-dir contracts
+            without invoking NAT, OpenCode, evaluator rollouts, TS2 stress,
+            promotion, or final report generation.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added typed report and diagnostic models,
+            a runtime checker module, CLI human/JSON output including
+            <code>--format human|json</code>, docs drift guardrails, smoke
+            coverage, and failing fixture regressions for README command shape,
+            config drift, OpenCode/task-packet output drift, prompt token drift,
+            TS2 gate drift, and final report command drift.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The checker duplicates some contract
+            literals until Phase 2 centralizes shared constants. It intentionally
+            reports diagnostics instead of broadening existing validators or
+            translating stale/generated artifacts.
+          </li>
+          <li>
+            <strong>Validation:</strong> Passed
+            <code>uv run python -m pytest tests/regression/test_discovery_contract_check.py -q</code>,
+            <code>uv run python -m pytest tests/smoke/test_cli.py -q</code>,
+            <code>uv run python scripts/check_discovery_docs.py</code>, and
+            docs governance regression coverage.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Phase 2 should replace duplicated
+            literals in the checker with shared discovery contract constants.
+          </li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-27 - Phase 0 contract diagnostic contract</h2>
         <ul>
           <li>

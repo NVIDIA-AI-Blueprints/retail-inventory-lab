@@ -123,13 +123,14 @@ offline preflight contract:
 uv run inventory-lab discover-contract-check configs/discovery/baseline.yaml
 ```
 
-The command requires `<discovery-yaml>` and accepts optional `--run-dir <path>`
-and `--output <path>`. With no `--run-dir`, it stays static and offline: parse
-the README runnable workflow contract, load the validated discovery config,
-compare shared prompt/task-packet/OpenCode constants, and dry-run the TS2 and
-final-report contract surfaces. With `--run-dir`, it may inspect existing
-artifacts for missing or invalid producer/consumer fields. `--output` writes a
-JSON report; stdout remains a short human summary.
+The command requires `<discovery-yaml>` and accepts optional `--run-dir <path>`,
+`--output <path>`, and `--format human|json`. With no `--run-dir`, the command
+stays static and offline: parse the README runnable workflow contract, load the
+validated discovery config, compare shared prompt/task-packet/OpenCode
+constants, and dry-run the TS2 and final-report contract surfaces. With
+`--run-dir`, it may inspect existing artifacts for missing or invalid
+producer/consumer fields. `--output` writes a JSON report; stdout defaults to a
+short human summary unless `--format json` is selected.
 
 This command is not a success substitute. It does not replace evaluator
 evidence, TS2 pass-through, promotion review, or final findings report

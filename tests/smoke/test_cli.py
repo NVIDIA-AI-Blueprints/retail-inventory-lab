@@ -49,6 +49,7 @@ class TestCLIHelp:
             "baseline",
             "train",
             "evaluate",
+            "discover-contract-check",
             "discover-baseline",
             "discover-evaluate",
             "discover-suggest",
@@ -95,6 +96,36 @@ class TestCLIHelp:
         assert result.exit_code == 0
         assert "candidate" in result.stdout.lower()
         assert "single-gate" in result.stdout.lower()
+
+    def test_discover_contract_check_help(self) -> None:
+        result = runner.invoke(app, ["discover-contract-check", "--help"])
+        assert result.exit_code == 0
+        assert "run-dir" in result.stdout.lower()
+        assert "output" in result.stdout.lower()
+        assert "format" in result.stdout.lower()
+
+    def test_discover_contract_check_writes_json_report(self, tmp_path: Path) -> None:
+        output = tmp_path / "contract_check.json"
+
+        result = runner.invoke(
+            app,
+            [
+                "discover-contract-check",
+                str(DISCOVERY_YAML),
+                "--format",
+                "json",
+                "--output",
+                str(output),
+            ],
+        )
+
+        assert result.exit_code == 0
+        stdout_payload = json.loads(result.stdout)
+        file_payload = json.loads(output.read_text(encoding="utf-8"))
+        assert stdout_payload == file_payload
+        assert stdout_payload["command"] == "discover-contract-check"
+        assert stdout_payload["status"] == "passed"
+        assert stdout_payload["diagnostics"] == []
 
     def test_discover_baseline_help(self) -> None:
         result = runner.invoke(app, ["discover-baseline", "--help"])

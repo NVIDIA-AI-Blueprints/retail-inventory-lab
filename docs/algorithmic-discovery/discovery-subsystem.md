@@ -31,13 +31,11 @@ reintroduces them.
 
 ## Contract Diagnostic Preflight
 
-`inventory-lab discover-contract-check <discovery-yaml>` is the planned
-lightweight preflight for discovery contract drift. Phase 0 defines the
-contract only; implementation belongs to the follow-on runtime phase. The
-preflight is a diagnostic aid for operators and repair agents before long
-discovery runs. It does not replace evaluator evidence, TS2 pass-through
-artifacts, final findings report generation, promotion review, or any existing
-fail-closed validator.
+`inventory-lab discover-contract-check <discovery-yaml>` is the lightweight
+preflight for discovery contract drift. The preflight is a diagnostic aid for
+operators and repair agents before long discovery runs. It does not replace
+evaluator evidence, TS2 pass-through artifacts, final findings report
+generation, promotion review, or any existing fail-closed validator.
 
 Required invocation:
 
@@ -140,7 +138,7 @@ one-off translation paths.
 | OpenCode required prompt and workspace outputs | OpenCode job manifest preparation, prompt artifacts, and controlled workspace setup | `src/inventory_lab/discovery/opencode_harness.py` prelaunch, boundary, output, metadata, redaction, and source-tree validators | `src/inventory_lab/discovery/opencode_contract.py` required/allowed output helpers and `OPENCODE_PROMPT_REQUIRED_TOKENS` | `tests/unit/test_opencode_harness.py` and prompt-contract regressions |
 | TS2 pass-through artifacts | `src/inventory_lab/discovery/selector.py` candidate resolver and `src/inventory_lab/discovery/runner.py` `run_ts2_pass_through()` | final report generation, promotion package status, repair workflow closeout, and operator runbook | `src/inventory_lab/discovery/models.py` `TS2PassThroughResolution`, `TS2PassThroughCandidateResult`, and `TS2PassThroughManifest` | TS2 runner/selector regressions, final-report regressions, and docs drift checks |
 | Final report blocked inputs | `candidate_store.json`, NN study progress, TS2 pass-through manifest/results, candidate score/record artifacts, analysis refs, promotion refs, and redaction audit | `inventory-lab discover-final-report`, unattended repair closeout, and operator interpretation | `src/inventory_lab/discovery/analysis.py` `generate_final_findings_report()` and `src/inventory_lab/discovery/models.py` `FinalFindingsReport` | `tests/regression/test_discovery_analysis.py`, `tests/regression/test_agent_governance_docs.py`, and docs drift checks |
-| Blocked classification diagnostics | final report blockers today; `discover-contract-check` diagnostics after implementation | repair workflow, operators, and future contract-check JSON consumers | this section until the runtime `contract_check` module exists; after implementation the module must import shared owners instead of duplicating literals | `scripts/check_discovery_docs.py`, `tests/regression/test_agent_governance_docs.py`, and future contract-check regressions |
+| Blocked classification diagnostics | final report blockers today plus `discover-contract-check` diagnostics | repair workflow, operators, and future contract-check JSON consumers | `src/inventory_lab/discovery/contract_check.py` diagnostic builders and shared artifact models | `scripts/check_discovery_docs.py`, `tests/regression/test_agent_governance_docs.py`, and contract-check regressions |
 
 ## Candidate Families
 

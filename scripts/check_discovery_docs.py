@@ -32,6 +32,7 @@ REQUIRED_PATHS = [
     "configs/discovery/seeds/hidden_promotion_v1.yaml",
     "configs/networks/test_structure_1/README.md",
     "src/inventory_lab/config/discovery.py",
+    "src/inventory_lab/discovery/contract_check.py",
 ]
 
 REQUIRED_TOKENS = {
@@ -63,6 +64,7 @@ REQUIRED_TOKENS = {
         "discover-contract-check",
         "Contract diagnostic preflight",
         "offline check of README workflow parsing",
+        "--format human|json",
         "does not generate candidates",
         "`missing_or_invalid_field`",
         "`redacted_remediation_hint`",
@@ -95,6 +97,7 @@ REQUIRED_TOKENS = {
         "discover-contract-check",
         "Contract Diagnostic Preflight",
         "stays static and offline",
+        "--format human|json",
         "does not invoke NAT/OpenCode",
         "redacted_remediation_hint",
     ],
@@ -135,7 +138,7 @@ REQUIRED_TOKENS = {
     ],
     ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md": [
         "## Workflow Outcome Contract",
-        "Success is not \"all README commands exited zero.\"",
+        'Success is not "all README commands exited zero."',
         "10 completed TS1 neural-network candidates",
         "TS2 pass-through evidence for every TS1-passing NN candidate",
         "durable final findings report",
@@ -222,10 +225,7 @@ FORBIDDEN_WORKFLOW_DRIFT = {
         "TS2 finalist stress",
     ],
     ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md": [
-        (
-            "If every step in the resolved sequence exits zero in a single attempt, "
-            "go to Step 6."
-        ),
+        ("If every step in the resolved sequence exits zero in a single attempt, go to Step 6."),
         "When the full sequence exits zero in one attempt, report to the user:",
     ],
     ".claude/commands/run-discovery-workflow-and-repair-errors.md": [
