@@ -220,7 +220,7 @@ def test_discovery_workflow_docs_define_revised_10_nn_success_contract() -> None
     assert "`(s,S)` outperformance is a reported" in readme
     assert "`(s,S)` outperformance is a required reported metric" in operations
     assert "TS1 workflow completion is independent of `(s,S)` outperformance" in subsystem
-    assert "Success is not \"all README commands exited zero.\"" in skill
+    assert 'Success is not "all README commands exited zero."' in skill
     assert "Do not launch `terminal-error-fix` for `completed_no_winner`" in skill
     assert "optional_promotion_path_unavailable" in skill
     assert "repair automation continues to" in readme

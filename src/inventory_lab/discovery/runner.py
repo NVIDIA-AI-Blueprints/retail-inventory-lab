@@ -370,9 +370,7 @@ _NN_POLICY_SEARCH_REPRESENTATIONS = frozenset(
 _NN_IMPLEMENTATION_MECHANISMS = frozenset(
     {"opencode_candidate", "trainable_module", "trained_checkpoint"}
 )
-_TRAINED_NN_IMPLEMENTATION_MECHANISMS = frozenset(
-    {"trainable_module", "trained_checkpoint"}
-)
+_TRAINED_NN_IMPLEMENTATION_MECHANISMS = frozenset({"trainable_module", "trained_checkpoint"})
 _NN_SOURCE_KINDS = frozenset({"opencode", "trainable"})
 _TS1_RANKING_GATE_KINDS = frozenset({"ts1_search_ranking", "ts1_validation_ranking"})
 _TS1_SCENARIO = "test_structure_1"
@@ -1908,15 +1906,17 @@ def record_ts2_pass_through_experiment_tree(
             ],
             pareto_vector=_ts2_pareto_vector_from_gate_payloads(gate_payloads),
             scoring_summary=_ts2_scoring_summary_from_gate_payloads(gate_payloads),
-            artifact_paths=_compact_str_paths({
-                "ts1_score": result.ts1_score_path,
-                "ts1_candidate_record": result.ts1_candidate_record_path,
-                "ts2_score": result.ts2_score_path,
-                "ts2_candidate_record": result.ts2_candidate_record_path,
-                "ts2_run_dir": result.ts2_run_dir,
-                "ts2_gate_artifact": result.ts2_gate_artifact_path,
-                "ts2_pass_through_manifest": manifest.artifact_paths.get("manifest"),
-            }),
+            artifact_paths=_compact_str_paths(
+                {
+                    "ts1_score": result.ts1_score_path,
+                    "ts1_candidate_record": result.ts1_candidate_record_path,
+                    "ts2_score": result.ts2_score_path,
+                    "ts2_candidate_record": result.ts2_candidate_record_path,
+                    "ts2_run_dir": result.ts2_run_dir,
+                    "ts2_gate_artifact": result.ts2_gate_artifact_path,
+                    "ts2_pass_through_manifest": manifest.artifact_paths.get("manifest"),
+                }
+            ),
             runtime_sec=result.runtime_sec,
             peak_memory_bytes=result.peak_memory_bytes,
             failure_category=(
@@ -1972,10 +1972,7 @@ def _ts2_gate_exclusion(
     if gate_action_shape_value != _TS2_PASS_THROUGH_ACTION_SHAPE:
         return (
             "ts2_gate_target_mismatch",
-            (
-                "ts2_scaled_stress action shape must be (B, 7740), got "
-                f"{gate_action_shape_value!r}"
-            ),
+            (f"ts2_scaled_stress action shape must be (B, 7740), got {gate_action_shape_value!r}"),
         )
     return None
 
@@ -2110,9 +2107,7 @@ def _ts2_manifest_artifact_ref(
     kind: str,
     node_ids: list[str],
 ) -> TS2PassThroughArtifactRef | None:
-    file_hash = (
-        _file_sha256_for_runner_ref(path) if path.exists() and path.is_file() else None
-    )
+    file_hash = _file_sha256_for_runner_ref(path) if path.exists() and path.is_file() else None
     return TS2PassThroughArtifactRef(
         kind=kind,
         path=_path_for_manifest(run_dir, path),
@@ -3669,9 +3664,7 @@ def _nn_candidate_artifact_evidence(
         )
     try:
         score = DiscoveryScore.model_validate(json.loads(score_path.read_text(encoding="utf-8")))
-        record = CandidateRecord.model_validate(
-            json.loads(record_path.read_text(encoding="utf-8"))
-        )
+        record = CandidateRecord.model_validate(json.loads(record_path.read_text(encoding="utf-8")))
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         return _nn_artifact_evidence(
             node,
@@ -3683,9 +3676,7 @@ def _nn_candidate_artifact_evidence(
 
     baseline_ids = [comparison.baseline_id for comparison in score.baseline_comparisons]
     has_trivial = any(_is_trivial_baseline_id(baseline_id) for baseline_id in baseline_ids)
-    has_configured = any(
-        not _is_trivial_baseline_id(baseline_id) for baseline_id in baseline_ids
-    )
+    has_configured = any(not _is_trivial_baseline_id(baseline_id) for baseline_id in baseline_ids)
     terminal_ts1 = _score_is_ts1_ranking_terminal(score)
     training_artifacts = _training_artifact_paths(record, run_dir=run_dir)
     training_attempted = _training_attempted(record, score)
@@ -3828,9 +3819,7 @@ def _nn_artifact_evidence(
         ),
         action_format=record.action_format if record is not None else node.action_format,
         implementation_mechanism=(
-            record.implementation_mechanism
-            if record is not None
-            else node.implementation_mechanism
+            record.implementation_mechanism if record is not None else node.implementation_mechanism
         ),
         runner_status=node.status,
         score_status=score.status if score is not None else None,
@@ -3845,9 +3834,7 @@ def _nn_artifact_evidence(
         baseline_comparison_ids=baseline_ids or [],
         has_configured_baseline_comparison=has_configured,
         has_trivial_policy_comparison=has_trivial,
-        failure_category=(
-            score.failure_category if score is not None else node.failure_category
-        ),
+        failure_category=(score.failure_category if score is not None else node.failure_category),
         failure_reason=score.failure_reason if score is not None else node.failure_reason,
     )
 
@@ -3903,9 +3890,8 @@ def _training_artifacts_complete(record: CandidateRecord, *, run_dir: Path) -> b
         if path is None or not path.exists():
             return False
     checkpoint_path = _runner_artifact_path(run_dir, record.checkpoint_path)
-    return (
-        checkpoint_path is not None
-        and record.checkpoint_hash == _hash_text_or_file(str(checkpoint_path))
+    return checkpoint_path is not None and record.checkpoint_hash == _hash_text_or_file(
+        str(checkpoint_path)
     )
 
 

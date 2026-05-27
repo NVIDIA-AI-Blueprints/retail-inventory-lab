@@ -46,9 +46,7 @@ _NN_POLICY_SEARCH_REPRESENTATIONS = frozenset(
 _NN_IMPLEMENTATION_MECHANISMS = frozenset(
     {"opencode_candidate", "trainable_module", "trained_checkpoint"}
 )
-_TRAINED_NN_IMPLEMENTATION_MECHANISMS = frozenset(
-    {"trainable_module", "trained_checkpoint"}
-)
+_TRAINED_NN_IMPLEMENTATION_MECHANISMS = frozenset({"trainable_module", "trained_checkpoint"})
 _NN_SOURCE_KINDS = frozenset({"opencode", "trainable"})
 _KPI_METRIC_KEYS = {
     "fill_rate",
@@ -1082,9 +1080,7 @@ def _ts2_score_record_exclusion_reason(
             "missing_ts1_baseline_comparison",
             "TS1 score must include a trivial-policy baseline comparison",
         )
-    if not any(
-        not _is_trivial_baseline_comparison({"baseline_id": item}) for item in baseline_ids
-    ):
+    if not any(not _is_trivial_baseline_comparison({"baseline_id": item}) for item in baseline_ids):
         return (
             "missing_ts1_baseline_comparison",
             "TS1 score must include a configured baseline comparison",
@@ -1160,9 +1156,8 @@ def _ts2_training_artifacts_complete(record: CandidateRecord, *, run_dir: Path) 
         if path is None or not path.exists():
             return False
     checkpoint_path = _resolve_run_artifact_path(run_dir, Path(str(record.checkpoint_path)))
-    return (
-        checkpoint_path is not None
-        and record.checkpoint_hash == _hash_text_or_file(str(checkpoint_path))
+    return checkpoint_path is not None and record.checkpoint_hash == _hash_text_or_file(
+        str(checkpoint_path)
     )
 
 

@@ -496,14 +496,52 @@ def test_final_findings_report_classifies_completed_no_winner_from_artifacts(
         }
         assert comparison_kinds == {"configured_ss", "trivial_policy"}
         assert all(
-            comparison.source_artifact_paths
-            for comparison in candidate.baseline_comparisons
+            comparison.source_artifact_paths for comparison in candidate.baseline_comparisons
         )
         assert all(comparison.source_hashes for comparison in candidate.baseline_comparisons)
     for ref in report.source_artifact_refs:
         path = run_dir / ref.path
         if path.exists() and path.is_file():
             assert ref.hash and len(ref.hash) == 64
+
+
+def test_final_findings_report_fails_closed_on_external_source_ref(
+    tmp_path: Path,
+) -> None:
+    run_dir, config_path = _final_report_run(
+        tmp_path,
+        ts1_status="passed",
+        ts2_status="passed",
+        configured_delta=4.0,
+    )
+    candidate_store_path = run_dir / "candidate_store.json"
+    candidate_store = json.loads(candidate_store_path.read_text(encoding="utf-8"))
+    original_record_path = Path(candidate_store[0]["candidate_record_path"])
+    if not original_record_path.is_absolute():
+        original_record_path = run_dir / original_record_path
+    external_record_path = tmp_path / "external_records" / "candidate_record.json"
+    external_record_path.parent.mkdir()
+    record_payload = json.loads(original_record_path.read_text(encoding="utf-8"))
+    record_payload["prompt_summary"] = f"leaked hidden seed {HIDDEN_SEEDS[0]}"
+    external_record_path.write_text(
+        json.dumps(record_payload, indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    candidate_store[0]["candidate_record_path"] = str(external_record_path)
+    candidate_store_path.write_text(
+        json.dumps(candidate_store, indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+
+    result = generate_final_findings_report(config_path, run_dir)
+
+    assert result.report.classification == "blocked_artifact_contract"
+    assert result.report.redaction_audit.status == "failed"
+    assert {finding["category"] for finding in result.report.redaction_audit.findings} >= {
+        "unscannable_artifact_ref"
+    }
+    assert any(ref.path.startswith("external/") for ref in result.report.source_artifact_refs)
+    assert str(HIDDEN_SEEDS[0]) not in result.report_path.read_text(encoding="utf-8")
 
 
 def test_final_findings_report_classifies_no_ts2_passers(tmp_path: Path) -> None:
@@ -518,9 +556,7 @@ def test_final_findings_report_classifies_no_ts2_passers(tmp_path: Path) -> None
 
     assert result.report.classification == "completed_no_ts2_passers"
     assert result.report.summary["ts2_counts"]["failed"] == 10
-    assert all(
-        candidate.ts2_status["status"] == "failed" for candidate in result.report.candidates
-    )
+    assert all(candidate.ts2_status["status"] == "failed" for candidate in result.report.candidates)
 
 
 def test_final_findings_report_classifies_no_ts1_passers(tmp_path: Path) -> None:
@@ -536,8 +572,7 @@ def test_final_findings_report_classifies_no_ts1_passers(tmp_path: Path) -> None
     assert result.report.classification == "completed_no_ts1_passers"
     assert result.report.summary["ts1_passing_candidates"] == []
     assert all(
-        candidate.ts2_status["status"] == "not_attempted"
-        for candidate in result.report.candidates
+        candidate.ts2_status["status"] == "not_attempted" for candidate in result.report.candidates
     )
 
 
@@ -546,9 +581,7 @@ def test_final_findings_report_classifies_blocked_artifact_contract(
 ) -> None:
     run_dir = _analysis_run(tmp_path)
     config_path = Path(
-        json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))[
-            "discovery_config"
-        ]
+        json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))["discovery_config"]
     )
 
     result = generate_final_findings_report(config_path, run_dir)

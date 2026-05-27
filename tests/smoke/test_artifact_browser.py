@@ -230,9 +230,7 @@ def _champion_review_payload(
     )
     risks = ["Human review is required before merge or policy promotion."]
     if ts1_risk_label:
-        risks.append(
-            "TS1 readiness has human acceptance for representation-ranking review."
-        )
+        risks.append("TS1 readiness has human acceptance for representation-ranking review.")
     return {
         "schema_version": 1,
         "status": "needs_human_review" if held_out and baselines else "blocked",

@@ -652,9 +652,7 @@ def _candidate_final_finding(
         ),
         action_format=record.action_format if record is not None else node.action_format,
         implementation_mechanism=(
-            record.implementation_mechanism
-            if record is not None
-            else node.implementation_mechanism
+            record.implementation_mechanism if record is not None else node.implementation_mechanism
         ),
         lineage=lineage,
         training_status=_final_report_training_status(record),
@@ -964,8 +962,7 @@ def _final_report_promotion_status(
         return FinalReportPromotionPackageStatus(
             status="not_applicable",
             reason=(
-                "No candidate had configured-baseline outperformance requiring "
-                "promotion packaging."
+                "No candidate had configured-baseline outperformance requiring promotion packaging."
             ),
         )
     from inventory_lab.discovery.promotion import load_champion_promotion_artifact
@@ -1136,9 +1133,7 @@ def _node_has_ts1_passed_score(run_dir: Path, node: RunnerNode) -> bool:
     except (OSError, json.JSONDecodeError):
         return False
     return bool(
-        score is not None
-        and score.status == "passed"
-        and score.scenario == "test_structure_1"
+        score is not None and score.status == "passed" and score.scenario == "test_structure_1"
     )
 
 
@@ -1154,7 +1149,19 @@ def _build_final_report_redaction_audit(
     findings: list[dict[str, Any]] = []
     scanned: list[str] = []
     for ref in source_refs:
-        path = run_dir / ref.path
+        path = _final_report_redaction_scan_path(run_dir, ref)
+        if path is None:
+            hidden_seed_absent = False
+            credentials_absent = False
+            hidden_stress_absent = False
+            findings.append(
+                {
+                    "path": ref.path,
+                    "category": "unscannable_artifact_ref",
+                    "message": "source artifact reference is outside the run directory",
+                }
+            )
+            continue
         if not path.exists() or not path.is_file():
             continue
         scanned.append(ref.path)
@@ -1216,6 +1223,15 @@ def _build_final_report_redaction_audit(
         scanned_artifact_paths=sorted(dict.fromkeys(scanned)),
         findings=findings,
     )
+
+
+def _final_report_redaction_scan_path(
+    run_dir: Path,
+    ref: FinalReportArtifactRef,
+) -> Path | None:
+    if ref.path.startswith(("external/", "invalid_artifact_ref/")):
+        return None
+    return run_dir / ref.path
 
 
 def _report_blocker(kind: str, category: str, message: str, artifact_path: str) -> dict[str, Any]:
@@ -1443,7 +1459,6 @@ def _render_final_findings_markdown(report: FinalFindingsReport) -> str:
     )
     lines.append("")
     return "\n".join(lines)
-
 
 
 def _write_analysis_artifacts_for_mock(

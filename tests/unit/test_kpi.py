@@ -379,8 +379,7 @@ class TestCostKpis:
         torch.testing.assert_close(kpis["cumulative_lost_sales_by_node_sku"], expected_lost)
         assert kpis["total_cost"].data_ptr() != state.cumulative_cost.data_ptr()
         assert (
-            kpis["cost_by_component"].data_ptr()
-            != state.cumulative_costs_by_component.data_ptr()
+            kpis["cost_by_component"].data_ptr() != state.cumulative_costs_by_component.data_ptr()
         )
 
 

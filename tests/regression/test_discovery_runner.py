@@ -1350,9 +1350,7 @@ def test_nn_study_progress_counts_only_completed_neural_artifacts(tmp_path: Path
     assert progress.failed_attempt_count == 1
     assert progress.attempted_failed_node_ids == [failed_training.node_id]
 
-    completed_evidence = [
-        item for item in progress.candidates if item.count_status == "completed"
-    ]
+    completed_evidence = [item for item in progress.candidates if item.count_status == "completed"]
     assert len(completed_evidence) == 10
     assert all(item.has_configured_baseline_comparison for item in completed_evidence)
     assert all(item.has_trivial_policy_comparison for item in completed_evidence)
@@ -1567,9 +1565,7 @@ def test_ts2_pass_through_runs_selected_candidates_and_persists_manifest(
     assert result.ts2_gate_artifact_path == "ts2_stress/candidate_a/gates/ts2_scaled_stress.json"
     assert (run_dir / "ts2_stress" / "candidate_a" / "ts2_pass_through_result.json").exists()
     manifest_payload = json.loads(
-        (run_dir / "ts2_stress" / "ts2_pass_through_manifest.json").read_text(
-            encoding="utf-8"
-        )
+        (run_dir / "ts2_stress" / "ts2_pass_through_manifest.json").read_text(encoding="utf-8")
     )
     assert manifest_payload["redaction_audit"]["hidden_promotion_seed_ids_visible"] is False
     tree = json.loads((run_dir / "experiment_tree.json").read_text(encoding="utf-8"))
@@ -1672,9 +1668,7 @@ def test_ts2_pass_through_rejects_hidden_seed_leaks_before_writing_results(
         )
 
     assert not (run_dir / "ts2_stress" / "ts2_pass_through_resolution.json").exists()
-    assert not (
-        run_dir / "ts2_stress" / "candidate_2101" / "ts2_pass_through_result.json"
-    ).exists()
+    assert not (run_dir / "ts2_stress" / "candidate_2101" / "ts2_pass_through_result.json").exists()
 
 
 class _TS2PassThroughFakeEvaluator:
@@ -1888,10 +1882,15 @@ def _write_progress_node(
         in {"trainable_module", "trained_checkpoint", "action_scale_probe"}
         else "simulator_action"
     )
-    family = "trainable_policy" if implementation_mechanism in {
-        "trainable_module",
-        "trained_checkpoint",
-    } else "direct_policy"
+    family = (
+        "trainable_policy"
+        if implementation_mechanism
+        in {
+            "trainable_module",
+            "trained_checkpoint",
+        }
+        else "direct_policy"
+    )
     artifact_paths = {"score": str(score_path), "run_dir": str(score_dir)}
     training_config_snapshot: str | None = None
     training_config_hash: str | None = None
@@ -1976,9 +1975,7 @@ def _write_progress_node(
         mutation_scope=["candidate_policy", "candidate_config", "training_config"],
         budgets=CandidateBudgets(timeout_sec=5, memory_bytes=-1, device="cpu"),
         model_class=(
-            "inventory_lab.policies.mlp_policy.MLPPolicy"
-            if family == "trainable_policy"
-            else None
+            "inventory_lab.policies.mlp_policy.MLPPolicy" if family == "trainable_policy" else None
         ),
         training_config_snapshot=training_config_snapshot,
         training_config_hash=training_config_hash,

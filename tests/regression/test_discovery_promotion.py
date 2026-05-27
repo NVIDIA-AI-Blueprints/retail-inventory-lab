@@ -281,9 +281,7 @@ def test_final_findings_report_reports_blocked_promotion_package_status(
         nat_executor=_NoStartNatExecutor(),
     )
     config_path = Path(
-        json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))[
-            "discovery_config"
-        ]
+        json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))["discovery_config"]
     )
 
     result = generate_final_findings_report(config_path, run_dir)
@@ -291,9 +289,10 @@ def test_final_findings_report_reports_blocked_promotion_package_status(
     assert package.artifact.status == "blocked"
     assert result.report.promotion_package.status == "blocked"
     assert result.report.promotion_package.candidate_node_id == candidate_id
-    assert {
-        ref.kind for ref in result.report.promotion_package.artifact_refs
-    } >= {"champion_review", "champion_pr"}
+    assert {ref.kind for ref in result.report.promotion_package.artifact_refs} >= {
+        "champion_review",
+        "champion_pr",
+    }
 
 
 def test_pre_contract_champion_review_is_quarantined_on_load(tmp_path: Path) -> None:
