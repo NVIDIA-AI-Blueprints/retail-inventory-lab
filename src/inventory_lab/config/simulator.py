@@ -180,6 +180,8 @@ def resolve_device(device: str) -> str:
             f"Device '{device}' requested but CUDA is not available. "
             f"Use 'cpu' or ensure CUDA drivers are installed."
         )
+    if device == "cuda":
+        return f"cuda:{torch.cuda.current_device()}"
     if ":" in device:
         ordinal = int(device.split(":")[1])
         count = torch.cuda.device_count()

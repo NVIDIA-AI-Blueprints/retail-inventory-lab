@@ -671,6 +671,17 @@ class TestResolveDevice:
     def test_cuda_0_valid(self) -> None:
         assert resolve_device("cuda:0") == "cuda:0"
 
+    def test_cuda_alias_canonicalizes_to_current_device(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import torch
+
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+        monkeypatch.setattr(torch.cuda, "current_device", lambda: 2)
+
+        assert resolve_device("cuda") == "cuda:2"
+
     def test_invalid_ordinal_raises(self) -> None:
         import torch
 

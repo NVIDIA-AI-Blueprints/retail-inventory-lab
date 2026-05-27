@@ -29,6 +29,99 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-27 - Compute-aware training launcher (scripts/train.sh)</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added <code>scripts/train.sh</code> as
+            the canonical entry point for <code>inventory-lab train</code>. It
+            reads <code>configs/runtime/compute.yaml</code> and dispatches to
+            single-process <code>inventory-lab train</code> for
+            <code>cpu</code>, <code>cuda:N</code>, or <code>cuda</code> with one
+            visible GPU; and to <code>uv run torchrun --standalone
+            --nproc_per_node=$G -m inventory_lab.cli train</code> for
+            <code>cuda</code> with <code>G &gt; 1</code> visible GPUs. README
+            "Train Neural Policies" now points at the launcher and keeps the
+            direct <code>inventory-lab train</code> and <code>torchrun</code>
+            commands as documented manual overrides.
+          </li>
+          <li>
+            <strong>Changes:</strong> New <code>scripts/train.sh</code>
+            (executable bash, supports <code>--dry-run</code>); README "Train
+            Neural Policies" rewritten with a dispatch table and updated
+            examples; explicit note that the launcher does not cover
+            <code>discover-trainable-checkpoint</code>, which remains
+            single-rank by contract per
+            <code>src/inventory_lab/discovery/trainable_checkpoint.py</code>
+            (<code>num_training_ranks: 1</code>,
+            <code>distributed_training: False</code>).
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Under multi-GPU dispatch the launcher
+            errors if the experiment's simulator config basename does not
+            contain <code>multigpu</code>, rather than auto-swapping the
+            experiment file. This preserves the
+            <em>configuration and manifests define runs</em> rule
+            (<code>docs/agent_governance.md</code> rule 5) and avoids silently
+            shrinking per-rank workload to <code>num_envs / G</code> when a
+            single-GPU experiment is launched under DDP. The basename check is
+            a heuristic on the existing
+            <code>configs/simulator/*_multigpu*.yaml</code> naming convention;
+            new multi-rank simulator configs must follow that convention or
+            the launcher will refuse them.
+          </li>
+          <li>
+            <strong>Validation:</strong> <code>bash -n scripts/train.sh</code>
+            and <code>--dry-run</code> exercises across all four dispatch
+            branches (cpu, cuda:N, cuda+multi-GPU experiment, cuda+single-GPU
+            experiment), plus an unrecognized-device negative case. Forwarded
+            extra args (e.g. <code>--resume-from</code>) confirmed to flow
+            through to the underlying entry point. No code paths in
+            <code>inventory_lab</code> changed; CLI contract for
+            <code>inventory-lab train</code> and <code>inventory_lab.cli</code>
+            is unchanged.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> If discovery's trainable-checkpoint
+            stage needs DDP training in the future, the contract change must
+            land in <code>trainable_checkpoint.py</code> (lift the hard-coded
+            <code>num_training_ranks: 1</code> and
+            <code>distributed_training: False</code>), propagate through any
+            consumers of those manifest fields, and update tests &mdash; this
+            launcher must not be wrapped around discovery commands until that
+            work happens.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-27 - CUDA device alias canonicalization</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Runtime device validation now resolves
+            the generic <code>cuda</code> selector to the active concrete CUDA
+            ordinal before simulator, discovery, and candidate-review code build
+            tensors or compare devices.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated <code>resolve_device()</code> and
+            added a unit regression covering <code>cuda</code> alias
+            canonicalization without requiring real CUDA hardware.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Artifacts from generic CUDA runs record
+            the concrete runtime device such as <code>cuda:0</code>; explicit
+            <code>cpu</code> and <code>cuda:N</code> requests remain unchanged.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted regression, exact failed
+            discovery review command, collection, and ruff gates were run for
+            this repair.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-27 - README discovery workflow anchors</h2>
         <ul>
           <li>

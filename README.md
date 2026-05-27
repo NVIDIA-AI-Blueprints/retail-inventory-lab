@@ -171,25 +171,69 @@ MLP policy. Discovery work may compare `centralized_mlp`, `decentralized_mlp`,
 and `gnn_policy` representations, but these policies still decode to the same
 simulator action tensor shape `(B, |F|)`.
 
+`scripts/train.sh` is the canonical launcher. It reads
+`configs/runtime/compute.yaml` and dispatches the right runner based on the
+configured compute device:
+
+| `compute.device` | Visible GPUs | Dispatch |
+| --- | --- | --- |
+| `cpu` | n/a | single-process `inventory-lab train` (CPU) |
+| `cuda:N` | n/a | single-process `inventory-lab train` pinned to GPU `N` |
+| `cuda` | 1 | single-process `inventory-lab train` on the visible GPU |
+| `cuda` | G > 1 | `torchrun --standalone --nproc_per_node=G -m inventory_lab.cli train` |
+
+Under multi-GPU dispatch the launcher additionally requires the experiment's
+simulator config basename to contain `multigpu`. Single-GPU simulator configs
+size `num_envs` for one rank, so running them under `torchrun
+--nproc_per_node=G` would silently shard the per-rank workload to 1/G of the
+documented value. The launcher refuses that fallback and points at the
+matching `*_multigpu_*_experiment.yaml`. To run on one specific GPU instead,
+set `device: cuda:N` in [`configs/runtime/compute.yaml`](configs/runtime/compute.yaml).
+
 ```bash
 # Validate config before GPU allocation.
 uv run inventory-lab validate configs/experiments/baseline_experiment.yaml
 
-# Run PPO training.
-uv run inventory-lab train configs/experiments/baseline_experiment.yaml
+# Compute-aware launch (CPU, 1-GPU, or all-GPU DDP based on compute.yaml).
+scripts/train.sh configs/experiments/baseline_experiment.yaml
 
-# Resume from a run directory or checkpoint.
-uv run inventory-lab train configs/experiments/ts1_experiment.yaml \
-  --resume-from runs/my_run
+# Multi-GPU run: requires compute.device=cuda and a *_multigpu_*_experiment.yaml.
+scripts/train.sh configs/experiments/ts1_multigpu_fast_experiment.yaml
 
-# Single-node DDP across G GPUs.
+# Forwarded args (e.g. resume) work the same way.
+scripts/train.sh configs/experiments/ts1_experiment.yaml --resume-from runs/my_run
+
+# Preview the dispatch without launching anything.
+scripts/train.sh --dry-run configs/experiments/ts1_multigpu_fast_experiment.yaml
+```
+
+The launcher is a thin dispatcher; the underlying entry points remain the
+authoritative commands and can still be invoked directly when you need to
+override the dispatcher's choice (e.g. a multi-node `torchrun` per
+[`docs/multi_node.md`](docs/multi_node.md), or pinning a non-default
+`nproc_per_node`):
+
+```bash
+# Manual single-node DDP across G GPUs (used by the launcher under device: cuda
+# with G > 1; also useful when you want a specific G).
 uv run torchrun --standalone --nproc_per_node=G -m inventory_lab.cli train \
-  configs/experiments/ts1_experiment.yaml
+  configs/experiments/ts1_multigpu_fast_experiment.yaml
+
+# Direct single-process invocation (used by the launcher under device: cpu,
+# device: cuda:N, or device: cuda with one visible GPU).
+uv run inventory-lab train configs/experiments/baseline_experiment.yaml
 ```
 
 Training outputs include checkpoints, manifests, TensorBoard logs, and MLflow
 runs. Training metrics are useful diagnostics, but policy claims should be based
 on evaluator rollouts and baseline comparisons, not loss curves alone.
+
+> Discovery's trainable-checkpoint stage (`inventory-lab
+> discover-trainable-checkpoint`) is single-rank by contract today —
+> `src/inventory_lab/discovery/trainable_checkpoint.py` records
+> `num_training_ranks: 1` and `distributed_training: False`. `scripts/train.sh`
+> covers the standalone training path only; do not wrap discovery commands
+> with it.
 
 ## Evaluate Policies
 
