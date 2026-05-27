@@ -58,6 +58,9 @@ from .models import (
     ContractCheckSummary,
     ContractDiagnosticClassificationImpact,
     ContractDiagnosticSeverity,
+    contract_diagnostic,
+    redact_contract_diagnostic,
+    redact_contract_diagnostic_text,
 )
 from .opencode_contract import missing_opencode_prompt_contract_tokens
 from .prompts import (
@@ -239,12 +242,18 @@ def run_discovery_contract_check(
     )
     _check_optional_run_dir(run_dir, diagnostics=diagnostics)
 
+    hidden_seed_ids = _hidden_seed_ids_from_raw_config(config_path, raw_config)
+    diagnostics = _redact_contract_check_diagnostics(
+        diagnostics,
+        hidden_seed_ids=hidden_seed_ids,
+    )
     summary = _build_summary(diagnostics)
     status = "failed" if summary.error_count else "passed"
     redaction = _redaction_for_report(
         config_path=config_path,
         raw_config=raw_config,
         diagnostics=diagnostics,
+        hidden_seed_ids=hidden_seed_ids,
         run_dir=run_dir,
     )
     return ContractCheckReport(
@@ -288,8 +297,12 @@ def report_to_human(report: ContractCheckReport) -> str:
         lines.append(
             "- "
             f"{diagnostic.code} [{diagnostic.severity}] "
-            f"{diagnostic.owning_contract} "
-            f"{diagnostic.path_or_command}: "
+            f"field={diagnostic.missing_or_invalid_field or 'n/a'} "
+            f"producer={diagnostic.producer} "
+            f"consumer={diagnostic.consumer} "
+            f"owner={diagnostic.owner} "
+            f"contract={diagnostic.owning_contract} "
+            f"path={diagnostic.path_or_command}: "
             f"{diagnostic.redacted_remediation_hint}"
         )
     return "\n".join(lines)
@@ -1354,9 +1367,11 @@ def _redaction_for_report(
     config_path: Path,
     raw_config: Mapping[str, Any] | None,
     diagnostics: Sequence[ContractCheckDiagnostic],
+    hidden_seed_ids: Sequence[int] | None = None,
     run_dir: Path | None,
 ) -> ContractCheckRedaction:
-    hidden_seed_ids = _hidden_seed_ids_from_raw_config(config_path, raw_config)
+    del raw_config
+    resolved_hidden_seed_ids = list(hidden_seed_ids or [])
     payload = {
         "config_path": _safe_path(config_path),
         "run_dir": _safe_path(run_dir) if run_dir is not None else None,
@@ -1364,10 +1379,28 @@ def _redaction_for_report(
     }
     rendered = json.dumps(payload, sort_keys=True, default=str)
     return ContractCheckRedaction(
-        hidden_seed_ids_absent=not any(str(seed_id) in rendered for seed_id in hidden_seed_ids),
+        hidden_seed_ids_absent=not any(
+            str(seed_id) in rendered for seed_id in resolved_hidden_seed_ids
+        ),
         hidden_stress_details_absent=True,
         credentials_absent=not _contains_obvious_credential_value(rendered),
     )
+
+
+def _redact_contract_check_diagnostics(
+    diagnostics: Sequence[ContractCheckDiagnostic],
+    *,
+    hidden_seed_ids: Sequence[int],
+) -> list[ContractCheckDiagnostic]:
+    return [
+        ContractCheckDiagnostic.model_validate(
+            redact_contract_diagnostic(
+                diagnostic,
+                hidden_seed_ids=[int(seed_id) for seed_id in hidden_seed_ids],
+            ).model_dump(mode="json")
+        )
+        for diagnostic in diagnostics
+    ]
 
 
 def _hidden_seed_ids_from_raw_config(
@@ -1419,7 +1452,7 @@ def _validation_field_summary(exc: ValidationError) -> str:
 def _safe_path(path: Path | None) -> str:
     if path is None:
         return ""
-    return path.as_posix()
+    return redact_contract_diagnostic_text(path.as_posix())
 
 
 def _truncate_command(command: str) -> str:
@@ -1464,16 +1497,18 @@ def _diagnostic(
     else:
         resolved_impact = "none"
     return ContractCheckDiagnostic(
-        code=code,
-        severity=severity,
-        classification_impact=resolved_impact,
-        missing_or_invalid_field=field,
-        producer=producer,
-        consumer=consumer,
-        owner=owner,
-        owning_contract=owning_contract,
-        path_or_command=path_or_command,
-        redacted_remediation_hint=hint,
+        **contract_diagnostic(
+            code=code,
+            severity=severity,
+            classification_impact=resolved_impact,
+            missing_or_invalid_field=field,
+            producer=producer,
+            consumer=consumer,
+            owner=owner,
+            owning_contract=owning_contract,
+            path_or_command=path_or_command,
+            redacted_remediation_hint=hint,
+        ).model_dump(mode="json")
     )
 
 

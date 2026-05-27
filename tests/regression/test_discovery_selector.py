@@ -63,6 +63,13 @@ def test_ts2_pass_through_resolver_selects_artifact_backed_ts1_passing_nn(
     assert selected[0].baseline_comparison_ids == ["ss_policy_ts1", "trivial_no_order"]
     assert excluded[0].node_id == "candidate_missing_score"
     assert excluded[0].exclusion_reason == "missing_score_artifact"
+    diagnostic = excluded[0].diagnostics[0]
+    assert diagnostic.missing_or_invalid_field == "candidate_store[].score_path"
+    assert diagnostic.producer == "discover-evaluate TS1 score artifact"
+    assert diagnostic.consumer == "inventory-lab discover-ts2-pass-through"
+    assert diagnostic.owner == "TS2 pass-through artifact contract"
+    assert diagnostic.classification_impact == "blocked_artifact_contract"
+    assert diagnostic.path_or_command.endswith("evaluations/candidate_missing_score/score.json")
 
 
 def test_ts2_pass_through_resolver_excludes_non_terminal_ts1_score(tmp_path: Path) -> None:
@@ -96,6 +103,40 @@ def test_ts2_pass_through_resolver_excludes_non_terminal_ts1_score(tmp_path: Pat
     assert resolution.selected_count == 0
     assert resolution.excluded_count == 1
     assert resolution.candidates[0].exclusion_reason == "non_ts1_terminal_score"
+    assert resolution.candidates[0].diagnostics[0].missing_or_invalid_field == (
+        "DiscoveryScore.gates.ts1_search_ranking"
+    )
+
+
+def test_ts2_pass_through_resolver_distinguishes_candidate_ineligibility(
+    tmp_path: Path,
+) -> None:
+    candidate_path = tmp_path / "candidates" / "candidate_a.py"
+    candidate_path.parent.mkdir(parents=True)
+    candidate_path.write_text("# candidate snapshot\n", encoding="utf-8")
+    score_path = tmp_path / "evaluations" / "candidate_a" / "score.json"
+    record_path = tmp_path / "evaluations" / "candidate_a" / "candidate_record.json"
+    score_path.parent.mkdir(parents=True)
+    _write_score(score_path, candidate_id="eval_candidate_a", status="failed")
+    _write_record(record_path, candidate_id="eval_candidate_a")
+    _write_candidate_store(
+        tmp_path,
+        [
+            _candidate_node(
+                "candidate_a",
+                candidate_ref="candidates/candidate_a.py",
+                score_path="evaluations/candidate_a/score.json",
+                candidate_record_path="evaluations/candidate_a/candidate_record.json",
+            )
+        ],
+    )
+
+    resolution = resolve_ts2_pass_through_candidates(tmp_path)
+
+    candidate = resolution.candidates[0]
+    assert candidate.exclusion_reason == "non_passing_ts1_score"
+    assert candidate.diagnostics[0].classification_impact == "none"
+    assert candidate.diagnostics[0].redacted_remediation_hint.startswith("Candidate did not pass")
 
 
 def _candidate_node(

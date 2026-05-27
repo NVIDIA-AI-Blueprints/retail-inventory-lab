@@ -29,6 +29,43 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-27 - Phase 3 actionable blocked diagnostics</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added a shared redacted contract
+            diagnostic model so preflight checks, TS2 pass-through resolution,
+            10-NN progress evidence, and final-report blocked classifications
+            use the same producer, consumer, owner, field, path, impact, and
+            remediation vocabulary.
+          </li>
+          <li>
+            <strong>Changes:</strong> Persisted structured diagnostics in TS2
+            pass-through results and final findings reports, surfaced concise
+            diagnostic summaries in CLI output, and expanded regressions for
+            exact missing-field reporting and redaction of hidden seed, hidden
+            stress, credential-like, and raw trace details.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept diagnostics explanatory only. The
+            phase did not change evaluator scoring, candidate eligibility,
+            promotion authority, final ranking, simulator behavior, graph/config
+            semantics, demand, lead time, reward, cost, KPI, rollout, or seed
+            behavior.
+          </li>
+          <li>
+            <strong>Validation:</strong> Passed the Phase 3 targeted analysis,
+            selector, runner, contract-check, and OpenCode redaction regression
+            commands, plus pytest collection and repository ruff checks. Parent
+            closeout also reran the non-GPU suite after aligning synthetic
+            OpenCode prompt fixtures with the shared
+            <code>expected_outputs.required_metadata_fields</code> token from
+            Phase 2.
+          </li>
+          <li><strong>Follow-up:</strong> Phase 4 should wire these diagnostics into the operator workflow and repair skills.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-27 - Phase 2 shared discovery contract constants</h2>
         <ul>
           <li>

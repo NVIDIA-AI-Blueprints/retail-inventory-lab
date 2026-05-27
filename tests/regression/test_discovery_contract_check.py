@@ -17,6 +17,7 @@ from inventory_lab.discovery.constants import (
 )
 from inventory_lab.discovery.contract_check import (
     report_exit_code,
+    report_to_human,
     report_to_json,
     run_discovery_contract_check,
 )
@@ -61,6 +62,22 @@ def test_json_report_has_stable_repair_fields_for_config_drift(tmp_path: Path) -
     assert diagnostic["owning_contract"]
     assert diagnostic["path_or_command"]
     assert diagnostic["redacted_remediation_hint"]
+    human = report_to_human(run_discovery_contract_check(config_path))
+    assert "field=workflow.target_nn_candidates" in human
+    assert "producer=" in human
+    assert "consumer=" in human
+    assert "owner=" in human
+
+
+def test_contract_check_redacts_credential_like_diagnostic_payload(tmp_path: Path) -> None:
+    credential_like_run_dir = tmp_path / "nvapi-secret-token-1234567890"
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG, run_dir=credential_like_run_dir)
+    payload = report_to_json(report)
+
+    assert report.redaction.credentials_absent is True
+    assert "nvapi-secret-token-1234567890" not in payload
+    assert "[REDACTED_CREDENTIAL]" in payload
 
 
 def test_contract_check_reports_shared_constant_owners() -> None:

@@ -59,6 +59,37 @@ class ContractCheckOutput(StrEnum):
     json = "json"
 
 
+def _diagnostic_line(diagnostic: object) -> str:
+    missing = getattr(diagnostic, "missing_or_invalid_field", None) or "n/a"
+    return (
+        f"{getattr(diagnostic, 'code', 'UNKNOWN')} "
+        f"[{getattr(diagnostic, 'severity', 'unknown')}] "
+        f"field={missing} "
+        f"producer={getattr(diagnostic, 'producer', 'unknown')} "
+        f"consumer={getattr(diagnostic, 'consumer', 'unknown')} "
+        f"owner={getattr(diagnostic, 'owner', 'unknown')} "
+        f"path={getattr(diagnostic, 'path_or_command', 'unknown')}: "
+        f"{getattr(diagnostic, 'redacted_remediation_hint', '')}"
+    )
+
+
+def _print_diagnostic_summaries(
+    diagnostics: list[object],
+    *,
+    detail_path: Path | str | None,
+    max_items: int = 5,
+) -> None:
+    if not diagnostics:
+        return
+    console.print("[yellow]Diagnostics:[/yellow]")
+    for diagnostic in diagnostics[:max_items]:
+        console.print(f"- {_diagnostic_line(diagnostic)}")
+    if len(diagnostics) > max_items:
+        console.print(f"- ... {len(diagnostics) - max_items} more diagnostics")
+    if detail_path is not None:
+        console.print(f"Full diagnostic JSON: {detail_path}")
+
+
 # ---------------------------------------------------------------------------
 # Reusable Annotated types (avoids B008 by not calling typer.* in defaults)
 # ---------------------------------------------------------------------------
@@ -413,6 +444,8 @@ def discover_contract_check(
             console.out(json_report)
         else:
             console.out(report_to_human(report))
+            if output is not None:
+                console.out(f"JSON report: {output}")
         raise typer.Exit(code=report_exit_code(report))
     except typer.Exit:
         raise
@@ -1157,6 +1190,17 @@ def discover_ts2_pass_through(
             f"{manifest.counts['excluded']} excluded"
         )
         console.print(f"Manifest: {manifest.artifact_paths['manifest']}")
+        excluded_diagnostics = [
+            diagnostic
+            for result in manifest.candidate_results
+            if result.status == "excluded"
+            for diagnostic in result.diagnostics
+        ]
+        if excluded_diagnostics:
+            _print_diagnostic_summaries(
+                excluded_diagnostics,
+                detail_path=manifest.artifact_paths["manifest"],
+            )
     except Exception as exc:
         _exit_with_error("[red]TS2 pass-through failed:[/red]", exc, verbose=verbose)
 
@@ -1381,6 +1425,11 @@ def discover_final_report(
         console.print(f"Markdown report: {result.markdown_path}")
         console.print(f"Classification: {result.report.classification}")
         console.print(f"Promotion package status: {result.report.promotion_package.status}")
+        if result.report.classification in {"blocked_environment", "blocked_artifact_contract"}:
+            _print_diagnostic_summaries(
+                list(result.report.diagnostics),
+                detail_path=result.report_path,
+            )
     except Exception as exc:
         _exit_with_error("[red]Final findings report failed:[/red]", exc, verbose=verbose)
 

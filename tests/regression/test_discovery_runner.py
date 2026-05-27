@@ -1648,6 +1648,13 @@ def test_ts2_pass_through_records_typed_gate_exclusion_without_evaluator(
     )
     result_payload = json.loads(result_path.read_text(encoding="utf-8"))
     assert result_payload["exclusion_reason"] == "ts2_gate_not_configured"
+    diagnostic = result_payload["diagnostics"][0]
+    assert diagnostic["missing_or_invalid_field"] == f"gates.{TS2_PASS_THROUGH_GATE_NAME}"
+    assert diagnostic["producer"] == "configs/discovery/baseline.yaml"
+    assert diagnostic["consumer"] == "inventory-lab discover-ts2-pass-through"
+    assert diagnostic["owner"] == "TS2 pass-through gate contract"
+    assert diagnostic["classification_impact"] == "blocked_artifact_contract"
+    assert diagnostic["path_or_command"] == TS2_PASS_THROUGH_GATE_NAME
     summary = json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))
     assert summary["ts2_pass_through"]["counts"]["excluded"] == 1
     _assert_no_hidden_seed_leaks(summary)

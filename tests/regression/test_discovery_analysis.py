@@ -551,6 +551,10 @@ def test_final_findings_report_fails_closed_on_external_source_ref(
     assert {finding["category"] for finding in result.report.redaction_audit.findings} >= {
         "unscannable_artifact_ref"
     }
+    assert all(
+        str(HIDDEN_SEEDS[0]) not in item.model_dump_json()
+        for item in result.report.diagnostics
+    )
     assert any(ref.path.startswith("external/") for ref in result.report.source_artifact_refs)
     assert str(HIDDEN_SEEDS[0]) not in result.report_path.read_text(encoding="utf-8")
 
@@ -602,6 +606,17 @@ def test_final_findings_report_classifies_blocked_artifact_contract(
     assert {blocker["category"] for blocker in result.report.blockers} >= {
         "missing_candidate_store"
     }
+    diagnostic = next(
+        item
+        for item in result.report.diagnostics
+        if item.code == "FINAL_REPORT_MISSING_CANDIDATE_STORE"
+    )
+    assert diagnostic.missing_or_invalid_field == "candidate_store.json"
+    assert diagnostic.producer == "discover-run candidate store and NN progress resolver"
+    assert diagnostic.consumer == "inventory-lab discover-final-report"
+    assert diagnostic.owner == "Final report candidate store contract"
+    assert diagnostic.classification_impact == "blocked_artifact_contract"
+    assert diagnostic.path_or_command == "candidate_store.json"
 
 
 def _final_report_run(

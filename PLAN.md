@@ -2,15 +2,15 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 3 - Actionable Blocked Contract Diagnostics
+**Current Phase:** Phase 4 - Workflow Skill And Operator Integration
 
 **Status:** pending
 
-**Next Phase:** Phase 4 - Workflow Skill And Operator Integration
+**Next Phase:** Phase 5 - End-To-End Contract Validation
 
 **Approval Gate:** Waiting for parent implement-whole-plan coordinator checkpoint
-or explicit human approval before starting actionable blocked contract
-diagnostics.
+or explicit human approval before starting workflow skill and operator
+integration.
 
 This roadmap replaces the completed 10-NN discovery workflow implementation
 roadmap. Completed phase bodies from that roadmap have been removed. The active
@@ -401,7 +401,7 @@ uv run python -m pytest tests/regression/test_discovery_runner.py tests/regressi
 the exact missing field, producer, consumer, and owning contract in CLI and
 artifact output.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

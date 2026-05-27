@@ -7,10 +7,11 @@ transition, reward, cost, feasibility, or KPI semantics.
 
 from __future__ import annotations
 
+import re
 from pathlib import PurePosixPath
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .constants import (
     OPENCODE_REQUIRED_CODING_PROFILE,
@@ -152,6 +153,24 @@ _BASELINE_RANKING_GATE_KINDS = frozenset(
         "champion_bakeoff",
     }
 )
+_DIAGNOSTIC_CREDENTIAL_PATTERNS = (
+    re.compile(
+        r"(?i)\b(api[_-]?key|token|secret|password|credential)\s*[:=]\s*"
+        r"['\"]?([A-Za-z0-9_./+=:-]{8,})"
+    ),
+    re.compile(r"(?i)\bauthorization\s*[:=]\s*bearer\s+[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{12,}"),
+    re.compile(r"\bnvapi-[A-Za-z0-9_-]{8,}"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{12,}"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+)
+_DIAGNOSTIC_HIDDEN_PATH_PATTERN = re.compile(
+    r"(?i)\b(hidden_(?:promotion|stress))[/\\][^\s,'\"`)}\]]+"
+)
+_DIAGNOSTIC_CREDENTIAL_TOKEN = "[REDACTED_CREDENTIAL]"
+_DIAGNOSTIC_HIDDEN_DETAIL_TOKEN = "[REDACTED_HIDDEN_DETAIL]"
+_DIAGNOSTIC_HIDDEN_SEED_TOKEN = "[REDACTED_HIDDEN_SEED]"
 
 
 def _non_empty_text(value: str) -> str:
@@ -180,6 +199,34 @@ def _relative_artifact_path(value: str, field_name: str) -> None:
     path = PurePosixPath(value)
     if path.is_absolute() or ".." in path.parts:
         raise ValueError(f"{field_name} must be a relative artifact path")
+
+
+def _redact_diagnostic_text(value: str, hidden_seed_ids: list[int] | None = None) -> str:
+    redacted = str(value)
+    for pattern in _DIAGNOSTIC_CREDENTIAL_PATTERNS:
+        redacted = pattern.sub(_DIAGNOSTIC_CREDENTIAL_TOKEN, redacted)
+    redacted = _DIAGNOSTIC_HIDDEN_PATH_PATTERN.sub(
+        lambda match: f"{match.group(1)}/{_DIAGNOSTIC_HIDDEN_DETAIL_TOKEN}",
+        redacted,
+    )
+    for seed_id in hidden_seed_ids or []:
+        redacted = redacted.replace(str(seed_id), _DIAGNOSTIC_HIDDEN_SEED_TOKEN)
+    return redacted
+
+
+def redact_contract_diagnostic_text(
+    value: str,
+    *,
+    hidden_seed_ids: list[int] | None = None,
+) -> str:
+    """Redact high-risk values from a diagnostic text fragment."""
+    return _redact_diagnostic_text(value, hidden_seed_ids)
+
+
+def _redact_diagnostic_value(value: str | None) -> str | None:
+    if value is None:
+        return None
+    return _redact_diagnostic_text(value)
 
 
 def _assert_inventory_kpi_domain_keys(value: Any, field_name: str) -> None:
@@ -511,6 +558,113 @@ class TS2PassThroughArtifactRef(BaseModel):
     record_ids: list[str] = Field(default_factory=list)
 
 
+class ContractDiagnostic(BaseModel):
+    """Redacted diagnostic shared by contract-sensitive discovery artifacts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    code: str
+    severity: ContractDiagnosticSeverity
+    classification_impact: ContractDiagnosticClassificationImpact
+    missing_or_invalid_field: str | None = None
+    producer: str
+    consumer: str
+    owner: str
+    owning_contract: str
+    path_or_command: str
+    redacted_remediation_hint: str
+
+    @field_validator(
+        "code",
+        "severity",
+        "classification_impact",
+        "missing_or_invalid_field",
+        "producer",
+        "consumer",
+        "owner",
+        "owning_contract",
+        "path_or_command",
+        "redacted_remediation_hint",
+        mode="before",
+    )
+    @classmethod
+    def diagnostic_text_is_redacted(cls, value: str | None) -> str | None:
+        return _redact_diagnostic_value(value)
+
+    @model_validator(mode="after")
+    def diagnostic_fields_are_explicit(self) -> ContractDiagnostic:
+        for value in (
+            self.code,
+            self.severity,
+            self.classification_impact,
+            self.producer,
+            self.consumer,
+            self.owner,
+            self.owning_contract,
+            self.path_or_command,
+            self.redacted_remediation_hint,
+        ):
+            _non_empty_text(value)
+        return self
+
+
+def contract_diagnostic(
+    *,
+    code: str,
+    severity: ContractDiagnosticSeverity,
+    classification_impact: ContractDiagnosticClassificationImpact,
+    missing_or_invalid_field: str | None,
+    producer: str,
+    consumer: str,
+    owner: str,
+    owning_contract: str,
+    path_or_command: str,
+    redacted_remediation_hint: str,
+    hidden_seed_ids: list[int] | None = None,
+) -> ContractDiagnostic:
+    """Build a redacted diagnostic with the shared discovery contract fields."""
+    return ContractDiagnostic(
+        code=_redact_diagnostic_text(code, hidden_seed_ids),
+        severity=severity,
+        classification_impact=classification_impact,
+        missing_or_invalid_field=(
+            _redact_diagnostic_text(missing_or_invalid_field, hidden_seed_ids)
+            if missing_or_invalid_field is not None
+            else None
+        ),
+        producer=_redact_diagnostic_text(producer, hidden_seed_ids),
+        consumer=_redact_diagnostic_text(consumer, hidden_seed_ids),
+        owner=_redact_diagnostic_text(owner, hidden_seed_ids),
+        owning_contract=_redact_diagnostic_text(owning_contract, hidden_seed_ids),
+        path_or_command=_redact_diagnostic_text(path_or_command, hidden_seed_ids),
+        redacted_remediation_hint=_redact_diagnostic_text(
+            redacted_remediation_hint,
+            hidden_seed_ids,
+        ),
+    )
+
+
+def redact_contract_diagnostic(
+    diagnostic: ContractDiagnostic,
+    *,
+    hidden_seed_ids: list[int] | None = None,
+) -> ContractDiagnostic:
+    """Return a copy with hidden seed ids and obvious credential values removed."""
+    return contract_diagnostic(
+        code=diagnostic.code,
+        severity=diagnostic.severity,
+        classification_impact=diagnostic.classification_impact,
+        missing_or_invalid_field=diagnostic.missing_or_invalid_field,
+        producer=diagnostic.producer,
+        consumer=diagnostic.consumer,
+        owner=diagnostic.owner,
+        owning_contract=diagnostic.owning_contract,
+        path_or_command=diagnostic.path_or_command,
+        redacted_remediation_hint=diagnostic.redacted_remediation_hint,
+        hidden_seed_ids=hidden_seed_ids,
+    )
+
+
 class TS2PassThroughResolvedCandidate(BaseModel):
     """Resolver outcome for one candidate-store NN candidate."""
 
@@ -539,6 +693,7 @@ class TS2PassThroughResolvedCandidate(BaseModel):
     score_path: str | None = None
     candidate_record_path: str | None = None
     artifact_refs: list[TS2PassThroughArtifactRef] = Field(default_factory=list)
+    diagnostics: list[ContractDiagnostic] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def exclusion_fields_match_status(self) -> TS2PassThroughResolvedCandidate:
@@ -588,6 +743,7 @@ class TS2PassThroughCandidateResult(BaseModel):
     exclusion_reason: TS2PassThroughExclusionReason | None = None
     exclusion_message: str | None = None
     artifact_refs: list[TS2PassThroughArtifactRef] = Field(default_factory=list)
+    diagnostics: list[ContractDiagnostic] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def result_fields_match_status(self) -> TS2PassThroughCandidateResult:
@@ -696,6 +852,7 @@ class FinalReportCandidateFinding(BaseModel):
     hardware: dict[str, Any] = Field(default_factory=dict)
     failure_categories: list[str] = Field(default_factory=list)
     blockers: list[str] = Field(default_factory=list)
+    diagnostics: list[ContractDiagnostic] = Field(default_factory=list)
     artifact_refs: list[FinalReportArtifactRef] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -779,6 +936,7 @@ class FinalFindingsReport(BaseModel):
     promotion_package: FinalReportPromotionPackageStatus
     redaction_audit: FinalReportRedactionAudit
     blockers: list[dict[str, Any]] = Field(default_factory=list)
+    diagnostics: list[ContractDiagnostic] = Field(default_factory=list)
     source_artifact_refs: list[FinalReportArtifactRef] = Field(default_factory=list)
 
     @model_validator(mode="after")
@@ -800,37 +958,10 @@ class FinalFindingsReport(BaseModel):
         return self
 
 
-class ContractCheckDiagnostic(BaseModel):
+class ContractCheckDiagnostic(ContractDiagnostic):
     """One offline discovery contract-check diagnostic."""
 
     model_config = ConfigDict(extra="forbid")
-
-    code: str
-    severity: ContractDiagnosticSeverity
-    classification_impact: ContractDiagnosticClassificationImpact
-    missing_or_invalid_field: str | None = None
-    producer: str
-    consumer: str
-    owner: str
-    owning_contract: str
-    path_or_command: str
-    redacted_remediation_hint: str
-
-    @model_validator(mode="after")
-    def diagnostic_fields_are_explicit(self) -> ContractCheckDiagnostic:
-        for value in (
-            self.code,
-            self.severity,
-            self.classification_impact,
-            self.producer,
-            self.consumer,
-            self.owner,
-            self.owning_contract,
-            self.path_or_command,
-            self.redacted_remediation_hint,
-        ):
-            _non_empty_text(value)
-        return self
 
 
 class ContractCheckSummary(BaseModel):
@@ -878,6 +1009,11 @@ class ContractCheckReport(BaseModel):
     summary: ContractCheckSummary
     diagnostics: list[ContractCheckDiagnostic] = Field(default_factory=list)
     redaction: ContractCheckRedaction
+
+    @field_validator("discovery_config_path", "run_dir", mode="before")
+    @classmethod
+    def report_paths_are_redacted(cls, value: str | None) -> str | None:
+        return _redact_diagnostic_value(value)
 
     @model_validator(mode="after")
     def report_status_matches_diagnostics(self) -> ContractCheckReport:
@@ -2181,6 +2317,7 @@ __all__ = [
     "ContractCheckReport",
     "ContractCheckStatus",
     "ContractCheckSummary",
+    "ContractDiagnostic",
     "ContractDiagnosticClassificationImpact",
     "ContractDiagnosticSeverity",
     "DiscoveryCandidateEvidenceRef",
@@ -2230,4 +2367,7 @@ __all__ = [
     "SelectorDecision",
     "SolutionDatabaseRecord",
     "SolutionStatus",
+    "contract_diagnostic",
+    "redact_contract_diagnostic",
+    "redact_contract_diagnostic_text",
 ]
