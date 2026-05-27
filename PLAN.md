@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 0 - Contract Diagnostic Contract And Ownership Map
+**Current Phase:** Phase 1 - Discover Contract Check CLI
 
 **Status:** pending
 
-**Next Phase:** Phase 1 - Discover Contract Check CLI
+**Next Phase:** Phase 2 - Shared Discovery Contract Constants
 
-**Approval Gate:** Complete Phase 0 documentation and owner-map validation before
-adding runtime diagnostic code.
+**Approval Gate:** Waiting for parent implement-whole-plan coordinator checkpoint
+or explicit human approval before adding runtime diagnostic code.
 
 This roadmap replaces the completed 10-NN discovery workflow implementation
 roadmap. Completed phase bodies from that roadmap have been removed. The active
@@ -131,7 +131,7 @@ state the missing contract exactly. Do not invent placeholders or lower gates.
 **Goal:** Define the `discover-contract-check` contract, diagnostic schema, and
 owner map before adding runtime diagnostic code.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

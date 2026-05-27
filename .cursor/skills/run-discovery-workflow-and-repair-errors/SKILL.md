@@ -69,6 +69,13 @@ malformed in the checked-out code, this skill must stop as
 `blocked_artifact_contract` after command execution rather than declaring
 success from zero exit codes alone.
 
+`inventory-lab discover-contract-check <discovery-yaml>` is the documented
+offline preflight for the same producer/consumer contracts when that command is
+available. It is a diagnostic aid only: it does not replace the README sequence,
+evaluator evidence, TS2 pass-through, final findings report generation, or the
+blocked classification rules in this skill. Its diagnostics must preserve
+hidden-seed, hidden-stress, and credential redaction.
+
 ## Sub-Agent and Skill Boundary
 
 Use sub-agents only as isolated repair workers. The parent agent owns workflow

@@ -435,6 +435,40 @@ authoritative command sequence; the numbered prose below maps to its
    decisions from unattended automation. Commands live under the `# Step 8`
    comment.
 
+### Contract diagnostic preflight
+
+The lightweight preflight command is:
+
+```bash
+uv run inventory-lab discover-contract-check configs/discovery/baseline.yaml
+```
+
+Its full contract and owner map are defined in
+[`docs/algorithmic-discovery/discovery-subsystem.md`](docs/algorithmic-discovery/discovery-subsystem.md#contract-diagnostic-preflight).
+The command takes one required argument, `<discovery-yaml>`, and optional
+`--run-dir <path>` and `--output <path>` arguments. `--run-dir` lets the
+preflight inspect existing discovery artifacts for producer/consumer parity;
+without it, the default is a static offline check of README workflow parsing,
+validated discovery config target fields, prompt/task-packet contracts,
+OpenCode workspace-output constants, TS2 pass-through artifact contracts, and
+final-report blocked inputs. `--output` writes the JSON diagnostic report while
+stdout keeps a short human summary.
+
+The command is a preflight and diagnostic aid only. It does not replace
+evaluator evidence, TS2 pass-through, promotion review, or artifact-backed
+final findings, and it does not generate candidates, invoke NAT/OpenCode, run
+evaluator workloads, run TS1 or TS2, select candidates, or generate the final
+report.
+
+Exit-code semantics are stable: `0` means the command ran and found no
+`error` or `fatal` contract diagnostics, `1` means contract diagnostics were
+found, `2` means invalid invocation or unreadable required input, and `3`
+means the preflight itself failed before producing a valid report. Diagnostic
+records always include `code`, `severity`, `classification_impact`,
+`missing_or_invalid_field`, `producer`, `consumer`, `owning_contract`,
+`path_or_command`, and `redacted_remediation_hint`; hints must not expose hidden
+seed IDs, hidden stress details, credentials, or unredacted generated telemetry.
+
 ### Runnable discovery workflow
 
 The fenced bash block below is the authoritative command sequence consumed by

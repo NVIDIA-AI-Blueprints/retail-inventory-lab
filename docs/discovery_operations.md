@@ -114,6 +114,45 @@ the corresponding flags. The UI adds a flag only when the operator explicitly
 sets it or when the blueprint requires a safety boundary, such as `--single-gate`
 for TS2 stress and held-out promotion.
 
+### Contract Diagnostic Preflight
+
+Before a live 10-NN run or a long unattended repair loop, operators can use the
+offline preflight contract:
+
+```bash
+uv run inventory-lab discover-contract-check configs/discovery/baseline.yaml
+```
+
+The command requires `<discovery-yaml>` and accepts optional `--run-dir <path>`
+and `--output <path>`. With no `--run-dir`, it stays static and offline: parse
+the README runnable workflow contract, load the validated discovery config,
+compare shared prompt/task-packet/OpenCode constants, and dry-run the TS2 and
+final-report contract surfaces. With `--run-dir`, it may inspect existing
+artifacts for missing or invalid producer/consumer fields. `--output` writes a
+JSON report; stdout remains a short human summary.
+
+This command is not a success substitute. It does not replace evaluator
+evidence, TS2 pass-through, promotion review, or final findings report
+generation, and it does not invoke NAT/OpenCode, generate candidates, run
+evaluators, run TS1 or TS2, select candidates, build promotion packages, or
+generate the final findings report. It names contract drift early so the
+existing fail-closed validators can remain strict.
+
+Exit codes are: `0` for no `error` or `fatal` diagnostics, `1` for contract
+diagnostics found, `2` for invalid invocation or unreadable required input, and
+`3` for a checker failure before a valid report is produced. Each diagnostic
+must name `code`, `severity`, `classification_impact`,
+`missing_or_invalid_field`, `producer`, `consumer`, `owning_contract`,
+`path_or_command`, and `redacted_remediation_hint`. The remediation hint and
+paths must preserve hidden-seed, hidden-stress, and credential redaction.
+
+The owner map for diagnostic surfaces lives in
+[`docs/algorithmic-discovery/discovery-subsystem.md`](algorithmic-discovery/discovery-subsystem.md#contract-ownership-map).
+It covers README workflow parsing, discovery config target count,
+prompt/task-packet expected outputs, OpenCode required prompt/workspace
+contracts, TS2 pass-through artifacts, final report blocked inputs, and blocked
+classification diagnostics.
+
 ### Audit And Runner Lifecycle
 
 Approved launches create a durable reservation before `subprocess.Popen` under:

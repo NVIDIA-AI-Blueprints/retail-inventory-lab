@@ -251,6 +251,69 @@ def test_discovery_workflow_docs_define_revised_10_nn_success_contract() -> None
     assert "When the full sequence exits zero in one attempt, report to the user:" not in skill
 
 
+def test_discovery_contract_check_preflight_docs_are_consistent() -> None:
+    readme = _text(README)
+    operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
+    subsystem = _text(REPO_ROOT / "docs" / "algorithmic-discovery" / "discovery-subsystem.md")
+    skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
+
+    for text in (readme, operations, subsystem, skill):
+        assert "discover-contract-check" in text
+        assert "offline" in text
+        assert "diagnostic" in text
+        assert "does not replace" in text
+
+    for text in (readme, operations, subsystem):
+        assert "--run-dir" in text
+        assert "--output" in text
+        assert "Exit" in text or "exit" in text
+        assert "`0`" in text
+        assert "`1`" in text
+        assert "`2`" in text
+        assert "`3`" in text
+        assert "hidden seed" in text or "hidden-seed" in text
+        assert "credential" in text
+
+    assert "Default behavior is offline and cheap" in subsystem
+    assert "stays static and offline" in operations
+    assert "offline check of README workflow parsing" in readme
+    assert "does not replace the README sequence" in skill
+
+
+def test_discovery_contract_diagnostic_schema_and_owner_map_are_documented() -> None:
+    subsystem = _text(REPO_ROOT / "docs" / "algorithmic-discovery" / "discovery-subsystem.md")
+
+    for field in (
+        "`code`",
+        "`severity`",
+        "`classification_impact`",
+        "`missing_or_invalid_field`",
+        "`producer`",
+        "`consumer`",
+        "`owning_contract`",
+        "`path_or_command`",
+        "`redacted_remediation_hint`",
+    ):
+        assert field in subsystem
+
+    for surface in (
+        "README runnable workflow command parsing",
+        "Discovery config target and 10-NN count",
+        "Prompt and task-packet expected outputs",
+        "OpenCode required prompt and workspace outputs",
+        "TS2 pass-through artifacts",
+        "Final report blocked inputs",
+        "Blocked classification diagnostics",
+    ):
+        assert surface in subsystem
+
+    assert "src/inventory_lab/discovery/opencode_contract.py" in subsystem
+    assert "src/inventory_lab/config/discovery.py" in subsystem
+    assert "src/inventory_lab/discovery/analysis.py" in subsystem
+    assert "without printing hidden seed IDs" in subsystem
+    assert "credentials" in subsystem
+
+
 def test_discovery_repair_skills_share_structured_failure_context_contract() -> None:
     run_skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
     fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])

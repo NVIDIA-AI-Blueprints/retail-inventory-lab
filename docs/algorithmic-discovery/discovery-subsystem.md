@@ -29,6 +29,119 @@ AlphaEvolve and ADRS are conceptual references. Historical pre-discovery
 namespace names are not new implementation paths unless a human explicitly
 reintroduces them.
 
+## Contract Diagnostic Preflight
+
+`inventory-lab discover-contract-check <discovery-yaml>` is the planned
+lightweight preflight for discovery contract drift. Phase 0 defines the
+contract only; implementation belongs to the follow-on runtime phase. The
+preflight is a diagnostic aid for operators and repair agents before long
+discovery runs. It does not replace evaluator evidence, TS2 pass-through
+artifacts, final findings report generation, promotion review, or any existing
+fail-closed validator.
+
+Required invocation:
+
+```bash
+uv run inventory-lab discover-contract-check configs/discovery/baseline.yaml
+```
+
+Optional arguments:
+
+- `--run-dir <path>` inspects an existing or planned discovery run directory
+  for artifact-contract parity. When omitted, the command performs only static
+  offline checks against repository files, documented workflow commands,
+  validated discovery config, shared prompt/task-packet/OpenCode constants, and
+  dry-run artifact contracts.
+- `--output <path>` writes the machine-readable JSON report. Human-readable
+  summary output still goes to stdout. The command must not rewrite discovery
+  artifacts, generate candidates, invoke NAT/OpenCode, run evaluators, execute
+  TS1/TS2 workloads, select candidates, or generate the final report.
+
+Default behavior is offline and cheap. It may parse `README.md`, load
+`DiscoveryConfig`, compare shared contract constants, render dry-run prompt and
+task-packet contracts, and inspect repository files or the optional run
+directory. It must not perform live network calls, require credentials, reveal
+hidden seed IDs, reveal hidden stress details, print `.env` values, or expose
+credential-bearing output.
+
+Exit-code semantics:
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Command ran and found no `error` or `fatal` contract diagnostics. `info` or `warning` diagnostics may be present. |
+| `1` | Command ran and found one or more contract diagnostics with `error` or `fatal` severity, usually impacting `blocked_artifact_contract` or `blocked_environment`. |
+| `2` | Invalid invocation or unreadable required input, such as a missing `<discovery-yaml>`. |
+| `3` | The preflight itself failed unexpectedly before producing a valid diagnostic report. Treat this as a checker defect, not as simulator evidence. |
+
+Human stdout must use this shape:
+
+```text
+discover-contract-check: passed|failed|invalid|error
+Config: <discovery-yaml>
+Run dir: <run-dir or not provided>
+Offline: true
+Diagnostics: <error_count> errors, <warning_count> warnings, <info_count> info
+Highest severity: info|warning|error|fatal|none
+- <CODE> [<severity>] <owning_contract> <path_or_command>: <redacted remediation hint>
+```
+
+JSON output must use this shape:
+
+```json
+{
+  "schema_version": 1,
+  "command": "discover-contract-check",
+  "status": "passed",
+  "discovery_config_path": "configs/discovery/baseline.yaml",
+  "run_dir": null,
+  "offline": true,
+  "summary": {
+    "diagnostic_count": 0,
+    "error_count": 0,
+    "warning_count": 0,
+    "info_count": 0,
+    "highest_severity": "none"
+  },
+  "diagnostics": [],
+  "redaction": {
+    "hidden_seed_ids_absent": true,
+    "hidden_stress_details_absent": true,
+    "credentials_absent": true
+  }
+}
+```
+
+Every diagnostic entry must include these shared fields:
+
+| Field | Contract |
+| --- | --- |
+| `code` | Stable machine-readable diagnostic code, for example `README_WORKFLOW_COMMAND_DRIFT`. |
+| `severity` | One of `info`, `warning`, `error`, or `fatal`. |
+| `classification_impact` | One of `none`, `blocked_artifact_contract`, or `blocked_environment`; this names how the issue would affect final-report or repair classification if unresolved. |
+| `missing_or_invalid_field` | Exact missing or invalid field when applicable, such as `workflow.target_nn_candidates`, `expected_outputs.candidate_file`, or `redaction_audit.credentials_absent`; otherwise `null`. |
+| `producer` | File, command, helper, or artifact expected to produce the contract value. |
+| `consumer` | File, command, helper, or artifact expected to consume the contract value. |
+| `owning_contract` | Single owning file, model, helper, or documented section that must be fixed first. |
+| `path_or_command` | Relevant relative path or command, redacted when it would expose hidden seeds, hidden stress details, or credentials. |
+| `redacted_remediation_hint` | Operator-safe hint that names the contract to fix without printing hidden seed IDs, hidden stress details, credentials, or unredacted generated telemetry. |
+
+### Contract Ownership Map
+
+The preflight must report drift against the owner map below. Fixes should start
+at the owning contract and then update producers and consumers together; do not
+widen allowlists, weaken validators, patch generated artifacts in place, or add
+one-off translation paths.
+
+| Contract surface | Producer | Consumer | Owning contract | Validation surface |
+| --- | --- | --- | --- | --- |
+| README runnable workflow command parsing | `README.md` `### Runnable discovery workflow` bash block | `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md` resolver and unattended repair workflow | `README.md` workflow block plus the shell-shape rules in the repair skill | `tests/regression/test_agent_governance_docs.py` and `scripts/check_discovery_docs.py` |
+| Discovery config target and 10-NN count | `configs/discovery/baseline.yaml` `target`, `candidate.action_shape`, and `workflow.target_nn_candidates` | `load_discovery_config`, evaluator gates, `build_nn_study_progress`, runner manifests, and final report summaries | `src/inventory_lab/config/discovery.py` `DiscoveryConfig` and `DiscoveryWorkflowConfig` | discovery config validators, runner regressions, and docs drift checks |
+| Prompt and task-packet expected outputs | `src/inventory_lab/discovery/prompts.py` and `src/inventory_lab/discovery/task_packets.py` | OpenCode workspace, NAT task-packet consumers, review, and evaluator handoff | `src/inventory_lab/discovery/opencode_contract.py` `task_packet_expected_outputs()` and prompt contract token helpers | `tests/regression/test_discovery_task_packets.py`, `tests/unit/test_opencode_harness.py`, and docs drift checks |
+| OpenCode required prompt and workspace outputs | OpenCode job manifest preparation, prompt artifacts, and controlled workspace setup | `src/inventory_lab/discovery/opencode_harness.py` prelaunch, boundary, output, metadata, redaction, and source-tree validators | `src/inventory_lab/discovery/opencode_contract.py` required/allowed output helpers and `OPENCODE_PROMPT_REQUIRED_TOKENS` | `tests/unit/test_opencode_harness.py` and prompt-contract regressions |
+| TS2 pass-through artifacts | `src/inventory_lab/discovery/selector.py` candidate resolver and `src/inventory_lab/discovery/runner.py` `run_ts2_pass_through()` | final report generation, promotion package status, repair workflow closeout, and operator runbook | `src/inventory_lab/discovery/models.py` `TS2PassThroughResolution`, `TS2PassThroughCandidateResult`, and `TS2PassThroughManifest` | TS2 runner/selector regressions, final-report regressions, and docs drift checks |
+| Final report blocked inputs | `candidate_store.json`, NN study progress, TS2 pass-through manifest/results, candidate score/record artifacts, analysis refs, promotion refs, and redaction audit | `inventory-lab discover-final-report`, unattended repair closeout, and operator interpretation | `src/inventory_lab/discovery/analysis.py` `generate_final_findings_report()` and `src/inventory_lab/discovery/models.py` `FinalFindingsReport` | `tests/regression/test_discovery_analysis.py`, `tests/regression/test_agent_governance_docs.py`, and docs drift checks |
+| Blocked classification diagnostics | final report blockers today; `discover-contract-check` diagnostics after implementation | repair workflow, operators, and future contract-check JSON consumers | this section until the runtime `contract_check` module exists; after implementation the module must import shared owners instead of duplicating literals | `scripts/check_discovery_docs.py`, `tests/regression/test_agent_governance_docs.py`, and future contract-check regressions |
+
 ## Candidate Families
 
 Supported design targets:

@@ -29,6 +29,47 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-27 - Phase 0 contract diagnostic contract</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Defined
+            <code>discover-contract-check</code> as an offline preflight and
+            diagnostic aid only. The command contract names the required
+            discovery YAML argument, optional <code>--run-dir</code> and
+            <code>--output</code> flags, JSON and human summary shapes,
+            exit-code semantics, and shared diagnostic fields before any
+            runtime command exists.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added the canonical owner map for README
+            workflow parsing, discovery config target count, prompt/task-packet
+            expected outputs, OpenCode prompt/workspace contracts, TS2
+            pass-through artifacts, final report blocked inputs, and blocked
+            classification diagnostics. Extended documentation drift checks and
+            governance regressions so README, operations docs, subsystem docs,
+            and repair-skill references agree on the command name and offline
+            contract.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept this phase documentation-only. No
+            simulator, evaluator, candidate-generation, OpenCode, NAT, TS1/TS2,
+            final-report runtime, seed, or graph/config semantics were changed,
+            and no validators were relaxed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Phase validation is limited to docs
+            drift and governance checks because runtime implementation belongs
+            to the next phase.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Phase 1 must implement the CLI and JSON
+            models against this documented contract rather than duplicating or
+            weakening existing owner surfaces.
+          </li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-27 - Contract diagnostics roadmap reset</h2>
         <ul>
           <li>

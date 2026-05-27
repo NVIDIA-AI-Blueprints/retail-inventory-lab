@@ -60,6 +60,12 @@ REQUIRED_TOKENS = {
         "blocked_artifact_contract",
         "`(s,S)` outperformance is a reported",
         "repair automation continues to",
+        "discover-contract-check",
+        "Contract diagnostic preflight",
+        "offline check of README workflow parsing",
+        "does not generate candidates",
+        "`missing_or_invalid_field`",
+        "`redacted_remediation_hint`",
     ],
     "docs/config_schema.md": [
         "DiscoveryConfig",
@@ -86,6 +92,11 @@ REQUIRED_TOKENS = {
         "completed_no_winner",
         "`(s,S)` outperformance is a required reported metric",
         "unavailable one-candidate promotion-review selection is not a repairable command",
+        "discover-contract-check",
+        "Contract Diagnostic Preflight",
+        "stays static and offline",
+        "does not invoke NAT/OpenCode",
+        "redacted_remediation_hint",
     ],
     "docs/researcher_ui_contract.md": [
         "baseline/baseline_evidence_pack.json",
@@ -108,6 +119,19 @@ REQUIRED_TOKENS = {
         "completed_no_winner",
         "uv run python scripts/check_discovery_docs.py",
         "they journal NN candidate count",
+        "## Contract Diagnostic Preflight",
+        "discover-contract-check",
+        "Default behavior is offline and cheap",
+        "Exit-code semantics",
+        "`classification_impact`",
+        "### Contract Ownership Map",
+        "README runnable workflow command parsing",
+        "Discovery config target and 10-NN count",
+        "Prompt and task-packet expected outputs",
+        "OpenCode required prompt and workspace outputs",
+        "TS2 pass-through artifacts",
+        "Final report blocked inputs",
+        "Blocked classification diagnostics",
     ],
     ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md": [
         "## Workflow Outcome Contract",
@@ -125,6 +149,9 @@ REQUIRED_TOKENS = {
         "result_classified",
         "optional_promotion_path_unavailable",
         "discover-final-report",
+        "discover-contract-check",
+        "offline preflight",
+        "diagnostic aid only",
     ],
     ".claude/commands/run-discovery-workflow-and-resolve-errors.md": [
         ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md",
@@ -209,6 +236,32 @@ FORBIDDEN_WORKFLOW_DRIFT = {
     ],
 }
 
+CONTRACT_PREFLIGHT_TARGETS = [
+    "README.md",
+    "docs/discovery_operations.md",
+    "docs/algorithmic-discovery/discovery-subsystem.md",
+    ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md",
+]
+
+CONTRACT_PREFLIGHT_TOKENS = [
+    "discover-contract-check",
+    "offline",
+    "diagnostic",
+    "does not replace",
+]
+
+CONTRACT_DIAGNOSTIC_FIELD_TOKENS = [
+    "code",
+    "severity",
+    "classification_impact",
+    "missing_or_invalid_field",
+    "producer",
+    "consumer",
+    "owning_contract",
+    "path_or_command",
+    "redacted_remediation_hint",
+]
+
 
 def _read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
@@ -274,6 +327,30 @@ def main() -> int:
         for token in tokens:
             if token in text:
                 failures.append(f"{relative} contains retired workflow contract token: {token}")
+
+    for relative in CONTRACT_PREFLIGHT_TARGETS:
+        path = ROOT / relative
+        if not path.exists():
+            continue
+        text = _read_text(path)
+        for token in CONTRACT_PREFLIGHT_TOKENS:
+            if token not in text:
+                failures.append(
+                    f"{relative} is missing discover-contract-check contract token: {token}"
+                )
+
+    for relative in (
+        "README.md",
+        "docs/discovery_operations.md",
+        "docs/algorithmic-discovery/discovery-subsystem.md",
+    ):
+        path = ROOT / relative
+        if not path.exists():
+            continue
+        text = _read_text(path)
+        for token in CONTRACT_DIAGNOSTIC_FIELD_TOKENS:
+            if token not in text:
+                failures.append(f"{relative} is missing diagnostic schema field: {token}")
 
     if failures:
         print("Discovery doc checks failed:")
