@@ -2,115 +2,115 @@
 
 ## Current Phase
 
-**Current Phase:** None - all phases complete
+**Current Phase:** Phase 0 - Contract Diagnostic Contract And Ownership Map
 
-**Status:** complete
+**Status:** pending
 
-**Next Phase:** None
+**Next Phase:** Phase 1 - Discover Contract Check CLI
 
-**Approval Gate:** No further roadmap phase
+**Approval Gate:** Complete Phase 0 documentation and owner-map validation before
+adding runtime diagnostic code.
 
-This roadmap replaces the completed Discovery Loop Console roadmap. Completed
-UI launch work has been removed. The active plan focuses on making
-`.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md` and the
-README discovery workflow execute a bounded neural-network discovery study:
-train 10 NN candidates on TS1, train/evaluate TS1 passers on TS2, and write a
-full artifact-backed findings report.
+This roadmap replaces the completed 10-NN discovery workflow implementation
+roadmap. Completed phase bodies from that roadmap have been removed. The active
+plan implements the recommendations in `contract-review.md`: add a lightweight
+contract preflight, centralize shared discovery contract constants, and make
+blocked contract classifications actionable without weakening any simulator,
+candidate, artifact, redaction, or workflow validator.
 
 ## Problem Statement
 
-The current README discovery workflow and repair skill are clear as a command
-execution and repair harness, but they are not yet clear enough as an
-experiment contract for the intended NN discovery run.
+The discovery workflow is intentionally fail-closed across README commands,
+skills, discovery config, prompt/task-packet generation, OpenCode manifests,
+harness checks, candidate metadata, TS1/TS2 resolvers, evaluator score records,
+and final report schemas. `contract-review.md` concludes that strictness is
+mostly necessary, but repeated failures are hard to triage because a single path,
+field, token, or hash can be owned in one place and consumed in many others.
 
-The revised goal is not to explore 100 NN candidates. The target is 10 fully
-trained neural-network candidates on TS1. Candidates that pass on to TS2 must be
-trained/evaluated on TS2. The final skill outcome is a complete findings report
-from persisted artifacts, including whether any candidate beat the configured
-`(s,S)` baseline. Beating `(s,S)` remains the research objective and a required
-reported metric, not the skill's binary success condition.
+The implementation goal is to reduce producer/consumer drift and shorten
+diagnostic loops before expensive discovery runs. The fix is not to relax
+validators. The fix is a fast preflight and shared contract ownership that can
+name the exact missing or inconsistent contract, producer, consumer, owner, and
+artifact path.
 
 ## Required Reads For Every Phase
 
 - `docs/agent_governance.md`
 - `PLAN.md`
+- `contract-review.md`
 - `README.md`
 - `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`
 - `.cursor/skills/terminal-error-fix/SKILL.md`
-- `.cursor/skills/ts1-neural-candidate-implementer/SKILL.md`
-- `.cursor/skills/candidate-mechanism-reviewer/SKILL.md`
-- `.cursor/skills/discovery-evidence-curator/SKILL.md`
-- `.cursor/skills/gate-runtime-calibrator/SKILL.md`
 - `docs/discovery_operations.md`
 - `docs/algorithmic-discovery/discovery-subsystem.md`
 - `docs/agent_roles_and_routing.md`
 - `docs/config_schema.md`
 - `docs/training_rules.md`
+- `scripts/check_discovery_docs.py`
 - `src/inventory_lab/cli.py`
 - `src/inventory_lab/config/discovery.py`
-- `src/inventory_lab/discovery/runner.py`
-- `src/inventory_lab/discovery/trainable_checkpoint.py`
+- `src/inventory_lab/discovery/constants.py`
+- `src/inventory_lab/discovery/opencode_contract.py`
+- `src/inventory_lab/discovery/opencode_harness.py`
+- `src/inventory_lab/discovery/prompts.py`
+- `src/inventory_lab/discovery/task_packets.py`
 - `src/inventory_lab/discovery/selector.py`
-- `src/inventory_lab/discovery/evaluator.py`
+- `src/inventory_lab/discovery/runner.py`
 - `src/inventory_lab/discovery/analysis.py`
-- `src/inventory_lab/discovery/promotion.py`
+- `src/inventory_lab/discovery/models.py`
 - `configs/discovery/baseline.yaml`
 - `configs/discovery/seeds/`
 - `configs/discovery/nat/*.yaml`
 - `configs/experiments/ts1_experiment.yaml`
-- `configs/experiments/ts2_smoke_experiment.yaml`
 - `configs/experiments/ts2_experiment.yaml`
-- `configs/experiments/ts2_multigpu_fast_experiment.yaml`
-- `configs/experiments/ts2_multigpu_scaleout_experiment.yaml`
-- `configs/networks/test_structure_2/`
-- `configs/simulator/gpu_batched_ts2.yaml`
-- `configs/simulator/gpu_batched_ts2_multigpu.yaml`
+- `configs/experiments/ts2_smoke_experiment.yaml`
 
 ## Non-Goals
 
 - Do not change simulator transition, demand, lead-time, supplier,
   lost-sales/backorder, rationing, inventory nonnegativity, cost, reward, KPI,
   graph, rollout, or seed semantics.
-- Do not make `(s,S)` outperformance a required skill success condition.
-- Do not lower production TS1/TS2/promotion evidence requirements to make the
-  workflow fast.
-- Do not count built-in policies, smoke templates, action-scale probes, failed
-  OpenCode runs, or untrained placeholders as part of the 10 NN candidate target.
-- Do not treat no winner, no TS1 passer, or no promotion-ready candidate as a
-  code defect when artifacts show the workflow completed honestly.
-- Do not expose hidden promotion seed IDs, hidden stress details, credentials,
-  or raw promotion traces in prompts, reports, logs, journals, or UI surfaces.
+- Do not relax existing validators, allowlists, prompt-token checks, redaction
+  checks, artifact hash checks, source-tree checks, import restrictions, or
+  hidden-seed protections.
+- Do not make a preflight diagnostic command a substitute for TS1/TS2
+  evaluation, final report generation, promotion review, or artifact-backed
+  evidence.
+- Do not execute NAT, OpenCode, long training runs, TS2 stress evaluation, or
+  live external calls from the contract preflight unless a later phase
+  explicitly adds an opt-in live mode.
+- Do not inspect or print secret values from `.env`; only presence and
+  non-secret metadata may be reported where environment checks are needed.
 - Do not add fallback candidate generators, mocked NAT/OpenCode execution,
-  fake subprocesses, generated-artifact rewrites, relaxed validators, or
-  one-off artifact translation paths.
+  generated-artifact rewrites, relaxed schemas, or one-off artifact translation
+  paths.
+- Do not generalize the current bounded study away from the configured
+  10-neural-candidate contract.
 - Do not commit generated discovery run artifacts unless a human explicitly
   approves that scope.
 
 ## Plan-Wide Contracts
 
-- The simulator and evaluator remain the authority for rollouts, costs,
-  rewards, KPIs, baseline comparisons, gate results, and seed splits.
-- The 10-candidate target means 10 neural-network candidates with persisted
-  candidate lineage, candidate-local code or checkpoint workflow, training
-  metadata, TS1 training evidence, evaluator scores, and baseline/trivial
-  comparisons.
-- Neural candidates are candidates whose `policy_search_representation` is one
-  of `centralized_mlp`, `decentralized_mlp`, or `gnn_policy` and whose
-  implementation mechanism is an actual NN path such as `opencode_candidate`,
-  `trainable_module`, or `trained_checkpoint`.
-- TS1 workflow completion is independent of `(s,S)` outperformance. Every
-  candidate still reports configured-baseline and trivial-policy comparisons.
-- TS2 work applies to every TS1-passing NN candidate unless a documented,
-  artifact-backed eligibility rule excludes it.
-- A no-winner run is a valid completed workflow outcome when the report contains
-  complete artifact-backed evidence.
-- Candidate-selection failures caused by no eligible candidate are not delegated
-  to `terminal-error-fix` unless the artifacts show a producer/consumer defect.
-- Final reporting is a first-class workflow output, not a chat summary.
-- External readiness for GPU, NAT, `inf_key`, OpenCode, and expected runtime
-  budget must be checked before long-running work.
-- All generated reports must cite artifact paths and hashes where available and
-  pass hidden-seed/credential redaction checks.
+- Existing simulator, evaluator, OpenCode harness, TS2 resolver, and final
+  report validators remain the source of truth; new diagnostics make their
+  contracts easier to check and explain.
+- Every contract diagnostic must include a stable code, severity, classification
+  impact, missing or invalid field when applicable, producer, consumer, owning
+  contract, relevant path or command, and safe remediation hint.
+- Diagnostic output must be available in human-readable CLI form and a
+  machine-readable JSON artifact form.
+- Preflight checks must be offline and cheap by default. They may parse docs,
+  load validated configs, compare constants, render dry-run contracts, and
+  inspect repository files, but they must not create discovery candidates or run
+  evaluator workloads.
+- Shared discovery constants must have one owning module or helper. Producers
+  and consumers must import the owner rather than duplicating contract literals.
+- Contract checks and diagnostics must preserve hidden-seed, hidden-stress, and
+  credential redaction rules.
+- README workflow parsing must retain the current single-command failure
+  envelope and remain compatible with the repair skill's approved adaptations.
+- The final report remains the durable research artifact. Contract diagnostics
+  may explain why the report is blocked, but they do not replace it.
 
 ## Phase Execution Schema
 
@@ -126,511 +126,532 @@ If a phase cannot satisfy validation because of missing credentials, GPU access,
 OpenCode, runtime budget, or a missing artifact contract, mark it `blocked` and
 state the missing contract exactly. Do not invent placeholders or lower gates.
 
-## Phase 0 - Workflow Contract And Success Semantics
+## Phase 0 - Contract Diagnostic Contract And Ownership Map
 
-**Goal:** Make the README and repair skill define the intended 10-NN workflow,
-success semantics, no-winner semantics, TS2 pass-through rule, and final report
-contract before implementation changes.
+**Goal:** Define the `discover-contract-check` contract, diagnostic schema, and
+owner map before adding runtime diagnostic code.
 
-**Status:** complete
+**Status:** pending
 
 **Scope:**
 
-- Documentation and skill-contract wording for the revised 10-NN discovery
-  workflow.
-- Operator-facing success, no-winner, TS2 pass-through, and final report
-  semantics.
-- Documentation drift checks for README, skill, and operations surfaces.
-- No runtime workflow, simulator, evaluator, seed, graph, or training behavior
-  changes.
+- Documentation-level contract for the new lightweight preflight recommended
+  by `contract-review.md`.
+- Owner map for contract surfaces that repeatedly drift: README workflow
+  commands, discovery config target fields, prompt/task-packet contracts,
+  OpenCode workspace outputs, TS2 pass-through artifacts, final report inputs,
+  and blocked classification diagnostics.
+- Diagnostic schema fields, exit-code semantics, redaction requirements, and
+  default offline behavior.
+- No simulator, evaluator, candidate-generation, OpenCode, NAT, TS1/TS2, or
+  final-report runtime behavior changes.
 
 **Phase-specific reads:**
 
-- `README.md`, especially the Discovery Workflow and runnable workflow
-  sections.
+- `contract-review.md`
+- `README.md`, especially the Discovery Workflow and runnable workflow sections
 - `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`
-- `.claude/commands/run-discovery-workflow-and-repair-errors.md`
 - `docs/discovery_operations.md`
 - `docs/algorithmic-discovery/discovery-subsystem.md`
-- `scripts/check_discovery_docs.py`
-- `tests/regression/test_agent_governance_docs.py`
-- `tests/smoke/test_cli.py`
+- `src/inventory_lab/discovery/opencode_contract.py`
+- `src/inventory_lab/discovery/prompts.py`
+- `src/inventory_lab/discovery/task_packets.py`
+- `src/inventory_lab/discovery/analysis.py`
+- `src/inventory_lab/discovery/selector.py`
+- `src/inventory_lab/discovery/runner.py`
+- `src/inventory_lab/discovery/models.py`
 
 **Expected write surfaces:**
 
 - `README.md`
-- `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`
-- `.claude/commands/run-discovery-workflow-and-repair-errors.md` only if its
-  wrapper text becomes stale
-- `.claude/commands/run-discovery-workflow-and-resolve-errors.md` if operator
-  docs keep the `run-discovery-workflow-and-resolve-errors` invocation name
 - `docs/discovery_operations.md`
 - `docs/algorithmic-discovery/discovery-subsystem.md`
-- `docs/researcher_ui_contract.md` only if console operator semantics change
 - `scripts/check_discovery_docs.py`
 - `tests/regression/test_agent_governance_docs.py`
-- `tests/smoke/test_cli.py`
 - `PLAN.md` phase bookkeeping
 - `implementation-notes.html`
 
 **Implementation order:**
 
-1. Update README workflow prose to state the revised goal: 10 NN candidates on
-   TS1, TS2 for TS1 passers, final findings report, and `(s,S)` outperformance
-   as a reported metric rather than binary skill success.
-2. Replace 100-candidate and single-finalist README language with the explicit
-   10-NN study contract, while stating which details remain pending until
-   Phases 1-3 add the required artifact resolvers.
-3. Document whether `run-discovery-workflow-and-resolve-errors` is an alias for
-   the existing repair skill or add a compatibility wrapper before operators
-   can invoke that name.
-4. Update the repair skill success and stop conditions so command-green alone
-   is not sufficient; final report generation is required.
-5. Add a no-winner/no-TS1-passer/no-TS2-passer completion class that does not
-   launch `terminal-error-fix` when artifact evidence is valid.
-6. Document TS2 pass-through semantics: every TS1-passing NN candidate is
-   evaluated or explicitly excluded with an artifact-backed reason.
-7. Align or explicitly scope the README Discovery Loop Console tier table so it
-   does not reintroduce old 100-candidate or single-finalist semantics.
-8. Add or update docs guardrails that catch drift between README, skill, and
-   secondary operator surfaces.
-9. Record decisions and validation gaps in `implementation-notes.html`.
+1. Add an owner map for the contract surfaces called out in
+   `contract-review.md`, including producer, consumer, owning file or helper,
+   and validation surface.
+2. Define the `discover-contract-check` CLI contract: required arguments,
+   optional `--run-dir` and `--output`, JSON output shape, human summary shape,
+   default offline behavior, and exit codes.
+3. Define the shared diagnostic fields: code, severity, classification impact,
+   missing or invalid field, producer, consumer, owning contract, path or
+   command, and redacted remediation hint.
+4. Document that the command is a preflight and diagnostic aid only; it does not
+   replace evaluator evidence, TS2 pass-through, or final report generation.
+5. Extend docs drift checks so the README, operations docs, and skill references
+   agree on the command name and offline contract.
+6. Record the planning decision and validation gaps in
+   `implementation-notes.html`.
 
 **Validation commands:**
 
 ```bash
 uv run python scripts/check_discovery_docs.py
-uv run python -m pytest tests/smoke/test_cli.py -q
+uv run python -m pytest tests/regression/test_agent_governance_docs.py -q
+git diff --check -- PLAN.md README.md docs/discovery_operations.md docs/algorithmic-discovery/discovery-subsystem.md implementation-notes.html
 ```
 
 **Acceptance checks:**
 
-- README, skill, and operations docs agree on 10 NN candidates, TS1 full
-  training, TS2 pass-through, no-winner outcomes, and final report output.
-- The plan no longer depends on missing readiness files, and any
-  resolve-vs-repair skill naming decision is documented or wrapped.
-- The skill no longer defines success as merely "all commands exited zero."
-- `(s,S)` outperformance is required in the report but not required for skill
-  success.
-- Secondary README operator surfaces do not contradict the runnable workflow.
-- Documentation checks pass.
+- Docs name the preflight command, its scope, its non-goals, and its exit-code
+  semantics consistently.
+- The owner map covers README command parsing, discovery config target count,
+  prompt/task-packet expected outputs, OpenCode required prompt/workspace
+  contracts, TS2 pass-through artifacts, and final report blocked inputs.
+- The diagnostic schema can name the exact producer, consumer, owning contract,
+  field, and path for a contract failure without exposing hidden seeds,
+  hidden stress details, or credentials.
+- No runtime validators are relaxed.
 
-## Phase 1 - Ten-Candidate TS1 Workflow Wiring
+## Phase 1 - Discover Contract Check CLI
 
-**Goal:** Implement an artifact-backed workflow path that produces, trains, and
-evaluates exactly 10 NN candidates on TS1 without counting smoke or built-in
-policies toward the target.
+**Goal:** Implement an offline `inventory-lab discover-contract-check` preflight
+that detects contract drift before a long discovery run.
 
-**Status:** complete
+**Status:** pending
 
 **Scope:**
 
-- Config, runner, candidate, and artifact contracts needed to produce exactly
-  10 completed TS1-trained neural-network candidates.
-- Persisted candidate metadata that distinguishes completed NN candidates from
-  smoke probes, built-ins, failed preparation attempts, and placeholders.
-- Regression and smoke coverage for candidate counting, representation
-  propagation, TS1 score artifacts, and typed failure metadata.
-- No TS2 pass-through implementation, final study report, promotion policy
-  changes, or simulator semantics changes.
+- New CLI command and supporting discovery module for static contract checks.
+- Typed diagnostic/report models with human and JSON output.
+- Checks for README runnable workflow command presence, approved shell shape,
+  baseline discovery config contract, OpenCode/task-packet output parity,
+  prompt contract token availability, TS2 gate shape, and final report command
+  availability.
+- Regression and smoke coverage for passing and failing diagnostic fixtures.
+- No NAT/OpenCode execution, candidate generation, evaluator rollout, TS2 run,
+  promotion, or final report generation.
 
 **Phase-specific reads:**
 
-- `configs/discovery/baseline.yaml`
+- `src/inventory_lab/cli.py`
 - `src/inventory_lab/config/discovery.py`
+- `src/inventory_lab/discovery/opencode_contract.py`
+- `src/inventory_lab/discovery/opencode_harness.py`
+- `src/inventory_lab/discovery/prompts.py`
+- `src/inventory_lab/discovery/task_packets.py`
 - `src/inventory_lab/discovery/runner.py`
-- `src/inventory_lab/discovery/trainable_checkpoint.py`
-- `src/inventory_lab/discovery/planning.py`
-- `src/inventory_lab/discovery/implementation.py`
-- `src/inventory_lab/discovery/candidates.py`
+- `src/inventory_lab/discovery/selector.py`
+- `src/inventory_lab/discovery/analysis.py`
 - `src/inventory_lab/discovery/models.py`
-- `src/inventory_lab/discovery/evaluator.py`
-- `src/inventory_lab/cli.py`
-- `tests/regression/test_discovery_runner.py`
-- `tests/regression/test_discovery_trainable.py`
-- `tests/regression/test_discovery_implement_candidate.py`
-- `tests/regression/test_discovery_evaluator.py`
+- `README.md`
+- `configs/discovery/baseline.yaml`
+- `tests/smoke/test_cli.py`
+- `tests/regression/test_discovery_task_packets.py`
+- `tests/unit/test_opencode_harness.py`
 
 **Expected write surfaces:**
 
-- `configs/discovery/baseline.yaml`
-- discovery config models in `src/inventory_lab/config/discovery.py`
-- `src/inventory_lab/discovery/runner.py`
-- `src/inventory_lab/discovery/trainable_checkpoint.py`
-- `src/inventory_lab/discovery/planning.py`
-- `src/inventory_lab/discovery/implementation.py`
-- `src/inventory_lab/discovery/candidates.py`
-- `src/inventory_lab/discovery/models.py`
-- CLI wiring in `src/inventory_lab/cli.py`
-- `tests/regression/test_discovery_runner.py`
-- `tests/regression/test_discovery_trainable.py`
-- `tests/regression/test_discovery_implement_candidate.py`
-- `tests/regression/test_discovery_evaluator.py`
-- smoke tests under `tests/smoke/`
+- `src/inventory_lab/cli.py`
+- new module `src/inventory_lab/discovery/contract_check.py`
+- model additions in `src/inventory_lab/discovery/models.py`
+- `README.md`
+- `docs/discovery_operations.md`
+- `scripts/check_discovery_docs.py`
+- new tests in `tests/regression/test_discovery_contract_check.py`
+- `tests/smoke/test_cli.py`
+- `tests/regression/test_agent_governance_docs.py`
 - `PLAN.md` phase bookkeeping
 - `implementation-notes.html`
 
 **Implementation order:**
 
-1. Define a typed `target_nn_candidates: 10` contract in config or workflow
-   metadata.
-2. Define what counts as a completed NN candidate: representation,
-   implementation mechanism, training artifacts, checkpoint hash when
-   applicable, TS1 score, candidate record, and baseline/trivial comparisons.
-3. Add workflow logic that creates or consumes NN candidate handoffs until 10
-   TS1-trained NN candidates have terminal TS1 outcomes.
-4. Ensure the count is based on completed neural candidate artifacts, not
-   `discover-run --max-candidates`, stdout, task-packet count, or chat state.
-5. Ensure smoke probes, built-ins, failed manifest preparations, failed
-   OpenCode attempts, and untrained placeholders do not satisfy the count.
-6. Preserve representation metadata from idea/task packet through candidate
-   metadata, training, score, candidate store, and analysis artifacts.
-7. Ensure candidate failures are retained with typed failure categories and
-   still contribute to the report as attempted candidates only when training
-   was actually attempted.
+1. Add typed models for a contract-check report and individual diagnostics.
+2. Implement the offline checker that loads the discovery config, parses the
+   README runnable workflow, checks required discovery commands, validates
+   approved shell constructs, and confirms the documented 10-NN workflow
+   contract is represented.
+3. Add OpenCode/task-packet parity checks for expected output paths, required
+   metadata fields, candidate artifact output directory, prompt contract refs,
+   and required prompt-token sources.
+4. Add static TS2/final-report checks for the configured `ts2_scaled_stress`
+   gate, pass-through command availability, final report command availability,
+   and required artifact names.
+5. Expose `inventory-lab discover-contract-check <discovery.yaml>` with
+   optional `--run-dir`, `--output`, and JSON/human output modes.
+6. Ensure errors exit nonzero, warnings exit zero by default, and all output is
+   redacted.
+7. Add passing and failing fixture tests that prove the command catches drift
+   without running discovery workloads.
 
 **Validation commands:**
 
 ```bash
-uv run python -m pytest tests/regression/test_discovery_runner.py -q
-uv run python -m pytest tests/regression/test_discovery_trainable.py -q
-uv run python -m pytest tests/regression/test_discovery_implement_candidate.py -q
-uv run python -m pytest tests/regression/test_discovery_evaluator.py -q
+uv run python -m pytest tests/regression/test_discovery_contract_check.py -q
+uv run python -m pytest tests/smoke/test_cli.py -q
+uv run python scripts/check_discovery_docs.py
 ```
 
 **Acceptance checks:**
 
-- A fixture workflow can distinguish 10 completed NN candidates from smoke and
-  built-in candidates.
-- Candidate count is driven by persisted artifacts, not chat state or stdout.
-- TS1 score artifacts include configured-baseline and trivial-policy
-  comparisons for every completed NN candidate.
-- Failed candidates retain enough typed metadata for the final report.
+- A clean repository contract produces a passing preflight report without
+  creating discovery run artifacts.
+- Fixture drift in README command shape, config target, OpenCode expected
+  outputs, prompt token sources, TS2 gate wiring, or final report command
+  availability produces a typed diagnostic.
+- JSON output includes stable diagnostic codes and owner/producer/consumer
+  fields suitable for repair automation.
+- The command does not execute NAT, OpenCode, evaluator rollouts, training, TS2
+  stress, promotion, or final report generation.
 
-## Phase 2 - TS2 Pass-Through Evaluation
+## Phase 2 - Shared Discovery Contract Constants
 
-**Goal:** Replace the single-finalist TS2 step with a typed pass-through stage
-that evaluates every TS1-passing NN candidate on TS2 or records an explicit
-artifact-backed exclusion.
+**Goal:** Centralize shared contract constants so producers and consumers import
+one owner instead of duplicating literals.
 
-**Status:** complete
+**Status:** pending
 
 **Scope:**
 
-- Artifact-backed TS1-passer resolution for neural candidates.
-- TS2 evaluation or typed exclusion for every TS1-passing NN candidate using
-  the configured `ts2_scaled_stress` target.
-- Persistence of per-candidate TS2 status, score paths, gate artifacts, and
-  exclusion reasons.
-- README or workflow-command updates required for candidate-set TS2 execution.
-- No promotion-package redesign beyond preserving any one-candidate downstream
-  review requirement.
+- Single-owner constants or helper functions for forbidden mutation surfaces,
+  OpenCode workspace output paths, required prompt tokens, artifact directory
+  names, task-packet expected output fields, and TS2 pass-through gate names.
+- Refactors of producers and consumers to use the shared owners.
+- Drift tests proving generated prompts, task packets, OpenCode manifests,
+  harness validators, TS2 resolver code, and contract preflight compare against
+  the same sources.
+- No semantic changes to allowed imports, mutation surfaces, prompt content
+  requirements, workspace allowlists, gate eligibility, scoring, or final report
+  requirements.
 
 **Phase-specific reads:**
 
-- `src/inventory_lab/discovery/selector.py`
+- `src/inventory_lab/discovery/constants.py`
+- `src/inventory_lab/discovery/opencode_contract.py`
+- `src/inventory_lab/discovery/opencode_harness.py`
+- `src/inventory_lab/discovery/prompts.py`
+- `src/inventory_lab/discovery/task_packets.py`
 - `src/inventory_lab/discovery/runner.py`
-- `src/inventory_lab/discovery/evaluator.py`
-- `src/inventory_lab/discovery/experiment_tree.py`
-- `src/inventory_lab/discovery/models.py`
-- `src/inventory_lab/cli.py`
-- `README.md`
-- `docs/discovery_operations.md`
-- `docs/algorithmic-discovery/discovery-subsystem.md`
-- `configs/experiments/ts1_experiment.yaml`
-- `configs/experiments/ts2_smoke_experiment.yaml`
-- `configs/experiments/ts2_experiment.yaml`
-- `configs/networks/test_structure_2/`
-- `configs/simulator/gpu_batched_ts2.yaml`
-- `tests/regression/test_discovery_selector.py`
+- `src/inventory_lab/discovery/selector.py`
+- `src/inventory_lab/discovery/analysis.py`
+- `src/inventory_lab/discovery/contract_check.py`
+- `tests/regression/test_discovery_task_packets.py`
+- `tests/unit/test_opencode_harness.py`
 - `tests/regression/test_discovery_runner.py`
-- `tests/regression/test_discovery_evaluator.py`
+- `tests/regression/test_discovery_selector.py`
+- `tests/regression/test_discovery_analysis.py`
 
 **Expected write surfaces:**
 
-- `src/inventory_lab/discovery/selector.py`
+- `src/inventory_lab/discovery/constants.py`
+- `src/inventory_lab/discovery/opencode_contract.py`
+- `src/inventory_lab/discovery/opencode_harness.py`
+- `src/inventory_lab/discovery/prompts.py`
+- `src/inventory_lab/discovery/task_packets.py`
 - `src/inventory_lab/discovery/runner.py`
-- `src/inventory_lab/discovery/evaluator.py`
-- `src/inventory_lab/discovery/experiment_tree.py`
-- `src/inventory_lab/discovery/models.py`
-- CLI commands in `src/inventory_lab/cli.py`
-- `README.md`
-- `docs/discovery_operations.md`
-- `docs/algorithmic-discovery/discovery-subsystem.md`
-- `tests/regression/test_discovery_selector.py`
+- `src/inventory_lab/discovery/selector.py`
+- `src/inventory_lab/discovery/analysis.py`
+- `src/inventory_lab/discovery/contract_check.py`
+- `tests/regression/test_discovery_task_packets.py`
+- `tests/unit/test_opencode_harness.py`
+- `tests/regression/test_discovery_contract_check.py`
 - `tests/regression/test_discovery_runner.py`
-- `tests/regression/test_discovery_evaluator.py`
-- `tests/regression/test_discovery_experiment_tree.py`
+- `tests/regression/test_discovery_selector.py`
+- `tests/regression/test_discovery_analysis.py`
 - `PLAN.md` phase bookkeeping
 - `implementation-notes.html`
 
 **Implementation order:**
 
-1. Add a typed resolver that enumerates TS1-passing NN candidates from
-   `candidate_store.json`, score artifacts, and candidate records.
-2. Add TS2 execution logic for each resolver-selected candidate using the
-   configured `ts2_scaled_stress` target and gate semantics.
-3. Persist per-candidate TS2 status, score paths, gate artifacts, and exclusion
-   reasons.
-4. Ensure hidden stress details and promotion seeds remain outside
-   candidate-visible context and report unsafe surfaces.
-5. Update README runnable workflow or skill adaptation so TS2 operates over the
-   candidate set rather than one stdout-selected finalist.
-6. Retain singular finalist selection only for promotion-package drafting if
-   downstream promotion review still requires one candidate at a time.
+1. Inventory duplicated contract literals and choose an owning module or helper
+   for each surface.
+2. Move forbidden simulator-semantic mutation surfaces and prompt governance
+   surfaces to a shared owner used by prompt rendering and task-packet boundary
+   validation.
+3. Move required OpenCode prompt tokens, workspace output filenames, artifact
+   output directory helpers, and metadata field expectations behind shared
+   helpers used by task packets, prompts, harness validation, and preflight.
+4. Move TS2 pass-through gate names and artifact filenames behind shared
+   helpers used by runner, selector, analysis, docs checks, and preflight.
+5. Update tests to assert producers and consumers agree through the shared
+   owner rather than repeated literals.
+6. Preserve existing contract hashes or update expected hashes only when the
+   rendered contract content intentionally changes.
 
 **Validation commands:**
 
 ```bash
+uv run python -m pytest tests/regression/test_discovery_task_packets.py -q
+uv run python -m pytest tests/unit/test_opencode_harness.py -q
+uv run python -m pytest tests/regression/test_discovery_contract_check.py -q
+uv run python -m pytest tests/regression/test_discovery_runner.py tests/regression/test_discovery_selector.py tests/regression/test_discovery_analysis.py -q
+```
+
+**Acceptance checks:**
+
+- Prompt rendering and task-packet validation share the same forbidden mutation
+  surface owner.
+- Task-packet expected outputs, OpenCode prompt tokens, harness required
+  outputs, and preflight checks share the same owner.
+- TS2 pass-through gate and artifact names are shared by runner, selector,
+  analysis, and preflight.
+- Existing strict validators stay fail-closed and retain the same behavioral
+  acceptance criteria.
+
+## Phase 3 - Actionable Blocked Contract Diagnostics
+
+**Goal:** Make blocked environment and artifact-contract classifications list
+the exact missing field, producer, consumer, and owning contract in CLI and
+artifact output.
+
+**Status:** pending
+
+**Scope:**
+
+- Shared diagnostic helper used by final report analysis, TS2 pass-through
+  resolution, 10-NN progress/count checks where appropriate, and contract
+  preflight.
+- More actionable `blocked_artifact_contract` and `blocked_environment` outputs
+  without exposing hidden seed IDs, hidden stress details, credentials, or raw
+  generated artifacts.
+- CLI output improvements for failed preflight, TS2 pass-through exclusions,
+  and final report blocked classifications.
+- Regression coverage for redacted diagnostic payloads and exact missing-field
+  reporting.
+- No changes to evaluator scoring, candidate eligibility, promotion authority,
+  final ranking, or simulator semantics.
+
+**Phase-specific reads:**
+
+- `src/inventory_lab/discovery/analysis.py`
+- `src/inventory_lab/discovery/selector.py`
+- `src/inventory_lab/discovery/runner.py`
+- `src/inventory_lab/discovery/models.py`
+- `src/inventory_lab/discovery/contract_check.py`
+- `src/inventory_lab/cli.py`
+- `tests/regression/test_discovery_analysis.py`
+- `tests/regression/test_discovery_selector.py`
+- `tests/regression/test_discovery_runner.py`
+- `tests/regression/test_discovery_contract_check.py`
+- `tests/regression/test_discovery_opencode_redaction.py`
+
+**Expected write surfaces:**
+
+- `src/inventory_lab/discovery/models.py`
+- `src/inventory_lab/discovery/analysis.py`
+- `src/inventory_lab/discovery/selector.py`
+- `src/inventory_lab/discovery/runner.py`
+- `src/inventory_lab/discovery/contract_check.py`
+- CLI presentation in `src/inventory_lab/cli.py`
+- `tests/regression/test_discovery_analysis.py`
+- `tests/regression/test_discovery_selector.py`
+- `tests/regression/test_discovery_runner.py`
+- `tests/regression/test_discovery_contract_check.py`
+- `tests/regression/test_discovery_opencode_redaction.py`
+- `PLAN.md` phase bookkeeping
+- `implementation-notes.html`
+
+**Implementation order:**
+
+1. Add or reuse a redacted diagnostic model that can be embedded in preflight,
+   TS2 resolver, runner progress, and final report blocked outputs.
+2. Update TS2 pass-through exclusions to include missing or invalid field,
+   producer artifact, consumer, owning contract, and remediation hint when the
+   exclusion is caused by contract evidence rather than candidate performance.
+3. Update final report blocked classifications to carry structured diagnostics
+   for missing candidate store, NN progress, TS2 manifest, baseline/trivial
+   comparisons, source refs, hashes, promotion status, and redaction audit
+   failures.
+4. Update CLI output to print concise diagnostic summaries and point to JSON
+   artifacts for full details.
+5. Add redaction checks so diagnostics cannot reveal hidden promotion seeds,
+   hidden stress details, credential values, or raw generated traces.
+
+**Validation commands:**
+
+```bash
+uv run python -m pytest tests/regression/test_discovery_analysis.py -q
 uv run python -m pytest tests/regression/test_discovery_selector.py -q
 uv run python -m pytest tests/regression/test_discovery_runner.py -q
-uv run python -m pytest tests/regression/test_discovery_evaluator.py -q
-uv run python -m pytest tests/performance/test_ts1_structure.py tests/performance/test_ts2_structure.py -q
+uv run python -m pytest tests/regression/test_discovery_contract_check.py -q
+uv run python -m pytest tests/regression/test_discovery_opencode_redaction.py -q
 ```
 
 **Acceptance checks:**
 
-- Every TS1-passing NN candidate has a TS2 result or typed exclusion reason.
-- Single-finalist stdout selection is not the only TS2 path.
-- TS2 artifacts cite the correct target and gate.
-- Hidden seed and hidden stress redaction checks remain enforced.
-
-## Phase 3 - Final Findings Report
-
-**Goal:** Add a durable report artifact that summarizes the completed 10-NN
-study and classifies the result without requiring baseline outperformance.
-
-**Status:** complete
-
-**Scope:**
-
-- Durable final report schema and generation from persisted discovery
+- `blocked_artifact_contract` outputs name the missing or invalid field,
+  producer, consumer, owner, path, and safe remediation hint.
+- `blocked_environment` outputs name the missing external contract without
+  exposing secrets.
+- TS2 typed exclusions distinguish candidate ineligibility from missing
+  producer/consumer contract evidence.
+- Final report diagnostics remain persisted, redacted, and reproducible from
   artifacts.
-- Result classifications for winner, no-winner, no-passer, and blocked
-  outcomes.
-- Reported `(s,S)` and trivial-policy comparisons, KPI movement, hardware and
-  runtime evidence, artifact citations, hashes where available, and redaction
-  audit results.
-- Promotion package status reporting without making baseline outperformance a
-  report-generation precondition.
-- No changes to candidate generation, TS1 counting, TS2 execution semantics, or
-  simulator/evaluator truth.
 
-**Phase-specific reads:**
+## Phase 4 - Workflow Skill And Operator Integration
 
-- `src/inventory_lab/discovery/analysis.py`
-- `src/inventory_lab/discovery/promotion.py`
-- `src/inventory_lab/discovery/solution_db.py`
-- `src/inventory_lab/discovery/models.py`
-- `src/inventory_lab/cli.py`
-- `README.md`
-- `docs/discovery_operations.md`
-- `docs/algorithmic-discovery/discovery-subsystem.md`
-- `tests/regression/test_discovery_analysis.py`
-- `tests/regression/test_discovery_promotion.py`
-- `tests/regression/test_discovery_artifacts.py`
+**Goal:** Wire the contract preflight and improved diagnostics into the README
+workflow, repair skill, and operator docs.
 
-**Expected write surfaces:**
-
-- `src/inventory_lab/discovery/analysis.py`
-- `src/inventory_lab/discovery/promotion.py`
-- `src/inventory_lab/discovery/solution_db.py`
-- report models in `src/inventory_lab/discovery/models.py`
-- CLI command or workflow output in `src/inventory_lab/cli.py`
-- `README.md`
-- `docs/discovery_operations.md`
-- `docs/algorithmic-discovery/discovery-subsystem.md`
-- `tests/regression/test_discovery_analysis.py`
-- `tests/regression/test_discovery_promotion.py`
-- `tests/regression/test_discovery_artifacts.py`
-- `PLAN.md` phase bookkeeping
-- `implementation-notes.html`
-
-**Implementation order:**
-
-1. Define a report schema for the full study: candidate lineage,
-   representation, training status, TS1 metrics, TS2 metrics,
-   baseline/trivial-policy comparisons, KPI movement, failure/blocker
-   categories, hardware/runtime evidence, artifact paths, and redaction audit.
-2. Generate the report from persisted artifacts only and expose it through an
-   executable CLI or workflow command that the README block can run.
-3. Add result classifications: `winner_found`, `completed_no_winner`,
-   `completed_no_ts1_passers`, `completed_no_ts2_passers`,
-   `blocked_environment`, and `blocked_artifact_contract`.
-4. Include `(s,S)` comparison and whether each candidate beat `(s,S)` as a
-   reported field, not a report-generation precondition.
-5. Ensure promotion package status is reported as ready, blocked, not
-   applicable, or not attempted with reason.
-6. Add redaction checks for hidden seeds, credentials, and hidden stress paths.
-
-**Validation commands:**
-
-```bash
-uv run python -m pytest tests/regression/test_discovery_analysis.py -q
-uv run python -m pytest tests/regression/test_discovery_promotion.py -q
-uv run python -m pytest tests/regression/test_discovery_artifacts.py -q
-```
-
-**Acceptance checks:**
-
-- The report can be regenerated without chat history.
-- No-winner and blocked outcomes produce valid reports.
-- Every reported claim cites artifact paths and hashes where available.
-- Hidden seed and credential leak tests pass.
-
-## Phase 4 - Workflow Skill Integration And Resume Safety
-
-**Goal:** Make the repair skill execute the revised workflow safely across
-long-running runs, restarts, and no-winner outcomes.
-
-**Status:** complete
+**Status:** pending
 
 **Scope:**
 
-- Parent repair skill integration for the revised 10-NN workflow, including
-  resume-safe parsing, journal events, success classification, and final report
-  dependency.
-- Classification of valid negative research outcomes as completed report
-  outcomes rather than terminal errors.
-- Repair delegation boundaries for real command, schema, contract, artifact, or
-  environment defects.
-- Preservation of dirty-worktree protection, run-directory wipe boundaries, log
-  handling, and secret hygiene.
-- No new simulator, evaluator, seed, graph, or hidden-promotion semantics.
+- README runnable workflow updates that run `discover-contract-check` before
+  long discovery commands.
+- Repair skill handling for preflight diagnostics, including when to stop as a
+  blocked artifact contract and when to delegate a concrete code defect.
+- Operator docs for interpreting preflight results, blocked diagnostics, and
+  required follow-up.
+- Docs guardrails so command names, output locations, and classification
+  wording stay aligned.
+- No weakening of the current repair skill clean-restart, dirty-worktree,
+  command-envelope, or secret-hygiene rules.
 
 **Phase-specific reads:**
 
+- `README.md`
 - `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`
 - `.cursor/skills/terminal-error-fix/SKILL.md`
-- `README.md`
+- `.claude/commands/run-discovery-workflow-and-repair-errors.md`
+- `.claude/commands/run-discovery-workflow-and-resolve-errors.md`
 - `docs/discovery_operations.md`
 - `docs/algorithmic-discovery/discovery-subsystem.md`
 - `scripts/check_discovery_docs.py`
-- `src/inventory_lab/discovery/runner.py`
-- `src/inventory_lab/discovery/analysis.py`
+- `src/inventory_lab/cli.py`
 - `tests/regression/test_agent_governance_docs.py`
-- `tests/regression/test_discovery_runner.py`
-- `tests/regression/test_discovery_analysis.py`
+- `tests/smoke/test_cli.py`
 
 **Expected write surfaces:**
 
-- `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`
-- `.cursor/skills/terminal-error-fix/SKILL.md` only if its parent-mode contract
-  needs a new non-repair classification
 - `README.md`
+- `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`
+- `.cursor/skills/terminal-error-fix/SKILL.md` only if parent-mode blocked
+  diagnostic handling requires a new boundary
+- `.claude/commands/run-discovery-workflow-and-repair-errors.md`
+- `.claude/commands/run-discovery-workflow-and-resolve-errors.md`
 - `docs/discovery_operations.md`
 - `docs/algorithmic-discovery/discovery-subsystem.md`
 - `scripts/check_discovery_docs.py`
 - `tests/regression/test_agent_governance_docs.py`
-- `tests/regression/test_discovery_runner.py`
-- `tests/regression/test_discovery_analysis.py`
+- `tests/smoke/test_cli.py`
+- `tests/regression/test_discovery_contract_check.py`
 - `PLAN.md` phase bookkeeping
 - `implementation-notes.html`
 
 **Implementation order:**
 
-1. Add or update parsing/adaptation rules for any loop or resolver command
-   introduced by Phases 1-3.
-2. Teach the parent skill to classify valid no-winner outcomes as completed
-   report outcomes rather than repair failures.
-3. Add workflow journal events for NN candidate count, TS1 completion, TS2
-   pass-through completion, final report path, and result classification.
-4. Make success depend on the final report artifact and classification, not
-   only successful command exits.
-5. Keep repair delegation limited to true command, schema, contract, artifact,
-   or environment defects.
-6. Preserve dirty-worktree protection, run-dir wipe boundaries, log handling,
-   and secret hygiene.
+1. Add `discover-contract-check` as an early README workflow step before
+   commands that create or evaluate candidates.
+2. Update the repair skill so preflight diagnostics are captured in the durable
+   journal and classified as repairable code defects or blocked artifact
+   contracts according to their diagnostic code.
+3. Ensure the repair skill does not treat a preflight failure as a successful
+   workflow completion and does not run long discovery commands after a hard
+   preflight error.
+4. Update operator docs with examples of passing, warning, and hard-error
+   preflight outcomes.
+5. Extend docs checks to keep README, skill, CLI help, and operations docs in
+   sync.
 
 **Validation commands:**
 
 ```bash
 uv run python scripts/check_discovery_docs.py
-uv run python -m pytest tests/regression/test_discovery_runner.py -q
-uv run python -m pytest tests/regression/test_discovery_analysis.py -q
+uv run python -m pytest tests/regression/test_agent_governance_docs.py -q
+uv run python -m pytest tests/smoke/test_cli.py -q
+uv run python -m pytest tests/regression/test_discovery_contract_check.py -q
 ```
 
 **Acceptance checks:**
 
-- The skill's success report includes candidate count, TS1 status, TS2 status,
-  final report path, result classification, and git provenance.
-- Valid negative results do not trigger `terminal-error-fix`.
-- Repair paths still restart from a clean run directory after accepted fixes.
+- README runnable workflow includes preflight before long discovery work.
+- The repair skill records preflight report path, diagnostic count, hard-error
+  status, and next action in its journal contract.
+- Hard preflight errors stop before candidate generation or evaluator work.
+- Docs and skill wording agree that diagnostics explain contract blockers but
+  do not replace final report evidence.
 
-## Phase 5 - End-To-End Validation And Operator Runbook
+## Phase 5 - End-To-End Contract Validation
 
-**Goal:** Validate the revised workflow at the highest practical evidence tier
-and document exact operator expectations for live 10-NN runs.
+**Goal:** Validate the new preflight, shared constants, diagnostics, and docs
+integration at the highest practical non-live tier.
 
-**Status:** complete
+**Status:** pending
 
 **Scope:**
 
-- Highest practical non-live validation of the revised workflow contracts,
-  deterministic fixture coverage, and TS1/TS2 structural checks.
-- Optional live NAT/OpenCode and long-running workflow evidence when required
-  credentials, GPU access, and runtime budget are available.
-- Operator runbook updates for runtime expectations, GPU requirements, artifact
-  locations, report interpretation, and no-winner or blocked outcomes.
-- Targeted fixes only when validation exposes a contract gap inside this
-  phase's expected surfaces.
-- No lowering of production TS1/TS2 or promotion evidence requirements.
+- Full targeted validation of contract preflight, shared constants, TS2/final
+  report diagnostics, redaction checks, CLI smoke, docs drift, and formatting.
+- Optional live NAT/OpenCode smoke only if the phase discovers that live
+  behavior was affected and credentials/runtime access are available.
+- Phase bookkeeping and implementation notes closeout.
+- No long 10-NN discovery run unless a human explicitly approves that runtime
+  scope.
 
 **Phase-specific reads:**
 
+- `configs/runtime/compute.yaml`
 - `README.md`
 - `docs/discovery_operations.md`
-- `docs/algorithmic-discovery/discovery-subsystem.md`
-- `docs/agent_roles_and_routing.md`
-- `configs/runtime/compute.yaml`
-- `configs/experiments/ts1_experiment.yaml`
-- `configs/experiments/ts2_smoke_experiment.yaml`
-- `configs/experiments/ts2_experiment.yaml`
-- `configs/experiments/ts2_multigpu_fast_experiment.yaml`
-- `configs/experiments/ts2_multigpu_scaleout_experiment.yaml`
-- `configs/networks/test_structure_2/`
-- `configs/simulator/gpu_batched_ts2.yaml`
-- `configs/simulator/gpu_batched_ts2_multigpu.yaml`
-- `scripts/check_discovery_docs.py`
-- `tests/performance/test_ts1_structure.py`
-- `tests/performance/test_ts2_structure.py`
-- `tests/regression/test_discovery_live_opencode_smoke.py`
+- `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`
+- `src/inventory_lab/discovery/contract_check.py`
+- `src/inventory_lab/discovery/opencode_contract.py`
+- `src/inventory_lab/discovery/opencode_harness.py`
+- `src/inventory_lab/discovery/prompts.py`
+- `src/inventory_lab/discovery/task_packets.py`
+- `src/inventory_lab/discovery/analysis.py`
+- `src/inventory_lab/discovery/selector.py`
+- `src/inventory_lab/discovery/runner.py`
+- `tests/regression/test_discovery_contract_check.py`
+- `tests/regression/test_discovery_task_packets.py`
+- `tests/unit/test_opencode_harness.py`
+- `tests/regression/test_discovery_analysis.py`
+- `tests/regression/test_discovery_selector.py`
+- `tests/regression/test_discovery_runner.py`
+- `tests/regression/test_discovery_opencode_redaction.py`
+- `tests/smoke/test_cli.py`
 
 **Expected write surfaces:**
 
 - `README.md`
 - `docs/discovery_operations.md`
-- `docs/algorithmic-discovery/discovery-subsystem.md`
-- `implementation-notes.html`
+- `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`
+- `scripts/check_discovery_docs.py`
 - `tests/regression/test_agent_governance_docs.py`
+- `tests/regression/test_discovery_contract_check.py`
+- `tests/regression/test_discovery_task_packets.py`
+- `tests/unit/test_opencode_harness.py`
 - `tests/regression/test_discovery_analysis.py`
+- `tests/regression/test_discovery_selector.py`
 - `tests/regression/test_discovery_runner.py`
-- `tests/performance/test_ts1_structure.py`
-- `tests/performance/test_ts2_structure.py`
+- `tests/regression/test_discovery_opencode_redaction.py`
+- `tests/smoke/test_cli.py`
 - `PLAN.md` phase bookkeeping
+- `implementation-notes.html`
 
 **Implementation order:**
 
-1. Run documentation and unit/regression validation.
-2. Run CPU-compatible deterministic fixture coverage for the complete report
-   and no-winner classifications.
-3. When credentials and GPU access are available, run live NAT/OpenCode smoke
-   and the appropriate long-running 10-NN workflow or explicitly record the
-   missing external contract.
-4. Verify final report artifacts cite TS1/TS2 scores, baseline comparisons,
-   KPIs, hardware/runtime evidence, and redaction checks.
-5. Update operator docs with expected runtime, GPU requirements, artifact
-   locations, report interpretation, and no-winner handling.
+1. Run the contract preflight against `configs/discovery/baseline.yaml` and
+   confirm it produces a passing report without run artifacts.
+2. Run targeted regression tests for contract preflight, task packets, OpenCode
+   harness, TS2 resolver, final report diagnostics, runner progress, redaction,
+   and CLI smoke.
+3. Run docs drift checks and ruff for touched Python test/source files.
+4. If compute config and touched behavior require GPU or live OpenCode evidence,
+   run the relevant smoke or mark the exact external contract as blocked.
+5. Update implementation notes with validation evidence and any gaps.
+6. Ensure `PLAN.md` contains only the active roadmap and no old completed phase
+   bodies.
 
 **Validation commands:**
 
 ```bash
+uv run inventory-lab discover-contract-check configs/discovery/baseline.yaml
 uv run python scripts/check_discovery_docs.py
-uv run python -m pytest -m "not gpu and not slow"
-uv run python -m pytest tests/performance/test_ts1_structure.py tests/performance/test_ts2_structure.py -q
+uv run python -m pytest tests/regression/test_discovery_contract_check.py tests/regression/test_discovery_task_packets.py tests/unit/test_opencode_harness.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_selector.py tests/regression/test_discovery_runner.py tests/regression/test_discovery_opencode_redaction.py tests/smoke/test_cli.py -q
+uv run python -m ruff check src/ tests/ scripts/
+git diff --check -- PLAN.md README.md docs/discovery_operations.md docs/algorithmic-discovery/discovery-subsystem.md .cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md implementation-notes.html
 ```
 
-Optional live validation when credentials/GPU access are available:
+Optional live validation only if a touched behavior requires it and credentials,
+GPU access, OpenCode, and runtime budget are available:
 
 ```bash
 uv run python scripts/smoke_llm.py --env-file .env
@@ -639,9 +660,11 @@ INVENTORY_LAB_RUN_LIVE_OPENCODE_HELLO_WORLD=1 uv run python -m pytest tests/regr
 
 **Acceptance checks:**
 
-- Required non-live validation passes.
-- Live validation is either completed with artifact paths or explicitly blocked
-  by a named external contract.
-- Operator docs explain how to run the 10-NN workflow and how to interpret
-  winner, no-winner, and blocked outcomes.
-- `PLAN.md` has no completed phase bodies from older roadmaps.
+- Contract preflight passes on the intended baseline workflow and fails on
+  seeded drift fixtures with actionable diagnostics.
+- Shared contract constants are exercised by producer and consumer tests.
+- Blocked final report and TS2 exclusion diagnostics name fields, producers,
+  consumers, owners, paths, and redacted remediation hints.
+- README, repair skill, operations docs, CLI help, and docs guardrails agree.
+- Required validation passes or the phase is blocked by a named external
+  contract.

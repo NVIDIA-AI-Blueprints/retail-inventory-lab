@@ -101,6 +101,7 @@ def _concrete_opencode_prompt_markdown(prefix: str = "# Candidate Implementation
         "Implement candidate.py and candidate_metadata.json. Define CandidatePolicy "
         "and CANDIDATE_METADATA. Read task_packet.json and "
         "candidate_metadata_template.json before writing outputs. Implement "
+        "metadata using task_packet.json expected_outputs.required_metadata_fields. "
         "act(observation, context). If the metadata template names a neural "
         "policy-search representation, use a torch.nn.Module-backed policy. "
         "Do not use .cpu(), .numpy(), .item(), "
@@ -1213,6 +1214,7 @@ def test_nat_prompt_artifact_input_requires_task_packet_and_hot_path_contract(
     assert "task_packet.json" in message
     assert "candidate_metadata_template.json" in message
     assert "act(observation, context)" in message
+    assert "expected_outputs.required_metadata_fields" in message
     assert "torch.nn.Module" in message
     assert "per-environment python loops" in message
 
@@ -1229,6 +1231,7 @@ def test_nat_prompt_artifact_input_accepts_documented_class_method_signature(
             "Implement candidate.py and candidate_metadata.json. Define "
             "CandidatePolicy and CANDIDATE_METADATA. Read task_packet.json and "
             "candidate_metadata_template.json before writing outputs. Define "
+            "metadata using task_packet.json expected_outputs.required_metadata_fields. "
             "the CandidatePolicy method exactly as a class method:\n\n"
             "```python\n"
             "def act(self, observation, context):\n"
@@ -1272,7 +1275,9 @@ def test_nat_prompt_artifact_input_accepts_typed_act_constraints_section(
             "  - No filesystem, network, subprocess, or agent calls in act().\n\n"
             "## Using Templates\n"
             "- Read `task_packet.json` and `candidate_metadata_template.json` from "
-            "the workspace before writing outputs."
+            "the workspace before writing outputs.\n"
+            "- Preserve `task_packet.json` "
+            "`expected_outputs.required_metadata_fields` in candidate_metadata.json."
         ),
         prompt_metadata={},
     )

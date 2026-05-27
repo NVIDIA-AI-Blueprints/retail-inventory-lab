@@ -1037,7 +1037,6 @@ def _opencode_workspace_read_permissions(
     readable_workspace_files.update(readable_output_paths)
     resolved_workspace = workspace_path.resolve()
     permissions = {
-        "*": "deny",
         "*.env": "deny",
         "*.env.*": "deny",
         "*.env.example": "deny",

@@ -102,6 +102,7 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     assert "`candidate_metadata.json` at the OpenCode workspace root" in prompt_markdown
     assert "`task_packet.json`" in prompt_markdown
     assert "`candidate_metadata_template.json`" in prompt_markdown
+    assert "`expected_outputs.required_metadata_fields`" in prompt_markdown
     assert "act(observation, context)" in prompt_markdown
     assert "torch.nn.Module-backed" in prompt_markdown
     assert "per-environment Python loops" in prompt_markdown

@@ -128,6 +128,7 @@ def _prompt_text() -> str:
         "Implement `candidate.py` and `candidate_metadata.json` using "
         "`task_packet.json` and `candidate_metadata_template.json`. Define "
         "`CandidatePolicy` and `CANDIDATE_METADATA`. Implement "
+        "metadata using task_packet.json expected_outputs.required_metadata_fields. "
         "`act(observation, context)`. If the metadata template names a neural "
         "policy-search representation, use a torch.nn.Module-backed policy. "
         "Do not use .cpu(), .numpy(), .item(), "
@@ -296,7 +297,7 @@ def test_opencode_harness_success_uses_prompt_file_and_finalizes_artifacts(
     assert opencode_config["permission"]["webfetch"] == "deny"
     assert opencode_config["permission"]["websearch"] == "deny"
     read_permissions = opencode_config["permission"]["read"]
-    assert read_permissions["*"] == "deny"
+    assert "*" not in read_permissions
     assert read_permissions["*.env"] == "deny"
     assert read_permissions["*.env.*"] == "deny"
     assert read_permissions["*.env.example"] == "deny"
@@ -362,6 +363,39 @@ def test_opencode_harness_rejects_prompt_missing_task_packet_contract_before_lau
     assert result.run_record.failure_category == "static_check_failed"
     assert "task_packet.json" in str(result.run_record.failure_reason)
     assert "act(observation, context)" in str(result.run_record.failure_reason)
+    assert runner.argv == []
+
+
+def test_opencode_harness_rejects_prompt_missing_metadata_fields_contract_before_launch(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    runner = _successful_runner()
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text=(
+            "Implement candidate.py and candidate_metadata.json using "
+            "task_packet.json and candidate_metadata_template.json. Define "
+            "CandidatePolicy and CANDIDATE_METADATA. Implement "
+            "act(observation, context). If the metadata template names a neural "
+            "policy-search representation, use a torch.nn.Module-backed policy. "
+            "Do not use .cpu(), .numpy(), .item(), "
+            "tolist(), tensor truthiness, tensor-to-Python conversion, "
+            "per-environment Python loops, filesystem, network, subprocess, or "
+            "agent calls in act()."
+        ),
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "static_check_failed"
+    assert "expected_outputs.required_metadata_fields" in str(result.run_record.failure_reason)
     assert runner.argv == []
 
 

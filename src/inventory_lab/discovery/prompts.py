@@ -307,6 +307,14 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
                 "metadata fields."
             ),
             (
+                "- Start `candidate_metadata.json` from "
+                f"`{OPENCODE_METADATA_TEMPLATE_PATH}` and preserve every "
+                f"`{OPENCODE_TASK_PACKET_PATH}` "
+                "`expected_outputs.required_metadata_fields` entry, including "
+                "lineage, representation, MDP declaration, imports, mutation scope, "
+                "device, and budgets."
+            ),
+            (
                 "- Preserve representation-specific static-scan requirements from "
                 f"`{OPENCODE_METADATA_TEMPLATE_PATH}`; neural policy-search "
                 "representations must be torch.nn.Module-backed."

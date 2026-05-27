@@ -21,6 +21,7 @@ OPENCODE_PROMPT_REQUIRED_TOKENS = (
     "candidate_metadata",
     OPENCODE_TASK_PACKET_PATH,
     OPENCODE_METADATA_TEMPLATE_PATH,
+    "expected_outputs.required_metadata_fields",
     "torch.nn.module",
     "act(observation, context)",
     ".cpu()",
