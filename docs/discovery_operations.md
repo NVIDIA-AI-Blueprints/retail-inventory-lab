@@ -114,6 +114,86 @@ the corresponding flags. The UI adds a flag only when the operator explicitly
 sets it or when the blueprint requires a safety boundary, such as `--single-gate`
 for TS2 stress and held-out promotion.
 
+### Contract Diagnostic Preflight
+
+Before a live 10-NN run or a long unattended repair loop, operators can use the
+offline preflight contract:
+
+```bash
+uv run inventory-lab discover-contract-check \
+  configs/discovery/baseline.yaml \
+  --output artifacts/discovery/contract_checks/ts1_contract_preflight.json
+```
+
+The command requires `<discovery-yaml>` and accepts optional `--run-dir <path>`,
+`--output <path>`, and `--format human|json`. With no `--run-dir`, the command
+stays static and offline: parse the README runnable workflow contract, load the
+validated discovery config, compare shared prompt/task-packet/OpenCode
+constants, and dry-run the TS2 and final-report contract surfaces. With
+`--run-dir`, it may inspect existing artifacts for missing or invalid
+producer/consumer fields. `--output` writes a JSON report; the runnable README
+workflow uses
+`artifacts/discovery/contract_checks/ts1_contract_preflight.json` before any
+candidate generation or evaluator work. Stdout defaults to a short human
+summary unless `--format json` is selected.
+
+This command is not a success substitute. It does not replace evaluator
+evidence, TS2 pass-through, promotion review, or final findings report
+generation, and it does not invoke NAT/OpenCode, generate candidates, run
+evaluators, run TS1 or TS2, select candidates, build promotion packages, or
+generate the final findings report. It names contract drift early so the
+existing fail-closed validators can remain strict.
+
+Exit codes are: `0` for no `error` or `fatal` diagnostics, `1` for contract
+diagnostics found, `2` for invalid invocation or unreadable required input, and
+`3` for a checker failure before a valid report is produced. Each diagnostic
+must name `code`, `severity`, `classification_impact`,
+`missing_or_invalid_field`, `producer`, `consumer`, `owning_contract`,
+`path_or_command`, and `redacted_remediation_hint`. The remediation hint and
+paths must preserve hidden-seed, hidden-stress, and credential redaction.
+
+Passing preflight example:
+
+```text
+discover-contract-check: passed
+Diagnostics: 0 errors, 0 warnings, 0 info
+Highest severity: none
+```
+
+Warning preflight example:
+
+```text
+discover-contract-check: passed
+Diagnostics: 0 errors, 1 warnings, 0 info
+Highest severity: warning
+- RUN_DIR_NOT_PRESENT [warning] ... Run-dir artifact inspection was skipped ...
+```
+
+Hard-error preflight example:
+
+```text
+discover-contract-check: failed
+Diagnostics: 1 errors, 0 warnings, 0 info
+Highest severity: error
+- README_WORKFLOW_SHELL_SHAPE_DRIFT [error] ... Remove shell chaining, pipes, and redirection ...
+```
+
+Warnings are triage context and may coexist with a passing preflight. Hard
+`error` or `fatal` diagnostics stop unattended repair before candidate
+generation or evaluator work. Source/config/docs drift diagnostics should be
+delegated as concrete code or contract defects. Diagnostics that identify
+missing persisted producer/consumer evidence remain
+`blocked_artifact_contract` until the owning producer artifact is regenerated
+or restored. In all cases, diagnostics explain contract blockers and do not
+replace final report evidence.
+
+The owner map for diagnostic surfaces lives in
+[`docs/algorithmic-discovery/discovery-subsystem.md`](algorithmic-discovery/discovery-subsystem.md#contract-ownership-map).
+It covers README workflow parsing, discovery config target count,
+prompt/task-packet expected outputs, OpenCode required prompt/workspace
+contracts, TS2 pass-through artifacts, final report blocked inputs, and blocked
+classification diagnostics.
+
 ### Audit And Runner Lifecycle
 
 Approved launches create a durable reservation before `subprocess.Popen` under:
@@ -192,11 +272,15 @@ record the missing contract and do not synthesize evidence.
 ### Discovery Smoke
 
 The everyday runnable smoke tier verifies documentation hygiene and a cheap
-reviewed built-in candidate gate. It is non-ranking wiring evidence and does
-not require full TS1 search budgets or hidden promotion budgets.
+contract preflight before the reviewed built-in candidate gate. It is
+non-ranking wiring evidence and does not require full TS1 search budgets or
+hidden promotion budgets.
 
 ```bash
 uv run python scripts/check_discovery_docs.py
+
+uv run inventory-lab discover-contract-check configs/discovery/baseline.yaml \
+  --output artifacts/discovery/contract_checks/ts1_contract_preflight.json
 
 uv run inventory-lab discover-review configs/discovery/baseline.yaml \
   --candidate builtin:no_order \

@@ -42,6 +42,16 @@ from .combination import (
     IdeaCombinationPlan,
     load_latest_combination_plan,
 )
+from .constants import (
+    TS2_PASS_THROUGH_ACTION_SHAPE,
+    TS2_PASS_THROUGH_GATE_KIND,
+    TS2_PASS_THROUGH_GATE_NAME,
+    TS2_PASS_THROUGH_MANIFEST_PATH,
+    TS2_PASS_THROUGH_OUTPUT_DIR,
+    TS2_PASS_THROUGH_RESOLUTION_PATH,
+    TS2_PASS_THROUGH_RESULT_PATH,
+    TS2_PASS_THROUGH_SCENARIO,
+)
 from .evaluator import (
     DiscoveryEvaluateResult,
     load_discovery_config,
@@ -64,6 +74,7 @@ from .models import (
     CandidateHashes,
     CandidateLineage,
     CandidateRecord,
+    ContractDiagnostic,
     DiscoveryScore,
     IdeaRecord,
     SelectorDecision,
@@ -72,6 +83,7 @@ from .models import (
     TS2PassThroughExclusionReason,
     TS2PassThroughManifest,
     TS2PassThroughResolvedCandidate,
+    contract_diagnostic,
 )
 from .nat_runner import NatWorkflowExecutorProtocol
 from .representations import SMOKE_ONLY_REPRESENTATIONS
@@ -335,10 +347,6 @@ class CandidateMutationEngine(Protocol):
 
 EvaluateCandidateFn = Callable[..., DiscoveryEvaluateResult]
 
-_TS2_PASS_THROUGH_GATE_NAME = "ts2_scaled_stress"
-_TS2_PASS_THROUGH_SCENARIO = "test_structure_2"
-_TS2_PASS_THROUGH_ACTION_SHAPE = "(B, 7740)"
-
 _BUILTIN_SEEDS: tuple[tuple[str, str, str], ...] = (
     ("builtin:no_order", "no_order", "Never ordering seed baseline."),
     ("builtin:base_stock", "base_stock", "Simple base-stock seed policy."),
@@ -359,7 +367,7 @@ _MUTATION_KINDS = (
 )
 _EXPENSIVE_GATE_KINDS = {
     "ts1_validation_ranking",
-    "ts2_scaled_ranking",
+    TS2_PASS_THROUGH_GATE_KIND,
     "held_out_promotion",
     "champion_bakeoff",
 }
@@ -421,6 +429,7 @@ class NNCandidateArtifactEvidence(BaseModel):
     has_trivial_policy_comparison: bool = False
     failure_category: str | None = None
     failure_reason: str | None = None
+    diagnostics: list[ContractDiagnostic] = Field(default_factory=list)
 
 
 class NNStudyProgress(BaseModel):
@@ -1693,7 +1702,7 @@ def run_ts2_pass_through(
     """
     discovery_config = load_discovery_config(discovery_config_path)
     run_dir = Path(run_dir)
-    output_dir = Path(output) if output is not None else run_dir / "ts2_stress"
+    output_dir = Path(output) if output is not None else run_dir / TS2_PASS_THROUGH_OUTPUT_DIR
     output_dir.mkdir(parents=True, exist_ok=True)
 
     resolver = resolve_ts2_pass_through_candidates(run_dir)
@@ -1724,9 +1733,9 @@ def run_ts2_pass_through(
     _assert_runner_artifact_hides_promotion_seeds(
         discovery_config,
         resolver_payload,
-        artifact_name="ts2_pass_through_resolution.json",
+        artifact_name=TS2_PASS_THROUGH_RESOLUTION_PATH,
     )
-    resolution_path = output_dir / "ts2_pass_through_resolution.json"
+    resolution_path = output_dir / TS2_PASS_THROUGH_RESOLUTION_PATH
     _write_json(resolution_path, resolver_payload)
 
     candidate_results: list[TS2PassThroughCandidateResult] = []
@@ -1735,7 +1744,7 @@ def run_ts2_pass_through(
         if candidate.resolver_status == "excluded":
             result = _ts2_exclusion_result(
                 candidate,
-                gate_name=_TS2_PASS_THROUGH_GATE_NAME,
+                gate_name=TS2_PASS_THROUGH_GATE_NAME,
                 gate_kind_value=gate_kind_value,
                 gate_target_value=gate_target_value,
                 gate_action_shape_value=gate_action_shape_value,
@@ -1745,7 +1754,7 @@ def run_ts2_pass_through(
         elif gate_exclusion is not None:
             result = _ts2_exclusion_result(
                 candidate,
-                gate_name=_TS2_PASS_THROUGH_GATE_NAME,
+                gate_name=TS2_PASS_THROUGH_GATE_NAME,
                 gate_kind_value=gate_kind_value,
                 gate_target_value=gate_target_value,
                 gate_action_shape_value=gate_action_shape_value,
@@ -1764,12 +1773,12 @@ def run_ts2_pass_through(
                 output_dir=output_dir,
                 evaluate_fn=evaluate_fn,
             )
-        result_path = output_dir / candidate.node_id / "ts2_pass_through_result.json"
+        result_path = output_dir / candidate.node_id / TS2_PASS_THROUGH_RESULT_PATH
         result_payload = result.model_dump(mode="json")
         _assert_runner_artifact_hides_promotion_seeds(
             discovery_config,
             result_payload,
-            artifact_name=f"{candidate.node_id}/ts2_pass_through_result.json",
+            artifact_name=f"{candidate.node_id}/{TS2_PASS_THROUGH_RESULT_PATH}",
         )
         _write_json(result_path, result_payload)
         result_ref = TS2PassThroughArtifactRef(
@@ -1783,7 +1792,7 @@ def run_ts2_pass_through(
         _assert_runner_artifact_hides_promotion_seeds(
             discovery_config,
             result_payload,
-            artifact_name=f"{candidate.node_id}/ts2_pass_through_result.json",
+            artifact_name=f"{candidate.node_id}/{TS2_PASS_THROUGH_RESULT_PATH}",
         )
         _write_json(result_path, result_payload)
         candidate_results.append(result)
@@ -1797,7 +1806,7 @@ def run_ts2_pass_through(
         "failed": sum(1 for result in candidate_results if result.status == "failed"),
         "excluded": sum(1 for result in candidate_results if result.status == "excluded"),
     }
-    manifest_path = output_dir / "ts2_pass_through_manifest.json"
+    manifest_path = output_dir / TS2_PASS_THROUGH_MANIFEST_PATH
     artifact_paths: dict[str, Any] = {
         "manifest": _path_for_manifest(run_dir, manifest_path),
         "resolution": _path_for_manifest(run_dir, resolution_path),
@@ -1816,7 +1825,7 @@ def run_ts2_pass_through(
         discovery_config_path=str(discovery_config_path),
         run_dir=str(run_dir),
         output_dir=str(output_dir),
-        gate_name=_TS2_PASS_THROUGH_GATE_NAME,
+        gate_name=TS2_PASS_THROUGH_GATE_NAME,
         gate_kind=gate_kind_value,
         gate_target=gate_target_value,
         gate_action_shape=gate_action_shape_value,
@@ -1890,9 +1899,9 @@ def record_ts2_pass_through_experiment_tree(
             command=(
                 f"inventory-lab discover-evaluate {discovery_config_path} "
                 f"--candidate {result.candidate_ref or '<excluded>'} "
-                f"--gate {_TS2_PASS_THROUGH_GATE_NAME} --single-gate"
+                f"--gate {TS2_PASS_THROUGH_GATE_NAME} --single-gate"
             ),
-            gate_name=_TS2_PASS_THROUGH_GATE_NAME,
+            gate_name=TS2_PASS_THROUGH_GATE_NAME,
             seed_split=gate.seed_split,
             scenario=str(manifest.gate_target.get("scenario")),
             budget=_budget_from_gate(gate),
@@ -1937,7 +1946,7 @@ def record_ts2_pass_through_experiment_tree(
 
 def _ts2_pass_through_gate(config: DiscoveryConfig) -> DiscoveryGateConfig | None:
     for gate in config.gates:
-        if gate.name == _TS2_PASS_THROUGH_GATE_NAME:
+        if gate.name == TS2_PASS_THROUGH_GATE_NAME:
             return gate
     return None
 
@@ -1954,25 +1963,32 @@ def _ts2_gate_exclusion(
     if gate is None:
         return (
             "ts2_gate_not_configured",
-            "discovery config does not define ts2_scaled_stress",
+            f"discovery config does not define {TS2_PASS_THROUGH_GATE_NAME}",
         )
-    if gate_kind_value != "ts2_scaled_ranking":
-        return (
-            "ts2_gate_target_mismatch",
-            f"ts2_scaled_stress kind must be ts2_scaled_ranking, got {gate_kind_value!r}",
-        )
-    if gate_target_value.get("scenario") != _TS2_PASS_THROUGH_SCENARIO:
+    if gate_kind_value != TS2_PASS_THROUGH_GATE_KIND:
         return (
             "ts2_gate_target_mismatch",
             (
-                "ts2_scaled_stress target.scenario must be test_structure_2, got "
+                f"{TS2_PASS_THROUGH_GATE_NAME} kind must be "
+                f"{TS2_PASS_THROUGH_GATE_KIND}, got {gate_kind_value!r}"
+            ),
+        )
+    if gate_target_value.get("scenario") != TS2_PASS_THROUGH_SCENARIO:
+        return (
+            "ts2_gate_target_mismatch",
+            (
+                f"{TS2_PASS_THROUGH_GATE_NAME} target.scenario must be "
+                f"{TS2_PASS_THROUGH_SCENARIO}, got "
                 f"{gate_target_value.get('scenario')!r}"
             ),
         )
-    if gate_action_shape_value != _TS2_PASS_THROUGH_ACTION_SHAPE:
+    if gate_action_shape_value != TS2_PASS_THROUGH_ACTION_SHAPE:
         return (
             "ts2_gate_target_mismatch",
-            (f"ts2_scaled_stress action shape must be (B, 7740), got {gate_action_shape_value!r}"),
+            (
+                f"{TS2_PASS_THROUGH_GATE_NAME} action shape must be "
+                f"{TS2_PASS_THROUGH_ACTION_SHAPE}, got {gate_action_shape_value!r}"
+            ),
         )
     return None
 
@@ -2075,6 +2091,13 @@ def _ts2_exclusion_result(
     reason: TS2PassThroughExclusionReason,
     message: str,
 ) -> TS2PassThroughCandidateResult:
+    diagnostics = _ts2_result_diagnostics(
+        candidate,
+        reason=reason,
+        message=message,
+        gate_kind_value=gate_kind_value,
+        gate_action_shape_value=gate_action_shape_value,
+    )
     return TS2PassThroughCandidateResult(
         node_id=candidate.node_id,
         candidate_id=candidate.candidate_id,
@@ -2089,7 +2112,111 @@ def _ts2_exclusion_result(
         exclusion_reason=reason,
         exclusion_message=message,
         artifact_refs=candidate.artifact_refs,
+        diagnostics=diagnostics,
     )
+
+
+def _ts2_result_diagnostics(
+    candidate: TS2PassThroughResolvedCandidate,
+    *,
+    reason: TS2PassThroughExclusionReason,
+    message: str,
+    gate_kind_value: str,
+    gate_action_shape_value: str | None,
+) -> list[ContractDiagnostic]:
+    diagnostics = list(candidate.diagnostics)
+    code = f"TS2_EXCLUSION_{str(reason).upper()}"
+    if any(diagnostic.code == code for diagnostic in diagnostics):
+        return diagnostics
+    diagnostics.append(
+        contract_diagnostic(
+            code=code,
+            severity="error",
+            classification_impact=(
+                "blocked_environment"
+                if reason == "evaluation_exception"
+                else "blocked_artifact_contract"
+            ),
+            missing_or_invalid_field=_ts2_result_missing_field(
+                reason,
+                gate_kind_value=gate_kind_value,
+                gate_action_shape_value=gate_action_shape_value,
+            ),
+            producer=_ts2_result_producer(reason),
+            consumer="inventory-lab discover-ts2-pass-through",
+            owner=_ts2_result_owner(reason),
+            owning_contract="src/inventory_lab/discovery/models.py TS2PassThroughManifest",
+            path_or_command=_ts2_result_path(candidate, reason),
+            redacted_remediation_hint=_ts2_result_hint(reason, message),
+        )
+    )
+    return diagnostics
+
+
+def _ts2_result_missing_field(
+    reason: TS2PassThroughExclusionReason,
+    *,
+    gate_kind_value: str,
+    gate_action_shape_value: str | None,
+) -> str:
+    if reason == "ts2_gate_not_configured":
+        return f"gates.{TS2_PASS_THROUGH_GATE_NAME}"
+    if reason == "ts2_gate_target_mismatch":
+        if gate_kind_value != TS2_PASS_THROUGH_GATE_KIND:
+            return f"gates.{TS2_PASS_THROUGH_GATE_NAME}.kind"
+        if gate_action_shape_value != TS2_PASS_THROUGH_ACTION_SHAPE:
+            return f"gates.{TS2_PASS_THROUGH_GATE_NAME}.gate_action_shape"
+        return f"gates.{TS2_PASS_THROUGH_GATE_NAME}.target"
+    if reason == "candidate_ref_missing":
+        return "TS2PassThroughResolvedCandidate.candidate_ref_for_cli"
+    if reason == "evaluation_exception":
+        return "discover-evaluate external/runtime contract"
+    return f"TS2PassThroughResolvedCandidate.{reason}"
+
+
+def _ts2_result_producer(reason: TS2PassThroughExclusionReason) -> str:
+    if reason.startswith("ts2_gate"):
+        return "configs/discovery/baseline.yaml"
+    if reason == "evaluation_exception":
+        return "inventory-lab discover-evaluate --gate ts2_scaled_stress"
+    return "src/inventory_lab/discovery/selector.py resolve_ts2_pass_through_candidates"
+
+
+def _ts2_result_owner(reason: TS2PassThroughExclusionReason) -> str:
+    if reason.startswith("ts2_gate"):
+        return "TS2 pass-through gate contract"
+    if reason == "evaluation_exception":
+        return "TS2 evaluator runtime contract"
+    return "TS2 pass-through artifact contract"
+
+
+def _ts2_result_path(
+    candidate: TS2PassThroughResolvedCandidate,
+    reason: TS2PassThroughExclusionReason,
+) -> str:
+    if reason.startswith("ts2_gate"):
+        return TS2_PASS_THROUGH_GATE_NAME
+    if reason == "candidate_ref_missing":
+        return candidate.candidate_ref or "candidate_store.json"
+    return candidate.score_path or candidate.candidate_record_path or "candidate_store.json"
+
+
+def _ts2_result_hint(reason: TS2PassThroughExclusionReason, message: str) -> str:
+    if reason == "ts2_gate_not_configured":
+        return f"Restore the {TS2_PASS_THROUGH_GATE_NAME} gate before TS2 pass-through."
+    if reason == "ts2_gate_target_mismatch":
+        return (
+            f"Set {TS2_PASS_THROUGH_GATE_NAME} to kind {TS2_PASS_THROUGH_GATE_KIND}, "
+            f"scenario {TS2_PASS_THROUGH_SCENARIO}, and action shape "
+            f"{TS2_PASS_THROUGH_ACTION_SHAPE}."
+        )
+    if reason == "candidate_ref_missing":
+        return "Regenerate TS2 resolution with an artifact-backed candidate ref."
+    if reason == "evaluation_exception":
+        return (
+            "Inspect the redacted TS2 evaluator exception and repair the missing runtime contract."
+        )
+    return message
 
 
 def _ts2_gate_artifact_path(score: DiscoveryScore, gate_name: str) -> str | None:
@@ -3836,7 +3963,144 @@ def _nn_artifact_evidence(
         has_trivial_policy_comparison=has_trivial,
         failure_category=(score.failure_category if score is not None else node.failure_category),
         failure_reason=score.failure_reason if score is not None else node.failure_reason,
+        diagnostics=_nn_progress_diagnostics(
+            node=node,
+            count_status=count_status,
+            reason=reason,
+            score_path=score_path,
+            record_path=record_path,
+        ),
     )
+
+
+def _nn_progress_diagnostics(
+    *,
+    node: RunnerNode,
+    count_status: NNCandidateCountStatus,
+    reason: str,
+    score_path: Path | None,
+    record_path: Path | None,
+) -> list[ContractDiagnostic]:
+    if count_status == "completed":
+        return []
+    if count_status == "artifact_missing":
+        missing_field = (
+            "candidate_store[].score_path"
+            if score_path is None or not score_path.exists()
+            else "candidate_store[].candidate_record_path"
+        )
+        path = score_path if score_path is not None and not score_path.exists() else record_path
+        return [
+            contract_diagnostic(
+                code="NN_PROGRESS_ARTIFACT_MISSING",
+                severity="error",
+                classification_impact="blocked_artifact_contract",
+                missing_or_invalid_field=missing_field,
+                producer="discover-evaluate TS1 artifacts",
+                consumer="discover-run NNStudyProgress and discover-final-report",
+                owner="10-NN progress artifact contract",
+                owning_contract="src/inventory_lab/discovery/runner.py NNStudyProgress",
+                path_or_command=str(path or "candidate_store.json"),
+                redacted_remediation_hint=(
+                    "Regenerate or restore the missing TS1 score and candidate record artifacts."
+                ),
+            )
+        ]
+    if count_status == "artifact_invalid":
+        return [
+            contract_diagnostic(
+                code="NN_PROGRESS_ARTIFACT_INVALID",
+                severity="error",
+                classification_impact="blocked_artifact_contract",
+                missing_or_invalid_field="DiscoveryScore or CandidateRecord",
+                producer="discover-evaluate TS1 artifacts",
+                consumer="discover-run NNStudyProgress and discover-final-report",
+                owner="10-NN progress artifact contract",
+                owning_contract="src/inventory_lab/discovery/runner.py NNStudyProgress",
+                path_or_command=str(score_path or record_path or "candidate_store.json"),
+                redacted_remediation_hint=(
+                    "Repair the invalid score or candidate record JSON before counting NN progress."
+                ),
+            )
+        ]
+    if reason in {
+        "runner_node_and_candidate_record_metadata_do_not_match",
+        "score_is_not_terminal_ts1_ranking_evidence",
+        "score_missing_configured_or_trivial_baseline_comparison",
+        "trainable_candidate_missing_ranking_training_checkpoint_artifacts",
+        "opencode_candidate_missing_accepted_implementation_provenance",
+    }:
+        return [
+            contract_diagnostic(
+                code=f"NN_PROGRESS_{reason.upper()}",
+                severity="error",
+                classification_impact="blocked_artifact_contract",
+                missing_or_invalid_field=_nn_progress_missing_field(reason),
+                producer="candidate_store.json, DiscoveryScore, and CandidateRecord artifacts",
+                consumer="discover-run NNStudyProgress and discover-final-report",
+                owner="10-NN progress artifact contract",
+                owning_contract="src/inventory_lab/discovery/runner.py NNStudyProgress",
+                path_or_command=str(score_path or record_path or "candidate_store.json"),
+                redacted_remediation_hint=_nn_progress_hint(reason),
+            )
+        ]
+    return [
+        contract_diagnostic(
+            code=f"NN_PROGRESS_{reason.upper()}",
+            severity="info",
+            classification_impact="none",
+            missing_or_invalid_field="NNStudyProgress.candidates[].count_status",
+            producer="candidate_store.json",
+            consumer="discover-run NNStudyProgress",
+            owner="10-NN progress candidate eligibility",
+            owning_contract="src/inventory_lab/discovery/runner.py NNStudyProgress",
+            path_or_command=str(score_path or record_path or "candidate_store.json"),
+            redacted_remediation_hint=(
+                "Candidate does not count toward the 10-NN artifact target; this is not "
+                "a producer/consumer contract defect by itself."
+            ),
+        )
+    ]
+
+
+def _nn_progress_missing_field(reason: str) -> str:
+    fields = {
+        "runner_node_and_candidate_record_metadata_do_not_match": (
+            "candidate_store/candidate_record metadata parity"
+        ),
+        "score_is_not_terminal_ts1_ranking_evidence": "DiscoveryScore.gates.ts1_search_ranking",
+        "score_missing_configured_or_trivial_baseline_comparison": (
+            "DiscoveryScore.baseline_comparisons"
+        ),
+        "trainable_candidate_missing_ranking_training_checkpoint_artifacts": (
+            "CandidateRecord.training_artifacts"
+        ),
+        "opencode_candidate_missing_accepted_implementation_provenance": (
+            "CandidateRecord.implementation_provenance"
+        ),
+    }
+    return fields.get(reason, "NNStudyProgress.candidates[]")
+
+
+def _nn_progress_hint(reason: str) -> str:
+    hints = {
+        "runner_node_and_candidate_record_metadata_do_not_match": (
+            "Regenerate candidate_store and candidate_record from the same accepted candidate."
+        ),
+        "score_is_not_terminal_ts1_ranking_evidence": (
+            "Regenerate a terminal TS1 ranking score before counting NN progress."
+        ),
+        "score_missing_configured_or_trivial_baseline_comparison": (
+            "Regenerate TS1 scoring with configured and trivial baseline comparisons."
+        ),
+        "trainable_candidate_missing_ranking_training_checkpoint_artifacts": (
+            "Restore training config, checkpoint, hashes, and ranking eligibility evidence."
+        ),
+        "opencode_candidate_missing_accepted_implementation_provenance": (
+            "Restore accepted OpenCode implementation provenance."
+        ),
+    }
+    return hints.get(reason, "Repair the artifact contract before counting NN progress.")
 
 
 def _runner_artifact_path(run_dir: Path, value: str | None) -> Path | None:
@@ -4576,7 +4840,8 @@ def _write_runner_manifest(
             "hidden_promotion_seed_ids_visible": False,
             "ts1_first_ranking_target": True,
             "ts2_finalist_stress_gate": any(
-                (gate.kind or gate.name) == "ts2_scaled_ranking" for gate in discovery_config.gates
+                (gate.kind or gate.name) == TS2_PASS_THROUGH_GATE_KIND
+                for gate in discovery_config.gates
             ),
             "promotion_permissions_fail_closed": all(
                 not bool(getattr(discovery_config.automation, field))

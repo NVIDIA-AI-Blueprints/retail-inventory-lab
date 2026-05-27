@@ -804,6 +804,9 @@ contract. The workspace also contains `task_packet.json` and
 {metadata_json}
 ```
 
+Populate every field listed by `expected_outputs.required_metadata_fields` in
+`candidate_metadata_template.json`.
+
 If `candidate_metadata_template.json` names a neural policy-search
 representation, implement `CandidatePolicy` as a torch.nn.Module-backed policy.
 Inside `act(observation, context)`, do not use `.cpu()`, `.numpy()`, `.item()`,

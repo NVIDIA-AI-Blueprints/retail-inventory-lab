@@ -1,0 +1,269 @@
+"""Regression tests for the offline discovery contract preflight."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+import yaml
+
+from inventory_lab.discovery import contract_check
+from inventory_lab.discovery.constants import (
+    OPENCODE_CANDIDATE_MODULE_PATH,
+    TS2_PASS_THROUGH_GATE_NAME,
+    candidate_artifact_output_dir,
+)
+from inventory_lab.discovery.contract_check import (
+    report_exit_code,
+    report_to_human,
+    report_to_json,
+    run_discovery_contract_check,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DISCOVERY_CONFIG = REPO_ROOT / "configs" / "discovery" / "baseline.yaml"
+README = REPO_ROOT / "README.md"
+CLI = REPO_ROOT / "src" / "inventory_lab" / "cli.py"
+
+
+def test_clean_repository_contract_passes_without_artifacts(tmp_path: Path) -> None:
+    planned_run_dir = tmp_path / "planned_run"
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG)
+
+    assert report.status == "passed"
+    assert report.summary.diagnostic_count == 0
+    assert report.diagnostics == []
+    assert report.redaction.hidden_seed_ids_absent is True
+    assert report.redaction.hidden_stress_details_absent is True
+    assert report.redaction.credentials_absent is True
+    assert report_exit_code(report) == 0
+    assert not planned_run_dir.exists()
+
+
+def test_readme_preflight_runs_before_candidate_and_evaluator_work() -> None:
+    commands = _logical_readme_commands(README.read_text(encoding="utf-8"))
+    preflight_index = next(
+        index
+        for index, command in enumerate(commands)
+        if "uv run inventory-lab discover-contract-check" in command
+    )
+    assert (
+        "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
+        in commands[preflight_index]
+    )
+
+    for token in (
+        "uv run inventory-lab discover-review",
+        "uv run inventory-lab discover-evaluate",
+        "uv run inventory-lab discover-baseline",
+        "uv run inventory-lab discover-run",
+        "uv run inventory-lab discover-ts2-pass-through",
+        "uv run inventory-lab discover-final-report",
+    ):
+        command_index = next(index for index, command in enumerate(commands) if token in command)
+        assert preflight_index < command_index
+
+
+def test_json_report_has_stable_repair_fields_for_config_drift(tmp_path: Path) -> None:
+    config_path = _mutated_config(
+        tmp_path,
+        lambda raw: raw["workflow"].update({"target_nn_candidates": 9}),
+    )
+
+    payload = json.loads(report_to_json(run_discovery_contract_check(config_path)))
+
+    assert payload["status"] == "failed"
+    diagnostic = _diagnostic(payload, "CONFIG_WORKFLOW_TARGET_DRIFT")
+    assert diagnostic["severity"] == "error"
+    assert diagnostic["classification_impact"] == "blocked_artifact_contract"
+    assert diagnostic["missing_or_invalid_field"] == "workflow.target_nn_candidates"
+    assert diagnostic["producer"]
+    assert diagnostic["consumer"]
+    assert diagnostic["owner"]
+    assert diagnostic["owning_contract"]
+    assert diagnostic["path_or_command"]
+    assert diagnostic["redacted_remediation_hint"]
+    human = report_to_human(run_discovery_contract_check(config_path))
+    assert "field=workflow.target_nn_candidates" in human
+    assert "producer=" in human
+    assert "consumer=" in human
+    assert "owner=" in human
+
+
+def test_contract_check_redacts_credential_like_diagnostic_payload(tmp_path: Path) -> None:
+    credential_like_run_dir = tmp_path / "nvapi-secret-token-1234567890"
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG, run_dir=credential_like_run_dir)
+    payload = report_to_json(report)
+
+    assert report.redaction.credentials_absent is True
+    assert "nvapi-secret-token-1234567890" not in payload
+    assert "[REDACTED_CREDENTIAL]" in payload
+
+
+def test_contract_check_reports_shared_constant_owners() -> None:
+    report = run_discovery_contract_check(DISCOVERY_CONFIG)
+
+    assert report.status == "passed"
+    assert contract_check.opencode_required_outputs()["candidate_module"] == (
+        OPENCODE_CANDIDATE_MODULE_PATH
+    )
+    raw = yaml.safe_load(DISCOVERY_CONFIG.read_text(encoding="utf-8"))
+    assert any(gate["name"] == TS2_PASS_THROUGH_GATE_NAME for gate in raw["gates"])
+
+
+def test_missing_optional_run_dir_warns_and_exits_zero(tmp_path: Path) -> None:
+    missing_run_dir = tmp_path / "not_created"
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG, run_dir=missing_run_dir)
+
+    assert report.status == "passed"
+    assert report.summary.warning_count == 1
+    assert _codes(report) == {"RUN_DIR_NOT_PRESENT"}
+    assert report_exit_code(report) == 0
+    assert not missing_run_dir.exists()
+
+
+def test_readme_shell_shape_drift_produces_diagnostic(tmp_path: Path) -> None:
+    readme_path = tmp_path / "README.md"
+    readme_path.write_text(
+        README.read_text(encoding="utf-8").replace(
+            "uv run python scripts/check_discovery_docs.py",
+            "uv run python scripts/check_discovery_docs.py | cat",
+            1,
+        ),
+        encoding="utf-8",
+    )
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG, readme_path=readme_path)
+
+    assert "README_WORKFLOW_SHELL_SHAPE_DRIFT" in _codes(report)
+    assert report_exit_code(report) == 1
+
+
+def test_config_target_drift_produces_diagnostic(tmp_path: Path) -> None:
+    config_path = _mutated_config(
+        tmp_path,
+        lambda raw: raw["target"].update({"scenario": "baseline_structure"}),
+    )
+
+    report = run_discovery_contract_check(config_path)
+
+    assert "CONFIG_TARGET_SCENARIO_DRIFT" in _codes(report)
+    assert report_exit_code(report) == 1
+
+
+def test_opencode_expected_output_drift_produces_diagnostic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = contract_check.task_packet_expected_outputs
+
+    def drifted_expected_outputs(task_packet_id: str) -> dict[str, object]:
+        expected = dict(original(task_packet_id))
+        expected["candidate_file"] = (
+            f"{candidate_artifact_output_dir(task_packet_id)}/{OPENCODE_CANDIDATE_MODULE_PATH}"
+        )
+        return expected
+
+    monkeypatch.setattr(contract_check, "task_packet_expected_outputs", drifted_expected_outputs)
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG)
+
+    assert "TASK_PACKET_CANDIDATE_OUTPUT_DRIFT" in _codes(report)
+    assert report_exit_code(report) == 1
+
+
+def test_prompt_token_source_drift_produces_diagnostic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        contract_check,
+        "missing_opencode_prompt_contract_tokens",
+        lambda _markdown: [OPENCODE_CANDIDATE_MODULE_PATH],
+    )
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG)
+
+    assert "PROMPT_REQUIRED_TOKEN_DRIFT" in _codes(report)
+    assert report_exit_code(report) == 1
+
+
+def test_ts2_gate_wiring_drift_produces_diagnostic(tmp_path: Path) -> None:
+    def mutate(raw: dict) -> None:
+        for gate in raw["gates"]:
+            if gate["name"] == TS2_PASS_THROUGH_GATE_NAME:
+                gate["kind"] = "ts1_search_ranking"
+
+    config_path = _mutated_config(tmp_path, mutate)
+
+    report = run_discovery_contract_check(config_path)
+
+    assert "TS2_GATE_WIRING_DRIFT" in _codes(report)
+    assert report_exit_code(report) == 1
+
+
+def test_final_report_command_drift_produces_diagnostic(tmp_path: Path) -> None:
+    cli_path = tmp_path / "cli.py"
+    cli_path.write_text(
+        CLI.read_text(encoding="utf-8").replace(
+            '@app.command("discover-final-report")',
+            '@app.command("discover-final-report-drift")',
+            1,
+        ),
+        encoding="utf-8",
+    )
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG, cli_path=cli_path)
+
+    diagnostic = next(
+        item
+        for item in report.diagnostics
+        if item.code == "CLI_DISCOVERY_COMMAND_MISSING"
+        and item.missing_or_invalid_field == "discover-final-report"
+    )
+    assert diagnostic.producer == "src/inventory_lab/cli.py"
+    assert diagnostic.consumer == "README workflow and repair automation"
+    assert report_exit_code(report) == 1
+
+
+def _mutated_config(tmp_path: Path, mutate: Callable[[dict], None]) -> Path:
+    raw = yaml.safe_load(DISCOVERY_CONFIG.read_text(encoding="utf-8"))
+    assert isinstance(raw, dict)
+    mutate(raw)
+    path = tmp_path / "discovery.yaml"
+    path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def _codes(report: object) -> set[str]:
+    return {item.code for item in report.diagnostics}
+
+
+def _diagnostic(payload: dict, code: str) -> dict:
+    return next(item for item in payload["diagnostics"] if item["code"] == code)
+
+
+def _logical_readme_commands(readme: str) -> list[str]:
+    section = readme.split("### Runnable discovery workflow", maxsplit=1)[1]
+    section = section.split("### Trainable checkpoint tier", maxsplit=1)[0]
+    block_start = section.index("```bash") + len("```bash")
+    block_end = section.index("```", block_start)
+    block = section[block_start:block_end].strip()
+    commands: list[str] = []
+    current: list[str] = []
+    for raw_line in block.splitlines():
+        line = raw_line.rstrip()
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.endswith("\\"):
+            current.append(stripped[:-1].strip())
+            continue
+        current.append(stripped)
+        commands.append(" ".join(current))
+        current = []
+    assert not current
+    return commands

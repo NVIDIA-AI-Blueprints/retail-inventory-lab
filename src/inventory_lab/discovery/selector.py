@@ -19,6 +19,7 @@ from .models import (
     AnalysisReport,
     CandidateRecord,
     CandidateStatus,
+    ContractDiagnostic,
     DiscoveryScore,
     IdeaRecord,
     PromotionFinding,
@@ -28,6 +29,7 @@ from .models import (
     TS2PassThroughExclusionReason,
     TS2PassThroughResolution,
     TS2PassThroughResolvedCandidate,
+    contract_diagnostic,
 )
 from .seed_visibility import find_seed_id_leaks
 from .solution_db import load_solution_database
@@ -48,6 +50,25 @@ _NN_IMPLEMENTATION_MECHANISMS = frozenset(
 )
 _TRAINED_NN_IMPLEMENTATION_MECHANISMS = frozenset({"trainable_module", "trained_checkpoint"})
 _NN_SOURCE_KINDS = frozenset({"opencode", "trainable"})
+_TS2_CONTRACT_EXCLUSION_REASONS = frozenset(
+    {
+        "candidate_ref_missing",
+        "candidate_ref_not_artifact_backed",
+        "missing_candidate_record_artifact",
+        "missing_score_artifact",
+        "malformed_candidate_record_artifact",
+        "malformed_score_artifact",
+        "metadata_mismatch",
+        "missing_ts1_baseline_comparison",
+        "missing_training_artifact",
+        "non_neural_candidate_metadata",
+        "non_ts1_terminal_score",
+        "opencode_provenance_missing",
+        "ts2_gate_not_configured",
+        "ts2_gate_target_mismatch",
+        "evaluation_exception",
+    }
+)
 _KPI_METRIC_KEYS = {
     "fill_rate",
     "service_level",
@@ -1170,6 +1191,13 @@ def _excluded_ts2_candidate(
     artifact_refs: Sequence[TS2PassThroughArtifactRef],
     score: DiscoveryScore | None = None,
 ) -> TS2PassThroughResolvedCandidate:
+    diagnostics = _ts2_exclusion_diagnostics(
+        run_dir,
+        candidate,
+        reason=reason,
+        message=message,
+        artifact_refs=artifact_refs,
+    )
     return TS2PassThroughResolvedCandidate(
         node_id=candidate.node_id,
         candidate_id=score.candidate_id if score is not None else None,
@@ -1201,7 +1229,153 @@ def _excluded_ts2_candidate(
         score_path=candidate.score_path,
         candidate_record_path=candidate.candidate_record_path,
         artifact_refs=_dedupe_ts2_artifact_refs(artifact_refs),
+        diagnostics=diagnostics,
     )
+
+
+def _ts2_exclusion_diagnostics(
+    run_dir: Path,
+    candidate: _PromotionSelectorCandidateNode,
+    *,
+    reason: TS2PassThroughExclusionReason,
+    message: str,
+    artifact_refs: Sequence[TS2PassThroughArtifactRef],
+) -> list[ContractDiagnostic]:
+    impact = "blocked_artifact_contract" if reason in _TS2_CONTRACT_EXCLUSION_REASONS else "none"
+    severity = "error" if impact == "blocked_artifact_contract" else "info"
+    return [
+        contract_diagnostic(
+            code=f"TS2_EXCLUSION_{str(reason).upper()}",
+            severity=severity,
+            classification_impact=impact,
+            missing_or_invalid_field=_ts2_exclusion_field(reason),
+            producer=_ts2_exclusion_producer(reason),
+            consumer="inventory-lab discover-ts2-pass-through",
+            owner=_ts2_exclusion_owner(reason),
+            owning_contract="src/inventory_lab/discovery/models.py TS2PassThroughResolution",
+            path_or_command=_ts2_exclusion_path(run_dir, candidate, reason, artifact_refs),
+            redacted_remediation_hint=_ts2_exclusion_hint(reason, message),
+        )
+    ]
+
+
+def _ts2_exclusion_field(reason: TS2PassThroughExclusionReason) -> str:
+    fields = {
+        "candidate_ref_missing": "candidate_store[].candidate_ref",
+        "candidate_ref_not_artifact_backed": "candidate_store[].candidate_ref",
+        "missing_candidate_record_artifact": "candidate_store[].candidate_record_path",
+        "missing_score_artifact": "candidate_store[].score_path",
+        "malformed_candidate_record_artifact": "CandidateRecord",
+        "malformed_score_artifact": "DiscoveryScore",
+        "metadata_mismatch": "candidate_store/candidate_record metadata parity",
+        "missing_ts1_baseline_comparison": "DiscoveryScore.baseline_comparisons",
+        "missing_training_artifact": "CandidateRecord.training_artifacts",
+        "non_neural_candidate_metadata": "CandidateRecord.policy_search_representation",
+        "non_passing_ts1_score": "DiscoveryScore.status",
+        "non_ts1_terminal_score": "DiscoveryScore.gates.ts1_search_ranking",
+        "opencode_provenance_missing": "CandidateRecord.implementation_provenance",
+        "ts2_gate_not_configured": "gates.ts2_scaled_stress",
+        "ts2_gate_target_mismatch": "gates.ts2_scaled_stress.target",
+        "evaluation_exception": "discover-evaluate ts2_scaled_stress",
+    }
+    return fields.get(reason, str(reason))
+
+
+def _ts2_exclusion_producer(reason: TS2PassThroughExclusionReason) -> str:
+    if reason in {"candidate_ref_missing", "candidate_ref_not_artifact_backed"}:
+        return "candidate_store.json"
+    if "score" in reason:
+        return "discover-evaluate TS1 score artifact"
+    if "candidate_record" in reason or reason in {
+        "metadata_mismatch",
+        "missing_training_artifact",
+        "non_neural_candidate_metadata",
+        "opencode_provenance_missing",
+    }:
+        return "discover-evaluate candidate record artifact"
+    if reason.startswith("ts2_gate"):
+        return "configs/discovery/baseline.yaml"
+    return "persisted TS1 discovery artifacts"
+
+
+def _ts2_exclusion_owner(reason: TS2PassThroughExclusionReason) -> str:
+    if reason.startswith("ts2_gate"):
+        return "TS2 pass-through gate contract"
+    if reason == "non_passing_ts1_score":
+        return "TS1 candidate eligibility"
+    return "TS2 pass-through artifact contract"
+
+
+def _ts2_exclusion_path(
+    run_dir: Path,
+    candidate: _PromotionSelectorCandidateNode,
+    reason: TS2PassThroughExclusionReason,
+    artifact_refs: Sequence[TS2PassThroughArtifactRef],
+) -> str:
+    for kind in _ts2_exclusion_ref_kinds(reason):
+        ref = next((item for item in artifact_refs if item.kind == kind), None)
+        if ref is not None:
+            return ref.path
+    if reason in {"candidate_ref_missing", "candidate_ref_not_artifact_backed"}:
+        return str(candidate.candidate_ref or "candidate_store.json")
+    if reason == "missing_score_artifact":
+        return str(candidate.score_path or Path("evaluations") / candidate.node_id / "score.json")
+    if reason == "missing_candidate_record_artifact":
+        return str(
+            candidate.candidate_record_path
+            or Path("evaluations") / candidate.node_id / "candidate_record.json"
+        )
+    return "candidate_store.json"
+
+
+def _ts2_exclusion_ref_kinds(reason: TS2PassThroughExclusionReason) -> tuple[str, ...]:
+    if "score" in reason or reason == "missing_ts1_baseline_comparison":
+        return ("score",)
+    if "candidate_record" in reason or reason in {
+        "metadata_mismatch",
+        "missing_training_artifact",
+        "non_neural_candidate_metadata",
+        "opencode_provenance_missing",
+    }:
+        return ("candidate_record",)
+    return ("candidate_store",)
+
+
+def _ts2_exclusion_hint(reason: TS2PassThroughExclusionReason, message: str) -> str:
+    if reason == "non_passing_ts1_score":
+        return "Candidate did not pass TS1; no producer/consumer contract repair is implied."
+    hints = {
+        "candidate_ref_missing": (
+            "Persist an artifact-backed candidate_ref in candidate_store.json."
+        ),
+        "candidate_ref_not_artifact_backed": (
+            "Use an artifact-backed NN candidate snapshot rather than a builtin reference."
+        ),
+        "missing_score_artifact": "Regenerate or restore the TS1 DiscoveryScore artifact.",
+        "malformed_score_artifact": "Repair the TS1 score JSON to match DiscoveryScore.",
+        "missing_candidate_record_artifact": "Regenerate or restore the CandidateRecord artifact.",
+        "malformed_candidate_record_artifact": (
+            "Repair the candidate record JSON to match CandidateRecord."
+        ),
+        "metadata_mismatch": "Regenerate candidate_store and candidate_record from the same run.",
+        "missing_ts1_baseline_comparison": (
+            "Regenerate TS1 scoring with configured and trivial baseline comparisons."
+        ),
+        "missing_training_artifact": (
+            "Restore ranking-eligible training config, checkpoint, hashes, and curves."
+        ),
+        "non_neural_candidate_metadata": (
+            "Keep TS2 pass-through limited to artifact-backed TS1 NN candidates."
+        ),
+        "non_ts1_terminal_score": "Regenerate a terminal TS1 ranking score on test_structure_1.",
+        "opencode_provenance_missing": (
+            "Restore accepted OpenCode implementation provenance for the candidate."
+        ),
+        "ts2_gate_not_configured": "Restore the ts2_scaled_stress gate in discovery config.",
+        "ts2_gate_target_mismatch": "Repair the ts2_scaled_stress target and action shape.",
+        "evaluation_exception": "Inspect the redacted TS2 evaluator failure and rerun.",
+    }
+    return hints.get(reason, message)
 
 
 def _ts2_artifact_ref(

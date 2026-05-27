@@ -12,6 +12,18 @@ from pathlib import Path
 import pytest
 import yaml
 
+from inventory_lab.discovery.constants import (
+    TS2_PASS_THROUGH_ACTION_SHAPE,
+    TS2_PASS_THROUGH_EXPERIMENT,
+    TS2_PASS_THROUGH_GATE_KIND,
+    TS2_PASS_THROUGH_GATE_NAME,
+    TS2_PASS_THROUGH_MANIFEST_PATH,
+    TS2_PASS_THROUGH_OUTPUT_DIR,
+    TS2_PASS_THROUGH_RESOLUTION_PATH,
+    TS2_PASS_THROUGH_RESULT_PATH,
+    TS2_PASS_THROUGH_SCENARIO,
+    ts2_pass_through_manifest_relative_path,
+)
 from inventory_lab.discovery.evaluator import DiscoveryEvaluateResult, load_discovery_config
 from inventory_lab.discovery.models import (
     BaselineComparison,
@@ -184,12 +196,12 @@ def _discovery_config(
     if include_ts2_gate:
         raw["gates"].append(
             {
-                "name": "ts2_scaled_stress",
-                "kind": "ts2_scaled_ranking",
+                "name": TS2_PASS_THROUGH_GATE_NAME,
+                "kind": TS2_PASS_THROUGH_GATE_KIND,
                 "seed_split": "search",
                 "target": {
-                    "scenario": "test_structure_2",
-                    "experiment": "configs/experiments/ts2_smoke_experiment.yaml",
+                    "scenario": TS2_PASS_THROUGH_SCENARIO,
+                    "experiment": TS2_PASS_THROUGH_EXPERIMENT,
                     "primary_metric": "mean_total_cost",
                 },
                 "budget": {
@@ -1542,12 +1554,12 @@ def test_ts2_pass_through_runs_selected_candidates_and_persists_manifest(
     manifest = run_ts2_pass_through(
         config_path,
         run_dir=run_dir,
-        output=run_dir / "ts2_stress",
+        output=run_dir / TS2_PASS_THROUGH_OUTPUT_DIR,
         evaluate_fn=evaluator,
     )
 
     assert evaluator.calls == [str(run_dir / "candidates" / "candidate_a.py")]
-    assert evaluator.gate_names == ["ts2_scaled_stress"]
+    assert evaluator.gate_names == [TS2_PASS_THROUGH_GATE_NAME]
     assert evaluator.gate_execution_modes == ["single_gate"]
     assert manifest.counts == {
         "total": 1,
@@ -1557,25 +1569,29 @@ def test_ts2_pass_through_runs_selected_candidates_and_persists_manifest(
         "failed": 0,
         "excluded": 0,
     }
-    assert manifest.gate_target["scenario"] == "test_structure_2"
-    assert manifest.gate_action_shape == "(B, 7740)"
+    assert manifest.gate_target["scenario"] == TS2_PASS_THROUGH_SCENARIO
+    assert manifest.gate_action_shape == TS2_PASS_THROUGH_ACTION_SHAPE
     result = manifest.candidate_results[0]
     assert result.status == "passed"
-    assert result.ts2_score_path == "ts2_stress/candidate_a/score.json"
-    assert result.ts2_gate_artifact_path == "ts2_stress/candidate_a/gates/ts2_scaled_stress.json"
-    assert (run_dir / "ts2_stress" / "candidate_a" / "ts2_pass_through_result.json").exists()
+    assert result.ts2_score_path == f"{TS2_PASS_THROUGH_OUTPUT_DIR}/candidate_a/score.json"
+    assert result.ts2_gate_artifact_path == (
+        f"{TS2_PASS_THROUGH_OUTPUT_DIR}/candidate_a/gates/{TS2_PASS_THROUGH_GATE_NAME}.json"
+    )
+    assert (
+        run_dir / TS2_PASS_THROUGH_OUTPUT_DIR / "candidate_a" / TS2_PASS_THROUGH_RESULT_PATH
+    ).exists()
     manifest_payload = json.loads(
-        (run_dir / "ts2_stress" / "ts2_pass_through_manifest.json").read_text(encoding="utf-8")
+        (run_dir / ts2_pass_through_manifest_relative_path()).read_text(encoding="utf-8")
     )
     assert manifest_payload["redaction_audit"]["hidden_promotion_seed_ids_visible"] is False
     tree = json.loads((run_dir / "experiment_tree.json").read_text(encoding="utf-8"))
     nodes = {node["node_id"]: node for node in tree["nodes"]}
     ts2_node = nodes["exp_ts2_pass_through_candidate_a"]
     assert ts2_node["status"] == "passed"
-    assert ts2_node["gate_name"] == "ts2_scaled_stress"
-    assert ts2_node["scenario"] == "test_structure_2"
+    assert ts2_node["gate_name"] == TS2_PASS_THROUGH_GATE_NAME
+    assert ts2_node["scenario"] == TS2_PASS_THROUGH_SCENARIO
     assert ts2_node["artifact_paths"]["ts2_pass_through_manifest"].endswith(
-        "ts2_pass_through_manifest.json"
+        TS2_PASS_THROUGH_MANIFEST_PATH
     )
     summary = json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))
     assert summary["ts2_pass_through"]["counts"]["passed"] == 1
@@ -1608,7 +1624,7 @@ def test_ts2_pass_through_records_typed_gate_exclusion_without_evaluator(
     manifest = run_ts2_pass_through(
         config_path,
         run_dir=run_dir,
-        output=run_dir / "ts2_stress",
+        output=run_dir / TS2_PASS_THROUGH_OUTPUT_DIR,
         evaluate_fn=evaluator,
     )
 
@@ -1624,12 +1640,21 @@ def test_ts2_pass_through_records_typed_gate_exclusion_without_evaluator(
     result = manifest.candidate_results[0]
     assert result.status == "excluded"
     assert result.exclusion_reason == "ts2_gate_not_configured"
-    assert result.gate_name == "ts2_scaled_stress"
+    assert result.gate_name == TS2_PASS_THROUGH_GATE_NAME
     assert result.gate_kind == "missing"
     assert result.ts2_score_path is None
-    result_path = run_dir / "ts2_stress" / "candidate_a" / "ts2_pass_through_result.json"
+    result_path = (
+        run_dir / TS2_PASS_THROUGH_OUTPUT_DIR / "candidate_a" / TS2_PASS_THROUGH_RESULT_PATH
+    )
     result_payload = json.loads(result_path.read_text(encoding="utf-8"))
     assert result_payload["exclusion_reason"] == "ts2_gate_not_configured"
+    diagnostic = result_payload["diagnostics"][0]
+    assert diagnostic["missing_or_invalid_field"] == f"gates.{TS2_PASS_THROUGH_GATE_NAME}"
+    assert diagnostic["producer"] == "configs/discovery/baseline.yaml"
+    assert diagnostic["consumer"] == "inventory-lab discover-ts2-pass-through"
+    assert diagnostic["owner"] == "TS2 pass-through gate contract"
+    assert diagnostic["classification_impact"] == "blocked_artifact_contract"
+    assert diagnostic["path_or_command"] == TS2_PASS_THROUGH_GATE_NAME
     summary = json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))
     assert summary["ts2_pass_through"]["counts"]["excluded"] == 1
     _assert_no_hidden_seed_leaks(summary)
@@ -1663,12 +1688,14 @@ def test_ts2_pass_through_rejects_hidden_seed_leaks_before_writing_results(
         run_ts2_pass_through(
             config_path,
             run_dir=run_dir,
-            output=run_dir / "ts2_stress",
+            output=run_dir / TS2_PASS_THROUGH_OUTPUT_DIR,
             evaluate_fn=_TS2PassThroughFakeEvaluator(),
         )
 
-    assert not (run_dir / "ts2_stress" / "ts2_pass_through_resolution.json").exists()
-    assert not (run_dir / "ts2_stress" / "candidate_2101" / "ts2_pass_through_result.json").exists()
+    assert not (run_dir / TS2_PASS_THROUGH_OUTPUT_DIR / TS2_PASS_THROUGH_RESOLUTION_PATH).exists()
+    assert not (
+        run_dir / TS2_PASS_THROUGH_OUTPUT_DIR / "candidate_2101" / TS2_PASS_THROUGH_RESULT_PATH
+    ).exists()
 
 
 class _TS2PassThroughFakeEvaluator:
@@ -1694,14 +1721,14 @@ class _TS2PassThroughFakeEvaluator:
         output.mkdir(parents=True, exist_ok=True)
         score_path = output / "score.json"
         record_path = output / "candidate_record.json"
-        gate_path = output / "gates" / "ts2_scaled_stress.json"
+        gate_path = output / "gates" / f"{TS2_PASS_THROUGH_GATE_NAME}.json"
         gate_path.parent.mkdir(parents=True, exist_ok=True)
         gate_path.write_text(
             json.dumps(
                 {
                     "gate_result_id": "gate_ts2_candidate_a",
-                    "gate_name": "ts2_scaled_stress",
-                    "gate_kind": "ts2_scaled_ranking",
+                    "gate_name": TS2_PASS_THROUGH_GATE_NAME,
+                    "gate_kind": TS2_PASS_THROUGH_GATE_KIND,
                     "pareto_vector": {"mean_total_cost": 8.0},
                     "component_kpis": {},
                     "escalation_decision": None,
@@ -1716,19 +1743,19 @@ class _TS2PassThroughFakeEvaluator:
             metrics={"mean_total_cost": 8.0},
             baseline_comparisons=_fake_baseline_comparisons(0),
             seed_split="search",
-            scenario="test_structure_2",
+            scenario=TS2_PASS_THROUGH_SCENARIO,
             runtime_sec=2.0,
             peak_memory_bytes=256,
             gates=[
                 GateResult(
-                    name="ts2_scaled_stress",
+                    name=TS2_PASS_THROUGH_GATE_NAME,
                     runtime_sec=2.0,
                     peak_memory_bytes=256,
                     status="passed",
-                    details={"kind": "ts2_scaled_ranking"},
+                    details={"kind": TS2_PASS_THROUGH_GATE_KIND},
                 )
             ],
-            artifacts={"evaluation_gate_result_ts2_scaled_stress": str(gate_path)},
+            artifacts={f"evaluation_gate_result_{TS2_PASS_THROUGH_GATE_NAME}": str(gate_path)},
         )
         record = _nn_candidate_record(candidate_id=score.candidate_id)
         score_path.write_text(

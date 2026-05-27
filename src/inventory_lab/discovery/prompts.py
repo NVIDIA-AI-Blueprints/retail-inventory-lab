@@ -18,18 +18,19 @@ from typing import Any
 from inventory_lab.config.discovery import DiscoveryConfig, DiscoveryContextBudgetConfig
 
 from .artifacts import DiscoveryArtifactSeedLeakError, DiscoveryArtifactStore
-from .models import (
-    BaselineEvidencePack,
-    DiscoveryContextBudgetReport,
-    IdeaRecord,
-    SelectorDecision,
-)
-from .opencode_contract import (
+from .constants import (
     OPENCODE_CANDIDATE_METADATA_PATH,
     OPENCODE_CANDIDATE_MODULE_PATH,
     OPENCODE_METADATA_TEMPLATE_PATH,
     OPENCODE_NOTES_PATH,
     OPENCODE_TASK_PACKET_PATH,
+    forbidden_mutation_surfaces,
+)
+from .models import (
+    BaselineEvidencePack,
+    DiscoveryContextBudgetReport,
+    IdeaRecord,
+    SelectorDecision,
 )
 from .representations import (
     NEURAL_IMPLEMENTATION_MECHANISMS,
@@ -463,18 +464,7 @@ def governance_constraints(discovery_config: DiscoveryConfig) -> dict[str, Any]:
         "artifact_output_dir_written_by_harness": True,
         "mdp_changes_allowed": False,
         "allowed_mutation_surface": list(discovery_config.candidate.mutation_scope),
-        "forbidden_mutation_surfaces": [
-            "simulator_transition",
-            "simulator_feasibility",
-            "reward",
-            "cost",
-            "kpi",
-            "demand",
-            "lead_time",
-            "graph",
-            "rollout",
-            "evaluator_scoring",
-        ],
+        "forbidden_mutation_surfaces": forbidden_mutation_surfaces(),
         "promotion_seed_policy": (
             "promotion seed IDs, hidden stress paths, and per-seed promotion traces "
             "are withheld from candidate-visible context"

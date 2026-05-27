@@ -29,6 +29,224 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-27 - Phase 5 end-to-end contract validation</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Closed the contract-diagnostics roadmap
+            at the highest practical non-live tier. The repo compute contract is
+            <code>device: cpu</code>, and this phase did not change live NAT,
+            OpenCode, GPU-sensitive, simulator, rollout, graph/config, demand,
+            lead-time, reward, cost, KPI, or seed semantics, so optional live
+            smokes were not required.
+          </li>
+          <li>
+            <strong>Changes:</strong> Marked Phase 5 complete in
+            <code>PLAN.md</code> and set the current phase marker to all phases
+            complete. No source, test, config, README, operations-doc, or repair
+            skill behavior was changed.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Preserved existing ignored discovery
+            artifacts under <code>artifacts/discovery/</code> and did not run a
+            long 10-NN workflow because Phase 5 explicitly scopes validation to
+            targeted non-live checks unless a human approves that runtime.
+          </li>
+          <li>
+            <strong>Validation:</strong> Passed contract preflight on
+            <code>configs/discovery/baseline.yaml</code> with zero diagnostics,
+            discovery docs drift checks, the targeted contract/task-packet/
+            OpenCode/analysis/selector/runner/redaction/CLI suite, repository
+            ruff over <code>src/</code>, <code>tests/</code>, and
+            <code>scripts/</code>, pytest collection, and the required
+            whitespace diff check.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-27 - Phase 4 workflow preflight integration</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> The README runnable workflow now runs
+            <code>discover-contract-check</code> before candidate generation or
+            evaluator work, and writes its JSON report outside the wiped TS1 run
+            directory at
+            <code>artifacts/discovery/contract_checks/ts1_contract_preflight.json</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated the repair workflow skill to
+            journal the preflight report path, diagnostic counts, hard-error
+            status, and next action; hard preflight diagnostics stop long
+            discovery work and are classified as repair delegation,
+            <code>blocked_artifact_contract</code>, or
+            <code>blocked_environment</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept diagnostics as triage evidence only.
+            They explain contract blockers but do not replace evaluator, TS2, or
+            final findings report evidence.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ran the discovery docs checker, ruff for
+            touched Python files, and the focused governance, CLI, and
+            contract-check regression tests before full Phase 4 validation.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-27 - Phase 3 actionable blocked diagnostics</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added a shared redacted contract
+            diagnostic model so preflight checks, TS2 pass-through resolution,
+            10-NN progress evidence, and final-report blocked classifications
+            use the same producer, consumer, owner, field, path, impact, and
+            remediation vocabulary.
+          </li>
+          <li>
+            <strong>Changes:</strong> Persisted structured diagnostics in TS2
+            pass-through results and final findings reports, surfaced concise
+            diagnostic summaries in CLI output, and expanded regressions for
+            exact missing-field reporting and redaction of hidden seed, hidden
+            stress, credential-like, and raw trace details.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept diagnostics explanatory only. The
+            phase did not change evaluator scoring, candidate eligibility,
+            promotion authority, final ranking, simulator behavior, graph/config
+            semantics, demand, lead time, reward, cost, KPI, rollout, or seed
+            behavior.
+          </li>
+          <li>
+            <strong>Validation:</strong> Passed the Phase 3 targeted analysis,
+            selector, runner, contract-check, and OpenCode redaction regression
+            commands, plus pytest collection and repository ruff checks. Parent
+            closeout also reran the non-GPU suite after aligning synthetic
+            OpenCode prompt fixtures with the shared
+            <code>expected_outputs.required_metadata_fields</code> token from
+            Phase 2.
+          </li>
+          <li><strong>Follow-up:</strong> Phase 4 should wire these diagnostics into the operator workflow and repair skills.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-27 - Phase 2 shared discovery contract constants</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made
+            <code>src/inventory_lab/discovery/constants.py</code> the shared
+            owner for forbidden mutation surfaces, OpenCode prompt and workspace
+            contracts, task-packet output expectations, TS2 pass-through artifact
+            names, and final-report output names.
+          </li>
+          <li>
+            <strong>Changes:</strong> Refactored prompt rendering,
+            task-packet generation and validation, OpenCode manifest and harness
+            validation, contract preflight, TS2 runner/selector/analysis
+            consumers, and focused regressions to import the shared constants or
+            helper functions instead of repeating drift-prone literals.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Preserved existing rendered contract
+            contents and strict validator behavior. No simulator, graph/config,
+            demand, lead-time, reward, cost, KPI, rollout, seed, scoring, or
+            gate-eligibility semantics were changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Passed the Phase 2 targeted task-packet,
+            OpenCode harness, contract-check, runner, selector, and analysis
+            regression commands, plus repository ruff checks.
+          </li>
+          <li><strong>Follow-up:</strong> None for this phase.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-27 - Phase 1 discover contract check CLI</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Implemented
+            <code>discover-contract-check</code> as an offline static
+            producer/consumer preflight. The command loads the validated
+            discovery config and inspects README, prompt/task-packet/OpenCode,
+            TS2 pass-through, final-report, and optional run-dir contracts
+            without invoking NAT, OpenCode, evaluator rollouts, TS2 stress,
+            promotion, or final report generation.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added typed report and diagnostic models,
+            a runtime checker module, CLI human/JSON output including
+            <code>--format human|json</code>, docs drift guardrails, smoke
+            coverage, and failing fixture regressions for README command shape,
+            config drift, OpenCode/task-packet output drift, prompt token drift,
+            TS2 gate drift, and final report command drift.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The checker duplicates some contract
+            literals until Phase 2 centralizes shared constants. It intentionally
+            reports diagnostics instead of broadening existing validators or
+            translating stale/generated artifacts.
+          </li>
+          <li>
+            <strong>Validation:</strong> Passed
+            <code>uv run python -m pytest tests/regression/test_discovery_contract_check.py -q</code>,
+            <code>uv run python -m pytest tests/smoke/test_cli.py -q</code>,
+            <code>uv run python scripts/check_discovery_docs.py</code>, and
+            docs governance regression coverage.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Phase 2 should replace duplicated
+            literals in the checker with shared discovery contract constants.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-27 - Phase 0 contract diagnostic contract</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Defined
+            <code>discover-contract-check</code> as an offline preflight and
+            diagnostic aid only. The command contract names the required
+            discovery YAML argument, optional <code>--run-dir</code> and
+            <code>--output</code> flags, JSON and human summary shapes,
+            exit-code semantics, and shared diagnostic fields before any
+            runtime command exists.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added the canonical owner map for README
+            workflow parsing, discovery config target count, prompt/task-packet
+            expected outputs, OpenCode prompt/workspace contracts, TS2
+            pass-through artifacts, final report blocked inputs, and blocked
+            classification diagnostics. Extended documentation drift checks and
+            governance regressions so README, operations docs, subsystem docs,
+            and repair-skill references agree on the command name and offline
+            contract.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept this phase documentation-only. No
+            simulator, evaluator, candidate-generation, OpenCode, NAT, TS1/TS2,
+            final-report runtime, seed, or graph/config semantics were changed,
+            and no validators were relaxed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Phase validation is limited to docs
+            drift and governance checks because runtime implementation belongs
+            to the next phase.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Phase 1 must implement the CLI and JSON
+            models against this documented contract rather than duplicating or
+            weakening existing owner surfaces.
+          </li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-27 - Contract diagnostics roadmap reset</h2>
         <ul>
           <li>

@@ -19,7 +19,12 @@ from typing import Any
 from inventory_lab.config.discovery import DiscoveryConfig, DiscoveryContextBudgetConfig
 
 from .artifacts import DiscoveryArtifactStore, read_json_artifact
-from .constants import OPENCODE_REQUIRED_CODING_PROFILE
+from .constants import (
+    OPENCODE_REQUIRED_CODING_PROFILE,
+    candidate_artifact_output_dir,
+    forbidden_mutation_surfaces,
+    task_packet_expected_outputs,
+)
 from .context_pack import assert_context_pack_redacted, validate_context_pack_hash
 from .evaluator import load_discovery_config, load_seed_bundle
 from .ideas import IdeaCatalog, idea_record_path
@@ -31,7 +36,6 @@ from .models import (
     IdeaRecord,
     SelectorDecision,
 )
-from .opencode_contract import candidate_artifact_output_dir, task_packet_expected_outputs
 from .prompts import (
     build_coding_prompt_artifact,
     candidate_api_contract,
@@ -295,20 +299,7 @@ def _validate_candidate_local_boundary(
 
 def governance_constraints_stub() -> dict[str, Any]:
     """Return boundary constants without requiring a config object."""
-    return {
-        "forbidden_mutation_surfaces": [
-            "simulator_transition",
-            "simulator_feasibility",
-            "reward",
-            "cost",
-            "kpi",
-            "demand",
-            "lead_time",
-            "graph",
-            "rollout",
-            "evaluator_scoring",
-        ]
-    }
+    return {"forbidden_mutation_surfaces": forbidden_mutation_surfaces()}
 
 
 def _resolve_baseline_pack_path(

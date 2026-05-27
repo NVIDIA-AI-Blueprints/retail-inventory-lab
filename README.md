@@ -386,9 +386,10 @@ authoritative command sequence; the numbered prose below maps to its
    uv run inventory-lab artifact-browser artifacts
    ```
 
-5. Run the discovery smoke tier to validate documentation guardrails, review,
-   and baseline wiring before any expensive run. This is non-ranking evidence;
-   it only confirms the pipeline is healthy. Commands live in
+5. Run the discovery smoke tier to validate documentation guardrails, the
+   contract preflight, review, and baseline wiring before any expensive run.
+   This is non-ranking evidence; it only confirms the pipeline is healthy.
+   Commands live in
    [Runnable discovery workflow](#runnable-discovery-workflow) under the
    `# Step 5` comment.
 
@@ -435,6 +436,46 @@ authoritative command sequence; the numbered prose below maps to its
    decisions from unattended automation. Commands live under the `# Step 8`
    comment.
 
+### Contract diagnostic preflight
+
+The lightweight preflight command is:
+
+```bash
+uv run inventory-lab discover-contract-check \
+  configs/discovery/baseline.yaml \
+  --output artifacts/discovery/contract_checks/ts1_contract_preflight.json
+```
+
+Its full contract and owner map are defined in
+[`docs/algorithmic-discovery/discovery-subsystem.md`](docs/algorithmic-discovery/discovery-subsystem.md#contract-diagnostic-preflight).
+The command takes one required argument, `<discovery-yaml>`, optional
+`--run-dir <path>` and `--output <path>` arguments, and `--format human|json`
+for stdout. `--run-dir` lets the
+preflight inspect existing discovery artifacts for producer/consumer parity;
+without it, the default is a static offline check of README workflow parsing,
+validated discovery config target fields, prompt/task-packet contracts,
+OpenCode workspace-output constants, TS2 pass-through artifact contracts, and
+final-report blocked inputs. `--output` writes the JSON diagnostic report;
+the runnable workflow writes
+`artifacts/discovery/contract_checks/ts1_contract_preflight.json` before any
+candidate generation or evaluator work. Stdout defaults to a short human
+summary unless `--format json` is selected.
+
+The command is a preflight and diagnostic aid only. It does not replace
+evaluator evidence, TS2 pass-through, promotion review, or artifact-backed
+final findings, and it does not generate candidates, invoke NAT/OpenCode, run
+evaluator workloads, run TS1 or TS2, select candidates, or generate the final
+report.
+
+Exit-code semantics are stable: `0` means the command ran and found no
+`error` or `fatal` contract diagnostics, `1` means contract diagnostics were
+found, `2` means invalid invocation or unreadable required input, and `3`
+means the preflight itself failed before producing a valid report. Diagnostic
+records always include `code`, `severity`, `classification_impact`,
+`missing_or_invalid_field`, `producer`, `consumer`, `owning_contract`,
+`path_or_command`, and `redacted_remediation_hint`; hints must not expose hidden
+seed IDs, hidden stress details, credentials, or unredacted generated telemetry.
+
 ### Runnable discovery workflow
 
 The fenced bash block below is the authoritative command sequence consumed by
@@ -449,6 +490,12 @@ and no shell chaining.
 
 # Check discovery documentation and retired namespace guardrails.
 uv run python scripts/check_discovery_docs.py
+
+# Run the offline contract preflight before any command creates or evaluates
+# candidates. Hard diagnostics stop the workflow before long discovery work.
+uv run inventory-lab discover-contract-check \
+  configs/discovery/baseline.yaml \
+  --output artifacts/discovery/contract_checks/ts1_contract_preflight.json
 
 # Review a trusted built-in candidate before a cheap simulator smoke gate.
 uv run inventory-lab discover-review \

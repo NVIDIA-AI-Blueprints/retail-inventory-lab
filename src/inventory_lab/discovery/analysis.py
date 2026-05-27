@@ -11,7 +11,7 @@ import hashlib
 import json
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,12 +26,19 @@ from inventory_lab.discovery.analysis_evidence import (
     AnalysisEvidencePackBuildResult,
 )
 from inventory_lab.discovery.artifacts import DiscoveryArtifactStore, read_json_artifact
+from inventory_lab.discovery.constants import (
+    FINAL_FINDINGS_REPORT_JSON,
+    FINAL_FINDINGS_REPORT_MD,
+    FINAL_REPORT_DIR,
+    ts2_pass_through_manifest_relative_path,
+)
 from inventory_lab.discovery.evaluator import load_discovery_config, load_seed_bundle
 from inventory_lab.discovery.experiment_tree import ExperimentTreeNode, ExperimentTreeStore
 from inventory_lab.discovery.models import (
     AnalysisReport,
     CandidateRecord,
     CandidateStatus,
+    ContractDiagnostic,
     DiscoveryScore,
     EvaluationGateResult,
     FailureCategory,
@@ -45,6 +52,7 @@ from inventory_lab.discovery.models import (
     SolutionDatabaseRecord,
     TS2PassThroughCandidateResult,
     TS2PassThroughManifest,
+    contract_diagnostic,
 )
 from inventory_lab.discovery.nat_runner import (
     NatWorkflowExecutionResult,
@@ -268,7 +276,7 @@ def generate_final_findings_report(
     Missing evidence is represented as a typed blocked classification.
     """
     run_dir = Path(run_dir)
-    output_dir = Path(output) if output is not None else run_dir / "final_report"
+    output_dir = Path(output) if output is not None else run_dir / FINAL_REPORT_DIR
     output_dir.mkdir(parents=True, exist_ok=True)
     created_at = datetime.now(UTC).isoformat()
     blockers: list[dict[str, Any]] = []
@@ -329,7 +337,7 @@ def generate_final_findings_report(
                 "artifact_contract",
                 "missing_ts2_pass_through_manifest",
                 "TS1-passing candidates require TS2 pass-through result or exclusion evidence.",
-                "ts2_stress/ts2_pass_through_manifest.json",
+                ts2_pass_through_manifest_relative_path(),
             )
         )
 
@@ -357,6 +365,7 @@ def generate_final_findings_report(
     )
     source_refs.extend(promotion_package.artifact_refs)
     source_refs = _dedupe_report_refs(source_refs)
+    source_ref_diagnostics = _source_ref_diagnostics(source_refs)
 
     redaction_audit = _build_final_report_redaction_audit(
         run_dir,
@@ -372,7 +381,7 @@ def generate_final_findings_report(
                     "One or more source artifacts contained hidden seed, hidden stress, "
                     "or credential material."
                 ),
-                "final_report/final_findings_report.json",
+                f"{FINAL_REPORT_DIR}/{FINAL_FINDINGS_REPORT_JSON}",
             )
         )
 
@@ -395,6 +404,12 @@ def generate_final_findings_report(
         nn_progress=nn_progress,
         ts2_manifest=ts2_manifest,
     )
+    diagnostics = _final_report_diagnostics(
+        blockers=blockers,
+        candidates=candidates,
+        promotion_package=promotion_package,
+        source_ref_diagnostics=source_ref_diagnostics,
+    )
     payload: dict[str, Any] = {
         "schema_version": 1,
         "artifact_type": "final_findings_report",
@@ -410,6 +425,7 @@ def generate_final_findings_report(
         "promotion_package": promotion_package.model_dump(mode="json"),
         "redaction_audit": redaction_audit.model_dump(mode="json"),
         "blockers": blockers,
+        "diagnostics": [diagnostic.model_dump(mode="json") for diagnostic in diagnostics],
         "source_artifact_refs": [ref.model_dump(mode="json") for ref in source_refs],
     }
     payload = _redact_final_report_payload(payload, hidden_seed_ids)
@@ -420,13 +436,13 @@ def generate_final_findings_report(
     report_json = json.dumps(report.model_dump(mode="json"), indent=2, sort_keys=True)
     _assert_no_hidden_detail_leaks(report_json, hidden_seed_ids, artifact_name="final_report")
     _assert_no_credential_leaks(report_json, artifact_name="final_report")
-    report_path = output_dir / "final_findings_report.json"
+    report_path = output_dir / FINAL_FINDINGS_REPORT_JSON
     report_path.write_text(report_json + "\n", encoding="utf-8")
 
     markdown = _render_final_findings_markdown(report)
     _assert_no_hidden_detail_leaks(markdown, hidden_seed_ids, artifact_name="final_report.md")
     _assert_no_credential_leaks(markdown, artifact_name="final_report.md")
-    markdown_path = output_dir / "final_findings_report.md"
+    markdown_path = output_dir / FINAL_FINDINGS_REPORT_MD
     markdown_path.write_text(markdown, encoding="utf-8")
 
     return FinalFindingsReportResult(
@@ -502,7 +518,7 @@ def _load_ts2_manifest_for_report(
         ts2 = summary.get("ts2_pass_through")
         if isinstance(ts2, Mapping) and isinstance(ts2.get("manifest_path"), str):
             candidates.append(_resolve_report_path(run_dir, ts2["manifest_path"]))
-    candidates.append(run_dir / "ts2_stress" / "ts2_pass_through_manifest.json")
+    candidates.append(run_dir / ts2_pass_through_manifest_relative_path())
     seen: set[Path] = set()
     for candidate in candidates:
         if candidate in seen:
@@ -556,6 +572,7 @@ def _load_final_report_candidate_inputs(
         refs.append(_artifact_ref(run_dir, node.run_dir, kind="evaluation_run_dir"))
     if ts1_score is not None:
         refs.extend(_score_artifact_refs(run_dir, ts1_score, prefix="ts1"))
+        blockers.extend(_score_baseline_contract_blockers(ts1_score, prefix="ts1"))
     if candidate_record is not None:
         refs.extend(_candidate_record_artifact_refs(run_dir, candidate_record))
 
@@ -570,6 +587,8 @@ def _load_final_report_candidate_inputs(
         )
         if ts2_result.status in {"passed", "failed"} and ts2_score is None:
             blockers.append("missing_or_invalid_ts2_score")
+        if ts2_score is not None:
+            blockers.extend(_score_baseline_contract_blockers(ts2_score, prefix="ts2"))
     return _FinalReportCandidateInputs(
         node=node,
         ts1_score=ts1_score,
@@ -673,6 +692,11 @@ def _candidate_final_finding(
         hardware=_final_report_hardware(ts1_score, ts2_score),
         failure_categories=sorted(dict.fromkeys(str(item) for item in failure_categories)),
         blockers=inputs.blockers,
+        diagnostics=_candidate_finding_diagnostics(
+            run_dir,
+            inputs,
+            baseline_comparisons=comparisons,
+        ),
         artifact_refs=_dedupe_report_refs(inputs.artifact_refs),
     )
 
@@ -710,6 +734,134 @@ def _final_report_comparisons(
             )
         )
     return comparisons
+
+
+def _score_baseline_contract_blockers(score: DiscoveryScore, *, prefix: str) -> list[str]:
+    baseline_ids = [comparison.baseline_id for comparison in score.baseline_comparisons]
+    blockers: list[str] = []
+    if not any(not _is_trivial_baseline_id(baseline_id) for baseline_id in baseline_ids):
+        blockers.append(f"missing_{prefix}_configured_baseline_comparison")
+    if not any(_is_trivial_baseline_id(baseline_id) for baseline_id in baseline_ids):
+        blockers.append(f"missing_{prefix}_trivial_baseline_comparison")
+    return blockers
+
+
+def _candidate_finding_diagnostics(
+    run_dir: Path,
+    inputs: _FinalReportCandidateInputs,
+    *,
+    baseline_comparisons: Sequence[FinalReportBaselineComparison],
+) -> list[ContractDiagnostic]:
+    diagnostics: list[ContractDiagnostic] = []
+    for blocker in inputs.blockers:
+        diagnostics.append(
+            _final_report_candidate_diagnostic(
+                run_dir,
+                inputs,
+                category=blocker,
+            )
+        )
+    if inputs.ts2_result is not None:
+        diagnostics.extend(inputs.ts2_result.diagnostics)
+    if inputs.ts1_score is not None and baseline_comparisons:
+        diagnostics.extend(_baseline_comparison_hash_diagnostics(baseline_comparisons))
+    return _dedupe_contract_diagnostics(diagnostics)
+
+
+def _final_report_candidate_diagnostic(
+    run_dir: Path,
+    inputs: _FinalReportCandidateInputs,
+    *,
+    category: str,
+) -> ContractDiagnostic:
+    return contract_diagnostic(
+        code=f"FINAL_REPORT_{category.upper()}",
+        severity="error",
+        classification_impact="blocked_artifact_contract",
+        missing_or_invalid_field=_final_report_candidate_field(category),
+        producer=_final_report_candidate_producer(category),
+        consumer="inventory-lab discover-final-report",
+        owner="Final report candidate input contract",
+        owning_contract="src/inventory_lab/discovery/analysis.py generate_final_findings_report",
+        path_or_command=_final_report_candidate_path(run_dir, inputs, category),
+        redacted_remediation_hint=_final_report_candidate_hint(category),
+    )
+
+
+def _final_report_candidate_field(category: str) -> str:
+    if "ts1_score" in category:
+        return "candidate_store[].score_path"
+    if "candidate_record" in category:
+        return "candidate_store[].candidate_record_path"
+    if "ts2_score" in category:
+        return "TS2PassThroughCandidateResult.ts2_score_path"
+    if "configured_baseline_comparison" in category or "trivial_baseline_comparison" in category:
+        return "DiscoveryScore.baseline_comparisons"
+    return "final_report.candidates[].blockers"
+
+
+def _final_report_candidate_producer(category: str) -> str:
+    if "ts2" in category:
+        return "discover-ts2-pass-through"
+    if "candidate_record" in category:
+        return "discover-evaluate candidate record artifact"
+    return "discover-evaluate score artifact"
+
+
+def _final_report_candidate_path(
+    run_dir: Path,
+    inputs: _FinalReportCandidateInputs,
+    category: str,
+) -> str:
+    if "ts2_score" in category and inputs.ts2_result is not None:
+        return str(inputs.ts2_result.ts2_score_path or "ts2_stress")
+    if "candidate_record" in category and inputs.node.candidate_record_path:
+        return str(inputs.node.candidate_record_path)
+    if inputs.node.score_path:
+        return str(inputs.node.score_path)
+    return _run_relative_path(run_dir, run_dir / "candidate_store.json")
+
+
+def _final_report_candidate_hint(category: str) -> str:
+    if "configured_baseline_comparison" in category:
+        return "Regenerate score evidence with the configured (s,S) baseline comparison."
+    if "trivial_baseline_comparison" in category:
+        return "Regenerate score evidence with a trivial-policy baseline comparison."
+    if "ts2_score" in category:
+        return "Restore the TS2 score cited by the pass-through result."
+    if "candidate_record" in category:
+        return "Restore a valid CandidateRecord artifact for the evaluated candidate."
+    if "ts1_score" in category:
+        return "Restore a valid TS1 DiscoveryScore artifact for the evaluated candidate."
+    return "Repair the candidate input artifact before regenerating the final report."
+
+
+def _baseline_comparison_hash_diagnostics(
+    comparisons: Sequence[FinalReportBaselineComparison],
+) -> list[ContractDiagnostic]:
+    diagnostics: list[ContractDiagnostic] = []
+    for comparison in comparisons:
+        for path in comparison.source_artifact_paths:
+            if path not in comparison.source_hashes:
+                diagnostics.append(
+                    contract_diagnostic(
+                        code="FINAL_REPORT_BASELINE_COMPARISON_HASH_MISSING",
+                        severity="error",
+                        classification_impact="blocked_artifact_contract",
+                        missing_or_invalid_field="baseline_comparison.source_hashes",
+                        producer="discover-evaluate score artifact",
+                        consumer="inventory-lab discover-final-report",
+                        owner="Final report baseline comparison contract",
+                        owning_contract=(
+                            "src/inventory_lab/discovery/models.py FinalReportBaselineComparison"
+                        ),
+                        path_or_command=path,
+                        redacted_remediation_hint=(
+                            "Regenerate the final report from hash-addressed source artifacts."
+                        ),
+                    )
+                )
+    return diagnostics
 
 
 def _final_report_training_status(record: CandidateRecord | None) -> dict[str, Any]:
@@ -1242,12 +1394,185 @@ def _report_blocker(kind: str, category: str, message: str, artifact_path: str) 
         or any(marker in normalized for marker in _ENVIRONMENT_BLOCKER_MARKERS)
         else kind
     )
-    return {
+    blocker = {
         "kind": resolved_kind,
         "category": category,
         "message": _redact_credentials(str(message)),
         "artifact_path": artifact_path,
     }
+    blocker["diagnostic"] = _report_blocker_diagnostic(
+        kind=resolved_kind,
+        category=category,
+        artifact_path=artifact_path,
+    ).model_dump(mode="json")
+    return blocker
+
+
+def _report_blocker_diagnostic(
+    *,
+    kind: str,
+    category: str,
+    artifact_path: str,
+) -> ContractDiagnostic:
+    impact = "blocked_environment" if kind == "environment" else "blocked_artifact_contract"
+    return contract_diagnostic(
+        code=f"FINAL_REPORT_{category.upper()}",
+        severity="error",
+        classification_impact=impact,
+        missing_or_invalid_field=_report_blocker_field(category),
+        producer=_report_blocker_producer(category),
+        consumer="inventory-lab discover-final-report",
+        owner=_report_blocker_owner(category, kind),
+        owning_contract="src/inventory_lab/discovery/analysis.py generate_final_findings_report",
+        path_or_command=artifact_path,
+        redacted_remediation_hint=_report_blocker_hint(category, kind),
+    )
+
+
+def _report_blocker_field(category: str) -> str:
+    fields = {
+        "invalid_discovery_config": "discovery_config_path",
+        "missing_candidate_store": "candidate_store.json",
+        "malformed_candidate_store": "candidate_store.json",
+        "invalid_candidate_store_node": "candidate_store[]",
+        "invalid_nn_study_progress": "NNStudyProgress",
+        "missing_ts2_pass_through_manifest": "ts2_stress/ts2_pass_through_manifest.json",
+        "malformed_ts2_pass_through_manifest": "TS2PassThroughManifest",
+        "redaction_audit_failed": "redaction_audit",
+    }
+    return fields.get(category, category)
+
+
+def _report_blocker_producer(category: str) -> str:
+    if "candidate_store" in category or category == "invalid_nn_study_progress":
+        return "discover-run candidate store and NN progress resolver"
+    if "ts2_pass_through" in category:
+        return "discover-ts2-pass-through"
+    if category == "redaction_audit_failed":
+        return "final report redaction audit"
+    if category == "invalid_discovery_config":
+        return "configs/discovery/baseline.yaml"
+    return "persisted discovery artifacts"
+
+
+def _report_blocker_owner(category: str, kind: str) -> str:
+    if kind == "environment":
+        return "External discovery runtime contract"
+    if "candidate_store" in category or category == "invalid_nn_study_progress":
+        return "Final report candidate store contract"
+    if "ts2_pass_through" in category:
+        return "TS2 pass-through artifact contract"
+    if category == "redaction_audit_failed":
+        return "Final report redaction contract"
+    return "Final report artifact contract"
+
+
+def _report_blocker_hint(category: str, kind: str) -> str:
+    if kind == "environment":
+        return "Provide the missing external runtime contract without printing credential values."
+    hints = {
+        "invalid_discovery_config": "Repair the discovery config schema before reporting.",
+        "missing_candidate_store": "Run or restore discover-run candidate_store.json.",
+        "malformed_candidate_store": "Repair candidate_store.json to a valid RunnerNode list.",
+        "invalid_candidate_store_node": (
+            "Regenerate candidate_store.json with valid RunnerNode entries."
+        ),
+        "invalid_nn_study_progress": "Repair candidate artifacts so NNStudyProgress can be built.",
+        "missing_ts2_pass_through_manifest": (
+            "Run discover-ts2-pass-through or restore its manifest and result artifacts."
+        ),
+        "malformed_ts2_pass_through_manifest": (
+            "Repair the TS2 manifest to match TS2PassThroughManifest."
+        ),
+        "redaction_audit_failed": (
+            "Remove hidden seed, hidden stress, or credential material from source artifacts."
+        ),
+    }
+    return hints.get(category, "Repair the missing or invalid source artifact.")
+
+
+def _final_report_diagnostics(
+    *,
+    blockers: Sequence[Mapping[str, Any]],
+    candidates: Sequence[FinalReportCandidateFinding],
+    promotion_package: FinalReportPromotionPackageStatus,
+    source_ref_diagnostics: Sequence[ContractDiagnostic],
+) -> list[ContractDiagnostic]:
+    diagnostics: list[ContractDiagnostic] = []
+    for blocker in blockers:
+        diagnostic = blocker.get("diagnostic")
+        if isinstance(diagnostic, Mapping):
+            diagnostics.append(ContractDiagnostic.model_validate(diagnostic))
+    for candidate in candidates:
+        diagnostics.extend(candidate.diagnostics)
+    diagnostics.extend(source_ref_diagnostics)
+    if promotion_package.status == "blocked":
+        diagnostics.append(
+            contract_diagnostic(
+                code="FINAL_REPORT_PROMOTION_PACKAGE_BLOCKED",
+                severity="warning",
+                classification_impact="none",
+                missing_or_invalid_field="promotion_package.status",
+                producer="inventory-lab discover-promote",
+                consumer="inventory-lab discover-final-report",
+                owner="Promotion package report contract",
+                owning_contract=(
+                    "src/inventory_lab/discovery/models.py FinalReportPromotionPackageStatus"
+                ),
+                path_or_command=(
+                    promotion_package.artifact_refs[0].path
+                    if promotion_package.artifact_refs
+                    else "champion_review.json"
+                ),
+                redacted_remediation_hint=(
+                    "Promotion remains human-gated; inspect the blocked package artifacts."
+                ),
+            )
+        )
+    return _dedupe_contract_diagnostics(diagnostics)
+
+
+def _source_ref_diagnostics(
+    refs: Sequence[FinalReportArtifactRef],
+) -> list[ContractDiagnostic]:
+    diagnostics: list[ContractDiagnostic] = []
+    for ref in refs:
+        if ref.hash is None:
+            diagnostics.append(
+                contract_diagnostic(
+                    code="FINAL_REPORT_SOURCE_REF_HASH_MISSING",
+                    severity="warning",
+                    classification_impact="none",
+                    missing_or_invalid_field="source_artifact_refs[].hash",
+                    producer=ref.kind,
+                    consumer="inventory-lab discover-final-report",
+                    owner="Final report source citation contract",
+                    owning_contract=(
+                        "src/inventory_lab/discovery/models.py FinalReportArtifactRef"
+                    ),
+                    path_or_command=ref.path,
+                    redacted_remediation_hint=(
+                        "Keep report citations hash-addressed when source files are available."
+                    ),
+                )
+            )
+    return diagnostics
+
+
+def _dedupe_contract_diagnostics(
+    diagnostics: Sequence[ContractDiagnostic],
+) -> list[ContractDiagnostic]:
+    by_key = {
+        (
+            diagnostic.code,
+            diagnostic.missing_or_invalid_field or "",
+            diagnostic.path_or_command,
+            diagnostic.producer,
+            diagnostic.consumer,
+        ): diagnostic
+        for diagnostic in diagnostics
+    }
+    return [by_key[key] for key in sorted(by_key)]
 
 
 def _artifact_ref(
@@ -1449,6 +1774,20 @@ def _render_final_findings_markdown(report: FinalFindingsReport) -> str:
         lines.extend(
             f"- {blocker.get('kind')}:{blocker.get('category')} at {blocker.get('artifact_path')}"
             for blocker in report.blockers
+        )
+    else:
+        lines.append("- none")
+    lines.extend(["", "## Diagnostics"])
+    if report.diagnostics:
+        lines.extend(
+            (
+                f"- {diagnostic.code} [{diagnostic.severity}] "
+                f"field={diagnostic.missing_or_invalid_field or 'n/a'} "
+                f"producer={diagnostic.producer} consumer={diagnostic.consumer} "
+                f"owner={diagnostic.owner} path={diagnostic.path_or_command}: "
+                f"{diagnostic.redacted_remediation_hint}"
+            )
+            for diagnostic in report.diagnostics
         )
     else:
         lines.append("- none")

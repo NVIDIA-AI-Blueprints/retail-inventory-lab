@@ -14,7 +14,18 @@ from inventory_lab.discovery.analysis import (
     run_discover_analyze,
 )
 from inventory_lab.discovery.artifacts import DiscoveryArtifactStore
-from inventory_lab.discovery.constants import REQUIRED_REVIEW_AGENT_PROFILE
+from inventory_lab.discovery.constants import (
+    REQUIRED_REVIEW_AGENT_PROFILE,
+    TS2_PASS_THROUGH_ACTION_SHAPE,
+    TS2_PASS_THROUGH_EXPERIMENT,
+    TS2_PASS_THROUGH_GATE_KIND,
+    TS2_PASS_THROUGH_GATE_NAME,
+    TS2_PASS_THROUGH_MANIFEST_PATH,
+    TS2_PASS_THROUGH_OUTPUT_DIR,
+    TS2_PASS_THROUGH_RESULT_PATH,
+    TS2_PASS_THROUGH_SCENARIO,
+    ts2_pass_through_manifest_relative_path,
+)
 from inventory_lab.discovery.experiment_tree import ExperimentTreeNode, ExperimentTreeStore
 from inventory_lab.discovery.models import (
     BaselineComparison,
@@ -540,6 +551,9 @@ def test_final_findings_report_fails_closed_on_external_source_ref(
     assert {finding["category"] for finding in result.report.redaction_audit.findings} >= {
         "unscannable_artifact_ref"
     }
+    assert all(
+        str(HIDDEN_SEEDS[0]) not in item.model_dump_json() for item in result.report.diagnostics
+    )
     assert any(ref.path.startswith("external/") for ref in result.report.source_artifact_refs)
     assert str(HIDDEN_SEEDS[0]) not in result.report_path.read_text(encoding="utf-8")
 
@@ -591,6 +605,17 @@ def test_final_findings_report_classifies_blocked_artifact_contract(
     assert {blocker["category"] for blocker in result.report.blockers} >= {
         "missing_candidate_store"
     }
+    diagnostic = next(
+        item
+        for item in result.report.diagnostics
+        if item.code == "FINAL_REPORT_MISSING_CANDIDATE_STORE"
+    )
+    assert diagnostic.missing_or_invalid_field == "candidate_store.json"
+    assert diagnostic.producer == "discover-run candidate store and NN progress resolver"
+    assert diagnostic.consumer == "inventory-lab discover-final-report"
+    assert diagnostic.owner == "Final report candidate store contract"
+    assert diagnostic.classification_impact == "blocked_artifact_contract"
+    assert diagnostic.path_or_command == "candidate_store.json"
 
 
 def _final_report_run(
@@ -682,12 +707,12 @@ def _final_report_discovery_config(tmp_path: Path) -> Path:
                     "budget": {"timeout_sec": 5, "memory_bytes": -1, "device": "cpu"},
                 },
                 {
-                    "name": "ts2_scaled_stress",
-                    "kind": "ts2_scaled_ranking",
+                    "name": TS2_PASS_THROUGH_GATE_NAME,
+                    "kind": TS2_PASS_THROUGH_GATE_KIND,
                     "seed_split": "search",
                     "target": {
-                        "scenario": "test_structure_2",
-                        "experiment": "configs/experiments/ts2_smoke_experiment.yaml",
+                        "scenario": TS2_PASS_THROUGH_SCENARIO,
+                        "experiment": TS2_PASS_THROUGH_EXPERIMENT,
                         "primary_metric": "mean_total_cost",
                     },
                     "budget": {"timeout_sec": 5, "memory_bytes": -1, "device": "cpu"},
@@ -822,7 +847,7 @@ def _write_final_report_ts2_manifest(
     configured_delta: float,
 ) -> TS2PassThroughManifest:
     store = CandidateStore(run_dir)
-    output_dir = run_dir / "ts2_stress"
+    output_dir = run_dir / TS2_PASS_THROUGH_OUTPUT_DIR
     output_dir.mkdir(parents=True, exist_ok=True)
     resolved_candidates: list[TS2PassThroughResolvedCandidate] = []
     candidate_results: list[TS2PassThroughCandidateResult] = []
@@ -831,15 +856,15 @@ def _write_final_report_ts2_manifest(
         ts2_dir = output_dir / node.node_id
         ts2_dir.mkdir(parents=True, exist_ok=True)
         score_path = ts2_dir / "score.json"
-        result_path = ts2_dir / "ts2_pass_through_result.json"
+        result_path = ts2_dir / TS2_PASS_THROUGH_RESULT_PATH
         failure_category = "timeout" if status == "failed" else None
         score = _final_report_score(
             node.node_id,
             status=status,
-            scenario="test_structure_2",
+            scenario=TS2_PASS_THROUGH_SCENARIO,
             seed_split="validation",
-            gate_name="ts2_scaled_stress",
-            gate_kind="ts2_scaled_ranking",
+            gate_name=TS2_PASS_THROUGH_GATE_NAME,
+            gate_kind=TS2_PASS_THROUGH_GATE_KIND,
             configured_delta=configured_delta,
             score_path=score_path,
             record_path=Path(node.candidate_record_path or ""),
@@ -876,10 +901,10 @@ def _write_final_report_ts2_manifest(
             node_id=node.node_id,
             candidate_id=node.evaluator_candidate_id,
             status=status,
-            gate_name="ts2_scaled_stress",
-            gate_kind="ts2_scaled_ranking",
-            gate_target={"scenario": "test_structure_2"},
-            gate_action_shape="(B, 7740)",
+            gate_name=TS2_PASS_THROUGH_GATE_NAME,
+            gate_kind=TS2_PASS_THROUGH_GATE_KIND,
+            gate_target={"scenario": TS2_PASS_THROUGH_SCENARIO},
+            gate_action_shape=TS2_PASS_THROUGH_ACTION_SHAPE,
             candidate_ref=node.candidate_ref,
             ts1_score_path=_rel(run_dir, Path(node.score_path or "")),
             ts1_candidate_record_path=_rel(run_dir, Path(node.candidate_record_path or "")),
@@ -901,10 +926,10 @@ def _write_final_report_ts2_manifest(
         discovery_config_path=str(config_path),
         run_dir=str(run_dir),
         output_dir=str(output_dir),
-        gate_name="ts2_scaled_stress",
-        gate_kind="ts2_scaled_ranking",
-        gate_target={"scenario": "test_structure_2"},
-        gate_action_shape="(B, 7740)",
+        gate_name=TS2_PASS_THROUGH_GATE_NAME,
+        gate_kind=TS2_PASS_THROUGH_GATE_KIND,
+        gate_target={"scenario": TS2_PASS_THROUGH_SCENARIO},
+        gate_action_shape=TS2_PASS_THROUGH_ACTION_SHAPE,
         candidate_store_path="candidate_store.json",
         resolver=TS2PassThroughResolution(
             run_dir=str(run_dir),
@@ -924,11 +949,11 @@ def _write_final_report_ts2_manifest(
         },
         redaction_audit={"hidden_promotion_seed_ids_visible": False},
         artifact_paths={
-            "manifest": "ts2_stress/ts2_pass_through_manifest.json",
+            "manifest": ts2_pass_through_manifest_relative_path(),
             "candidate_results": result_paths,
         },
     )
-    manifest_path = output_dir / "ts2_pass_through_manifest.json"
+    manifest_path = output_dir / TS2_PASS_THROUGH_MANIFEST_PATH
     manifest_path.write_text(
         json.dumps(manifest.model_dump(mode="json"), indent=2, sort_keys=True),
         encoding="utf-8",

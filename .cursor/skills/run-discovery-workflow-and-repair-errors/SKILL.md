@@ -69,6 +69,33 @@ malformed in the checked-out code, this skill must stop as
 `blocked_artifact_contract` after command execution rather than declaring
 success from zero exit codes alone.
 
+`inventory-lab discover-contract-check <discovery-yaml>` is the documented
+offline preflight for the same producer/consumer contracts when that command is
+available. It is a diagnostic aid only: it does not replace the README sequence,
+evaluator evidence, TS2 pass-through, final findings report generation, or the
+blocked classification rules in this skill. Its diagnostics must preserve
+hidden-seed, hidden-stress, and credential redaction.
+
+The README workflow must run the preflight before candidate generation,
+candidate implementation, evaluator work, TS1/TS2 runs, promotion packaging, or
+final-report generation. When the preflight writes JSON, the parent must record
+`preflight_report_path`, `diagnostic_count`, `hard_error`, and `next_action` in
+the durable journal. A hard preflight diagnostic is not workflow success:
+
+- If the diagnostic identifies source, config, README, CLI, prompt,
+  task-packet, OpenCode, TS2 gate, or final-report contract drift with an
+  owning source contract, set `next_action=delegate_repair`, emit a
+  `CommandFailureContext` with the preflight diagnostic summary, and delegate
+  one concrete root-cause defect to `terminal-error-fix`.
+- If the diagnostic identifies missing or malformed persisted run artifacts,
+  candidate evidence, TS2 result/exclusion evidence, final-report inputs, or
+  redaction evidence without a concrete source/config/docs defect, set
+  `next_action=blocked_artifact_contract` and stop before long discovery work.
+- If the diagnostic is `blocked_environment`, set `next_action=blocked_environment`
+  and stop with the missing external contract named. Do not delegate missing
+  credentials, GPU visibility, OpenCode installation, or runtime budget as code
+  repairs unless the diagnostic names a repo-owned source defect.
+
 ## Sub-Agent and Skill Boundary
 
 Use sub-agents only as isolated repair workers. The parent agent owns workflow
@@ -131,6 +158,10 @@ Append concise JSONL events for:
 - `workflow_started`: README block hash, resolved run directory, git preflight.
 - `command_started`: attempt, step index, command hash, log path.
 - `command_finished`: exit code, duration, stdout/stderr tail hashes.
+- `preflight_completed`: report path when written, diagnostic count, error
+  count, warning count, hard-error status, highest severity, classification
+  impacts, and next action (`continue`, `delegate_repair`,
+  `blocked_artifact_contract`, or `blocked_environment`).
 - `nn_candidate_count_observed`: artifact source, target NN count, completed
   count, failed-attempt count, non-counting count, and whether the target is
   satisfied.
@@ -318,9 +349,10 @@ commands:
 If either command is omitted by resolution, stop and fix the resolver logic
 before executing the workflow.
 
-The current README block must also resolve the loop and report commands
-introduced by the 10-NN workflow phases:
+The current README block must also resolve the preflight, loop, and report
+commands introduced by the 10-NN workflow phases:
 
+- `uv run inventory-lab discover-contract-check ... --output artifacts/discovery/contract_checks/ts1_contract_preflight.json`
 - `uv run inventory-lab discover-run ... --max-candidates 10 ... --resume`
 - `uv run inventory-lab discover-trainable-checkpoint ... --stage ts1_ranking_training`
 - `uv run inventory-lab discover-ts2-pass-through ... --output .../ts2_stress`
@@ -329,7 +361,10 @@ introduced by the 10-NN workflow phases:
 If any of these commands is missing from the resolved sequence while it is
 present in README, stop and fix the parser. If README itself lacks one of these
 mandatory commands, stop as `blocked_artifact_contract`; do not synthesize a
-replacement command in the parent.
+replacement command in the parent. The preflight command must appear before
+`discover-review`, `discover-evaluate`, `discover-baseline`, `discover-run`,
+`discover-implement-candidate`, `discover-ts2-pass-through`, and
+`discover-final-report`; if not, stop before execution and repair README order.
 
 ### `discover-plan-candidates --interactive` adaptation
 
@@ -503,6 +538,32 @@ For each attempt, run the resolved sequence in order from the repo root:
      `blocked_artifact_contract`, go to Step 7. If report generation itself
      fails from a concrete command, schema, producer/consumer, artifact-contract,
      environment, or redaction defect, go to Step 4.
+- Treat the `discover-contract-check` step as a preflight gate:
+  1. After the command exits, load the JSON report from its `--output` path when
+     present; if no output path is documented, parse the JSON stdout when
+     `--format json` was used, otherwise record that only human stdout was
+     available.
+  2. Append `preflight_completed` with `preflight_report_path`,
+     `diagnostic_count`, `hard_error`, highest severity, classification impacts,
+     and `next_action`.
+  3. Exit code `0` with no `error` or `fatal` diagnostics sets
+     `next_action=continue`, even if warnings are present.
+  4. Exit code `1` or any `error`/`fatal` diagnostic is a hard preflight error.
+     Do not run candidate generation, candidate implementation,
+     `discover-evaluate`, `discover-run`, `discover-ts2-pass-through`,
+     promotion, or final-report commands after this hard preflight error in the
+     same attempt.
+  5. If the hard diagnostics name source, config, README, CLI, prompt,
+     task-packet, OpenCode, TS2 gate, or final-report source-contract drift,
+     set `next_action=delegate_repair` and go to Step 4 with the preflight
+     summary included in `CommandFailureContext`.
+  6. If the hard diagnostics name missing persisted artifacts, malformed run
+     evidence, missing TS2 result/exclusion evidence, missing final-report
+     inputs, or redaction evidence with no concrete source/config/docs defect,
+     set `next_action=blocked_artifact_contract` and go to Step 7.
+  7. If the hard diagnostics have `classification_impact=blocked_environment`,
+     set `next_action=blocked_environment` and go to Step 7 unless the
+     diagnostic names a repo-owned source defect.
 - After each Shell call, inspect the exit code:
   - Exit code `0` and no fatal stderr: append `command_finished` and continue
     to the next step.
@@ -555,6 +616,20 @@ When a step fails:
    cwd: <repo root or recorded cwd>
    exit_code: <integer>
    failure_kind: nonzero_exit | fatal_stderr | timeout | interrupted | invalid_assignment_output
+   preflight_report_path: <optional JSON report path for discover-contract-check>
+   preflight_diagnostic_count: <optional diagnostic count>
+   preflight_hard_error: <optional true|false>
+   preflight_next_action: <optional continue|delegate_repair|blocked_artifact_contract|blocked_environment>
+   preflight_diagnostics:
+     - code: <stable diagnostic code>
+       severity: <info|warning|error|fatal>
+       classification_impact: <none|blocked_artifact_contract|blocked_environment>
+       missing_or_invalid_field: <field or null>
+       producer: <redacted producer>
+       consumer: <redacted consumer>
+       owning_contract: <redacted owning contract>
+       path_or_command: <redacted path or command>
+       redacted_remediation_hint: <redacted hint>
    stdout_tail: <last ~50 relevant stdout lines>
    stderr_tail: <last ~50 relevant stderr lines>
    command_log_path: <workflow log or terminal transcript path if available>
@@ -582,7 +657,11 @@ When a step fails:
    ```
 
    If the command was a task-packet-selection or candidate-selection step, also
-   include whether stdout was empty, multi-line, or unparsable.
+   include whether stdout was empty, multi-line, or unparsable. If the command
+   was `discover-contract-check`, include only redacted diagnostics from the
+   JSON report or human summary, the report path, hard-error status, and
+   `next_action`; never paste hidden seed IDs, hidden stress details,
+   credentials, or raw generated telemetry.
 2. If `repair_count >= MAX_REPAIRS`, jump to Step 7. Otherwise increment
    `repair_count` and append `failure_context_emitted` to the workflow journal.
 3. Launch exactly ONE foreground repair sub-agent for this failure. Use the
@@ -736,6 +815,10 @@ or command execution finished but the final findings report contract is blocked:
   field, such as missing final report artifact, missing 10-NN artifact count,
   missing TS2 pass-through/exclusion status, missing `(s,S)` comparison
   summary, missing artifact citations, or missing redaction evidence.
+- For a stopped preflight, print the preflight report path, diagnostic count,
+  hard-error status, next action, and the redacted diagnostic codes. State
+  explicitly that diagnostics explain contract blockers but do not replace
+  final report evidence.
 - Print the workflow journal directory and the last command log path.
 - Print the current git branch, base commit, final `git status --short`, and
   whether any protected initial dirty files were touched.

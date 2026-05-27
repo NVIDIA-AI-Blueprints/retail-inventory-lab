@@ -2,14 +2,13 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 0 - Contract Diagnostic Contract And Ownership Map
+**Current Phase:** None - all phases complete
 
-**Status:** pending
+**Status:** complete
 
-**Next Phase:** Phase 1 - Discover Contract Check CLI
+**Next Phase:** None
 
-**Approval Gate:** Complete Phase 0 documentation and owner-map validation before
-adding runtime diagnostic code.
+**Approval Gate:** No further roadmap phase.
 
 This roadmap replaces the completed 10-NN discovery workflow implementation
 roadmap. Completed phase bodies from that roadmap have been removed. The active
@@ -131,7 +130,7 @@ state the missing contract exactly. Do not invent placeholders or lower gates.
 **Goal:** Define the `discover-contract-check` contract, diagnostic schema, and
 owner map before adding runtime diagnostic code.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -214,7 +213,7 @@ git diff --check -- PLAN.md README.md docs/discovery_operations.md docs/algorith
 **Goal:** Implement an offline `inventory-lab discover-contract-check` preflight
 that detects contract drift before a long discovery run.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -305,7 +304,7 @@ uv run python scripts/check_discovery_docs.py
 **Goal:** Centralize shared contract constants so producers and consumers import
 one owner instead of duplicating literals.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -400,7 +399,7 @@ uv run python -m pytest tests/regression/test_discovery_runner.py tests/regressi
 the exact missing field, producer, consumer, and owning contract in CLI and
 artifact output.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -489,7 +488,7 @@ uv run python -m pytest tests/regression/test_discovery_opencode_redaction.py -q
 **Goal:** Wire the contract preflight and improved diagnostics into the README
 workflow, repair skill, and operator docs.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -573,7 +572,7 @@ uv run python -m pytest tests/regression/test_discovery_contract_check.py -q
 **Goal:** Validate the new preflight, shared constants, diagnostics, and docs
 integration at the highest practical non-live tier.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

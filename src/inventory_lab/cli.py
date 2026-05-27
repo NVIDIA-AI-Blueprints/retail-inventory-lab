@@ -7,6 +7,7 @@ Commands
 - ``inventory-lab baseline <experiment.yaml>`` (alias for evaluate without checkpoint)
 - ``inventory-lab train <experiment.yaml>``
 - ``inventory-lab evaluate <experiment.yaml> [--checkpoint <path>]``
+- ``inventory-lab discover-contract-check <discovery.yaml>``
 - ``inventory-lab discover-baseline <discovery.yaml>``
 - ``inventory-lab discover-evaluate <discovery.yaml> --candidate <path|builtin:id>``
 - ``inventory-lab discover-review <discovery.yaml> --candidate <path|builtin:id>``
@@ -49,6 +50,45 @@ app = typer.Typer(
 )
 
 console = Console()
+
+
+class ContractCheckOutput(StrEnum):
+    """Output modes for contract-check stdout."""
+
+    human = "human"
+    json = "json"
+
+
+def _diagnostic_line(diagnostic: object) -> str:
+    missing = getattr(diagnostic, "missing_or_invalid_field", None) or "n/a"
+    return (
+        f"{getattr(diagnostic, 'code', 'UNKNOWN')} "
+        f"[{getattr(diagnostic, 'severity', 'unknown')}] "
+        f"field={missing} "
+        f"producer={getattr(diagnostic, 'producer', 'unknown')} "
+        f"consumer={getattr(diagnostic, 'consumer', 'unknown')} "
+        f"owner={getattr(diagnostic, 'owner', 'unknown')} "
+        f"path={getattr(diagnostic, 'path_or_command', 'unknown')}: "
+        f"{getattr(diagnostic, 'redacted_remediation_hint', '')}"
+    )
+
+
+def _print_diagnostic_summaries(
+    diagnostics: list[object],
+    *,
+    detail_path: Path | str | None,
+    max_items: int = 5,
+) -> None:
+    if not diagnostics:
+        return
+    console.print("[yellow]Diagnostics:[/yellow]")
+    for diagnostic in diagnostics[:max_items]:
+        console.print(f"- {_diagnostic_line(diagnostic)}")
+    if len(diagnostics) > max_items:
+        console.print(f"- ... {len(diagnostics) - max_items} more diagnostics")
+    if detail_path is not None:
+        console.print(f"Full diagnostic JSON: {detail_path}")
+
 
 # ---------------------------------------------------------------------------
 # Reusable Annotated types (avoids B008 by not calling typer.* in defaults)
@@ -122,6 +162,30 @@ FinalReportOutputOpt = Annotated[
         "-o",
         help="Output directory for final_findings_report.json and final_findings_report.md.",
         file_okay=False,
+    ),
+]
+ContractCheckRunDirOpt = Annotated[
+    Path | None,
+    typer.Option(
+        "--run-dir",
+        help="Optional discovery run directory to inspect for artifact-contract parity.",
+        file_okay=False,
+    ),
+]
+ContractCheckOutputOpt = Annotated[
+    Path | None,
+    typer.Option(
+        "--output",
+        "-o",
+        help="Optional path for the machine-readable JSON contract-check report.",
+        dir_okay=False,
+    ),
+]
+ContractCheckFormatOpt = Annotated[
+    ContractCheckOutput,
+    typer.Option(
+        "--format",
+        help="Stdout output mode for the contract-check report.",
     ),
 ]
 ArtifactRootArg = Annotated[
@@ -346,6 +410,52 @@ def evaluate(
         )
     except Exception as exc:
         _exit_with_error("[red]Evaluation failed:[/red]", exc, verbose=verbose)
+
+
+# ---------------------------------------------------------------------------
+# discover-contract-check
+# ---------------------------------------------------------------------------
+
+
+@app.command("discover-contract-check")
+def discover_contract_check(
+    discovery_yaml: DiscoveryArg,
+    run_dir: ContractCheckRunDirOpt = None,
+    output: ContractCheckOutputOpt = None,
+    output_format: ContractCheckFormatOpt = ContractCheckOutput.human,
+    verbose: VerboseOpt = False,
+) -> None:
+    """Run the offline discovery producer/consumer contract preflight."""
+    _setup_logging(verbose)
+    from inventory_lab.discovery.contract_check import (
+        report_exit_code,
+        report_to_human,
+        report_to_json,
+        run_discovery_contract_check,
+    )
+
+    try:
+        report = run_discovery_contract_check(discovery_yaml, run_dir=run_dir)
+        json_report = report_to_json(report)
+        if output is not None:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(json_report + "\n", encoding="utf-8")
+        if output_format == ContractCheckOutput.json:
+            console.out(json_report)
+        else:
+            console.out(report_to_human(report))
+            if output is not None:
+                console.out(f"JSON report: {output}")
+        raise typer.Exit(code=report_exit_code(report))
+    except typer.Exit:
+        raise
+    except Exception as exc:
+        console.print(
+            f"[red]Contract check failed before producing a report:[/red] {type(exc).__name__}"
+        )
+        if verbose:
+            console.print_exception(show_locals=False)
+        raise typer.Exit(code=3) from None
 
 
 # ---------------------------------------------------------------------------
@@ -1080,6 +1190,17 @@ def discover_ts2_pass_through(
             f"{manifest.counts['excluded']} excluded"
         )
         console.print(f"Manifest: {manifest.artifact_paths['manifest']}")
+        excluded_diagnostics = [
+            diagnostic
+            for result in manifest.candidate_results
+            if result.status == "excluded"
+            for diagnostic in result.diagnostics
+        ]
+        if excluded_diagnostics:
+            _print_diagnostic_summaries(
+                excluded_diagnostics,
+                detail_path=manifest.artifact_paths["manifest"],
+            )
     except Exception as exc:
         _exit_with_error("[red]TS2 pass-through failed:[/red]", exc, verbose=verbose)
 
@@ -1304,6 +1425,11 @@ def discover_final_report(
         console.print(f"Markdown report: {result.markdown_path}")
         console.print(f"Classification: {result.report.classification}")
         console.print(f"Promotion package status: {result.report.promotion_package.status}")
+        if result.report.classification in {"blocked_environment", "blocked_artifact_contract"}:
+            _print_diagnostic_summaries(
+                list(result.report.diagnostics),
+                detail_path=result.report_path,
+            )
     except Exception as exc:
         _exit_with_error("[red]Final findings report failed:[/red]", exc, verbose=verbose)
 
