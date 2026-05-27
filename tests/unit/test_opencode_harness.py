@@ -138,7 +138,10 @@ def _prompt_text() -> str:
         "`task_packet.json` and `candidate_metadata_template.json`. Define "
         "`CandidatePolicy` and `CANDIDATE_METADATA`. Implement "
         "metadata using task_packet.json expected_outputs.required_metadata_fields. "
-        "`act(observation, context)`. If the metadata template names a neural "
+        "`reset(*, batch_size: int, device: str)`. `act(observation, context)`. "
+        "The observation is a flat 2-D torch.Tensor. "
+        "Use context.action_dim as the action-width source of truth. "
+        "If the metadata template names a neural "
         "policy-search representation, use a torch.nn.Module-backed policy. "
         "Do not use .cpu(), .numpy(), .item(), "
         "tolist(), tensor truthiness, tensor-to-Python conversion, "
@@ -311,10 +314,14 @@ def test_opencode_harness_success_uses_prompt_file_and_finalizes_artifacts(
     assert read_permissions[str(Path(result.manifest.workspace_path) / "task_packet.json")] == (
         "allow"
     )
-    assert "docs/**" not in read_permissions
-    assert "src/**" not in read_permissions
-    assert str(repo_root / "docs" / "researcher_ui_contract.md") not in read_permissions
-    assert str(repo_root / "src" / "inventory_lab" / "cli.py") not in read_permissions
+    assert read_permissions["docs/**"] == "deny"
+    assert read_permissions["src/**"] == "deny"
+    assert read_permissions["configs/**"] == "deny"
+    assert read_permissions["PLAN.md"] == "deny"
+    assert read_permissions[str(repo_root / "docs/**")] == "deny"
+    assert read_permissions[str(repo_root / "src/**")] == "deny"
+    assert read_permissions[str(repo_root / "configs/**")] == "deny"
+    assert read_permissions[str(repo_root / "PLAN.md")] == "deny"
     assert (
         str(Path(result.manifest.workspace_path).parent / "sibling" / "task_packet.json")
         not in read_permissions
@@ -340,6 +347,95 @@ def test_opencode_harness_success_uses_prompt_file_and_finalizes_artifacts(
     assert Path(runner.env["HOME"]).is_relative_to(Path(result.manifest.run_dir))
     assert not Path(runner.env["HOME"]).is_relative_to(Path(result.manifest.workspace_path))
     assert runner.env["GIT_CEILING_DIRECTORIES"] == str(Path(result.manifest.workspace_path).parent)
+
+
+def test_opencode_harness_rejects_session_reads_outside_workspace(tmp_path: Path) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    outside_path = repo_root / "src" / "inventory_lab" / "discovery" / "evaluator.py"
+    outside_path.parent.mkdir(parents=True)
+    outside_path.write_text("# candidate-invisible evaluator internals\n", encoding="utf-8")
+    session_output = (
+        json.dumps(
+            {
+                "type": "tool_use",
+                "part": {
+                    "tool": "read",
+                    "state": {
+                        "status": "completed",
+                        "input": {"filePath": str(outside_path)},
+                    },
+                },
+            }
+        )
+        + "\n"
+    )
+    runner = FakeOpenCodeRunner(
+        writes={
+            OPENCODE_CANDIDATE_MODULE_PATH: _candidate_source(),
+            OPENCODE_CANDIDATE_METADATA_PATH: _candidate_metadata(),
+        },
+        session_output=session_output,
+    )
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text=_prompt_text(),
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "forbidden_side_effect"
+    assert "outside the controlled workspace" in str(result.run_record.failure_reason)
+    assert str(outside_path) in str(result.run_record.failure_reason)
+
+
+def test_opencode_harness_allows_denied_outside_read_attempts(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    outside_path = repo_root / "docs" / "agent_governance.md"
+    session_output = (
+        json.dumps(
+            {
+                "type": "tool_use",
+                "part": {
+                    "tool": "read",
+                    "state": {
+                        "status": "error",
+                        "input": {"filePath": str(outside_path)},
+                        "error": "permission denied",
+                    },
+                },
+            }
+        )
+        + "\n"
+    )
+    runner = FakeOpenCodeRunner(
+        writes={
+            OPENCODE_CANDIDATE_MODULE_PATH: _candidate_source(),
+            OPENCODE_CANDIDATE_METADATA_PATH: _candidate_metadata(),
+        },
+        session_output=session_output,
+    )
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text=_prompt_text(),
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "succeeded"
+    assert result.output_summary is not None
 
 
 def test_opencode_harness_rejects_prompt_missing_task_packet_contract_before_launch(
@@ -369,6 +465,58 @@ def test_opencode_harness_rejects_prompt_missing_task_packet_contract_before_lau
     assert runner.argv == []
 
 
+def test_opencode_harness_rejects_prompt_missing_reset_contract_before_launch(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    runner = _successful_runner()
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text=_prompt_text().replace(
+            "`reset(*, batch_size: int, device: str)`. ",
+            "",
+        ),
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "static_check_failed"
+    assert "reset(*, batch_size: int, device: str)" in str(result.run_record.failure_reason)
+    assert runner.argv == []
+
+
+def test_opencode_harness_rejects_prompt_missing_observation_tensor_contract(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    runner = _successful_runner()
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text=_prompt_text().replace(
+            "The observation is a flat 2-D torch.Tensor. ",
+            "Take observation as a dict or struct of named state fields. ",
+        ),
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "static_check_failed"
+    assert "observation is a flat 2-d torch.tensor" in str(result.run_record.failure_reason)
+    assert runner.argv == []
+
+
 def test_opencode_harness_rejects_prompt_missing_metadata_fields_contract_before_launch(
     tmp_path: Path,
 ) -> None:
@@ -383,7 +531,9 @@ def test_opencode_harness_rejects_prompt_missing_metadata_fields_contract_before
             "Implement candidate.py and candidate_metadata.json using "
             "task_packet.json and candidate_metadata_template.json. Define "
             "CandidatePolicy and CANDIDATE_METADATA. Implement "
-            "act(observation, context). If the metadata template names a neural "
+            "reset(*, batch_size: int, device: str). act(observation, context). "
+            "Use context.action_dim as the action-width source of truth. "
+            "If the metadata template names a neural "
             "policy-search representation, use a torch.nn.Module-backed policy. "
             "Do not use .cpu(), .numpy(), .item(), "
             "tolist(), tensor truthiness, tensor-to-Python conversion, "
@@ -416,7 +566,9 @@ def test_opencode_harness_rejects_permissive_unsafe_prompt_before_launch(
             "Implement candidate.py and candidate_metadata.json using "
             "task_packet.json and candidate_metadata_template.json. Define "
             "CandidatePolicy and CANDIDATE_METADATA. Implement "
-            "act(observation, context). If the metadata template names a neural "
+            "reset(*, batch_size: int, device: str). act(observation, context). "
+            "Use context.action_dim as the action-width source of truth. "
+            "If the metadata template names a neural "
             "policy-search representation, use a torch.nn.Module-backed policy. "
             "You may use .cpu(), .numpy(), .item(), "
             "tolist(), per-environment Python loops, filesystem, network, "

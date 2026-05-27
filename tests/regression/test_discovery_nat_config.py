@@ -102,7 +102,10 @@ def _concrete_opencode_prompt_markdown(prefix: str = "# Candidate Implementation
         "and CANDIDATE_METADATA. Read task_packet.json and "
         "candidate_metadata_template.json before writing outputs. Implement "
         "metadata using task_packet.json expected_outputs.required_metadata_fields. "
-        "act(observation, context). If the metadata template names a neural "
+        "reset(*, batch_size: int, device: str). act(observation, context). "
+        "The observation is a flat 2-D torch.Tensor. "
+        "Use context.action_dim as the action-width source of truth. "
+        "If the metadata template names a neural "
         "policy-search representation, use a torch.nn.Module-backed policy. "
         "Do not use .cpu(), .numpy(), .item(), "
         "tolist(), tensor truthiness, tensor-to-Python conversion, "
@@ -1213,7 +1216,10 @@ def test_nat_prompt_artifact_input_requires_task_packet_and_hot_path_contract(
     message = str(exc_info.value)
     assert "task_packet.json" in message
     assert "candidate_metadata_template.json" in message
+    assert "reset(*, batch_size: int, device: str)" in message
     assert "act(observation, context)" in message
+    assert "flat 2-D torch.Tensor" in message
+    assert "context.action_dim" in message
     assert "expected_outputs.required_metadata_fields" in message
     assert "torch.nn.Module" in message
     assert "per-environment python loops" in message
@@ -1234,9 +1240,13 @@ def test_nat_prompt_artifact_input_accepts_documented_class_method_signature(
             "metadata using task_packet.json expected_outputs.required_metadata_fields. "
             "the CandidatePolicy method exactly as a class method:\n\n"
             "```python\n"
+            "def reset(self, *, batch_size: int, device: str) -> None:\n"
+            "    ...\n\n"
             "def act(self, observation, context):\n"
             "    ...\n"
             "```\n\n"
+            "The observation is a flat 2-D torch.Tensor.\n\n"
+            "Use context.action_dim as the action-width source of truth.\n\n"
             "If the metadata template names a neural policy-search representation, "
             "use a torch.nn.Module-backed policy.\n\n"
             "Do not use .cpu(), .numpy(), .item(), tolist(), tensor truthiness, "
@@ -1246,6 +1256,7 @@ def test_nat_prompt_artifact_input_accepts_documented_class_method_signature(
         prompt_metadata={},
     )
 
+    assert "def reset(self, *, batch_size: int, device: str)" in payload.prompt_markdown
     assert "def act(self, observation, context)" in payload.prompt_markdown
 
 
@@ -1263,9 +1274,12 @@ def test_nat_prompt_artifact_input_accepts_typed_act_constraints_section(
             "- `candidate_metadata.json`: Expose `CANDIDATE_METADATA`.\n\n"
             "## Class Definition\n"
             "- `__init__(self, task_packet, metadata_template)`\n"
-            "- `act(self, observation: torch.Tensor, context: dict) -> torch.Tensor`\n\n"
+            "- `reset(self, *, batch_size: int, device: str) -> None`\n"
+            "- `act(self, observation: torch.Tensor, context) -> torch.Tensor`\n\n"
             "## act() Requirements\n"
+            "- The observation is a flat 2-D torch.Tensor.\n"
             "- Return tensor of shape (B, |F|), nonnegative, same device as observation.\n"
+            "- Use context.action_dim as the action-width source of truth.\n"
             "- If the metadata template names a neural policy-search representation, "
             "use a torch.nn.Module-backed policy.\n"
             "- **Constraints in act()**:\n"
@@ -1282,7 +1296,8 @@ def test_nat_prompt_artifact_input_accepts_typed_act_constraints_section(
         prompt_metadata={},
     )
 
-    assert "act(self, observation: torch.Tensor, context: dict)" in payload.prompt_markdown
+    assert "reset(self, *, batch_size: int, device: str)" in payload.prompt_markdown
+    assert "act(self, observation: torch.Tensor, context)" in payload.prompt_markdown
 
 
 def test_nat_prompt_artifact_input_rejects_prompt_generation_meta_prompt(
@@ -2250,7 +2265,10 @@ def test_plan_candidates_prompt_artifact_guides_concrete_opencode_prompt() -> No
         "CANDIDATE_METADATA",
         "task_packet.json",
         "candidate_metadata_template.json",
+        "reset(*, batch_size: int, device: str)",
         "act(observation, context)",
+        "observation is a flat 2-D torch.Tensor",
+        "context.action_dim",
         "torch.nn.Module-backed",
         "per-environment Python loops",
         "no agent calls in act()",

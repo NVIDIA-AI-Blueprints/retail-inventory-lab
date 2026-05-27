@@ -69,8 +69,14 @@ _ARTIFACT_KIND_KEYS = {
     "training_config_snapshot": "training_config_snapshot",
     "training_curve": "training_curve",
     "training_stage": "training_stage",
-    "checkpoint_path": "checkpoint",
 }
+_OPAQUE_SOURCE_ARTIFACT_KEYS = frozenset(
+    {
+        # Raw checkpoints are reproducibility payloads, not agent planning context.
+        # Structured records retain their path, hash, and selected metric.
+        "checkpoint_path",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -347,6 +353,8 @@ class CandidateEvidenceMemory:
                 continue
             for key, value in artifact_paths.items():
                 if key == "run_dir" or value is None:
+                    continue
+                if str(key) in _OPAQUE_SOURCE_ARTIFACT_KEYS:
                     continue
                 if str(key).endswith("_dir"):
                     continue

@@ -22,6 +22,15 @@ from .constants import (
 )
 
 _ACT_API_REQUIRED_TOKEN = "act(observation, context)"
+_RESET_API_REQUIRED_TOKEN = "reset(*, batch_size: int, device: str)"
+_RESET_API_PROMPT_PATTERNS = (
+    re.compile(
+        r"\b(?:def\s+)?reset\s*\(\s*(?:self\s*,\s*)?"
+        r"(?:\*\s*,\s*)?batch_size(?:\s*:[^,)]*)?\s*,"
+        r"\s*device(?:\s*:[^)]*)?\s*\)"
+        r"(?:\s*->\s*[^:\n]+)?"
+    ),
+)
 _ACT_API_PROMPT_PATTERNS = (
     re.compile(
         r"\b(?:def\s+)?act\s*\(\s*(?:self\s*,\s*)?"
@@ -101,6 +110,10 @@ def missing_opencode_prompt_contract_tokens(markdown_text: str) -> list[str]:
     normalized = markdown_text.replace("`", "").lower()
     missing: list[str] = []
     for token in OPENCODE_PROMPT_REQUIRED_TOKENS:
+        if token == _RESET_API_REQUIRED_TOKEN:
+            if not any(pattern.search(normalized) for pattern in _RESET_API_PROMPT_PATTERNS):
+                missing.append(token)
+            continue
         if token == _ACT_API_REQUIRED_TOKEN:
             if not any(pattern.search(normalized) for pattern in _ACT_API_PROMPT_PATTERNS):
                 missing.append(token)

@@ -100,6 +100,23 @@ _SOURCE_TREE_SKIP_NAMES = frozenset(
         "__pycache__",
     }
 )
+_CANDIDATE_INVISIBLE_REPO_READ_DENY_PATTERNS = (
+    ".claude/**",
+    ".cursor/**",
+    ".git/**",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "PLAN.md",
+    "README.md",
+    "configs/**",
+    "contract-review.md",
+    "docs/**",
+    "pyproject.toml",
+    "scripts/**",
+    "src/**",
+    "tests/**",
+    "uv.lock",
+)
 _FAILURE_CATEGORIES = set(get_args(FailureCategory))
 
 
@@ -339,6 +356,7 @@ def run_opencode_harness(
             artifact_name="run log",
         )
         _assert_no_process_output_credential_redactions(process_output_redaction)
+        _assert_session_reads_stay_in_workspace(session_path, workspace_path)
         after_tree = _snapshot_source_tree(root, excluded_roots=(run_dir, workspace_path))
         _assert_source_tree_unchanged(before_tree, after_tree)
 
@@ -1041,10 +1059,21 @@ def _opencode_workspace_read_permissions(
         "*.env.*": "deny",
         "*.env.example": "deny",
     }
+    permissions.update(_candidate_invisible_repo_read_denies(repo_root))
     for relative in sorted(readable_workspace_files):
         permissions[relative] = "allow"
         permissions[f"./{relative}"] = "allow"
         permissions[(resolved_workspace / _relative_path(relative)).as_posix()] = "allow"
+    return permissions
+
+
+def _candidate_invisible_repo_read_denies(repo_root: Path) -> dict[str, str]:
+    resolved_repo = repo_root.resolve()
+    permissions: dict[str, str] = {}
+    for pattern in _CANDIDATE_INVISIBLE_REPO_READ_DENY_PATTERNS:
+        permissions[pattern] = "deny"
+        permissions[f"./{pattern}"] = "deny"
+        permissions[(resolved_repo / pattern).as_posix()] = "deny"
     return permissions
 
 
@@ -1523,6 +1552,56 @@ def _assert_no_process_output_credential_redactions(
                 f"and was redacted before persistence: {leaked_artifacts}"
             ),
             redaction_status="failed",
+        )
+
+
+def _assert_session_reads_stay_in_workspace(session_path: Path, workspace_path: Path) -> None:
+    """Fail closed if OpenCode telemetry shows candidate-invisible reads."""
+    if not session_path.exists():
+        return
+    resolved_workspace = workspace_path.resolve()
+    violations: list[str] = []
+    for raw_line in session_path.read_text(encoding="utf-8").splitlines():
+        if not raw_line.strip():
+            continue
+        try:
+            event = json.loads(raw_line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict) or event.get("type") != "tool_use":
+            continue
+        part = event.get("part")
+        if not isinstance(part, dict) or part.get("tool") != "read":
+            continue
+        state = part.get("state")
+        if not isinstance(state, dict):
+            continue
+        if state.get("status") == "error":
+            continue
+        tool_input = state.get("input")
+        if not isinstance(tool_input, dict):
+            continue
+        raw_path = tool_input.get("filePath")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            continue
+        read_path = Path(raw_path)
+        if not read_path.is_absolute():
+            read_path = resolved_workspace / read_path
+        resolved_read_path = read_path.resolve(strict=False)
+        if resolved_read_path == resolved_workspace or resolved_read_path.is_relative_to(
+            resolved_workspace
+        ):
+            continue
+        violations.append(raw_path)
+    if violations:
+        examples = ", ".join(sorted(set(violations))[:5])
+        raise OpenCodeHarnessError(
+            category="forbidden_side_effect",
+            reason=(
+                "OpenCode attempted non-allowlisted read outside the controlled "
+                f"workspace: {examples}"
+            ),
+            status="rejected",
         )
 
 

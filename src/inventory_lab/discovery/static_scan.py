@@ -75,6 +75,9 @@ _FORBIDDEN_INVENTORY_LAB_MODULE_PREFIXES = frozenset(
 )
 _FORBIDDEN_ATTRS = frozenset({"cpu", "numpy", "item", "tolist"})
 _TENSOR_ARG_NAMES = frozenset({"action", "actions", "obs", "observation"})
+_OBSERVATION_ARG_NAMES = frozenset({"obs", "observation"})
+_OBSERVATION_OBJECT_LOOKUP_CALLS = frozenset({"getattr", "hasattr"})
+_OBSERVATION_MAPPING_METHODS = frozenset({"get", "items", "keys", "values"})
 _TENSOR_METADATA_METHODS = frozenset({"dim", "numel", "size"})
 _TENSOR_FACTORY_NAMES = frozenset(
     {
@@ -185,6 +188,7 @@ def scan_candidate_file(
     findings: list[StaticFinding] = []
     metadata = _candidate_metadata_from_tree(tree)
     _check_representation_contract(tree, metadata, candidate_config, findings)
+    _check_observation_tensor_contract(tree, findings)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -238,6 +242,125 @@ def scan_candidate_file(
     _check_tensor_truthiness(tree, tensor_context, findings)
 
     return StaticScanResult(passed=not findings, findings=findings)
+
+
+def _check_observation_tensor_contract(tree: ast.AST, findings: list[StaticFinding]) -> None:
+    """Reject dict/object-style observation field access.
+
+    Candidate observations are flat tensors. Named feature ownership belongs to
+    the evaluator observation layout, not candidate-authored object reflection.
+    """
+
+    observation_names = _collect_observation_aliases(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            name = _call_name(node.func)
+            if (
+                name in _OBSERVATION_OBJECT_LOOKUP_CALLS
+                and node.args
+                and _is_observation_name(node.args[0], observation_names)
+            ):
+                findings.append(
+                    StaticFinding(
+                        category="invalid_interface",
+                        message=(
+                            "candidate observation is a flat torch.Tensor; do not use "
+                            f"{name}() named-field lookup on observation"
+                        ),
+                        line=node.lineno,
+                    )
+                )
+                continue
+            if (
+                isinstance(node.func, ast.Attribute)
+                and node.func.attr in _OBSERVATION_MAPPING_METHODS
+                and _is_observation_name(node.func.value, observation_names)
+            ):
+                findings.append(
+                    StaticFinding(
+                        category="invalid_interface",
+                        message=(
+                            "candidate observation is a flat torch.Tensor; do not use "
+                            f"mapping-style observation.{node.func.attr}() access"
+                        ),
+                        line=node.lineno,
+                    )
+                )
+                continue
+            if _is_mapping_isinstance_guard(node, observation_names):
+                findings.append(
+                    StaticFinding(
+                        category="invalid_interface",
+                        message=(
+                            "candidate observation is a flat torch.Tensor, not a dict "
+                            "or Mapping"
+                        ),
+                        line=node.lineno,
+                    )
+                )
+                continue
+
+        if (
+            isinstance(node, ast.Subscript)
+            and _is_observation_name(node.value, observation_names)
+            and _is_string_literal_slice(node.slice)
+        ):
+            findings.append(
+                StaticFinding(
+                    category="invalid_interface",
+                    message=(
+                        "candidate observation is a flat torch.Tensor; use numeric "
+                        "tensor slices instead of string-key observation access"
+                    ),
+                    line=node.lineno,
+                )
+            )
+
+
+def _collect_observation_aliases(tree: ast.AST) -> frozenset[str]:
+    names = set(_OBSERVATION_ARG_NAMES)
+    for _ in range(4):
+        next_names = set(names)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and _is_observation_expression(node.value, names):
+                next_names.update(_target_names(node.targets))
+            elif isinstance(node, ast.AnnAssign) and _is_observation_expression(node.value, names):
+                next_names.update(_target_names([node.target]))
+        if len(next_names) == len(names):
+            return frozenset(names)
+        names = next_names
+    return frozenset(names)
+
+
+def _is_observation_expression(node: ast.AST | None, names: set[str] | frozenset[str]) -> bool:
+    if node is None:
+        return False
+    if _is_observation_name(node, names):
+        return True
+    if isinstance(node, ast.Subscript):
+        return _is_observation_expression(node.value, names)
+    return False
+
+
+def _is_observation_name(node: ast.AST | None, names: set[str] | frozenset[str]) -> bool:
+    return isinstance(node, ast.Name) and node.id in names
+
+
+def _is_mapping_isinstance_guard(
+    node: ast.Call,
+    observation_names: frozenset[str],
+) -> bool:
+    if not isinstance(node.func, ast.Name) or node.func.id != "isinstance":
+        return False
+    if len(node.args) < 2 or not _is_observation_name(node.args[0], observation_names):
+        return False
+    return _is_mapping_type_expression(node.args[1])
+
+
+def _is_string_literal_slice(node: ast.AST) -> bool:
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, str)
+    return False
 
 
 def _candidate_metadata_from_tree(tree: ast.AST) -> dict[str, Any]:
@@ -417,6 +540,16 @@ def _check_neural_representation_contract(
                 message=f"{policy_search_representation} metadata must declare an action decoder",
             )
         )
+    if not _uses_context_action_dim(tree):
+        findings.append(
+            StaticFinding(
+                category="invalid_interface",
+                message=(
+                    f"{policy_search_representation} source must derive action width from "
+                    "context.action_dim, not hard-coded or alternate gate action shapes"
+                ),
+            )
+        )
 
     if implementation_mechanism == "trained_checkpoint":
         if not metadata.get("checkpoint_path"):
@@ -458,6 +591,15 @@ def _has_action_decoder_metadata(metadata: dict[str, Any]) -> bool:
     if isinstance(feature_contract, dict):
         decoder = feature_contract.get("action_decoder")
         return isinstance(decoder, str) and bool(decoder.strip())
+    return False
+
+
+def _uses_context_action_dim(tree: ast.AST) -> bool:
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Attribute) or node.attr != "action_dim":
+            continue
+        if isinstance(node.value, ast.Name) and node.value.id == "context":
+            return True
     return False
 
 

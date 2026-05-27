@@ -404,16 +404,6 @@ class CandidatePolicy:
 
     def act(self, observation, context):
         features = observation
-        if isinstance(observation, dict):
-            for name in ("features", "inventory"):
-                if name in observation:
-                    value = observation[name]
-                    if torch.is_tensor(value):
-                        features = value
-            if "features" in observation.keys():
-                value = observation["features"]
-                if torch.is_tensor(value):
-                    features = value
         if features is None:
             return torch.zeros(
                 1,
@@ -513,6 +503,49 @@ class CandidatePolicy:
     assert risky_result.findings[0].category == "static_check_failed"
     assert not risky_membership_result.passed
     assert risky_membership_result.findings[0].category == "static_check_failed"
+
+
+def test_static_scan_rejects_observation_object_field_lookup(tmp_path: Path) -> None:
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        value = None
+        for name in ("features", "t"):
+            if hasattr(observation, name):
+                value = getattr(observation, name)
+        if value is None:
+            value = observation
+        return torch.zeros(
+            value.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=value.device,
+        )
+""",
+    )
+    candidate_config = DiscoveryCandidateConfig(
+        family="direct_policy",
+        representations=["direct_policy"],
+        action_shape="(B, 37)",
+        allowed_imports=["torch"],
+        mutation_scope=["candidate_policy"],
+    )
+
+    result = scan_candidate_file(candidate, candidate_config)
+
+    assert not result.passed
+    assert {finding.category for finding in result.findings} == {"invalid_interface"}
+    assert "flat torch.Tensor" in result.failure_reason()
 
 
 def test_static_scan_rejects_neural_label_on_constant_template(tmp_path: Path) -> None:
@@ -644,25 +677,27 @@ from torch import nn
 
 
 class TinyPolicy(nn.Module):
-    def __init__(self):
+    def __init__(self, action_dim):
         super().__init__()
-        self.linear = nn.Linear(37, 37)
+        self.linear = nn.Linear(action_dim, action_dim)
 
     def forward(self, observation):
-        return self.linear(observation[:, :37])
+        action_dim = self.linear.out_features
+        return self.linear(observation[:, :action_dim])
 
 
 class CandidatePolicy:
     family = "direct_policy"
 
     def __init__(self):
-        self.model = TinyPolicy()
+        self.model = None
 
     def reset(self, *, batch_size, device):
-        self.model.to(device)
+        del batch_size, device
 
     def act(self, observation, context):
-        del context
+        if self.model is None or self.model.linear.out_features != context.action_dim:
+            self.model = TinyPolicy(context.action_dim).to(observation.device)
         return self.model(observation)
 """,
         metadata=metadata,

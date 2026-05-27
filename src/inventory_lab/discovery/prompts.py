@@ -247,7 +247,15 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
             f"- Class: {api['class_name']}",
             f"- reset: {api['reset_signature']}",
             f"- act: {api['act_signature']}",
+            f"- Observation contract: {api['observation_contract']}",
+            f"- Observation layout: {api['observation_layout']}",
             f"- Return tensor: {api['return_tensor']}",
+            (
+                "- Action width source: use `context.action_dim` as the source of truth "
+                "for the current gate's output width and any final action projection "
+                "or action-shaped buffer; do not hard-code alternate visible gate "
+                "action shapes."
+            ),
             f"- Expected device: {api['expected_device']}",
             f"- Hot-path constraints: {'; '.join(api['hot_path_constraints'])}",
             (
@@ -321,10 +329,22 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
                 "representations must be torch.nn.Module-backed."
             ),
             (
-                "- Implement `act(observation, context)` directly; do not use "
+                "- Implement `reset(*, batch_size: int, device: str)` and "
+                "`act(observation, context)` directly; do not use "
                 ".cpu(), .numpy(), .item(), tolist(), tensor truthiness, "
                 "tensor-to-Python conversion, per-environment Python loops, "
                 "filesystem, network, subprocess, or agent calls in act()."
+            ),
+            (
+                "- The observation is a flat 2-D torch.Tensor, not a dict, Mapping, "
+                "struct, or object with named state fields. Use tensor slicing and "
+                "`context.observation_dim`, `context.num_nodes`, `context.num_skus`, "
+                "and `context.num_retailers` to derive feature widths."
+            ),
+            (
+                "- Derive returned action width and any final action projection "
+                "or action-shaped buffer from `context.action_dim`; do not size "
+                "TS1 candidates from alternate visible gate action shapes."
             ),
             (
                 f"- Optional notes may be written only to `{OPENCODE_NOTES_PATH}`; "
@@ -372,6 +392,16 @@ def candidate_api_contract(discovery_config: DiscoveryConfig) -> dict[str, Any]:
         "class_name": "CandidatePolicy",
         "reset_signature": "reset(*, batch_size: int, device: str) -> None",
         "act_signature": "act(observation, context) -> torch.Tensor",
+        "observation_contract": (
+            "observation is a flat 2-D torch.Tensor with shape "
+            "(B, context.observation_dim) on the current device; it is not a dict, "
+            "Mapping, struct, or object with named state fields"
+        ),
+        "observation_layout": (
+            "flat slices are on-hand inventory [0:N*K], pipeline inventory per node "
+            "[N*K:2*N*K], recent lost sales [2*N*K:2*N*K+N_ret*K], and normalized "
+            "time in the final scalar; derive N, K, and N_ret from context"
+        ),
         "return_tensor": (
             f"finite tensor compatible with shape {discovery_config.candidate.action_shape}; "
             "simulator_action outputs are nonnegative shipment quantities, while "
@@ -379,6 +409,12 @@ def candidate_api_contract(discovery_config: DiscoveryConfig) -> dict[str, Any]:
             "negative before decoding"
         ),
         "action_shape": discovery_config.candidate.action_shape,
+        "action_width_source": (
+            "context.action_dim is the runtime source of truth for the current "
+            "gate's eligible action count |F|; final action projections and "
+            "action-shaped buffers must use it instead of hard-coded alternate "
+            "visible gate action shapes"
+        ),
         "action_semantics": (
             "requested per-edge per-SKU shipment quantities over the compiled eligible action set F"
         ),
@@ -397,6 +433,10 @@ def candidate_api_contract(discovery_config: DiscoveryConfig) -> dict[str, Any]:
             (
                 "no .cpu(), .numpy(), .item(), tolist(), tensor truthiness, "
                 "or tensor-to-Python conversion"
+            ),
+            (
+                "derive action output width and action-shaped parameters or buffers "
+                "from context.action_dim"
             ),
             "no per-environment Python loops in rollout-facing act()",
             "no filesystem, network, subprocess, or agent calls in act()",

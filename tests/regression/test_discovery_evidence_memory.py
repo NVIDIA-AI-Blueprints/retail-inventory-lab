@@ -122,6 +122,38 @@ def test_candidate_evidence_missing_baseline_or_kpi_anchor_fails_closed(
         )
 
 
+def test_candidate_evidence_excludes_opaque_checkpoint_source_refs(
+    tmp_path: Path,
+) -> None:
+    run_dir = tmp_path / "artifacts" / "discovery" / "checkpoint_ref_run"
+    node = _write_candidate_attempt(
+        run_dir,
+        "candidate_005",
+        path_mode="relative",
+        include_checkpoint=True,
+    )
+
+    result = _memory().build_and_write(
+        run_dir=run_dir,
+        nodes=[node],
+        hidden_seed_ids=[999_991],
+        created_at=NOW,
+    )
+
+    pack = result.evidence_pack.model_dump(mode="json")
+    entry = _entry_for_candidate(pack, "candidate_005")
+    ref_paths = {str(ref["path"]) for ref in pack["source_artifact_refs"]}
+    entry_kinds = {str(ref["kind"]) for ref in entry["artifact_refs"]}
+
+    assert "evaluations/candidate_005/checkpoints/checkpoint_000001.pt" not in ref_paths
+    assert "checkpoint" not in entry_kinds
+
+    record_path = run_dir / "evaluations" / "candidate_005" / "candidate_record.json"
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    assert record["artifact_paths"]["checkpoint_path"].endswith("checkpoint_000001.pt")
+    assert record["checkpoint_hash"]
+
+
 def _memory() -> CandidateEvidenceMemory:
     return CandidateEvidenceMemory(
         budget=DiscoveryContextBudgetConfig(
@@ -138,6 +170,7 @@ def _write_candidate_attempt(
     candidate_id: str,
     *,
     path_mode: str,
+    include_checkpoint: bool = False,
 ) -> RunnerNode:
     output = run_dir / "evaluations" / candidate_id
     output.mkdir(parents=True, exist_ok=True)
@@ -149,6 +182,17 @@ def _write_candidate_attempt(
     score_ref = _path_ref(run_dir, score_path, path_mode=path_mode)
     record_ref = _path_ref(run_dir, record_path, path_mode=path_mode)
     candidate_ref = _path_ref(run_dir, candidate_path, path_mode=path_mode)
+    checkpoint_ref = None
+    checkpoint_hash = None
+    if include_checkpoint:
+        checkpoint_path = output / "checkpoints" / "checkpoint_000001.pt"
+        checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+        checkpoint_path.write_bytes(b"opaque checkpoint payload references hidden seed 999991")
+        checkpoint_ref = _path_ref(run_dir, checkpoint_path, path_mode=path_mode)
+        checkpoint_hash = _sha256(checkpoint_path)
+    artifact_paths = {"score": score_ref, "candidate_snapshot": candidate_ref}
+    if checkpoint_ref is not None:
+        artifact_paths["checkpoint_path"] = checkpoint_ref
     record = CandidateRecord(
         candidate_id=f"eval_{candidate_id}",
         family="direct_policy",
@@ -165,7 +209,9 @@ def _write_candidate_attempt(
         mutation_scope=["candidate_policy", "candidate_config"],
         budgets=CandidateBudgets(timeout_sec=5, memory_bytes=-1, device="cpu"),
         prompt_summary="Promotion seed IDs are withheld.",
-        artifact_paths={"score": score_ref, "candidate_snapshot": candidate_ref},
+        checkpoint_path=checkpoint_ref,
+        checkpoint_hash=checkpoint_hash,
+        artifact_paths=artifact_paths,
     )
     score = DiscoveryScore(
         candidate_id=f"eval_{candidate_id}",

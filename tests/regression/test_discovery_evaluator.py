@@ -553,6 +553,75 @@ class CandidatePolicy:
     assert "static host-synchronization risk" in (result.score.failure_reason or "")
 
 
+def test_static_scan_rejects_neural_candidate_without_context_action_dim(
+    tmp_path: Path,
+) -> None:
+    metadata = _default_candidate_metadata()
+    metadata.update(
+        {
+            "representation": "centralized_mlp",
+            "policy_search_representation": "centralized_mlp",
+            "implementation_mechanism": "opencode_candidate",
+            "action_format": "raw_representation",
+            "uses_observation": True,
+            "action_decoder": "evaluator_owned_nonnegativity_decode",
+            "feature_contract": {
+                "observation_scope": "global",
+                "action_decoder": "evaluator_owned_nonnegativity_decode",
+            },
+        }
+    )
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+CANDIDATE_METADATA = {}
+
+
+class CandidatePolicy(torch.nn.Module):
+    family = "direct_policy"
+
+    def __init__(self):
+        super().__init__()
+        self.summary_net = torch.nn.Sequential(
+            torch.nn.Linear(6, 64),
+            torch.nn.ReLU(),
+            torch.nn.Linear(64, 7740),
+        )
+        profile = torch.linspace(0.85, 1.15, 7740).reshape(1, 7740)
+        self.register_buffer("action_profile", profile)
+
+    def reset(self, *, batch_size, device):
+        del batch_size
+        self.to(device)
+
+    def act(self, observation, context):
+        del context
+        summary = observation[:, :6]
+        raw_actions = torch.relu(self.summary_net(summary))
+        return raw_actions[:, :375] * self.action_profile[:, :375]
+""".replace("CANDIDATE_METADATA = {}", f"CANDIDATE_METADATA = {metadata!r}"),
+    )
+    candidate_config = DiscoveryCandidateConfig(
+        family="direct_policy",
+        representations=["centralized_mlp"],
+        policy_search_representations=["centralized_mlp"],
+        implementation_mechanisms=["opencode_candidate"],
+        action_formats=["raw_representation"],
+        action_shape="(B, 375)",
+        allowed_imports=["torch"],
+        mutation_scope=["candidate_policy", "candidate_config"],
+    )
+
+    result = scan_candidate_file(candidate, candidate_config)
+
+    assert not result.passed
+    assert {finding.category for finding in result.findings} == {"invalid_interface"}
+    assert "context.action_dim" in result.failure_reason()
+
+
 def test_static_scan_allows_configured_pathlib_import(tmp_path: Path) -> None:
     candidate = _candidate_file(
         tmp_path,

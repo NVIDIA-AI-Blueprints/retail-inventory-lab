@@ -77,6 +77,9 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     assert packet.baseline_pack_id == "baseline_pack_001"
     assert packet.allowed_mutation_surface == ["candidate_policy", "candidate_config"]
     assert packet.candidate_api_contract["action_shape"] == "(B, 37)"
+    assert "flat 2-D torch.Tensor" in packet.candidate_api_contract["observation_contract"]
+    assert "on-hand inventory" in packet.candidate_api_contract["observation_layout"]
+    assert "context.action_dim" in packet.candidate_api_contract["action_width_source"]
     assert (
         "raw_representation outputs are evaluator-decoded"
         in (packet.candidate_api_contract["return_tensor"])
@@ -109,7 +112,10 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     assert f"`{OPENCODE_TASK_PACKET_PATH}`" in prompt_markdown
     assert f"`{OPENCODE_METADATA_TEMPLATE_PATH}`" in prompt_markdown
     assert "`expected_outputs.required_metadata_fields`" in prompt_markdown
+    assert "reset(*, batch_size: int, device: str)" in prompt_markdown
     assert "act(observation, context)" in prompt_markdown
+    assert "observation is a flat 2-D torch.Tensor" in prompt_markdown
+    assert "context.action_dim" in prompt_markdown
     assert "torch.nn.Module-backed" in prompt_markdown
     assert "per-environment Python loops" in prompt_markdown
     assert "do not write nested candidate artifact paths" in prompt_markdown

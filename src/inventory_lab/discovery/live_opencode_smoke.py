@@ -811,8 +811,9 @@ If `candidate_metadata_template.json` names a neural policy-search
 representation, implement `CandidatePolicy` as a torch.nn.Module-backed policy.
 Inside `act(observation, context)`, do not use `.cpu()`, `.numpy()`, `.item()`,
 `tolist()`, per-environment Python loops, filesystem, network, subprocess, or
-agent calls in act. Do not import simulator, evaluator, process, random, or
-configuration modules. Do not read `.env`. Do not change simulator semantics.
+agent calls in act. The observation is a flat 2-D torch.Tensor. Do not import
+simulator, evaluator, process, random, or configuration modules. Do not read
+`.env`. Do not change simulator semantics.
 """
 
 

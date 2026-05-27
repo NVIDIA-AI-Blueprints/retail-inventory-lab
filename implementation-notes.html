@@ -29,6 +29,155 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-27 - Candidate observation tensor contract</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treat generated candidate observation
+            handling as part of the repo-owned candidate API contract. Candidate
+            prompts now state that <code>observation</code> is a flat 2-D
+            <code>torch.Tensor</code>, not a dict, mapping, struct, or object
+            with named state fields.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added the observation tensor contract and
+            flat feature layout to prompt/task-packet API metadata, NAT prompt
+            validation and guidance, live OpenCode smoke prompts, and static
+            candidate scanning for dict/object-style observation field lookup.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Did not patch generated candidate
+            artifacts or relax review/evaluator smoke checks. Existing bad
+            candidates are rejected fail-closed and new task packets must carry
+            the corrected contract before OpenCode launches.
+          </li>
+          <li>
+            <strong>Validation:</strong> Environment bootstrap, package import,
+            pytest collection, and ruff were run before editing. Targeted
+            regressions were run after the repair.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-27 - OpenCode workspace read boundary</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treat OpenCode reads outside the
+            controlled candidate workspace as an implementation-boundary failure,
+            even when the candidate process eventually writes allowlisted files.
+          </li>
+          <li>
+            <strong>Changes:</strong> The generated OpenCode config now
+            explicitly denies candidate-invisible repo surfaces such as
+            <code>src/**</code>, <code>docs/**</code>, <code>configs/**</code>,
+            and repo governance files, and the harness audits JSONL session
+            telemetry for completed read-tool paths outside the workspace.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Did not increase the OpenCode timeout or
+            patch generated artifacts; the repair tightens the source boundary
+            that caused the coding model to spend its budget reading evaluator
+            internals before writing candidate outputs.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added unit coverage for explicit deny
+            permissions and session read telemetry rejection; command-level
+            validation is recorded in the delegated repair report.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-27 - Candidate evidence checkpoint source refs</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treat raw training checkpoints as
+            evaluator/workflow reproducibility payloads, not candidate-evidence
+            planning source artifacts. The structured candidate record and
+            workflow artifacts remain the source for checkpoint path, hash,
+            selection metric, training stage, and reproducibility anchors.
+          </li>
+          <li>
+            <strong>Changes:</strong> Candidate evidence memory now excludes
+            <code>checkpoint_path</code> from source artifact refs while keeping
+            fail-closed hidden-seed scans on all included source artifacts and
+            the final evidence pack.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Candidate evidence packs no longer cite
+            raw <code>.pt</code> checkpoint bytes directly; operators can still
+            verify checkpoint integrity through the evaluator-owned checkpoint
+            hash and workflow records.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added a regression for checkpoint
+            source-ref exclusion; command-level validation is recorded in the
+            delegated repair report.
+          </li>
+          <li><strong>Follow-up:</strong> Regenerate parent run artifacts through the repaired producer path.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-27 - Candidate action-width prompt contract</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made <code>context.action_dim</code>
+            the explicit candidate-visible source of truth for action-width
+            outputs, final action projections, and action-shaped buffers.
+          </li>
+          <li>
+            <strong>Changes:</strong> Tightened OpenCode/NAT prompt validation
+            and neural static-scan checks so TS1 candidates cannot silently size
+            implementation internals from alternate visible gate shapes.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Existing generated prompts and task
+            packets under a run directory may need parent regeneration; generated
+            artifacts were not edited in place.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added focused prompt/static-scan
+            regressions; command-level validation is recorded in the repair
+            report for the parent workflow.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-27 - OpenCode prompt reset contract</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made the candidate-visible OpenCode
+            prompt contract explicitly require
+            <code>reset(*, batch_size: int, device: str)</code> because the
+            review and evaluator candidate API already require both
+            <code>reset</code> and <code>act</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added the reset signature to shared
+            prompt required tokens, token matching, NAT prompt guidance, the
+            deterministic prompt renderer, and prompt-contract regressions.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Existing generated prompt artifacts
+            that omit reset now fail before OpenCode launch rather than being
+            patched in place; clean discovery restarts regenerate them through
+            the repaired producer contract.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted prompt and harness tests,
+            pytest collection, ruff, and the exact delegated failing command
+            were run for the repair.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-27 - Discovery trainable checkpoint DDP launch</h2>
         <ul>
           <li>
