@@ -78,7 +78,7 @@ _TENSOR_ARG_NAMES = frozenset({"action", "actions", "obs", "observation"})
 _OBSERVATION_ARG_NAMES = frozenset({"obs", "observation"})
 _OBSERVATION_OBJECT_LOOKUP_CALLS = frozenset({"getattr", "hasattr"})
 _OBSERVATION_MAPPING_METHODS = frozenset({"get", "items", "keys", "values"})
-_TENSOR_METADATA_METHODS = frozenset({"dim", "numel", "size"})
+_TENSOR_METADATA_METHODS = frozenset({"dim", "is_floating_point", "numel", "size"})
 _TENSOR_FACTORY_NAMES = frozenset(
     {
         "arange",

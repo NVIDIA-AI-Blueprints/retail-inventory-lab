@@ -465,6 +465,37 @@ def test_opencode_harness_rejects_prompt_missing_task_packet_contract_before_lau
     assert runner.argv == []
 
 
+def test_opencode_harness_rejects_prompt_with_candidate_invisible_artifact_path(
+    tmp_path: Path,
+) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    runner = _successful_runner()
+
+    result = run_opencode_harness(
+        manifest=_manifest(repo_root),
+        task_packet=_task_packet(),
+        prompt_text=(
+            _prompt_text()
+            + "\nRead context/context_pack.json and ideas/idea_dynamic_policy.json "
+            "from the run directory before implementation."
+        ),
+        hidden_seed_ids=[],
+        repo_root=repo_root,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "static_check_failed"
+    assert "candidate-invisible run-dir artifact path" in str(
+        result.run_record.failure_reason
+    )
+    assert "context/context_pack.json" in str(result.run_record.failure_reason)
+    assert "ideas/*.json" in str(result.run_record.failure_reason)
+    assert runner.argv == []
+
+
 def test_opencode_harness_rejects_prompt_missing_reset_contract_before_launch(
     tmp_path: Path,
 ) -> None:

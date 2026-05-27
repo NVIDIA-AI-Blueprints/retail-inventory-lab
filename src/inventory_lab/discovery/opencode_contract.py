@@ -22,6 +22,7 @@ from .constants import (
 )
 
 _ACT_API_REQUIRED_TOKEN = "act(observation, context)"
+_OBSERVATION_CONTRACT_REQUIRED_TOKEN = "observation is a flat 2-d torch.tensor"
 _RESET_API_REQUIRED_TOKEN = "reset(*, batch_size: int, device: str)"
 _RESET_API_PROMPT_PATTERNS = (
     re.compile(
@@ -37,6 +38,13 @@ _ACT_API_PROMPT_PATTERNS = (
         r"observation(?:\s*:[^,)]*)?\s*,"
         r"\s*context(?:\s*:[^)]*)?\s*\)"
         r"(?:\s*->\s*[^:\n]+)?"
+    ),
+)
+_OBSERVATION_CONTRACT_PROMPT_PATTERNS = (
+    re.compile(
+        r"\b(?:the\s+)?observation"
+        r"(?:\s+(?:in|for|passed\s+to|provided\s+to)\s+act(?:\(\))?)?"
+        r"\s+is\s+a\s+flat\s+2[-\s]?d\s+torch\.tensor\b"
     ),
 )
 _FORBIDDEN_PROMPT_PREFIX = (
@@ -103,6 +111,21 @@ _FORBIDDEN_PROMPT_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
         ),
     ),
 }
+_CANDIDATE_INVISIBLE_PROMPT_PATH_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "context/context_pack.json": (
+        re.compile(r"(?<![\w.-])context/context_pack\.json(?![\w.-])"),
+        re.compile(r"\bcontext_pack\.json\b"),
+    ),
+    "ideas/*.json": (
+        re.compile(r"(?<![\w.-])ideas/[A-Za-z0-9_.-]+\.json(?![\w.-])"),
+    ),
+    "candidate_evidence/*.json": (
+        re.compile(r"(?<![\w.-])candidate_evidence/[A-Za-z0-9_.-]+\.json(?![\w.-])"),
+    ),
+    "artifacts/discovery/*": (
+        re.compile(r"(?<![\w.-])artifacts/discovery/[^\s`'\"<>]+"),
+    ),
+}
 
 
 def missing_opencode_prompt_contract_tokens(markdown_text: str) -> list[str]:
@@ -118,6 +141,12 @@ def missing_opencode_prompt_contract_tokens(markdown_text: str) -> list[str]:
             if not any(pattern.search(normalized) for pattern in _ACT_API_PROMPT_PATTERNS):
                 missing.append(token)
             continue
+        if token == _OBSERVATION_CONTRACT_REQUIRED_TOKEN:
+            if not any(
+                pattern.search(normalized) for pattern in _OBSERVATION_CONTRACT_PROMPT_PATTERNS
+            ):
+                missing.append(token)
+            continue
         if token in _FORBIDDEN_PROMPT_PATTERNS:
             if not _has_forbidden_construct_constraint(normalized, token):
                 missing.append(token)
@@ -125,6 +154,16 @@ def missing_opencode_prompt_contract_tokens(markdown_text: str) -> list[str]:
         if token not in normalized:
             missing.append(token)
     return missing
+
+
+def forbidden_opencode_prompt_path_references(markdown_text: str) -> list[str]:
+    """Return candidate-invisible artifact path references in an OpenCode prompt."""
+    normalized = markdown_text.replace("\\", "/")
+    violations: list[str] = []
+    for label, patterns in _CANDIDATE_INVISIBLE_PROMPT_PATH_PATTERNS.items():
+        if any(pattern.search(normalized) for pattern in patterns):
+            violations.append(label)
+    return violations
 
 
 def _has_forbidden_construct_constraint(normalized_markdown: str, token: str) -> bool:
@@ -143,6 +182,7 @@ __all__ = [
     "OPENCODE_RUN_LOG_PATH",
     "OPENCODE_TASK_PACKET_PATH",
     "candidate_artifact_output_dir",
+    "forbidden_opencode_prompt_path_references",
     "missing_opencode_prompt_contract_tokens",
     "opencode_allowed_output_paths",
     "opencode_required_outputs",

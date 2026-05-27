@@ -29,6 +29,64 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-27 - OpenCode prompt artifact path boundary</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treat run-dir context packs, idea records,
+            candidate evidence packs, and <code>artifacts/discovery</code> paths
+            as candidate-invisible in OpenCode prompt markdown. Required idea
+            details must come through workspace-local task packet and metadata
+            template files.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added shared OpenCode prompt path validation
+            and wired it into the NAT prompt schema and harness prelaunch prompt
+            check. Repo-rendered prompts now describe context-pack provenance
+            without exposing the run-dir artifact path.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept the OpenCode read allowlist strict
+            instead of permitting context or idea artifact reads. Existing
+            generated prompts under a run directory remain invalid until a clean
+            parent workflow regenerates them.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added targeted NAT prompt and OpenCode
+            harness regressions, reran the delegated failing command, and ran
+            collect-only plus ruff.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-27 - NAT prompt observation wording validation</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Keep the OpenCode prompt observation
+            contract fail-closed, but validate equivalent wording that scopes
+            the flat tensor requirement to <code>act</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added a narrow observation-contract
+            pattern to the shared prompt validator and a regression for the
+            observed <code>observation in act is a flat 2-D torch.tensor</code>
+            phrasing.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Did not edit generated NAT artifacts or
+            remove the required token; prompts that omit the flat tensor
+            observation contract still fail before OpenCode launches.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted regression, exact delegated
+            command rerun, pytest collection, and ruff were run for this repair.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-27 - Candidate observation tensor contract</h2>
         <ul>
           <li>
@@ -1737,6 +1795,35 @@
             <strong>Validation:</strong> Targeted NAT prompt tests, pytest
             collection, ruff, and the exact failing
             <code>discover-plan-candidates</code> command passed.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-27 - Static scan tensor metadata guard</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated
+            <code>Tensor.is_floating_point()</code> as tensor metadata in the
+            discovery candidate static scanner because it checks dtype rather
+            than tensor values.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>is_floating_point</code> to the tensor metadata method allowlist
+            and extended the static-scan regression to cover a safe dtype guard
+            inside <code>act()</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept tensor truthiness and tensor-valued
+            comparisons fail-closed; generated OpenCode artifacts were not
+            edited in place.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted static-scan tests and the
+            delegated failing command were rerun; broader collect-only and ruff
+            checks remain part of the repair validation.
           </li>
           <li><strong>Follow-up:</strong> None.</li>
         </ul>

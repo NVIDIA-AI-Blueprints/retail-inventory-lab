@@ -689,7 +689,8 @@ def _context_pack_prompt_lines(context_pack_ref: Mapping[str, Any]) -> list[str]
     if not context_pack_ref:
         return ["- Context pack: not available for this legacy direct task."]
     return [
-        f"- Artifact: {context_pack_ref.get('context_pack_artifact_id')}",
+        "- Context pack artifact: hash-addressed provenance only; do not read "
+        "run-dir context or idea artifacts from OpenCode.",
         f"- Context pack ID: {context_pack_ref.get('context_pack_id')}",
         f"- Context pack hash: {context_pack_ref.get('context_pack_hash')}",
         (

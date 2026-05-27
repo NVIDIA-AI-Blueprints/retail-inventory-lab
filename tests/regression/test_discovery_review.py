@@ -414,6 +414,8 @@ class CandidatePolicy:
             width = features.shape[1]
         else:
             width = context.action_dim
+        if not features.is_floating_point():
+            features = features.to(torch.float32)
         if features.shape[0] > 0 and features.numel() >= width:
             return torch.zeros(
                 features.shape[0],

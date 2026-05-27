@@ -1300,6 +1300,48 @@ def test_nat_prompt_artifact_input_accepts_typed_act_constraints_section(
     assert "act(self, observation: torch.Tensor, context)" in payload.prompt_markdown
 
 
+def test_nat_prompt_artifact_input_accepts_observation_contract_scoped_to_act(
+    tmp_path: Path,
+) -> None:
+    prompt_markdown = _concrete_opencode_prompt_markdown().replace(
+        "The observation is a flat 2-D torch.Tensor.",
+        "The `observation` in `act` is a flat 2-D torch.tensor.",
+    )
+
+    payload = NatPromptArtifactInput(
+        run_dir=str(tmp_path),
+        output_artifact_ids=["prompts/latest", "nat_trace"],
+        prompt_id="candidate_prompt_v1",
+        prompt_markdown=prompt_markdown,
+        prompt_metadata={},
+    )
+
+    assert "`observation` in `act` is a flat 2-D torch.tensor" in payload.prompt_markdown
+
+
+def test_nat_prompt_artifact_input_rejects_candidate_invisible_artifact_paths(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        NatPromptArtifactInput(
+            run_dir=str(tmp_path),
+            output_artifact_ids=["prompts/latest", "nat_trace"],
+            prompt_id="candidate_prompt_v1",
+            prompt_markdown=(
+                _concrete_opencode_prompt_markdown()
+                + "\n\nRead context/context_pack.json relative to the run directory, "
+                "then inspect ideas/idea_base_stock_dynamic_ss.json before writing "
+                "the workspace outputs."
+            ),
+            prompt_metadata={},
+        )
+
+    message = str(exc_info.value)
+    assert "candidate-invisible run-dir artifact paths" in message
+    assert "context/context_pack.json" in message
+    assert "ideas/*.json" in message
+
+
 def test_nat_prompt_artifact_input_rejects_prompt_generation_meta_prompt(
     tmp_path: Path,
 ) -> None:

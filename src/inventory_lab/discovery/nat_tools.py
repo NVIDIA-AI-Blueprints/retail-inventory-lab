@@ -46,6 +46,7 @@ from .opencode_contract import (
     OPENCODE_CANDIDATE_METADATA_PATH,
     OPENCODE_CANDIDATE_MODULE_PATH,
     OPENCODE_FORBIDDEN_GENERIC_OUTPUT_PATH,
+    forbidden_opencode_prompt_path_references,
     missing_opencode_prompt_contract_tokens,
     opencode_allowed_output_paths,
     opencode_required_outputs,
@@ -572,7 +573,8 @@ class NatPromptArtifactInput(NatToolInputBase):
             "hot-path constraints, and the torch.nn.Module-backed requirement for "
             "centralized_mlp, decentralized_mlp, and gnn_policy templates; it must "
             "not ask for candidate plans, generated prompts, or generic single-result "
-            "JSON artifacts."
+            "JSON artifacts, and must not reference run-dir context, idea, "
+            "candidate evidence, or artifacts/discovery paths."
         )
     )
     prompt_metadata: dict[str, Any] = Field(
@@ -603,6 +605,15 @@ class NatPromptArtifactInput(NatToolInputBase):
             raise ValueError(
                 "prompt_markdown must not reference forbidden generic JSON outputs; "
                 "the candidate harness requires candidate.py and candidate_metadata.json"
+            )
+        forbidden_paths = forbidden_opencode_prompt_path_references(cleaned)
+        if forbidden_paths:
+            raise ValueError(
+                "prompt_markdown must not reference candidate-invisible run-dir "
+                "artifact paths; OpenCode may read only workspace-local "
+                "task_packet.json, candidate_metadata_template.json, prompt.md, "
+                "opencode.json, and allowlisted workspace outputs. Forbidden "
+                f"path references: {forbidden_paths}"
             )
         for pattern in _OPENCODE_PROMPT_FORBIDDEN_META_PROMPT_PATTERNS:
             if pattern.search(normalized):

@@ -50,7 +50,10 @@ from .models import (
     OpenCodeRunRecord,
     OpenCodeRunStatus,
 )
-from .opencode_contract import missing_opencode_prompt_contract_tokens
+from .opencode_contract import (
+    forbidden_opencode_prompt_path_references,
+    missing_opencode_prompt_contract_tokens,
+)
 from .seed_visibility import find_seed_id_leaks, redact_seed_id_tokens
 from .static_scan import scan_candidate_file
 
@@ -586,6 +589,17 @@ def _validate_prompt_text_contract(prompt_text: str) -> None:
             reason=(
                 "OpenCode prompt artifact missing required implementation "
                 f"contract token(s): {missing}"
+            ),
+        )
+    forbidden_paths = forbidden_opencode_prompt_path_references(prompt_text)
+    if forbidden_paths:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(
+                "OpenCode prompt artifact references candidate-invisible run-dir "
+                "artifact path(s); prompts may instruct reads only from the "
+                "controlled workspace contract files. Forbidden path references: "
+                f"{forbidden_paths}"
             ),
         )
 
