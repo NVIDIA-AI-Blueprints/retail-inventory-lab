@@ -2,14 +2,13 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 5 - End-To-End Contract Validation
+**Current Phase:** None - all phases complete
 
-**Status:** pending
+**Status:** complete
 
 **Next Phase:** None
 
-**Approval Gate:** Waiting for parent implement-whole-plan coordinator checkpoint
-or explicit human approval before starting end-to-end contract validation.
+**Approval Gate:** No further roadmap phase.
 
 This roadmap replaces the completed 10-NN discovery workflow implementation
 roadmap. Completed phase bodies from that roadmap have been removed. The active
@@ -573,7 +572,7 @@ uv run python -m pytest tests/regression/test_discovery_contract_check.py -q
 **Goal:** Validate the new preflight, shared constants, diagnostics, and docs
 integration at the highest practical non-live tier.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

@@ -29,6 +29,42 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-27 - Phase 5 end-to-end contract validation</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Closed the contract-diagnostics roadmap
+            at the highest practical non-live tier. The repo compute contract is
+            <code>device: cpu</code>, and this phase did not change live NAT,
+            OpenCode, GPU-sensitive, simulator, rollout, graph/config, demand,
+            lead-time, reward, cost, KPI, or seed semantics, so optional live
+            smokes were not required.
+          </li>
+          <li>
+            <strong>Changes:</strong> Marked Phase 5 complete in
+            <code>PLAN.md</code> and set the current phase marker to all phases
+            complete. No source, test, config, README, operations-doc, or repair
+            skill behavior was changed.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Preserved existing ignored discovery
+            artifacts under <code>artifacts/discovery/</code> and did not run a
+            long 10-NN workflow because Phase 5 explicitly scopes validation to
+            targeted non-live checks unless a human approves that runtime.
+          </li>
+          <li>
+            <strong>Validation:</strong> Passed contract preflight on
+            <code>configs/discovery/baseline.yaml</code> with zero diagnostics,
+            discovery docs drift checks, the targeted contract/task-packet/
+            OpenCode/analysis/selector/runner/redaction/CLI suite, repository
+            ruff over <code>src/</code>, <code>tests/</code>, and
+            <code>scripts/</code>, pytest collection, and the required
+            whitespace diff check.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-27 - Phase 4 workflow preflight integration</h2>
         <ul>
           <li>
