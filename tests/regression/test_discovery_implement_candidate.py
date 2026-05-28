@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from inventory_lab.config.discovery import DiscoveryCandidateConfig
 from inventory_lab.discovery.artifacts import DiscoveryArtifactStore
 from inventory_lab.discovery.implementation import run_discover_implement_candidate
 from inventory_lab.discovery.models import CodingTaskPacket, OpenCodeJobManifest
@@ -27,6 +28,7 @@ from inventory_lab.discovery.opencode_harness import (
     OpenCodeProcessRunner,
     opencode_command_template_hash,
 )
+from inventory_lab.discovery.static_scan import scan_candidate_file
 from inventory_lab.run import run_discover_plan_candidates
 from tests.regression.test_discovery_evaluator import (
     _default_candidate_metadata,
@@ -333,6 +335,69 @@ def test_discover_implement_candidate_skips_review_when_opencode_generates_no_co
     assert handoff["review"]["status"] == "skipped"
     assert handoff["evaluation"]["status"] == "skipped"
     assert handoff["evaluation"]["failure_reason"] == "opencode_harness_not_succeeded"
+
+
+def test_static_scan_rejects_neural_module_setup_inside_act(tmp_path: Path) -> None:
+    metadata = {
+        "family": "policy_representation",
+        "representation": "centralized_mlp",
+        "policy_search_representation": "centralized_mlp",
+        "implementation_mechanism": "opencode_candidate",
+        "action_format": "raw_representation",
+        "hypothesis": "bad module setup in act",
+        "uses_observation": True,
+        "action_decoder": "evaluator_owned_nonnegativity_decode",
+        "feature_contract": {
+            "observation_scope": "global",
+            "state_features": ["on-hand inventory I[n,k]"],
+            "action_decoder": "evaluator_owned_nonnegativity_decode",
+        },
+        "mdp_declaration": {
+            "state_variables": {"reads": ["on-hand inventory I[n,k]"], "changes": []},
+            "decision_variables": {"emits": "(B, 37)", "changes": []},
+            "exogenous_information": {"reads": [], "changes": []},
+            "transition_function": {"reads": "simulator outputs only", "changes": []},
+            "objective_function": {
+                "training_proxy": None,
+                "final_metric": "mean_total_cost",
+                "changes": [],
+            },
+        },
+        "allowed_imports": ["torch"],
+        "mutation_scope": ["candidate_policy"],
+        "device": "cpu",
+        "budgets": {"timeout_sec": 5, "memory_bytes": -1, "device": "cpu"},
+    }
+    candidate = tmp_path / "candidate.py"
+    candidate.write_text(
+        "from torch import nn\n\n"
+        f"CANDIDATE_METADATA = {metadata!r}\n\n"
+        "class CandidatePolicy:\n"
+        "    def reset(self, *, batch_size: int, device: str) -> None:\n"
+        "        self.batch_size = batch_size\n"
+        "        self.device = device\n\n"
+        "    def act(self, observation, context):\n"
+        "        layer = nn.Linear(\n"
+        "            observation.shape[1], context.action_dim, device=observation.device\n"
+        "        )\n"
+        "        return layer(observation)\n",
+        encoding="utf-8",
+    )
+    candidate_config = DiscoveryCandidateConfig(
+        family="policy_representation",
+        representations=["centralized_mlp"],
+        policy_search_representations=["centralized_mlp"],
+        implementation_mechanisms=["opencode_candidate"],
+        action_formats=["raw_representation"],
+        action_shape="(B, 37)",
+        allowed_imports=["torch"],
+        mutation_scope=["candidate_policy"],
+    )
+
+    result = scan_candidate_file(candidate, candidate_config)
+
+    assert not result.passed
+    assert "setup outside rollout-facing act" in result.failure_reason()
 
 
 def _task_packet_bundle(tmp_path: Path, config: Path):

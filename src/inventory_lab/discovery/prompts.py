@@ -27,6 +27,9 @@ from .constants import (
     RUNTIME_HOT_PATH_BUDGET_SOURCE,
     RUNTIME_HOT_PATH_CONTRACT_FIELD,
     RUNTIME_HOT_PATH_GATE_KIND,
+    TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
+    TS1_NEURAL_IMPLEMENTATION_CONTRACT_SOURCE,
+    TS1_NEURAL_POLICY_REPRESENTATIONS,
     forbidden_mutation_surfaces,
 )
 from .models import (
@@ -35,6 +38,7 @@ from .models import (
     IdeaRecord,
     RuntimeHotPathContract,
     SelectorDecision,
+    Ts1NeuralImplementationContract,
 )
 from .representations import (
     NEURAL_IMPLEMENTATION_MECHANISMS,
@@ -281,6 +285,9 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
             ),
             "",
         ]
+    ts1_neural_contract_lines = _ts1_neural_contract_prompt_lines(
+        api.get(TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD)
+    )
     lines.extend(
         [
             "## Candidate API Contract",
@@ -300,6 +307,7 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
             f"- Expected device: {api['expected_device']}",
             f"- Hot-path constraints: {'; '.join(api['hot_path_constraints'])}",
             "",
+            *ts1_neural_contract_lines,
             *runtime_hot_path_lines,
             "## Governance Constraints",
             "",
@@ -362,7 +370,9 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
             (
                 "- Preserve representation-specific static-scan requirements from "
                 f"`{OPENCODE_METADATA_TEMPLATE_PATH}`; neural policy-search "
-                "representations must be torch.nn.Module-backed."
+                "representations must be torch.nn.Module-backed and no "
+                "action-scale probes may stand in for centralized_mlp, "
+                "decentralized_mlp, or gnn_policy."
             ),
             (
                 "- Implement `reset(*, batch_size: int, device: str)` and "
@@ -373,7 +383,8 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
             ),
             (
                 "- The observation is a flat 2-D torch.Tensor, not a dict, Mapping, "
-                "struct, or object with named state fields. Use tensor slicing and "
+                "struct, or object with named state fields. It must use "
+                "observation values, not only shape, device, or dtype. Use tensor slicing and "
                 "`context.observation_dim`, `context.num_nodes`, `context.num_skus`, "
                 "and `context.num_retailers` to derive feature widths."
             ),
@@ -381,6 +392,16 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
                 "- Derive returned action width and any final action projection "
                 "or action-shaped buffer from `context.action_dim`; do not size "
                 "TS1 candidates from alternate visible gate action shapes."
+            ),
+            (
+                "- Neural raw representations return output shape (B, |F|) on the "
+                "current device; evaluator-owned action decoding converts those raw "
+                "values before simulator execution."
+            ),
+            (
+                "- Keep setup outside rollout-facing act: instantiate modules, "
+                "static masks, and reusable buffers in `__init__` or `reset`; "
+                "the rollout-facing act path must be a vectorized device-native act."
             ),
             (
                 f"- Optional notes may be written only to `{OPENCODE_NOTES_PATH}`; "
@@ -395,6 +416,64 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
         ]
     )
     return "\n".join(lines)
+
+
+def _ts1_neural_contract_prompt_lines(contract: Any) -> list[str]:
+    if not isinstance(contract, Mapping):
+        return []
+
+    representations = contract.get("policy_search_representations", [])
+    if not isinstance(representations, Sequence) or isinstance(representations, (str, bytes)):
+        representations = []
+    representation_text = ", ".join(str(item) for item in representations) or "none"
+    guidance = contract.get("representation_guidance", {})
+    guidance_lines: list[str] = []
+    if isinstance(guidance, Mapping):
+        for representation in TS1_NEURAL_POLICY_REPRESENTATIONS:
+            item = guidance.get(representation)
+            if isinstance(item, str):
+                guidance_lines.append(f"- {representation}: {item}")
+                continue
+            if isinstance(item, Mapping):
+                notes = item.get("implementation_notes", [])
+                note_text = (
+                    "; ".join(str(note) for note in notes) if isinstance(notes, list) else ""
+                )
+                guidance_lines.append(
+                    "- "
+                    f"{representation}: {item.get('module_pattern')}; "
+                    f"scope={item.get('observation_scope')}; {note_text}"
+                )
+
+    return [
+        "## TS1 Neural Implementation Contract",
+        "",
+        (
+            f"- Structured field: `{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}` "
+            f"from {contract.get('source', TS1_NEURAL_IMPLEMENTATION_CONTRACT_SOURCE)}."
+        ),
+        f"- Supported neural policy-search representations: {representation_text}.",
+        (
+            "- Candidate API: preserve `CandidatePolicy`, `CANDIDATE_METADATA`, "
+            "and every metadata preservation field from the task packet template."
+        ),
+        (
+            "- Required inference contract: uses observation values, derives width "
+            "from `context.action_dim`, returns output shape (B, |F|), and leaves "
+            "evaluator-owned action decoding to the evaluator."
+        ),
+        (
+            "- Neural candidates must be torch.nn.Module-backed with setup outside "
+            "rollout-facing act; no action-scale probes or smoke templates may "
+            "stand in for these representations."
+        ),
+        (
+            "- Hot path: rollout-facing act must be a vectorized device-native act "
+            "with no host synchronization or external side effects."
+        ),
+        *guidance_lines,
+        "",
+    ]
 
 
 def write_prompt_artifacts(
@@ -424,7 +503,7 @@ def write_prompt_artifacts(
 
 def candidate_api_contract(discovery_config: DiscoveryConfig) -> dict[str, Any]:
     """Return the candidate API contract visible in prompts and task packets."""
-    return {
+    contract: dict[str, Any] = {
         "class_name": "CandidatePolicy",
         "reset_signature": "reset(*, batch_size: int, device: str) -> None",
         "act_signature": "act(observation, context) -> torch.Tensor",
@@ -478,6 +557,59 @@ def candidate_api_contract(discovery_config: DiscoveryConfig) -> dict[str, Any]:
             "no filesystem, network, subprocess, or agent calls in act()",
         ],
     }
+    if _discovery_config_supports_ts1_neural(discovery_config):
+        contract[TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD] = (
+            ts1_neural_implementation_contract(discovery_config)
+        )
+    return contract
+
+
+def _discovery_config_supports_ts1_neural(discovery_config: DiscoveryConfig) -> bool:
+    return bool(
+        set(discovery_config.candidate.policy_search_representations).intersection(
+            TS1_NEURAL_POLICY_REPRESENTATIONS
+        )
+    )
+
+
+def ts1_neural_implementation_contract(discovery_config: DiscoveryConfig) -> dict[str, Any]:
+    """Return the structured TS1 neural implementation contract for OpenCode."""
+    del discovery_config
+    contract = Ts1NeuralImplementationContract(
+        policy_search_representations=list(TS1_NEURAL_POLICY_REPRESENTATIONS),
+        metadata_preservation_fields=[
+            "candidate_metadata_template",
+            "expected_outputs.required_metadata_fields",
+        ],
+        observation_contract=(
+            "flat 2-D tensor on rollout device; act() uses observation values"
+        ),
+        output_semantics=(
+            "finite raw logits or values over F; evaluator decodes before simulator"
+        ),
+        rollout_act_forbidden=[
+            "host_sync",
+            "tensor_to_python",
+            "per_environment_loops",
+            "external_side_effects",
+        ],
+        representation_guidance={
+            "centralized_mlp": (
+                "global Module; values -> context.action_dim; output shape (B, |F|)"
+            ),
+            "decentralized_mlp": (
+                "role/local Module; vectorized (B, |F|); no per-env loops"
+            ),
+            "gnn_policy": (
+                "message_passing Module; static graph outside act; flat (B, |F|)"
+            ),
+        },
+        open_code_visibility={
+            "direct_skill_file_read_allowed": False,
+            "workspace_artifact_required": False,
+        },
+    )
+    return contract.model_dump(mode="json")
 
 
 def runtime_hot_path_contract(discovery_config: DiscoveryConfig) -> dict[str, Any]:
@@ -1100,5 +1232,6 @@ __all__ = [
     "render_coding_prompt",
     "runtime_hot_path_contract",
     "stable_hash",
+    "ts1_neural_implementation_contract",
     "write_prompt_artifacts",
 ]

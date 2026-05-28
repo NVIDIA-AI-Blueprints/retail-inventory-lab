@@ -146,7 +146,7 @@ def _default_context_budgets() -> dict[str, DiscoveryContextBudgetConfig]:
         "task_packet": DiscoveryContextBudgetConfig(
             max_items=16,
             max_chars_per_item=1500,
-            max_total_chars=12000,
+            max_total_chars=16000,
             max_bytes=64 * 1024,
         ),
     }

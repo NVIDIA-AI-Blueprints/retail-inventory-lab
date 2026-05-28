@@ -2,15 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 2 - TS1 Neural Implementation Guide And Scaffold Contract
+**Current Phase:** Phase 3 - Producer-Side Static And Pre-Handoff Validation
 
 **Status:** pending
 
-**Next Phase:** Phase 3 - Producer-Side Static And Pre-Handoff Validation
+**Next Phase:** Phase 4 - Repair Diagnostics, Mechanism Review, And Evidence Curation
 
-**Approval Gate:** Human review of the Phase 1 contract fields, validator
-boundary, and OpenCode/NAT visibility boundary before introducing any new
-workspace guide, scaffold, or role-schema surface.
+**Approval Gate:** Approved for parent `implement-whole-plan` coordinator to
+start Phase 3.
 
 This roadmap starts after the completed 2026-05-28 contract skills review in
 `contract-skills-review.md`. The completed audit work from the previous plan is
@@ -297,7 +296,7 @@ git diff --check -- src/inventory_lab/discovery/constants.py src/inventory_lab/d
 validator-backed candidate implementation contract that OpenCode can use
 without reading repo-local `.cursor/skills`.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 

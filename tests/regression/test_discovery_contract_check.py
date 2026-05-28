@@ -12,6 +12,7 @@ import yaml
 from inventory_lab.discovery import contract_check
 from inventory_lab.discovery.constants import (
     OPENCODE_CANDIDATE_MODULE_PATH,
+    TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
     TS2_PASS_THROUGH_GATE_NAME,
     candidate_artifact_output_dir,
 )
@@ -212,13 +213,31 @@ def test_runtime_hot_path_contract_surface_drift_produces_diagnostic(
     assert report_exit_code(report) == 1
 
 
+def test_ts1_neural_contract_surface_drift_produces_diagnostic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = contract_check.candidate_api_contract
+
+    def drifted_candidate_api_contract(config) -> dict:
+        api = original(config)
+        api.pop(TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD, None)
+        return api
+
+    monkeypatch.setattr(contract_check, "candidate_api_contract", drifted_candidate_api_contract)
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG)
+
+    assert "TS1_NEURAL_IMPLEMENTATION_CONTRACT_MISSING" in _codes(report)
+    assert report_exit_code(report) == 1
+
+
 def test_prompt_token_source_drift_produces_diagnostic(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
         contract_check,
         "missing_opencode_prompt_contract_tokens",
-        lambda _markdown: [OPENCODE_CANDIDATE_MODULE_PATH],
+        lambda _markdown, **_kwargs: [OPENCODE_CANDIDATE_MODULE_PATH],
     )
 
     report = run_discovery_contract_check(DISCOVERY_CONFIG)

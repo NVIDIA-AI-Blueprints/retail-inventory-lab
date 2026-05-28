@@ -10,7 +10,10 @@ from typing import Any
 
 import yaml
 
-from inventory_lab.discovery.constants import OPENCODE_REQUIRED_CODING_PROFILE
+from inventory_lab.discovery.constants import (
+    OPENCODE_REQUIRED_CODING_PROFILE,
+    TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
+)
 from inventory_lab.discovery.evaluator import run_discover_evaluate
 from inventory_lab.discovery.models import CodingTaskPacket, OpenCodeJobManifest
 from inventory_lab.discovery.opencode_harness import (
@@ -20,6 +23,7 @@ from inventory_lab.discovery.opencode_harness import (
     opencode_command_template_hash,
     run_opencode_harness,
 )
+from inventory_lab.discovery.prompts import stable_hash
 from inventory_lab.discovery.review import run_discover_review
 from inventory_lab.run import run_discover_plan_candidates
 from tests.regression.test_discovery_nat_config import MockNatExecutor
@@ -229,6 +233,35 @@ def test_opencode_preflight_rejects_runtime_hot_path_source_drift(
     assert result.accepted_artifact_dir is None
 
 
+def test_opencode_preflight_rejects_missing_ts1_neural_contract(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("inf_key", "fake-token")
+    config = _opencode_neural_discovery_config(tmp_path)
+    run_dir, task_packet = _task_packet(tmp_path, config)
+    drifted_api = dict(task_packet.candidate_api_contract)
+    drifted_api.pop(TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD)
+    drifted_refs = {
+        **task_packet.contract_refs,
+        "candidate_api_contract": {
+            **task_packet.contract_refs["candidate_api_contract"],
+            "hash": stable_hash(drifted_api),
+        },
+    }
+    drifted = task_packet.model_copy(
+        update={"candidate_api_contract": drifted_api, "contract_refs": drifted_refs}
+    )
+
+    result = _run_successful_harness(run_dir, drifted, tmp_path)
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "static_check_failed"
+    assert result.run_record.failure_reason is not None
+    assert TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD in result.run_record.failure_reason
+    assert result.accepted_artifact_dir is None
+
+
 def test_opencode_prompt_rejects_repo_local_skill_path(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("inf_key", "fake-token")
     config = _opencode_discovery_config(tmp_path)
@@ -257,6 +290,10 @@ def test_opencode_prompt_rejects_repo_local_skill_path(tmp_path: Path, monkeypat
             "diagnostic only. Do not use .cpu(), .numpy(), .item(), tolist(), "
             "tensor truthiness, tensor-to-Python conversion, per-environment Python loops, "
             "filesystem, network, subprocess, or agent calls in act(). "
+            "ts1_neural_implementation_contract centralized_mlp decentralized_mlp "
+            "gnn_policy uses observation values output shape (B, |F|) "
+            "evaluator-owned action decoding vectorized device-native act setup "
+            "outside rollout-facing act module-backed no action-scale probes. "
             "torch.nn.Module-backed. expected_outputs.required_metadata_fields. "
             "Read .cursor/skills/gpu-hot-path-review/SKILL.md."
         ),
@@ -355,6 +392,27 @@ def _opencode_discovery_config(tmp_path: Path) -> Path:
     return path
 
 
+def _opencode_neural_discovery_config(tmp_path: Path) -> Path:
+    path = _opencode_discovery_config(tmp_path)
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw["candidate"].update(
+        {
+            "family": "policy_representation",
+            "representations": ["centralized_mlp", "decentralized_mlp", "gnn_policy"],
+            "policy_search_representations": [
+                "centralized_mlp",
+                "decentralized_mlp",
+                "gnn_policy",
+            ],
+            "implementation_mechanisms": ["opencode_candidate"],
+            "action_formats": ["raw_representation"],
+        }
+    )
+    neural_path = tmp_path / "opencode_neural_discovery.yaml"
+    neural_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    return neural_path
+
+
 def _seed_bundle(
     tmp_path: Path,
     *,
@@ -435,6 +493,12 @@ def _run_successful_harness(
             "diagnostic only and records cpu_runtime_diagnostic. "
             "If the metadata template names a neural "
             "policy-search representation, use a torch.nn.Module-backed policy. "
+            "ts1_neural_implementation_contract covers centralized_mlp, "
+            "decentralized_mlp, and gnn_policy. Neural implementations must use "
+            "observation values, derive output shape (B, |F|) from context.action_dim, "
+            "leave evaluator-owned action decoding to the evaluator, use a "
+            "vectorized device-native act, keep setup outside rollout-facing act, "
+            "be module-backed, and use no action-scale probes. "
             "Do not use .cpu(), .numpy(), .item(), "
             "tolist(), tensor truthiness, tensor-to-Python conversion, "
             "per-environment Python loops, filesystem, network, subprocess, or "

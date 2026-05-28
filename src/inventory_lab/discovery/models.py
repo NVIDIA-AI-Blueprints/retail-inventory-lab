@@ -19,6 +19,9 @@ from .constants import (
     REQUIRED_REVIEW_AGENT_PROFILE,
     RUNTIME_HOT_PATH_BUDGET_SOURCE,
     RUNTIME_HOT_PATH_CONTRACT_NAME,
+    TS1_NEURAL_IMPLEMENTATION_CONTRACT_NAME,
+    TS1_NEURAL_IMPLEMENTATION_CONTRACT_SOURCE,
+    TS1_NEURAL_POLICY_REPRESENTATIONS,
 )
 
 FailureCategory = Literal[
@@ -441,6 +444,106 @@ class RuntimeHotPathContract(BaseModel):
             raise ValueError("runtime hot-path contract requires device or device_source")
         if self.device is not None and self.device_source is not None:
             raise ValueError("runtime hot-path contract must not set both device fields")
+        return self
+
+
+class Ts1NeuralRepresentationGuidance(BaseModel):
+    """One candidate-visible TS1 neural representation implementation contract."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    representation: Literal["centralized_mlp", "decentralized_mlp", "gnn_policy"]
+    module_pattern: str
+    observation_scope: str
+    required_metadata: list[str] = Field(default_factory=list)
+    implementation_notes: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def guidance_fields_are_explicit(self) -> Ts1NeuralRepresentationGuidance:
+        for value in (self.representation, self.module_pattern, self.observation_scope):
+            _non_empty_text(value)
+        _non_empty_string_list(self.required_metadata, "required_metadata")
+        _non_empty_string_list(self.implementation_notes, "implementation_notes")
+        return self
+
+
+class Ts1NeuralImplementationContract(BaseModel):
+    """Structured OpenCode-visible TS1 neural implementation contract."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    contract_name: Literal["ts1_neural_implementation"] = (
+        TS1_NEURAL_IMPLEMENTATION_CONTRACT_NAME
+    )
+    source: Literal["repo_constants_validated_config"] = (
+        TS1_NEURAL_IMPLEMENTATION_CONTRACT_SOURCE
+    )
+    policy_search_representations: list[
+        Literal["centralized_mlp", "decentralized_mlp", "gnn_policy"]
+    ]
+    candidate_policy_class: Literal["CandidatePolicy"] = "CandidatePolicy"
+    metadata_preservation_fields: list[str]
+    observation_contract: str
+    observation_value_use_required: Literal[True] = True
+    action_width_source: Literal["context.action_dim"] = "context.action_dim"
+    output_shape: Literal["(B, |F|)"] = "(B, |F|)"
+    output_semantics: str
+    action_format: Literal["raw_representation"] = "raw_representation"
+    evaluator_owned_action_decoding: Literal[True] = True
+    module_backed_required: Literal[True] = True
+    vectorized_device_native_act_required: Literal[True] = True
+    setup_outside_act_required: Literal[True] = True
+    rollout_act_forbidden: list[str]
+    representation_guidance: dict[str, str]
+    open_code_visibility: dict[str, Any]
+
+    @model_validator(mode="after")
+    def contract_fields_are_closed(self) -> Ts1NeuralImplementationContract:
+        required_representations = set(TS1_NEURAL_POLICY_REPRESENTATIONS)
+        if set(self.policy_search_representations) != required_representations:
+            raise ValueError(
+                "policy_search_representations must exactly cover TS1 neural representations"
+            )
+        if set(self.representation_guidance) != required_representations:
+            raise ValueError("representation_guidance must cover every TS1 neural representation")
+        for name, guidance in self.representation_guidance.items():
+            _non_empty_text(name)
+            _non_empty_text(guidance)
+        for value in (
+            self.observation_contract,
+            self.output_semantics,
+        ):
+            _non_empty_text(value)
+        _non_empty_string_list(
+            self.metadata_preservation_fields,
+            "metadata_preservation_fields",
+        )
+        _non_empty_string_list(self.rollout_act_forbidden, "rollout_act_forbidden")
+        required_metadata = {
+            "candidate_metadata_template",
+            "expected_outputs.required_metadata_fields",
+        }
+        missing_metadata = required_metadata - set(self.metadata_preservation_fields)
+        if missing_metadata:
+            raise ValueError(
+                "metadata_preservation_fields missing: " + ", ".join(sorted(missing_metadata))
+            )
+        required_forbidden = {
+            "host_sync",
+            "tensor_to_python",
+            "per_environment_loops",
+            "external_side_effects",
+        }
+        missing_forbidden = required_forbidden - set(self.rollout_act_forbidden)
+        if missing_forbidden:
+            raise ValueError(
+                "rollout_act_forbidden missing: " + ", ".join(sorted(missing_forbidden))
+            )
+        if self.open_code_visibility.get("direct_skill_file_read_allowed") is not False:
+            raise ValueError("OpenCode visibility must deny direct skill-file reads")
+        if self.open_code_visibility.get("workspace_artifact_required") is not False:
+            raise ValueError("workspace guide/scaffold artifacts must not be required here")
         return self
 
 
@@ -2430,6 +2533,8 @@ __all__ = [
     "SelectorDecision",
     "SolutionDatabaseRecord",
     "SolutionStatus",
+    "Ts1NeuralImplementationContract",
+    "Ts1NeuralRepresentationGuidance",
     "contract_diagnostic",
     "redact_contract_diagnostic",
     "redact_contract_diagnostic_text",

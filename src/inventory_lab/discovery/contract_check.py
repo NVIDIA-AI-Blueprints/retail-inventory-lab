@@ -40,6 +40,8 @@ from .constants import (
     RUNTIME_HOT_PATH_CONTRACT_NAME,
     RUNTIME_HOT_PATH_REQUIRED_FIELDS,
     TASK_PACKET_REQUIRED_METADATA_FIELDS,
+    TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
+    TS1_NEURAL_REQUIRED_FIELDS,
     TS2_PASS_THROUGH_ACTION_SHAPE,
     TS2_PASS_THROUGH_EXPERIMENT,
     TS2_PASS_THROUGH_GATE_KIND,
@@ -63,6 +65,7 @@ from .models import (
     ContractDiagnosticClassificationImpact,
     ContractDiagnosticSeverity,
     RuntimeHotPathContract,
+    Ts1NeuralImplementationContract,
     contract_diagnostic,
     redact_contract_diagnostic,
     redact_contract_diagnostic_text,
@@ -75,6 +78,7 @@ from .prompts import (
     prompt_evaluation_plan,
     render_coding_prompt,
     runtime_hot_path_contract,
+    ts1_neural_implementation_contract,
 )
 from .reproducibility import gate_action_shape, gate_kind, gate_target
 
@@ -98,6 +102,9 @@ _OPENCODE_ARTIFACT_OUTPUT_DIR_CONTRACT = (
 )
 _OPENCODE_PROMPT_TOKENS_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} OPENCODE_PROMPT_REQUIRED_TOKENS"
 _RUNTIME_HOT_PATH_CONTRACT = RUNTIME_HOT_PATH_BUDGET_SOURCE
+_TS1_NEURAL_IMPLEMENTATION_CONTRACT = (
+    "src/inventory_lab/discovery/prompts.py ts1_neural_implementation_contract"
+)
 _TS2_PASS_THROUGH_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} TS2_PASS_THROUGH_*"
 _REPAIR_SKILL_CONTRACT = ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md"
 _RUN_DIR_OPTION_CONTRACT = (
@@ -641,6 +648,11 @@ def _check_validated_discovery_config(
         config_path=config_path,
         diagnostics=diagnostics,
     )
+    _check_validated_ts1_neural_implementation_contract(
+        config,
+        config_path=config_path,
+        diagnostics=diagnostics,
+    )
 
 
 def _check_validated_runtime_hot_path_contract(
@@ -690,6 +702,127 @@ def _check_validated_runtime_hot_path_contract(
                     "Render the config-sourced runtime_hot_path_contract into "
                     "evaluation_plan."
                 ),
+            )
+        )
+
+
+def _check_validated_ts1_neural_implementation_contract(
+    config: DiscoveryConfig,
+    *,
+    config_path: Path,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    try:
+        expected_contract = ts1_neural_implementation_contract(config)
+        Ts1NeuralImplementationContract.model_validate(expected_contract)
+    except (ValueError, ValidationError) as exc:
+        diagnostics.append(
+            _diagnostic(
+                code="TS1_NEURAL_IMPLEMENTATION_CONTRACT_INVALID",
+                severity="error",
+                field=TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
+                producer=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
+                consumer="OpenCode prompt/task-packet candidate implementation contract",
+                owner="TS1 neural implementation contract",
+                owning_contract=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
+                path_or_command=_safe_path(config_path),
+                hint=(
+                    "Restore the repo-owned TS1 neural implementation contract; "
+                    f"validator error type: {type(exc).__name__}."
+                ),
+            )
+        )
+        return
+
+    api_contract = candidate_api_contract(config)
+    rendered_contract = api_contract.get(TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD)
+    if not isinstance(rendered_contract, Mapping):
+        diagnostics.append(
+            _diagnostic(
+                code="TS1_NEURAL_IMPLEMENTATION_CONTRACT_MISSING",
+                severity="error",
+                field=f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
+                producer="src/inventory_lab/discovery/prompts.py candidate_api_contract",
+                consumer="CodingTaskPacket and OpenCode harness preflight",
+                owner="TS1 neural implementation contract",
+                owning_contract=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
+                path_or_command="candidate_api_contract",
+                hint=(
+                    "Render ts1_neural_implementation_contract inside "
+                    "candidate_api_contract before launching OpenCode."
+                ),
+            )
+        )
+        return
+
+    missing_fields = sorted(set(TS1_NEURAL_REQUIRED_FIELDS) - set(rendered_contract))
+    if missing_fields:
+        diagnostics.append(
+            _diagnostic(
+                code="TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD_DRIFT",
+                severity="error",
+                field=f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
+                producer="src/inventory_lab/discovery/prompts.py candidate_api_contract",
+                consumer="CodingTaskPacket and OpenCode harness preflight",
+                owner="TS1 neural implementation contract",
+                owning_contract=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
+                path_or_command="candidate_api_contract",
+                hint=(
+                    "Restore TS1 neural implementation contract field(s): "
+                    + ", ".join(missing_fields)
+                    + "."
+                ),
+            )
+        )
+    try:
+        Ts1NeuralImplementationContract.model_validate(rendered_contract)
+    except ValidationError as exc:
+        diagnostics.append(
+            _diagnostic(
+                code="TS1_NEURAL_IMPLEMENTATION_CONTRACT_SURFACE_INVALID",
+                severity="error",
+                field=f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
+                producer="src/inventory_lab/discovery/prompts.py candidate_api_contract",
+                consumer="CodingTaskPacket and OpenCode harness preflight",
+                owner="TS1 neural implementation contract",
+                owning_contract=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
+                path_or_command="candidate_api_contract",
+                hint=(
+                    "Keep the rendered TS1 neural implementation contract aligned "
+                    f"with its model; validator error type: {type(exc).__name__}."
+                ),
+            )
+        )
+    if rendered_contract != expected_contract:
+        diagnostics.append(
+            _diagnostic(
+                code="TS1_NEURAL_IMPLEMENTATION_CONTRACT_SURFACE_DRIFT",
+                severity="error",
+                field=f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
+                producer="src/inventory_lab/discovery/prompts.py candidate_api_contract",
+                consumer="CodingTaskPacket and OpenCode harness preflight",
+                owner="TS1 neural implementation contract",
+                owning_contract=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
+                path_or_command="candidate_api_contract",
+                hint=(
+                    "Render the canonical TS1 neural implementation contract into "
+                    "candidate_api_contract without manual drift."
+                ),
+            )
+        )
+    rendered_json = json.dumps(rendered_contract, sort_keys=True, default=str)
+    if ".cursor/skills" in rendered_json:
+        diagnostics.append(
+            _diagnostic(
+                code="TS1_NEURAL_IMPLEMENTATION_SKILL_PATH_LEAK",
+                severity="error",
+                field=f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
+                producer="src/inventory_lab/discovery/prompts.py candidate_api_contract",
+                consumer="OpenCode prompt/task-packet candidate implementation contract",
+                owner="TS1 neural implementation contract",
+                owning_contract=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
+                path_or_command="candidate_api_contract",
+                hint="Do not expose repo-local skill paths or file bodies to OpenCode.",
             )
         )
 
@@ -938,7 +1071,12 @@ def _check_prompt_contract_tokens(
             "allowed_mutation_surface": list(config.candidate.mutation_scope),
         }
     )
-    missing_tokens = missing_opencode_prompt_contract_tokens(markdown)
+    missing_tokens = missing_opencode_prompt_contract_tokens(
+        markdown,
+        require_ts1_neural_contract=(
+            TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD in api_contract
+        ),
+    )
     if missing_tokens:
         diagnostics.append(
             _diagnostic(

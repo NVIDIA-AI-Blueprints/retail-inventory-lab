@@ -550,6 +550,11 @@ def _check_neural_representation_contract(
                 ),
             )
         )
+    _check_neural_setup_outside_act(
+        tree,
+        policy_search_representation=policy_search_representation,
+        findings=findings,
+    )
 
     if implementation_mechanism == "trained_checkpoint":
         if not metadata.get("checkpoint_path"):
@@ -582,6 +587,53 @@ def _check_neural_representation_contract(
         policy_search_representation=policy_search_representation,
         findings=findings,
     )
+
+
+def _check_neural_setup_outside_act(
+    tree: ast.AST,
+    *,
+    policy_search_representation: str,
+    findings: list[StaticFinding],
+) -> None:
+    """Reject neural module/layer construction in rollout-facing ``act``."""
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef) or node.name != "act":
+            continue
+        for child in ast.walk(node):
+            if not isinstance(child, ast.Call):
+                continue
+            dotted = _dotted_name(child.func)
+            if dotted is None:
+                continue
+            if _is_torch_nn_constructor_name(dotted):
+                findings.append(
+                    StaticFinding(
+                        category="static_check_failed",
+                        message=(
+                            f"{policy_search_representation} must keep torch.nn.Module "
+                            "or layer setup outside rollout-facing act()"
+                        ),
+                        line=getattr(child, "lineno", None),
+                    )
+                )
+
+
+def _is_torch_nn_constructor_name(dotted_name: str) -> bool:
+    if dotted_name.startswith("torch.nn.functional.") or dotted_name.startswith("nn.functional."):
+        return False
+    if dotted_name.startswith("torch.nn.") or dotted_name.startswith("nn."):
+        return True
+    return dotted_name in {
+        "Linear",
+        "Sequential",
+        "ModuleList",
+        "ModuleDict",
+        "LayerNorm",
+        "BatchNorm1d",
+        "Embedding",
+        "Conv1d",
+    }
 
 
 def _has_action_decoder_metadata(metadata: dict[str, Any]) -> bool:

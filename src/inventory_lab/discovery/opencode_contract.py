@@ -19,6 +19,7 @@ from .constants import (
     RUNTIME_HOT_PATH_CONTRACT_FIELD,
     RUNTIME_HOT_PATH_CONTRACT_NAME,
     RUNTIME_HOT_PATH_GATE_KIND,
+    TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
     candidate_artifact_output_dir,
     opencode_allowed_output_paths,
     opencode_required_outputs,
@@ -147,17 +148,34 @@ _RUNTIME_HOT_PATH_PROMPT_TOKENS = (
     "gpu_synchronization_evidence",
     "cpu timing is diagnostic only",
 )
+_TS1_NEURAL_PROMPT_TOKENS = (
+    TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
+    "centralized_mlp",
+    "decentralized_mlp",
+    "gnn_policy",
+    "module-backed",
+    "no action-scale probes",
+    "uses observation values",
+    "output shape (b, |f|)",
+    "evaluator-owned action decoding",
+    "vectorized device-native act",
+    "setup outside rollout-facing act",
+)
 
 
 def missing_opencode_prompt_contract_tokens(
     markdown_text: str,
     *,
     require_runtime_hot_path: bool = True,
+    require_ts1_neural_contract: bool = False,
 ) -> list[str]:
     """Return required OpenCode prompt contract tokens absent from markdown."""
     normalized = markdown_text.replace("`", "").lower()
     missing: list[str] = []
-    for token in _required_prompt_tokens(require_runtime_hot_path=require_runtime_hot_path):
+    for token in _required_prompt_tokens(
+        require_runtime_hot_path=require_runtime_hot_path,
+        require_ts1_neural_contract=require_ts1_neural_contract,
+    ):
         if token == _RESET_API_REQUIRED_TOKEN:
             if not any(pattern.search(normalized) for pattern in _RESET_API_PROMPT_PATTERNS):
                 missing.append(token)
@@ -212,11 +230,19 @@ def forbidden_opencode_prompt_path_references(markdown_text: str) -> list[str]:
     return violations
 
 
-def _required_prompt_tokens(*, require_runtime_hot_path: bool) -> tuple[str, ...]:
-    if require_runtime_hot_path:
-        return OPENCODE_PROMPT_REQUIRED_TOKENS
+def _required_prompt_tokens(
+    *,
+    require_runtime_hot_path: bool,
+    require_ts1_neural_contract: bool,
+) -> tuple[str, ...]:
+    tokens = OPENCODE_PROMPT_REQUIRED_TOKENS
     runtime_tokens = set(_RUNTIME_HOT_PATH_PROMPT_TOKENS)
-    return tuple(token for token in OPENCODE_PROMPT_REQUIRED_TOKENS if token not in runtime_tokens)
+    ts1_neural_tokens = set(_TS1_NEURAL_PROMPT_TOKENS)
+    if not require_runtime_hot_path:
+        tokens = tuple(token for token in tokens if token not in runtime_tokens)
+    if not require_ts1_neural_contract:
+        tokens = tuple(token for token in tokens if token not in ts1_neural_tokens)
+    return tokens
 
 
 def _has_forbidden_construct_constraint(normalized_markdown: str, token: str) -> bool:
