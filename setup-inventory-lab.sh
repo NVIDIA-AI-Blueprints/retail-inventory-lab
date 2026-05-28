@@ -55,6 +55,12 @@ git config core.hooksPath .githooks
 sudo apt install -y nvtop
 
 
+# add API keys to .env then run
+set -a
+source .env
+set +a
+
+
 # Agent attribution for git commits is selected by INVENTORY_LAB_AGENT.
 # Set one of these in your shell before committing:
 #   export INVENTORY_LAB_AGENT=codex
