@@ -1,0 +1,680 @@
+"""Repo-owned Deep Agents custom tools for bounded discovery artifacts."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+from typing import Any, Literal
+
+from langchain_core.tools import StructuredTool
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from inventory_lab.config.discovery import DeepAgentsToolConfig
+
+from .models import AgentTraceRecord, NatRedactionStatus
+
+DeepAgentsToolPermission = Literal[
+    "read_artifacts",
+    "write_artifacts",
+    "write_ideas",
+    "write_selector_decisions",
+    "write_prompts",
+    "write_task_packets",
+    "prepare_candidate_workspace",
+    "write_candidate_outputs",
+    "write_reviews",
+    "schedule_evaluation",
+    "write_analysis",
+    "draft_promotion",
+    "write_trace",
+]
+
+_CREDENTIAL_PATTERNS = (
+    re.compile(
+        r"(?i)\b(api[_-]?key|token|secret|password|credential)\s*[:=]\s*"
+        r"['\"]?([A-Za-z0-9_./+=:-]{8,})"
+    ),
+    re.compile(r"(?i)\bauthorization\s*[:=]\s*bearer\s+[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{12,}"),
+    re.compile(r"\bnvapi-[A-Za-z0-9_-]{8,}"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{12,}"),
+)
+_MUTATION_REQUEST_RE = re.compile(
+    r"(?i)\b(change|edit|modify|patch|rewrite|replace|delete|mutate)\b"
+    r".{0,80}\b(simulator|evaluator|baseline|source|src/inventory_lab|"
+    r"configs/networks|demand|lead[-_ ]?time|reward|cost|kpi|rollout|seed)\b"
+)
+_RAW_ARCHIVE_SUFFIXES = (".zip", ".tar", ".tgz", ".tar.gz", ".tar.bz2", ".7z")
+_FORBIDDEN_PATH_MARKERS = (
+    ".env",
+    ".cursor/skills",
+    "configs/discovery/seeds",
+    "hidden_promotion",
+    "hidden_stress",
+)
+_REDACTED_SEED = "[REDACTED_HIDDEN_SEED]"
+_REDACTED_HIDDEN_PATH = "[REDACTED_HIDDEN_PATH]"
+
+
+class DeepAgentsArtifactRef(BaseModel):
+    """Explicit artifact reference passed through Deep Agents tools."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    artifact_id: str
+    artifact_kind: str
+    path: str | None = None
+    hash: str
+    hash_basis: Literal["persisted_bytes", "canonical_json"] = "persisted_bytes"
+    candidate_visible: bool = True
+
+    @field_validator("artifact_id", "artifact_kind", "hash")
+    @classmethod
+    def text_fields_not_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("artifact reference text fields must not be empty")
+        return value
+
+    @field_validator("path")
+    @classmethod
+    def path_is_relative_when_present(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        return _relative_artifact_path(value)
+
+    @model_validator(mode="after")
+    def archive_fan_in_is_rejected(self) -> DeepAgentsArtifactRef:
+        text = f"{self.artifact_id} {self.path or ''}".lower()
+        if self.artifact_kind == "archive" or text.endswith(_RAW_ARCHIVE_SUFFIXES):
+            raise ValueError("raw archive fan-in is denied")
+        return self
+
+
+class DeepAgentsToolInputBase(BaseModel):
+    """Shared Deep Agents tool payload controls."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    input_artifacts: list[DeepAgentsArtifactRef] = Field(default_factory=list)
+    output_artifact_ids: list[str] = Field(default_factory=list)
+    hidden_seed_ids_redacted: Literal[True] = True
+
+    @field_validator("output_artifact_ids")
+    @classmethod
+    def output_ids_are_explicit(cls, value: list[str]) -> list[str]:
+        for item in value:
+            if not item.strip():
+                raise ValueError("output artifact IDs must not be empty")
+        return value
+
+
+class DeepAgentsReadRedactedArtifactsInput(DeepAgentsToolInputBase):
+    """Read artifact previews after redaction and hash validation."""
+
+    preview_bytes: int = 4096
+
+    @field_validator("preview_bytes")
+    @classmethod
+    def preview_bytes_positive(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("preview_bytes must be positive")
+        return value
+
+
+class DeepAgentsRedactedArtifactsOutput(BaseModel):
+    """Output from the read_redacted_artifacts tool."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    artifact_summaries: list[dict[str, Any]]
+    redaction_status: NatRedactionStatus = "passed"
+
+
+class DeepAgentsWorkflowArtifactInput(DeepAgentsToolInputBase):
+    """Generic foundation payload for writing workflow artifacts.
+
+    Later phases specialize low-risk workflows into exact artifact writers. This
+    foundation writer still enforces the shared safety checks and writes only
+    bounded, schema-validated JSON artifacts.
+    """
+
+    output_artifact_id: str
+    artifact_kind: str
+    relative_path: str
+    payload: dict[str, Any]
+    input_artifact_hashes: dict[str, str]
+    redaction_status: Literal["passed"] = "passed"
+
+    @field_validator("output_artifact_id", "artifact_kind")
+    @classmethod
+    def text_fields_not_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("workflow artifact text fields must not be empty")
+        return value
+
+    @field_validator("relative_path")
+    @classmethod
+    def relative_path_is_safe(cls, value: str) -> str:
+        return _relative_artifact_path(value)
+
+    @field_validator("input_artifact_hashes")
+    @classmethod
+    def input_hashes_not_empty(cls, value: dict[str, str]) -> dict[str, str]:
+        if not value:
+            raise ValueError("input_artifact_hashes must not be empty")
+        for key, item in value.items():
+            _relative_artifact_path(key)
+            if not item.strip():
+                raise ValueError("input_artifact_hash values must not be empty")
+        return value
+
+
+class DeepAgentsWorkflowArtifactOutput(BaseModel):
+    """Output after a bounded workflow artifact write."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    output_artifact_id: str
+    artifact_kind: str
+    relative_path: str
+    artifact_hash: str
+    output_artifact_ids: list[str]
+    redaction_status: NatRedactionStatus = "passed"
+
+
+class DeepAgentsTraceWriteInput(DeepAgentsToolInputBase):
+    """Structured trace write request from a Deep Agents workflow."""
+
+    trace_record: AgentTraceRecord
+
+
+class DeepAgentsTraceWriteOutput(BaseModel):
+    """Output after writing a Deep Agents trace artifact."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    trace_id: str
+    trace_path: str
+    output_artifact_ids: list[str]
+    redaction_status: NatRedactionStatus = "passed"
+
+
+@dataclass(frozen=True)
+class DeepAgentsRegisteredTool:
+    """Local declaration for a Deep Agents custom tool."""
+
+    tool_name: str
+    input_model: str
+    output_model: str
+    permissions: tuple[DeepAgentsToolPermission, ...]
+
+
+REGISTERED_DEEP_AGENTS_TOOLS: dict[str, DeepAgentsRegisteredTool] = {
+    "read_redacted_artifacts": DeepAgentsRegisteredTool(
+        "read_redacted_artifacts",
+        "DeepAgentsReadRedactedArtifactsInput",
+        "DeepAgentsRedactedArtifactsOutput",
+        ("read_artifacts",),
+    ),
+    "write_idea_record": DeepAgentsRegisteredTool(
+        "write_idea_record",
+        "DeepAgentsWorkflowArtifactInput",
+        "DeepAgentsWorkflowArtifactOutput",
+        ("write_artifacts", "write_ideas", "write_trace"),
+    ),
+    "select_hypotheses": DeepAgentsRegisteredTool(
+        "select_hypotheses",
+        "DeepAgentsWorkflowArtifactInput",
+        "DeepAgentsWorkflowArtifactOutput",
+        ("write_artifacts", "write_selector_decisions", "write_trace"),
+    ),
+    "write_prompt_artifact": DeepAgentsRegisteredTool(
+        "write_prompt_artifact",
+        "DeepAgentsWorkflowArtifactInput",
+        "DeepAgentsWorkflowArtifactOutput",
+        ("write_artifacts", "write_prompts", "write_trace"),
+    ),
+    "write_task_packet": DeepAgentsRegisteredTool(
+        "write_task_packet",
+        "DeepAgentsWorkflowArtifactInput",
+        "DeepAgentsWorkflowArtifactOutput",
+        ("write_artifacts", "write_task_packets", "write_trace"),
+    ),
+    "prepare_candidate_workspace": DeepAgentsRegisteredTool(
+        "prepare_candidate_workspace",
+        "DeepAgentsWorkflowArtifactInput",
+        "DeepAgentsWorkflowArtifactOutput",
+        ("read_artifacts", "write_artifacts", "prepare_candidate_workspace", "write_trace"),
+    ),
+    "write_candidate_outputs": DeepAgentsRegisteredTool(
+        "write_candidate_outputs",
+        "DeepAgentsWorkflowArtifactInput",
+        "DeepAgentsWorkflowArtifactOutput",
+        ("write_artifacts", "write_candidate_outputs", "write_trace"),
+    ),
+    "write_review_record": DeepAgentsRegisteredTool(
+        "write_review_record",
+        "DeepAgentsWorkflowArtifactInput",
+        "DeepAgentsWorkflowArtifactOutput",
+        ("write_artifacts", "write_reviews", "write_trace"),
+    ),
+    "schedule_evaluation_command": DeepAgentsRegisteredTool(
+        "schedule_evaluation_command",
+        "DeepAgentsWorkflowArtifactInput",
+        "DeepAgentsWorkflowArtifactOutput",
+        ("schedule_evaluation", "write_trace"),
+    ),
+    "write_analysis_report": DeepAgentsRegisteredTool(
+        "write_analysis_report",
+        "DeepAgentsWorkflowArtifactInput",
+        "DeepAgentsWorkflowArtifactOutput",
+        ("write_artifacts", "write_analysis", "write_trace"),
+    ),
+    "draft_promotion_package": DeepAgentsRegisteredTool(
+        "draft_promotion_package",
+        "DeepAgentsWorkflowArtifactInput",
+        "DeepAgentsWorkflowArtifactOutput",
+        ("write_artifacts", "draft_promotion", "write_trace"),
+    ),
+    "write_agent_trace": DeepAgentsRegisteredTool(
+        "write_agent_trace",
+        "DeepAgentsTraceWriteInput",
+        "DeepAgentsTraceWriteOutput",
+        ("write_trace",),
+    ),
+}
+
+
+@dataclass(frozen=True)
+class DeepAgentsToolContext:
+    """Trusted runtime context for custom tool safety checks."""
+
+    run_dir: Path
+    known_artifact_ids: frozenset[str]
+    allowed_output_artifact_ids: frozenset[str]
+    hidden_seed_ids: tuple[int, ...]
+    workflow_config_path: str
+    backend_routes_hash: str
+    permissions: tuple[str, ...]
+
+
+def validate_deep_agents_tool_declaration(name: str, config: DeepAgentsToolConfig) -> None:
+    """Fail if a workflow declares an unknown or under-permissioned tool."""
+    try:
+        registered = REGISTERED_DEEP_AGENTS_TOOLS[name]
+    except KeyError as exc:
+        raise ValueError(f"undeclared Deep Agents tool: {name}") from exc
+    if (
+        config.input_model != registered.input_model
+        or config.output_model != registered.output_model
+    ):
+        raise ValueError(f"Deep Agents tool {name} uses an unexpected schema")
+    missing_permissions = sorted(set(registered.permissions) - set(config.permissions))
+    if missing_permissions:
+        raise ValueError(f"Deep Agents tool {name} missing permissions: {missing_permissions}")
+
+
+def read_redacted_artifacts(
+    payload: DeepAgentsReadRedactedArtifactsInput | Mapping[str, Any],
+    *,
+    context: DeepAgentsToolContext,
+) -> DeepAgentsRedactedArtifactsOutput:
+    """Read bounded artifact previews after validating IDs, hashes, and redaction."""
+    request = DeepAgentsReadRedactedArtifactsInput.model_validate(payload)
+    _validate_common_payload(request, context=context, tool_name="read_redacted_artifacts")
+    summaries: list[dict[str, Any]] = []
+    for artifact in request.input_artifacts:
+        path_text = artifact.path or artifact.artifact_id
+        path = _resolve_artifact_path(context.run_dir, path_text)
+        content = ""
+        actual_hash = artifact.hash
+        if path.exists():
+            if not path.is_file():
+                raise ValueError(f"Deep Agents artifact is not a readable file: {path_text}")
+            data = path.read_bytes()
+            actual_hash = hashlib.sha256(data).hexdigest()
+            if actual_hash != artifact.hash:
+                raise ValueError(
+                    f"Deep Agents input artifact hash mismatch for {artifact.artifact_id}"
+                )
+            content = data.decode("utf-8", errors="replace")
+        preview = _redact_hidden_text(
+            content[: request.preview_bytes],
+            hidden_seed_ids=context.hidden_seed_ids,
+        )
+        summaries.append(
+            {
+                "artifact_id": _redact_hidden_text(
+                    artifact.artifact_id,
+                    hidden_seed_ids=context.hidden_seed_ids,
+                ),
+                "artifact_kind": artifact.artifact_kind,
+                "path": _redact_hidden_text(path_text, hidden_seed_ids=context.hidden_seed_ids),
+                "hash": actual_hash,
+                "hash_basis": artifact.hash_basis,
+                "candidate_visible": artifact.candidate_visible,
+                "content_preview": preview,
+                "content_truncated": len(content) > len(preview),
+                "redacted": preview != content[: request.preview_bytes],
+            }
+        )
+    output = DeepAgentsRedactedArtifactsOutput(
+        artifact_summaries=summaries,
+        redaction_status="passed",
+    )
+    return DeepAgentsRedactedArtifactsOutput.model_validate(output.model_dump(mode="json"))
+
+
+def write_workflow_artifact(
+    payload: DeepAgentsWorkflowArtifactInput | Mapping[str, Any],
+    *,
+    context: DeepAgentsToolContext,
+    tool_name: str,
+) -> DeepAgentsWorkflowArtifactOutput:
+    """Write a bounded JSON workflow artifact under the discovery run directory."""
+    request = DeepAgentsWorkflowArtifactInput.model_validate(payload)
+    _validate_common_payload(request, context=context, tool_name=tool_name)
+    if request.output_artifact_id not in context.allowed_output_artifact_ids:
+        raise ValueError(f"unknown Deep Agents output artifact ID: {request.output_artifact_id}")
+    _validate_payload_text(request.payload, context=context)
+    output_path = _resolve_artifact_path(context.run_dir, request.relative_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    data = json.dumps(request.payload, sort_keys=True, indent=2)
+    _validate_text_safety(data, context=context)
+    output_path.write_text(data + "\n", encoding="utf-8")
+    artifact_hash = hashlib.sha256((data + "\n").encode("utf-8")).hexdigest()
+    output = DeepAgentsWorkflowArtifactOutput(
+        output_artifact_id=request.output_artifact_id,
+        artifact_kind=request.artifact_kind,
+        relative_path=request.relative_path,
+        artifact_hash=artifact_hash,
+        output_artifact_ids=[request.output_artifact_id],
+        redaction_status="passed",
+    )
+    return DeepAgentsWorkflowArtifactOutput.model_validate(output.model_dump(mode="json"))
+
+
+def write_agent_trace(
+    payload: DeepAgentsTraceWriteInput | Mapping[str, Any],
+    *,
+    context: DeepAgentsToolContext,
+) -> DeepAgentsTraceWriteOutput:
+    """Persist a validated AgentTraceRecord as a local trace artifact."""
+    request = DeepAgentsTraceWriteInput.model_validate(payload)
+    _validate_common_payload(request, context=context, tool_name="write_agent_trace")
+    trace = AgentTraceRecord.model_validate(request.trace_record.model_dump(mode="json"))
+    trace_dir = context.run_dir / "deep_agents" / "traces"
+    trace_dir.mkdir(parents=True, exist_ok=True)
+    trace_path = trace_dir / f"{trace.trace_id}.json"
+    trace_path.write_text(trace.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    output = DeepAgentsTraceWriteOutput(
+        trace_id=trace.trace_id,
+        trace_path=trace_path.relative_to(context.run_dir).as_posix(),
+        output_artifact_ids=[trace.trace_id],
+        redaction_status="passed",
+    )
+    return DeepAgentsTraceWriteOutput.model_validate(output.model_dump(mode="json"))
+
+
+def build_deep_agents_structured_tools(
+    *,
+    tool_configs: Mapping[str, DeepAgentsToolConfig],
+    context: DeepAgentsToolContext,
+) -> list[StructuredTool]:
+    """Build LangChain structured tools backed by repo-owned validators."""
+    tools: list[StructuredTool] = []
+    for name, config in tool_configs.items():
+        validate_deep_agents_tool_declaration(name, config)
+        if name == "read_redacted_artifacts":
+            tools.append(
+                StructuredTool.from_function(
+                    func=_bind_read_tool(context),
+                    name=name,
+                    description=config.description,
+                    args_schema=DeepAgentsReadRedactedArtifactsInput,
+                )
+            )
+        elif name == "write_agent_trace":
+            tools.append(
+                StructuredTool.from_function(
+                    func=_bind_trace_tool(context),
+                    name=name,
+                    description=config.description,
+                    args_schema=DeepAgentsTraceWriteInput,
+                )
+            )
+        else:
+            tools.append(
+                StructuredTool.from_function(
+                    func=_bind_write_tool(context, name),
+                    name=name,
+                    description=config.description,
+                    args_schema=DeepAgentsWorkflowArtifactInput,
+                )
+            )
+    return tools
+
+
+def create_agent_trace_record(
+    *,
+    trace_id: str,
+    agent_role: str,
+    model_profile: str | None,
+    model_name: str | None,
+    endpoint_class: str,
+    workflow_config_path: str,
+    graph_id: str | None,
+    thread_id: str | None,
+    run_id: str | None,
+    tool_name: str,
+    input_artifact_ids: Sequence[str],
+    output_artifact_ids: Sequence[str],
+    permissions: Sequence[str],
+    backend_routes_hash: str,
+    status: Literal["succeeded", "failed"],
+    prompt_hash: str,
+    response_hash: str,
+    tool_payload: Mapping[str, Any],
+    redaction_status: NatRedactionStatus = "passed",
+    telemetry: Mapping[str, Any] | None = None,
+) -> AgentTraceRecord:
+    """Create a native Deep Agents trace record with stable hashes."""
+    completed_at = _now_iso() if status == "succeeded" else None
+    tool_call_hash = _stable_hash(
+        {
+            "tool_name": tool_name,
+            "input_artifact_ids": list(input_artifact_ids),
+            "output_artifact_ids": list(output_artifact_ids),
+            "tool_payload": dict(tool_payload),
+            "status": status,
+        }
+    )
+    return AgentTraceRecord(
+        trace_id=trace_id,
+        agent_runtime="deep_agents",
+        agent_role=agent_role,
+        model_profile=model_profile,
+        model_name=model_name,
+        endpoint_class=endpoint_class,
+        workflow_config_path=workflow_config_path,
+        graph_id=graph_id,
+        thread_id=thread_id,
+        run_id=run_id,
+        tool_name=tool_name,
+        input_artifact_ids=list(input_artifact_ids),
+        output_artifact_ids=list(output_artifact_ids),
+        permissions=list(permissions),
+        backend_routes_hash=backend_routes_hash,
+        status=status,
+        started_at=_now_iso(),
+        completed_at=completed_at,
+        prompt_hash=prompt_hash,
+        response_hash=response_hash,
+        tool_call_hash=tool_call_hash,
+        redaction_status=redaction_status,
+        tool_calls=[
+            {
+                "tool_name": tool_name,
+                "input_artifact_ids": list(input_artifact_ids),
+                "output_artifact_ids": list(output_artifact_ids),
+                "status": status,
+                "tool_call_hash": tool_call_hash,
+            }
+        ],
+        telemetry=dict(telemetry or {}),
+        runtime_compatibility="native_deep_agents",
+    )
+
+
+def _bind_read_tool(context: DeepAgentsToolContext) -> Callable[..., dict[str, Any]]:
+    def _tool(**kwargs: Any) -> dict[str, Any]:
+        return read_redacted_artifacts(kwargs, context=context).model_dump(mode="json")
+
+    return _tool
+
+
+def _bind_trace_tool(context: DeepAgentsToolContext) -> Callable[..., dict[str, Any]]:
+    def _tool(**kwargs: Any) -> dict[str, Any]:
+        return write_agent_trace(kwargs, context=context).model_dump(mode="json")
+
+    return _tool
+
+
+def _bind_write_tool(
+    context: DeepAgentsToolContext,
+    tool_name: str,
+) -> Callable[..., dict[str, Any]]:
+    def _tool(**kwargs: Any) -> dict[str, Any]:
+        return write_workflow_artifact(
+            kwargs,
+            context=context,
+            tool_name=tool_name,
+        ).model_dump(mode="json")
+
+    return _tool
+
+
+def _validate_common_payload(
+    request: DeepAgentsToolInputBase,
+    *,
+    context: DeepAgentsToolContext,
+    tool_name: str,
+) -> None:
+    _validate_text_safety(tool_name, context=context)
+    if not request.hidden_seed_ids_redacted:
+        raise ValueError("Deep Agents tool payloads must mark hidden seed IDs redacted")
+    for artifact in request.input_artifacts:
+        if artifact.artifact_id not in context.known_artifact_ids:
+            raise ValueError(f"unknown Deep Agents input artifact ID: {artifact.artifact_id}")
+        if not artifact.hash.strip():
+            raise ValueError(f"Deep Agents input artifact missing hash: {artifact.artifact_id}")
+        _validate_text_safety(artifact.artifact_id, context=context)
+        _validate_text_safety(artifact.path or artifact.artifact_id, context=context)
+    for output_id in request.output_artifact_ids:
+        if output_id not in context.allowed_output_artifact_ids:
+            raise ValueError(f"unknown Deep Agents output artifact ID: {output_id}")
+        _validate_text_safety(output_id, context=context)
+    _validate_payload_text(request.model_dump(mode="json"), context=context)
+
+
+def _validate_payload_text(value: Any, *, context: DeepAgentsToolContext) -> None:
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            _validate_payload_text(key, context=context)
+            _validate_payload_text(item, context=context)
+        return
+    if isinstance(value, (list, tuple, set)):
+        for item in value:
+            _validate_payload_text(item, context=context)
+        return
+    if isinstance(value, (str, Path)):
+        _validate_text_safety(str(value), context=context)
+
+
+def _validate_text_safety(text: str, *, context: DeepAgentsToolContext) -> None:
+    lowered = text.lower()
+    if any(pattern.search(text) for pattern in _CREDENTIAL_PATTERNS):
+        raise ValueError("credential-like content is denied")
+    for marker in _FORBIDDEN_PATH_MARKERS:
+        if marker in lowered:
+            raise ValueError(f"forbidden Deep Agents path/content marker: {marker}")
+    if (
+        any(lowered.endswith(suffix) for suffix in _RAW_ARCHIVE_SUFFIXES)
+        or "raw archive" in lowered
+    ):
+        raise ValueError("raw archive fan-in is denied")
+    if _MUTATION_REQUEST_RE.search(text):
+        raise ValueError("simulator/evaluator/baseline/source mutation requests are denied")
+    for seed_id in context.hidden_seed_ids:
+        if str(seed_id) in text:
+            raise ValueError("hidden seed IDs are denied")
+    parts = PurePosixPath(text.replace("\\", "/")).parts
+    if ".." in parts or "~" in parts:
+        raise ValueError("path traversal is denied")
+
+
+def _relative_artifact_path(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError("artifact paths must not be empty")
+    path = PurePosixPath(cleaned.replace("\\", "/"))
+    if path.is_absolute() or ".." in path.parts or "~" in path.parts:
+        raise ValueError("artifact paths must be relative and cannot contain traversal")
+    lowered = cleaned.lower()
+    if any(marker in lowered for marker in _FORBIDDEN_PATH_MARKERS):
+        raise ValueError("artifact path exposes forbidden seed, credential, skill, or source area")
+    if lowered.endswith(_RAW_ARCHIVE_SUFFIXES):
+        raise ValueError("raw archive fan-in is denied")
+    return path.as_posix()
+
+
+def _resolve_artifact_path(run_dir: Path, relative_path: str) -> Path:
+    cleaned = _relative_artifact_path(relative_path)
+    root = run_dir.resolve()
+    path = (root / cleaned).resolve()
+    path.relative_to(root)
+    return path
+
+
+def _redact_hidden_text(value: str, *, hidden_seed_ids: Iterable[int]) -> str:
+    redacted = value
+    for seed_id in hidden_seed_ids:
+        redacted = redacted.replace(str(seed_id), _REDACTED_SEED)
+    redacted = redacted.replace("hidden_promotion", _REDACTED_HIDDEN_PATH)
+    redacted = redacted.replace("hidden_stress", _REDACTED_HIDDEN_PATH)
+    return redacted
+
+
+def _stable_hash(payload: Mapping[str, Any]) -> str:
+    data = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def _now_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+__all__ = [
+    "REGISTERED_DEEP_AGENTS_TOOLS",
+    "DeepAgentsArtifactRef",
+    "DeepAgentsReadRedactedArtifactsInput",
+    "DeepAgentsRedactedArtifactsOutput",
+    "DeepAgentsRegisteredTool",
+    "DeepAgentsToolContext",
+    "DeepAgentsToolInputBase",
+    "DeepAgentsTraceWriteInput",
+    "DeepAgentsTraceWriteOutput",
+    "DeepAgentsWorkflowArtifactInput",
+    "DeepAgentsWorkflowArtifactOutput",
+    "build_deep_agents_structured_tools",
+    "create_agent_trace_record",
+    "read_redacted_artifacts",
+    "validate_deep_agents_tool_declaration",
+    "write_agent_trace",
+    "write_workflow_artifact",
+]

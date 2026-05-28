@@ -1,0 +1,84 @@
+schema_version: 1
+name: discovery_deep_agents_suggest
+phase: 2
+purpose: suggest
+required_agents: [baseline_steward, hypothesis_agent]
+llms:
+  hypothesis_agent:
+    model_name: nvidia/nvidia/nemotron-3-super-v3
+    endpoint_class: nvidia_inference_api
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 240
+    retries: 1
+    structured_output: guided_json
+    provider_package: langchain-nvidia-ai-endpoints
+    provider_class: ChatNVIDIA
+    structured_output_strategy: nvidia_guided_json
+tools:
+  read_redacted_artifacts:
+    description: Read search-visible aggregate artifacts and redact hidden promotion details.
+    permissions: [read_artifacts]
+    input_model: DeepAgentsReadRedactedArtifactsInput
+    output_model: DeepAgentsRedactedArtifactsOutput
+    input_artifact_kinds: [baseline_evidence_pack, discovery_config]
+    output_artifact_kinds: [redacted_artifact_summary]
+  write_idea_record:
+    description: Materialize strict inventory-control MDP policy proposals into seed-redacted immutable idea workflow artifacts.
+    permissions: [write_artifacts, write_ideas, write_trace]
+    input_model: DeepAgentsWorkflowArtifactInput
+    output_model: DeepAgentsWorkflowArtifactOutput
+    input_artifact_kinds: [redacted_artifact_summary]
+    output_artifact_kinds: [idea_record, agent_trace]
+supervisor:
+  role: discovery_supervisor
+  llm: hypothesis_agent
+  permission_profile: supervisor_discovery
+  tools: [read_redacted_artifacts, write_idea_record]
+  backend_routes: [context, evidence, scratch]
+  system_prompt: >
+    Orchestrate the suggest workflow using only bounded redacted artifacts and
+    typed tools. Do not request simulator, evaluator, baseline, source, seed,
+    shell, MCP, web, or credential access.
+subagents:
+  - name: baseline_steward
+    description: Summarize bounded baseline evidence for idea generation.
+    llm: hypothesis_agent
+    permission_profile: baseline_steward
+    tools: [read_redacted_artifacts]
+    backend_routes: [context, evidence, scratch]
+    system_prompt: >
+      Read only configured redacted artifact summaries and report context
+      through typed tool output.
+  - name: hypothesis_agent
+    description: Propose candidate-local policy ideas without changing simulator semantics.
+    llm: hypothesis_agent
+    permission_profile: hypothesis_agent
+    tools: [write_idea_record]
+    backend_routes: [context, evidence, scratch]
+    system_prompt: >
+      Author proposal fields only; repo code computes IDs, paths, hashes, and
+      trace metadata.
+workflow:
+  kind: sequential
+  graph_id: discovery_deep_agents_suggest
+  steps:
+    - name: summarize_baseline_evidence
+      agent_role: baseline_steward
+      tool: read_redacted_artifacts
+      llm: hypothesis_agent
+      input_artifacts: [baseline_evidence_pack, discovery_config]
+      output_artifacts: [redacted_artifact_summary]
+    - name: propose_ideas
+      agent_role: hypothesis_agent
+      tool: write_idea_record
+      llm: hypothesis_agent
+      input_artifacts: [redacted_artifact_summary]
+      output_artifacts: [idea_record, agent_trace]
+input_artifacts: [baseline_evidence_pack, discovery_config]
+output_artifacts: [idea_record, agent_trace]
+trace_dir: deep_agents/traces
+permissions_config: configs/discovery/deep_agents/permissions.yaml
+backends_config: configs/discovery/deep_agents/backends.yaml
+telemetry_mode: metadata_only
+fail_closed: true

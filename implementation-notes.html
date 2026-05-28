@@ -29,6 +29,43 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-28 - Phase 2 Deep Agents runtime foundation</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added Deep Agents as a real, local,
+            synchronous runtime foundation behind repo-owned config, permission,
+            backend, tool, executor, and trace contracts. Existing NAT behavior
+            remains the default production path until later migration phases
+            explicitly switch commands.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added validated Deep Agents workflow,
+            model-profile, permission, backend, graph-topology, tool, executor,
+            and trace handling. Provider selection is derived from validated
+            <code>endpoint_class</code> and structured-output selection is
+            derived from validated <code>structured_output</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Phase 2 writes bounded generic workflow
+            artifacts through typed tools; later phases own exact suggest,
+            analyze, planning, task-packet, candidate-harness, and loop artifact
+            producers. Custom tools enforce safety internally because Deep
+            Agents filesystem permissions cover only built-in filesystem tools.
+          </li>
+          <li>
+            <strong>Validation:</strong> Phase validation covers dependency
+            lock/import checks, docs checks, Deep Agents config/tool/trace
+            regressions, existing NAT config regressions, targeted ruff, and
+            whitespace diff checks.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Phase 3 owns switching suggest and
+            analyze workflows to Deep Agents.
+          </li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-28 - Phase 1 runtime-neutral agent contracts</h2>
         <ul>
           <li>

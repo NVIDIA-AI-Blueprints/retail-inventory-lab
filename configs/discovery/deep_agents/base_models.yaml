@@ -1,0 +1,52 @@
+schema_version: 1
+name: discovery_deep_agents_base_models
+phase: 2
+purpose: base_models
+llms:
+  super:
+    model_name: nvidia/nvidia/nemotron-3-super-v3
+    endpoint_class: nvidia_inference_api
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 240
+    retries: 1
+    structured_output: guided_json
+    provider_package: langchain-nvidia-ai-endpoints
+    provider_class: ChatNVIDIA
+    structured_output_strategy: nvidia_guided_json
+  nano:
+    model_name: nvidia/nvidia/Nemotron-3-Nano-30B-A3B
+    endpoint_class: nvidia_inference_api
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 60
+    retries: 1
+    structured_output: guided_json
+    provider_package: langchain-nvidia-ai-endpoints
+    provider_class: ChatNVIDIA
+    structured_output_strategy: nvidia_guided_json
+  chatgpt:
+    model_name: openai/openai/gpt-5.5
+    endpoint_class: openai_compatible
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 120
+    retries: 1
+    structured_output: json_schema
+    provider_package: langchain-openai
+    provider_class: ChatOpenAI
+    structured_output_strategy: json_schema
+tools: {}
+supervisor: null
+subagents: []
+workflow:
+  kind: model_profiles
+  graph_id: discovery_deep_agents_base_models
+  steps: []
+input_artifacts: []
+output_artifacts: []
+trace_dir: deep_agents/traces
+permissions_config: configs/discovery/deep_agents/permissions.yaml
+backends_config: configs/discovery/deep_agents/backends.yaml
+telemetry_mode: metadata_only
+fail_closed: true

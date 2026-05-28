@@ -57,7 +57,15 @@ from .constants import (
     task_packet_expected_outputs,
     ts2_pass_through_manifest_relative_path,
 )
+from .deep_agents_backends import load_deep_agents_backends_config
+from .deep_agents_graphs import load_deep_agents_workflow_config
+from .deep_agents_permissions import (
+    compile_permission_profile,
+    load_deep_agents_permissions_config,
+)
+from .deep_agents_tools import REGISTERED_DEEP_AGENTS_TOOLS, validate_deep_agents_tool_declaration
 from .models import (
+    AgentTraceRecord,
     ContractCheckDiagnostic,
     ContractCheckRedaction,
     ContractCheckReport,
@@ -94,6 +102,25 @@ _DISCOVERY_TARGET_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryTar
 _DISCOVERY_WORKFLOW_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryWorkflowConfig"
 _DISCOVERY_CANDIDATE_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryCandidateConfig"
 _DISCOVERY_AGENT_RUNTIME_CONTRACT = "src/inventory_lab/config/discovery.py AgentRuntimeConfig"
+_DEEP_AGENTS_CONFIG_CONTRACT = "configs/discovery/deep_agents/*.yaml"
+_DEEP_AGENTS_PERMISSION_CONTRACT = "configs/discovery/deep_agents/permissions.yaml"
+_DEEP_AGENTS_BACKEND_CONTRACT = "configs/discovery/deep_agents/backends.yaml"
+_DEEP_AGENTS_TRACE_CONTRACT = "src/inventory_lab/discovery/models.py AgentTraceRecord"
+_LANGGRAPH_TOPOLOGY_CONTRACT = "langgraph.json"
+_DEEP_AGENTS_CONFIG_DIR = Path("configs/discovery/deep_agents")
+_DEEP_AGENTS_PERMISSIONS_CONFIG = _DEEP_AGENTS_CONFIG_DIR / "permissions.yaml"
+_DEEP_AGENTS_BACKENDS_CONFIG = _DEEP_AGENTS_CONFIG_DIR / "backends.yaml"
+_DEEP_AGENTS_EXPECTED_CONFIG_PATHS: tuple[Path, ...] = (
+    _DEEP_AGENTS_CONFIG_DIR / "base_models.yaml",
+    _DEEP_AGENTS_CONFIG_DIR / "suggest.yaml",
+    _DEEP_AGENTS_CONFIG_DIR / "plan_candidates.yaml",
+    _DEEP_AGENTS_CONFIG_DIR / "implement_candidate.yaml",
+    _DEEP_AGENTS_CONFIG_DIR / "analyze.yaml",
+    _DEEP_AGENTS_CONFIG_DIR / "promote.yaml",
+    _DEEP_AGENTS_CONFIG_DIR / "discovery_loop.yaml",
+    _DEEP_AGENTS_PERMISSIONS_CONFIG,
+    _DEEP_AGENTS_BACKENDS_CONFIG,
+)
 _DISCOVERY_CONSTANTS_PATH = "src/inventory_lab/discovery/constants.py"
 _OPENCODE_REQUIRED_OUTPUTS_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} opencode_required_outputs"
 _OPENCODE_ALLOWED_OUTPUTS_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} opencode_allowed_output_paths"
@@ -253,7 +280,9 @@ def run_discovery_contract_check(
         analysis_path=analysis_path or root / "src" / "inventory_lab" / "discovery" / "analysis.py",
         diagnostics=diagnostics,
     )
+    _check_deep_agents_foundation(root, diagnostics=diagnostics)
     _check_optional_run_dir(run_dir, diagnostics=diagnostics)
+    _check_deep_agents_traces(run_dir, diagnostics=diagnostics)
 
     hidden_seed_ids = _hidden_seed_ids_from_raw_config(config_path, raw_config)
     diagnostics = _redact_contract_check_diagnostics(
@@ -1571,6 +1600,267 @@ def _check_static_source_contracts(
                 )
 
 
+def _check_deep_agents_foundation(
+    repo_root: Path,
+    *,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    config_paths = [repo_root / path for path in _DEEP_AGENTS_EXPECTED_CONFIG_PATHS]
+    for path in config_paths:
+        if not path.exists():
+            diagnostics.append(
+                _deep_agents_diag(
+                    "DEEP_AGENTS_CONFIG_MISSING",
+                    path.relative_to(repo_root).as_posix(),
+                    path.relative_to(repo_root).as_posix(),
+                    "Add the required Deep Agents foundation config file.",
+                )
+            )
+            return
+    permissions_path = repo_root / _DEEP_AGENTS_PERMISSIONS_CONFIG
+    backends_path = repo_root / _DEEP_AGENTS_BACKENDS_CONFIG
+    permissions = None
+    backends = None
+    try:
+        permissions = load_deep_agents_permissions_config(permissions_path)
+    except Exception as exc:
+        diagnostics.append(
+            _deep_agents_diag(
+                "DEEP_AGENTS_PERMISSIONS_INVALID",
+                "permissions",
+                _DEEP_AGENTS_PERMISSIONS_CONFIG.as_posix(),
+                f"Repair permissions.yaml; validation error type: {type(exc).__name__}.",
+            )
+        )
+    try:
+        backends = load_deep_agents_backends_config(backends_path)
+    except Exception as exc:
+        diagnostics.append(
+            _deep_agents_diag(
+                "DEEP_AGENTS_BACKENDS_INVALID",
+                "backends",
+                _DEEP_AGENTS_BACKENDS_CONFIG.as_posix(),
+                f"Repair backends.yaml; validation error type: {type(exc).__name__}.",
+            )
+        )
+    if permissions is not None:
+        for profile_name in permissions.profiles:
+            try:
+                compile_permission_profile(permissions, profile_name)
+            except Exception as exc:
+                diagnostics.append(
+                    _deep_agents_diag(
+                        "DEEP_AGENTS_PERMISSION_PROFILE_UNSAFE",
+                        f"permissions.profiles.{profile_name}",
+                        _DEEP_AGENTS_PERMISSIONS_CONFIG.as_posix(),
+                        (
+                            "Every Deep Agents permission profile must be explicit and "
+                            f"end in deny-all behavior; error type: {type(exc).__name__}."
+                        ),
+                    )
+                )
+    if backends is not None:
+        for route in backends.routes:
+            if any(
+                marker in route.virtual_prefix.lower()
+                for marker in ("hidden", ".env", ".cursor", "src", "tests", "docs")
+            ):
+                diagnostics.append(
+                    _deep_agents_diag(
+                        "DEEP_AGENTS_BACKEND_ROUTE_UNSAFE",
+                        f"backends.routes.{route.route_id}",
+                        _DEEP_AGENTS_BACKENDS_CONFIG.as_posix(),
+                        "Backend routes must expose only bounded virtual paths.",
+                    )
+                )
+    workflow_config_paths = [
+        path
+        for path in config_paths
+        if path.name not in {"permissions.yaml", "backends.yaml"}
+    ]
+    for path in workflow_config_paths:
+        try:
+            workflow = load_deep_agents_workflow_config(path)
+        except Exception as exc:
+            diagnostics.append(
+                _deep_agents_diag(
+                    "DEEP_AGENTS_WORKFLOW_CONFIG_INVALID",
+                    path.relative_to(repo_root).as_posix(),
+                    path.relative_to(repo_root).as_posix(),
+                    (
+                        "Repair Deep Agents workflow config; validation error type: "
+                        f"{type(exc).__name__}."
+                    ),
+                )
+            )
+            continue
+        if workflow.purpose != "base_models":
+            if workflow.supervisor is None:
+                diagnostics.append(
+                    _deep_agents_diag(
+                        "DEEP_AGENTS_SUPERVISOR_MISSING",
+                        "supervisor",
+                        path.relative_to(repo_root).as_posix(),
+                        "Declare an explicit supervisor permission and backend spec.",
+                    )
+                )
+            elif (
+                permissions is not None
+                and workflow.supervisor.permission_profile not in permissions.profiles
+            ):
+                diagnostics.append(
+                    _deep_agents_diag(
+                        "DEEP_AGENTS_PERMISSION_PROFILE_MISSING",
+                        f"supervisor.permission_profile={workflow.supervisor.permission_profile}",
+                        path.relative_to(repo_root).as_posix(),
+                        "Supervisor permission profile must be declared in permissions.yaml.",
+                    )
+                )
+            if permissions is not None:
+                for subagent in workflow.subagents:
+                    if subagent.permission_profile not in permissions.profiles:
+                        diagnostics.append(
+                            _deep_agents_diag(
+                                "DEEP_AGENTS_SUBAGENT_PERMISSION_MISSING",
+                                f"subagents.{subagent.name}.permission_profile",
+                                path.relative_to(repo_root).as_posix(),
+                                "Every subagent permission profile must be explicit.",
+                            )
+                        )
+            for name, tool_config in workflow.tools.items():
+                try:
+                    validate_deep_agents_tool_declaration(name, tool_config)
+                except Exception as exc:
+                    diagnostics.append(
+                        _deep_agents_diag(
+                            "DEEP_AGENTS_TOOL_UNDECLARED",
+                            f"tools.{name}",
+                            path.relative_to(repo_root).as_posix(),
+                            (
+                                "Workflow tools must match the repo-owned typed tool "
+                                f"registry; error type: {type(exc).__name__}."
+                            ),
+                        )
+                    )
+            for step in workflow.workflow.steps:
+                if step.tool not in REGISTERED_DEEP_AGENTS_TOOLS:
+                    diagnostics.append(
+                        _deep_agents_diag(
+                            "DEEP_AGENTS_STEP_TOOL_UNDECLARED",
+                            f"workflow.steps.{step.name}.tool",
+                            path.relative_to(repo_root).as_posix(),
+                            "Workflow steps may reference only declared repo-owned tools.",
+                        )
+                    )
+    _check_langgraph_topology(repo_root, diagnostics=diagnostics)
+
+
+def _check_langgraph_topology(
+    repo_root: Path,
+    *,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    path = repo_root / "langgraph.json"
+    if not path.exists():
+        diagnostics.append(
+            _deep_agents_diag(
+                "DEEP_AGENTS_LANGGRAPH_TOPOLOGY_MISSING",
+                "langgraph.json",
+                "langgraph.json",
+                "Add local synchronous create_deep_agent graph topology registration.",
+            )
+        )
+        return
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        diagnostics.append(
+            _deep_agents_diag(
+                "DEEP_AGENTS_LANGGRAPH_TOPOLOGY_INVALID",
+                "langgraph.json",
+                "langgraph.json",
+                f"Repair langgraph.json; parse error type: {type(exc).__name__}.",
+            )
+        )
+        return
+    if payload.get("execution_mode") != "local_synchronous_create_deep_agent":
+        diagnostics.append(
+            _deep_agents_diag(
+                "DEEP_AGENTS_LANGGRAPH_TOPOLOGY_INVALID",
+                "execution_mode",
+                "langgraph.json",
+                "langgraph.json must record local synchronous create_deep_agent execution.",
+            )
+        )
+    if payload.get("not_a_deployment_server_manifest") is not True:
+        diagnostics.append(
+            _deep_agents_diag(
+                "DEEP_AGENTS_LANGGRAPH_TOPOLOGY_INVALID",
+                "not_a_deployment_server_manifest",
+                "langgraph.json",
+                "langgraph.json must not be treated as a deployment-server manifest.",
+            )
+        )
+    graphs = payload.get("graphs")
+    if not isinstance(graphs, dict) or not graphs:
+        diagnostics.append(
+            _deep_agents_diag(
+                "DEEP_AGENTS_LANGGRAPH_TOPOLOGY_INVALID",
+                "graphs",
+                "langgraph.json",
+                "langgraph.json must list local graph topology registrations.",
+            )
+        )
+
+
+def _check_deep_agents_traces(
+    run_dir: Path | None,
+    *,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    if run_dir is None or not run_dir.exists() or not run_dir.is_dir():
+        return
+    trace_dir = run_dir / "deep_agents" / "traces"
+    if not trace_dir.exists():
+        return
+    for trace_path in sorted(trace_dir.glob("*.json*")):
+        try:
+            lines = trace_path.read_text(encoding="utf-8").splitlines()
+        except OSError as exc:
+            diagnostics.append(
+                _deep_agents_trace_diag(
+                    "DEEP_AGENTS_TRACE_UNREADABLE",
+                    trace_path,
+                    f"Make trace artifact readable; error type: {type(exc).__name__}.",
+                )
+            )
+            continue
+        if not lines:
+            diagnostics.append(
+                _deep_agents_trace_diag(
+                    "DEEP_AGENTS_TRACE_MALFORMED",
+                    trace_path,
+                    "Deep Agents trace files must contain at least one AgentTraceRecord.",
+                )
+            )
+            continue
+        for index, line in enumerate(lines, start=1):
+            try:
+                payload = json.loads(line)
+                AgentTraceRecord.model_validate(payload)
+            except Exception as exc:
+                diagnostics.append(
+                    _deep_agents_trace_diag(
+                        "DEEP_AGENTS_TRACE_MALFORMED",
+                        trace_path,
+                        (
+                            "Repair malformed AgentTraceRecord line "
+                            f"{index}; validation error type: {type(exc).__name__}."
+                        ),
+                    )
+                )
+
+
 def _check_optional_run_dir(
     run_dir: Path | None,
     *,
@@ -1864,6 +2154,43 @@ def _agent_runtime_diag(
         owner="Phase 1 agent runtime compatibility config",
         owning_contract=_DISCOVERY_AGENT_RUNTIME_CONTRACT,
         path_or_command="agent_runtime",
+        hint=hint,
+    )
+
+
+def _deep_agents_diag(
+    code: str,
+    field: str,
+    path_or_command: str,
+    hint: str,
+) -> ContractCheckDiagnostic:
+    return _diagnostic(
+        code=code,
+        severity="error",
+        field=field,
+        producer=path_or_command,
+        consumer="Deep Agents workflow executor and contract preflight",
+        owner="Deep Agents runtime foundation",
+        owning_contract=_DEEP_AGENTS_CONFIG_CONTRACT,
+        path_or_command=path_or_command,
+        hint=hint,
+    )
+
+
+def _deep_agents_trace_diag(
+    code: str,
+    path: Path,
+    hint: str,
+) -> ContractCheckDiagnostic:
+    return _diagnostic(
+        code=code,
+        severity="error",
+        field=_safe_path(path),
+        producer=_safe_path(path),
+        consumer="Deep Agents trace validators and final reports",
+        owner="Deep Agents local trace artifacts",
+        owning_contract=_DEEP_AGENTS_TRACE_CONTRACT,
+        path_or_command=_safe_path(path),
         hint=hint,
     )
 

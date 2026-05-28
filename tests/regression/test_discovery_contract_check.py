@@ -130,6 +130,32 @@ def test_contract_check_reports_shared_constant_owners() -> None:
     assert any(gate["name"] == TS2_PASS_THROUGH_GATE_NAME for gate in raw["gates"])
 
 
+def test_missing_deep_agents_foundation_config_produces_diagnostic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        contract_check,
+        "_DEEP_AGENTS_EXPECTED_CONFIG_PATHS",
+        (Path("configs/discovery/deep_agents/missing.yaml"),),
+    )
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG)
+
+    assert "DEEP_AGENTS_CONFIG_MISSING" in _codes(report)
+    assert report_exit_code(report) == 1
+
+
+def test_malformed_deep_agents_trace_produces_diagnostic(tmp_path: Path) -> None:
+    trace_dir = tmp_path / "deep_agents" / "traces"
+    trace_dir.mkdir(parents=True)
+    (trace_dir / "bad.jsonl").write_text("{}\n", encoding="utf-8")
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG, run_dir=tmp_path)
+
+    assert "DEEP_AGENTS_TRACE_MALFORMED" in _codes(report)
+    assert report_exit_code(report) == 1
+
+
 def test_missing_optional_run_dir_warns_and_exits_zero(tmp_path: Path) -> None:
     missing_run_dir = tmp_path / "not_created"
 

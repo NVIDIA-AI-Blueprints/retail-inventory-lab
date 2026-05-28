@@ -52,7 +52,37 @@ TrainableEvidenceTier = Literal["smoke", "ranking", "promotion"]
 RuntimeSyncPolicy = Literal["cpu_diagnostic", "cuda_required"]
 Ts1ClaimMode = Literal["interface_only", "representation_ranking"]
 BaselineEvidenceTier = Literal["smoke", "ranking", "promotion"]
-AgentRuntimeName = Literal["nat_legacy"]
+AgentRuntimeName = Literal["nat_legacy", "deep_agents"]
+DeepAgentsEndpointClass = Literal["nvidia_inference_api", "nim", "openai_compatible"]
+DeepAgentsStructuredOutputMode = Literal["guided_json", "json_schema"]
+DeepAgentsProviderPackage = Literal["langchain-nvidia-ai-endpoints", "langchain-openai"]
+DeepAgentsProviderClass = Literal["ChatNVIDIA", "ChatOpenAI"]
+DeepAgentsStructuredOutputStrategy = Literal["nvidia_guided_json", "json_schema"]
+DeepAgentsWorkflowPurpose = Literal[
+    "base_models",
+    "suggest",
+    "plan_candidates",
+    "implement_candidate",
+    "analyze",
+    "promote",
+    "discovery_loop",
+]
+DeepAgentsWorkflowKind = Literal["model_profiles", "sequential", "loop"]
+DeepAgentsTelemetryMode = Literal["metadata_only", "disabled"]
+
+_DEEP_AGENTS_PROVIDER_MAP: dict[
+    DeepAgentsEndpointClass, tuple[DeepAgentsProviderPackage, DeepAgentsProviderClass]
+] = {
+    "nvidia_inference_api": ("langchain-nvidia-ai-endpoints", "ChatNVIDIA"),
+    "nim": ("langchain-nvidia-ai-endpoints", "ChatNVIDIA"),
+    "openai_compatible": ("langchain-openai", "ChatOpenAI"),
+}
+_DEEP_AGENTS_STRUCTURED_OUTPUT_MAP: dict[
+    DeepAgentsStructuredOutputMode, DeepAgentsStructuredOutputStrategy
+] = {
+    "guided_json": "nvidia_guided_json",
+    "json_schema": "json_schema",
+}
 
 _PROMOTION_PERMISSION_FIELDS = (
     "allow_hidden_promotion_gates",
@@ -903,7 +933,7 @@ class AgentRuntimeConfig(BaseModel):
     runtime: AgentRuntimeName = "nat_legacy"
     workflow: AgentWorkflowConfig = Field(default_factory=AgentWorkflowConfig)
     permissions: list[str] = Field(default_factory=lambda: ["read_artifacts", "write_trace"])
-    legacy_compatibility_adapter: Literal["nat"] = "nat"
+    legacy_compatibility_adapter: Literal["nat"] | None = "nat"
 
     @field_validator("permissions")
     @classmethod
@@ -913,6 +943,14 @@ class AgentRuntimeConfig(BaseModel):
             field_label="agent_runtime.permissions",
             forbidden_label="agent runtime",
         )
+
+    @model_validator(mode="after")
+    def adapter_matches_runtime(self) -> AgentRuntimeConfig:
+        if self.runtime == "nat_legacy" and self.legacy_compatibility_adapter != "nat":
+            raise ValueError("nat_legacy agent runtime requires legacy_compatibility_adapter: nat")
+        if self.runtime == "deep_agents" and self.legacy_compatibility_adapter is not None:
+            raise ValueError("deep_agents agent runtime must not use a legacy NAT adapter")
+        return self
 
     @classmethod
     def from_nat_config(cls, nat: DiscoveryNatConfig) -> AgentRuntimeConfig:
@@ -925,6 +963,327 @@ class AgentRuntimeConfig(BaseModel):
             permissions=list(nat.permissions),
             legacy_compatibility_adapter="nat",
         )
+
+
+class DeepAgentsModelProfileConfig(BaseModel):
+    """LangChain model profile used by repo-owned Deep Agents workflows.
+
+    The model name remains config-owned. Provider selection is derived from the
+    validated endpoint class so runtime adapters do not hide routing decisions.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_name: str
+    endpoint_class: DeepAgentsEndpointClass
+    endpoint_url: str | None = None
+    credential_env: str | None = None
+    timeout_sec: float = 60.0
+    retries: int = 1
+    temperature: float | None = None
+    max_tokens: int | None = None
+    structured_output: DeepAgentsStructuredOutputMode = "json_schema"
+    provider_package: DeepAgentsProviderPackage | None = None
+    provider_class: DeepAgentsProviderClass | None = None
+    structured_output_strategy: DeepAgentsStructuredOutputStrategy | None = None
+
+    @field_validator("model_name")
+    @classmethod
+    def model_name_not_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("model_name must not be empty")
+        return value
+
+    @field_validator("credential_env")
+    @classmethod
+    def credential_env_is_a_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("credential_env must not be empty when set")
+        lowered = cleaned.lower()
+        if lowered.startswith(("sk-", "nvapi-")) or " " in cleaned or "=" in cleaned:
+            raise ValueError("credential_env must name an environment variable, not a secret")
+        return cleaned
+
+    @field_validator("timeout_sec")
+    @classmethod
+    def timeout_positive(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError("timeout_sec must be positive")
+        return value
+
+    @field_validator("retries")
+    @classmethod
+    def retries_non_negative(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("retries must be non-negative")
+        return value
+
+    @field_validator("temperature")
+    @classmethod
+    def temperature_positive_when_set(cls, value: float | None) -> float | None:
+        if value is not None and value <= 0:
+            raise ValueError("temperature must be positive when configured")
+        return value
+
+    @field_validator("max_tokens")
+    @classmethod
+    def max_tokens_positive_when_set(cls, value: int | None) -> int | None:
+        if value is not None and value <= 0:
+            raise ValueError("max_tokens must be positive when configured")
+        return value
+
+    @model_validator(mode="after")
+    def provider_and_structured_output_are_explicit(self) -> DeepAgentsModelProfileConfig:
+        expected_package, expected_class = _DEEP_AGENTS_PROVIDER_MAP[self.endpoint_class]
+        if self.provider_package is None:
+            self.provider_package = expected_package
+        if self.provider_class is None:
+            self.provider_class = expected_class
+        if self.provider_package != expected_package or self.provider_class != expected_class:
+            raise ValueError(
+                "Deep Agents provider must match endpoint_class mapping: "
+                f"{self.endpoint_class} -> {expected_package}/{expected_class}"
+            )
+        expected_strategy = _DEEP_AGENTS_STRUCTURED_OUTPUT_MAP[self.structured_output]
+        if self.structured_output_strategy is None:
+            self.structured_output_strategy = expected_strategy
+        if self.structured_output_strategy != expected_strategy:
+            raise ValueError(
+                "Deep Agents structured_output_strategy must match structured_output "
+                f"mapping: {self.structured_output} -> {expected_strategy}"
+            )
+        if self.structured_output == "guided_json" and self.endpoint_class not in {
+            "nvidia_inference_api",
+            "nim",
+        }:
+            raise ValueError("guided_json structured_output requires nvidia_inference_api or nim")
+        return self
+
+
+class DeepAgentsToolConfig(BaseModel):
+    """Artifact-bounded custom tool declaration for Deep Agents."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    description: str
+    permissions: list[str]
+    input_model: str
+    output_model: str
+    input_artifact_kinds: list[str] = Field(default_factory=list)
+    output_artifact_kinds: list[str] = Field(default_factory=list)
+
+    @field_validator("description", "input_model", "output_model")
+    @classmethod
+    def text_fields_not_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Deep Agents tool text fields must not be empty")
+        return value
+
+    @field_validator("permissions")
+    @classmethod
+    def permissions_fail_closed(cls, value: list[str]) -> list[str]:
+        return _validate_agent_orchestration_permissions(
+            value,
+            field_label="deep_agents.tool.permissions",
+            forbidden_label="Deep Agents tool",
+        )
+
+
+class DeepAgentsSubAgentConfig(BaseModel):
+    """Explicit subagent declaration for synchronous Deep Agents execution."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    description: str
+    llm: str
+    permission_profile: str
+    tools: list[str]
+    backend_routes: list[str]
+    system_prompt: str
+    response_model: str | None = None
+
+    @field_validator(
+        "name",
+        "description",
+        "llm",
+        "permission_profile",
+        "system_prompt",
+    )
+    @classmethod
+    def text_fields_not_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Deep Agents subagent text fields must not be empty")
+        return value
+
+    @field_validator("tools", "backend_routes")
+    @classmethod
+    def list_fields_not_empty(cls, value: list[str]) -> list[str]:
+        if not value or any(not item.strip() for item in value):
+            raise ValueError("Deep Agents subagent lists must not be empty")
+        if len(set(value)) != len(value):
+            raise ValueError("Deep Agents subagent lists must be unique")
+        return value
+
+
+class DeepAgentsSupervisorConfig(BaseModel):
+    """Top-level Deep Agents supervisor declaration."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: str
+    llm: str
+    permission_profile: str
+    tools: list[str]
+    backend_routes: list[str]
+    system_prompt: str
+
+    @field_validator("role", "llm", "permission_profile", "system_prompt")
+    @classmethod
+    def text_fields_not_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Deep Agents supervisor text fields must not be empty")
+        return value
+
+    @field_validator("tools", "backend_routes")
+    @classmethod
+    def list_fields_explicit(cls, value: list[str]) -> list[str]:
+        if not value or any(not item.strip() for item in value):
+            raise ValueError("Deep Agents supervisor lists must not be empty")
+        if len(set(value)) != len(value):
+            raise ValueError("Deep Agents supervisor lists must be unique")
+        return value
+
+
+class DeepAgentsWorkflowStepConfig(BaseModel):
+    """One config-owned Deep Agents workflow step."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    agent_role: str
+    tool: str
+    llm: str | None = None
+    input_artifacts: list[str] = Field(default_factory=list)
+    output_artifacts: list[str] = Field(default_factory=list)
+
+    @field_validator("name", "agent_role", "tool")
+    @classmethod
+    def text_fields_not_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Deep Agents workflow step text fields must not be empty")
+        return value
+
+
+class DeepAgentsWorkflowGraphConfig(BaseModel):
+    """Local graph topology metadata for synchronous create_deep_agent execution."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: DeepAgentsWorkflowKind = "sequential"
+    graph_id: str
+    steps: list[DeepAgentsWorkflowStepConfig] = Field(default_factory=list)
+
+    @field_validator("graph_id")
+    @classmethod
+    def graph_id_not_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Deep Agents graph_id must not be empty")
+        return value
+
+
+class DeepAgentsWorkflowConfig(BaseModel):
+    """Validated Deep Agents workflow config.
+
+    These configs select agent orchestration, tools, permissions, backends, and
+    trace locations only. They do not define simulator, evaluator, rollout,
+    seed, reward, cost, KPI, graph, or ranking semantics.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    name: str
+    phase: int
+    purpose: DeepAgentsWorkflowPurpose
+    required_agents: list[str] = Field(default_factory=list)
+    llms: dict[str, DeepAgentsModelProfileConfig] = Field(default_factory=dict)
+    tools: dict[str, DeepAgentsToolConfig] = Field(default_factory=dict)
+    supervisor: DeepAgentsSupervisorConfig | None = None
+    subagents: list[DeepAgentsSubAgentConfig] = Field(default_factory=list)
+    workflow: DeepAgentsWorkflowGraphConfig
+    input_artifacts: list[str] = Field(default_factory=list)
+    output_artifacts: list[str] = Field(default_factory=list)
+    trace_dir: Path = Path("deep_agents/traces")
+    permissions_config: Path = Path("configs/discovery/deep_agents/permissions.yaml")
+    backends_config: Path = Path("configs/discovery/deep_agents/backends.yaml")
+    telemetry_mode: DeepAgentsTelemetryMode = "metadata_only"
+    fail_closed: Literal[True] = True
+    general: dict[str, Any] = Field(default_factory=dict)
+    eval: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("name")
+    @classmethod
+    def name_not_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Deep Agents workflow name must not be empty")
+        return value
+
+    @field_validator("trace_dir", "permissions_config", "backends_config")
+    @classmethod
+    def paths_are_relative(cls, value: Path) -> Path:
+        if value.is_absolute() or ".." in value.parts:
+            raise ValueError("Deep Agents config paths must be relative without traversal")
+        return value
+
+    @model_validator(mode="after")
+    def workflow_references_are_valid(self) -> DeepAgentsWorkflowConfig:
+        if self.phase != 2:
+            raise ValueError("Deep Agents foundation configs must declare phase: 2")
+        if self.purpose == "base_models":
+            if self.workflow.steps:
+                raise ValueError("base_models config must not declare workflow steps")
+            if self.supervisor is not None or self.subagents:
+                raise ValueError("base_models config must not declare agents")
+            return self
+        if self.supervisor is None:
+            raise ValueError("Deep Agents workflow configs must declare supervisor")
+        if not self.required_agents:
+            raise ValueError("Deep Agents workflow configs must declare required_agents")
+        if not self.tools:
+            raise ValueError("Deep Agents workflow configs must declare tools")
+        if not self.workflow.steps:
+            raise ValueError("Deep Agents workflow configs must declare workflow steps")
+        if not self.input_artifacts:
+            raise ValueError("Deep Agents workflow configs must declare input_artifacts")
+        if "agent_trace" not in self.output_artifacts:
+            raise ValueError("Deep Agents workflow output_artifacts must include agent_trace")
+        if self.supervisor.llm not in self.llms:
+            raise ValueError(f"supervisor references unknown llm: {self.supervisor.llm}")
+        tool_names = set(self.tools)
+        if missing := sorted(set(self.supervisor.tools) - tool_names):
+            raise ValueError(f"supervisor references unknown tool(s): {missing}")
+        subagent_by_name = {subagent.name: subagent for subagent in self.subagents}
+        missing_agents = sorted(set(self.required_agents) - set(subagent_by_name))
+        if missing_agents:
+            raise ValueError(f"workflow missing explicit subagent role(s): {missing_agents}")
+        for subagent in self.subagents:
+            if subagent.llm not in self.llms:
+                raise ValueError(f"subagent {subagent.name} references unknown llm: {subagent.llm}")
+            if missing := sorted(set(subagent.tools) - tool_names):
+                raise ValueError(f"subagent {subagent.name} references unknown tool(s): {missing}")
+        allowed_roles = set(subagent_by_name) | {self.supervisor.role}
+        for step in self.workflow.steps:
+            if step.tool not in self.tools:
+                raise ValueError(f"workflow step references unknown tool: {step.tool}")
+            if step.llm is not None and step.llm not in self.llms:
+                raise ValueError(f"workflow step references unknown llm: {step.llm}")
+            if step.agent_role not in allowed_roles:
+                raise ValueError(f"workflow step references unknown agent_role: {step.agent_role}")
+        return self
 
 
 class DiscoveryNatConfig(BaseModel):
@@ -1223,6 +1582,21 @@ __all__ = [
     "CandidateFamily",
     "CandidateImplementationMechanism",
     "CandidateVisibleSplit",
+    "DeepAgentsEndpointClass",
+    "DeepAgentsModelProfileConfig",
+    "DeepAgentsProviderClass",
+    "DeepAgentsProviderPackage",
+    "DeepAgentsStructuredOutputMode",
+    "DeepAgentsStructuredOutputStrategy",
+    "DeepAgentsSubAgentConfig",
+    "DeepAgentsSupervisorConfig",
+    "DeepAgentsTelemetryMode",
+    "DeepAgentsToolConfig",
+    "DeepAgentsWorkflowConfig",
+    "DeepAgentsWorkflowGraphConfig",
+    "DeepAgentsWorkflowKind",
+    "DeepAgentsWorkflowPurpose",
+    "DeepAgentsWorkflowStepConfig",
     "DiscoveryAutomationConfig",
     "DiscoveryBaselineEvidenceConfig",
     "DiscoveryCandidateConfig",

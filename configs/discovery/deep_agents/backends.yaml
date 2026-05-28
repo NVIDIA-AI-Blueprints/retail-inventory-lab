@@ -1,0 +1,58 @@
+schema_version: 1
+default_backend: state
+allow_unmatched_paths: false
+routes:
+  - route_id: context
+    virtual_prefix: /context/
+    backend: filesystem
+    mode: read_only
+    root: context
+    max_bytes: 65536
+    allowed_read_globs: ["*.json", "**/*.json"]
+    allowed_write_paths: []
+  - route_id: evidence
+    virtual_prefix: /evidence/
+    backend: filesystem
+    mode: read_only
+    root: evidence
+    max_bytes: 98304
+    allowed_read_globs: ["*.json", "**/*.json", "*.md", "**/*.md"]
+    allowed_write_paths: []
+  - route_id: task
+    virtual_prefix: /task/
+    backend: filesystem
+    mode: read_only
+    root: task
+    max_bytes: 65536
+    allowed_read_globs: ["prompt.md", "task_packet.json", "candidate_metadata_template.json"]
+    allowed_write_paths: []
+  - route_id: workspace
+    virtual_prefix: /workspace/
+    backend: filesystem
+    mode: write_once
+    root: deep_agents/workspace
+    max_bytes: 65536
+    allowed_read_globs: ["candidate.py", "candidate_metadata.json", "notes.md"]
+    allowed_write_paths:
+      - candidate.py
+      - candidate_metadata.json
+      - notes.md
+  - route_id: memories
+    virtual_prefix: /memories/
+    backend: filesystem
+    mode: read_only
+    root: memories
+    max_bytes: 65536
+    allowed_read_globs: ["*.json", "*.md", "**/*.json", "**/*.md"]
+    allowed_write_paths: []
+  - route_id: scratch
+    virtual_prefix: /scratch/
+    backend: state
+    mode: read_write
+    root: null
+    max_bytes: 32768
+    allowed_read_globs: ["*.md", "*.json"]
+    allowed_write_paths:
+      - notes.md
+      - plan.md
+      - todo.json

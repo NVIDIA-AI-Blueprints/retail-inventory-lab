@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 2 - Deep Agents Runtime Foundation
+**Current Phase:** Phase 3 - Deep Agents Suggest And Analyze Pilot
 
 **Status:** pending
 
-**Next Phase:** Phase 3 - Deep Agents Suggest And Analyze Pilot
+**Next Phase:** Phase 4 - Deep Agents Planning And Task Packets
 
 **Approval Gate:** Pending parent coordinator checkpoint and assignment. Do not
-start this phase from a Phase 1 sub-agent closeout.
+start this phase from a Phase 2 sub-agent closeout.
 
 This roadmap supersedes the completed NAT/OpenCode hot-path contract roadmap.
 Completed work from the previous plan is intentionally not retained as active
@@ -573,7 +573,7 @@ git diff --check -- src/inventory_lab/config/discovery.py src/inventory_lab/disc
 deny-by-default permissions, backend routes, typed tools, and local trace
 artifacts.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 

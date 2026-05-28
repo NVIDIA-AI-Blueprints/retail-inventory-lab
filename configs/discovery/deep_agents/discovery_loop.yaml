@@ -1,0 +1,279 @@
+schema_version: 1
+name: discovery_deep_agents_loop
+phase: 2
+purpose: discovery_loop
+required_agents:
+  - baseline_steward
+  - hypothesis_agent
+  - selector_agent
+  - prompt_agent
+  - coding_task_packet_agent
+  - code_review_agent
+  - evaluation_orchestrator
+  - analysis_agent
+llms:
+  steward:
+    model_name: nvidia/nvidia/Nemotron-3-Nano-30B-A3B
+    endpoint_class: nvidia_inference_api
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 60
+    retries: 1
+    structured_output: guided_json
+    provider_package: langchain-nvidia-ai-endpoints
+    provider_class: ChatNVIDIA
+    structured_output_strategy: nvidia_guided_json
+  selector:
+    model_name: nvidia/nvidia/nemotron-3-super-v3
+    endpoint_class: nvidia_inference_api
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 240
+    retries: 1
+    structured_output: guided_json
+    provider_package: langchain-nvidia-ai-endpoints
+    provider_class: ChatNVIDIA
+    structured_output_strategy: nvidia_guided_json
+  prompt_agent:
+    model_name: nvidia/nvidia/nemotron-3-super-v3
+    endpoint_class: nvidia_inference_api
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 240
+    retries: 1
+    structured_output: guided_json
+    provider_package: langchain-nvidia-ai-endpoints
+    provider_class: ChatNVIDIA
+    structured_output_strategy: nvidia_guided_json
+  coding_task_packet_agent:
+    model_name: nvidia/nvidia/nemotron-3-super-v3
+    endpoint_class: nvidia_inference_api
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 240
+    retries: 1
+    structured_output: guided_json
+    provider_package: langchain-nvidia-ai-endpoints
+    provider_class: ChatNVIDIA
+    structured_output_strategy: nvidia_guided_json
+  code_review_agent:
+    model_name: openai/openai/gpt-5.5
+    endpoint_class: openai_compatible
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 120
+    retries: 1
+    structured_output: json_schema
+    provider_package: langchain-openai
+    provider_class: ChatOpenAI
+    structured_output_strategy: json_schema
+  analysis_agent:
+    model_name: nvidia/nvidia/nemotron-3-super-v3
+    endpoint_class: nvidia_inference_api
+    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    credential_env: inf_key
+    timeout_sec: 240
+    retries: 1
+    structured_output: guided_json
+    provider_package: langchain-nvidia-ai-endpoints
+    provider_class: ChatNVIDIA
+    structured_output_strategy: nvidia_guided_json
+tools:
+  read_redacted_artifacts:
+    description: Read search-visible artifacts and bounded context packs.
+    permissions: [read_artifacts]
+    input_model: DeepAgentsReadRedactedArtifactsInput
+    output_model: DeepAgentsRedactedArtifactsOutput
+    input_artifact_kinds: [baseline_evidence_pack, context_pack, selector_decision]
+    output_artifact_kinds: [redacted_artifact_summary]
+  write_idea_record:
+    description: Materialize strict inventory-control MDP policy proposals into seed-redacted idea workflow artifacts.
+    permissions: [write_artifacts, write_ideas, write_trace]
+    input_model: DeepAgentsWorkflowArtifactInput
+    output_model: DeepAgentsWorkflowArtifactOutput
+    input_artifact_kinds: [redacted_artifact_summary]
+    output_artifact_kinds: [idea_record, agent_trace]
+  select_hypotheses:
+    description: Write selector decisions from explicit artifacts.
+    permissions: [write_artifacts, write_selector_decisions, write_trace]
+    input_model: DeepAgentsWorkflowArtifactInput
+    output_model: DeepAgentsWorkflowArtifactOutput
+    input_artifact_kinds: [redacted_artifact_summary, idea_record]
+    output_artifact_kinds: [selector_decision, agent_trace]
+  write_prompt_artifact:
+    description: Write seed-redacted prompt artifacts for selected ideas.
+    permissions: [write_artifacts, write_prompts, write_trace]
+    input_model: DeepAgentsWorkflowArtifactInput
+    output_model: DeepAgentsWorkflowArtifactOutput
+    input_artifact_kinds: [selector_decision, context_pack, redacted_artifact_summary]
+    output_artifact_kinds: [prompt, agent_trace]
+  write_task_packet:
+    description: Write CodingTaskPacket workflow artifacts from selected ideas and prompts.
+    permissions: [write_artifacts, write_task_packets, write_trace]
+    input_model: DeepAgentsWorkflowArtifactInput
+    output_model: DeepAgentsWorkflowArtifactOutput
+    input_artifact_kinds: [selector_decision, context_pack, prompt]
+    output_artifact_kinds: [coding_task_packet, agent_trace]
+  write_review_record:
+    description: Write code review workflow artifacts before evaluator execution.
+    permissions: [write_artifacts, write_reviews, write_trace]
+    input_model: DeepAgentsWorkflowArtifactInput
+    output_model: DeepAgentsWorkflowArtifactOutput
+    input_artifact_kinds: [candidate_record, coding_task_packet]
+    output_artifact_kinds: [review_record, agent_trace]
+  schedule_evaluation_command:
+    description: Record evaluator command intent; evaluator remains the scoring authority.
+    permissions: [schedule_evaluation, write_trace]
+    input_model: DeepAgentsWorkflowArtifactInput
+    output_model: DeepAgentsWorkflowArtifactOutput
+    input_artifact_kinds: [selector_decision, candidate_record]
+    output_artifact_kinds: [command_intent, agent_trace]
+  write_analysis_report:
+    description: Draft analysis artifacts that cite simulator-backed evidence only.
+    permissions: [write_artifacts, write_analysis, write_trace]
+    input_model: DeepAgentsWorkflowArtifactInput
+    output_model: DeepAgentsWorkflowArtifactOutput
+    input_artifact_kinds: [analysis_evidence_pack]
+    output_artifact_kinds: [analysis_report, agent_trace]
+supervisor:
+  role: discovery_supervisor
+  llm: selector
+  permission_profile: supervisor_discovery
+  tools:
+    - read_redacted_artifacts
+    - write_idea_record
+    - select_hypotheses
+    - write_prompt_artifact
+    - write_task_packet
+    - write_review_record
+    - schedule_evaluation_command
+    - write_analysis_report
+  backend_routes: [context, evidence, task, memories, scratch]
+  system_prompt: >
+    Run the local synchronous Deep Agents discovery loop through typed tools and
+    bounded backend routes only. The simulator, evaluator, seeds, graph, costs,
+    rewards, KPIs, rollout, baselines, and final ranking remain repo-owned.
+subagents:
+  - name: baseline_steward
+    description: Gather bounded baseline and loop context.
+    llm: steward
+    permission_profile: baseline_steward
+    tools: [read_redacted_artifacts]
+    backend_routes: [context, evidence, scratch]
+    system_prompt: Read bounded context and evidence only.
+  - name: hypothesis_agent
+    description: Propose candidate-local policy ideas.
+    llm: selector
+    permission_profile: hypothesis_agent
+    tools: [write_idea_record]
+    backend_routes: [context, evidence, scratch]
+    system_prompt: Propose candidate-local policy ideas without semantic drift.
+  - name: selector_agent
+    description: Select hypotheses from artifact-backed evidence.
+    llm: selector
+    permission_profile: selector_agent
+    tools: [select_hypotheses]
+    backend_routes: [context, evidence, scratch]
+    system_prompt: Select explicit artifact IDs only.
+  - name: prompt_agent
+    description: Write candidate-local prompt artifacts.
+    llm: prompt_agent
+    permission_profile: prompt_agent
+    tools: [write_prompt_artifact]
+    backend_routes: [context, evidence, task, scratch]
+    system_prompt: Preserve evaluator and candidate boundaries.
+  - name: coding_task_packet_agent
+    description: Write coding task packets from selected ideas and prompts.
+    llm: coding_task_packet_agent
+    permission_profile: coding_task_packet_agent
+    tools: [write_task_packet]
+    backend_routes: [context, task, scratch]
+    system_prompt: Author proposal fields only.
+  - name: code_review_agent
+    description: Write review artifacts from accepted candidate snapshots.
+    llm: code_review_agent
+    permission_profile: code_review_agent
+    tools: [write_review_record]
+    backend_routes: [task, workspace, evidence, scratch]
+    system_prompt: Review candidate-local outputs without mutating them.
+  - name: evaluation_orchestrator
+    description: Record evaluator command intent without running shell commands.
+    llm: steward
+    permission_profile: evaluation_orchestrator
+    tools: [schedule_evaluation_command]
+    backend_routes: [context, evidence, task, scratch]
+    system_prompt: Record intent only; evaluator execution is repo-owned.
+  - name: analysis_agent
+    description: Draft analysis from redacted evidence.
+    llm: analysis_agent
+    permission_profile: analysis_agent
+    tools: [write_analysis_report]
+    backend_routes: [context, evidence, scratch]
+    system_prompt: Cite simulator-backed artifacts only.
+workflow:
+  kind: loop
+  graph_id: discovery_deep_agents_loop
+  steps:
+    - name: gather_loop_context
+      agent_role: baseline_steward
+      tool: read_redacted_artifacts
+      llm: steward
+      input_artifacts: [baseline_evidence_pack, context_pack, selector_decision]
+      output_artifacts: [redacted_artifact_summary]
+    - name: propose_ideas
+      agent_role: hypothesis_agent
+      tool: write_idea_record
+      llm: selector
+      input_artifacts: [redacted_artifact_summary]
+      output_artifacts: [idea_record, agent_trace]
+    - name: select_candidate_plan
+      agent_role: selector_agent
+      tool: select_hypotheses
+      llm: selector
+      input_artifacts: [redacted_artifact_summary, idea_record]
+      output_artifacts: [selector_decision, agent_trace]
+    - name: write_candidate_prompt
+      agent_role: prompt_agent
+      tool: write_prompt_artifact
+      llm: prompt_agent
+      input_artifacts: [selector_decision, context_pack, redacted_artifact_summary]
+      output_artifacts: [prompt, agent_trace]
+    - name: write_coding_task_packet
+      agent_role: coding_task_packet_agent
+      tool: write_task_packet
+      llm: coding_task_packet_agent
+      input_artifacts: [selector_decision, context_pack, prompt]
+      output_artifacts: [coding_task_packet, agent_trace]
+    - name: review_candidate_code
+      agent_role: code_review_agent
+      tool: write_review_record
+      llm: code_review_agent
+      input_artifacts: [candidate_record, coding_task_packet]
+      output_artifacts: [review_record, agent_trace]
+    - name: schedule_candidate_evaluation
+      agent_role: evaluation_orchestrator
+      tool: schedule_evaluation_command
+      llm: steward
+      input_artifacts: [selector_decision, candidate_record]
+      output_artifacts: [command_intent, agent_trace]
+    - name: draft_candidate_analysis
+      agent_role: analysis_agent
+      tool: write_analysis_report
+      llm: analysis_agent
+      input_artifacts: [analysis_evidence_pack]
+      output_artifacts: [analysis_report, agent_trace]
+input_artifacts: [baseline_evidence_pack, context_pack, selector_decision, analysis_evidence_pack]
+output_artifacts:
+  - idea_record
+  - selector_decision
+  - prompt
+  - coding_task_packet
+  - review_record
+  - command_intent
+  - analysis_report
+  - agent_trace
+trace_dir: deep_agents/traces
+permissions_config: configs/discovery/deep_agents/permissions.yaml
+backends_config: configs/discovery/deep_agents/backends.yaml
+telemetry_mode: metadata_only
+fail_closed: true

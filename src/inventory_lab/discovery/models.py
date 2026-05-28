@@ -138,8 +138,9 @@ NatEndpointClass = Literal[
 ]
 NatTraceStatus = Literal["disabled", "fallback", "planned", "succeeded", "failed"]
 NatRedactionStatus = Literal["passed", "failed", "not_scanned"]
-AgentRuntimeName = Literal["nat_legacy"]
+AgentRuntimeName = Literal["nat_legacy", "deep_agents"]
 AgentTraceStatus = Literal["disabled", "fallback", "planned", "succeeded", "failed"]
+AgentTraceCompatibility = Literal["legacy_nat_adapter", "native_deep_agents"]
 HumanDecision = Literal["accepted", "rejected"]
 OpenCodeRunStatus = Literal["succeeded", "failed", "timeout", "rejected"]
 RuntimeSyncPolicy = Literal["cpu_diagnostic", "cuda_required"]
@@ -2501,8 +2502,9 @@ class AgentTraceRecord(BaseModel):
     response_hash: str
     tool_call_hash: str
     redaction_status: NatRedactionStatus
+    tool_calls: list[dict[str, Any]] = Field(default_factory=list)
     telemetry: dict[str, Any] = Field(default_factory=dict)
-    runtime_compatibility: Literal["legacy_nat_adapter"] = "legacy_nat_adapter"
+    runtime_compatibility: AgentTraceCompatibility = "legacy_nat_adapter"
     legacy_trace_id: str | None = None
     legacy_function_name: str | None = None
     legacy_proposed_command_or_task: str | None = None
@@ -2532,6 +2534,14 @@ class AgentTraceRecord(BaseModel):
             response_hash=trace.response_hash,
             tool_call_hash=digest,
             redaction_status=trace.redaction_status,
+            tool_calls=[
+                {
+                    "tool_name": trace.function_name,
+                    "input_artifact_ids": list(trace.input_artifact_ids),
+                    "output_artifact_ids": list(trace.output_artifact_ids),
+                    "status": trace.status,
+                }
+            ],
             telemetry=dict(trace.telemetry),
             runtime_compatibility="legacy_nat_adapter",
             legacy_trace_id=trace.trace_id,
@@ -2589,6 +2599,13 @@ class AgentTraceRecord(BaseModel):
                 )
             _non_empty_text(self.legacy_function_name)
             _non_empty_text(self.legacy_proposed_command_or_task)
+        if self.agent_runtime == "deep_agents":
+            if self.runtime_compatibility != "native_deep_agents":
+                raise ValueError("deep_agents traces must use native_deep_agents compatibility")
+            if not self.backend_routes_hash:
+                raise ValueError("deep_agents traces require backend_routes_hash")
+            if not self.tool_calls:
+                raise ValueError("deep_agents traces require at least one tool call")
         return self
 
 
@@ -2793,6 +2810,7 @@ class ChampionPromotionArtifact(BaseModel):
 
 __all__ = [
     "AgentRuntimeName",
+    "AgentTraceCompatibility",
     "AgentTraceRecord",
     "AgentTraceStatus",
     "AnalysisReport",
