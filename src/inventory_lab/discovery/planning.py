@@ -8,6 +8,11 @@ from typing import Any
 
 from inventory_lab.config.discovery import DiscoveryContextBudgetConfig
 
+from .agent_runtime import (
+    AgentWorkflowExecutionResult,
+    AgentWorkflowExecutorProtocol,
+    resolve_agent_workflow_config_path,
+)
 from .artifacts import DiscoveryArtifactStore, read_json_artifact
 from .combination import (
     IdeaCombinationPlan,
@@ -22,11 +27,7 @@ from .evaluator import load_discovery_config, load_seed_bundle
 from .evidence_memory import CandidateEvidenceMemory, CandidateEvidencePackBuildResult
 from .ideas import IdeaCatalog, IdeaCatalogEntry, IdeaCatalogSelection
 from .models import CodingTaskPacket, DiscoveryContextPack, IdeaRecord, SelectorDecision
-from .nat_runner import (
-    NatWorkflowExecutionResult,
-    NatWorkflowExecutor,
-    NatWorkflowExecutorProtocol,
-)
+from .nat_runner import NatWorkflowExecutor
 from .runner import CandidateStore
 from .selector import load_latest_selector_decision
 from .task_packets import TaskPacketArtifactBundle
@@ -34,7 +35,7 @@ from .task_packets import TaskPacketArtifactBundle
 
 @dataclass(frozen=True)
 class DiscoveryPlanCandidatesResult:
-    """Returned by ``discover-plan-candidates`` after mandatory NAT planning."""
+    """Returned by ``discover-plan-candidates`` after agent workflow planning."""
 
     run_dir: Path
     ideas: list[IdeaRecord]
@@ -43,7 +44,7 @@ class DiscoveryPlanCandidatesResult:
     combination_plan: IdeaCombinationPlan | None
     combination_plan_path: Path | None
     task_packet_bundle: TaskPacketArtifactBundle | None
-    nat_result: NatWorkflowExecutionResult
+    agent_result: AgentWorkflowExecutionResult
     interactive_selection_path: Path | None = None
     idea_catalog_budget_report: dict[str, Any] | None = None
     candidate_evidence_pack_path: Path | None = None
@@ -54,6 +55,11 @@ class DiscoveryPlanCandidatesResult:
     context_pack_id: str | None = None
     context_pack_hash: str | None = None
     context_pack_budget_report: dict[str, Any] | None = None
+
+    @property
+    def nat_result(self) -> AgentWorkflowExecutionResult:
+        """Legacy NAT result compatibility accessor."""
+        return self.agent_result
 
 
 def run_discover_plan_candidates(
@@ -67,10 +73,12 @@ def run_discover_plan_candidates(
     user_preference_tags: list[str] | None = None,
     baseline_pack: Path | None = None,
     interactive: bool = False,
+    agent_workflow_config: Path | None = None,
+    agent_executor: AgentWorkflowExecutorProtocol | None = None,
     nat_workflow_config: Path | None = None,
-    nat_executor: NatWorkflowExecutorProtocol | None = None,
+    nat_executor: AgentWorkflowExecutorProtocol | None = None,
 ) -> DiscoveryPlanCandidatesResult:
-    """Run NAT and read selector, prompt, and task-packet artifacts."""
+    """Run the agent workflow and read selector, prompt, and task-packet artifacts."""
     if idea_budget <= 0 or candidate_budget <= 0:
         raise ValueError("idea_budget and candidate_budget must be positive")
 
@@ -98,9 +106,20 @@ def run_discover_plan_candidates(
         hidden_seed_ids=hidden_seed_ids,
     )
     input_artifact_ids = _input_artifact_ids(context_pack)
-    executor = nat_executor or NatWorkflowExecutor()
-    nat_result = executor.run(
-        nat_workflow_config or Path("configs/discovery/nat/plan_candidates.yaml"),
+    executors_conflict = (
+        agent_executor is not None
+        and nat_executor is not None
+        and agent_executor is not nat_executor
+    )
+    if executors_conflict:
+        raise ValueError("agent_executor and nat_executor must refer to the same executor")
+    executor = agent_executor or nat_executor or NatWorkflowExecutor()
+    workflow_config = resolve_agent_workflow_config_path(
+        agent_workflow_config,
+        nat_workflow_config,
+    ) or Path("configs/discovery/nat/plan_candidates.yaml")
+    agent_result = executor.run(
+        workflow_config,
         run_dir=run_dir,
         input_artifact_ids=input_artifact_ids or [str(discovery_config_path)],
         output_artifact_ids=[
@@ -128,7 +147,7 @@ def run_discover_plan_candidates(
             "context_pack_budget_report": context_pack.budget_report,
         },
     )
-    _validate_nat_context_pack_citations(nat_result, context_pack)
+    _validate_nat_context_pack_citations(agent_result, context_pack)
     decision = _require_nat_selector_decision(run_dir)
     selected_entries = _hydrate_selected_idea_entries(
         run_dir,
@@ -162,7 +181,7 @@ def run_discover_plan_candidates(
         task_packet_bundle=task_packet_bundle,
         interactive_selection_path=interactive_selection_path,
         idea_catalog_budget_report=idea_selection.budget_report,
-        nat_result=nat_result,
+        agent_result=agent_result,
         candidate_evidence_pack_path=candidate_evidence.evidence_pack_path,
         candidate_evidence_pack_artifact_id=candidate_evidence.evidence_pack_artifact_id,
         candidate_evidence_budget_report=candidate_evidence.budget_report,
@@ -264,7 +283,7 @@ def _input_artifact_ids(context_pack: DiscoveryContextPackBuildResult) -> list[s
 
 
 def _validate_nat_context_pack_citations(
-    nat_result: NatWorkflowExecutionResult,
+    nat_result: AgentWorkflowExecutionResult,
     context_pack: DiscoveryContextPackBuildResult,
 ) -> None:
     expected_id = context_pack.context_pack.context_pack_id

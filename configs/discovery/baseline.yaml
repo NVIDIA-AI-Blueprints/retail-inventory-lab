@@ -168,6 +168,16 @@ automation:
 workflow:
   target_nn_candidates: 10
 
+agent_runtime:
+  runtime: nat_legacy
+  workflow:
+    workflow_config: configs/discovery/nat/discovery_loop.yaml
+    trace_dir: nat/traces
+  permissions:
+    - read_artifacts
+    - write_trace
+  legacy_compatibility_adapter: nat
+
 nat:
   workflow_config: configs/discovery/nat/discovery_loop.yaml
   trace_dir: nat/traces

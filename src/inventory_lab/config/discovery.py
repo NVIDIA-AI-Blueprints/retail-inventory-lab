@@ -52,6 +52,7 @@ TrainableEvidenceTier = Literal["smoke", "ranking", "promotion"]
 RuntimeSyncPolicy = Literal["cpu_diagnostic", "cuda_required"]
 Ts1ClaimMode = Literal["interface_only", "representation_ranking"]
 BaselineEvidenceTier = Literal["smoke", "ranking", "promotion"]
+AgentRuntimeName = Literal["nat_legacy"]
 
 _PROMOTION_PERMISSION_FIELDS = (
     "allow_hidden_promotion_gates",
@@ -834,11 +835,105 @@ class DiscoveryWorkflowConfig(BaseModel):
     target_nn_candidates: Literal[10] = 10
 
 
+def _validate_agent_orchestration_permissions(
+    value: list[str],
+    *,
+    field_label: str,
+    forbidden_label: str,
+) -> list[str]:
+    if not value:
+        raise ValueError(f"{field_label} must not be empty")
+    normalized = [permission.strip() for permission in value]
+    if any(not permission for permission in normalized):
+        raise ValueError(f"{field_label} entries must not be empty")
+    forbidden = {
+        "change_simulator",
+        "change_reward",
+        "change_cost",
+        "change_kpi",
+        "read_hidden_promotion_seeds",
+    }
+    found = sorted(forbidden.intersection(normalized))
+    if found:
+        raise ValueError(f"forbidden {forbidden_label} permission(s): {found}")
+    return normalized
+
+
+class AgentWorkflowConfig(BaseModel):
+    """Runtime-neutral workflow inputs for discovery agent orchestration.
+
+    In Phase 1 this remains a compatibility surface over legacy NAT workflow
+    YAML. It selects orchestration inputs only and does not define simulator,
+    evaluator, rollout, seed, reward, cost, KPI, or ranking semantics.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    workflow_config: Path | None = None
+    trace_dir: Path = Path("nat/traces")
+
+    @field_validator("workflow_config")
+    @classmethod
+    def workflow_config_must_be_safe_when_present(cls, value: Path | None) -> Path | None:
+        if value is None:
+            return value
+        if value.is_absolute() or ".." in value.parts:
+            raise ValueError("agent_runtime.workflow.workflow_config must be relative")
+        if not value.exists():
+            raise ValueError(f"agent_runtime.workflow.workflow_config does not exist: {value}")
+        return value
+
+    @field_validator("trace_dir")
+    @classmethod
+    def trace_dir_must_be_relative(cls, value: Path) -> Path:
+        if value.is_absolute() or ".." in value.parts:
+            raise ValueError("agent_runtime.workflow.trace_dir must be relative")
+        return value
+
+
+class AgentRuntimeConfig(BaseModel):
+    """Runtime-neutral discovery agent runtime selection.
+
+    The only supported Phase 1 runtime is ``nat_legacy``. This model is a
+    temporary compatibility layer, not Deep Agents migration completion.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    runtime: AgentRuntimeName = "nat_legacy"
+    workflow: AgentWorkflowConfig = Field(default_factory=AgentWorkflowConfig)
+    permissions: list[str] = Field(default_factory=lambda: ["read_artifacts", "write_trace"])
+    legacy_compatibility_adapter: Literal["nat"] = "nat"
+
+    @field_validator("permissions")
+    @classmethod
+    def permissions_non_empty_explicit(cls, value: list[str]) -> list[str]:
+        return _validate_agent_orchestration_permissions(
+            value,
+            field_label="agent_runtime.permissions",
+            forbidden_label="agent runtime",
+        )
+
+    @classmethod
+    def from_nat_config(cls, nat: DiscoveryNatConfig) -> AgentRuntimeConfig:
+        return cls(
+            runtime="nat_legacy",
+            workflow=AgentWorkflowConfig(
+                workflow_config=nat.workflow_config,
+                trace_dir=nat.trace_dir,
+            ),
+            permissions=list(nat.permissions),
+            legacy_compatibility_adapter="nat",
+        )
+
+
 class DiscoveryNatConfig(BaseModel):
     """NAT orchestration settings for discovery agent commands.
 
-    This config only selects offline orchestration inputs. It does not define
-    simulator, evaluator, rollout, seed, reward, cost, KPI, or ranking semantics.
+    Legacy compatibility settings for the NAT-backed Phase 1 agent runtime
+    adapter. This config only selects offline orchestration inputs. It does not
+    define simulator, evaluator, rollout, seed, reward, cost, KPI, or ranking
+    semantics.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -850,22 +945,11 @@ class DiscoveryNatConfig(BaseModel):
     @field_validator("permissions")
     @classmethod
     def permissions_non_empty_explicit(cls, value: list[str]) -> list[str]:
-        if not value:
-            raise ValueError("nat.permissions must not be empty")
-        normalized = [permission.strip() for permission in value]
-        if any(not permission for permission in normalized):
-            raise ValueError("nat.permissions entries must not be empty")
-        forbidden = {
-            "change_simulator",
-            "change_reward",
-            "change_cost",
-            "change_kpi",
-            "read_hidden_promotion_seeds",
-        }
-        found = sorted(forbidden.intersection(normalized))
-        if found:
-            raise ValueError(f"forbidden NAT permission(s): {found}")
-        return normalized
+        return _validate_agent_orchestration_permissions(
+            value,
+            field_label="nat.permissions",
+            forbidden_label="NAT",
+        )
 
     @field_validator("workflow_config")
     @classmethod
@@ -987,6 +1071,7 @@ class DiscoveryConfig(BaseModel):
     context_budgets: dict[str, DiscoveryContextBudgetConfig] = Field(
         default_factory=_default_context_budgets
     )
+    agent_runtime: AgentRuntimeConfig | None = None
     nat: DiscoveryNatConfig | None = None
     ts1_readiness: DiscoveryTs1ReadinessConfig = Field(default_factory=DiscoveryTs1ReadinessConfig)
     notes: Any | None = None
@@ -1030,6 +1115,24 @@ class DiscoveryConfig(BaseModel):
                     "artifact_root must stay under artifacts/discovery/ unless "
                     "trusted_external_artifact_store is true"
                 )
+        if self.agent_runtime is None and self.nat is not None:
+            self.agent_runtime = AgentRuntimeConfig.from_nat_config(self.nat)
+        if self.agent_runtime is not None and self.nat is not None:
+            expected = AgentRuntimeConfig.from_nat_config(self.nat)
+            if self.agent_runtime.runtime != "nat_legacy":
+                raise ValueError("agent_runtime.runtime must be nat_legacy in Phase 1")
+            if self.agent_runtime.workflow != expected.workflow:
+                raise ValueError(
+                    "agent_runtime.workflow must match nat workflow settings during "
+                    "legacy NAT compatibility"
+                )
+            if self.agent_runtime.permissions != expected.permissions:
+                raise ValueError(
+                    "agent_runtime.permissions must match nat.permissions during "
+                    "legacy NAT compatibility"
+                )
+            if self.agent_runtime.legacy_compatibility_adapter != "nat":
+                raise ValueError("agent_runtime.legacy_compatibility_adapter must be nat")
 
         actual_dim = _action_shape_num_actions(self.candidate.action_shape)
         expected_dim = _KNOWN_ACTION_DIMS.get(self.target.scenario)
@@ -1111,6 +1214,9 @@ def _gate_kind(gate: DiscoveryGateConfig) -> str:
 
 
 __all__ = [
+    "AgentRuntimeConfig",
+    "AgentRuntimeName",
+    "AgentWorkflowConfig",
     "AutomationLevel",
     "BaselineEvidenceTier",
     "CandidateActionFormat",

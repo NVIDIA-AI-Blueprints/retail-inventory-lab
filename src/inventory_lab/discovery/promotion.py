@@ -13,6 +13,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from inventory_lab.discovery.agent_runtime import (
+    AgentWorkflowExecutionResult,
+    AgentWorkflowExecutorProtocol,
+    resolve_agent_workflow_config_path,
+)
 from inventory_lab.discovery.evaluator import load_discovery_config, load_seed_bundle
 from inventory_lab.discovery.experiment_tree import (
     AutomatedReviewReport,
@@ -29,11 +34,7 @@ from inventory_lab.discovery.models import (
     PromotionSourceArtifactRef,
     PromotionStatus,
 )
-from inventory_lab.discovery.nat_runner import (
-    NatWorkflowExecutionResult,
-    NatWorkflowExecutor,
-    NatWorkflowExecutorProtocol,
-)
+from inventory_lab.discovery.nat_runner import NatWorkflowExecutor
 from inventory_lab.discovery.nat_tools import NatArtifactRef, NatPromotionDraftProse
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
 from inventory_lab.discovery.seed_visibility import find_seed_id_leaks
@@ -86,7 +87,12 @@ class ChampionPromotionResult:
     review_artifact_path: Path
     pr_body_path: Path
     artifact: ChampionPromotionArtifact
-    nat_result: NatWorkflowExecutionResult | None = None
+    agent_result: AgentWorkflowExecutionResult | None = None
+
+    @property
+    def nat_result(self) -> AgentWorkflowExecutionResult | None:
+        """Legacy NAT result compatibility accessor."""
+        return self.agent_result
 
 
 class PromotionArtifactPreflightError(ValueError):
@@ -124,13 +130,16 @@ def build_champion_promotion_package(
     output: Path | None = None,
     validation_commands: list[str] | None = None,
     risks: list[str] | None = None,
+    agent_workflow_config: Path | None = None,
+    agent_executor: AgentWorkflowExecutorProtocol | None = None,
     nat_workflow_config: Path | None = None,
-    nat_executor: NatWorkflowExecutorProtocol | None = None,
+    nat_executor: AgentWorkflowExecutorProtocol | None = None,
 ) -> ChampionPromotionResult:
-    """Run mandatory NAT promotion drafting and load output artifacts.
+    """Run mandatory agent promotion drafting and load output artifacts.
 
-    The NAT-produced package is evidence-only. A successful status means the
-    package is ready for human review, not approved for merge.
+    The agent-produced package is evidence-only. A successful status means the
+    package is ready for human review, not approved for merge. In Phase 1 this
+    runs through the legacy NAT compatibility adapter.
     """
     run_dir = Path(run_dir)
     output_dir = Path(output) if output is not None else run_dir / candidate_node_id
@@ -169,9 +178,20 @@ def build_champion_promotion_package(
     )
     input_artifact_ids = [artifact.artifact_id for artifact in input_artifact_refs]
     draft_artifact_id = _promotion_draft_artifact_id(candidate_node_id)
-    executor = nat_executor or NatWorkflowExecutor()
-    nat_result = executor.run(
-        nat_workflow_config or Path("configs/discovery/nat/promote.yaml"),
+    executors_conflict = (
+        agent_executor is not None
+        and nat_executor is not None
+        and agent_executor is not nat_executor
+    )
+    if executors_conflict:
+        raise ValueError("agent_executor and nat_executor must refer to the same executor")
+    executor = agent_executor or nat_executor or NatWorkflowExecutor()
+    workflow_config = resolve_agent_workflow_config_path(
+        agent_workflow_config,
+        nat_workflow_config,
+    ) or Path("configs/discovery/nat/promote.yaml")
+    agent_result = executor.run(
+        workflow_config,
         run_dir=run_dir,
         input_artifact_ids=input_artifact_ids,
         output_artifact_ids=[
@@ -202,7 +222,7 @@ def build_champion_promotion_package(
         run_dir,
         candidate_node_id=candidate_node_id,
         output_dir=output_dir,
-        nat_result=nat_result,
+        nat_result=agent_result,
         validation_commands=validation_commands,
         risks=risks,
     )
@@ -260,7 +280,7 @@ def collect_nat_promotion_result(
     *,
     candidate_node_id: str,
     output_dir: Path,
-    nat_result: NatWorkflowExecutionResult,
+    nat_result: AgentWorkflowExecutionResult,
     validation_commands: list[str] | None = None,
     risks: list[str] | None = None,
 ) -> ChampionPromotionResult:
@@ -290,7 +310,7 @@ def collect_nat_promotion_result(
         review_artifact_path=result.review_artifact_path,
         pr_body_path=result.pr_body_path,
         artifact=result.artifact,
-        nat_result=nat_result,
+        agent_result=nat_result,
     )
 
 

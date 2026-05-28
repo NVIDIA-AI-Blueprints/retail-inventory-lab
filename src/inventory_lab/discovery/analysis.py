@@ -21,6 +21,11 @@ import yaml
 from pydantic import ValidationError
 
 from inventory_lab.config.discovery import DiscoveryContextBudgetConfig
+from inventory_lab.discovery.agent_runtime import (
+    AgentWorkflowExecutionResult,
+    AgentWorkflowExecutorProtocol,
+    resolve_agent_workflow_config_path,
+)
 from inventory_lab.discovery.analysis_evidence import (
     AnalysisEvidenceMemory,
     AnalysisEvidencePackBuildResult,
@@ -54,11 +59,7 @@ from inventory_lab.discovery.models import (
     TS2PassThroughManifest,
     contract_diagnostic,
 )
-from inventory_lab.discovery.nat_runner import (
-    NatWorkflowExecutionResult,
-    NatWorkflowExecutor,
-    NatWorkflowExecutorProtocol,
-)
+from inventory_lab.discovery.nat_runner import NatWorkflowExecutor
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
 from inventory_lab.discovery.seed_visibility import find_seed_id_leaks
 from inventory_lab.discovery.solution_db import (
@@ -150,7 +151,12 @@ class DiscoveryAnalysisResult:
     analysis_evidence_pack_id: str | None = None
     analysis_evidence_pack_hash: str | None = None
     analysis_evidence_budget_report: dict[str, Any] | None = None
-    nat_result: NatWorkflowExecutionResult | None = None
+    agent_result: AgentWorkflowExecutionResult | None = None
+
+    @property
+    def nat_result(self) -> AgentWorkflowExecutionResult | None:
+        """Legacy NAT result compatibility accessor."""
+        return self.agent_result
 
     @property
     def analysis_report_paths(self) -> list[Path]:
@@ -203,10 +209,12 @@ def run_discover_analyze(
     candidate_ids: Iterable[str] | None = None,
     all_evaluated: bool = False,
     human_notes: str | None = None,
+    agent_workflow_config: Path | None = None,
+    agent_executor: AgentWorkflowExecutorProtocol | None = None,
     nat_workflow_config: Path | None = None,
-    nat_executor: NatWorkflowExecutorProtocol | None = None,
+    nat_executor: AgentWorkflowExecutorProtocol | None = None,
 ) -> DiscoveryAnalysisResult:
-    """Run mandatory NAT analysis and load schema-valid output artifacts.
+    """Run mandatory agent analysis and load schema-valid output artifacts.
 
     If ``candidate_ids`` is omitted, all candidates in the candidate store are
     included so every attempt receives a solution-memory record. ``all_evaluated``
@@ -224,7 +232,18 @@ def run_discover_analyze(
         selected_nodes=selected_nodes,
         hidden_seed_ids=hidden_seed_ids,
     )
-    executor = nat_executor or NatWorkflowExecutor()
+    executors_conflict = (
+        agent_executor is not None
+        and nat_executor is not None
+        and agent_executor is not nat_executor
+    )
+    if executors_conflict:
+        raise ValueError("agent_executor and nat_executor must refer to the same executor")
+    executor = agent_executor or nat_executor or NatWorkflowExecutor()
+    workflow_config = resolve_agent_workflow_config_path(
+        agent_workflow_config,
+        nat_workflow_config,
+    ) or Path("configs/discovery/nat/analyze.yaml")
     output_artifact_ids = [
         "analysis/latest",
         "analysis_summary.json",
@@ -232,10 +251,10 @@ def run_discover_analyze(
         "solution_database_index.json",
         "nat_trace",
     ]
-    nat_results: list[NatWorkflowExecutionResult] = []
+    agent_results: list[AgentWorkflowExecutionResult] = []
     for node in selected_nodes:
-        nat_result = executor.run(
-            nat_workflow_config or Path("configs/discovery/nat/analyze.yaml"),
+        agent_result = executor.run(
+            workflow_config,
             run_dir=run_dir,
             input_artifact_ids=_analysis_input_artifact_ids(analysis_evidence),
             output_artifact_ids=output_artifact_ids,
@@ -252,13 +271,13 @@ def run_discover_analyze(
                 "analysis_evidence_pack_budget_report": analysis_evidence.budget_report,
             },
         )
-        _validate_nat_analysis_evidence_citations(nat_result, analysis_evidence)
-        nat_results.append(nat_result)
-    nat_result = _merge_nat_analysis_results(nat_results)
+        _validate_nat_analysis_evidence_citations(agent_result, analysis_evidence)
+        agent_results.append(agent_result)
+    agent_result = _merge_nat_analysis_results(agent_results)
     return collect_nat_analysis_result(
         run_dir,
         selected_nodes=selected_nodes,
-        nat_result=nat_result,
+        nat_result=agent_result,
         analysis_evidence=analysis_evidence,
     )
 
@@ -1896,7 +1915,7 @@ def collect_nat_analysis_result(
     run_dir: Path,
     *,
     selected_nodes: list[RunnerNode],
-    nat_result: NatWorkflowExecutionResult,
+    nat_result: AgentWorkflowExecutionResult,
     analysis_evidence: AnalysisEvidencePackBuildResult | None = None,
 ) -> DiscoveryAnalysisResult:
     """Load NAT-produced analysis artifacts into the public result shape."""
@@ -1979,7 +1998,7 @@ def collect_nat_analysis_result(
         analysis_evidence_budget_report=(
             analysis_evidence.budget_report if analysis_evidence is not None else None
         ),
-        nat_result=nat_result,
+        agent_result=nat_result,
     )
 
 
@@ -2070,7 +2089,7 @@ def _analysis_evidence_pack_ref(
 
 
 def _validate_nat_analysis_evidence_citations(
-    nat_result: NatWorkflowExecutionResult,
+    nat_result: AgentWorkflowExecutionResult,
     analysis_evidence: AnalysisEvidencePackBuildResult,
 ) -> None:
     expected_artifact_id = analysis_evidence.evidence_pack_artifact_id
@@ -2092,18 +2111,19 @@ def _validate_nat_analysis_evidence_citations(
 
 
 def _merge_nat_analysis_results(
-    nat_results: list[NatWorkflowExecutionResult],
-) -> NatWorkflowExecutionResult:
+    nat_results: list[AgentWorkflowExecutionResult],
+) -> AgentWorkflowExecutionResult:
     if not nat_results:
         raise ValueError("NAT analysis produced no workflow results")
     first = nat_results[0]
     traces = [trace for result in nat_results for trace in result.traces]
-    return NatWorkflowExecutionResult(
+    return AgentWorkflowExecutionResult(
         workflow_config_path=first.workflow_config_path,
         run_dir=first.run_dir,
         output_artifact_ids=list(first.output_artifact_ids),
         traces=traces,
         trace_path=nat_results[-1].trace_path,
+        agent_runtime=first.agent_runtime,
     )
 
 

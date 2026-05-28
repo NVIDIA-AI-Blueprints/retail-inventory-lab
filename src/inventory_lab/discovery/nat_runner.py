@@ -1,4 +1,4 @@
-"""Fail-closed runner boundary for mandatory NAT discovery workflows."""
+"""Fail-closed legacy NAT adapter for discovery agent workflows."""
 
 from __future__ import annotations
 
@@ -8,14 +8,15 @@ import json
 import os
 import shutil
 import subprocess
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 import yaml
 
+from .agent_runtime import AgentWorkflowExecutionResult, AgentWorkflowExecutorProtocol
 from .artifacts import DiscoveryArtifactStore, read_json_artifact
 from .models import (
+    AgentTraceRecord,
     CandidateWorkspaceOutputSummary,
     CodingTaskPacket,
     NatTraceRecord,
@@ -36,42 +37,18 @@ class NatWorkflowExecutionError(RuntimeError):
     """Raised when a required NAT workflow is unavailable or invalid."""
 
 
-@dataclass(frozen=True)
-class NatWorkflowExecutionResult:
-    """Validated result of one live NAT workflow execution."""
-
-    workflow_config_path: Path
-    run_dir: Path
-    output_artifact_ids: list[str]
-    traces: list[NatTraceRecord]
-    trace_path: Path
-
-
-class NatWorkflowExecutorProtocol(Protocol):
-    """Duck-typed executor seam used by tests and production command wrappers."""
-
-    def run(
-        self,
-        workflow_config_path: Path,
-        *,
-        run_dir: Path,
-        input_artifact_ids: list[str],
-        output_artifact_ids: list[str],
-        proposed_command_or_task: str,
-        hidden_seed_ids: list[int] | None = None,
-        workflow_input: dict[str, Any] | None = None,
-    ) -> NatWorkflowExecutionResult:
-        """Execute a NAT workflow and return validated artifacts and traces."""
-        ...
+NatWorkflowExecutionResult = AgentWorkflowExecutionResult
+NatWorkflowExecutorProtocol = AgentWorkflowExecutorProtocol
 
 
 class NatWorkflowExecutor:
-    """Execute a configured workflow through the NAT runtime and validate outputs.
+    """Execute a configured workflow through the legacy NAT runtime adapter.
 
     This boundary is intentionally strict. It does not synthesize agent artifacts
     and it treats missing NAT runtime, failed runtime execution, non-succeeded
     traces, missing required tool calls, failed redaction, or invalid artifacts
-    as command failures.
+    as command failures before mapping validated traces to the runtime-neutral
+    agent trace surface.
     """
 
     def __init__(
@@ -202,12 +179,14 @@ def collect_validated_nat_result(
         output_artifact_ids=output_artifact_ids,
         hidden_seed_ids=hidden_seed_ids,
     )
+    agent_traces = [AgentTraceRecord.from_nat_trace(trace) for trace in traces]
     return NatWorkflowExecutionResult(
         workflow_config_path=workflow_config_path,
         run_dir=run_dir,
         output_artifact_ids=list(output_artifact_ids),
-        traces=traces,
+        traces=agent_traces,
         trace_path=trace_path,
+        agent_runtime="nat_legacy",
     )
 
 

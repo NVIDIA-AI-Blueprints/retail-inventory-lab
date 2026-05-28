@@ -7,6 +7,8 @@ transition, reward, cost, feasibility, or KPI semantics.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from pathlib import PurePosixPath
 from typing import Any, Literal
@@ -136,6 +138,8 @@ NatEndpointClass = Literal[
 ]
 NatTraceStatus = Literal["disabled", "fallback", "planned", "succeeded", "failed"]
 NatRedactionStatus = Literal["passed", "failed", "not_scanned"]
+AgentRuntimeName = Literal["nat_legacy"]
+AgentTraceStatus = Literal["disabled", "fallback", "planned", "succeeded", "failed"]
 HumanDecision = Literal["accepted", "rejected"]
 OpenCodeRunStatus = Literal["succeeded", "failed", "timeout", "rejected"]
 RuntimeSyncPolicy = Literal["cpu_diagnostic", "cuda_required"]
@@ -2464,6 +2468,130 @@ class NatTraceRecord(BaseModel):
         return self
 
 
+class AgentTraceRecord(BaseModel):
+    """Runtime-neutral discovery agent trace record.
+
+    Phase 1 records are emitted through the legacy NAT compatibility adapter.
+    They are orchestration provenance only and do not define simulator truth,
+    candidate scoring, seed policy, or business-objective ranking.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    trace_id: str
+    agent_runtime: AgentRuntimeName = "nat_legacy"
+    agent_role: str
+    model_profile: str | None = None
+    model_name: str | None = None
+    endpoint_class: str
+    workflow_config_path: str
+    graph_id: str | None = None
+    thread_id: str | None = None
+    run_id: str | None = None
+    tool_name: str
+    input_artifact_ids: list[str]
+    output_artifact_ids: list[str] = Field(default_factory=list)
+    permissions: list[str]
+    backend_routes_hash: str | None = None
+    status: AgentTraceStatus
+    started_at: str
+    completed_at: str | None = None
+    prompt_hash: str
+    response_hash: str
+    tool_call_hash: str
+    redaction_status: NatRedactionStatus
+    telemetry: dict[str, Any] = Field(default_factory=dict)
+    runtime_compatibility: Literal["legacy_nat_adapter"] = "legacy_nat_adapter"
+    legacy_trace_id: str | None = None
+    legacy_function_name: str | None = None
+    legacy_proposed_command_or_task: str | None = None
+
+    @classmethod
+    def from_nat_trace(cls, trace: NatTraceRecord) -> AgentTraceRecord:
+        payload = trace.model_dump(mode="json")
+        digest = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        return cls(
+            trace_id=trace.trace_id,
+            agent_runtime="nat_legacy",
+            agent_role=trace.agent_role,
+            model_profile=trace.model_profile,
+            model_name=trace.model_profile,
+            endpoint_class=trace.endpoint_class,
+            workflow_config_path=trace.workflow_config_path,
+            tool_name=trace.function_name,
+            input_artifact_ids=list(trace.input_artifact_ids),
+            output_artifact_ids=list(trace.output_artifact_ids),
+            permissions=list(trace.permissions),
+            status=trace.status,
+            started_at=trace.timestamp,
+            completed_at=trace.timestamp,
+            prompt_hash=trace.prompt_hash,
+            response_hash=trace.response_hash,
+            tool_call_hash=digest,
+            redaction_status=trace.redaction_status,
+            telemetry=dict(trace.telemetry),
+            runtime_compatibility="legacy_nat_adapter",
+            legacy_trace_id=trace.trace_id,
+            legacy_function_name=trace.function_name,
+            legacy_proposed_command_or_task=trace.proposed_command_or_task,
+        )
+
+    @property
+    def function_name(self) -> str:
+        """Legacy NAT function-name compatibility accessor."""
+        return self.legacy_function_name or self.tool_name
+
+    @property
+    def proposed_command_or_task(self) -> str:
+        """Legacy NAT command/task compatibility accessor."""
+        return self.legacy_proposed_command_or_task or self.tool_name
+
+    @property
+    def timestamp(self) -> str:
+        """Legacy NAT timestamp compatibility accessor."""
+        return self.completed_at or self.started_at
+
+    @model_validator(mode="after")
+    def required_agent_trace_fields_are_valid(self) -> AgentTraceRecord:
+        for value in (
+            self.trace_id,
+            self.agent_runtime,
+            self.agent_role,
+            self.endpoint_class,
+            self.workflow_config_path,
+            self.tool_name,
+            self.status,
+            self.started_at,
+            self.prompt_hash,
+            self.response_hash,
+            self.tool_call_hash,
+            self.redaction_status,
+            self.runtime_compatibility,
+        ):
+            _non_empty_text(value)
+        if not self.input_artifact_ids:
+            raise ValueError("input_artifact_ids must not be empty")
+        if not self.permissions:
+            raise ValueError("permissions must not be empty")
+        if self.status == "succeeded" and not self.completed_at:
+            raise ValueError("completed_at must be set for succeeded agent traces")
+        if self.agent_runtime == "nat_legacy":
+            if self.runtime_compatibility != "legacy_nat_adapter":
+                raise ValueError("nat_legacy traces must use legacy_nat_adapter compatibility")
+            if self.legacy_function_name is None:
+                raise ValueError("legacy_function_name must be set for nat_legacy traces")
+            if self.legacy_proposed_command_or_task is None:
+                raise ValueError(
+                    "legacy_proposed_command_or_task must be set for nat_legacy traces"
+                )
+            _non_empty_text(self.legacy_function_name)
+            _non_empty_text(self.legacy_proposed_command_or_task)
+        return self
+
+
 class HumanDecisionRecord(BaseModel):
     """Explicit human accept/reject artifact for a retained candidate.
 
@@ -2664,6 +2792,9 @@ class ChampionPromotionArtifact(BaseModel):
 
 
 __all__ = [
+    "AgentRuntimeName",
+    "AgentTraceRecord",
+    "AgentTraceStatus",
     "AnalysisReport",
     "BaselineComparison",
     "BaselineEvidencePack",

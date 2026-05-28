@@ -29,6 +29,7 @@ from inventory_lab.discovery.ideas import (
     write_idea_records,
 )
 from inventory_lab.discovery.models import (
+    AgentTraceRecord,
     CandidateWorkspaceOutputSummary,
     CodingTaskPacket,
     DiscoveryContextPack,
@@ -3592,6 +3593,83 @@ def test_collect_validated_nat_result_can_validate_retry_trace_window(
     assert all(trace.status == "succeeded" for trace in result.traces)
 
 
+def test_collect_validated_nat_result_returns_runtime_neutral_agent_traces(
+    tmp_path: Path,
+) -> None:
+    config = load_nat_workflow_config(NAT_CONFIG_DIR / "suggest.yaml")
+    store = DiscoveryArtifactStore(tmp_path)
+    write_idea_records(
+        store,
+        [
+            create_idea_record(
+                idea_id="idea_agent_trace",
+                created_at=NOW,
+                source="mock_nat",
+                mechanism="runtime-neutral trace mapping",
+                expected_kpi_impact={"mean_total_cost": "decrease"},
+                novelty_diversity_tag="agent_runtime",
+                risk="low",
+                mutation_surface=["candidate_policy"],
+                evaluation_cost_estimate={"gate": "search"},
+            )
+        ],
+    )
+    _write_succeeded_traces(
+        NAT_CONFIG_DIR / "suggest.yaml",
+        run_dir=tmp_path,
+        input_artifact_ids=["baseline/baseline_evidence_pack.json"],
+        output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+        proposed_command_or_task="discover-suggest",
+        hidden_seed_ids=[],
+    )
+
+    result = collect_validated_nat_result(
+        config,
+        workflow_config_path=NAT_CONFIG_DIR / "suggest.yaml",
+        run_dir=tmp_path,
+        output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+        hidden_seed_ids=[],
+    )
+
+    assert result.agent_runtime == "nat_legacy"
+    assert result.traces
+    assert all(isinstance(trace, AgentTraceRecord) for trace in result.traces)
+    first = result.traces[0]
+    assert first.agent_runtime == "nat_legacy"
+    assert first.runtime_compatibility == "legacy_nat_adapter"
+    assert first.tool_name == first.function_name
+    assert first.legacy_function_name == first.tool_name
+    assert first.timestamp == first.completed_at
+    assert first.tool_call_hash
+
+
+def test_agent_trace_record_rejects_malformed_legacy_nat_trace() -> None:
+    with pytest.raises(ValidationError, match="legacy_function_name"):
+        AgentTraceRecord(
+            trace_id="trace_bad",
+            agent_runtime="nat_legacy",
+            agent_role="hypothesis_agent",
+            model_profile="mock-model",
+            model_name="mock-model",
+            endpoint_class="nat",
+            workflow_config_path="configs/discovery/nat/suggest.yaml",
+            tool_name="write_idea_record",
+            input_artifact_ids=["baseline/baseline_evidence_pack.json"],
+            output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+            permissions=["read_artifacts", "write_ideas", "write_trace"],
+            status="succeeded",
+            started_at=NOW,
+            completed_at=NOW,
+            prompt_hash="hash-prompt",
+            response_hash="hash-response",
+            tool_call_hash="hash-tool-call",
+            redaction_status="passed",
+            runtime_compatibility="legacy_nat_adapter",
+            legacy_function_name=None,
+            legacy_proposed_command_or_task="discover-suggest",
+        )
+
+
 def test_collect_validated_nat_result_requires_declared_trace_outputs(
     tmp_path: Path,
 ) -> None:
@@ -3895,9 +3973,20 @@ def test_discovery_config_accepts_mandatory_nat_and_rejects_forbidden_permission
 
     assert config.nat is not None
     assert config.nat.workflow_config == Path("configs/discovery/nat/discovery_loop.yaml")
+    assert config.agent_runtime is not None
+    assert config.agent_runtime.runtime == "nat_legacy"
+    assert config.agent_runtime.workflow.workflow_config == config.nat.workflow_config
+    assert config.agent_runtime.workflow.trace_dir == config.nat.trace_dir
+    assert config.agent_runtime.permissions == config.nat.permissions
+    assert config.agent_runtime.legacy_compatibility_adapter == "nat"
 
     raw["nat"]["permissions"].append("change_simulator")
     with pytest.raises(ValueError, match="forbidden NAT permission"):
+        DiscoveryConfig.model_validate(raw)
+
+    raw = yaml.safe_load(BASELINE_DISCOVERY_CONFIG.read_text(encoding="utf-8"))
+    raw["agent_runtime"]["permissions"].append("change_simulator")
+    with pytest.raises(ValueError, match="forbidden agent runtime permission"):
         DiscoveryConfig.model_validate(raw)
 
 

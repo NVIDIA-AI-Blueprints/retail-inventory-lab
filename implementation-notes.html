@@ -29,6 +29,37 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-28 - Phase 1 runtime-neutral agent contracts</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Introduced generic agent workflow
+            contracts as a compatibility layer only. The active Phase 1 runtime
+            remains the legacy NAT adapter; no Deep Agents dependency, runtime
+            call, simulator behavior, evaluator behavior, seed contract, or
+            candidate harness behavior was introduced.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added runtime-neutral config, execution
+            result, executor protocol, and trace names; mapped validated NAT
+            traces into generic agent traces; exposed
+            <code>--agent-workflow-config</code> while keeping deprecated
+            <code>--nat-workflow-config</code> as an explicit legacy alias.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept NAT/OpenCode implementation paths
+            intact for compatibility. Remaining NAT names represent legacy
+            adapter boundaries and artifact readers, not migration completion.
+          </li>
+          <li>
+            <strong>Validation:</strong> Phase validation commands cover the
+            NAT config, runner, analysis, CLI, targeted ruff, and diff
+            whitespace checks.
+          </li>
+          <li><strong>Follow-up:</strong> Phase 2 owns the Deep Agents runtime foundation.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-28 - Phase 0 Deep Agents governance freeze</h2>
         <ul>
           <li>

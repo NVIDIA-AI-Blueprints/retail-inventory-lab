@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 1 - Runtime-Neutral Agent Contracts
+**Current Phase:** Phase 2 - Deep Agents Runtime Foundation
 
 **Status:** pending
 
-**Next Phase:** Phase 2 - Deep Agents Runtime Foundation
+**Next Phase:** Phase 3 - Deep Agents Suggest And Analyze Pilot
 
-**Approval Gate:** Execute phases in order. Do not start a later phase until the
-current phase passes its validation commands and acceptance checks.
+**Approval Gate:** Pending parent coordinator checkpoint and assignment. Do not
+start this phase from a Phase 1 sub-agent closeout.
 
 This roadmap supersedes the completed NAT/OpenCode hot-path contract roadmap.
 Completed work from the previous plan is intentionally not retained as active
@@ -486,7 +486,7 @@ git diff --check -- docs/agent_governance.md docs/agent_roles_and_routing.md doc
 **Goal:** Introduce generic agent runtime contracts and public compatibility
 names while preserving existing NAT/OpenCode behavior.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 

@@ -37,6 +37,7 @@ from inventory_lab.config.discovery import (
     GateExecutionMode,
 )
 
+from .agent_runtime import AgentWorkflowExecutorProtocol
 from .artifacts import normalize_artifact_path_for_storage
 from .combination import (
     IdeaCombinationPlan,
@@ -85,7 +86,6 @@ from .models import (
     TS2PassThroughResolvedCandidate,
     contract_diagnostic,
 )
-from .nat_runner import NatWorkflowExecutorProtocol
 from .prompts import candidate_execution_budget, candidate_preflight_budget
 from .representations import SMOKE_ONLY_REPRESENTATIONS
 from .reproducibility import (
@@ -1317,7 +1317,8 @@ def run_discovery_runner(
     selector: DiversitySelector | None = None,
     mutation_engine: CandidateMutationEngine | None = None,
     evaluate_fn: EvaluateCandidateFn = run_discover_evaluate,
-    nat_executor: NatWorkflowExecutorProtocol | None = None,
+    agent_executor: AgentWorkflowExecutorProtocol | None = None,
+    nat_executor: AgentWorkflowExecutorProtocol | None = None,
 ) -> DiscoveryRunnerResult:
     """Run a resumable candidate loop with optional local concurrency.
 
@@ -1332,6 +1333,14 @@ def run_discovery_runner(
     """
     if max_workers <= 0:
         raise ValueError("max_workers must be positive")
+    executors_conflict = (
+        agent_executor is not None
+        and nat_executor is not None
+        and agent_executor is not nat_executor
+    )
+    if executors_conflict:
+        raise ValueError("agent_executor and nat_executor must refer to the same executor")
+    workflow_executor = agent_executor or nat_executor
 
     start = time.perf_counter()
     discovery_config = load_discovery_config(discovery_config_path)
@@ -1421,7 +1430,7 @@ def run_discovery_runner(
         run_dir=output,
         selected=selected,
         journal=journal,
-        nat_executor=nat_executor,
+        agent_executor=workflow_executor,
     )
     prompt_context = build_prompt_context(discovery_config, store.nodes, selected)
     runtime_sec = time.perf_counter() - start
@@ -1552,7 +1561,7 @@ def run_discovery_runner(
     _write_run_summary(summary_path, summary_payload, discovery_config=discovery_config)
     from inventory_lab.discovery.analysis import run_discover_analyze
 
-    analysis_result = run_discover_analyze(output, nat_executor=nat_executor)
+    analysis_result = run_discover_analyze(output, agent_executor=workflow_executor)
     analysis_artifacts = {
         "analysis_summary_path": str(analysis_result.summary_path),
         "solution_database_path": str(analysis_result.solution_database.database_path),
@@ -2406,7 +2415,7 @@ def _run_agent_planning_artifacts(
     run_dir: Path,
     selected: list[RunnerNode],
     journal: DiscoveryJournal,
-    nat_executor: NatWorkflowExecutorProtocol | None,
+    agent_executor: AgentWorkflowExecutorProtocol | None,
 ) -> PlanningArtifactBundle:
     from .ideas import run_discover_suggest
     from .planning import run_discover_plan_candidates
@@ -2417,7 +2426,7 @@ def _run_agent_planning_artifacts(
         discovery_config_path,
         output=run_dir,
         idea_budget=idea_budget,
-        nat_executor=nat_executor,
+        nat_executor=agent_executor,
     )
     journal.append(
         "nat_ideas_written",
@@ -2433,7 +2442,7 @@ def _run_agent_planning_artifacts(
         idea_budget=idea_budget,
         candidate_budget=candidate_budget,
         combine=True,
-        nat_executor=nat_executor,
+        agent_executor=agent_executor,
     )
     journal.append(
         "nat_selector_decision_written",

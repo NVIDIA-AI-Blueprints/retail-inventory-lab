@@ -196,11 +196,26 @@ ArtifactRootArg = Annotated[
         dir_okay=True,
     ),
 ]
+AgentWorkflowConfigOpt = Annotated[
+    Path | None,
+    typer.Option(
+        "--agent-workflow-config",
+        help=(
+            "Optional agent workflow YAML override. During Phase 1 this routes to "
+            "the legacy NAT adapter for NAT workflow files."
+        ),
+        exists=True,
+        readable=True,
+    ),
+]
 NatWorkflowConfigOpt = Annotated[
     Path | None,
     typer.Option(
         "--nat-workflow-config",
-        help="Optional NAT workflow YAML override.",
+        help=(
+            "Deprecated alias for --agent-workflow-config; routes to the legacy NAT "
+            "compatibility adapter."
+        ),
         exists=True,
         readable=True,
     ),
@@ -217,6 +232,21 @@ def _setup_logging(verbose: bool = False) -> None:
         handlers=[RichHandler(console=console, rich_tracebacks=True)],
         force=True,
     )
+
+
+def _resolve_cli_agent_workflow_config(
+    agent_workflow_config: Path | None,
+    nat_workflow_config: Path | None,
+) -> Path | None:
+    from inventory_lab.discovery.agent_runtime import resolve_agent_workflow_config_path
+
+    resolved = resolve_agent_workflow_config_path(agent_workflow_config, nat_workflow_config)
+    if nat_workflow_config is not None:
+        console.print(
+            "[yellow]Deprecated:[/yellow] --nat-workflow-config is a legacy alias; "
+            "use --agent-workflow-config."
+        )
+    return resolved
 
 
 def _exit_with_error(
@@ -680,10 +710,11 @@ def discover_suggest(
         list[str] | None,
         typer.Option("--user-preference-tag", help="Preference tag to copy into idea records."),
     ] = None,
+    agent_workflow_config: AgentWorkflowConfigOpt = None,
     nat_workflow_config: NatWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Run mandatory NAT idea discovery and write idea artifacts."""
+    """Run mandatory agent idea discovery and write idea artifacts."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discover_suggest
 
@@ -694,7 +725,10 @@ def discover_suggest(
             baseline_pack=baseline_pack,
             idea_budget=idea_budget,
             user_preference_tags=user_preference_tag,
-            nat_workflow_config=nat_workflow_config,
+            agent_workflow_config=_resolve_cli_agent_workflow_config(
+                agent_workflow_config,
+                nat_workflow_config,
+            ),
         )
         console.print(
             "[green]Discovery ideas written:[/green] "
@@ -753,10 +787,11 @@ def discover_plan_candidates(
             readable=True,
         ),
     ] = None,
+    agent_workflow_config: AgentWorkflowConfigOpt = None,
     nat_workflow_config: NatWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Run mandatory NAT selector, prompt, and task-packet planning."""
+    """Run mandatory agent selector, prompt, and task-packet planning."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discover_plan_candidates
 
@@ -772,7 +807,10 @@ def discover_plan_candidates(
             user_preference_tags=user_preference_tag,
             baseline_pack=baseline_pack,
             interactive=interactive,
-            nat_workflow_config=nat_workflow_config,
+            agent_workflow_config=_resolve_cli_agent_workflow_config(
+                agent_workflow_config,
+                nat_workflow_config,
+            ),
         )
         console.print(
             f"[green]Discovery candidate plan written:[/green] {result.selector_decision_path}"
@@ -851,10 +889,11 @@ def discover_implement_candidate(
             help="Run only the selected evaluator gate instead of the configured cascade.",
         ),
     ] = False,
+    agent_workflow_config: AgentWorkflowConfigOpt = None,
     nat_workflow_config: NatWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Implement one planned candidate through NAT, OpenCode, review, and evaluation."""
+    """Implement one planned candidate through the agent workflow, OpenCode, and evaluation."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discover_implement_candidate
 
@@ -866,7 +905,10 @@ def discover_implement_candidate(
             gate=gate,
             legacy_review_compatibility=legacy_review_compatibility,
             gate_execution_mode="single_gate" if single_gate else "cascade",
-            nat_workflow_config=nat_workflow_config,
+            agent_workflow_config=_resolve_cli_agent_workflow_config(
+                agent_workflow_config,
+                nat_workflow_config,
+            ),
         )
         if result.opencode_result.run_record.status != "succeeded":
             console.print(
@@ -1223,10 +1265,11 @@ def discover_analyze(
         str | None,
         typer.Option("--human-note", help="Optional human note copied into analysis reports."),
     ] = None,
+    agent_workflow_config: AgentWorkflowConfigOpt = None,
     nat_workflow_config: NatWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Run mandatory NAT analysis and append solution-memory records."""
+    """Run mandatory agent analysis and append solution-memory records."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discover_analyze
 
@@ -1236,7 +1279,10 @@ def discover_analyze(
             candidate_ids=candidate_id,
             all_evaluated=all_evaluated,
             human_notes=human_note,
-            nat_workflow_config=nat_workflow_config,
+            agent_workflow_config=_resolve_cli_agent_workflow_config(
+                agent_workflow_config,
+                nat_workflow_config,
+            ),
         )
         console.print(
             "[green]Discovery analysis written:[/green] "
@@ -1360,6 +1406,7 @@ def discover_promote(
     output: PromotionOutputOpt = None,
     validation_command: ValidationCommandOpt = None,
     risk: PromotionRiskOpt = None,
+    agent_workflow_config: AgentWorkflowConfigOpt = None,
     nat_workflow_config: NatWorkflowConfigOpt = None,
     allow_blocked: Annotated[
         bool,
@@ -1373,7 +1420,7 @@ def discover_promote(
     ] = False,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Run mandatory NAT champion promotion drafting."""
+    """Run mandatory agent champion promotion drafting."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discovery_promote
 
@@ -1384,7 +1431,10 @@ def discover_promote(
             output=output,
             validation_commands=validation_command,
             risks=risk,
-            nat_workflow_config=nat_workflow_config,
+            agent_workflow_config=_resolve_cli_agent_workflow_config(
+                agent_workflow_config,
+                nat_workflow_config,
+            ),
         )
         if result.artifact.status == "needs_human_review":
             console.print(

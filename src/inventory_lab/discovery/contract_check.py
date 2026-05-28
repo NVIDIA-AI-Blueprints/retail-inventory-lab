@@ -93,6 +93,7 @@ _DISCOVERY_CONFIG_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryCon
 _DISCOVERY_TARGET_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryTargetConfig"
 _DISCOVERY_WORKFLOW_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryWorkflowConfig"
 _DISCOVERY_CANDIDATE_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryCandidateConfig"
+_DISCOVERY_AGENT_RUNTIME_CONTRACT = "src/inventory_lab/config/discovery.py AgentRuntimeConfig"
 _DISCOVERY_CONSTANTS_PATH = "src/inventory_lab/discovery/constants.py"
 _OPENCODE_REQUIRED_OUTPUTS_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} opencode_required_outputs"
 _OPENCODE_ALLOWED_OUTPUTS_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} opencode_allowed_output_paths"
@@ -522,7 +523,89 @@ def _check_raw_discovery_config(
                 hint="Add the discovery target section before running discovery.",
             )
         )
+    _check_raw_agent_runtime_config(raw, config_path=config_path, diagnostics=diagnostics)
     _check_raw_runtime_hot_path_budget(raw, config_path=config_path, diagnostics=diagnostics)
+
+
+def _check_raw_agent_runtime_config(
+    raw: Mapping[str, Any],
+    *,
+    config_path: Path,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    agent_runtime = raw.get("agent_runtime")
+    nat = raw.get("nat")
+    if not isinstance(agent_runtime, Mapping):
+        diagnostics.append(
+            _agent_runtime_diag(
+                "CONFIG_AGENT_RUNTIME_MISSING",
+                "agent_runtime",
+                config_path,
+                (
+                    "Add agent_runtime.runtime: nat_legacy as the Phase 1 temporary "
+                    "compatibility layer over the legacy NAT adapter."
+                ),
+            )
+        )
+        return
+    if not isinstance(nat, Mapping):
+        diagnostics.append(
+            _agent_runtime_diag(
+                "CONFIG_AGENT_RUNTIME_LEGACY_NAT_MISSING",
+                "nat",
+                config_path,
+                "Keep the legacy nat block while Phase 1 routes through the NAT adapter.",
+            )
+        )
+        return
+    workflow = agent_runtime.get("workflow")
+    if not isinstance(workflow, Mapping):
+        diagnostics.append(
+            _agent_runtime_diag(
+                "CONFIG_AGENT_RUNTIME_WORKFLOW_MISSING",
+                "agent_runtime.workflow",
+                config_path,
+                "Add agent_runtime.workflow with the legacy NAT workflow and trace paths.",
+            )
+        )
+        return
+    expected_pairs = {
+        "agent_runtime.runtime": (agent_runtime.get("runtime"), "nat_legacy"),
+        "agent_runtime.workflow.workflow_config": (
+            workflow.get("workflow_config"),
+            nat.get("workflow_config"),
+        ),
+        "agent_runtime.workflow.trace_dir": (workflow.get("trace_dir"), nat.get("trace_dir")),
+        "agent_runtime.legacy_compatibility_adapter": (
+            agent_runtime.get("legacy_compatibility_adapter"),
+            "nat",
+        ),
+    }
+    for field, (actual, expected) in expected_pairs.items():
+        if actual != expected:
+            diagnostics.append(
+                _agent_runtime_diag(
+                    "CONFIG_AGENT_RUNTIME_LEGACY_MISMATCH",
+                    field,
+                    config_path,
+                    (
+                        "Keep agent_runtime aligned with the legacy NAT block until "
+                        "a later phase replaces the compatibility adapter."
+                    ),
+                )
+            )
+    if list(agent_runtime.get("permissions") or []) != list(nat.get("permissions") or []):
+        diagnostics.append(
+            _agent_runtime_diag(
+                "CONFIG_AGENT_RUNTIME_PERMISSION_MISMATCH",
+                "agent_runtime.permissions",
+                config_path,
+                (
+                    "Keep Phase 1 agent_runtime.permissions identical to nat.permissions; "
+                    "this is compatibility wiring, not migration completion."
+                ),
+            )
+        )
 
 
 def _check_raw_runtime_hot_path_budget(
@@ -548,7 +631,10 @@ def _check_raw_runtime_hot_path_budget(
                 severity="error",
                 field="gates.runtime_gpu_hot_path",
                 producer=_safe_path(config_path),
-                consumer="prompt/task-packet/NAT/OpenCode runtime hot-path contract",
+                consumer=(
+                    "prompt/task-packet/agent-runtime legacy NAT/OpenCode runtime "
+                    "hot-path contract"
+                ),
                 owner="Runtime hot-path discovery config",
                 owning_contract=_RUNTIME_HOT_PATH_CONTRACT,
                 path_or_command=_safe_path(config_path),
@@ -1752,10 +1838,32 @@ def _runtime_hot_path_diag(
         severity="error",
         field=field,
         producer=_safe_path(config_path),
-        consumer="prompt markdown, task packet JSON, NAT schema, and OpenCode preflight",
+        consumer=(
+            "prompt markdown, task packet JSON, agent-runtime schema "
+            "(legacy NAT compatibility), and OpenCode preflight"
+        ),
         owner="Runtime hot-path candidate-visible contract",
         owning_contract=_RUNTIME_HOT_PATH_CONTRACT,
         path_or_command=RUNTIME_HOT_PATH_CONTRACT_NAME,
+        hint=hint,
+    )
+
+
+def _agent_runtime_diag(
+    code: str,
+    field: str,
+    config_path: Path,
+    hint: str,
+) -> ContractCheckDiagnostic:
+    return _diagnostic(
+        code=code,
+        severity="error",
+        field=field,
+        producer=_safe_path(config_path),
+        consumer="public discovery CLI/API agent workflow config",
+        owner="Phase 1 agent runtime compatibility config",
+        owning_contract=_DISCOVERY_AGENT_RUNTIME_CONTRACT,
+        path_or_command="agent_runtime",
         hint=hint,
     )
 
