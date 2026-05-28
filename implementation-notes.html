@@ -29,6 +29,68 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-28 - Contract skills plan refresh</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treat
+            <code>contract-skills-review.md</code> as the completed audit input
+            and keep only remaining development work in <code>PLAN.md</code>.
+            The plan explicitly forbids granting OpenCode or NAT direct access
+            to repo-local <code>.cursor/skills</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Replaced the old hidden CPU sync audit
+            roadmap with a phased plan for config-sourced hot-path contracts,
+            TS1 neural implementation guidance, producer-side validation,
+            repair diagnostics, regression coverage, and workflow runbook
+            updates.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This is a planning-only change. No
+            simulator, evaluator, prompt, task-packet, OpenCode, NAT, static
+            scan, or runtime behavior was changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Docs-only validation was limited to the
+            repository documentation checker and diff whitespace checks.
+          </li>
+          <li><strong>Follow-up:</strong> Begin Phase 1.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-28 - Contract skills review</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treat agent-specific skills as useful
+            only when distilled into candidate-visible contracts, workspace-local
+            guidance, schemas, and validators. Do not expose repo-local
+            <code>.cursor/skills</code> files directly to OpenCode.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>contract-skills-review.md</code> with findings across the
+            discovery repair workflow, NAT/OpenCode agents, task-packet and
+            prompt contracts, static scan, review, and evaluator hot-path gate.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This was a review-only artifact. No
+            simulator, evaluator, prompt, task-packet, harness, or runtime
+            behavior was changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Source inspection only plus markdown
+            diff hygiene; no runtime discovery workflow was executed.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Source the runtime hot-path budget into
+            candidate-visible contracts and add producer-side checks before
+            evaluator handoff.
+          </li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-27 - NAT observation argument prompt validation</h2>
         <ul>
           <li>
