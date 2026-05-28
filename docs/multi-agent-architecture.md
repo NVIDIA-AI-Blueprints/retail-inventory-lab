@@ -1,26 +1,40 @@
 # Multi-Agent Architecture
 
-This document is the technical appendix for NeMo Agent Toolkit (NAT) workflow
-shape, diagrams, artifact contracts, and CLI/config integration notes.
-Normative agent policy, remote model routing, NAT/OpenCode boundaries, and
-fail-closed rules live in `docs/agent_roles_and_routing.md` and `docs/agent_governance.md`.
+This document is the technical appendix for the NeMo Agent Toolkit (NAT)
+workflow shape used by `inventory-lab` discovery. It defines the end-to-end
+discovery workflow and the sequence in which the runtime agents are executed,
+plus the artifact contracts and CLI/config integration that wire those agents
+to the simulator-owned evaluator.
+
+Normative agent policy, the canonical agent roster, remote model routing,
+NAT/OpenCode boundaries, and fail-closed rules live in
+`docs/agent_roles_and_routing.md` and `docs/agent_governance.md`. The runnable
+discovery command sequence lives in `README.md` under "Discovery Workflow".
 `PLAN.md` tracks development status.
 
 Repo anchors:
 
-- `docs/algorithmic-discovery/discovery-subsystem.md` is the canonical discovery
-  subsystem contract.
+- `README.md` "Discovery Workflow" is the operator-facing runnable command
+  sequence and is consumed verbatim by
+  `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`.
+- `docs/agent_roles_and_routing.md` is the canonical roster of runtime
+  discovery agents (functional job, inputs, outputs, tools, model profile, and
+  the CLI command + NAT workflow that triggers each agent).
+- `docs/algorithmic-discovery/discovery-subsystem.md` is the canonical
+  discovery subsystem contract.
 - `docs/agent_governance.md` is the canonical agent governance entrypoint.
 - Seed split configs remain under `configs/discovery/seeds/`.
 
 ## Target NAT Architecture
 
-Add NAT as the mandatory offline orchestration layer for discovery agent
-workflows around the existing discovery evaluator, runner, artifact browser, and
+NAT is the mandatory offline orchestration layer for discovery agent workflows
+around the existing discovery evaluator, runner, artifact browser, and
 promotion package flow. NAT may propose ideas, select hypothesis cards, build
-prompts, create coding task packets, request local review/evaluation, write
-reports, and draft promotion material. It must not run in simulator, rollout,
-training, or evaluator hot paths.
+prompts, create coding task packets, prepare OpenCode job manifests, draft
+review records, record evaluator command intent, write analysis reports, and
+draft promotion material. It must not run in simulator, rollout, training, or
+evaluator hot paths, and it never writes candidate source code directly or
+issues evaluator scores.
 
 NAT assumptions checked against current NVIDIA docs:
 
@@ -32,94 +46,249 @@ NAT assumptions checked against current NVIDIA docs:
 - Workflows can be run through `nat run --config_file ...` or the Python API:
   <https://docs.nvidia.com/nemo/agent-toolkit/latest/reference/cli.html>
 
+The end-to-end picture, with discovery CLI commands as the operator-facing
+entry points, the NAT workflow configs they invoke, the runtime agents those
+workflows execute (in order), and the simulator-owned evaluator that turns
+candidates into ranking evidence:
+
 ```mermaid
 flowchart TD
   H[Human researcher] --> CLI[Discovery CLI]
-  H --> UI[Researcher UI / artifact browser]
-  CLI --> Store[(Local JSON/JSONL artifacts)]
+  H --> UI[Researcher UI / artifact browser / Discovery Loop Console]
+  CLI --> Store[(Local JSON/JSONL artifacts under artifacts/discovery/&lt;run_id&gt;/)]
   UI --> Store
 
-  Store --> BEP[BaselineEvidencePack]
-  BEP --> NAT[NAT discovery workflow]
+  CLI --> PRE[discover-contract-check<br/>offline preflight, no agents]
+  CLI --> BASE[discover-baseline<br/>NAT-free baseline evidence pack]
+  BASE --> Store
 
-  subgraph NAT[NAT offline multi-agent loop]
+  Store --> SUG[discover-suggest<br/>nat/suggest.yaml]
+  Store --> PLAN[discover-plan-candidates<br/>nat/plan_candidates.yaml]
+  Store --> IMP[discover-implement-candidate<br/>nat/implement_candidate.yaml]
+  Store --> REV[discover-review<br/>code_review_agent LLM only]
+  Store --> RUN[discover-run<br/>nat/discovery_loop.yaml]
+  Store --> TRN[discover-trainable-checkpoint<br/>evaluator-owned training]
+  Store --> ANA[discover-analyze<br/>nat/analyze.yaml]
+  Store --> TS2[discover-ts2-pass-through<br/>simulator-owned evaluator]
+  Store --> FIN[discover-final-report<br/>artifact-bound, no agents]
+  Store --> PRO[discover-promote<br/>nat/promote.yaml]
+
+  subgraph NAT[NAT offline multi-agent execution]
+    direction TB
     BS[Baseline Steward] --> HA[Hypothesis Agent]
     HA --> SA[Selector Agent]
     SA --> PA[Prompt Agent]
     PA --> TP[Coding Task Packet Agent]
-    TP --> OJM[OpenCode job manifest]
-    OJM --> OCH[Repo OpenCode harness]
-    OCH --> C[Candidate artifact]
-    C --> RA[Code Review Agent]
-    RA --> EO[Evaluation Orchestrator]
-    EO --> AA[Analysis Agent]
-    AA --> SA
+    TP --> CIA[Candidate Implementation Agent]
+    CIA --> OJM[OpenCodeJobManifest]
+    OJM --> OCH[Repo-owned OpenCode harness<br/>controlled candidate workspace]
+    OCH --> COUT[Accepted candidate.py + candidate_metadata.json]
+    COUT --> RA[Code Review Agent]
+    RA --> EO[Evaluation Orchestrator<br/>command_intent only]
+    EO --> EVAL[Simulator-owned evaluator<br/>cascade + KPI scoring]
+    EVAL --> AA[Analysis Agent]
+    AA -.feedback.-> SA
     AA --> PD[Promotion Drafter]
   end
 
-  subgraph Tools[NAT functions/tools]
-    T1[read_redacted_artifacts]
-    T2[write_idea_record]
-    T3[select_hypotheses]
-    T4[combine_ideas]
-    T5[write_prompt_artifact]
-    T6[write_task_packet]
-    T7[run_review_gate]
-    T8[schedule_evaluation_command]
-    T9[write_analysis_report]
-    T10[draft_promotion_package]
-    T11[write_nat_trace]
-    T12[write_opencode_job_manifest]
-    T13[record_opencode_run]
-  end
+  SUG --> NAT
+  PLAN --> NAT
+  IMP --> NAT
+  REV --> NAT
+  RUN --> NAT
+  ANA --> NAT
+  PRO --> NAT
 
-  NAT --> Tools --> Store
-  Store --> Ideas[ideas/*.json]
-  Store --> Packets[task_packets/*.json]
-  Store --> Reviews[reviews/*.json]
-  Store --> Scores[evaluations/*/score.json]
-  Store --> Reports[analysis/*]
-  Store --> DB[solution_database.jsonl]
-  Store --> Traces[nat/traces/*.jsonl]
+  TRN --> EVAL
+  TS2 --> EVAL
 
-  EO --> Cascade[Evaluator cascade]
-  subgraph Cascade[Progressive simulator-backed gates]
+  NAT --> Store
+  EVAL --> Store
+  Store --> Reports[analysis/*, final_report/*, champion_review.json, champion_pr.md]
+  PD --> H
+  FIN --> H
+
+  subgraph Cascade[Simulator-backed evaluator cascade]
+    direction TB
     G1[1 static scan + metadata]
     G2[2 import/API smoke]
     G3[3 tiny deterministic invariant rollout]
     G4[4 baseline_structure smoke]
-    G5[5 search ranking with CRN where appropriate]
-    G6[6 validation ranking]
+    G5[5 TS1 search ranking with CRN]
+    G6[6 TS1 validation ranking]
     G7[7 optional TS1/TS2 stress]
     G8[8 hidden promotion seeds/scenarios]
     G9[9 champion bakeoff + KPI decomposition + human review]
     G1 --> G2 --> G3 --> G4 --> G5 --> G6 --> G7 --> G8 --> G9
   end
-
-  Cascade --> Sim[Simulator source of truth]
-  Sim --> Scores
-  G8 -. redacted aggregate only .-> Reports
-  PD --> H
+  EVAL --> Cascade
+  G8 -. redacted aggregate only .-> AA
 ```
 
-## NAT Roles
+Solid arrows are normative artifact and control flow. The dashed arrow from
+`Analysis Agent` back to `Selector Agent` captures the outer-loop feedback that
+`discover-run` automates by reusing `nat/discovery_loop.yaml` and updated
+solution memory across iterations. The dashed arrow from gate 8 to the Analysis
+Agent emphasises that hidden promotion details reach analysis only as redacted
+aggregate summaries; raw hidden-seed traces never enter agent inputs.
 
-- Baseline Steward: validates baseline evidence and writes redacted baseline
-  summaries.
-- Hypothesis Agent: writes `IdeaRecord` artifacts only; no code patches.
-- Selector Agent: writes `SelectorDecision` with exploration/exploitation,
-  Pareto, diversity, near-miss, failure, champion, and user-preference context.
-- Prompt Agent: writes versioned prompt artifacts from approved input artifact
-  IDs.
-- Coding Task Packet Agent: writes `CodingTaskPacket` artifacts for the
-  repo-owned OpenCode harness or a human-approved manual implementation path.
-- Code Review Agent: uses `review_agent_profile:
-  openai/openai/gpt-5.5` for agent-authored review material, proposes review
-  findings, and invokes local review/static checks; it cannot waive hard gates.
-- Evaluation Orchestrator: schedules local CLI evaluation commands and records
-  gate intent; the evaluator owns actual rollout and scoring.
-- Analysis Agent: writes candidate reports from score/review/artifact records.
-- Promotion Drafter: drafts promotion packages for human review only.
+## End-to-End Workflow Sequence
+
+This section is the canonical mapping from each discovery CLI command to the
+NAT workflow it invokes and the agents that workflow executes, in order. It is
+the appendix to `README.md` "Discovery Workflow" and to the agent roster in
+`docs/agent_roles_and_routing.md`. The runnable command order itself is the
+fenced bash block in `README.md`; this section explains what runs inside each
+command.
+
+### Discovery smoke tier
+
+1. `inventory-lab discover-contract-check` - offline preflight. No NAT
+   workflow. No runtime agents. Produces
+   `artifacts/discovery/contract_checks/ts1_contract_preflight.json`.
+2. `inventory-lab discover-review --candidate builtin:no_order
+   --task-packet-id legacy_direct_evaluate` - exercises the Code Review Agent
+   path against a trusted built-in candidate. Agents executed: Code Review
+   Agent only.
+3. `inventory-lab discover-evaluate --gate baseline_smoke --single-gate` -
+   cheap simulator smoke gate. No NAT workflow. No runtime agents. The
+   simulator-owned evaluator writes `score.json` and `candidate_record.json`.
+
+### TS1 10-NN study sequence
+
+4. `inventory-lab discover-baseline` - NAT-free. Writes
+   `baseline/baseline_evidence_pack.json`, baseline `score.json`, resolved
+   config, and a redacted prompt-visible summary. No runtime agents.
+5. `inventory-lab discover-suggest`
+   (`configs/discovery/nat/suggest.yaml`) executes, in order:
+   1. **Baseline Steward** runs `read_redacted_artifacts` on the baseline
+      evidence pack and discovery config, producing a
+      `redacted_artifact_summary`. (In `suggest.yaml` the steward step binds
+      to the `hypothesis_agent` LLM; in the loop/analyze/promote workflows it
+      uses the `steward` profile.)
+   2. **Hypothesis Agent** runs `write_idea_record`, materialising immutable
+      `ideas/<idea_id>.json` archives and live-index entries in
+      `ideas/index.jsonl`.
+6. `inventory-lab discover-plan-candidates`
+   (`configs/discovery/nat/plan_candidates.yaml`) executes, in order:
+   1. **Selector Agent** runs `read_redacted_artifacts` over the bounded
+      `context/context_pack.json`.
+   2. **Selector Agent** runs `select_hypotheses`, writing
+      `selector/selector_decision_<timestamp>.json`.
+   3. **Prompt Agent** runs `write_prompt_artifact`, writing
+      `prompts/<prompt_id>.md` and `prompts/<prompt_id>.json`.
+   4. **Coding Task Packet Agent** runs `write_task_packet`, writing
+      `task_packets/<task_packet_id>.json`.
+7. `inventory-lab discover-implement-candidate`
+   (`configs/discovery/nat/implement_candidate.yaml`) executes, in order:
+   1. **Candidate Implementation Agent** runs
+      `prepare_opencode_job_manifest`, writing
+      `<run_dir>/opencode/jobs/opencode_job_<task_packet_id>.json`.
+   2. The repo-owned **OpenCode harness** then runs `openai/openai/gpt-5.5`
+      inside a controlled candidate workspace, validates outputs against the
+      packet's allowlist, performs redaction and static scans, copies accepted
+      files into the task packet's `artifact_output_dir`, and writes
+      `OpenCodeRunRecord` and `CandidateWorkspaceOutputSummary` records. The
+      harness is the only sanctioned execution path; NAT itself never runs
+      shell commands or writes candidate code.
+   3. **Code Review Agent** (invoked through the same command) runs
+      `write_review_record`, producing a deterministic `reviews/<review_id>.json`
+      whose `review_agent_profile` is exactly `openai/openai/gpt-5.5`.
+8. `inventory-lab discover-trainable-checkpoint` - evaluator-owned training
+   stage. No NAT workflow. No runtime agents. Trains one checkpoint-backed
+   neural candidate, writes
+   `trainable_checkpoints/<candidate_id>/workflow.json`, the reusable
+   `checkpoint_candidate.py`, and updates `candidate_store.json`,
+   `experiment_tree.json`, `automated_review.json`, and
+   `candidate_evidence/candidate_evidence_pack.json`.
+9. `inventory-lab discover-run`
+   (`configs/discovery/nat/discovery_loop.yaml`) is the artifact-backed outer
+   loop. Per iteration it executes, in order:
+   1. **Baseline Steward** runs `read_redacted_artifacts`
+      (`gather_loop_context`).
+   2. **Hypothesis Agent** runs `write_idea_record` (`propose_ideas`).
+   3. **Selector Agent** runs `select_hypotheses`
+      (`select_candidate_plan`).
+   4. **Prompt Agent** runs `write_prompt_artifact`
+      (`write_candidate_prompt`).
+   5. **Coding Task Packet Agent** runs `write_task_packet`
+      (`write_coding_task_packet`).
+   6. **Code Review Agent** runs `write_review_record`
+      (`review_candidate_code`).
+   7. **Evaluation Orchestrator** runs `schedule_evaluation_command`
+      (`schedule_candidate_evaluation`), writing a `command_intent` artifact
+      only. The simulator-owned evaluator performs the actual rollout and
+      scoring.
+   8. **Analysis Agent** runs `write_analysis_report`
+      (`draft_candidate_analysis`).
+10. `inventory-lab discover-analyze`
+    (`configs/discovery/nat/analyze.yaml`) executes, in order, against
+    retained candidates and the run-local
+    `analysis_evidence/analysis_evidence_pack.json`:
+    1. **Baseline Steward** runs `read_redacted_artifacts`
+       (`summarize_evidence`). The workflow YAML labels this step's
+       `agent_role` as `analysis_agent` for execution purposes; the
+       redaction-boundary role it plays is the Baseline Steward role per
+       `docs/agent_roles_and_routing.md`.
+    2. **Analysis Agent** runs `write_analysis_report` (`draft_analysis`).
+
+### TS2 pass-through, final report, and promotion sequence
+
+11. `inventory-lab discover-ts2-pass-through` - simulator-owned evaluator
+    over every TS1-passing NN candidate, or records typed artifact-backed
+    exclusions. No NAT workflow. No runtime agents.
+12. Optional repeat of `inventory-lab discover-run --gate held_out_promotion
+    --single-gate` for held-out promotion-status evidence, followed by another
+    `inventory-lab discover-analyze` invocation to refresh solution memory.
+13. `inventory-lab discover-promote`
+    (`configs/discovery/nat/promote.yaml`) executes, in order:
+    1. **Baseline Steward** runs `read_redacted_artifacts` over
+       `promotion_state`, `analysis_report`, and `gate_summary`
+       (`summarize_promotion_evidence`). The workflow YAML labels this
+       step's `agent_role` as `promotion_drafter` for execution purposes; the
+       redaction-boundary role it plays is the Baseline Steward role per
+       `docs/agent_roles_and_routing.md`.
+    2. **Promotion Drafter** runs `draft_promotion_package`
+       (`draft_human_review_material`), writing prose-only champion-review
+       and PR draft material. The deterministic `champion_review.json` and
+       `champion_pr.md` are inventory-lab-owned and populated alongside the
+       drafter trace. Promotion remains human-reviewed.
+14. `inventory-lab discover-final-report` - artifact-bound report generator.
+    No NAT workflow. No runtime agents. Writes
+    `final_report/final_findings_report.json` and
+    `final_report/final_findings_report.md` with a `winner_found`,
+    `completed_no_winner`, `completed_no_ts1_passers`,
+    `completed_no_ts2_passers`, `blocked_environment`, or
+    `blocked_artifact_contract` classification.
+
+### Agent-to-CLI matrix
+
+The following table is the per-CLI view of the same sequence. It mirrors the
+"Agent-to-CLI mapping" table in `docs/agent_roles_and_routing.md`; this
+appendix is responsible for keeping the two views consistent. Where this table
+and the agent-routing table disagree, the agent-routing table wins.
+
+| CLI command | NAT workflow | Agents invoked (in order) |
+| --- | --- | --- |
+| `discover-contract-check` | none (offline preflight) | n/a |
+| `discover-baseline` | none (NAT-free baseline evidence build) | n/a |
+| `discover-evaluate` | none (simulator-owned evaluator) | n/a |
+| `discover-suggest` | `nat/suggest.yaml` | Baseline Steward -> Hypothesis Agent |
+| `discover-plan-candidates` | `nat/plan_candidates.yaml` | Selector Agent (read) -> Selector Agent (decide) -> Prompt Agent -> Coding Task Packet Agent |
+| `discover-implement-candidate` | `nat/implement_candidate.yaml` | Candidate Implementation Agent -> OpenCode harness -> Code Review Agent (via `discover-review`) |
+| `discover-review` | binds `code_review_agent` LLM only | Code Review Agent |
+| `discover-trainable-checkpoint` | none (evaluator-owned training) | n/a |
+| `discover-run` | `nat/discovery_loop.yaml` | Baseline Steward -> Hypothesis Agent -> Selector Agent -> Prompt Agent -> Coding Task Packet Agent -> Code Review Agent -> Evaluation Orchestrator -> Analysis Agent (per loop iteration) |
+| `discover-analyze` | `nat/analyze.yaml` | Baseline Steward (read) -> Analysis Agent (draft) |
+| `discover-ts2-pass-through` | none (simulator-owned evaluator) | n/a |
+| `discover-promote` | `nat/promote.yaml` | Baseline Steward -> Promotion Drafter |
+| `discover-final-report` | none (artifact-bound report generation) | n/a |
+
+The runtime agent roster (functional job, inputs, outputs, tools, model
+profile, triggered-by mapping) is defined once, in
+`docs/agent_roles_and_routing.md` under "Discovery Agents". This appendix does
+not duplicate that material; it only describes the workflow shape and
+execution order.
 
 ## Model Profile Invariants
 
@@ -398,7 +567,26 @@ Status rules:
 ## CLI And Config Integration
 
 Preserve `discover-evaluate`, `discover-run`, and `discover-promote`; extend
-them additively.
+them additively. The execution order across these commands is defined in
+"End-to-End Workflow Sequence" above and is the same order as the runnable
+fenced block in `README.md` "Discovery Workflow". This section documents the
+per-command inputs, outputs, and fail-closed behaviour rather than the
+inter-command sequence.
+
+### `inventory-lab discover-contract-check`
+
+- Inputs: required `<discovery-yaml>`; optional `--run-dir <path>`,
+  `--output <path>`, `--format human|json`.
+- Outputs: machine-readable JSON diagnostic report (default
+  `artifacts/discovery/contract_checks/ts1_contract_preflight.json`) and a
+  short human stdout summary unless `--format json` is selected.
+- Failure behavior: exit `0` for no `error`/`fatal` diagnostics, `1` for
+  contract diagnostics, `2` for invalid invocation or unreadable required
+  input, `3` for preflight checker failure. The preflight is offline,
+  diagnostic-only, and never generates candidates, invokes NAT/OpenCode, runs
+  evaluator workloads, runs TS1 or TS2, selects candidates, or generates the
+  final report. Diagnostic remediation hints must not expose hidden seed IDs,
+  hidden stress details, credentials, or unredacted telemetry.
 
 ### `inventory-lab discover-baseline`
 
@@ -452,6 +640,39 @@ them additively.
 - Failure behavior: hard-check failures exit nonzero, write review artifacts,
   and do not run simulation.
 
+### `inventory-lab discover-evaluate`
+
+- Inputs: discovery config, candidate reference (built-in name, candidate
+  artifact, or stored ID), optional `--gate <name>`, optional `--single-gate`,
+  output directory.
+- Outputs: simulator-owned `score.json`, `candidate_record.json`, resolved
+  config, manifest, and optional per-gate records under
+  `<output>/<candidate>/`.
+- Failure behavior: NAT-free; runs the simulator-owned evaluator only. Missing
+  candidate, invalid config, or evaluator failure exits nonzero. This command
+  does not invoke NAT agents or write idea/selector/prompt/task-packet
+  artifacts.
+
+### `inventory-lab discover-trainable-checkpoint`
+
+- Inputs: discovery config, `--run-dir <path>`, mandatory
+  `--training-experiment <experiment.yaml>` (single-GPU or
+  `*_multigpu_*_experiment.yaml`), required `--stage`
+  (`trainable_smoke` for wiring or `ts1_ranking_training` for ranking
+  evidence).
+- Outputs: `trainable_checkpoints/<candidate_id>/workflow.json`, a reusable
+  `checkpoint_candidate.py`, and updates to `candidate_store.json`,
+  `experiment_tree.json`, `automated_review.json`, and
+  `candidate_evidence/candidate_evidence_pack.json`. With
+  `compute.device: cuda`, multiple visible GPUs, and a multi-GPU experiment
+  the command launches `torch.distributed.run` for the training stage and
+  records `distributed_training` plus the actual rank count in
+  evaluator-owned artifacts.
+- Failure behavior: NAT-free; evaluator-owned training. Missing experiment
+  config, missing GPU visibility for GPU-only stages, invalid stage, or
+  evaluator failure exits nonzero. Do not wrap discovery commands with
+  `scripts/train.sh`.
+
 ### `inventory-lab discover-run`
 
 - Inputs: existing discovery config, output run directory, automation policy
@@ -481,6 +702,20 @@ them additively.
   raw full-history artifacts passed as NAT inputs, missing solution-memory
   outputs, or schema-invalid reports exit nonzero.
 
+### `inventory-lab discover-ts2-pass-through`
+
+- Inputs: discovery config, run directory, optional `--output <path>` for the
+  TS2 stress artifact root (default `<run-dir>/ts2_stress`).
+- Outputs: `ts2_stress/ts2_pass_through_manifest.json`,
+  `ts2_stress/ts2_pass_through_resolution.json`, per-candidate
+  `ts2_pass_through_result.json`, and simulator-owned TS2 `score.json` and
+  `candidate_record.json` for every TS1-passing NN candidate or a typed
+  artifact-backed exclusion record.
+- Failure behavior: NAT-free; simulator-owned evaluator. Missing TS1 evidence,
+  invalid resolution, missing GPU/runtime budget, or evaluator failure exits
+  nonzero. The candidate set is resolved from TS1 score and candidate-record
+  artifacts; one-candidate selector output is compatibility-only.
+
 ### `inventory-lab discover-promote`
 
 - Inputs: run directory, candidate node ID, validation commands, risks,
@@ -490,6 +725,25 @@ them additively.
 - Failure behavior: blocks without held-out evidence, baseline comparison, KPI
   guardrail review, artifacts, reproducibility, ablations, human review, or a
   succeeded promotion-drafter NAT trace.
+
+### `inventory-lab discover-final-report`
+
+- Inputs: discovery config, run directory, optional `--output <path>` for the
+  report root (default `<run-dir>/final_report`).
+- Outputs: `final_report/final_findings_report.json` and
+  `final_report/final_findings_report.md` reconstructed from persisted
+  artifacts. The report cites `manifest.json`,
+  `discovery_gate_catalog.json`, resolved configs, code revision, seeds,
+  hardware, baseline and trivial-policy comparisons, KPI decomposition,
+  runtime/memory, prompts, NAT traces, analysis reports, validation commands,
+  artifact paths, and hashes where available.
+- Failure behavior: NAT-free; artifact-bound. Classifies the run as
+  `winner_found`, `completed_no_winner`, `completed_no_ts1_passers`,
+  `completed_no_ts2_passers`, `blocked_environment`, or
+  `blocked_artifact_contract`. `(s,S)` outperformance is reported per
+  candidate but is not a precondition for report generation. Missing required
+  citations, hashes, redaction checks, or TS1/TS2 status fields exit nonzero
+  with `blocked_artifact_contract`.
 
 Config changes:
 
