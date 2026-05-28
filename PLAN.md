@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 5 - Regression Suite And CUDA Evidence Gate
+**Current Phase:** Phase 6 - Workflow Validation And Operator Runbook
 
 **Status:** pending
 
-**Next Phase:** Phase 6 - Workflow Validation And Operator Runbook
+**Next Phase:** None
 
-**Approval Gate:** Approved for parent `implement-whole-plan` coordinator to
-start Phase 5.
+**Approval Gate:** Approved only through the parent `implement-whole-plan`
+coordinator; Phase 6 is not started by this Phase 5 closeout.
 
 This roadmap starts after the completed 2026-05-28 contract skills review in
 `contract-skills-review.md`. The completed audit work from the previous plan is
@@ -551,7 +551,7 @@ git diff --check -- .cursor/skills/terminal-error-fix/SKILL.md .cursor/skills/ru
 **Goal:** Lock the converted contracts with focused tests that cover static,
 schema, diagnostic, and CUDA-evidence paths.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 

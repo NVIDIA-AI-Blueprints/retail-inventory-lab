@@ -603,9 +603,13 @@ class CandidatePolicy:
     result = scan_candidate_file(candidate, candidate_config)
 
     assert not result.passed
-    assert {finding.category for finding in result.findings} == {"invalid_interface"}
+    assert {finding.category for finding in result.findings} == {
+        "invalid_interface",
+        "semantic_drift",
+    }
     assert "observation data" in result.failure_reason()
     assert "torch.nn.Module" in result.failure_reason()
+    assert "constant-zero behavior" in result.failure_reason()
 
 
 def test_static_scan_allows_explicit_action_scale_probe_template(tmp_path: Path) -> None:

@@ -120,6 +120,7 @@ def test_contract_diagnostic_payload_redacts_hidden_and_credential_values() -> N
     assert "999991" not in payload
     assert "sk-secret" not in payload
     assert "hidden_stress/scenario.yaml" not in payload
+    assert "hidden_stress" not in payload
     assert "[REDACTED_HIDDEN_SEED]" in payload
     assert "[REDACTED_CREDENTIAL]" in payload
-    assert "hidden_stress/[REDACTED_HIDDEN_DETAIL]" in payload
+    assert "[REDACTED_HIDDEN_DETAIL]/[REDACTED_HIDDEN_DETAIL]" in payload

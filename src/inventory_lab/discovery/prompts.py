@@ -63,7 +63,7 @@ class CodingPromptArtifact:
 _DEFAULT_PROMPT_MARKDOWN_BUDGET = DiscoveryContextBudgetConfig(
     max_items=16,
     max_chars_per_item=1500,
-    max_total_chars=9000,
+    max_total_chars=12000,
     max_bytes=48 * 1024,
 )
 _DEFAULT_PROMPT_METADATA_BUDGET = DiscoveryContextBudgetConfig(

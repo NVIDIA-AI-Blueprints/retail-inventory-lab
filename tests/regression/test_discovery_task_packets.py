@@ -22,6 +22,7 @@ from inventory_lab.discovery.constants import (
     candidate_artifact_output_dir,
     task_packet_expected_outputs,
 )
+from inventory_lab.discovery.evaluator import load_discovery_config
 from inventory_lab.discovery.ideas import create_idea_record, write_idea_records
 from inventory_lab.discovery.models import (
     BaselineComparison,
@@ -30,6 +31,10 @@ from inventory_lab.discovery.models import (
     GateResult,
     IdeaRecord,
     SelectorDecision,
+)
+from inventory_lab.discovery.opencode_contract import (
+    forbidden_opencode_prompt_path_references,
+    missing_opencode_prompt_contract_tokens,
 )
 from inventory_lab.discovery.selector import EvidenceBackedSelector, write_selector_decision
 from inventory_lab.discovery.task_packets import (
@@ -144,6 +149,12 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     assert "gpu_synchronization_evidence=true" in prompt_markdown
     assert ".cursor/skills" not in prompt_markdown
     assert ".cursor/skills" not in json.dumps(packet.model_dump(mode="json"), sort_keys=True)
+    assert missing_opencode_prompt_contract_tokens(prompt_markdown) == []
+    assert forbidden_opencode_prompt_path_references(prompt_markdown) == []
+    loaded_config = load_discovery_config(config)
+    assert prompt_metadata["budget_report"]["prompt_markdown"]["max_total_chars"] == (
+        loaded_config.context_budgets["prompt_markdown"].max_total_chars
+    )
     assert "do not write nested candidate artifact paths" in prompt_markdown
     assert prompt_metadata["prompt_hash"] == packet.prompt_hash
 

@@ -43,6 +43,14 @@ _HELLO_WORLD_TASK_PACKET_ID = "live_opencode_hello_world_smoke"
 _HELLO_WORLD_PROMPT_ID = "live_opencode_hello_world_smoke_prompt"
 _HELLO_WORLD_PROGRAM_PATH = "hello-world.py"
 _HELLO_WORLD_MARKER = "HELLO_WORLD_GENERATED_BY_OPENCODE"
+_RUNTIME_HOT_PATH_PROMPT_CONTRACT = (
+    "Runtime hot-path contract: `runtime_gpu_hot_path` uses the validated "
+    "DiscoveryConfig.runtime_gpu_hot_path.budget with `max_act_time_ratio`, "
+    "`act_timing_warmup`, `act_timing_repeats`, and `runtime_sync_policy`. CUDA "
+    "evidence uses `cuda_event`; CPU timing records `cpu_runtime_diagnostic` only. "
+    "Promotion-grade claims require `gpu_synchronization_evidence=true`; CPU timing "
+    "is diagnostic only."
+)
 
 
 @dataclass(frozen=True)
@@ -770,6 +778,15 @@ class CandidatePolicy:
 
 If `candidate_metadata_template.json` names a neural policy-search
 representation, implement `CandidatePolicy` as a torch.nn.Module-backed policy.
+Inside `act(observation, context)`, the observation is a flat 2-D torch.Tensor;
+use observation values and `context.action_dim` to return output shape (B, |F|).
+The evaluator owns action decoding. Keep act vectorized and device-native, with
+setup outside rollout-facing act. Do not use `.cpu()`, `.numpy()`, `.item()`,
+`tolist()`, tensor truthiness, tensor-to-Python conversion, per-environment
+Python loops, filesystem, network, subprocess, or agent calls in act.
+
+{_RUNTIME_HOT_PATH_PROMPT_CONTRACT}
+
 Do not import simulator, evaluator, filesystem, process, network, random, or
 configuration modules. Do not read `.env`. Do not change simulator semantics.
 """
@@ -809,11 +826,17 @@ Populate every field listed by `expected_outputs.required_metadata_fields` in
 
 If `candidate_metadata_template.json` names a neural policy-search
 representation, implement `CandidatePolicy` as a torch.nn.Module-backed policy.
-Inside `act(observation, context)`, do not use `.cpu()`, `.numpy()`, `.item()`,
-`tolist()`, per-environment Python loops, filesystem, network, subprocess, or
-agent calls in act. The observation is a flat 2-D torch.Tensor. Do not import
-simulator, evaluator, process, random, or configuration modules. Do not read
-`.env`. Do not change simulator semantics.
+Inside `act(observation, context)`, the observation is a flat 2-D torch.Tensor;
+use observation values and `context.action_dim` to return output shape (B, |F|).
+The evaluator owns action decoding. Keep act vectorized and device-native, with
+setup outside rollout-facing act. Do not use `.cpu()`, `.numpy()`, `.item()`,
+`tolist()`, tensor truthiness, tensor-to-Python conversion, per-environment
+Python loops, filesystem, network, subprocess, or agent calls in act.
+
+{_RUNTIME_HOT_PATH_PROMPT_CONTRACT}
+
+Do not import simulator, evaluator, process, random, or configuration modules.
+Do not read `.env`. Do not change simulator semantics.
 """
 
 

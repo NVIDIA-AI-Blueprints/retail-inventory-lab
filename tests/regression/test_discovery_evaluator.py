@@ -192,6 +192,39 @@ def _discovery_config(tmp_path: Path, *, promotion_seeds: list[int] | None = Non
     return _write_yaml(tmp_path / "discovery_test.yaml", raw)
 
 
+def _runtime_hot_path_config(
+    tmp_path: Path,
+    *,
+    device: str = "cpu",
+    runtime_sync_policy: str = "cpu_diagnostic",
+    max_act_time_ratio: float = 1000000.0,
+    candidate_config: dict | None = None,
+) -> Path:
+    config = _discovery_config(tmp_path)
+    raw = yaml.safe_load(config.read_text(encoding="utf-8"))
+    if candidate_config is not None:
+        raw["candidate"] = candidate_config
+    raw["gates"].append(
+        {
+            "name": "runtime_gpu_hot_path",
+            "kind": "runtime_gpu_hot_path",
+            "seed_split": "search",
+            "budget": {
+                "timeout_sec": 20,
+                "memory_bytes": -1,
+                "device": device,
+                "num_envs": 2,
+                "episode_horizon": 2,
+                "act_timing_warmup": 1,
+                "act_timing_repeats": 2,
+                "max_act_time_ratio": max_act_time_ratio,
+                "runtime_sync_policy": runtime_sync_policy,
+            },
+        }
+    )
+    return _write_yaml(tmp_path / f"runtime_hot_path_{device.replace(':', '_')}.yaml", raw)
+
+
 def _candidate_file(
     tmp_path: Path,
     body: str,
@@ -1032,6 +1065,239 @@ class CandidatePolicy:
     assert f"candidate_source_path={candidate.as_posix()}" in reason
 
 
+def test_generated_candidate_blockers_fail_static_scan_before_runtime_timing(
+    tmp_path: Path,
+) -> None:
+    config = _runtime_hot_path_config(tmp_path)
+    cases = [
+        (
+            "explicit_item_sync",
+            """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        _ = observation.sum().item()
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+            "item",
+            "explicit_static_sync",
+        ),
+        (
+            "explicit_tolist_sync",
+            """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        _ = observation[:1].tolist()
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+            "tolist",
+            "explicit_static_sync",
+        ),
+        (
+            "per_env_loop",
+            """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        total = torch.zeros((), dtype=torch.float32, device=observation.device)
+        for env_row in observation:
+            total = total + env_row.sum() * 0.0
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        ) + total
+""",
+            "per-batch or per-action Python loop inside act()",
+            "other",
+        ),
+        (
+            "per_action_loop",
+            """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        for action_index in range(context.action_dim):
+            _ = action_index
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+            "per-batch or per-action Python loop inside act()",
+            "other",
+        ),
+        (
+            "module_construction_in_act",
+            """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        layer = torch.nn.Linear(
+            observation.shape[1], context.action_dim, device=observation.device
+        )
+        return layer(observation)
+""",
+            "module or layer construction inside act()",
+            "other",
+        ),
+        (
+            "cpu_allocation_then_copy",
+            """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        pass
+
+    def act(self, observation, context):
+        scratch = torch.zeros(observation.shape[0], context.action_dim)
+        return scratch.to(observation.device)
+""",
+            "CPU tensor creation followed by device transfer inside act()",
+            "other",
+        ),
+    ]
+
+    for case_name, body, reason_snippet, diagnostic_kind in cases:
+        candidate = _candidate_file(tmp_path, body)
+        result = run_discover_evaluate(
+            config,
+            candidate=str(candidate),
+            output=tmp_path / f"static_first_{case_name}",
+            gate_name="runtime_gpu_hot_path",
+            cascade=False,
+        )
+
+        assert result.score.status == "failed", case_name
+        assert result.score.failure_category == "static_check_failed", case_name
+        assert result.score.failure_category != "hidden_cpu_sync", case_name
+        assert reason_snippet in (result.score.failure_reason or ""), case_name
+        assert result.score.gates[0].name == "static_scan", case_name
+        assert "runtime_gpu_hot_path" not in [
+            gate.name for gate in result.score.gates
+        ], case_name
+        repair_context = result.score.gates[0].details["repair_context"]
+        assert repair_context["diagnostic_kind"] == diagnostic_kind, case_name
+
+
+def test_vectorized_neural_candidate_passes_runtime_hot_path_smoke(
+    tmp_path: Path,
+) -> None:
+    candidate_config = {
+        "family": "direct_policy",
+        "representations": ["centralized_mlp"],
+        "policy_search_representations": ["centralized_mlp"],
+        "implementation_mechanisms": ["opencode_candidate"],
+        "action_formats": ["raw_representation"],
+        "action_shape": "(B, 37)",
+        "allowed_imports": ["torch"],
+        "mutation_scope": ["candidate_policy", "candidate_config"],
+    }
+    config = _runtime_hot_path_config(tmp_path, candidate_config=candidate_config)
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy(torch.nn.Module):
+    family = "direct_policy"
+
+    def __init__(self):
+        super().__init__()
+        self.encoder = torch.nn.Sequential(
+            torch.nn.Linear(4, 8),
+            torch.nn.Tanh(),
+            torch.nn.Linear(8, 1),
+        )
+
+    def reset(self, *, batch_size, device):
+        del batch_size
+        self.to(device)
+
+    def act(self, observation, context):
+        features = observation[:, :4]
+        base_score = self.encoder(features)
+        offsets = torch.arange(
+            context.action_dim,
+            dtype=observation.dtype,
+            device=observation.device,
+        ).reshape(1, context.action_dim)
+        return base_score.expand(-1, context.action_dim) + offsets * 0.0
+""",
+        metadata=_neural_candidate_metadata(),
+    )
+
+    result = run_discover_evaluate(
+        config,
+        candidate=str(candidate),
+        output=tmp_path / "vectorized_neural_runtime_smoke",
+        gate_name="runtime_gpu_hot_path",
+    )
+
+    assert result.score.status == "passed"
+    runtime_gate = next(gate for gate in result.score.gates if gate.name == "runtime_gpu_hot_path")
+    assert runtime_gate.status == "passed"
+    assert runtime_gate.details["action_dim"] == 37
+    assert runtime_gate.details["runtime_category"] == "cpu_runtime_diagnostic"
+    assert runtime_gate.details["gpu_synchronization_evidence"] is False
+    assert result.candidate_record.action_format == "raw_representation"
+    assert result.candidate_record.policy_search_representation == "centralized_mlp"
+
+
 def test_pre_handoff_static_validation_uses_evaluator_static_gate_only(
     tmp_path: Path,
 ) -> None:
@@ -1277,6 +1543,49 @@ def test_runtime_hot_path_gate_writes_timing_artifact(tmp_path: Path) -> None:
     assert timing_path.exists()
 
 
+def test_runtime_hot_path_records_cuda_event_evidence_when_required_and_visible(
+    tmp_path: Path,
+) -> None:
+    compute_raw = yaml.safe_load((REPO_ROOT / "configs/runtime/compute.yaml").read_text())
+    configured_device = str(compute_raw.get("device", "cpu"))
+    if torch.device(configured_device).type != "cuda":
+        pytest.skip(
+            "configs/runtime/compute.yaml does not require CUDA "
+            f"(device={configured_device})"
+        )
+    if not torch.cuda.is_available():
+        pytest.skip(
+            "configs/runtime/compute.yaml requires CUDA but torch.cuda.is_available() "
+            "is false in this environment"
+        )
+
+    hot_path_config = _runtime_hot_path_config(
+        tmp_path,
+        device=configured_device,
+        runtime_sync_policy="cpu_diagnostic",
+    )
+
+    result = run_discover_evaluate(
+        hot_path_config,
+        candidate=str(_zero_candidate(tmp_path)),
+        output=tmp_path / "hot_path_cuda_event_evidence",
+        gate_name="runtime_gpu_hot_path",
+    )
+
+    assert result.score.status == "passed"
+    gate = result.score.gates[-1]
+    assert gate.details["timing_source"] == "cuda_event"
+    assert gate.details["runtime_category"] == "cuda_runtime_sync_probe"
+    requested_device = str(gate.details["requested_device"])
+    assert torch.device(requested_device).type == "cuda"
+    if configured_device != "cuda":
+        assert requested_device == configured_device
+    assert gate.details["cuda_available"] is True
+    assert gate.details["cuda_visible"] is True
+    assert gate.details["gpu_synchronization_evidence"] is True
+    assert gate.details["promotion_claim_gpu_evidence"] is True
+
+
 def test_runtime_hot_path_cpu_ratio_excess_is_diagnostic_not_rejection(
     tmp_path: Path,
 ) -> None:
@@ -1320,6 +1629,10 @@ def test_runtime_hot_path_cpu_ratio_excess_is_diagnostic_not_rejection(
     assert gate.details["device"] == "cpu"
     assert gate.details["act_time_ratio_budget_exceeded"] is True
     assert gate.details["act_time_ratio_enforced"] is False
+    assert gate.details["gpu_synchronization_evidence"] is False
+    assert gate.details["promotion_claim_gpu_evidence"] is False
+    assert "failure_category" not in gate.details
+    assert result.score.failure_category != "hidden_cpu_sync"
     assert "diagnostic only" in gate.details["act_time_ratio_note"]
 
 
