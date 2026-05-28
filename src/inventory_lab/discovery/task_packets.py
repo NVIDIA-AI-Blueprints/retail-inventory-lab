@@ -67,7 +67,7 @@ _CONTEXT_PACK_ARTIFACT_ID = Path("context") / "context_pack.json"
 _DEFAULT_TASK_PACKET_BUDGET = DiscoveryContextBudgetConfig(
     max_items=16,
     max_chars_per_item=1500,
-    max_total_chars=12000,
+    max_total_chars=16000,
     max_bytes=64 * 1024,
 )
 

@@ -94,6 +94,7 @@ _TENSOR_FACTORY_NAMES = frozenset(
         "rand_like",
         "randn",
         "randn_like",
+        "Tensor",
         "tensor",
         "zeros",
         "zeros_like",
@@ -123,6 +124,9 @@ _MAPPING_GUARD_TYPE_NAMES = frozenset(
         "typing.MutableMapping",
     }
 )
+_STATIC_SCAN_OWNING_CONTRACT = "src/inventory_lab/discovery/static_scan.py scan_candidate_file"
+_ACT_HOT_PATH_OWNING_CONTRACT = "runtime_gpu_hot_path static_scan producer-preflight contract"
+_CPU_TRANSFER_ATTRS = frozenset({"to", "cuda"})
 
 
 @dataclass(frozen=True)
@@ -140,9 +144,21 @@ class StaticScanResult:
 
     passed: bool
     findings: list[StaticFinding] = field(default_factory=list)
+    owning_contract: str = _STATIC_SCAN_OWNING_CONTRACT
+    candidate_source_path: str | None = None
 
     def failure_reason(self) -> str:
-        return "; ".join(f.message for f in self.findings)
+        context = (
+            f"owning_contract={self.owning_contract}; "
+            f"candidate_source_path={self.candidate_source_path}"
+            if self.candidate_source_path is not None
+            else f"owning_contract={self.owning_contract}"
+        )
+        messages: list[str] = []
+        for finding in self.findings:
+            line = f" line={finding.line}" if finding.line is not None else ""
+            messages.append(f"{finding.message}{line} ({context})")
+        return "; ".join(messages)
 
 
 def scan_candidate_file(
@@ -155,6 +171,7 @@ def scan_candidate_file(
     except OSError as exc:
         return StaticScanResult(
             passed=False,
+            candidate_source_path=_safe_candidate_source_path(path),
             findings=[
                 StaticFinding(
                     category="static_check_failed",
@@ -168,6 +185,7 @@ def scan_candidate_file(
     except SyntaxError as exc:
         return StaticScanResult(
             passed=False,
+            candidate_source_path=_safe_candidate_source_path(path),
             findings=[
                 StaticFinding(
                     category="static_check_failed",
@@ -240,8 +258,13 @@ def scan_candidate_file(
             continue
 
     _check_tensor_truthiness(tree, tensor_context, findings)
+    _check_act_hot_path_contract(tree, tensor_context, findings)
 
-    return StaticScanResult(passed=not findings, findings=findings)
+    return StaticScanResult(
+        passed=not findings,
+        findings=findings,
+        candidate_source_path=_safe_candidate_source_path(path),
+    )
 
 
 def _check_observation_tensor_contract(tree: ast.AST, findings: list[StaticFinding]) -> None:
@@ -292,8 +315,7 @@ def _check_observation_tensor_contract(tree: ast.AST, findings: list[StaticFindi
                     StaticFinding(
                         category="invalid_interface",
                         message=(
-                            "candidate observation is a flat torch.Tensor, not a dict "
-                            "or Mapping"
+                            "candidate observation is a flat torch.Tensor, not a dict or Mapping"
                         ),
                         line=node.lineno,
                     )
@@ -475,6 +497,28 @@ def _check_representation_contract(
         )
 
     if representation_is_neural:
+        if representation != policy_search_representation:
+            findings.append(
+                StaticFinding(
+                    category="semantic_drift",
+                    message=(
+                        "representation metadata mismatch: neural candidates must "
+                        "declare representation equal to policy_search_representation "
+                        f"({representation!r} != {policy_search_representation!r})"
+                    ),
+                )
+            )
+        if _source_has_action_scale_probe_marker(tree):
+            findings.append(
+                StaticFinding(
+                    category="semantic_drift",
+                    message=(
+                        f"{policy_search_representation} source references "
+                        "action_scale_probe; neural candidates must implement a "
+                        "module-backed mechanism rather than a non-neural probe"
+                    ),
+                )
+            )
         _check_neural_representation_contract(
             tree,
             metadata,
@@ -528,8 +572,20 @@ def _check_neural_representation_contract(
             StaticFinding(
                 category="invalid_interface",
                 message=(
-                    f"{policy_search_representation} source must use observation data, "
-                    "not only observation shape/device"
+                    f"{policy_search_representation} source must use observation data; "
+                    "shape-only behavior using only observation shape/device is not a "
+                    "neural mechanism"
+                ),
+            )
+        )
+    if _returns_constant_zero_action(tree):
+        findings.append(
+            StaticFinding(
+                category="semantic_drift",
+                message=(
+                    f"{policy_search_representation} source implements constant-zero "
+                    "behavior; neural candidates must use observation values and "
+                    "module outputs rather than a smoke/action-scale probe"
                 ),
             )
         )
@@ -550,6 +606,11 @@ def _check_neural_representation_contract(
                 ),
             )
         )
+    _check_neural_setup_outside_act(
+        tree,
+        policy_search_representation=policy_search_representation,
+        findings=findings,
+    )
 
     if implementation_mechanism == "trained_checkpoint":
         if not metadata.get("checkpoint_path"):
@@ -582,6 +643,394 @@ def _check_neural_representation_contract(
         policy_search_representation=policy_search_representation,
         findings=findings,
     )
+
+
+def _check_neural_setup_outside_act(
+    tree: ast.AST,
+    *,
+    policy_search_representation: str,
+    findings: list[StaticFinding],
+) -> None:
+    """Reject neural module/layer construction in rollout-facing ``act``."""
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef) or node.name != "act":
+            continue
+        for child in ast.walk(node):
+            if not isinstance(child, ast.Call):
+                continue
+            dotted = _dotted_name(child.func)
+            if dotted is None:
+                continue
+            if _is_torch_nn_constructor_name(dotted):
+                findings.append(
+                    StaticFinding(
+                        category="static_check_failed",
+                        message=(
+                            f"{policy_search_representation} must keep torch.nn.Module "
+                            "or layer setup outside rollout-facing act()"
+                        ),
+                        line=getattr(child, "lineno", None),
+                    )
+                )
+
+
+def _check_act_hot_path_contract(
+    tree: ast.AST,
+    tensor_context: _TensorContext,
+    findings: list[StaticFinding],
+) -> None:
+    """Reject deterministic setup and transfer patterns inside ``act``."""
+
+    module_class_names = _collect_module_class_names(tree)
+    for act in _act_functions(tree):
+        cpu_factory_names = _cpu_factory_assignments(act, tensor_context)
+        for node in ast.walk(act):
+            if isinstance(node, ast.Call):
+                _check_module_construction_in_act(node, module_class_names, findings)
+                _check_tensor_factory_in_act(node, tensor_context, findings)
+                _check_cpu_transfer_in_act(node, tensor_context, cpu_factory_names, findings)
+            elif isinstance(node, ast.For):
+                _check_loop_in_act(node, tensor_context, findings)
+            elif isinstance(
+                node,
+                ast.ListComp | ast.SetComp | ast.GeneratorExp | ast.DictComp,
+            ):
+                _check_comprehension_loops_in_act(node, tensor_context, findings)
+
+
+def _act_functions(tree: ast.AST) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+    return [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == "act"
+    ]
+
+
+def _collect_module_class_names(tree: ast.AST) -> frozenset[str]:
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ClassDef):
+            continue
+        if any(_class_base_is_torch_module(base) for base in node.bases):
+            names.add(node.name)
+    return frozenset(names)
+
+
+def _class_base_is_torch_module(base: ast.expr) -> bool:
+    dotted = _dotted_name(base) or ""
+    return dotted in {"torch.nn.Module", "nn.Module", "Module"} or dotted.endswith(".Module")
+
+
+def _check_module_construction_in_act(
+    node: ast.Call,
+    module_class_names: frozenset[str],
+    findings: list[StaticFinding],
+) -> None:
+    dotted = _dotted_name(node.func)
+    if dotted is None:
+        return
+    if not (_is_torch_nn_constructor_name(dotted) or dotted in module_class_names):
+        return
+    findings.append(
+        StaticFinding(
+            category="static_check_failed",
+            message=(
+                "module or layer construction inside act() violates the "
+                f"{_ACT_HOT_PATH_OWNING_CONTRACT}; keep setup outside "
+                "rollout-facing act()"
+            ),
+            line=getattr(node, "lineno", None),
+        )
+    )
+
+
+def _check_loop_in_act(
+    node: ast.For,
+    tensor_context: _TensorContext,
+    findings: list[StaticFinding],
+) -> None:
+    if not _is_per_batch_or_action_loop_iter(node.iter, tensor_context):
+        return
+    findings.append(
+        StaticFinding(
+            category="static_check_failed",
+            message=(
+                "obvious per-batch or per-action Python loop inside act() violates "
+                f"the {_ACT_HOT_PATH_OWNING_CONTRACT}; vectorize over batch and "
+                "action dimensions"
+            ),
+            line=node.lineno,
+        )
+    )
+
+
+def _check_comprehension_loops_in_act(
+    node: ast.ListComp | ast.SetComp | ast.GeneratorExp | ast.DictComp,
+    tensor_context: _TensorContext,
+    findings: list[StaticFinding],
+) -> None:
+    for generator in node.generators:
+        if not _is_per_batch_or_action_loop_iter(generator.iter, tensor_context):
+            continue
+        findings.append(
+            StaticFinding(
+                category="static_check_failed",
+                message=(
+                    "obvious per-batch or per-action comprehension inside act() "
+                    f"violates the {_ACT_HOT_PATH_OWNING_CONTRACT}; vectorize over "
+                    "batch and action dimensions"
+                ),
+                line=getattr(generator, "lineno", getattr(node, "lineno", None)),
+            )
+        )
+
+
+def _is_per_batch_or_action_loop_iter(node: ast.AST, tensor_context: _TensorContext) -> bool:
+    if _is_tensor_expression(node, tensor_context):
+        return True
+    if isinstance(node, ast.Call):
+        name = _call_name(node.func)
+        if name == "range":
+            return any(_is_batch_or_action_extent(arg, tensor_context) for arg in node.args)
+        if name in {"enumerate", "reversed", "sorted", "list", "tuple"}:
+            return any(_is_per_batch_or_action_loop_iter(arg, tensor_context) for arg in node.args)
+        if name == "zip":
+            return any(_is_per_batch_or_action_loop_iter(arg, tensor_context) for arg in node.args)
+    return False
+
+
+def _is_batch_or_action_extent(node: ast.AST, tensor_context: _TensorContext) -> bool:
+    dotted = _dotted_name(node)
+    if dotted in {"context.action_dim", "context.batch_size"}:
+        return True
+    if isinstance(node, ast.Subscript):
+        return _is_batch_or_action_extent(node.value, tensor_context)
+    if isinstance(node, ast.Attribute):
+        return node.attr == "shape" and _is_tensor_expression(node.value, tensor_context)
+    if isinstance(node, ast.Call):
+        name = _call_name(node.func)
+        if name == "len" and any(_is_tensor_expression(arg, tensor_context) for arg in node.args):
+            return True
+        if isinstance(node.func, ast.Attribute):
+            return node.func.attr == "size" and _is_tensor_expression(
+                node.func.value,
+                tensor_context,
+            )
+    return False
+
+
+def _check_tensor_factory_in_act(
+    node: ast.Call,
+    tensor_context: _TensorContext,
+    findings: list[StaticFinding],
+) -> None:
+    factory_name = _tensor_factory_call_name(node, tensor_context)
+    if factory_name is None:
+        return
+    if factory_name.endswith("_like"):
+        return
+
+    device_arg = _factory_device_arg(node)
+    if device_arg is None:
+        findings.append(
+            StaticFinding(
+                category="static_check_failed",
+                message=(
+                    "tensor factory inside act() must be device-native; pass "
+                    "device=observation.device, context.device, or a reset-time "
+                    f"device buffer under the {_ACT_HOT_PATH_OWNING_CONTRACT}"
+                ),
+                line=getattr(node, "lineno", None),
+            )
+        )
+    elif _is_cpu_device_expression(device_arg):
+        findings.append(
+            StaticFinding(
+                category="static_check_failed",
+                message=(
+                    "CPU tensor factory inside act() violates the "
+                    f"{_ACT_HOT_PATH_OWNING_CONTRACT}; create tensors directly on "
+                    "the candidate/device-native device"
+                ),
+                line=getattr(node, "lineno", None),
+            )
+        )
+    elif not _is_device_native_expression(device_arg, tensor_context):
+        findings.append(
+            StaticFinding(
+                category="static_check_failed",
+                message=(
+                    "tensor factory inside act() uses a non-obvious device source; "
+                    f"the {_ACT_HOT_PATH_OWNING_CONTRACT} requires device-native "
+                    "allocation from observation.device, context.device, or self.device"
+                ),
+                line=getattr(node, "lineno", None),
+            )
+        )
+
+    shape_args = _factory_shape_args(node)
+    if any(_is_data_dependent_shape_arg(arg, tensor_context) for arg in shape_args):
+        findings.append(
+            StaticFinding(
+                category="static_check_failed",
+                message=(
+                    "tensor factory inside act() uses a data-dependent shape; "
+                    f"the {_ACT_HOT_PATH_OWNING_CONTRACT} requires shape-static "
+                    "batch/action dimensions"
+                ),
+                line=getattr(node, "lineno", None),
+            )
+        )
+
+
+def _check_cpu_transfer_in_act(
+    node: ast.Call,
+    tensor_context: _TensorContext,
+    cpu_factory_names: frozenset[str],
+    findings: list[StaticFinding],
+) -> None:
+    if not isinstance(node.func, ast.Attribute):
+        return
+    if node.func.attr not in _CPU_TRANSFER_ATTRS:
+        return
+    source = node.func.value
+    if not _is_cpu_factory_transfer_source(source, tensor_context, cpu_factory_names):
+        return
+    findings.append(
+        StaticFinding(
+            category="static_check_failed",
+            message=(
+                "CPU tensor creation followed by device transfer inside act() violates "
+                f"the {_ACT_HOT_PATH_OWNING_CONTRACT}; create tensors directly on "
+                "observation.device or context.device"
+            ),
+            line=getattr(node, "lineno", None),
+        )
+    )
+
+
+def _cpu_factory_assignments(
+    act: ast.FunctionDef | ast.AsyncFunctionDef,
+    tensor_context: _TensorContext,
+) -> frozenset[str]:
+    names: set[str] = set()
+    for node in ast.walk(act):
+        value: ast.AST | None = None
+        targets: list[ast.expr] = []
+        if isinstance(node, ast.Assign):
+            value = node.value
+            targets = list(node.targets)
+        elif isinstance(node, ast.AnnAssign):
+            value = node.value
+            targets = [node.target]
+        if value is None or not _is_cpu_tensor_factory_call(value, tensor_context):
+            continue
+        names.update(_target_names(targets))
+    return frozenset(names)
+
+
+def _is_cpu_factory_transfer_source(
+    node: ast.AST,
+    tensor_context: _TensorContext,
+    cpu_factory_names: frozenset[str],
+) -> bool:
+    if isinstance(node, ast.Name) and node.id in cpu_factory_names:
+        return True
+    return _is_cpu_tensor_factory_call(node, tensor_context)
+
+
+def _is_cpu_tensor_factory_call(node: ast.AST, tensor_context: _TensorContext) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    factory_name = _tensor_factory_call_name(node, tensor_context)
+    if factory_name is None or factory_name.endswith("_like"):
+        return False
+    device_arg = _factory_device_arg(node)
+    return device_arg is None or _is_cpu_device_expression(device_arg)
+
+
+def _tensor_factory_call_name(
+    node: ast.Call,
+    tensor_context: _TensorContext,
+) -> str | None:
+    if isinstance(node.func, ast.Name):
+        return node.func.id if node.func.id in tensor_context.torch_factory_names else None
+    if isinstance(node.func, ast.Attribute) and _is_torch_namespace(
+        node.func.value,
+        tensor_context,
+    ):
+        return node.func.attr if node.func.attr in _TENSOR_FACTORY_NAMES else None
+    return None
+
+
+def _factory_device_arg(node: ast.Call) -> ast.AST | None:
+    for keyword in node.keywords:
+        if keyword.arg == "device":
+            return keyword.value
+    return None
+
+
+def _factory_shape_args(node: ast.Call) -> list[ast.AST]:
+    args = list(node.args)
+    for keyword in node.keywords:
+        if keyword.arg in {"size", "shape"}:
+            args.append(keyword.value)
+    return args
+
+
+def _is_data_dependent_shape_arg(node: ast.AST, tensor_context: _TensorContext) -> bool:
+    if _is_tensor_metadata_expression(node, tensor_context):
+        return False
+    if _is_tensor_value_operand(node, tensor_context):
+        return True
+    return any(
+        _is_data_dependent_shape_arg(child, tensor_context) for child in ast.iter_child_nodes(node)
+    )
+
+
+def _is_device_native_expression(node: ast.AST, tensor_context: _TensorContext) -> bool:
+    dotted = _dotted_name(node)
+    if dotted in {"observation.device", "obs.device", "context.device", "self.device"}:
+        return True
+    if isinstance(node, ast.Attribute):
+        return node.attr == "device" and _is_tensor_expression(node.value, tensor_context)
+    if isinstance(node, ast.Name):
+        return node.id in {"device", "policy_device"}
+    if isinstance(node, ast.Call) and (_dotted_name(node.func) or "") in {
+        "torch.device",
+        "device",
+    }:
+        return bool(node.args) and not _is_cpu_device_expression(node.args[0])
+    return False
+
+
+def _is_cpu_device_expression(node: ast.AST) -> bool:
+    if isinstance(node, ast.Constant):
+        return node.value == "cpu"
+    if isinstance(node, ast.Call) and (_dotted_name(node.func) or "") in {
+        "torch.device",
+        "device",
+    }:
+        return bool(node.args) and _is_cpu_device_expression(node.args[0])
+    return False
+
+
+def _is_torch_nn_constructor_name(dotted_name: str) -> bool:
+    if dotted_name.startswith("torch.nn.functional.") or dotted_name.startswith("nn.functional."):
+        return False
+    if dotted_name.startswith("torch.nn.") or dotted_name.startswith("nn."):
+        return True
+    return dotted_name in {
+        "Linear",
+        "Sequential",
+        "ModuleList",
+        "ModuleDict",
+        "LayerNorm",
+        "BatchNorm1d",
+        "Embedding",
+        "Conv1d",
+    }
 
 
 def _has_action_decoder_metadata(metadata: dict[str, Any]) -> bool:
@@ -674,6 +1123,58 @@ def _uses_observation_data(tree: ast.AST) -> bool:
         if isinstance(parent, ast.Attribute) and parent.attr in {"shape", "device", "dtype"}:
             continue
         return True
+    return False
+
+
+def _source_has_action_scale_probe_marker(tree: ast.AST) -> bool:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if "action_scale_probe" in node.value:
+                return True
+        elif isinstance(node, ast.Name):
+            if "action_scale_probe" in node.id.lower():
+                return True
+        elif isinstance(node, ast.Attribute):
+            if "action_scale_probe" in node.attr.lower():
+                return True
+        elif (
+            isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+            and "action_scale_probe" in node.name.lower()
+        ):
+            return True
+    return False
+
+
+def _returns_constant_zero_action(tree: ast.AST) -> bool:
+    for act in _act_functions(tree):
+        zero_names: set[str] = set()
+        for node in ast.walk(act):
+            if isinstance(node, ast.Assign) and _is_constant_zero_expression(node.value):
+                zero_names.update(_target_names(list(node.targets)))
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                if _is_constant_zero_expression(node.value) and isinstance(node.target, ast.Name):
+                    zero_names.add(node.target.id)
+            elif isinstance(node, ast.Return) and node.value is not None:
+                if _is_constant_zero_expression(node.value):
+                    return True
+                if isinstance(node.value, ast.Name) and node.value.id in zero_names:
+                    return True
+    return False
+
+
+def _is_constant_zero_expression(node: ast.AST) -> bool:
+    if isinstance(node, ast.Constant):
+        return node.value == 0
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        return _is_constant_zero_expression(node.operand)
+    if isinstance(node, ast.Call):
+        dotted = _dotted_name(node.func) or _call_name(node.func) or ""
+        factory_name = dotted.rsplit(".", maxsplit=1)[-1]
+        if factory_name in {"zeros", "zeros_like"}:
+            return True
+        if factory_name in {"full", "full_like"}:
+            value_args = node.args[1:] if factory_name == "full" else node.args[1:2]
+            return any(_is_constant_zero_expression(arg) for arg in value_args)
     return False
 
 
@@ -1120,6 +1621,16 @@ def _call_name(func: ast.expr) -> str | None:
     if isinstance(func, ast.Attribute):
         return func.attr
     return None
+
+
+def _safe_candidate_source_path(path: Path) -> str:
+    text = path.as_posix()
+    if ".cursor/skills/" in text or "cursor/skills/" in text:
+        return "[REDACTED_REPO_LOCAL_SKILL_PATH]"
+    lowered = text.lower()
+    if "hidden_promotion" in lowered or "hidden_stress" in lowered:
+        return "[REDACTED_HIDDEN_DETAIL_PATH]"
+    return text
 
 
 __all__ = ["StaticFinding", "StaticScanResult", "scan_candidate_file"]

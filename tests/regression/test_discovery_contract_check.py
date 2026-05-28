@@ -12,6 +12,7 @@ import yaml
 from inventory_lab.discovery import contract_check
 from inventory_lab.discovery.constants import (
     OPENCODE_CANDIDATE_MODULE_PATH,
+    TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
     TS2_PASS_THROUGH_GATE_NAME,
     candidate_artifact_output_dir,
 )
@@ -41,6 +42,20 @@ def test_clean_repository_contract_passes_without_artifacts(tmp_path: Path) -> N
     assert report.redaction.credentials_absent is True
     assert report_exit_code(report) == 0
     assert not planned_run_dir.exists()
+
+
+def test_contract_check_human_output_stays_static_for_targeted_validation() -> None:
+    report = run_discovery_contract_check(DISCOVERY_CONFIG)
+    human = report_to_human(report)
+    payload = report_to_json(report)
+
+    assert report.status == "passed"
+    assert "discover-contract-check: passed" in human
+    assert "Diagnostics: 0 errors, 0 warnings, 0 info" in human
+    assert "does not invoke NAT/OpenCode" not in human
+    assert "999991" not in payload
+    assert "999992" not in payload
+    assert "inf_key" not in payload
 
 
 def test_readme_preflight_runs_before_candidate_and_evaluator_work() -> None:
@@ -176,13 +191,67 @@ def test_opencode_expected_output_drift_produces_diagnostic(
     assert report_exit_code(report) == 1
 
 
+def test_runtime_hot_path_budget_field_missing_produces_diagnostic(tmp_path: Path) -> None:
+    def mutate(raw: dict) -> None:
+        for gate in raw["gates"]:
+            if gate["name"] == "runtime_gpu_hot_path":
+                gate["budget"].pop("max_act_time_ratio")
+
+    config_path = _mutated_config(tmp_path, mutate)
+
+    report = run_discovery_contract_check(config_path)
+
+    assert "RUNTIME_HOT_PATH_BUDGET_FIELD_MISSING" in _codes(report)
+    assert "RUNTIME_HOT_PATH_CONTRACT_INVALID" in _codes(report)
+    assert report_exit_code(report) == 1
+
+
+def test_runtime_hot_path_contract_surface_drift_produces_diagnostic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = contract_check.prompt_evaluation_plan
+
+    def drifted_evaluation_plan(config) -> dict:
+        plan = original(config)
+        plan["runtime_hot_path_contract"] = {
+            **plan["runtime_hot_path_contract"],
+            "act_timing_repeats": 99,
+        }
+        return plan
+
+    monkeypatch.setattr(contract_check, "prompt_evaluation_plan", drifted_evaluation_plan)
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG)
+
+    assert "RUNTIME_HOT_PATH_CONTRACT_SURFACE_DRIFT" in _codes(report)
+    assert report_exit_code(report) == 1
+
+
+def test_ts1_neural_contract_surface_drift_produces_diagnostic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = contract_check.candidate_api_contract
+
+    def drifted_candidate_api_contract(config) -> dict:
+        api = original(config)
+        api.pop(TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD, None)
+        return api
+
+    monkeypatch.setattr(contract_check, "candidate_api_contract", drifted_candidate_api_contract)
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG)
+
+    assert "TS1_NEURAL_IMPLEMENTATION_CONTRACT_MISSING" in _codes(report)
+    assert report_exit_code(report) == 1
+
+
 def test_prompt_token_source_drift_produces_diagnostic(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
         contract_check,
         "missing_opencode_prompt_contract_tokens",
-        lambda _markdown: [OPENCODE_CANDIDATE_MODULE_PATH],
+        lambda _markdown, **_kwargs: [OPENCODE_CANDIDATE_MODULE_PATH],
     )
 
     report = run_discovery_contract_check(DISCOVERY_CONFIG)

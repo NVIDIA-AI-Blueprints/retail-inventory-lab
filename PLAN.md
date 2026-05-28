@@ -2,15 +2,13 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 1 - Candidate-Visible Runtime Hot-Path Contract
+**Current Phase:** None - all phases complete
 
-**Status:** pending
+**Status:** complete
 
-**Next Phase:** Phase 2 - TS1 Neural Implementation Guide And Scaffold Contract
+**Next Phase:** None
 
-**Approval Gate:** Human review of the Phase 1 contract fields, validator
-boundary, and OpenCode/NAT visibility boundary before introducing any new
-workspace guide, scaffold, or role-schema surface.
+**Approval Gate:** No further roadmap phase.
 
 This roadmap starts after the completed 2026-05-28 contract skills review in
 `contract-skills-review.md`. The completed audit work from the previous plan is
@@ -208,7 +206,7 @@ evidence with CPU-only evidence for GPU-sensitive claims.
 semantics into every producer-visible contract that can generate or validate a
 TS1 neural candidate.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 
@@ -297,7 +295,7 @@ git diff --check -- src/inventory_lab/discovery/constants.py src/inventory_lab/d
 validator-backed candidate implementation contract that OpenCode can use
 without reading repo-local `.cursor/skills`.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 
@@ -388,7 +386,7 @@ git diff --check -- docs/algorithmic-discovery/discovery-subsystem.md src/invent
 **Goal:** Catch common GPU hot-path violations before generated candidates
 block longer discovery runs or reach promotion-grade evaluator gates.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 
@@ -465,7 +463,7 @@ git diff --check -- src/inventory_lab/discovery/evaluator.py src/inventory_lab/d
 without broadening repair scope or turning skills into direct OpenCode/NAT
 inputs.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 
@@ -552,7 +550,7 @@ git diff --check -- .cursor/skills/terminal-error-fix/SKILL.md .cursor/skills/ru
 **Goal:** Lock the converted contracts with focused tests that cover static,
 schema, diagnostic, and CUDA-evidence paths.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 
@@ -630,7 +628,7 @@ git diff --check -- src/inventory_lab/discovery/evaluator.py src/inventory_lab/d
 **Goal:** Validate the repaired generation path on the smallest workflow slice
 that can reproduce the former blockers, then document the operator runbook.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 

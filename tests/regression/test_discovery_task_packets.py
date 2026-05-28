@@ -18,9 +18,11 @@ from inventory_lab.discovery.constants import (
     OPENCODE_CANDIDATE_MODULE_PATH,
     OPENCODE_METADATA_TEMPLATE_PATH,
     OPENCODE_TASK_PACKET_PATH,
+    TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
     candidate_artifact_output_dir,
     task_packet_expected_outputs,
 )
+from inventory_lab.discovery.evaluator import load_discovery_config
 from inventory_lab.discovery.ideas import create_idea_record, write_idea_records
 from inventory_lab.discovery.models import (
     BaselineComparison,
@@ -29,6 +31,10 @@ from inventory_lab.discovery.models import (
     GateResult,
     IdeaRecord,
     SelectorDecision,
+)
+from inventory_lab.discovery.opencode_contract import (
+    forbidden_opencode_prompt_path_references,
+    missing_opencode_prompt_contract_tokens,
 )
 from inventory_lab.discovery.selector import EvidenceBackedSelector, write_selector_decision
 from inventory_lab.discovery.task_packets import (
@@ -77,6 +83,21 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     assert packet.baseline_pack_id == "baseline_pack_001"
     assert packet.allowed_mutation_surface == ["candidate_policy", "candidate_config"]
     assert packet.candidate_api_contract["action_shape"] == "(B, 37)"
+    hot_path_contract = packet.evaluation_plan["runtime_hot_path_contract"]
+    assert "runtime_hot_path_contract" not in packet.candidate_api_contract
+    assert hot_path_contract["contract_name"] == "runtime_gpu_hot_path"
+    assert (
+        hot_path_contract["budget_source"]
+        == "validated DiscoveryConfig.runtime_gpu_hot_path.budget"
+    )
+    assert hot_path_contract["max_act_time_ratio"] == 17.5
+    assert hot_path_contract["act_timing_warmup"] == 2
+    assert hot_path_contract["act_timing_repeats"] == 4
+    assert hot_path_contract["runtime_sync_policy"] == "cpu_diagnostic"
+    assert hot_path_contract["cuda_timing_source"] == "cuda_event"
+    assert hot_path_contract["cpu_runtime_category"] == "cpu_runtime_diagnostic"
+    assert hot_path_contract["gpu_synchronization_evidence_required"] is True
+    assert hot_path_contract["cpu_timing_is_diagnostic_only"] is True
     assert "flat 2-D torch.Tensor" in packet.candidate_api_contract["observation_contract"]
     assert "on-hand inventory" in packet.candidate_api_contract["observation_layout"]
     assert "context.action_dim" in packet.candidate_api_contract["action_width_source"]
@@ -118,6 +139,22 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     assert "context.action_dim" in prompt_markdown
     assert "torch.nn.Module-backed" in prompt_markdown
     assert "per-environment Python loops" in prompt_markdown
+    assert "runtime_gpu_hot_path" in prompt_markdown
+    assert "validated DiscoveryConfig.runtime_gpu_hot_path.budget" in prompt_markdown
+    assert "max_act_time_ratio=17.5" in prompt_markdown
+    assert "act_timing_warmup=2" in prompt_markdown
+    assert "act_timing_repeats=4" in prompt_markdown
+    assert "runtime_sync_policy=cpu_diagnostic" in prompt_markdown
+    assert "CPU timing is diagnostic only" in prompt_markdown
+    assert "gpu_synchronization_evidence=true" in prompt_markdown
+    assert ".cursor/skills" not in prompt_markdown
+    assert ".cursor/skills" not in json.dumps(packet.model_dump(mode="json"), sort_keys=True)
+    assert missing_opencode_prompt_contract_tokens(prompt_markdown) == []
+    assert forbidden_opencode_prompt_path_references(prompt_markdown) == []
+    loaded_config = load_discovery_config(config)
+    assert prompt_metadata["budget_report"]["prompt_markdown"]["max_total_chars"] == (
+        loaded_config.context_budgets["prompt_markdown"].max_total_chars
+    )
     assert "do not write nested candidate artifact paths" in prompt_markdown
     assert prompt_metadata["prompt_hash"] == packet.prompt_hash
 
@@ -176,7 +213,39 @@ def test_task_packet_preserves_neural_representation_contract(
     assert template["uses_observation"] is True
     assert template["action_decoder"] == "evaluator_owned_nonnegativity_decode"
     assert template["feature_contract"]["message_passing"] is True
-    assert "torch.nn.Module-backed" in bundle.prompt_path.read_text(encoding="utf-8")
+    neural_contract = bundle.task_packet.candidate_api_contract[
+        TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD
+    ]
+    assert neural_contract["candidate_policy_class"] == "CandidatePolicy"
+    assert neural_contract["action_width_source"] == "context.action_dim"
+    assert neural_contract["output_shape"] == "(B, |F|)"
+    assert neural_contract["evaluator_owned_action_decoding"] is True
+    assert neural_contract["vectorized_device_native_act_required"] is True
+    assert neural_contract["setup_outside_act_required"] is True
+    assert set(neural_contract["policy_search_representations"]) == {
+        "centralized_mlp",
+        "decentralized_mlp",
+        "gnn_policy",
+    }
+    assert set(neural_contract["representation_guidance"]) == {
+        "centralized_mlp",
+        "decentralized_mlp",
+        "gnn_policy",
+    }
+    assert "message_passing" in neural_contract["representation_guidance"]["gnn_policy"]
+    assert ".cursor/skills" not in json.dumps(neural_contract, sort_keys=True)
+    prompt_markdown = bundle.prompt_path.read_text(encoding="utf-8")
+    assert TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD in prompt_markdown
+    assert "centralized_mlp" in prompt_markdown
+    assert "decentralized_mlp" in prompt_markdown
+    assert "gnn_policy" in prompt_markdown
+    assert "uses observation values" in prompt_markdown
+    assert "output shape (B, |F|)" in prompt_markdown
+    assert "evaluator-owned action decoding" in prompt_markdown
+    assert "vectorized device-native act" in prompt_markdown
+    assert "setup outside rollout-facing act" in prompt_markdown
+    assert "no action-scale probes" in prompt_markdown
+    assert "torch.nn.Module-backed" in prompt_markdown
     assert template["mdp_declaration"]["state_variables"]["reads"] == [
         "on-hand inventory I[n,k]",
         "pipeline inventory P[e,k,tau]",
@@ -483,6 +552,22 @@ def _discovery_config(tmp_path: Path) -> Path:
                         "timeout_sec": 5,
                         "memory_bytes": -1,
                         "device": "cpu",
+                    },
+                },
+                {
+                    "name": "runtime_gpu_hot_path",
+                    "kind": "runtime_gpu_hot_path",
+                    "seed_split": "search",
+                    "budget": {
+                        "timeout_sec": 12,
+                        "memory_bytes": -1,
+                        "device": "cpu",
+                        "num_envs": 2,
+                        "episode_horizon": 1,
+                        "act_timing_warmup": 2,
+                        "act_timing_repeats": 4,
+                        "max_act_time_ratio": 17.5,
+                        "runtime_sync_policy": "cpu_diagnostic",
                     },
                 },
                 {

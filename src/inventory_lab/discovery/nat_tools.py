@@ -30,7 +30,12 @@ from pydantic import (
 from inventory_lab.config.discovery import DiscoveryCandidateConfig
 
 from .artifacts import DiscoveryArtifactStore, append_jsonl_artifact
-from .constants import OPENCODE_REQUIRED_CODING_PROFILE, REQUIRED_REVIEW_AGENT_PROFILE
+from .constants import (
+    OPENCODE_REQUIRED_CODING_PROFILE,
+    REQUIRED_REVIEW_AGENT_PROFILE,
+    RUNTIME_HOT_PATH_CONTRACT_FIELD,
+    RUNTIME_HOT_PATH_REQUIRED_FIELDS,
+)
 from .models import (
     CandidateMetadata,
     ContextHashBasis,
@@ -41,6 +46,7 @@ from .models import (
     NatTraceStatus,
     OpenCodeRunStatus,
     ReviewRecordStatus,
+    RuntimeHotPathContract,
 )
 from .opencode_contract import (
     OPENCODE_CANDIDATE_METADATA_PATH,
@@ -143,6 +149,24 @@ def _candidate_action_shape(candidate_api_contract: Mapping[str, Any]) -> str:
     if not isinstance(action_shape, str) or not action_shape.strip():
         raise ValueError("candidate_api_contract must include the simulator candidate action_shape")
     return action_shape.strip()
+
+
+def _runtime_hot_path_contract(value: Mapping[str, Any], field_name: str) -> dict[str, Any]:
+    raw = value.get(RUNTIME_HOT_PATH_CONTRACT_FIELD)
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"{field_name} must include {RUNTIME_HOT_PATH_CONTRACT_FIELD}")
+    missing = sorted(set(RUNTIME_HOT_PATH_REQUIRED_FIELDS) - set(raw))
+    if missing:
+        raise ValueError(
+            f"{field_name}.{RUNTIME_HOT_PATH_CONTRACT_FIELD} missing field(s): {missing}"
+        )
+    try:
+        contract = RuntimeHotPathContract.model_validate(raw)
+    except ValidationError as exc:
+        raise ValueError(
+            f"{field_name}.{RUNTIME_HOT_PATH_CONTRACT_FIELD} is invalid: {_validation_summary(exc)}"
+        ) from exc
+    return contract.model_dump(mode="json")
 
 
 def _candidate_metadata_template(value: Mapping[str, Any]) -> CandidateMetadata:
@@ -570,11 +594,15 @@ class NatPromptArtifactInput(NatToolInputBase):
             "that observation is a flat 2-D torch.Tensor, context.action_dim as "
             "the action-width source of truth, "
             "expected_outputs.required_metadata_fields metadata preservation, "
-            "hot-path constraints, and the torch.nn.Module-backed requirement for "
-            "centralized_mlp, decentralized_mlp, and gnn_policy templates; it must "
-            "not ask for candidate plans, generated prompts, or generic single-result "
-            "JSON artifacts, and must not reference run-dir context, idea, "
-            "candidate evidence, or artifacts/discovery paths."
+            "the config-sourced runtime_gpu_hot_path budget with "
+            "budget_source=validated DiscoveryConfig.runtime_gpu_hot_path.budget, "
+            "max_act_time_ratio, act_timing_warmup, act_timing_repeats, "
+            "runtime_sync_policy, cuda_event, cpu_runtime_diagnostic, and "
+            "gpu_synchronization_evidence semantics, and the torch.nn.Module-backed "
+            "requirement for centralized_mlp, decentralized_mlp, and gnn_policy "
+            "templates; it must not ask for candidate plans, generated prompts, "
+            "or generic single-result JSON artifacts, and must not reference run-dir "
+            "context, idea, candidate evidence, or artifacts/discovery paths."
         )
     )
     prompt_metadata: dict[str, Any] = Field(
@@ -597,8 +625,9 @@ class NatPromptArtifactInput(NatToolInputBase):
                 "the flat 2-D torch.Tensor observation contract, "
                 "context.action_dim as the action-width source of truth, "
                 "expected_outputs.required_metadata_fields metadata preservation, "
-                "torch.nn.Module-backed neural policy handling, and hot-path "
-                "constraints; missing tokens: "
+                "torch.nn.Module-backed neural policy handling, and the "
+                "runtime_gpu_hot_path budget source, fields, plus CPU/CUDA evidence "
+                "semantics; missing tokens: "
                 f"{missing}"
             )
         if OPENCODE_FORBIDDEN_GENERIC_OUTPUT_PATH in normalized:
@@ -669,7 +698,10 @@ class NatCodingTaskPacketProposal(BaseModel):
         )
     )
     candidate_api_contract: dict[str, Any] = Field(
-        description="API contract the candidate module must satisfy."
+        description=(
+            "API contract the candidate module must satisfy. Runtime hot-path "
+            "budget fields are carried by evaluation_plan.runtime_hot_path_contract."
+        )
     )
     candidate_metadata_template: dict[str, Any] = Field(
         description="Required candidate metadata fields and template values."
@@ -687,7 +719,14 @@ class NatCodingTaskPacketProposal(BaseModel):
         description="Pre-simulation review checklist requirements for the candidate."
     )
     evaluation_plan: dict[str, Any] = Field(
-        description="Evaluator plan (gate, seeds, baseline comparison) for the candidate."
+        description=(
+            "Evaluator plan (gate, seeds, baseline comparison) for the candidate, "
+            "including runtime_hot_path_contract with budget_source=validated "
+            "DiscoveryConfig.runtime_gpu_hot_path.budget, max_act_time_ratio, "
+            "act_timing_warmup, act_timing_repeats, runtime_sync_policy, "
+            "cuda_event, cpu_runtime_diagnostic, gpu_synchronization_evidence, "
+            "and CPU timing is diagnostic only semantics."
+        ),
     )
     governance_constraints: dict[str, Any] = Field(
         description="Governance constraints that the candidate must respect."
@@ -796,6 +835,15 @@ class NatCodingTaskPacketProposal(BaseModel):
         _candidate_action_shape(value)
         return value
 
+    @field_validator("evaluation_plan")
+    @classmethod
+    def evaluation_plan_declares_runtime_contract(
+        cls,
+        value: dict[str, Any],
+    ) -> dict[str, Any]:
+        _runtime_hot_path_contract(value, "evaluation_plan")
+        return value
+
     @field_validator("candidate_metadata_template")
     @classmethod
     def candidate_metadata_template_contains_required_fields(
@@ -879,6 +927,11 @@ class NatCodingTaskPacketProposal(BaseModel):
                 "candidate_metadata_template must match the discovery candidate "
                 f"contract: {_validation_summary(exc)}"
             ) from exc
+        evaluation_hot_path = _runtime_hot_path_contract(
+            self.evaluation_plan,
+            "evaluation_plan",
+        )
+        del evaluation_hot_path
         return self
 
 

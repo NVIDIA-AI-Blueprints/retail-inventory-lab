@@ -16,14 +16,22 @@ from typing import Any
 from inventory_lab.config.discovery import GateExecutionMode
 
 from .artifacts import DiscoveryArtifactStore, read_json_artifact
-from .evaluator import load_discovery_config, load_seed_bundle, run_discover_evaluate
-from .models import CodingTaskPacket, OpenCodeJobManifest
+from .evaluator import (
+    load_discovery_config,
+    load_seed_bundle,
+    run_discover_evaluate,
+    run_pre_handoff_static_validation,
+)
+from .models import CodingTaskPacket, OpenCodeJobManifest, PreHandoffValidationReport
 from .nat_runner import (
     NatWorkflowExecutionResult,
     NatWorkflowExecutor,
     NatWorkflowExecutorProtocol,
 )
-from .opencode_contract import missing_opencode_prompt_contract_tokens
+from .opencode_contract import (
+    evaluation_plan_requires_runtime_hot_path_contract,
+    missing_opencode_prompt_contract_tokens,
+)
 from .opencode_harness import (
     OpenCodeHarnessConfig,
     OpenCodeHarnessResult,
@@ -47,6 +55,7 @@ class DiscoveryImplementCandidateResult:
     manifest_path: Path
     opencode_result: OpenCodeHarnessResult
     candidate_path: Path | None
+    pre_handoff_validation: PreHandoffValidationReport | None
     review_result: DiscoveryReviewResult | None
     evaluation_result: Any | None
     handoff_path: Path
@@ -76,7 +85,7 @@ def run_discover_implement_candidate(
     task_packet_model = read_json_artifact(resolved_task_packet_path, CodingTaskPacket)
     prompt_path = _resolve_prompt_path(resolved_run_dir, task_packet_model)
     prompt_text = prompt_path.read_text(encoding="utf-8")
-    _validate_prompt_artifact_contract(prompt_text, prompt_path)
+    _validate_prompt_artifact_contract(prompt_text, prompt_path, task_packet_model)
 
     workflow_path = nat_workflow_config or _DEFAULT_IMPLEMENT_WORKFLOW
     manifest_artifact_id = _manifest_artifact_id(task_packet_model)
@@ -115,6 +124,7 @@ def run_discover_implement_candidate(
     )
 
     candidate_path = _accepted_candidate_path(opencode_result)
+    pre_handoff_validation: PreHandoffValidationReport | None = None
     review_result: DiscoveryReviewResult | None = None
     evaluation_result: Any | None = None
     review_command = _review_command(
@@ -136,25 +146,41 @@ def run_discover_implement_candidate(
     evaluation_skipped_reason: str | None = None
 
     if opencode_result.run_record.status == "succeeded" and candidate_path is not None:
-        review_result = run_discover_review(
+        pre_handoff_validation = run_pre_handoff_static_validation(
             discovery_config_path,
-            candidate=str(candidate_path),
+            candidate=candidate_path,
             output=resolved_run_dir,
             gate_name=gate_name,
-            task_packet_id=task_packet_model.task_packet_id,
+            report_artifact_id=(
+                Path("implementation")
+                / f"pre_handoff_validation_{task_packet_model.task_packet_id}.json"
+            ),
         )
-        if review_result.review_record.review_status == "accepted" or legacy_review_compatibility:
-            evaluation_result = run_discover_evaluate(
+        if pre_handoff_validation.status == "passed":
+            review_result = run_discover_review(
                 discovery_config_path,
                 candidate=str(candidate_path),
                 output=resolved_run_dir,
                 gate_name=gate_name,
-                legacy_review_compatibility=legacy_review_compatibility,
-                gate_execution_mode=gate_execution_mode,
-                cascade=cascade,
+                task_packet_id=task_packet_model.task_packet_id,
             )
+            if (
+                review_result.review_record.review_status == "accepted"
+                or legacy_review_compatibility
+            ):
+                evaluation_result = run_discover_evaluate(
+                    discovery_config_path,
+                    candidate=str(candidate_path),
+                    output=resolved_run_dir,
+                    gate_name=gate_name,
+                    legacy_review_compatibility=legacy_review_compatibility,
+                    gate_execution_mode=gate_execution_mode,
+                    cascade=cascade,
+                )
+            else:
+                evaluation_skipped_reason = "review_status_not_accepted"
         else:
-            evaluation_skipped_reason = "review_status_not_accepted"
+            evaluation_skipped_reason = "pre_handoff_validation_failed"
     else:
         evaluation_skipped_reason = "opencode_harness_not_succeeded"
 
@@ -168,6 +194,7 @@ def run_discover_implement_candidate(
         manifest_path=manifest_path,
         opencode_result=opencode_result,
         candidate_path=candidate_path,
+        pre_handoff_validation=pre_handoff_validation,
         review_result=review_result,
         evaluation_result=evaluation_result,
         review_command=review_command,
@@ -185,6 +212,7 @@ def run_discover_implement_candidate(
         manifest_path=manifest_path,
         opencode_result=opencode_result,
         candidate_path=candidate_path,
+        pre_handoff_validation=pre_handoff_validation,
         review_result=review_result,
         evaluation_result=evaluation_result,
         handoff_path=handoff_path,
@@ -222,8 +250,17 @@ def _resolve_prompt_path(run_dir: Path, task_packet: CodingTaskPacket) -> Path:
     return prompt_path.resolve()
 
 
-def _validate_prompt_artifact_contract(prompt_text: str, prompt_path: Path) -> None:
-    missing = missing_opencode_prompt_contract_tokens(prompt_text)
+def _validate_prompt_artifact_contract(
+    prompt_text: str,
+    prompt_path: Path,
+    task_packet: CodingTaskPacket,
+) -> None:
+    missing = missing_opencode_prompt_contract_tokens(
+        prompt_text,
+        require_runtime_hot_path=evaluation_plan_requires_runtime_hot_path_contract(
+            task_packet.evaluation_plan
+        ),
+    )
     if missing:
         raise ValueError(
             "OpenCode prompt artifact missing required implementation contract "
@@ -312,6 +349,7 @@ def _write_handoff_artifact(
     manifest_path: Path,
     opencode_result: OpenCodeHarnessResult,
     candidate_path: Path | None,
+    pre_handoff_validation: PreHandoffValidationReport | None,
     review_result: DiscoveryReviewResult | None,
     evaluation_result: Any | None,
     review_command: list[str] | None,
@@ -355,6 +393,7 @@ def _write_handoff_artifact(
             "failure_category": opencode_result.run_record.failure_category,
             "failure_reason": opencode_result.run_record.failure_reason,
         },
+        "pre_handoff_validation": _pre_handoff_payload(pre_handoff_validation),
         "review": _review_payload(review_result, review_command),
         "evaluation": _evaluation_payload(
             evaluation_result,
@@ -375,6 +414,31 @@ def _write_handoff_artifact(
         hidden_seed_ids=hidden_seed_ids,
         scan_for_seed_leaks=True,
     )
+
+
+def _pre_handoff_payload(
+    report: PreHandoffValidationReport | None,
+) -> dict[str, Any]:
+    if report is None:
+        return {
+            "status": "skipped",
+            "path": None,
+            "failure_category": None,
+            "failure_reason": None,
+        }
+    return {
+        "status": report.status,
+        "path": report.report_artifact_id,
+        "candidate_source_path": report.candidate_source_path,
+        "owning_contract": report.owning_contract,
+        "gate_name": report.gate_name,
+        "gate_kind": report.gate_kind,
+        "failure_category": report.failure_category,
+        "failure_reason": report.failure_reason,
+        "runtime_gates_launched": report.runtime_gates_launched,
+        "ranking_gates_launched": report.ranking_gates_launched,
+        "ts2_or_promotion_gates_launched": report.ts2_or_promotion_gates_launched,
+    }
 
 
 def _review_payload(

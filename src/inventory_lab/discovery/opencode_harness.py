@@ -38,6 +38,11 @@ from .constants import (
     OPENCODE_SESSION_OUTPUT_PATH,
     OPENCODE_STDERR_PATH,
     OPENCODE_TASK_PACKET_PATH,
+    RUNTIME_HOT_PATH_CONTRACT_FIELD,
+    RUNTIME_HOT_PATH_REQUIRED_FIELDS,
+    TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
+    TS1_NEURAL_POLICY_REPRESENTATIONS,
+    TS1_NEURAL_REQUIRED_FIELDS,
 )
 from .models import (
     CandidateImplementationProvenance,
@@ -49,8 +54,11 @@ from .models import (
     OpenCodeJobManifest,
     OpenCodeRunRecord,
     OpenCodeRunStatus,
+    RuntimeHotPathContract,
+    Ts1NeuralImplementationContract,
 )
 from .opencode_contract import (
+    evaluation_plan_requires_runtime_hot_path_contract,
     forbidden_opencode_prompt_path_references,
     missing_opencode_prompt_contract_tokens,
 )
@@ -306,7 +314,15 @@ def run_opencode_harness(
             workspace_path,
             config,
         )
-        _validate_prompt_text_contract(prompt_text)
+        _validate_prompt_text_contract(
+            prompt_text,
+            require_runtime_hot_path=evaluation_plan_requires_runtime_hot_path_contract(
+                task_packet.evaluation_plan
+            ),
+            require_ts1_neural_contract=(
+                TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD in task_packet.candidate_api_contract
+            ),
+        )
         env, credential_values = _build_opencode_env(
             config,
             run_dir,
@@ -581,8 +597,17 @@ def opencode_command_template_hash(config: OpenCodeHarnessConfig | None = None) 
     return _sha256_text(json.dumps(template, separators=(",", ":"), sort_keys=True))
 
 
-def _validate_prompt_text_contract(prompt_text: str) -> None:
-    missing = missing_opencode_prompt_contract_tokens(prompt_text)
+def _validate_prompt_text_contract(
+    prompt_text: str,
+    *,
+    require_runtime_hot_path: bool,
+    require_ts1_neural_contract: bool,
+) -> None:
+    missing = missing_opencode_prompt_contract_tokens(
+        prompt_text,
+        require_runtime_hot_path=require_runtime_hot_path,
+        require_ts1_neural_contract=require_ts1_neural_contract,
+    )
     if missing:
         raise OpenCodeHarnessError(
             category="static_check_failed",
@@ -736,6 +761,7 @@ def _validate_task_packet_context_contracts(task_packet: CodingTaskPacket) -> No
             category="memory_budget_exceeded",
             reason="CodingTaskPacket JSON exceeds the configured byte budget",
         )
+    _validate_task_packet_runtime_hot_path_contract(task_packet)
     _validate_contract_ref(
         task_packet,
         "candidate_api_contract",
@@ -888,6 +914,120 @@ def _validate_task_packet_candidate_contract(task_packet: CodingTaskPacket) -> N
                 f"the discovery candidate contract: {_validation_summary(exc)}"
             ),
         ) from exc
+    _validate_task_packet_ts1_neural_contract(task_packet)
+
+
+def _validate_task_packet_runtime_hot_path_contract(task_packet: CodingTaskPacket) -> None:
+    if not evaluation_plan_requires_runtime_hot_path_contract(task_packet.evaluation_plan):
+        return
+    evaluation_contract = task_packet.evaluation_plan.get(RUNTIME_HOT_PATH_CONTRACT_FIELD)
+    if not isinstance(evaluation_contract, Mapping):
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(
+                f"CodingTaskPacket evaluation_plan must include {RUNTIME_HOT_PATH_CONTRACT_FIELD}"
+            ),
+        )
+    missing = sorted(set(RUNTIME_HOT_PATH_REQUIRED_FIELDS) - set(evaluation_contract))
+    if missing:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(f"CodingTaskPacket runtime hot-path contract is missing field(s): {missing}"),
+        )
+    try:
+        RuntimeHotPathContract.model_validate(evaluation_contract)
+    except ValidationError as exc:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(
+                f"CodingTaskPacket runtime hot-path contract is invalid: {_validation_summary(exc)}"
+            ),
+        ) from exc
+
+
+def _validate_task_packet_ts1_neural_contract(task_packet: CodingTaskPacket) -> None:
+    metadata_template = task_packet.candidate_metadata_template
+    representation = str(
+        metadata_template.get(
+            "policy_search_representation",
+            metadata_template.get("representation", ""),
+        )
+    )
+    contract_payload = task_packet.candidate_api_contract.get(
+        TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD
+    )
+    if not isinstance(contract_payload, Mapping):
+        if representation not in TS1_NEURAL_POLICY_REPRESENTATIONS:
+            return
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket candidate_api_contract is missing "
+                f"{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}"
+            ),
+        )
+    missing_fields = sorted(set(TS1_NEURAL_REQUIRED_FIELDS) - set(contract_payload))
+    if missing_fields:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket TS1 neural implementation contract is missing "
+                f"field(s): {missing_fields}"
+            ),
+        )
+    try:
+        contract = Ts1NeuralImplementationContract.model_validate(contract_payload)
+    except ValidationError as exc:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket TS1 neural implementation contract is invalid: "
+                f"{_validation_summary(exc)}"
+            ),
+        ) from exc
+
+    if ".cursor/skills" in json.dumps(contract_payload, sort_keys=True, default=str):
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket TS1 neural implementation contract must not expose "
+                "repo-local skill paths"
+            ),
+        )
+    if representation not in TS1_NEURAL_POLICY_REPRESENTATIONS:
+        return
+    if representation not in contract.policy_search_representations:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket TS1 neural implementation contract does not cover "
+                f"template representation {representation!r}"
+            ),
+        )
+    if metadata_template.get("action_format") != contract.action_format:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(
+                "Neural candidate metadata_template must declare raw_representation "
+                "for evaluator-owned action decoding"
+            ),
+        )
+    if metadata_template.get("uses_observation") is not True:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason="Neural candidate metadata_template must declare uses_observation=true",
+        )
+    if not metadata_template.get("action_decoder"):
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason="Neural candidate metadata_template must declare evaluator-owned action_decoder",
+        )
+    feature_contract = metadata_template.get("feature_contract")
+    if not isinstance(feature_contract, Mapping) or not feature_contract:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason="Neural candidate metadata_template must declare feature_contract",
+        )
 
 
 def _required_candidate_action_shape(task_packet: CodingTaskPacket) -> str:

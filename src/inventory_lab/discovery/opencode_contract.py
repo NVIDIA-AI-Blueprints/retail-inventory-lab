@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 
 from .constants import (
     OPENCODE_CANDIDATE_METADATA_PATH,
@@ -15,6 +16,10 @@ from .constants import (
     OPENCODE_PROMPT_REQUIRED_TOKENS,
     OPENCODE_RUN_LOG_PATH,
     OPENCODE_TASK_PACKET_PATH,
+    RUNTIME_HOT_PATH_CONTRACT_FIELD,
+    RUNTIME_HOT_PATH_CONTRACT_NAME,
+    RUNTIME_HOT_PATH_GATE_KIND,
+    TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
     candidate_artifact_output_dir,
     opencode_allowed_output_paths,
     opencode_required_outputs,
@@ -113,27 +118,60 @@ _FORBIDDEN_PROMPT_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     ),
 }
 _CANDIDATE_INVISIBLE_PROMPT_PATH_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    ".cursor/skills/*": (
+        re.compile(r"(?<![\w.-])\.cursor/skills/[^\s`'\"<>]+"),
+        re.compile(r"(?<![\w.-])cursor/skills/[^\s`'\"<>]+"),
+    ),
     "context/context_pack.json": (
         re.compile(r"(?<![\w.-])context/context_pack\.json(?![\w.-])"),
         re.compile(r"\bcontext_pack\.json\b"),
     ),
-    "ideas/*.json": (
-        re.compile(r"(?<![\w.-])ideas/[A-Za-z0-9_.-]+\.json(?![\w.-])"),
-    ),
+    "ideas/*.json": (re.compile(r"(?<![\w.-])ideas/[A-Za-z0-9_.-]+\.json(?![\w.-])"),),
     "candidate_evidence/*.json": (
         re.compile(r"(?<![\w.-])candidate_evidence/[A-Za-z0-9_.-]+\.json(?![\w.-])"),
     ),
-    "artifacts/discovery/*": (
-        re.compile(r"(?<![\w.-])artifacts/discovery/[^\s`'\"<>]+"),
-    ),
+    "artifacts/discovery/*": (re.compile(r"(?<![\w.-])artifacts/discovery/[^\s`'\"<>]+"),),
 }
+_RUNTIME_HOT_PATH_PROMPT_TOKENS = (
+    RUNTIME_HOT_PATH_CONTRACT_NAME,
+    "validated discoveryconfig.runtime_gpu_hot_path.budget",
+    "max_act_time_ratio",
+    "act_timing_warmup",
+    "act_timing_repeats",
+    "runtime_sync_policy",
+    "cuda_event",
+    "cpu_runtime_diagnostic",
+    "gpu_synchronization_evidence",
+    "cpu timing is diagnostic only",
+)
+_TS1_NEURAL_PROMPT_TOKENS = (
+    TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
+    "centralized_mlp",
+    "decentralized_mlp",
+    "gnn_policy",
+    "module-backed",
+    "no action-scale probes",
+    "uses observation values",
+    "output shape (b, |f|)",
+    "evaluator-owned action decoding",
+    "vectorized device-native act",
+    "setup outside rollout-facing act",
+)
 
 
-def missing_opencode_prompt_contract_tokens(markdown_text: str) -> list[str]:
+def missing_opencode_prompt_contract_tokens(
+    markdown_text: str,
+    *,
+    require_runtime_hot_path: bool = True,
+    require_ts1_neural_contract: bool = False,
+) -> list[str]:
     """Return required OpenCode prompt contract tokens absent from markdown."""
     normalized = markdown_text.replace("`", "").lower()
     missing: list[str] = []
-    for token in OPENCODE_PROMPT_REQUIRED_TOKENS:
+    for token in _required_prompt_tokens(
+        require_runtime_hot_path=require_runtime_hot_path,
+        require_ts1_neural_contract=require_ts1_neural_contract,
+    ):
         if token == _RESET_API_REQUIRED_TOKEN:
             if not any(pattern.search(normalized) for pattern in _RESET_API_PROMPT_PATTERNS):
                 missing.append(token)
@@ -157,6 +195,27 @@ def missing_opencode_prompt_contract_tokens(markdown_text: str) -> list[str]:
     return missing
 
 
+def evaluation_plan_requires_runtime_hot_path_contract(
+    evaluation_plan: Mapping[str, object],
+) -> bool:
+    """Return whether an evaluation plan declares the runtime hot-path gate."""
+    if RUNTIME_HOT_PATH_CONTRACT_FIELD in evaluation_plan:
+        return True
+    for key in ("gate", "gate_kind", "kind", "name"):
+        if evaluation_plan.get(key) == RUNTIME_HOT_PATH_GATE_KIND:
+            return True
+    gates = evaluation_plan.get("candidate_visible_gates")
+    if not isinstance(gates, Sequence) or isinstance(gates, (str, bytes)):
+        return False
+    for gate in gates:
+        if not isinstance(gate, Mapping):
+            continue
+        for key in ("gate", "gate_kind", "kind", "name"):
+            if gate.get(key) == RUNTIME_HOT_PATH_GATE_KIND:
+                return True
+    return False
+
+
 def forbidden_opencode_prompt_path_references(markdown_text: str) -> list[str]:
     """Return candidate-invisible artifact path references in an OpenCode prompt."""
     normalized = markdown_text.replace("\\", "/")
@@ -165,6 +224,21 @@ def forbidden_opencode_prompt_path_references(markdown_text: str) -> list[str]:
         if any(pattern.search(normalized) for pattern in patterns):
             violations.append(label)
     return violations
+
+
+def _required_prompt_tokens(
+    *,
+    require_runtime_hot_path: bool,
+    require_ts1_neural_contract: bool,
+) -> tuple[str, ...]:
+    tokens = OPENCODE_PROMPT_REQUIRED_TOKENS
+    runtime_tokens = set(_RUNTIME_HOT_PATH_PROMPT_TOKENS)
+    ts1_neural_tokens = set(_TS1_NEURAL_PROMPT_TOKENS)
+    if not require_runtime_hot_path:
+        tokens = tuple(token for token in tokens if token not in runtime_tokens)
+    if not require_ts1_neural_contract:
+        tokens = tuple(token for token in tokens if token not in ts1_neural_tokens)
+    return tokens
 
 
 def _has_forbidden_construct_constraint(normalized_markdown: str, token: str) -> bool:
@@ -183,6 +257,7 @@ __all__ = [
     "OPENCODE_RUN_LOG_PATH",
     "OPENCODE_TASK_PACKET_PATH",
     "candidate_artifact_output_dir",
+    "evaluation_plan_requires_runtime_hot_path_contract",
     "forbidden_opencode_prompt_path_references",
     "missing_opencode_prompt_contract_tokens",
     "opencode_allowed_output_paths",

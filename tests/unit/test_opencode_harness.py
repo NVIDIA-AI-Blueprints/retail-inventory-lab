@@ -476,8 +476,7 @@ def test_opencode_harness_rejects_prompt_with_candidate_invisible_artifact_path(
         manifest=_manifest(repo_root),
         task_packet=_task_packet(),
         prompt_text=(
-            _prompt_text()
-            + "\nRead context/context_pack.json and ideas/idea_dynamic_policy.json "
+            _prompt_text() + "\nRead context/context_pack.json and ideas/idea_dynamic_policy.json "
             "from the run directory before implementation."
         ),
         hidden_seed_ids=[],
@@ -488,9 +487,7 @@ def test_opencode_harness_rejects_prompt_with_candidate_invisible_artifact_path(
 
     assert result.run_record.status == "rejected"
     assert result.run_record.failure_category == "static_check_failed"
-    assert "candidate-invisible run-dir artifact path" in str(
-        result.run_record.failure_reason
-    )
+    assert "candidate-invisible run-dir artifact path" in str(result.run_record.failure_reason)
     assert "context/context_pack.json" in str(result.run_record.failure_reason)
     assert "ideas/*.json" in str(result.run_record.failure_reason)
     assert runner.argv == []

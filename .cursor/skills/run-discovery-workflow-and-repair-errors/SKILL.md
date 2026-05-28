@@ -630,6 +630,32 @@ When a step fails:
        owning_contract: <redacted owning contract>
        path_or_command: <redacted path or command>
        redacted_remediation_hint: <redacted hint>
+   repair_context:
+     schema_version: 1
+     failure_category: <optional static_check_failed|hidden_cpu_sync|semantic_drift|unreproducible_artifact|...>
+     diagnostic_kind: <optional explicit_static_sync|runtime_ratio|mechanism_drift|artifact_contract|other>
+     gate_name: <optional gate name>
+     gate_kind: <optional gate kind>
+     candidate_latency_ms: <optional hot-path candidate latency>
+     baseline_latency_ms: <optional hot-path baseline latency>
+     candidate_to_baseline_ratio: <optional candidate/baseline ratio>
+     max_act_time_ratio: <optional configured ratio budget>
+     timing_source: <optional cuda_event|perf_counter|not_measured>
+     device: <optional evaluator device>
+     runtime_sync_policy: <optional cpu_diagnostic|cuda_required>
+     runtime_category: <optional cuda_runtime_sync_probe|cpu_runtime_diagnostic>
+     gpu_synchronization_evidence: <optional true|false>
+     synchronization_evidence: <optional redacted static/runtime sync evidence>
+     candidate_source_path: <optional redacted candidate source path>
+     owning_contract: <owning evaluator/static/review/artifact contract>
+     mechanism_review: <optional deterministic mechanism-review checks>
+     artifact_contract: <optional stale/missing artifact contract evidence>
+     redaction:
+       hidden_seed_ids_absent: true
+       hidden_stress_details_absent: true
+       credentials_absent: true
+       repo_local_skill_bodies_absent: true
+       generated_artifact_dumps_absent: true
    stdout_tail: <last ~50 relevant stdout lines>
    stderr_tail: <last ~50 relevant stderr lines>
    command_log_path: <workflow log or terminal transcript path if available>
@@ -662,6 +688,13 @@ When a step fails:
    JSON report or human summary, the report path, hard-error status, and
    `next_action`; never paste hidden seed IDs, hidden stress details,
    credentials, or raw generated telemetry.
+   When a failed evaluator/review/runner artifact already contains a redacted
+   `repair_context`, copy only that bounded object into
+   `CommandFailureContext`. Prefer `evaluation_diagnosis.json`, `score.json`
+   gate details, `runtime_hot_path_gate.json`, review records, and candidate
+   evidence packs as sources. Do not paste generated artifact dumps, hidden
+   stress details, hidden seed IDs, credentials, or repo-local skill file
+   bodies.
 2. If `repair_count >= MAX_REPAIRS`, jump to Step 7. Otherwise increment
    `repair_count` and append `failure_context_emitted` to the workflow journal.
 3. Launch exactly ONE foreground repair sub-agent for this failure. Use the
@@ -678,6 +711,12 @@ When a step fails:
    - State that `terminal-error-fix` is the only top-level skill for the repair;
      do not run `code-fix`, `start-phase`, `finish-phase`,
      `implement-whole-plan`, or another broad workflow skill.
+   - If `repair_context.failure_category` is `hidden_cpu_sync`,
+     `runtime_gpu_hot_path`, `semantic_drift`, or
+     `unreproducible_artifact`, say that the category is repo-maintainer
+     guidance for `terminal-error-fix`; do not ask the sub-agent to run a
+     second top-level skill or to route repo-local skill paths, file bodies, or
+     generated dumps to OpenCode or NAT.
    - Require it to rerun the failing command from `CommandFailureContext.command`
      after any fix, not a compound shell group or an earlier README step.
    - Forbid `git commit`, `git push`, PR creation, stash, reset, checkout, run

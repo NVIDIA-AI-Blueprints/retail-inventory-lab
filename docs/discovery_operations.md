@@ -194,6 +194,39 @@ prompt/task-packet expected outputs, OpenCode required prompt/workspace
 contracts, TS2 pass-through artifacts, final report blocked inputs, and blocked
 classification diagnostics.
 
+### Targeted Generated-Candidate Workflow Validation
+
+When repeated failures are concentrated in the producer handoff, run the
+smallest deterministic generated-candidate slice before launching any live
+NAT/OpenCode generation or long discovery run:
+
+```bash
+uv run python -m pytest tests/regression/test_discovery_implement_candidate.py::test_fixture_opencode_neural_candidate_reaches_runtime_hot_path_gate tests/regression/test_discovery_implement_candidate.py::test_fixture_opencode_runtime_ratio_failure_writes_repair_context -q
+```
+
+The slice uses fixture-backed NAT/OpenCode runners to load one TS1 neural
+candidate, validate `ts1_neural_implementation_contract` and
+`candidate_metadata_template` metadata, check the `OpenCodeRunRecord` and
+`CandidateWorkspaceOutputSummary`, run pre-handoff static validation, review
+the generated candidate, and evaluate only the targeted
+`runtime_gpu_hot_path` gate. Passing evidence is artifact-backed by
+`runtime_hot_path_gate.json`, `evaluation_diagnosis.json`, score JSON, candidate
+record, and implementation handoff JSON. Rejection evidence must include a
+single repair-ready `repair_context` with `candidate_to_baseline_ratio`,
+`max_act_time_ratio`, `device`, `timing_source`,
+`gpu_synchronization_evidence`, `candidate_source_path`, and
+`owning_contract`.
+
+Operator triage order is: `discover-contract-check`; OpenCode manifest,
+`OpenCodeRunRecord`, and `CandidateWorkspaceOutputSummary`; pre-handoff static
+validation; then evaluator artifacts. The no-direct-skill-access boundary
+means NAT and OpenCode receive only owned prompt, task-packet, schema, and
+evidence-pack artifacts, not repo-maintainer runbook paths or bodies. Forbidden non-fixes
+include widening allowlists, weakening validators, changing simulator
+or seed semantics, patching generated artifacts in place, hard-coding runtime
+budgets, adding CPU rollout fallbacks, hiding `.cpu()` or `.item()` calls, and
+treating CPU timing diagnostics as CUDA synchronization evidence.
+
 ### Audit And Runner Lifecycle
 
 Approved launches create a durable reservation before `subprocess.Popen` under:
@@ -316,6 +349,10 @@ When a selected idea targets `centralized_mlp`, `decentralized_mlp`, or
 `.cursor/skills/candidate-mechanism-reviewer/` runbooks before evaluation.
 After each batch, use `.cursor/skills/discovery-evidence-curator/` so the next
 planning turn sees real candidate outcomes rather than stale or empty context.
+Those repo-local runbooks are maintainer-only references. OpenCode and NAT
+receive only owned prompt, task-packet, schema, and evidence-pack artifacts; do
+not route `.cursor/skills` paths, file bodies, or generated dumps into
+candidate-visible or NAT-visible context.
 
 ```bash
 uv run inventory-lab discover-baseline configs/discovery/baseline.yaml \
@@ -623,11 +660,31 @@ Use file artifacts as the source of truth:
    solution-database artifacts as input IDs, treat the run as invalid for
    promotion review and rerun `discover-analyze` after fixing the analysis
    evidence-pack wiring.
+8. When `score.json`, `evaluation_diagnosis.json`,
+   `runtime_hot_path_gate.json`, review records, or
+   `candidate_evidence/candidate_evidence_pack.json` contain
+   `repair_context`, use it as bounded repair evidence. The expected fields
+   include `diagnostic_kind`, `gate_name`, `candidate_latency_ms`,
+   `baseline_latency_ms`, `candidate_to_baseline_ratio`,
+   `max_act_time_ratio`, `timing_source`, `device`,
+   `gpu_synchronization_evidence`, `candidate_source_path`,
+   `owning_contract`, and redaction flags such as `hidden_seed_ids_absent`,
+   `hidden_stress_details_absent`, `credentials_absent`,
+   `repo_local_skill_bodies_absent`, and
+   `generated_artifact_dumps_absent`.
 
 GPU-sensitive failures require checking `runtime_hot_path_gate.json` when
 present and the GPU visibility block in `manifest.json`. Do not add rollout-loop
 CPU fallbacks, `.cpu()`, `.numpy()`, `.item()`, or per-environment Python loops
 to make a candidate pass.
+`diagnostic_kind=runtime_ratio` is a hidden-CPU-sync repair only when CUDA
+synchronization evidence is present. `diagnostic_kind=explicit_static_sync`
+points to a static producer/candidate contract problem.
+`diagnostic_kind=mechanism_drift` covers action-scale probe, constant-zero,
+shape-only, and representation-metadata mismatch checks. `artifact_contract`
+covers stale or missing evidence packs. In all cases, keep hidden seeds, hidden
+stress details, credentials, repo-local skill bodies, and generated artifact
+dumps out of repair prompts and evidence packs.
 
 ## Promotion Handoff
 

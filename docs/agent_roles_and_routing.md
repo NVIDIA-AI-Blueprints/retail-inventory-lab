@@ -72,28 +72,264 @@ finalist or stress gate.
 
 ---
 
-## Recommended Roles
+## Discovery Agents
 
-Roles are ordered by the roadmap. A role is active only when `PLAN.md` marks its
-phase current or a human explicitly approves work in that phase; later roles are
-design targets until approved.
+This section is the canonical roster of runtime discovery agents. Each agent is
+a named role inside a NAT workflow (`configs/discovery/nat/*.yaml`); it is
+bound to a registered LLM profile and invokes one or more registered NAT
+functions/tools defined in `src/inventory_lab/discovery/nat_tools.py`. The
+README "Discovery Agent Roster" table summarizes the same agents; this
+document is the authority on functional job, inputs, outputs, tools, and
+models.
 
-| Role | Phase | Core responsibility | Must not |
-| --- | --- | --- | --- |
-| Discovery Governance Steward | 0 | Maintain `docs/algorithmic-discovery/discovery-subsystem.md`; align `PLAN.md`, `docs/agent_governance.md`, and discovery distillations; document candidate families, forbidden semantic changes, MDP declarations, artifacts, staged evaluation, promotion rules, and default paths. | Implement simulator behavior or approve phase advancement. |
-| Candidate Surface Curator | 0, 3 | Define narrow mutation surfaces for policies, heuristics, training recipes, reward shapers, curricula, analyzers, and search configs; require metadata for MDP effects, imports, mutation scope, device, budgets, hypothesis, and representation family. | Loosen simulator, KPI, graph/config, reward, action, rollout, or GPU hot-path rules. |
-| Evaluator And Gate Designer | 0, 4, 6 | Specify deterministic `evaluate(candidate) -> metrics/artifacts`; design cascaded gates from static checks through TS1/TS2 and held-out promotion; keep search, validation, and held-out seeds separate. | Treat agent judgment as policy truth or make hard failures soft scores. |
-| Artifact And Lineage Curator | 0, 2, 3, 4 | Define candidate store, node record, manifest, journal, log, and artifact schemas; persist code/config, prompts, lineage, resolved configs, seeds, metrics, hardware, runtime, failures, and paths. | Hide failed candidates or overwrite search history. |
-| Discovery Runner Coordinator | 2 | Orchestrate the offline loop, seed from clean baselines/templates, plan deterministic batches, score acquisition, route repairs, record stop decisions, preserve diversity, and curate prompt context from constraints, metrics, and failure summaries. | Expose held-out seeds, change simulator/evaluator semantics, run rollouts, score candidates, or approve candidates. |
-| Experiment Tree Analyst | 4 | Maintain viability, tuning, main-run, ablation, replication, and aggregation nodes; flag metric/plot inconsistencies; recommend expand/repair/stop decisions. | Promote lucky seeds or polish unsupported narratives. |
-| Throughput And Orchestration Analyst | 6 | Measure valid rate, timeout rate, diversity, candidates/hour, GPU-hours/valid candidate, runtime, memory, and agent overhead; separate NAT telemetry from simulator throughput. | Trade away evaluator correctness, seed separation, or GPU-native rollout semantics. |
-| Promotion Review Drafter | 5 | Draft champion review material with MDP effects, baselines, seed policy, KPI decomposition, runtime/memory, ablations, failure modes, validation commands, and risks. | Merge, approve, or redefine simulator semantics. |
+Conventions used below:
 
-Deferred roles: simulator-redesign or MDP-modeling agent without an explicit
-modeling phase; unbounded codebase mutation agent; inner-loop rollout/training
-agent; held-out-seed-aware proposer or selector; autonomous reward redesign;
-automated champion/PR/merge/publication approver; solver-bypass agent; debate
-loop that substitutes rhetoric for simulator evidence.
+- "Functional job" is what the agent is responsible for producing or deciding.
+- "Inputs" lists the input-artifact kinds the agent consumes through its NAT
+  functions. All consumed artifacts are seed-redacted; held-out promotion seed
+  IDs and hidden stress details never enter agent prompts or tool inputs.
+- "Outputs" lists the output-artifact kinds the agent writes. Every step also
+  appends a `nat_trace` record under `nat/traces/`.
+- "Tools" lists the NAT-registered functions the agent is allowed to call,
+  using the names declared in the workflow configs.
+- "Model" gives the canonical model profile from
+  `configs/discovery/nat/base_models.yaml` (`super`, `nano`, or `chatgpt`),
+  with the exact model string used in NAT traces and run records.
+- "Triggered by" names the CLI command and NAT workflow config that invokes
+  the agent.
+
+Cross-cutting rules: agents may not run inside simulator, rollout, training,
+evaluator, or baseline hot paths; may not change simulator semantics, KPIs,
+graph/config, reward, cost, action, or feasibility logic; may not see hidden
+promotion seed IDs or hidden stress paths; and may not approve candidates,
+score policies, or merge promotion packages.
+
+### Baseline Steward
+
+- **Functional job.** Ingest the bounded discovery context for the calling
+  workflow (baseline evidence, planning context pack, analysis evidence pack,
+  or promotion state) and emit a seed-redacted summary that downstream agents
+  consume. Acts as the redaction boundary between persisted artifacts and the
+  rest of the agent graph.
+- **Inputs.** `baseline_evidence_pack`, `context_pack`, `analysis_evidence_pack`,
+  `promotion_state`, `gate_summary`, `selector_decision`, `discovery_config`
+  (which pack is read depends on the workflow). Inputs are read through
+  hash-addressed evidence/context packs; raw historical archives are never
+  passed in.
+- **Outputs.** `redacted_artifact_summary` plus a `nat_trace` entry.
+- **Tools.** `read_redacted_artifacts`.
+- **Model.** `nano` profile (`nvidia/nvidia/Nemotron-3-Nano-30B-A3B`) when the
+  steward runs inside `discovery_loop.yaml`, `analyze.yaml`, or `promote.yaml`.
+  The standalone `suggest.yaml` workflow binds the steward step to the
+  hypothesis-agent LLM (`super` =
+  `nvidia/nvidia/nemotron-3-super-v3`).
+- **Triggered by.** `inventory-lab discover-suggest`
+  (`configs/discovery/nat/suggest.yaml`), `inventory-lab discover-run`
+  (`configs/discovery/nat/discovery_loop.yaml`), `inventory-lab discover-analyze`
+  (`configs/discovery/nat/analyze.yaml`), and `inventory-lab discover-promote`
+  (`configs/discovery/nat/promote.yaml`).
+
+### Hypothesis Agent
+
+- **Functional job.** Propose seed-redacted inventory-control MDP policy ideas
+  as immutable `IdeaRecord` artifacts and live-index catalog entries. Ideas
+  describe mechanism, expected KPI impact, novelty/diversity tag, risk,
+  mutation surface, prior-evidence citations, and an evaluation-cost estimate;
+  the agent never patches code or changes simulator semantics.
+- **Inputs.** `redacted_artifact_summary` from the Baseline Steward.
+- **Outputs.** `idea_record` JSON archives under `ideas/`, a live-index entry
+  in `ideas/index.jsonl`, and `nat_trace`.
+- **Tools.** `write_idea_record`.
+- **Model.** `super` (`nvidia/nvidia/nemotron-3-super-v3`).
+- **Triggered by.** `inventory-lab discover-suggest`
+  (`configs/discovery/nat/suggest.yaml`) and the planning step of
+  `inventory-lab discover-run`
+  (`configs/discovery/nat/discovery_loop.yaml`).
+
+### Selector Agent
+
+- **Functional job.** Choose ideas and/or candidates to act on next, balancing
+  exploration vs exploitation, diversity, Pareto context, near misses,
+  interesting failures, champion context, and user preferences. Writes a
+  `SelectorDecision` artifact with explicit rationale and next-action
+  intentions; it does not change evaluator rules or score policies.
+- **Inputs.** `context_pack` (read through `read_redacted_artifacts`),
+  `redacted_artifact_summary`, and `idea_record` entries from the live idea
+  catalog.
+- **Outputs.** `selector_decision` (under `selector/`) and `nat_trace`.
+- **Tools.** `read_redacted_artifacts`, `select_hypotheses`.
+- **Model.** `super` (`nvidia/nvidia/nemotron-3-super-v3`).
+- **Triggered by.** `inventory-lab discover-plan-candidates`
+  (`configs/discovery/nat/plan_candidates.yaml`) and the selection step of
+  `inventory-lab discover-run`
+  (`configs/discovery/nat/discovery_loop.yaml`).
+
+### Prompt Agent
+
+- **Functional job.** Convert an approved `SelectorDecision` and the bounded
+  planning context into versioned, seed-redacted prompt artifacts that the
+  coding boundary will see. Prompts must contain only candidate-visible
+  search/validation summaries; hidden promotion seed IDs, hidden stress paths,
+  and credentials are forbidden.
+- **Inputs.** `selector_decision`, `context_pack`, `redacted_artifact_summary`.
+- **Outputs.** `prompt` markdown plus JSON metadata under `prompts/`, and
+  `nat_trace`.
+- **Tools.** `write_prompt_artifact`.
+- **Model.** `super` (`nvidia/nvidia/nemotron-3-super-v3`).
+- **Triggered by.** `inventory-lab discover-plan-candidates`
+  (`configs/discovery/nat/plan_candidates.yaml`) and the prompt step of
+  `inventory-lab discover-run`
+  (`configs/discovery/nat/discovery_loop.yaml`).
+
+### Coding Task Packet Agent
+
+- **Functional job.** Convert selected ideas and prompts into a
+  `CodingTaskPacket` that fully specifies the candidate-local implementation
+  job: allowed mutation surface, candidate API contract, candidate metadata
+  template, expected outputs (`candidate.py`, `candidate_metadata.json`),
+  artifact output directory, review gate requirements, evaluation plan, and
+  governance constraints. The packet is the only document the candidate
+  implementer is permitted to see.
+- **Inputs.** `selector_decision`, `context_pack`, `prompt`.
+- **Outputs.** `coding_task_packet` JSON under `task_packets/` and `nat_trace`.
+- **Tools.** `write_task_packet`.
+- **Model.** `nano` (`nvidia/nvidia/Nemotron-3-Nano-30B-A3B`).
+- **Triggered by.** `inventory-lab discover-plan-candidates`
+  (`configs/discovery/nat/plan_candidates.yaml`) and the task-packet step of
+  `inventory-lab discover-run`
+  (`configs/discovery/nat/discovery_loop.yaml`).
+
+### Candidate Implementation Agent
+
+- **Functional job.** Prepare a strict `OpenCodeJobManifest` from one explicit
+  `CodingTaskPacket` and `prompt`, then hand off to the repo-owned OpenCode
+  harness that runs `openai/openai/gpt-5.5` inside a controlled candidate
+  workspace. OpenCode may edit only allowlisted candidate-local outputs;
+  accepted outputs are copied into the discovery artifact store after
+  redaction, static-scan, and hash checks pass. This agent does not score
+  candidates, edit simulator/evaluator/baseline/graph/reward/cost/KPI logic,
+  or generate native fallback candidates when NAT or OpenCode is unavailable.
+- **Inputs.** `coding_task_packet`, `prompt`.
+- **Outputs.** `opencode_job_manifest` and `nat_trace` from the agent itself;
+  the downstream harness produces `OpenCodeRunRecord`,
+  `CandidateWorkspaceOutputSummary`, accepted candidate files under the
+  packet's `artifact_output_dir`, and harness logs. Candidate metadata records
+  the resulting `implementation_provenance` (task-packet hash, prompt hash,
+  source-diff hash, output-summary hash, review status, accept/reject reason).
+- **Tools.** `prepare_opencode_job_manifest`. The repo-owned OpenCode harness
+  is the only sanctioned execution path; NAT itself never runs arbitrary shell
+  commands or writes candidate code directly.
+- **Model.** `chatgpt` profile bound to `openai/openai/gpt-5.5` (both the
+  NAT-side `candidate_implementation_agent` LLM and the harness-side
+  `coding_agent_profile` must be the exact string `openai/openai/gpt-5.5`).
+- **Triggered by.** `inventory-lab discover-implement-candidate`
+  (`configs/discovery/nat/implement_candidate.yaml`).
+
+### Code Review Agent
+
+- **Functional job.** Produce a deterministic `ReviewRecord` that captures
+  static checks, metadata validation, simulator-semantics violations,
+  evaluator-loophole risk, hidden-seed access risk, hidden-CPU-sync risk, and
+  side-effect-boundary status before the evaluator runs. The agent surfaces
+  findings and may recommend repair; it cannot waive hard gates or change
+  candidate status by itself.
+- **Inputs.** `candidate_record`, `coding_task_packet` (and the accepted
+  candidate files referenced therein).
+- **Outputs.** `review_record` under `reviews/`, optional static-finding
+  details, and `nat_trace`.
+- **Tools.** `write_review_record`.
+- **Model.** `chatgpt` = `openai/openai/gpt-5.5`. NAT traces and review
+  records must preserve this exact `review_agent_profile` string.
+- **Triggered by.** `inventory-lab discover-review` and the review step of
+  `inventory-lab discover-run`
+  (`configs/discovery/nat/discovery_loop.yaml`).
+
+### Evaluation Orchestrator
+
+- **Functional job.** Record evaluator command intent and the requested gate
+  for a candidate, producing an auditable `command_intent` artifact. The
+  simulator-owned evaluator does the actual rollout, scoring, gate decision,
+  and KPI accounting; this agent never scores policies and never reads the
+  raw simulator hot path.
+- **Inputs.** `selector_decision`, `candidate_record`.
+- **Outputs.** `command_intent` plus `nat_trace`.
+- **Tools.** `schedule_evaluation_command`.
+- **Model.** `nano` (`nvidia/nvidia/Nemotron-3-Nano-30B-A3B`), bound through
+  the `steward` LLM profile inside `discovery_loop.yaml`.
+- **Triggered by.** The evaluation-scheduling step of
+  `inventory-lab discover-run`
+  (`configs/discovery/nat/discovery_loop.yaml`).
+
+### Analysis Agent
+
+- **Functional job.** Draft per-candidate `AnalysisReport` prose (hypothesis,
+  implementation summary, MDP-effects declaration, baseline comparison, KPI
+  movement, statistical/reproducibility notes, guardrail status,
+  runtime/memory, failure modes, mechanism plausibility, credible scientific
+  improvement assessment, and next-experiment recommendations). Reports cite
+  simulator-backed evidence by hash and distinguish "better score" from
+  credible scientific improvement. Deterministic report fields are
+  reconstructed from simulator artifacts; the agent owns prose only.
+- **Inputs.** `analysis_evidence_pack` (read through
+  `read_redacted_artifacts`).
+- **Outputs.** `analysis_report` JSON and Markdown under `analysis/`, plus
+  `nat_trace`.
+- **Tools.** `read_redacted_artifacts`, `write_analysis_report`.
+- **Model.** `super` (`nvidia/nvidia/nemotron-3-super-v3`).
+- **Triggered by.** `inventory-lab discover-analyze`
+  (`configs/discovery/nat/analyze.yaml`) and the analysis step of
+  `inventory-lab discover-run`
+  (`configs/discovery/nat/discovery_loop.yaml`).
+
+### Promotion Drafter
+
+- **Functional job.** Draft prose-only champion review and PR material for
+  human reviewers from redacted promotion state, analysis reports, and gate
+  summaries. The drafter never approves, ranks, authors deterministic state,
+  or upgrades blocked promotion evidence into review eligibility.
+- **Inputs.** `promotion_state`, `analysis_report`, `gate_summary` (read
+  through `read_redacted_artifacts`).
+- **Outputs.** `promotion_draft` material (the deterministic
+  `champion_review.json` and `champion_pr.md` are inventory-lab-owned and
+  populated alongside the drafter trace) plus `nat_trace`.
+- **Tools.** `read_redacted_artifacts`, `draft_promotion_package`.
+- **Model.** `super` (`nvidia/nvidia/nemotron-3-super-v3`).
+- **Triggered by.** `inventory-lab discover-promote`
+  (`configs/discovery/nat/promote.yaml`).
+
+### Agent-to-CLI mapping
+
+| CLI command | NAT workflow | Agents invoked (in order) |
+| --- | --- | --- |
+| `discover-baseline` | none (NAT-free baseline evidence build) | n/a |
+| `discover-suggest` | `nat/suggest.yaml` | Baseline Steward, Hypothesis Agent |
+| `discover-plan-candidates` | `nat/plan_candidates.yaml` | Selector Agent, Prompt Agent, Coding Task Packet Agent |
+| `discover-implement-candidate` | `nat/implement_candidate.yaml` | Candidate Implementation Agent (then OpenCode harness, then Code Review Agent via `discover-review`) |
+| `discover-review` | binds `code_review_agent` LLM only | Code Review Agent |
+| `discover-run` | `nat/discovery_loop.yaml` | Baseline Steward, Hypothesis Agent, Selector Agent, Prompt Agent, Coding Task Packet Agent, Code Review Agent, Evaluation Orchestrator, Analysis Agent |
+| `discover-analyze` | `nat/analyze.yaml` | Baseline Steward, Analysis Agent |
+| `discover-ts2-pass-through` | none (simulator-owned evaluator) | n/a |
+| `discover-final-report` | none (artifact-bound report generation) | n/a |
+| `discover-promote` | `nat/promote.yaml` | Baseline Steward, Promotion Drafter |
+
+### Deferred and forbidden agents
+
+The roster above is the only sanctioned set of runtime agents for the current
+phase. The following are explicitly out of scope until a human-approved future
+phase introduces them with the matching simulator-modeling, security, and
+validation contracts:
+
+- a simulator-redesign or MDP-modeling agent without an explicit modeling phase;
+- an unbounded codebase mutation agent (any agent that can edit
+  `src/inventory_lab/sim/`, `src/inventory_lab/envs/`, evaluator code, graph
+  compilation, cost/reward modules, or baselines);
+- an inner-loop rollout, training, or evaluator-scoring agent;
+- any held-out-seed-aware proposer, selector, prompt agent, or reviewer;
+- an autonomous reward-redesign or KPI-redesign agent;
+- an automated champion, PR, merge, or publication approver;
+- a solver-bypass agent that produces ranking evidence without the
+  simulator-owned evaluator;
+- a debate-style loop that substitutes rhetoric for simulator evidence.
 
 ---
 
@@ -101,16 +337,18 @@ loop that substitutes rhetoric for simulator evidence.
 
 Use remote model profiles for discovery-agent reasoning, proposal, mutation,
 critique, review, and promotion-drafting steps. Profiles are configuration
-entries, not simulator logic.
+entries declared once in `configs/discovery/nat/base_models.yaml` and reused
+by every workflow config. The mapping from agent to profile is fixed by the
+"Discovery Agents" section above.
 
-Default remote routing:
+Default remote profiles (declared in
+`configs/discovery/nat/base_models.yaml`):
 
-| Task class | Model | Endpoint |
-| --- | --- | --- |
-| Large-model tasks | `nvidia/nvidia/nemotron-3-super-v3` | `https://inference-api.nvidia.com/v1/chat/completions` |
-| Small-model tasks | `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` | `https://inference-api.nvidia.com/v1/chat/completions` |
-| Candidate coding and repair through OpenCode | `openai/openai/gpt-5.5` | OpenAI-compatible client with `base_url="https://inference-api.nvidia.com"` |
-| Agent-authored code-review material | `openai/openai/gpt-5.5` | OpenAI-compatible client with `base_url="https://inference-api.nvidia.com"` |
+| Profile name | Model | Endpoint class | Endpoint | Used by |
+| --- | --- | --- | --- | --- |
+| `super` | `nvidia/nvidia/nemotron-3-super-v3` | `nvidia_inference_api` | `https://inference-api.nvidia.com/v1/chat/completions` | Hypothesis Agent, Selector Agent, Prompt Agent, Analysis Agent, Promotion Drafter, and the Baseline Steward step inside `suggest.yaml` |
+| `nano` | `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` | `nvidia_inference_api` | `https://inference-api.nvidia.com/v1/chat/completions` | Baseline Steward (loop/analyze/promote), Coding Task Packet Agent, Evaluation Orchestrator |
+| `chatgpt` | `openai/openai/gpt-5.5` | `openai_compatible` | `https://inference-api.nvidia.com/v1/chat/completions` | Candidate Implementation Agent (and the OpenCode harness it hands off to), Code Review Agent |
 
 Use `inf_key` as the credential source for NVIDIA Inference API authentication.
 Never include the credential value in prompts, manifests, logs, artifacts,

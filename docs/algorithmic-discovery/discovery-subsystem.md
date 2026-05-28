@@ -147,10 +147,44 @@ one-off translation paths.
 | README runnable workflow command parsing | `README.md` `### Runnable discovery workflow` bash block | `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md` resolver and unattended repair workflow | `README.md` workflow block plus the shell-shape rules in the repair skill | `tests/regression/test_agent_governance_docs.py` and `scripts/check_discovery_docs.py` |
 | Discovery config target and 10-NN count | `configs/discovery/baseline.yaml` `target`, `candidate.action_shape`, and `workflow.target_nn_candidates` | `load_discovery_config`, evaluator gates, `build_nn_study_progress`, runner manifests, and final report summaries | `src/inventory_lab/config/discovery.py` `DiscoveryConfig` and `DiscoveryWorkflowConfig` | discovery config validators, runner regressions, and docs drift checks |
 | Prompt and task-packet expected outputs | `src/inventory_lab/discovery/prompts.py` and `src/inventory_lab/discovery/task_packets.py` | OpenCode workspace, NAT task-packet consumers, review, and evaluator handoff | `src/inventory_lab/discovery/opencode_contract.py` `task_packet_expected_outputs()` and prompt contract token helpers | `tests/regression/test_discovery_task_packets.py`, `tests/unit/test_opencode_harness.py`, and docs drift checks |
+| TS1 neural implementation contract | `src/inventory_lab/discovery/prompts.py` `ts1_neural_implementation_contract()` rendered inside `candidate_api_contract` when a neural policy-search representation is configured | OpenCode prompt/task-packet inputs, `src/inventory_lab/discovery/opencode_harness.py` preflight, static scan, and candidate metadata validation | `src/inventory_lab/discovery/models.py` `Ts1NeuralImplementationContract` plus `src/inventory_lab/discovery/constants.py` TS1 neural prompt tokens | `tests/regression/test_discovery_task_packets.py`, `tests/regression/test_discovery_opencode.py`, `tests/regression/test_discovery_contract_check.py`, and `tests/regression/test_discovery_implement_candidate.py` |
 | OpenCode required prompt and workspace outputs | OpenCode job manifest preparation, prompt artifacts, and controlled workspace setup | `src/inventory_lab/discovery/opencode_harness.py` prelaunch, boundary, output, metadata, redaction, and source-tree validators | `src/inventory_lab/discovery/opencode_contract.py` required/allowed output helpers and `OPENCODE_PROMPT_REQUIRED_TOKENS` | `tests/unit/test_opencode_harness.py` and prompt-contract regressions |
+| Targeted generated-candidate workflow slice | Fixture-backed NAT/OpenCode runners plus one generated TS1 neural candidate | pre-handoff static validation, deterministic review, `runtime_gpu_hot_path`, and contract-check diagnostics | implementation handoff contract, `OpenCodeRunRecord`, `CandidateWorkspaceOutputSummary`, `ts1_neural_implementation_contract`, and evaluator `repair_context` schema | `tests/regression/test_discovery_implement_candidate.py`, `tests/regression/test_discovery_evaluator.py`, `tests/regression/test_discovery_opencode.py`, `tests/regression/test_discovery_contract_check.py`, and docs drift checks |
 | TS2 pass-through artifacts | `src/inventory_lab/discovery/selector.py` candidate resolver and `src/inventory_lab/discovery/runner.py` `run_ts2_pass_through()` | final report generation, promotion package status, repair workflow closeout, and operator runbook | `src/inventory_lab/discovery/models.py` `TS2PassThroughResolution`, `TS2PassThroughCandidateResult`, and `TS2PassThroughManifest` | TS2 runner/selector regressions, final-report regressions, and docs drift checks |
 | Final report blocked inputs | `candidate_store.json`, NN study progress, TS2 pass-through manifest/results, candidate score/record artifacts, analysis refs, promotion refs, and redaction audit | `inventory-lab discover-final-report`, unattended repair closeout, and operator interpretation | `src/inventory_lab/discovery/analysis.py` `generate_final_findings_report()` and `src/inventory_lab/discovery/models.py` `FinalFindingsReport` | `tests/regression/test_discovery_analysis.py`, `tests/regression/test_agent_governance_docs.py`, and docs drift checks |
 | Blocked classification diagnostics | final report blockers today plus `discover-contract-check` diagnostics | repair workflow, operators, and future contract-check JSON consumers | `src/inventory_lab/discovery/contract_check.py` diagnostic builders and shared artifact models | `scripts/check_discovery_docs.py`, `tests/regression/test_agent_governance_docs.py`, and contract-check regressions |
+
+### Targeted Workflow Validation Slice
+
+Phase-level validation for the repaired producer path uses the smallest
+fixture-backed workflow that can reproduce the former blockers:
+
+```bash
+uv run python -m pytest tests/regression/test_discovery_implement_candidate.py::test_fixture_opencode_neural_candidate_reaches_runtime_hot_path_gate tests/regression/test_discovery_implement_candidate.py::test_fixture_opencode_runtime_ratio_failure_writes_repair_context -q
+```
+
+The slice does not launch live NAT/OpenCode generation, TS2 stress, champion
+bakeoff, promotion review, or long discovery. It loads one TS1 neural candidate
+through the OpenCode implementation path, preserves
+`ts1_neural_implementation_contract` and `candidate_metadata_template`
+metadata, validates `OpenCodeRunRecord` and `CandidateWorkspaceOutputSummary`,
+runs producer pre-handoff static validation, then exercises only the targeted
+`runtime_gpu_hot_path` evaluator gate. Artifact-backed pass evidence includes
+the implementation handoff, score JSON, candidate record,
+`runtime_hot_path_gate.json`, and `evaluation_diagnosis.json`.
+
+The controlled rejection path must fail with exactly one repair-ready
+`repair_context` before any TS2 or promotion surface is involved. The context
+names `candidate_to_baseline_ratio`, `max_act_time_ratio`, `device`,
+`timing_source`, `gpu_synchronization_evidence`, `candidate_source_path`, and
+`owning_contract`, and it keeps hidden seeds, hidden stress details,
+credentials, repo-local skill bodies, and generated artifact dumps absent.
+The no-direct-skill-access boundary applies to the validation slice: OpenCode
+and NAT consume only owned prompt, task-packet, schema, and evidence-pack
+artifacts. Forbidden non-fixes are widening allowlists, weakening validators,
+hard-coding runtime budgets, patching generated artifacts in place, changing
+simulator or seed semantics, adding CPU rollout fallbacks, or treating CPU
+timing diagnostics as CUDA synchronization evidence.
 
 ## Candidate Families
 
@@ -298,10 +332,26 @@ creates a controlled candidate workspace from explicit artifacts only:
 
 - a redacted task packet and prompt artifact
 - candidate metadata template with the MDP declaration
-- candidate scaffold or allowed candidate-local files
+- candidate scaffold or allowed candidate-local files when explicitly
+  allowlisted
 - approved config snapshots and search/validation summaries
 - no hidden promotion seed IDs, hidden stress configs, evaluator internals,
   ambient credentials, or candidate-invisible artifact paths
+
+TS1 neural implementation guidance is not copied from repo-local skills and is
+not exposed as a workspace guide file. When the discovery config includes
+`centralized_mlp`, `decentralized_mlp`, or `gnn_policy`, the producer renders
+`ts1_neural_implementation_contract` inside the prompt/task-packet
+`candidate_api_contract`. That field names `CandidatePolicy`, metadata
+preservation through `candidate_metadata_template` and
+`expected_outputs.required_metadata_fields`, observation value use,
+`context.action_dim`, output shape `(B, |F|)`, evaluator-owned action decoding,
+module-backed neural implementations, vectorized device-native `act()`, and
+setup outside rollout-facing `act()`. The contract is hashed by
+`contract_refs.candidate_api_contract`; the OpenCode harness validates the
+model before evaluator handoff. Because no workspace guide/scaffold artifact is
+generated, the OpenCode output allowlist is unchanged and no new artifact path
+is visible to OpenCode or NAT.
 
 OpenCode may edit only allowlisted candidate-local outputs in the controlled
 workspace. The initial output contract is:
@@ -871,8 +921,11 @@ Non-smoke candidates labeled `centralized_mlp`, `decentralized_mlp`, or
 `gnn_policy` must prove the mechanism through both metadata and source:
 observation data use, evaluator-owned raw-action decoding, a trainable module
 or checkpoint-backed loader, and the representation-specific global, local, or
-graph feature contract. Static review fails closed when those labels and the
-source mechanism disagree.
+graph feature contract. Their rollout-facing `act()` must derive width from
+`context.action_dim`, return raw output shape `(B, |F|)`, stay vectorized and
+device-native, and keep module/layer setup, static graph tensors, masks, and
+reusable buffers outside `act()`. Static review fails closed when those labels
+and the source mechanism disagree.
 
 TS1 comparison artifacts must include resolved config, baseline result, candidate
 score JSON, candidate record, seed split name, common-random-number flag, KPI

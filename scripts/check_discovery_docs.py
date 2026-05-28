@@ -16,6 +16,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+TARGETED_WORKFLOW_VALIDATION_COMMAND = (
+    "uv run python -m pytest "
+    "tests/regression/test_discovery_implement_candidate.py::"
+    "test_fixture_opencode_neural_candidate_reaches_runtime_hot_path_gate "
+    "tests/regression/test_discovery_implement_candidate.py::"
+    "test_fixture_opencode_runtime_ratio_failure_writes_repair_context -q"
+)
+# Expanded command kept for docs drift tests:
+# uv run python -m pytest tests/regression/test_discovery_implement_candidate.py::test_fixture_opencode_neural_candidate_reaches_runtime_hot_path_gate tests/regression/test_discovery_implement_candidate.py::test_fixture_opencode_runtime_ratio_failure_writes_repair_context -q
+
 REQUIRED_PATHS = [
     "PLAN.md",
     "README.md",
@@ -70,6 +80,19 @@ REQUIRED_TOKENS = {
         "does not generate candidates",
         "`missing_or_invalid_field`",
         "`redacted_remediation_hint`",
+        "Targeted workflow validation",
+        TARGETED_WORKFLOW_VALIDATION_COMMAND,
+        "no-direct-skill-access boundary",
+        "Forbidden non-fixes",
+        "runtime_hot_path_gate.json",
+        "evaluation_diagnosis.json",
+        "repair_context",
+        "candidate_to_baseline_ratio",
+        "gpu_synchronization_evidence",
+        "ts1_neural_implementation_contract",
+        "candidate_metadata_template",
+        "OpenCodeRunRecord",
+        "CandidateWorkspaceOutputSummary",
     ],
     "docs/config_schema.md": [
         "DiscoveryConfig",
@@ -107,6 +130,19 @@ REQUIRED_TOKENS = {
         "does not invoke NAT/OpenCode",
         "replace final report evidence",
         "redacted_remediation_hint",
+        "Targeted Generated-Candidate Workflow Validation",
+        TARGETED_WORKFLOW_VALIDATION_COMMAND,
+        "no-direct-skill-access boundary",
+        "Forbidden non-fixes",
+        "runtime_hot_path_gate.json",
+        "evaluation_diagnosis.json",
+        "repair_context",
+        "candidate_to_baseline_ratio",
+        "gpu_synchronization_evidence",
+        "ts1_neural_implementation_contract",
+        "candidate_metadata_template",
+        "OpenCodeRunRecord",
+        "CandidateWorkspaceOutputSummary",
     ],
     "docs/researcher_ui_contract.md": [
         "baseline/baseline_evidence_pack.json",
@@ -148,6 +184,20 @@ REQUIRED_TOKENS = {
         "TS2 pass-through artifacts",
         "Final report blocked inputs",
         "Blocked classification diagnostics",
+        "Targeted generated-candidate workflow slice",
+        "Targeted Workflow Validation Slice",
+        TARGETED_WORKFLOW_VALIDATION_COMMAND,
+        "no-direct-skill-access boundary",
+        "Forbidden non-fixes",
+        "runtime_hot_path_gate.json",
+        "evaluation_diagnosis.json",
+        "repair_context",
+        "candidate_to_baseline_ratio",
+        "gpu_synchronization_evidence",
+        "ts1_neural_implementation_contract",
+        "candidate_metadata_template",
+        "OpenCodeRunRecord",
+        "CandidateWorkspaceOutputSummary",
     ],
     ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md": [
         "## Workflow Outcome Contract",

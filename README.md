@@ -427,6 +427,37 @@ always include `code`, `severity`, `classification_impact`,
 `path_or_command`, and `redacted_remediation_hint`; hints must not expose hidden
 seed IDs, hidden stress details, credentials, or unredacted generated telemetry.
 
+### Targeted workflow validation
+
+Use the deterministic generated-candidate slice below when repeated blocks point
+at OpenCode implementation, generated-candidate handoff, static/interface
+validation, runtime hot-path timing, or contract-check diagnostics:
+
+```bash
+uv run python -m pytest tests/regression/test_discovery_implement_candidate.py::test_fixture_opencode_neural_candidate_reaches_runtime_hot_path_gate tests/regression/test_discovery_implement_candidate.py::test_fixture_opencode_runtime_ratio_failure_writes_repair_context -q
+```
+
+This is fixture-backed; it does not run live NAT/OpenCode generation, TS2
+stress, champion bakeoff, promotion review, or long discovery. The passing path
+loads a TS1 neural candidate with `ts1_neural_implementation_contract` and
+`candidate_metadata_template` metadata, validates the `OpenCodeRunRecord` and
+`CandidateWorkspaceOutputSummary`, then reaches `runtime_hot_path_gate.json`
+through the evaluator-owned `runtime_gpu_hot_path` gate. The rejected path
+writes `evaluation_diagnosis.json` with `repair_context` fields such as
+`candidate_to_baseline_ratio`, `max_act_time_ratio`, `device`, `timing_source`,
+`gpu_synchronization_evidence`, `candidate_source_path`, and
+`owning_contract`.
+
+Triage order is: run `discover-contract-check`, inspect the OpenCode run record
+and output summary, inspect pre-handoff static validation, then use
+`runtime_hot_path_gate.json` and `evaluation_diagnosis.json`. The
+no-direct-skill-access boundary still applies: NAT and OpenCode receive only
+owned prompt, task-packet, schema, and evidence-pack artifacts, never
+repo-maintainer runbook paths or bodies. Forbidden non-fixes include widening
+allowlists, weakening validators, hard-coding runtime ratios, patching generated
+candidate artifacts in place, adding CPU rollout fallbacks, exposing hidden
+seeds or credentials, or treating CPU timing diagnostics as CUDA evidence.
+
 ### Runnable discovery workflow
 
 The fenced bash block below is the authoritative command sequence consumed by

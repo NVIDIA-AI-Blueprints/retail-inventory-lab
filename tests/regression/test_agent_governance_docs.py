@@ -8,6 +8,13 @@ IMPLEMENTATION_NOTES = REPO_ROOT / "implementation-notes.html"
 README = REPO_ROOT / "README.md"
 ROOT_STUBS = [REPO_ROOT / "CLAUDE.md", REPO_ROOT / "AGENTS.md"]
 PREFLIGHT_REPORT_PATH = "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
+TARGETED_WORKFLOW_VALIDATION_COMMAND = (
+    "uv run python -m pytest "
+    "tests/regression/test_discovery_implement_candidate.py::"
+    "test_fixture_opencode_neural_candidate_reaches_runtime_hot_path_gate "
+    "tests/regression/test_discovery_implement_candidate.py::"
+    "test_fixture_opencode_runtime_ratio_failure_writes_repair_context -q"
+)
 
 
 def _skill(name: str) -> Path:
@@ -362,6 +369,39 @@ def test_discovery_contract_diagnostic_schema_and_owner_map_are_documented() -> 
     assert "credentials" in subsystem
 
 
+def test_phase6_operator_runbook_documents_targeted_workflow_validation() -> None:
+    readme = _text(README)
+    operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
+    subsystem = _text(REPO_ROOT / "docs" / "algorithmic-discovery" / "discovery-subsystem.md")
+    doc_check = _text(REPO_ROOT / "scripts" / "check_discovery_docs.py")
+
+    for text in (readme, operations, subsystem, doc_check):
+        assert TARGETED_WORKFLOW_VALIDATION_COMMAND in text
+
+    for text in (readme, operations, subsystem):
+        normalized = " ".join(text.lower().split())
+        assert "runtime_hot_path_gate.json" in text
+        assert "evaluation_diagnosis.json" in text
+        assert "repair_context" in text
+        assert "candidate_to_baseline_ratio" in text
+        assert "max_act_time_ratio" in text
+        assert "gpu_synchronization_evidence" in text
+        assert "candidate_source_path" in text
+        assert "owning_contract" in text
+        assert "ts1_neural_implementation_contract" in text
+        assert "candidate_metadata_template" in text
+        assert "OpenCodeRunRecord" in text
+        assert "CandidateWorkspaceOutputSummary" in text
+        assert "no-direct-skill-access boundary" in text
+        assert "Forbidden non-fixes" in text or "forbidden non-fixes" in text
+        assert "live nat/opencode generation" in normalized
+        assert "TS2 stress" in text
+        assert "promotion review" in text
+
+    assert "Targeted generated-candidate workflow slice" in subsystem
+    assert "Targeted Workflow Validation Slice" in subsystem
+
+
 def test_discovery_repair_skills_share_structured_failure_context_contract() -> None:
     run_skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
     fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
@@ -387,6 +427,35 @@ def test_discovery_repair_skills_share_structured_failure_context_contract() -> 
     assert "do not scan Cursor terminals" in fix_skill
     assert "ROOT_CAUSE:" in fix_skill
     assert "GIT_ACTIONS: none" in fix_skill
+
+
+def test_discovery_repair_context_exposes_redacted_phase4_evidence() -> None:
+    run_skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
+    fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
+    operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
+
+    for content in (run_skill, fix_skill, operations):
+        assert "repair_context" in content
+        assert "candidate_latency_ms" in content
+        assert "baseline_latency_ms" in content
+        assert "candidate_to_baseline_ratio" in content
+        assert "max_act_time_ratio" in content
+        assert "gpu_synchronization_evidence" in content
+        assert "candidate_source_path" in content
+        assert "owning_contract" in content
+        assert "hidden_seed_ids_absent" in content
+        assert "generated_artifact_dumps_absent" in content
+
+    assert "hidden_cpu_sync" in fix_skill
+    assert "runtime_gpu_hot_path" in fix_skill
+    assert "candidate-mechanism-reviewer" in fix_skill
+    assert "discovery-evidence-curator" in fix_skill
+    assert "terminal-error-fix` is the only top-level skill for the repair" in run_skill
+    assert "second top-level skill" in run_skill
+    assert "repo-local skill paths" in run_skill
+    assert "OpenCode and NAT" in operations
+    assert "receive only owned prompt" in operations
+    assert "not route `.cursor/skills` paths" in operations
 
 
 def test_discovery_repair_skills_have_long_running_journal_contract() -> None:

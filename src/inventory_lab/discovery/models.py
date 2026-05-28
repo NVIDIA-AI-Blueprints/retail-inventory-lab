@@ -17,6 +17,11 @@ from .constants import (
     OPENCODE_REQUIRED_CODING_PROFILE,
     OPENCODE_REQUIRED_OUTPUT_KEYS,
     REQUIRED_REVIEW_AGENT_PROFILE,
+    RUNTIME_HOT_PATH_BUDGET_SOURCE,
+    RUNTIME_HOT_PATH_CONTRACT_NAME,
+    TS1_NEURAL_IMPLEMENTATION_CONTRACT_NAME,
+    TS1_NEURAL_IMPLEMENTATION_CONTRACT_SOURCE,
+    TS1_NEURAL_POLICY_REPRESENTATIONS,
 )
 
 FailureCategory = Literal[
@@ -34,6 +39,13 @@ FailureCategory = Literal[
     "timeout",
     "memory_budget_exceeded",
     "unreproducible_artifact",
+]
+FailureDiagnosticKind = Literal[
+    "explicit_static_sync",
+    "runtime_ratio",
+    "mechanism_drift",
+    "artifact_contract",
+    "other",
 ]
 
 DiscoveryScoreStatus = Literal["passed", "failed"]
@@ -126,6 +138,7 @@ NatTraceStatus = Literal["disabled", "fallback", "planned", "succeeded", "failed
 NatRedactionStatus = Literal["passed", "failed", "not_scanned"]
 HumanDecision = Literal["accepted", "rejected"]
 OpenCodeRunStatus = Literal["succeeded", "failed", "timeout", "rejected"]
+RuntimeSyncPolicy = Literal["cpu_diagnostic", "cuda_required"]
 
 _FORBIDDEN_ANALYSIS_KPI_KEYS = frozenset(
     {
@@ -168,9 +181,12 @@ _DIAGNOSTIC_CREDENTIAL_PATTERNS = (
 _DIAGNOSTIC_HIDDEN_PATH_PATTERN = re.compile(
     r"(?i)\b(hidden_(?:promotion|stress))[/\\][^\s,'\"`)}\]]+"
 )
+_DIAGNOSTIC_HIDDEN_MARKER_PATTERN = re.compile(r"(?i)\bhidden_(?:promotion|stress)[A-Za-z0-9_.-]*")
+_DIAGNOSTIC_REPO_SKILL_PATH_PATTERN = re.compile(r"(?:\./)?\.cursor/skills/[^\s,'\"`)}\]]+")
 _DIAGNOSTIC_CREDENTIAL_TOKEN = "[REDACTED_CREDENTIAL]"
 _DIAGNOSTIC_HIDDEN_DETAIL_TOKEN = "[REDACTED_HIDDEN_DETAIL]"
 _DIAGNOSTIC_HIDDEN_SEED_TOKEN = "[REDACTED_HIDDEN_SEED]"
+_DIAGNOSTIC_REPO_SKILL_TOKEN = "[REDACTED_REPO_LOCAL_SKILL_PATH]"
 
 
 def _non_empty_text(value: str) -> str:
@@ -209,9 +225,38 @@ def _redact_diagnostic_text(value: str, hidden_seed_ids: list[int] | None = None
         lambda match: f"{match.group(1)}/{_DIAGNOSTIC_HIDDEN_DETAIL_TOKEN}",
         redacted,
     )
+    redacted = _DIAGNOSTIC_HIDDEN_MARKER_PATTERN.sub(
+        _DIAGNOSTIC_HIDDEN_DETAIL_TOKEN,
+        redacted,
+    )
+    redacted = _DIAGNOSTIC_REPO_SKILL_PATH_PATTERN.sub(
+        _DIAGNOSTIC_REPO_SKILL_TOKEN,
+        redacted,
+    )
     for seed_id in hidden_seed_ids or []:
         redacted = redacted.replace(str(seed_id), _DIAGNOSTIC_HIDDEN_SEED_TOKEN)
     return redacted
+
+
+def _redact_diagnostic_payload(
+    value: Any,
+    hidden_seed_ids: list[int] | None = None,
+) -> Any:
+    if isinstance(value, dict):
+        return {
+            _redact_diagnostic_payload(key, hidden_seed_ids): _redact_diagnostic_payload(
+                item,
+                hidden_seed_ids,
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_diagnostic_payload(item, hidden_seed_ids) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_redact_diagnostic_payload(item, hidden_seed_ids) for item in value)
+    if isinstance(value, str):
+        return _redact_diagnostic_text(value, hidden_seed_ids)
+    return value
 
 
 def redact_contract_diagnostic_text(
@@ -384,6 +429,253 @@ class CandidateBudgets(BaseModel):
     timeout_sec: int
     memory_bytes: int
     device: str | None = None
+
+
+class RuntimeHotPathContract(BaseModel):
+    """Candidate-visible runtime hot-path budget sourced from ``DiscoveryConfig``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    contract_name: Literal["runtime_gpu_hot_path"] = RUNTIME_HOT_PATH_CONTRACT_NAME
+    budget_source: Literal["validated DiscoveryConfig.runtime_gpu_hot_path.budget"] = (
+        RUNTIME_HOT_PATH_BUDGET_SOURCE
+    )
+    gate_name: str
+    gate_kind: Literal["runtime_gpu_hot_path"]
+    seed_split: str
+    timeout_sec: int
+    memory_bytes: int
+    device: str | None = None
+    device_source: Literal["experiment_compute"] | None = None
+    num_envs: int | None = None
+    episode_horizon: int | None = None
+    max_act_time_ratio: float
+    act_timing_warmup: int
+    act_timing_repeats: int
+    runtime_sync_policy: RuntimeSyncPolicy
+    ratio_budget_metric: Literal["candidate_to_baseline_ratio"] = "candidate_to_baseline_ratio"
+    timing_source: Literal["cuda_event_or_cpu_perf_counter"] = "cuda_event_or_cpu_perf_counter"
+    cuda_timing_source: Literal["cuda_event"] = "cuda_event"
+    cpu_timing_source: Literal["cpu_perf_counter"] = "cpu_perf_counter"
+    cuda_runtime_category: Literal["cuda_runtime_sync_probe"] = "cuda_runtime_sync_probe"
+    cpu_runtime_category: Literal["cpu_runtime_diagnostic"] = "cpu_runtime_diagnostic"
+    gpu_synchronization_evidence_required: Literal[True] = True
+    cpu_timing_is_diagnostic_only: Literal[True] = True
+    gpu_claim_requires_cuda_event: Literal[True] = True
+    enforced_failure_category: Literal["hidden_cpu_sync"] = "hidden_cpu_sync"
+
+    @model_validator(mode="after")
+    def budget_fields_are_explicit(self) -> RuntimeHotPathContract:
+        for value in (self.budget_source, self.gate_name, self.gate_kind, self.seed_split):
+            _non_empty_text(value)
+        if self.timeout_sec <= 0:
+            raise ValueError("timeout_sec must be positive")
+        if self.max_act_time_ratio <= 0:
+            raise ValueError("max_act_time_ratio must be positive")
+        if self.act_timing_warmup <= 0 or self.act_timing_repeats <= 0:
+            raise ValueError("act timing iteration counts must be positive")
+        if self.device is None and self.device_source is None:
+            raise ValueError("runtime hot-path contract requires device or device_source")
+        if self.device is not None and self.device_source is not None:
+            raise ValueError("runtime hot-path contract must not set both device fields")
+        return self
+
+
+class FailureContextRedaction(BaseModel):
+    """Redaction flags attached to repair-facing failure contexts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    hidden_seed_ids_absent: Literal[True] = True
+    hidden_stress_details_absent: Literal[True] = True
+    credentials_absent: Literal[True] = True
+    repo_local_skill_bodies_absent: Literal[True] = True
+    generated_artifact_dumps_absent: Literal[True] = True
+
+
+class FailureRepairContext(BaseModel):
+    """Redacted context that lets maintainers route repeated discovery failures."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    failure_category: FailureCategory
+    diagnostic_kind: FailureDiagnosticKind
+    gate_name: str | None = None
+    gate_kind: str | None = None
+    candidate_latency_ms: float | None = None
+    baseline_latency_ms: float | None = None
+    candidate_to_baseline_ratio: float | None = None
+    max_act_time_ratio: float | None = None
+    timing_source: str | None = None
+    device: str | None = None
+    runtime_sync_policy: RuntimeSyncPolicy | str | None = None
+    runtime_category: str | None = None
+    gpu_synchronization_evidence: bool | None = None
+    synchronization_evidence: dict[str, Any] = Field(default_factory=dict)
+    candidate_source_path: str | None = None
+    owning_contract: str
+    mechanism_review: dict[str, Any] = Field(default_factory=dict)
+    artifact_contract: dict[str, Any] = Field(default_factory=dict)
+    redaction: FailureContextRedaction = Field(default_factory=FailureContextRedaction)
+
+    @field_validator(
+        "gate_name",
+        "gate_kind",
+        "timing_source",
+        "device",
+        "runtime_sync_policy",
+        "runtime_category",
+        "candidate_source_path",
+        "owning_contract",
+        mode="before",
+    )
+    @classmethod
+    def context_text_is_redacted(cls, value: str | None) -> str | None:
+        return _redact_diagnostic_value(value)
+
+    @field_validator(
+        "synchronization_evidence",
+        "mechanism_review",
+        "artifact_contract",
+        mode="before",
+    )
+    @classmethod
+    def context_payload_is_redacted(cls, value: Any) -> Any:
+        return _redact_diagnostic_payload(value)
+
+    @model_validator(mode="after")
+    def required_context_fields_are_valid(self) -> FailureRepairContext:
+        _non_empty_text(self.owning_contract)
+        for field_name in (
+            "candidate_latency_ms",
+            "baseline_latency_ms",
+            "candidate_to_baseline_ratio",
+            "max_act_time_ratio",
+        ):
+            value = getattr(self, field_name)
+            if value is not None and value < 0:
+                raise ValueError(f"{field_name} must be non-negative when set")
+        if self.diagnostic_kind == "runtime_ratio":
+            required = (
+                "gate_name",
+                "gate_kind",
+                "candidate_latency_ms",
+                "baseline_latency_ms",
+                "candidate_to_baseline_ratio",
+                "max_act_time_ratio",
+                "timing_source",
+                "device",
+                "runtime_sync_policy",
+                "runtime_category",
+                "gpu_synchronization_evidence",
+                "candidate_source_path",
+            )
+            missing = [field_name for field_name in required if getattr(self, field_name) is None]
+            if missing:
+                raise ValueError("runtime-ratio repair context missing: " + ", ".join(missing))
+            if not self.synchronization_evidence:
+                raise ValueError("runtime-ratio repair context requires synchronization_evidence")
+        if self.candidate_source_path is not None:
+            _non_empty_text(self.candidate_source_path)
+        return self
+
+
+class Ts1NeuralRepresentationGuidance(BaseModel):
+    """One candidate-visible TS1 neural representation implementation contract."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    representation: Literal["centralized_mlp", "decentralized_mlp", "gnn_policy"]
+    module_pattern: str
+    observation_scope: str
+    required_metadata: list[str] = Field(default_factory=list)
+    implementation_notes: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def guidance_fields_are_explicit(self) -> Ts1NeuralRepresentationGuidance:
+        for value in (self.representation, self.module_pattern, self.observation_scope):
+            _non_empty_text(value)
+        _non_empty_string_list(self.required_metadata, "required_metadata")
+        _non_empty_string_list(self.implementation_notes, "implementation_notes")
+        return self
+
+
+class Ts1NeuralImplementationContract(BaseModel):
+    """Structured OpenCode-visible TS1 neural implementation contract."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    contract_name: Literal["ts1_neural_implementation"] = TS1_NEURAL_IMPLEMENTATION_CONTRACT_NAME
+    source: Literal["repo_constants_validated_config"] = TS1_NEURAL_IMPLEMENTATION_CONTRACT_SOURCE
+    policy_search_representations: list[
+        Literal["centralized_mlp", "decentralized_mlp", "gnn_policy"]
+    ]
+    candidate_policy_class: Literal["CandidatePolicy"] = "CandidatePolicy"
+    metadata_preservation_fields: list[str]
+    observation_contract: str
+    observation_value_use_required: Literal[True] = True
+    action_width_source: Literal["context.action_dim"] = "context.action_dim"
+    output_shape: Literal["(B, |F|)"] = "(B, |F|)"
+    output_semantics: str
+    action_format: Literal["raw_representation"] = "raw_representation"
+    evaluator_owned_action_decoding: Literal[True] = True
+    module_backed_required: Literal[True] = True
+    vectorized_device_native_act_required: Literal[True] = True
+    setup_outside_act_required: Literal[True] = True
+    rollout_act_forbidden: list[str]
+    representation_guidance: dict[str, str]
+    open_code_visibility: dict[str, Any]
+
+    @model_validator(mode="after")
+    def contract_fields_are_closed(self) -> Ts1NeuralImplementationContract:
+        required_representations = set(TS1_NEURAL_POLICY_REPRESENTATIONS)
+        if set(self.policy_search_representations) != required_representations:
+            raise ValueError(
+                "policy_search_representations must exactly cover TS1 neural representations"
+            )
+        if set(self.representation_guidance) != required_representations:
+            raise ValueError("representation_guidance must cover every TS1 neural representation")
+        for name, guidance in self.representation_guidance.items():
+            _non_empty_text(name)
+            _non_empty_text(guidance)
+        for value in (
+            self.observation_contract,
+            self.output_semantics,
+        ):
+            _non_empty_text(value)
+        _non_empty_string_list(
+            self.metadata_preservation_fields,
+            "metadata_preservation_fields",
+        )
+        _non_empty_string_list(self.rollout_act_forbidden, "rollout_act_forbidden")
+        required_metadata = {
+            "candidate_metadata_template",
+            "expected_outputs.required_metadata_fields",
+        }
+        missing_metadata = required_metadata - set(self.metadata_preservation_fields)
+        if missing_metadata:
+            raise ValueError(
+                "metadata_preservation_fields missing: " + ", ".join(sorted(missing_metadata))
+            )
+        required_forbidden = {
+            "host_sync",
+            "tensor_to_python",
+            "per_environment_loops",
+            "external_side_effects",
+        }
+        missing_forbidden = required_forbidden - set(self.rollout_act_forbidden)
+        if missing_forbidden:
+            raise ValueError(
+                "rollout_act_forbidden missing: " + ", ".join(sorted(missing_forbidden))
+            )
+        if self.open_code_visibility.get("direct_skill_file_read_allowed") is not False:
+            raise ValueError("OpenCode visibility must deny direct skill-file reads")
+        if self.open_code_visibility.get("workspace_artifact_required") is not False:
+            raise ValueError("workspace guide/scaffold artifacts must not be required here")
+        return self
 
 
 class CandidateImplementationProvenance(BaseModel):
@@ -1031,6 +1323,61 @@ class ContractCheckReport(BaseModel):
             raise ValueError("passed contract-check reports cannot include error diagnostics")
         if self.status == "failed" and not has_hard_diagnostic:
             raise ValueError("failed contract-check reports require error diagnostics")
+        return self
+
+
+class PreHandoffValidationReport(BaseModel):
+    """Narrow generated-candidate validation report before review/evaluation handoff."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    validation_name: Literal["producer_pre_handoff_static_validation"] = (
+        "producer_pre_handoff_static_validation"
+    )
+    status: Literal["passed", "failed"]
+    candidate_source_path: str
+    owning_contract: str
+    gate_name: str
+    gate_kind: str
+    report_artifact_id: str = "implementation/pre_handoff_validation.json"
+    failure_category: FailureCategory | None = None
+    failure_reason: str | None = None
+    static_scan: dict[str, Any]
+    repair_context: FailureRepairContext | None = None
+    runtime_gates_launched: Literal[False] = False
+    ranking_gates_launched: Literal[False] = False
+    ts2_or_promotion_gates_launched: Literal[False] = False
+
+    @field_validator(
+        "candidate_source_path",
+        "owning_contract",
+        "gate_name",
+        "gate_kind",
+        "report_artifact_id",
+        "failure_reason",
+        mode="before",
+    )
+    @classmethod
+    def pre_handoff_text_is_redacted(cls, value: str | None) -> str | None:
+        return _redact_diagnostic_value(value)
+
+    @model_validator(mode="after")
+    def pre_handoff_fields_match_status(self) -> PreHandoffValidationReport:
+        for value in (
+            self.candidate_source_path,
+            self.owning_contract,
+            self.gate_name,
+            self.gate_kind,
+            self.report_artifact_id,
+        ):
+            _non_empty_text(value)
+        if self.status == "failed" and self.failure_category is None:
+            raise ValueError("failed pre-handoff validation requires failure_category")
+        if self.status == "passed" and self.failure_category is not None:
+            raise ValueError("passed pre-handoff validation must not include failure_category")
+        if not self.static_scan:
+            raise ValueError("static_scan must not be empty")
         return self
 
 
@@ -2339,6 +2686,9 @@ __all__ = [
     "EvaluationGateResult",
     "EvidenceSectionType",
     "FailureCategory",
+    "FailureContextRedaction",
+    "FailureDiagnosticKind",
+    "FailureRepairContext",
     "FinalFindingsReport",
     "FinalReportArtifactRef",
     "FinalReportBaselineComparison",
@@ -2361,6 +2711,7 @@ __all__ = [
     "OpenCodeJobManifest",
     "OpenCodeRunRecord",
     "OpenCodeRunStatus",
+    "PreHandoffValidationReport",
     "PromotionEvidenceNode",
     "PromotionFinding",
     "PromotionPackageReportStatus",
@@ -2368,9 +2719,12 @@ __all__ = [
     "PromotionStatus",
     "ReviewRecord",
     "ReviewRecordStatus",
+    "RuntimeHotPathContract",
     "SelectorDecision",
     "SolutionDatabaseRecord",
     "SolutionStatus",
+    "Ts1NeuralImplementationContract",
+    "Ts1NeuralRepresentationGuidance",
     "contract_diagnostic",
     "redact_contract_diagnostic",
     "redact_contract_diagnostic_text",

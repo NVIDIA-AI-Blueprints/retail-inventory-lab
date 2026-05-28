@@ -56,6 +56,32 @@ preflight_diagnostics:
     owning_contract: <redacted owning contract>
     path_or_command: <redacted path or command>
     redacted_remediation_hint: <redacted hint>
+repair_context:
+  schema_version: 1
+  failure_category: <optional static_check_failed|hidden_cpu_sync|semantic_drift|unreproducible_artifact|...>
+  diagnostic_kind: <optional explicit_static_sync|runtime_ratio|mechanism_drift|artifact_contract|other>
+  gate_name: <optional gate name>
+  gate_kind: <optional gate kind>
+  candidate_latency_ms: <optional hot-path candidate latency>
+  baseline_latency_ms: <optional hot-path baseline latency>
+  candidate_to_baseline_ratio: <optional candidate/baseline ratio>
+  max_act_time_ratio: <optional configured ratio budget>
+  timing_source: <optional cuda_event|perf_counter|not_measured>
+  device: <optional evaluator device>
+  runtime_sync_policy: <optional cpu_diagnostic|cuda_required>
+  runtime_category: <optional cuda_runtime_sync_probe|cpu_runtime_diagnostic>
+  gpu_synchronization_evidence: <optional true|false>
+  synchronization_evidence: <optional redacted static/runtime sync evidence>
+  candidate_source_path: <optional redacted candidate source path>
+  owning_contract: <owning evaluator/static/review/artifact contract>
+  mechanism_review: <optional deterministic mechanism-review checks>
+  artifact_contract: <optional stale/missing artifact contract evidence>
+  redaction:
+    hidden_seed_ids_absent: true
+    hidden_stress_details_absent: true
+    credentials_absent: true
+    repo_local_skill_bodies_absent: true
+    generated_artifact_dumps_absent: true
 stdout_tail: <last relevant stdout lines>
 stderr_tail: <last relevant stderr lines>
 command_log_path: <optional full command log or terminal transcript path>
@@ -146,6 +172,38 @@ as a delegated repair worker for a long-running parent workflow:
   workflow sequence.
 - Return the structured report schema in Step 8 exactly so the parent can gate,
   journal, and restart without reading this worker's full transcript.
+
+### Failure-Category Maintainer References
+
+`repair_context` is redacted evidence for repository maintainers only. Use it to
+choose which checklist to consult while preserving the Step 8 return schema and
+the one-command repair scope:
+
+- `hidden_cpu_sync` or a `runtime_gpu_hot_path` gate with
+  `diagnostic_kind=runtime_ratio`: consult the GPU hot-path and TS1 neural
+  maintainer checklists. Use `candidate_latency_ms`, `baseline_latency_ms`,
+  `candidate_to_baseline_ratio`, `max_act_time_ratio`, `timing_source`,
+  `device`, `gpu_synchronization_evidence`, `candidate_source_path`, and
+  `owning_contract` as the evidence. Do not weaken CUDA evidence gates or turn
+  CPU diagnostic timing into GPU proof.
+- `diagnostic_kind=explicit_static_sync`: repair the static producer or
+  candidate contract that emitted `.cpu()`, `.numpy()`, `.item()`, `.tolist()`,
+  Python scalar conversion, device transfer, setup-in-`act`, or loop evidence.
+- `diagnostic_kind=mechanism_drift` or static findings for
+  `action_scale_probe`, constant-zero behavior, shape-only behavior, or
+  representation metadata mismatch: consult the
+  `candidate-mechanism-reviewer` checklist and repair the candidate-visible
+  producer/review contract that allowed the drift.
+- `diagnostic_kind=artifact_contract`, stale evidence packs, missing
+  `candidate_evidence/candidate_evidence_pack.json`, missing
+  `context/context_pack.json`, or stale generated artifacts: consult the
+  `discovery-evidence-curator` checklist and repair the producer/consumer
+  boundary. Do not patch generated artifacts in place.
+
+These checklist references are maintainer guidance. Do not pass repo-local
+`.cursor/skills` file bodies, paths, or generated dumps to OpenCode, NAT,
+candidate prompts, task packets, evidence packs, journals, or repair prompts
+except this maintainer-only repair prompt.
 
 ## Step 2. Load governing context
 

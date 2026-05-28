@@ -409,6 +409,7 @@ class CandidatePolicy:
                 1,
                 context.action_dim,
                 dtype=torch.float32,
+                device=observation.device,
             )
         if features is not None and features.dim() >= 2:
             width = features.shape[1]
@@ -602,9 +603,13 @@ class CandidatePolicy:
     result = scan_candidate_file(candidate, candidate_config)
 
     assert not result.passed
-    assert {finding.category for finding in result.findings} == {"invalid_interface"}
+    assert {finding.category for finding in result.findings} == {
+        "invalid_interface",
+        "semantic_drift",
+    }
     assert "observation data" in result.failure_reason()
     assert "torch.nn.Module" in result.failure_reason()
+    assert "constant-zero behavior" in result.failure_reason()
 
 
 def test_static_scan_allows_explicit_action_scale_probe_template(tmp_path: Path) -> None:
@@ -679,28 +684,27 @@ from torch import nn
 
 
 class TinyPolicy(nn.Module):
-    def __init__(self, action_dim):
+    def __init__(self):
         super().__init__()
-        self.linear = nn.Linear(action_dim, action_dim)
+        self.linear = nn.LazyLinear(37)
 
-    def forward(self, observation):
-        action_dim = self.linear.out_features
-        return self.linear(observation[:, :action_dim])
+    def forward(self, observation, action_dim):
+        return self.linear(observation)[:, :action_dim]
 
 
-class CandidatePolicy:
+class CandidatePolicy(nn.Module):
     family = "direct_policy"
 
     def __init__(self):
-        self.model = None
+        super().__init__()
+        self.model = TinyPolicy()
 
     def reset(self, *, batch_size, device):
-        del batch_size, device
+        del batch_size
+        self.to(device)
 
     def act(self, observation, context):
-        if self.model is None or self.model.linear.out_features != context.action_dim:
-            self.model = TinyPolicy(context.action_dim).to(observation.device)
-        return self.model(observation)
+        return self.model(observation, context.action_dim)
 """,
         metadata=metadata,
     )
