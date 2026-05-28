@@ -29,6 +29,35 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-28 - Phase 6 workflow validation and operator runbook</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Used fixture-backed NAT/OpenCode runners
+            for the smallest generated-candidate slice instead of live model
+            generation, TS2 stress, champion bakeoff, or promotion review.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added deterministic pass/fail coverage for
+            one TS1 neural OpenCode candidate reaching the targeted runtime
+            hot-path gate, and documented the operator triage path through
+            contract check, OpenCode handoff artifacts, pre-handoff validation,
+            and evaluator repair context.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept the slice at static/interface and
+            runtime hot-path validation only. Simulator, graph/config, demand,
+            lead-time, reward, cost, KPI, rollout, action, and seed semantics
+            were not changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Phase 6 targeted workflow and docs
+            checks passed before full closeout validation.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-28 - Phase 5 regression suite and CUDA evidence gate</h2>
         <ul>
           <li>

@@ -194,6 +194,39 @@ prompt/task-packet expected outputs, OpenCode required prompt/workspace
 contracts, TS2 pass-through artifacts, final report blocked inputs, and blocked
 classification diagnostics.
 
+### Targeted Generated-Candidate Workflow Validation
+
+When repeated failures are concentrated in the producer handoff, run the
+smallest deterministic generated-candidate slice before launching any live
+NAT/OpenCode generation or long discovery run:
+
+```bash
+uv run python -m pytest tests/regression/test_discovery_implement_candidate.py::test_fixture_opencode_neural_candidate_reaches_runtime_hot_path_gate tests/regression/test_discovery_implement_candidate.py::test_fixture_opencode_runtime_ratio_failure_writes_repair_context -q
+```
+
+The slice uses fixture-backed NAT/OpenCode runners to load one TS1 neural
+candidate, validate `ts1_neural_implementation_contract` and
+`candidate_metadata_template` metadata, check the `OpenCodeRunRecord` and
+`CandidateWorkspaceOutputSummary`, run pre-handoff static validation, review
+the generated candidate, and evaluate only the targeted
+`runtime_gpu_hot_path` gate. Passing evidence is artifact-backed by
+`runtime_hot_path_gate.json`, `evaluation_diagnosis.json`, score JSON, candidate
+record, and implementation handoff JSON. Rejection evidence must include a
+single repair-ready `repair_context` with `candidate_to_baseline_ratio`,
+`max_act_time_ratio`, `device`, `timing_source`,
+`gpu_synchronization_evidence`, `candidate_source_path`, and
+`owning_contract`.
+
+Operator triage order is: `discover-contract-check`; OpenCode manifest,
+`OpenCodeRunRecord`, and `CandidateWorkspaceOutputSummary`; pre-handoff static
+validation; then evaluator artifacts. The no-direct-skill-access boundary
+means NAT and OpenCode receive only owned prompt, task-packet, schema, and
+evidence-pack artifacts, not repo-maintainer runbook paths or bodies. Forbidden non-fixes
+include widening allowlists, weakening validators, changing simulator
+or seed semantics, patching generated artifacts in place, hard-coding runtime
+budgets, adding CPU rollout fallbacks, hiding `.cpu()` or `.item()` calls, and
+treating CPU timing diagnostics as CUDA synchronization evidence.
+
 ### Audit And Runner Lifecycle
 
 Approved launches create a durable reservation before `subprocess.Popen` under:

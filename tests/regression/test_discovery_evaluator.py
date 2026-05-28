@@ -1296,6 +1296,13 @@ class CandidatePolicy(torch.nn.Module):
     assert runtime_gate.details["gpu_synchronization_evidence"] is False
     assert result.candidate_record.action_format == "raw_representation"
     assert result.candidate_record.policy_search_representation == "centralized_mlp"
+    timing_path = Path(result.score.artifacts["runtime_hot_path_gate"])
+    timing_payload = json.loads(timing_path.read_text(encoding="utf-8"))
+    assert timing_payload["gate"]["status"] == "passed"
+    assert timing_payload["gate"]["details"]["kind"] == "runtime_gpu_hot_path"
+    assert "candidate_to_baseline_ratio" in timing_payload["metrics"]
+    assert Path(result.score.artifacts["evaluation_diagnosis"]).exists()
+    assert ".cursor/skills" not in json.dumps(timing_payload, sort_keys=True)
 
 
 def test_pre_handoff_static_validation_uses_evaluator_static_gate_only(

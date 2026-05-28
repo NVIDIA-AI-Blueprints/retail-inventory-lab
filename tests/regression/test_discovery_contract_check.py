@@ -44,6 +44,20 @@ def test_clean_repository_contract_passes_without_artifacts(tmp_path: Path) -> N
     assert not planned_run_dir.exists()
 
 
+def test_contract_check_human_output_stays_static_for_targeted_validation() -> None:
+    report = run_discovery_contract_check(DISCOVERY_CONFIG)
+    human = report_to_human(report)
+    payload = report_to_json(report)
+
+    assert report.status == "passed"
+    assert "discover-contract-check: passed" in human
+    assert "Diagnostics: 0 errors, 0 warnings, 0 info" in human
+    assert "does not invoke NAT/OpenCode" not in human
+    assert "999991" not in payload
+    assert "999992" not in payload
+    assert "inf_key" not in payload
+
+
 def test_readme_preflight_runs_before_candidate_and_evaluator_work() -> None:
     commands = _logical_readme_commands(README.read_text(encoding="utf-8"))
     preflight_index = next(

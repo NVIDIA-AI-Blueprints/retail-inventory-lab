@@ -8,6 +8,13 @@ IMPLEMENTATION_NOTES = REPO_ROOT / "implementation-notes.html"
 README = REPO_ROOT / "README.md"
 ROOT_STUBS = [REPO_ROOT / "CLAUDE.md", REPO_ROOT / "AGENTS.md"]
 PREFLIGHT_REPORT_PATH = "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
+TARGETED_WORKFLOW_VALIDATION_COMMAND = (
+    "uv run python -m pytest "
+    "tests/regression/test_discovery_implement_candidate.py::"
+    "test_fixture_opencode_neural_candidate_reaches_runtime_hot_path_gate "
+    "tests/regression/test_discovery_implement_candidate.py::"
+    "test_fixture_opencode_runtime_ratio_failure_writes_repair_context -q"
+)
 
 
 def _skill(name: str) -> Path:
@@ -360,6 +367,39 @@ def test_discovery_contract_diagnostic_schema_and_owner_map_are_documented() -> 
     assert "src/inventory_lab/discovery/analysis.py" in subsystem
     assert "without printing hidden seed IDs" in subsystem
     assert "credentials" in subsystem
+
+
+def test_phase6_operator_runbook_documents_targeted_workflow_validation() -> None:
+    readme = _text(README)
+    operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
+    subsystem = _text(REPO_ROOT / "docs" / "algorithmic-discovery" / "discovery-subsystem.md")
+    doc_check = _text(REPO_ROOT / "scripts" / "check_discovery_docs.py")
+
+    for text in (readme, operations, subsystem, doc_check):
+        assert TARGETED_WORKFLOW_VALIDATION_COMMAND in text
+
+    for text in (readme, operations, subsystem):
+        normalized = " ".join(text.lower().split())
+        assert "runtime_hot_path_gate.json" in text
+        assert "evaluation_diagnosis.json" in text
+        assert "repair_context" in text
+        assert "candidate_to_baseline_ratio" in text
+        assert "max_act_time_ratio" in text
+        assert "gpu_synchronization_evidence" in text
+        assert "candidate_source_path" in text
+        assert "owning_contract" in text
+        assert "ts1_neural_implementation_contract" in text
+        assert "candidate_metadata_template" in text
+        assert "OpenCodeRunRecord" in text
+        assert "CandidateWorkspaceOutputSummary" in text
+        assert "no-direct-skill-access boundary" in text
+        assert "Forbidden non-fixes" in text or "forbidden non-fixes" in text
+        assert "live nat/opencode generation" in normalized
+        assert "TS2 stress" in text
+        assert "promotion review" in text
+
+    assert "Targeted generated-candidate workflow slice" in subsystem
+    assert "Targeted Workflow Validation Slice" in subsystem
 
 
 def test_discovery_repair_skills_share_structured_failure_context_contract() -> None:

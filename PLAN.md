@@ -2,14 +2,13 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 6 - Workflow Validation And Operator Runbook
+**Current Phase:** None - all phases complete
 
-**Status:** pending
+**Status:** complete
 
 **Next Phase:** None
 
-**Approval Gate:** Approved only through the parent `implement-whole-plan`
-coordinator; Phase 6 is not started by this Phase 5 closeout.
+**Approval Gate:** No further roadmap phase.
 
 This roadmap starts after the completed 2026-05-28 contract skills review in
 `contract-skills-review.md`. The completed audit work from the previous plan is
@@ -629,7 +628,7 @@ git diff --check -- src/inventory_lab/discovery/evaluator.py src/inventory_lab/d
 **Goal:** Validate the repaired generation path on the smallest workflow slice
 that can reproduce the former blockers, then document the operator runbook.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 

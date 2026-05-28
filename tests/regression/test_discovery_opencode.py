@@ -262,6 +262,40 @@ def test_opencode_preflight_rejects_missing_ts1_neural_contract(
     assert result.accepted_artifact_dir is None
 
 
+def test_opencode_neural_task_packet_exposes_contract_without_skill_paths(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("inf_key", "fake-token")
+    config = _opencode_neural_discovery_config(tmp_path)
+    run_dir, task_packet = _task_packet(tmp_path, config)
+
+    prompt = (run_dir / "prompts" / f"{task_packet.prompt_id}.md").read_text(
+        encoding="utf-8"
+    )
+    hot_path_contract = task_packet.evaluation_plan["runtime_hot_path_contract"]
+    neural_contract = task_packet.candidate_api_contract[
+        TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD
+    ]
+
+    assert hot_path_contract["budget_source"] == (
+        "validated DiscoveryConfig.runtime_gpu_hot_path.budget"
+    )
+    assert hot_path_contract["ratio_budget_metric"] == "candidate_to_baseline_ratio"
+    assert hot_path_contract["gpu_synchronization_evidence_required"] is True
+    assert neural_contract["action_width_source"] == "context.action_dim"
+    assert neural_contract["output_shape"] == "(B, |F|)"
+    assert neural_contract["evaluator_owned_action_decoding"] is True
+    assert neural_contract["vectorized_device_native_act_required"] is True
+    assert neural_contract["setup_outside_act_required"] is True
+    assert "candidate_metadata_template" in prompt
+
+    serialized = json.dumps(task_packet.model_dump(mode="json"), sort_keys=True) + prompt
+    assert ".cursor/skills" not in serialized
+    assert "999991" not in serialized
+    assert "999992" not in serialized
+
+
 def test_opencode_prompt_rejects_repo_local_skill_path(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("inf_key", "fake-token")
     config = _opencode_discovery_config(tmp_path)
