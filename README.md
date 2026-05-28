@@ -13,9 +13,11 @@ The repository supports three research loops:
 - Train neural-network policies with batched GPU rollouts.
 - Evaluate arbitrary policies and baselines against simulator-owned business
   metrics.
-- Run NAT-orchestrated multi-agent policy discovery, where agents produce
+- Run configured-agent-runtime policy discovery, where agents produce
   schema-valid artifacts and the evaluator promotes only simulator-backed
-  evidence.
+  evidence. Deep Agents is the approved migration target; NAT/OpenCode remain
+  legacy compatibility paths while the migration phases preserve current
+  behavior.
 
 ## Quick Setup
 
@@ -41,9 +43,11 @@ uv sync --extra dev --extra jupyter
 uv sync --extra dev --extra analysis
 ```
 
-OpenCode is an external CLI used by the planned candidate harness; it is not a
-Python package and is not managed by `uv.lock`. Install it separately when you
-need live OpenCode-backed candidate implementation:
+OpenCode is an external CLI used by the current legacy candidate harness; it is
+not a Python package and is not managed by `uv.lock`. Deep Agents is the target
+agent runtime for the migration, including a future candidate harness. Install
+OpenCode separately only when you need live legacy OpenCode-backed candidate
+implementation:
 
 ```bash
 # Official install script
@@ -281,10 +285,11 @@ uv run inventory-lab artifact-browser artifacts --port 8051
 
 ## Discovery Agent Roster
 
-Agent model routing is config-first and comes from
-`configs/discovery/nat/*.yaml`. The default profiles use the NVIDIA Inference
-API with credentials from `inf_key`; NAT traces record model metadata, not
-credential values.
+Agent model routing is config-first. The current legacy profiles come from
+`configs/discovery/nat/*.yaml`; future Deep Agents workflow configs preserve
+the same profile strings behind runtime-neutral contracts. The default profiles
+use the NVIDIA Inference API with credentials from `inf_key`; traces record
+model metadata, not credential values.
 
 | Agent | Default model | Role |
 | --- | --- | --- |
@@ -307,12 +312,14 @@ Algorithmic discovery is an offline policy-search loop around the evaluator:
 prompt or mutation -> candidate -> evaluator -> artifacts -> selector -> next prompt or mutation
 ```
 
-NeMo Agent Toolkit (NAT) is the required orchestration layer for discovery-agent
-workflows. Agents may propose ideas, select hypotheses, write prompts, create
-`CodingTaskPacket` artifacts, request local review/evaluation, write analysis
-reports, and draft promotion material. Discovery commands that require
-agent-authored outputs fail closed when live NAT execution, succeeded traces,
-redaction checks, or schema-valid artifacts are missing.
+Discovery-agent workflows run through the configured agent runtime. Deep Agents
+is the approved migration target; NAT remains the legacy compatibility runtime
+until the owning phases migrate each command. Agents may propose ideas, select
+hypotheses, write prompts, create `CodingTaskPacket` artifacts, request local
+review/evaluation, write analysis reports, and draft promotion material.
+Discovery commands that require agent-authored outputs fail closed when runtime
+execution, succeeded traces, redaction checks, or schema-valid artifacts are
+missing.
 
 `discover-run` now combines NAT-authored planning and analysis artifacts with a
 deterministic search controller. Evaluator and runner executions write
@@ -333,9 +340,9 @@ selects the TS1 search gate; TS2 evidence is requested explicitly with
 report cites an artifact-backed exclusion reason.
 
 Conceptually, the workflow cycles through artifact-backed planning, candidate
-implementation, simulator-backed evaluation, and analysis. NAT writes and reads
-orchestration artifacts; the evaluator owns rollouts, metrics, gates, and final
-business-objective evidence.
+implementation, simulator-backed evaluation, and analysis. The configured
+agent runtime writes and reads orchestration artifacts; the evaluator owns
+rollouts, metrics, gates, and final business-objective evidence.
 
 ```mermaid
 flowchart LR
@@ -375,9 +382,10 @@ repair runs: no placeholders, no pipes, and no shell chaining.
 For discovery details, see
 [`docs/algorithmic-discovery/discovery-subsystem.md`](docs/algorithmic-discovery/discovery-subsystem.md),
 [`docs/discovery_operations.md`](docs/discovery_operations.md),
-[`docs/agent_roles_and_routing.md`](docs/agent_roles_and_routing.md) for canonical agent policy/routing, and
+[`docs/agent_roles_and_routing.md`](docs/agent_roles_and_routing.md) for
+canonical agent policy/routing, and
 [`docs/multi-agent-architecture.md`](docs/multi-agent-architecture.md) for the
-NAT technical architecture appendix.
+Deep Agents target architecture and legacy NAT compatibility appendix.
 
 ## Discovery Workflow
 
@@ -499,15 +507,16 @@ uv run inventory-lab discover-baseline \
   --output artifacts/discovery/ts1_run \
   --gate ts1_search_ranking
 
-# Ask NAT to produce seed-redacted ideas.
+# Ask the current legacy NAT runtime to produce seed-redacted ideas.
 uv run inventory-lab discover-suggest \
   configs/discovery/baseline.yaml \
   --output artifacts/discovery/ts1_run \
   --baseline-pack artifacts/discovery/ts1_run/baseline/baseline_evidence_pack.json \
   --nat-workflow-config configs/discovery/nat/suggest.yaml
 
-# Ask NAT to select ideas and write prompt/task-packet artifacts. --interactive
-# is terminal-only; repair automation adapts this to one explicit --idea-id.
+# Ask the current legacy NAT runtime to select ideas and write prompt/task-packet
+# artifacts. --interactive is terminal-only; repair automation adapts this to one
+# explicit --idea-id.
 uv run inventory-lab discover-plan-candidates \
   configs/discovery/baseline.yaml \
   --run-dir artifacts/discovery/ts1_run \
@@ -533,10 +542,11 @@ uv run inventory-lab discover-trainable-checkpoint \
   --training-experiment configs/experiments/ts1_multigpu_fast_experiment.yaml \
   --stage ts1_ranking_training
 
-# Inspect the bounded planning context consumed by NAT.
+# Inspect the bounded planning context consumed by the agent runtime.
 uv run python -c "import json; from pathlib import Path; p=Path('artifacts/discovery/ts1_run/context/context_pack.json'); d=json.loads(p.read_text()); print(d['context_pack_hash']); print(d['budget_report'])"
 
-# Run the configured discovery loop; it invokes NAT planning/analysis from config.
+# Run the configured discovery loop; today this invokes legacy NAT
+# planning/analysis from config.
 uv run inventory-lab discover-run configs/discovery/baseline.yaml \
   --output artifacts/discovery/ts1_run \
   --max-candidates 10 \
@@ -582,7 +592,7 @@ uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
   --all-evaluated \
   --nat-workflow-config configs/discovery/nat/analyze.yaml
 
-# Inspect the bounded analysis context consumed by NAT.
+# Inspect the bounded analysis context consumed by the agent runtime.
 uv run python -c "import json; from pathlib import Path; p=Path('artifacts/discovery/ts1_run/analysis_evidence/analysis_evidence_pack.json'); d=json.loads(p.read_text()); print(d['evidence_pack_hash']); print(d['budget_report'])"
 
 # Select the single candidate with typed promotion-review eligibility.
@@ -715,6 +725,13 @@ not invoke `terminal-error-fix`.
 
 Before starting a live 10-NN run, verify the actual execution contracts:
 
+Planned Deep Agents smoke names are forthcoming until their owning migration
+phase creates them: `scripts/smoke_deep_agents.py` for executor and
+model-profile probes, and the Deep Agents candidate-harness smoke for the
+candidate workspace boundary. Do not run those planned names until the files
+exist. The working interim verification path below checks the current legacy
+model and candidate contracts.
+
 ```bash
 uv sync --extra dev
 uv run python -c "import inventory_lab; print(inventory_lab.__version__)"
@@ -744,7 +761,8 @@ journal under `artifacts/discovery/repair_workflows/`, inspect
 positive research result; `completed_no_winner`, `completed_no_ts1_passers`,
 and `completed_no_ts2_passers` are valid completed outcomes when citations and
 redaction checks pass. `blocked_environment` means an external contract such as
-GPU visibility, `inf_key`, NAT, OpenCode, or runtime budget is missing.
+GPU visibility, `inf_key`, the configured agent runtime, the legacy NAT/OpenCode
+compatibility path, or runtime budget is missing.
 `blocked_artifact_contract` means a required producer/consumer artifact,
 citation, hash, TS1/TS2 status, or redaction check is invalid and must be fixed
 before claiming workflow success.
@@ -868,8 +886,8 @@ For the full MLflow guide, see
 | [`docs/agent_governance.md`](docs/agent_governance.md) | Canonical repo rules for agents, simulator boundaries, validation, and discovery |
 | [`docs/math_appendix.md`](docs/math_appendix.md) | Formal MDP, tensor shapes, transition order, and cost equations |
 | [`docs/training_rules.md`](docs/training_rules.md) | RL integration, PPO scope, observations/actions, GPU rollout rules |
-| [`docs/agent_roles_and_routing.md`](docs/agent_roles_and_routing.md) | Canonical agent policy, remote model routing, and NAT/OpenCode boundaries |
-| [`docs/multi-agent-architecture.md`](docs/multi-agent-architecture.md) | NAT technical architecture appendix, diagrams, artifact schemas, and CLI/config integration |
+| [`docs/agent_roles_and_routing.md`](docs/agent_roles_and_routing.md) | Canonical agent policy, remote model routing, Deep Agents target boundaries, and legacy NAT/OpenCode compatibility |
+| [`docs/multi-agent-architecture.md`](docs/multi-agent-architecture.md) | Deep Agents target architecture, legacy NAT compatibility appendix, diagrams, artifact schemas, and CLI/config integration |
 | [`docs/algorithmic-discovery/discovery-subsystem.md`](docs/algorithmic-discovery/discovery-subsystem.md) | Discovery candidate APIs, evaluator artifacts, seed policy, TS1/TS2 gates, promotion |
 | [`docs/discovery_operations.md`](docs/discovery_operations.md) | Unattended discovery runs, resumes, failure triage, and promotion handoff |
 | [`docs/researcher_ui_contract.md`](docs/researcher_ui_contract.md) | Researcher cockpit contract, artifact inventory, seed redaction, UI boundaries |

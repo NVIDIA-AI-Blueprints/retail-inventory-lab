@@ -3,7 +3,8 @@
 ## Purpose
 
 This document defines how agents, remote model routing, NVIDIA Inference API,
-optional NIM serving, and NeMo Agent Toolkit fit into `inventory-lab`.
+optional NIM serving, the configured agent runtime, and legacy NAT/OpenCode
+compatibility fit into `inventory-lab`.
 
 Agents are supporting systems for offline orchestration, discovery, analysis,
 and reporting. The simulator remains the authority on inventory dynamics, costs,
@@ -21,14 +22,22 @@ For governing rules, always read `docs/agent_governance.md` first.
 - Agentic discovery is an offline outer loop:
   `prompt or mutation -> candidate -> evaluator -> artifacts -> selector -> next prompt or mutation`.
 - Agents must not run inside simulator, rollout, or training hot paths.
-- Agent workflows must run through NeMo Agent Toolkit. Discovery commands that
-  require agent-generated outputs must fail closed when live NAT execution is
-  unavailable, misconfigured, or invalid.
+- Agent workflows must run through the configured agent runtime. Deep Agents is
+  the approved migration target. During migration, NAT remains the legacy compatibility runtime
+  for commands that have not yet moved behind runtime-neutral contracts.
+- Discovery commands that require agent-generated outputs must fail closed when
+  the configured runtime is unavailable, misconfigured, missing required traces,
+  or produces invalid artifacts.
 - Non-agent simulator, training, and evaluation workflows must continue to work
-  without NAT. Disabling agents means not running agent workflow commands; it
-  must not mean replacing NAT with native heuristic fallback output.
+  without any agent runtime. Disabling agents means not running agent workflow
+  commands; it must not mean replacing agent outputs with native heuristic
+  fallback output.
 - Model names, endpoints, credentials, retries, timeouts, permissions, and
   service profiles must come from config or environment variables.
+- Deep Agents permission rules must be explicit and deny-by-default. They cover
+  only built-in filesystem tools; repo-owned custom tools must enforce their
+  own artifact, path, redaction, seed-visibility, and mutation policy. Shell,
+  MCP, and web tools are not production discovery or candidate-coding tools.
 - Agent outputs must be traceable to configs, manifests, candidates, metrics,
   logs, checkpoints, reports, or artifacts.
 - Any agent suggestion that changes state variables, decision variables,
@@ -51,10 +60,11 @@ Forbidden without an explicit simulator-modeling phase:
 
 ## Current Scope
 
-The current phase, phase status, and next-phase gate for the OpenCode/NAT
-candidate harness live in `PLAN.md`. Read `PLAN.md` before agent-facing work
-and work only on the phase marked current unless a human explicitly approves
-moving forward.
+The current phase, phase status, and next-phase gate for the Deep Agents
+migration live in `PLAN.md`. Read `PLAN.md` before agent-facing work and work
+only on the phase marked current unless a human explicitly approves moving
+forward. NAT and OpenCode names in current code or artifacts are legacy
+compatibility surfaces until the owning migration phase replaces them.
 
 The Phase 0 discovery contract lives in
 `docs/algorithmic-discovery/discovery-subsystem.md`. Agent-facing discovery
@@ -74,29 +84,34 @@ finalist or stress gate.
 
 ## Discovery Agents
 
-This section is the canonical roster of runtime discovery agents. Each agent is
-a named role inside a NAT workflow (`configs/discovery/nat/*.yaml`); it is
-bound to a registered LLM profile and invokes one or more registered NAT
+This section is the canonical functional roster for discovery agents. The
+target runtime is a Deep Agents supervisor/subagent graph reached through
+repo-owned runtime-neutral contracts. The currently implemented legacy path
+represents each role inside a NAT workflow (`configs/discovery/nat/*.yaml`),
+binds it to a registered LLM profile, and invokes registered NAT
 functions/tools defined in `src/inventory_lab/discovery/nat_tools.py`. The
-README "Discovery Agent Roster" table summarizes the same agents; this
-document is the authority on functional job, inputs, outputs, tools, and
-models.
+README "Discovery Agent Roster" table summarizes the same functional roles; this
+document is the authority on job, inputs, outputs, tools, models, and migration
+boundaries.
 
 Conventions used below:
 
 - "Functional job" is what the agent is responsible for producing or deciding.
-- "Inputs" lists the input-artifact kinds the agent consumes through its NAT
-  functions. All consumed artifacts are seed-redacted; held-out promotion seed
-  IDs and hidden stress details never enter agent prompts or tool inputs.
-- "Outputs" lists the output-artifact kinds the agent writes. Every step also
-  appends a `nat_trace` record under `nat/traces/`.
-- "Tools" lists the NAT-registered functions the agent is allowed to call,
-  using the names declared in the workflow configs.
+- "Inputs" lists the input-artifact kinds the agent consumes through
+  runtime-owned tools. All consumed artifacts are seed-redacted; held-out
+  promotion seed IDs and hidden stress details never enter agent prompts or tool
+  inputs.
+- "Outputs" lists the output-artifact kinds the agent writes. The target trace
+  artifact is runtime-neutral `AgentTraceRecord`; the legacy path appends a
+  `nat_trace` record under `nat/traces/`.
+- "Tools" lists the repo-owned tool contract the agent is allowed to call.
+  Legacy NAT configs use the same names as registered functions.
 - "Model" gives the canonical model profile from
   `configs/discovery/nat/base_models.yaml` (`super`, `nano`, or `chatgpt`),
   with the exact model string used in NAT traces and run records.
-- "Triggered by" names the CLI command and NAT workflow config that invokes
-  the agent.
+- "Triggered by" names the CLI command and the current legacy NAT workflow
+  config. Later phases will add matching Deep Agents workflow configs behind the
+  same functional roster.
 
 Cross-cutting rules: agents may not run inside simulator, rollout, training,
 evaluator, or baseline hot paths; may not change simulator semantics, KPIs,
@@ -299,7 +314,7 @@ score policies, or merge promotion packages.
 
 ### Agent-to-CLI mapping
 
-| CLI command | NAT workflow | Agents invoked (in order) |
+| CLI command | Current legacy workflow | Agents invoked (in order) |
 | --- | --- | --- |
 | `discover-baseline` | none (NAT-free baseline evidence build) | n/a |
 | `discover-suggest` | `nat/suggest.yaml` | Baseline Steward, Hypothesis Agent |
@@ -333,15 +348,17 @@ validation contracts:
 
 ---
 
-## Remote Model Routing And NAT Usage
+## Remote Model Routing And Runtime Usage
 
 Use remote model profiles for discovery-agent reasoning, proposal, mutation,
 critique, review, and promotion-drafting steps. Profiles are configuration
-entries declared once in `configs/discovery/nat/base_models.yaml` and reused
-by every workflow config. The mapping from agent to profile is fixed by the
-"Discovery Agents" section above.
+entries declared in workflow config and reused by every runtime adapter. During
+migration, the legacy declarations live in
+`configs/discovery/nat/base_models.yaml`; Deep Agents configs will preserve the
+same profile strings behind runtime-neutral names. The mapping from agent to
+profile is fixed by the "Discovery Agents" section above.
 
-Default remote profiles (declared in
+Default remote profiles (currently declared in
 `configs/discovery/nat/base_models.yaml`):
 
 | Profile name | Model | Endpoint class | Endpoint | Used by |
@@ -365,13 +382,16 @@ Smoke-test findings from 2026-05-05:
   `reasoning_content`; smoke probes should allow enough `max_tokens` for final
   `content`.
 
-Use NeMo Agent Toolkit as the required orchestration layer for multi-agent
-discovery workflows. NAT workflow `llms` entries bind to the remote model
-profiles above, and workflow functions/tools consume explicit artifacts and
-configs rather than hidden chat state.
+Use the configured agent runtime as the orchestration layer for multi-agent
+discovery workflows. Deep Agents is the approved migration target. Legacy NAT
+workflow `llms` entries currently bind to the remote model profiles above, and
+workflow functions/tools consume explicit artifacts and configs rather than
+hidden chat state.
 
-OpenCode is the configured coding boundary for candidate-local implementation
-and repair. The exact required candidate coding and code-review profiles are:
+Candidate-local implementation and repair must run through the configured
+candidate harness. The current legacy harness uses OpenCode and keeps the exact
+candidate coding and code-review profiles below until the Deep Agents
+candidate-harness migration proves parity:
 
 ```yaml
 coding_agent_profile: openai/openai/gpt-5.5
@@ -380,22 +400,24 @@ review_agent_profile: openai/openai/gpt-5.5
 
 Do not replace these values with aliases, provider-shortened names, or fallback
 models unless a future human-approved routing update changes the documented
-contract. NAT traces, OpenCode job manifests, run records, and review records
-must preserve the exact configured string.
+contract. Agent traces, legacy NAT traces, OpenCode job manifests, run records,
+and review records must preserve the exact configured string.
 
-NAT may plan candidates, prepare task packets, write OpenCode job manifests,
-and record harness results through narrow registered functions. It must not
-execute arbitrary shell commands, write candidate code directly, synthesize
-native fallback candidates when live NAT/OpenCode execution is unavailable, or
-score/promote candidates.
+The configured agent runtime may plan candidates, prepare task packets, prepare
+candidate-harness manifests, and record harness results through narrow
+repo-owned tools. It must not execute arbitrary shell commands, write candidate
+code directly outside the configured harness, synthesize native fallback
+candidates when runtime or harness execution is unavailable, or score/promote
+candidates.
 
-The repo-owned OpenCode harness is the only supported path for invoking
-OpenCode. The harness supplies a controlled candidate workspace, constrained
-environment, explicit timeout, fixed command shape, and output allowlist before
-copying accepted outputs into the discovery artifact store. OpenCode may edit
-candidate-local files in that workspace only. It is not a simulator,
-evaluator, baseline, KPI, seed, graph/config, reward, cost, rollout, or
-promotion authority.
+The repo-owned candidate harness supplies a controlled candidate workspace,
+constrained environment, explicit timeout, fixed command shape, and output
+allowlist before copying accepted outputs into the discovery artifact store.
+The current legacy harness invokes OpenCode; the target Deep Agents harness
+must preserve or strengthen the same checks. Candidate coding may edit
+candidate-local files in that workspace only. It is not a simulator, evaluator,
+baseline, KPI, seed, graph/config, reward, cost, rollout, or promotion
+authority.
 
 Planned non-smoke candidates may reach evaluation only after the accepted
 OpenCode job manifest, OpenCode run record, candidate workspace output summary,
@@ -404,10 +426,10 @@ hash-consistent. Candidate metadata records task-packet, prompt, source-diff,
 output-summary, and review-status provenance; missing or rejected provenance is
 a hard evaluator failure, not a fallback to native template generation.
 
-For detailed NAT architecture diagrams, artifact schemas, CLI handoff shape,
-and config integration notes, see `docs/multi-agent-architecture.md`. This file
-remains the canonical source for agent policy, model routing, and NAT/OpenCode
-boundaries.
+For architecture diagrams, artifact schemas, CLI handoff shape, and config
+integration notes, see `docs/multi-agent-architecture.md`. This file remains
+the canonical source for agent policy, model routing, target Deep Agents
+boundaries, and legacy NAT/OpenCode compatibility boundaries.
 
 Agent-authored review material may use `review_agent_profile:
 openai/openai/gpt-5.5`, but local review gates and evaluator checks remain the
@@ -424,13 +446,15 @@ Preserve NIM or other self-hosted serving as an optional alternative for
 environments that need private model serving, access control, or deployment
 isolation. The default documented path is the remote NVIDIA Inference API.
 
-NAT workflows are config-defined orchestration layers around `inventory-lab`
-artifacts. A workflow config must make the agent graph explicit with named
-`functions`, `llms`, optional `embedders`, `retrievers`, `memory`, `general`,
-and `eval` sections, then bind them through `workflow`.
+Agent workflows are config-defined orchestration layers around `inventory-lab`
+artifacts. A workflow config must make the graph explicit with named tools,
+model profiles, roles, permissions, backend routes, telemetry, and fail-closed
+validation expectations. Legacy NAT config expresses these with `functions`,
+`llms`, optional `embedders`, `retrievers`, `memory`, `general`, and `eval`
+sections, then binds them through `workflow`.
 
 Discovery CLI commands may load config, validate schemas, enforce seed
-redaction, and invoke the NAT workflow executor. They must not directly generate
+redaction, and invoke the configured agent workflow executor. They must not directly generate
 ideas, selector decisions, prompts, task packets, reviews, analyses, or
 promotion drafts as native fallback behavior.
 
@@ -445,22 +469,20 @@ Apply these patterns:
   reports; never translate it into per-environment rollout loops.
 - Pass artifact identifiers, structured summaries, or validated config between
   agents, not implicit chat state.
-- Register every agent-visible capability with the NAT runtime as a named
-  function/tool and bind each workflow step to registered functions by name.
+- Register every agent-visible capability with the configured runtime as a
+  named tool and bind each workflow step to registered tools by name.
 - Give each function schema-validated inputs and outputs, preferably Pydantic
   models with `extra="forbid"`.
-- Local Python may implement narrow NAT functions, but agent workflows may call
-  those functions only through the NAT executor.
-- Treat missing functions, invalid outputs, skipped artifacts, failed redaction,
-  or non-`succeeded` traces as workflow failure.
-- Use NAT eval/profiling/telemetry for agent workflow quality: latency, token
-  use, tool calls, bottlenecks, and traceability. Simulator KPIs remain the
-  authority for policy ranking.
-- Do not introduce MCP as the internal tool-calling path unless explicitly
-  designing a service boundary. Expose NAT workflows through MCP or A2A only as
-  narrow service boundaries with filtered tools, inspected schemas, health
-  checks, and localhost/trusted-network or authenticated reverse-proxy
-  deployment.
+- Local Python may implement narrow tools, but agent workflows may call those
+  tools only through the configured executor.
+- Treat missing tools, invalid outputs, skipped artifacts, failed redaction, or
+  non-`succeeded` traces as workflow failure.
+- Use runtime telemetry for agent workflow quality: latency, token use, tool
+  calls, bottlenecks, and traceability. Simulator KPIs remain the authority for
+  policy ranking.
+- Do not introduce MCP as an internal production discovery tool path unless a
+  separate service-boundary phase explicitly approves it. Shell and MCP tools
+  are denied to production discovery agents and candidate-coding agents.
 - Use performance primitives such as parallel execution, speculative branching,
   priority routing, Dynamo hints, or cache-aware serving only for offline
   orchestration. They must not alter ranking rules, seed separation, simulator
@@ -469,8 +491,8 @@ Apply these patterns:
 Minimum workflow config: purpose/phase, required agents, registered tools and
 permissions, remote model profile, endpoint, credential variable name, timeout,
 retry, temperature policy, input/output artifacts, telemetry mode, eval
-dataset/replay cases when applicable, evaluator metrics and thresholds when
-applicable, and fail-closed behavior for missing or invalid NAT execution.
+  dataset/replay cases when applicable, evaluator metrics and thresholds when
+  applicable, and fail-closed behavior for missing or invalid runtime execution.
 Researcher UI agent-copilot surfaces use the same endpoint contract: an enabled
 copilot must use a configured remote endpoint class (`nvidia_inference_api`,
 `nim`, `openai_compatible`, or `nat`) or remain disabled with an explicit
@@ -513,13 +535,13 @@ Before editing:
 
 1. Verify the feature belongs to current agent scope and phase.
 2. Identify whether it touches simulator semantics or only orchestration.
-3. Define explicit inputs, outputs, artifacts, permissions, registered NAT
-   functions, executor behavior, and fail-closed conditions.
+3. Define explicit inputs, outputs, artifacts, permissions, registered tools,
+   executor behavior, and fail-closed conditions.
 4. Stop if it requires inference in simulator, rollout, or training hot paths.
 
 After editing:
 
 1. Validate config and service-boundary handling.
-2. Run real NAT execution or a mocked executor workflow where practical.
+2. Run real configured-runtime execution or a mocked executor workflow where practical.
 3. Confirm logs, manifests, and artifacts are produced correctly.
 4. Report changed files, commands, risks, and unresolved assumptions.

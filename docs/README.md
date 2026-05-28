@@ -12,9 +12,10 @@
 - `simulator_tests.md` - testing layers and simulator acceptance guidance.
 - `training_rules.md` - RL integration, PPO scope, observation/action rules.
 - `agent_roles_and_routing.md` - canonical agent policy, remote model routing,
-  and NAT/OpenCode boundaries.
-- `multi-agent-architecture.md` - NAT technical architecture appendix,
-  diagrams, artifact schemas, and CLI/config integration notes.
+  Deep Agents target boundaries, and legacy NAT/OpenCode compatibility.
+- `multi-agent-architecture.md` - Deep Agents target architecture, legacy NAT
+  compatibility appendix, diagrams, artifact schemas, and CLI/config
+  integration notes.
 - `researcher_ui_contract.md` - UI Phase 0 contract for the researcher cockpit,
   artifact inventory, seed redaction, audit records, and dashboard reuse.
 

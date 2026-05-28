@@ -1,13 +1,14 @@
 # Multi-Agent Architecture
 
-This document is the technical appendix for the NeMo Agent Toolkit (NAT)
-workflow shape used by `inventory-lab` discovery. It defines the end-to-end
-discovery workflow and the sequence in which the runtime agents are executed,
-plus the artifact contracts and CLI/config integration that wire those agents
-to the simulator-owned evaluator.
+This document is the technical appendix for `inventory-lab` discovery agent
+workflow shape. Deep Agents is the approved migration target for the production
+agent runtime. The current implemented sequence still uses legacy NAT workflows
+and the OpenCode candidate harness until later migration phases replace those
+runtime-specific surfaces behind repo-owned contracts.
 
 Normative agent policy, the canonical agent roster, remote model routing,
-NAT/OpenCode boundaries, and fail-closed rules live in
+target Deep Agents boundaries, legacy NAT/OpenCode compatibility boundaries,
+and fail-closed rules live in
 `docs/agent_roles_and_routing.md` and `docs/agent_governance.md`. The runnable
 discovery command sequence lives in `README.md` under "Discovery Workflow".
 `PLAN.md` tracks development status.
@@ -19,21 +20,53 @@ Repo anchors:
   `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`.
 - `docs/agent_roles_and_routing.md` is the canonical roster of runtime
   discovery agents (functional job, inputs, outputs, tools, model profile, and
-  the CLI command + NAT workflow that triggers each agent).
+  the CLI command plus the current legacy workflow that triggers each agent).
 - `docs/algorithmic-discovery/discovery-subsystem.md` is the canonical
   discovery subsystem contract.
 - `docs/agent_governance.md` is the canonical agent governance entrypoint.
 - Seed split configs remain under `configs/discovery/seeds/`.
 
-## Target NAT Architecture
+## Target Agent Runtime Direction
 
-NAT is the mandatory offline orchestration layer for discovery agent workflows
-around the existing discovery evaluator, runner, artifact browser, and
-promotion package flow. NAT may propose ideas, select hypothesis cards, build
-prompts, create coding task packets, prepare OpenCode job manifests, draft
-review records, record evaluator command intent, write analysis reports, and
-draft promotion material. It must not run in simulator, rollout, training, or
-evaluator hot paths, and it never writes candidate source code directly or
+Deep Agents is the approved migration target for offline discovery agent
+workflows around the existing discovery evaluator, runner, artifact browser,
+and promotion package flow. The target architecture uses a configured
+agent-runtime executor, explicit supervisor/subagent specs, deny-by-default
+permissions, repo-owned custom tools, backend route policy, and local
+`AgentTraceRecord` artifacts. Agent workflows may propose ideas, select
+hypothesis cards, build prompts, create coding task packets, prepare
+candidate-harness manifests, draft review records, record evaluator command
+intent, write analysis reports, and draft promotion material. They must not run
+in simulator, rollout, training, or evaluator hot paths, and they never issue
+evaluator scores.
+
+Current implementation note: until later phases introduce runtime-neutral
+contracts and Deep Agents execution, the legacy production path remains NAT plus
+the repo-owned OpenCode candidate harness. The legacy details below describe the
+current compatibility path; they are not the target architecture.
+
+Deep Agents safety caveats that shape the target design:
+
+- Filesystem permissions must be explicit and deny-by-default.
+- Filesystem permissions apply only to built-in filesystem tools; every
+  repo-owned custom tool must enforce redaction, artifact, path, permission,
+  mutation, and seed-visibility policy internally.
+- Shell, MCP, and web tools are not production discovery or candidate-coding
+  tools.
+- Candidate coding must use a controlled candidate workspace and a
+  repo-owned candidate harness; the agent runtime is not a simulator,
+  evaluator, baseline, seed, reward, cost, KPI, graph/config, or promotion
+  authority.
+
+## Legacy NAT Compatibility Architecture
+
+NAT is the current legacy offline orchestration layer for discovery agent
+workflows around the existing discovery evaluator, runner, artifact browser,
+and promotion package flow. NAT may propose ideas, select hypothesis cards,
+build prompts, create coding task packets, prepare OpenCode job manifests,
+draft review records, record evaluator command intent, write analysis reports,
+and draft promotion material. It must not run in simulator, rollout, training,
+or evaluator hot paths, and it never writes candidate source code directly or
 issues evaluator scores.
 
 NAT assumptions checked against current NVIDIA docs:
@@ -751,14 +784,17 @@ Config changes:
   `selector`, `idea_generation`, `prompting`, `task_packets`,
   `solution_database`, `human_interaction`, and `nat` sections.
 - Add `configs/discovery/nat/*.yaml`.
-- NAT dependency is required for discovery agent commands; simulator, rollout,
-  training, evaluator, and baseline paths remain NAT-free.
+- During legacy compatibility, NAT is required for discovery agent commands
+  that have not yet moved behind runtime-neutral contracts. The target runtime
+  is Deep Agents. Simulator, rollout, training, evaluator, and baseline paths
+  remain free of agent-runtime dependencies.
 
 ## Security, Governance, And Seed Redaction
 
 Canonical simulator source-of-truth rules, MDP modeling boundaries, seed
 separation, hidden-promotion redaction, hot-path restrictions, and validation
 expectations live in `docs/agent_governance.md`. Canonical agent policy,
-model-routing requirements, NAT/OpenCode boundaries, and fail-closed behavior
-live in `docs/agent_roles_and_routing.md`. This appendix applies those rules to the technical
-artifact shapes above rather than redefining them.
+model-routing requirements, Deep Agents target boundaries, legacy NAT/OpenCode
+compatibility boundaries, and fail-closed behavior live in
+`docs/agent_roles_and_routing.md`. This appendix applies those rules to the
+technical artifact shapes above rather than redefining them.

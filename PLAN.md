@@ -2,11 +2,11 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 0 - Deep Agents Governance And Design Freeze
+**Current Phase:** Phase 1 - Runtime-Neutral Agent Contracts
 
 **Status:** pending
 
-**Next Phase:** Phase 1 - Runtime-Neutral Agent Contracts
+**Next Phase:** Phase 2 - Deep Agents Runtime Foundation
 
 **Approval Gate:** Execute phases in order. Do not start a later phase until the
 current phase passes its validation commands and acceptance checks.
@@ -400,7 +400,7 @@ evidence for GPU-sensitive claims.
 **Goal:** Make Deep Agents the approved planned agent runtime and remove
 governance blockers before runtime behavior changes.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 

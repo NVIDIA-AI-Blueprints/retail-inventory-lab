@@ -115,6 +115,57 @@ def test_root_agent_files_are_short_stubs() -> None:
         assert "## Environment Verification" not in content
 
 
+def test_deep_agents_target_runtime_governance_is_explicit() -> None:
+    governance = _text(GOVERNANCE_DOC)
+    routing = _text(REPO_ROOT / "docs" / "agent_roles_and_routing.md")
+    architecture = _text(REPO_ROOT / "docs" / "multi-agent-architecture.md")
+    operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
+    readme = _text(README)
+
+    for content in (governance, routing, architecture, readme):
+        assert "Deep Agents is the approved migration target" in content
+        assert "legacy" in content
+
+    assert "configured agent runtime" in governance
+    assert "deny-by-default" in governance
+    assert "permissions cover only built-in filesystem tools" in governance
+    assert "custom tool must enforce" in governance
+    assert "Shell and MCP tools are not production discovery tools" in governance
+    assert "scripts/smoke_deep_agents.py" in governance
+    assert "Deep Agents candidate-harness smoke" in governance
+    assert "forthcoming" in governance
+    assert "legacy model-profile probe" in governance
+
+    assert "runtime-neutral contracts" in routing
+    assert "AgentTraceRecord" in routing
+    assert "web tools are not production discovery" in routing
+    assert "Legacy NAT Compatibility Architecture" in architecture
+    assert "repo-owned custom tool" in architecture
+    assert "configured-agent-runtime evidence" in operations
+    assert "configured-agent-runtime policy discovery" in readme
+
+
+def test_deep_agents_migration_guardrails_reject_stale_authority_wording() -> None:
+    namespace = runpy.run_path(str(REPO_ROOT / "scripts" / "check_discovery_docs.py"))
+    forbidden = namespace["FORBIDDEN_AGENT_RUNTIME_AUTHORITY"]
+    assert isinstance(forbidden, dict)
+
+    expected = {
+        "docs/agent_governance.md": "to probe the configured NAT model profiles",
+        "docs/agent_roles_and_routing.md": (
+            "Agent workflows must run through NeMo Agent Toolkit"
+        ),
+        "docs/multi-agent-architecture.md": "NAT is the mandatory offline orchestration layer",
+        "docs/discovery_operations.md": "NAT/OpenCode-backed cards fail closed before spawn",
+        "README.md": "Run NAT-orchestrated multi-agent policy discovery",
+        "docs/README.md": "NAT technical architecture appendix",
+    }
+
+    for relative, token in expected.items():
+        assert token in forbidden[relative]
+        assert token not in _text(REPO_ROOT / relative)
+
+
 def test_claude_commands_delegate_to_shared_skills() -> None:
     for command_name, skill_path in WORKFLOW_SKILLS.items():
         command_path = REPO_ROOT / ".claude" / "commands" / f"{command_name}.md"

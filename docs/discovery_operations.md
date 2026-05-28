@@ -94,8 +94,9 @@ The resolver checks the current run directory before launch:
 - Idea planning requires the live, hash-validated `ideas/index.jsonl` and an
   explicit UI idea-selection event; terminal `--interactive` mode is not used
   by the UI.
-- Candidate implementation requires a selected task packet plus NAT/OpenCode
-  prerequisites.
+- Candidate implementation requires a selected task packet plus configured
+  agent-runtime and candidate-harness prerequisites. During migration, those are
+  the legacy NAT/OpenCode prerequisites.
 - TS2 and final-report cards require candidate-store, score, experiment-tree,
   analysis, solution-memory, TS2 result or exclusion evidence, and promotion
   evidence only when promotion packaging is attempted.
@@ -104,10 +105,12 @@ The resolver checks the current run directory before launch:
 
 ### Preflight And Config Defaults
 
-NAT/OpenCode-backed cards fail closed before spawn when required credentials,
-`inf_key`, workflow configs, OpenCode, trace expectations, output summaries, or
-required review artifacts are missing. The console does not replace missing
-NAT/OpenCode execution with native fallback artifacts.
+Agent-runtime and candidate-harness cards fail closed before spawn when required
+credentials, `inf_key`, workflow configs, harness executables, trace
+expectations, output summaries, or required review artifacts are missing. During
+migration, NAT/OpenCode-backed cards are the legacy compatibility instance of
+that rule. The console does not replace missing runtime or harness execution
+with native fallback artifacts.
 
 Optional CLI controls preserve config defaults. Leave controls blank to omit
 the corresponding flags. The UI adds a flag only when the operator explicitly
@@ -198,7 +201,10 @@ classification diagnostics.
 
 When repeated failures are concentrated in the producer handoff, run the
 smallest deterministic generated-candidate slice before launching any live
-NAT/OpenCode generation or long discovery run:
+agent-runtime/candidate-harness generation or long discovery run. Until the
+Deep Agents candidate-harness smoke exists, this slice remains the fixture-backed
+legacy NAT/OpenCode compatibility validation; any live NAT/OpenCode generation
+is the current legacy path, not the target architecture:
 
 ```bash
 uv run python -m pytest tests/regression/test_discovery_implement_candidate.py::test_fixture_opencode_neural_candidate_reaches_runtime_hot_path_gate tests/regression/test_discovery_implement_candidate.py::test_fixture_opencode_runtime_ratio_failure_writes_repair_context -q
@@ -296,11 +302,13 @@ Treat failed console launches as triage pointers, not policy evidence. Inspect:
    blockers before any accepted decision.
 
 Manual UI smoke evidence may be recorded only with the actual environment
-labels and contracts present. For NAT/OpenCode-backed evidence, verify
-credentials, `inf_key`, workflow configs, OpenCode, succeeded traces, model
-telemetry, output summaries, and required reviews. For GPU-sensitive evidence,
-verify visible GPU hardware. If any required external contract is unavailable,
-record the missing contract and do not synthesize evidence.
+labels and contracts present. For configured-agent-runtime evidence, verify
+credentials, `inf_key`, workflow configs, succeeded traces, model telemetry,
+output summaries, and required reviews. During migration, legacy NAT/OpenCode
+evidence also requires OpenCode and the legacy trace/output contracts. For
+GPU-sensitive evidence, verify visible GPU hardware. If any required external
+contract is unavailable, record the missing contract and do not synthesize
+evidence.
 
 ### Discovery Smoke
 
@@ -429,7 +437,13 @@ evidence. Promotion still requires hidden held-out evaluation and human review.
 
 ### Live 10-NN Operator Expectations
 
-Run live studies only after the local environment proves the external contracts:
+Run live studies only after the local environment proves the external contracts.
+Planned Deep Agents smoke names are forthcoming until their owning migration
+phase creates them: `scripts/smoke_deep_agents.py` for executor and
+model-profile probes, and the Deep Agents candidate-harness smoke for the
+candidate workspace boundary. Do not run those planned names until the files
+exist. The working interim verification path below checks current legacy model
+and candidate contracts:
 
 ```bash
 uv sync --extra dev
@@ -443,12 +457,13 @@ opencode --version
 ```
 
 Do not print `.env`, `inf_key`, bearer tokens, or provider responses that may
-contain secrets. The LLM smoke command reports model availability without
-exposing the credential value. If OpenCode is missing, auth is incomplete,
-CUDA is hidden while `compute.yaml` requests CUDA, NAT model probes fail, or the
-operator cannot reserve the expected multi-hour runtime, record
-`blocked_environment` with the missing contract name instead of fabricating
-native fallback artifacts.
+contain secrets. The interim LLM smoke command reports model availability
+without exposing the credential value. If the configured agent runtime is
+missing, OpenCode is missing for a legacy compatibility path, auth is
+incomplete, CUDA is hidden while `compute.yaml` requests CUDA, legacy model
+probes fail, or the operator cannot reserve the expected multi-hour runtime,
+record `blocked_environment` with the missing contract name instead of
+fabricating native fallback artifacts.
 
 Expected live runtime depends on the tier. The smoke tier is minutes. A TS1
 10-NN study is GPU-visible and commonly hours because each counted candidate

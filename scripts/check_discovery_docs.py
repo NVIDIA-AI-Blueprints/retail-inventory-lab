@@ -30,6 +30,9 @@ REQUIRED_PATHS = [
     "PLAN.md",
     "README.md",
     "docs/README.md",
+    "docs/agent_governance.md",
+    "docs/agent_roles_and_routing.md",
+    "docs/multi-agent-architecture.md",
     "docs/config_schema.md",
     "docs/discovery_operations.md",
     "docs/researcher_ui_contract.md",
@@ -51,6 +54,18 @@ REQUIRED_TOKENS = {
         "scripts/check_discovery_docs.py",
         "src/inventory_lab/config/discovery.py",
         "configs/discovery/seeds/",
+    ],
+    "docs/agent_governance.md": [
+        "configured agent runtime",
+        "Deep Agents is the approved migration target",
+        "deny-by-default",
+        "permissions cover only built-in filesystem tools",
+        "custom tool must enforce",
+        "Shell and MCP tools are not production discovery tools",
+        "scripts/smoke_deep_agents.py",
+        "Deep Agents candidate-harness smoke",
+        "forthcoming",
+        "legacy model-profile probe",
     ],
     "README.md": [
         "configs/discovery/",
@@ -93,6 +108,29 @@ REQUIRED_TOKENS = {
         "candidate_metadata_template",
         "OpenCodeRunRecord",
         "CandidateWorkspaceOutputSummary",
+        "configured-agent-runtime policy discovery",
+        "Deep Agents is the approved migration target",
+        "legacy compatibility paths",
+        "scripts/smoke_deep_agents.py",
+        "Deep Agents candidate-harness smoke",
+    ],
+    "docs/README.md": [
+        "Deep Agents target boundaries",
+        "legacy NAT/OpenCode compatibility",
+        "Deep Agents target architecture",
+    ],
+    "docs/agent_roles_and_routing.md": [
+        "configured agent runtime",
+        "Deep Agents is the approved migration target",
+        "legacy compatibility runtime",
+        "AgentTraceRecord",
+        "web tools are not production discovery",
+    ],
+    "docs/multi-agent-architecture.md": [
+        "Deep Agents is the approved migration target",
+        "Legacy NAT Compatibility Architecture",
+        "deny-by-default",
+        "Shell, MCP, and web tools are not production discovery",
     ],
     "docs/config_schema.md": [
         "DiscoveryConfig",
@@ -143,6 +181,9 @@ REQUIRED_TOKENS = {
         "candidate_metadata_template",
         "OpenCodeRunRecord",
         "CandidateWorkspaceOutputSummary",
+        "configured-agent-runtime",
+        "scripts/smoke_deep_agents.py",
+        "Deep Agents candidate-harness smoke",
     ],
     "docs/researcher_ui_contract.md": [
         "baseline/baseline_evidence_pack.json",
@@ -153,6 +194,9 @@ REQUIRED_TOKENS = {
         "ui_human_decision_confirmation",
         "ranking_eligible",
         "candidate_context_role",
+        "requires_agent_runtime",
+        "agent_runtime",
+        "candidate_harness_summary",
     ],
     "docs/algorithmic-discovery/discovery-subsystem.md": [
         "## Execution Isolation",
@@ -322,6 +366,41 @@ FORBIDDEN_WORKFLOW_DRIFT = {
     ],
 }
 
+FORBIDDEN_AGENT_RUNTIME_AUTHORITY = {
+    "docs/agent_governance.md": [
+        "to probe the configured NAT model profiles",
+        "For OpenCode path checks",
+        "NeMo Agent Toolkit may orchestrate",
+    ],
+    "docs/agent_roles_and_routing.md": [
+        "Agent workflows must run through NeMo Agent Toolkit",
+        "Use NeMo Agent Toolkit as the required orchestration layer",
+        "OpenCode is the configured coding boundary",
+        "NAT may plan candidates",
+    ],
+    "docs/multi-agent-architecture.md": [
+        "## Target NAT Architecture",
+        "NAT is the mandatory offline orchestration layer",
+        "NAT dependency is required for discovery agent commands",
+        "NAT/OpenCode boundaries, and fail-closed rules",
+    ],
+    "docs/discovery_operations.md": [
+        "NAT/OpenCode-backed cards fail closed before spawn",
+        "before launching any live NAT/OpenCode generation",
+        "For NAT/OpenCode-backed evidence",
+    ],
+    "README.md": [
+        "Run NAT-orchestrated multi-agent policy discovery",
+        "NeMo Agent Toolkit (NAT) is the required orchestration layer",
+        "NAT technical architecture appendix",
+        "used by the planned candidate harness",
+    ],
+    "docs/README.md": [
+        "and NAT/OpenCode boundaries",
+        "NAT technical architecture appendix",
+    ],
+}
+
 CONTRACT_PREFLIGHT_TARGETS = [
     "README.md",
     "docs/discovery_operations.md",
@@ -457,6 +536,15 @@ def main() -> int:
         for token in tokens:
             if token in text:
                 failures.append(f"{relative} contains retired workflow contract token: {token}")
+
+    for relative, tokens in FORBIDDEN_AGENT_RUNTIME_AUTHORITY.items():
+        path = ROOT / relative
+        if not path.exists():
+            continue
+        text = _read_text(path)
+        for token in tokens:
+            if token in text:
+                failures.append(f"{relative} contains stale agent-runtime authority: {token}")
 
     for relative in CONTRACT_PREFLIGHT_TARGETS:
         path = ROOT / relative

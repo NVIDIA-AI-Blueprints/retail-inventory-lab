@@ -14,7 +14,7 @@ feasibility, costs, rewards, KPIs, policy ranking, or champion approval.
 | --- | --- | --- |
 | Researcher | Browse discovery runs, compare candidates against baselines, inspect failed candidates, review gates, open KPI dashboards, plan next experiments. | Research views may read immutable artifacts and create draft notes or previews only. They must not mutate simulator configs, candidate code, or artifact history. |
 | Reviewer | Inspect promotion packages, trace claims to artifacts, check MDP declarations, baseline comparisons, held-out evidence summaries, KPI decomposition, validation commands, and risks. | Review views cannot approve, merge, hide missing evidence, or expose hidden promotion seed IDs to candidate-visible or agent-visible context. |
-| Operator | Monitor queues, throughput, memory, GPU visibility, artifact-write status, model/NAT telemetry, and failed launches. | Operational telemetry must stay separate from simulator KPI ranking and cannot turn orchestration health into policy evidence. |
+| Operator | Monitor queues, throughput, memory, GPU visibility, artifact-write status, model/agent-runtime telemetry, and failed launches. | Operational telemetry must stay separate from simulator KPI ranking and cannot turn orchestration health into policy evidence. |
 
 ## Trusted Artifact Inputs
 
@@ -45,7 +45,7 @@ for ranking or promotion.
 | `run_summary.json` | Discovery runner | Run-level status, evaluated counts, best candidates, artifact paths, and redaction summaries. |
 | `throughput_summary.json` | Discovery runner | Valid rate, timeout rate, failure mix, candidates/hour, GPU runtime, memory, GPU visibility. |
 | `scheduler_summary.json` / `queue_summary.json` | Discovery scheduler or runner | Queue status counts, worker health, scheduler failures, launch bottlenecks, and scheduler artifact paths. |
-| `agent_telemetry*.json` / `model_telemetry*.json` / `nat_telemetry*.json` | Agent/NAT orchestration | Agent workflow latency, retries, token use, tool calls, failures, and model endpoint metadata. |
+| `agent_telemetry*.json` / `model_telemetry*.json` / `nat_telemetry*.json` | Agent-runtime orchestration; `nat_telemetry` is legacy compatibility | Agent workflow latency, retries, token use, tool calls, failures, and model endpoint metadata. |
 | `champion_review.json` | Promotion package | Human review evidence bundle, MDP declaration, held-out summary, KPI decomposition, risks. |
 | `champion_pr.md` | Promotion package | Draft PR material derived from artifacts. |
 | PR drafts | Promotion package or agent action artifact | Draft text only; never approval authority. |
@@ -92,6 +92,16 @@ The UI must render commands as argv lists through the documented CLI surface. It
 must not add UI-only CLI flags such as `--launched-by-ui`.
 
 ### Phase 4 Launch Command Metadata
+
+The table below documents the currently implemented launch metadata. During the
+Deep Agents migration, the NAT/OpenCode columns are legacy compatibility
+fields. Runtime-neutral metadata added by later phases must preserve the same
+fail-closed behavior through fields such as `requires_agent_runtime`,
+`agent_runtime`, `requires_agent_model_credentials`, `requires_agent_workflow_config`,
+`agent_trace`, `candidate_harness_summary`, `requires_langgraph_config`, and
+`requires_agent_protocol_server` when a future async/HTTP topology actually
+uses it. For the local synchronous Deep Agents target, LangGraph registration
+metadata may be present without requiring an Agent Protocol server.
 
 Every preview is backed by typed `command_meta` and exactly one preview builder.
 `launch_kind=batch` previews require a durable `output_root`; service previews
@@ -212,10 +222,12 @@ Step readiness is artifact-grounded. Input checks validate configs, baseline
 evidence packs, idea catalogs, explicit idea-selection events, selector
 decisions, task packets, candidate stores, TS1/TS2 scores, promotion evidence,
 analysis readiness, resolver-backed promotion selection, and champion review
-readiness. Preflight checks validate required credentials, `inf_key`, NAT
-runtime availability, OpenCode availability, workflow config paths, trace
-expectations, output-summary contracts, and required review artifacts. Output
-checks validate the typed artifacts listed in `command_meta.output_checks`.
+readiness. Preflight checks validate required credentials, `inf_key`, configured
+agent-runtime availability, candidate-harness availability, workflow config
+paths, trace expectations, output-summary contracts, and required review
+artifacts. During migration, NAT runtime availability and OpenCode availability
+are the legacy compatibility checks. Output checks validate the typed artifacts
+listed in `command_meta.output_checks`.
 
 ## Audit Records
 
