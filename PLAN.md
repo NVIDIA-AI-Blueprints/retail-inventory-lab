@@ -182,10 +182,19 @@ candidate context.
 Each phase must include and preserve:
 
 - `**Status:** pending|in_progress|complete|blocked`
+- `**Phase-specific reads:**` listing any extra maintainer-only references
+  beyond the plan-wide required reads, or `None beyond plan-wide required
+  reads.`
 - `**Expected write surfaces:**` listing files or modules the phase may modify.
 - `**Implementation order:**` listing ordered substeps.
 - `**Validation commands:**` listing exact commands to run before closeout.
 - `**Acceptance checks:**` listing evidence required before marking complete.
+
+Phase-specific reads are repository maintainer context only. They must not be
+copied into OpenCode workspaces, NAT artifacts, candidate prompts, task packets,
+manifests, evidence packs, or generated candidate context unless the phase
+explicitly creates a first-class owned artifact with validator and redaction
+coverage.
 
 If a phase cannot satisfy validation because of missing credentials, GPU access,
 OpenCode, NAT, runtime budget, or a missing artifact contract, mark it
@@ -200,6 +209,13 @@ semantics into every producer-visible contract that can generate or validate a
 TS1 neural candidate.
 
 **Status:** pending
+
+**Phase-specific reads:**
+
+- `.cursor/skills/gpu-hot-path-review/SKILL.md` as maintainer-only guidance for
+  CUDA evidence terminology and forbidden hot-path patterns. Do not expose this
+  path or file body to OpenCode, NAT, prompts, task packets, or candidate
+  artifacts.
 
 **Scope:**
 
@@ -282,6 +298,14 @@ validator-backed candidate implementation contract that OpenCode can use
 without reading repo-local `.cursor/skills`.
 
 **Status:** pending
+
+**Phase-specific reads:**
+
+- `.cursor/skills/ts1-neural-candidate-implementer/SKILL.md` as
+  maintainer-only source guidance to convert into owned prompt/task-packet or
+  generated workspace contracts.
+- `.cursor/skills/gpu-hot-path-review/SKILL.md` as maintainer-only source
+  guidance for vectorized CUDA-safe `act()` expectations.
 
 **Scope:**
 
@@ -366,6 +390,11 @@ block longer discovery runs or reach promotion-grade evaluator gates.
 
 **Status:** pending
 
+**Phase-specific reads:**
+
+- `.cursor/skills/gpu-hot-path-review/SKILL.md` as maintainer-only guidance for
+  deterministic static checks and CUDA evidence boundaries.
+
 **Scope:**
 
 - Extend producer-side static checks for slow or synchronization-prone
@@ -437,6 +466,18 @@ without broadening repair scope or turning skills into direct OpenCode/NAT
 inputs.
 
 **Status:** pending
+
+**Phase-specific reads:**
+
+- `.cursor/skills/terminal-error-fix/SKILL.md`
+- `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`
+- `.cursor/skills/gpu-hot-path-review/SKILL.md`
+- `.cursor/skills/ts1-neural-candidate-implementer/SKILL.md`
+- `.cursor/skills/candidate-mechanism-reviewer/SKILL.md`
+- `.cursor/skills/discovery-evidence-curator/SKILL.md`
+
+These are maintainer-only repair and review references. Do not route OpenCode
+or NAT through repo-local skill file reads, paths, or file bodies.
 
 **Scope:**
 
@@ -513,6 +554,15 @@ schema, diagnostic, and CUDA-evidence paths.
 
 **Status:** pending
 
+**Phase-specific reads:**
+
+- `.cursor/skills/gpu-hot-path-review/SKILL.md` as maintainer-only guidance for
+  CUDA synchronization and runtime-ratio evidence.
+- `.cursor/skills/ts1-neural-candidate-implementer/SKILL.md` as
+  maintainer-only guidance for compliant vectorized neural candidate fixtures.
+- `.cursor/skills/candidate-mechanism-reviewer/SKILL.md` as maintainer-only
+  guidance for mechanism-drift fixture coverage.
+
 **Scope:**
 
 - Add focused fixtures for the candidate-source patterns that have blocked the
@@ -581,6 +631,18 @@ git diff --check -- src/inventory_lab/discovery/evaluator.py src/inventory_lab/d
 that can reproduce the former blockers, then document the operator runbook.
 
 **Status:** pending
+
+**Phase-specific reads:**
+
+- `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`
+- `.cursor/skills/terminal-error-fix/SKILL.md`
+- `.cursor/skills/gpu-hot-path-review/SKILL.md`
+- `.cursor/skills/ts1-neural-candidate-implementer/SKILL.md`
+- `.cursor/skills/discovery-evidence-curator/SKILL.md`
+
+These are maintainer-only references for workflow validation and operator
+runbook alignment. Do not expose repo-local skill file paths or bodies to
+OpenCode, NAT, or candidate-visible artifacts.
 
 **Scope:**
 
