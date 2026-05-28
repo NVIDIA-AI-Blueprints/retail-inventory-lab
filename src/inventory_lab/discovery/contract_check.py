@@ -698,10 +698,7 @@ def _check_validated_runtime_hot_path_contract(
                 "RUNTIME_HOT_PATH_CONTRACT_SURFACE_DRIFT",
                 "evaluation_plan.runtime_hot_path_contract",
                 config_path,
-                (
-                    "Render the config-sourced runtime_hot_path_contract into "
-                    "evaluation_plan."
-                ),
+                ("Render the config-sourced runtime_hot_path_contract into evaluation_plan."),
             )
         )
 
@@ -1073,9 +1070,7 @@ def _check_prompt_contract_tokens(
     )
     missing_tokens = missing_opencode_prompt_contract_tokens(
         markdown,
-        require_ts1_neural_contract=(
-            TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD in api_contract
-        ),
+        require_ts1_neural_contract=(TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD in api_contract),
     )
     if missing_tokens:
         diagnostics.append(

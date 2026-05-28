@@ -248,13 +248,13 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
     api = context["candidate_api_contract"]
     constraints = context["governance_constraints"]
     contract_refs = context["contract_refs"]
-    visible_gates = ", ".join(
-        (
-            f"{gate['name']}[{gate['seed_split']}, "
-            f"{gate['action_shape']}, {gate['target']}]"
+    visible_gates = (
+        ", ".join(
+            (f"{gate['name']}[{gate['seed_split']}, {gate['action_shape']}, {gate['target']}]")
+            for gate in evaluation["candidate_visible_gates"]
         )
-        for gate in evaluation["candidate_visible_gates"]
-    ) or "none"
+        or "none"
+    )
     withheld_gates = ", ".join(evaluation["withheld_gate_policy"]["gate_kinds"]) or "none"
     runtime_hot_path_lines: list[str] = []
     hot_path = evaluation.get(RUNTIME_HOT_PATH_CONTRACT_FIELD)
@@ -558,8 +558,8 @@ def candidate_api_contract(discovery_config: DiscoveryConfig) -> dict[str, Any]:
         ],
     }
     if _discovery_config_supports_ts1_neural(discovery_config):
-        contract[TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD] = (
-            ts1_neural_implementation_contract(discovery_config)
+        contract[TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD] = ts1_neural_implementation_contract(
+            discovery_config
         )
     return contract
 
@@ -581,12 +581,8 @@ def ts1_neural_implementation_contract(discovery_config: DiscoveryConfig) -> dic
             "candidate_metadata_template",
             "expected_outputs.required_metadata_fields",
         ],
-        observation_contract=(
-            "flat 2-D tensor on rollout device; act() uses observation values"
-        ),
-        output_semantics=(
-            "finite raw logits or values over F; evaluator decodes before simulator"
-        ),
+        observation_contract=("flat 2-D tensor on rollout device; act() uses observation values"),
+        output_semantics=("finite raw logits or values over F; evaluator decodes before simulator"),
         rollout_act_forbidden=[
             "host_sync",
             "tensor_to_python",
@@ -597,12 +593,8 @@ def ts1_neural_implementation_contract(discovery_config: DiscoveryConfig) -> dic
             "centralized_mlp": (
                 "global Module; values -> context.action_dim; output shape (B, |F|)"
             ),
-            "decentralized_mlp": (
-                "role/local Module; vectorized (B, |F|); no per-env loops"
-            ),
-            "gnn_policy": (
-                "message_passing Module; static graph outside act; flat (B, |F|)"
-            ),
+            "decentralized_mlp": ("role/local Module; vectorized (B, |F|); no per-env loops"),
+            "gnn_policy": ("message_passing Module; static graph outside act; flat (B, |F|)"),
         },
         open_code_visibility={
             "direct_skill_file_read_allowed": False,
@@ -768,8 +760,7 @@ def _runtime_hot_path_gate(discovery_config: DiscoveryConfig) -> Any:
 
 def _has_runtime_hot_path_gate(discovery_config: DiscoveryConfig) -> bool:
     return any(
-        (gate.kind or gate.name) == RUNTIME_HOT_PATH_GATE_KIND
-        for gate in discovery_config.gates
+        (gate.kind or gate.name) == RUNTIME_HOT_PATH_GATE_KIND for gate in discovery_config.gates
     )
 
 

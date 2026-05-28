@@ -461,8 +461,7 @@ def _mechanism_review_checks(static_scan_result: StaticScanResult) -> dict[str, 
     return {
         "status": "failed" if failed else "passed",
         "checks": {
-            name: {"status": "passed" if passed else "failed"}
-            for name, passed in checks.items()
+            name: {"status": "passed" if passed else "failed"} for name, passed in checks.items()
         },
         "failed_checks": failed,
         "static_finding_count": len(static_scan_result.findings),

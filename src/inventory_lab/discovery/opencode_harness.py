@@ -320,8 +320,7 @@ def run_opencode_harness(
                 task_packet.evaluation_plan
             ),
             require_ts1_neural_contract=(
-                TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD
-                in task_packet.candidate_api_contract
+                TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD in task_packet.candidate_api_contract
             ),
         )
         env, credential_values = _build_opencode_env(
@@ -926,18 +925,14 @@ def _validate_task_packet_runtime_hot_path_contract(task_packet: CodingTaskPacke
         raise OpenCodeHarnessError(
             category="static_check_failed",
             reason=(
-                "CodingTaskPacket evaluation_plan must include "
-                f"{RUNTIME_HOT_PATH_CONTRACT_FIELD}"
+                f"CodingTaskPacket evaluation_plan must include {RUNTIME_HOT_PATH_CONTRACT_FIELD}"
             ),
         )
     missing = sorted(set(RUNTIME_HOT_PATH_REQUIRED_FIELDS) - set(evaluation_contract))
     if missing:
         raise OpenCodeHarnessError(
             category="static_check_failed",
-            reason=(
-                "CodingTaskPacket runtime hot-path contract is missing field(s): "
-                f"{missing}"
-            ),
+            reason=(f"CodingTaskPacket runtime hot-path contract is missing field(s): {missing}"),
         )
     try:
         RuntimeHotPathContract.model_validate(evaluation_contract)
@@ -945,8 +940,7 @@ def _validate_task_packet_runtime_hot_path_contract(task_packet: CodingTaskPacke
         raise OpenCodeHarnessError(
             category="static_check_failed",
             reason=(
-                "CodingTaskPacket runtime hot-path contract is invalid: "
-                f"{_validation_summary(exc)}"
+                f"CodingTaskPacket runtime hot-path contract is invalid: {_validation_summary(exc)}"
             ),
         ) from exc
 

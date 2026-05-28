@@ -59,9 +59,7 @@ TASK_PACKET_REQUIRED_METADATA_FIELDS = (
 
 TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD = "ts1_neural_implementation_contract"
 TS1_NEURAL_IMPLEMENTATION_CONTRACT_NAME = "ts1_neural_implementation"
-TS1_NEURAL_IMPLEMENTATION_CONTRACT_SOURCE = (
-    "repo_constants_validated_config"
-)
+TS1_NEURAL_IMPLEMENTATION_CONTRACT_SOURCE = "repo_constants_validated_config"
 TS1_NEURAL_POLICY_REPRESENTATIONS = (
     "centralized_mlp",
     "decentralized_mlp",

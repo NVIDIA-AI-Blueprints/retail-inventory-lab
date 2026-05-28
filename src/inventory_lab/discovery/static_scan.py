@@ -125,9 +125,7 @@ _MAPPING_GUARD_TYPE_NAMES = frozenset(
     }
 )
 _STATIC_SCAN_OWNING_CONTRACT = "src/inventory_lab/discovery/static_scan.py scan_candidate_file"
-_ACT_HOT_PATH_OWNING_CONTRACT = (
-    "runtime_gpu_hot_path static_scan producer-preflight contract"
-)
+_ACT_HOT_PATH_OWNING_CONTRACT = "runtime_gpu_hot_path static_scan producer-preflight contract"
 _CPU_TRANSFER_ATTRS = frozenset({"to", "cuda"})
 
 
@@ -317,8 +315,7 @@ def _check_observation_tensor_contract(tree: ast.AST, findings: list[StaticFindi
                     StaticFinding(
                         category="invalid_interface",
                         message=(
-                            "candidate observation is a flat torch.Tensor, not a dict "
-                            "or Mapping"
+                            "candidate observation is a flat torch.Tensor, not a dict or Mapping"
                         ),
                         line=node.lineno,
                     )
@@ -988,8 +985,7 @@ def _is_data_dependent_shape_arg(node: ast.AST, tensor_context: _TensorContext) 
     if _is_tensor_value_operand(node, tensor_context):
         return True
     return any(
-        _is_data_dependent_shape_arg(child, tensor_context)
-        for child in ast.iter_child_nodes(node)
+        _is_data_dependent_shape_arg(child, tensor_context) for child in ast.iter_child_nodes(node)
     )
 
 

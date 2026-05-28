@@ -763,10 +763,7 @@ class CandidatePolicy(torch.nn.Module):
         failure_category="semantic_drift",
     )
     assert mechanism_context.diagnostic_kind == "mechanism_drift"
-    assert (
-        mechanism_context.mechanism_review["checks"]["neural_not_action_scale_probe"]
-        == "failed"
-    )
+    assert mechanism_context.mechanism_review["checks"]["neural_not_action_scale_probe"] == "failed"
     assert mechanism_context.redaction.repo_local_skill_bodies_absent is True
 
     constant_zero_candidate = _candidate_file(
@@ -1226,9 +1223,7 @@ class CandidatePolicy:
         assert result.score.failure_category != "hidden_cpu_sync", case_name
         assert reason_snippet in (result.score.failure_reason or ""), case_name
         assert result.score.gates[0].name == "static_scan", case_name
-        assert "runtime_gpu_hot_path" not in [
-            gate.name for gate in result.score.gates
-        ], case_name
+        assert "runtime_gpu_hot_path" not in [gate.name for gate in result.score.gates], case_name
         repair_context = result.score.gates[0].details["repair_context"]
         assert repair_context["diagnostic_kind"] == diagnostic_kind, case_name
 
@@ -1557,8 +1552,7 @@ def test_runtime_hot_path_records_cuda_event_evidence_when_required_and_visible(
     configured_device = str(compute_raw.get("device", "cpu"))
     if torch.device(configured_device).type != "cuda":
         pytest.skip(
-            "configs/runtime/compute.yaml does not require CUDA "
-            f"(device={configured_device})"
+            f"configs/runtime/compute.yaml does not require CUDA (device={configured_device})"
         )
     if not torch.cuda.is_available():
         pytest.skip(

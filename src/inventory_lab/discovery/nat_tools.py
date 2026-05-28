@@ -164,8 +164,7 @@ def _runtime_hot_path_contract(value: Mapping[str, Any], field_name: str) -> dic
         contract = RuntimeHotPathContract.model_validate(raw)
     except ValidationError as exc:
         raise ValueError(
-            f"{field_name}.{RUNTIME_HOT_PATH_CONTRACT_FIELD} is invalid: "
-            f"{_validation_summary(exc)}"
+            f"{field_name}.{RUNTIME_HOT_PATH_CONTRACT_FIELD} is invalid: {_validation_summary(exc)}"
         ) from exc
     return contract.model_dump(mode="json")
 

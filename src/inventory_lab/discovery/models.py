@@ -181,12 +181,8 @@ _DIAGNOSTIC_CREDENTIAL_PATTERNS = (
 _DIAGNOSTIC_HIDDEN_PATH_PATTERN = re.compile(
     r"(?i)\b(hidden_(?:promotion|stress))[/\\][^\s,'\"`)}\]]+"
 )
-_DIAGNOSTIC_HIDDEN_MARKER_PATTERN = re.compile(
-    r"(?i)\bhidden_(?:promotion|stress)[A-Za-z0-9_.-]*"
-)
-_DIAGNOSTIC_REPO_SKILL_PATH_PATTERN = re.compile(
-    r"(?:\./)?\.cursor/skills/[^\s,'\"`)}\]]+"
-)
+_DIAGNOSTIC_HIDDEN_MARKER_PATTERN = re.compile(r"(?i)\bhidden_(?:promotion|stress)[A-Za-z0-9_.-]*")
+_DIAGNOSTIC_REPO_SKILL_PATH_PATTERN = re.compile(r"(?:\./)?\.cursor/skills/[^\s,'\"`)}\]]+")
 _DIAGNOSTIC_CREDENTIAL_TOKEN = "[REDACTED_CREDENTIAL]"
 _DIAGNOSTIC_HIDDEN_DETAIL_TOKEN = "[REDACTED_HIDDEN_DETAIL]"
 _DIAGNOSTIC_HIDDEN_SEED_TOKEN = "[REDACTED_HIDDEN_SEED]"
@@ -458,12 +454,8 @@ class RuntimeHotPathContract(BaseModel):
     act_timing_warmup: int
     act_timing_repeats: int
     runtime_sync_policy: RuntimeSyncPolicy
-    ratio_budget_metric: Literal["candidate_to_baseline_ratio"] = (
-        "candidate_to_baseline_ratio"
-    )
-    timing_source: Literal["cuda_event_or_cpu_perf_counter"] = (
-        "cuda_event_or_cpu_perf_counter"
-    )
+    ratio_budget_metric: Literal["candidate_to_baseline_ratio"] = "candidate_to_baseline_ratio"
+    timing_source: Literal["cuda_event_or_cpu_perf_counter"] = "cuda_event_or_cpu_perf_counter"
     cuda_timing_source: Literal["cuda_event"] = "cuda_event"
     cpu_timing_source: Literal["cpu_perf_counter"] = "cpu_perf_counter"
     cuda_runtime_category: Literal["cuda_runtime_sync_probe"] = "cuda_runtime_sync_probe"
@@ -616,12 +608,8 @@ class Ts1NeuralImplementationContract(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     schema_version: Literal[1] = 1
-    contract_name: Literal["ts1_neural_implementation"] = (
-        TS1_NEURAL_IMPLEMENTATION_CONTRACT_NAME
-    )
-    source: Literal["repo_constants_validated_config"] = (
-        TS1_NEURAL_IMPLEMENTATION_CONTRACT_SOURCE
-    )
+    contract_name: Literal["ts1_neural_implementation"] = TS1_NEURAL_IMPLEMENTATION_CONTRACT_NAME
+    source: Literal["repo_constants_validated_config"] = TS1_NEURAL_IMPLEMENTATION_CONTRACT_SOURCE
     policy_search_representations: list[
         Literal["centralized_mlp", "decentralized_mlp", "gnn_policy"]
     ]

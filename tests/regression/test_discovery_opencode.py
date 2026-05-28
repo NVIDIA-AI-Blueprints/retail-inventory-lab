@@ -270,13 +270,9 @@ def test_opencode_neural_task_packet_exposes_contract_without_skill_paths(
     config = _opencode_neural_discovery_config(tmp_path)
     run_dir, task_packet = _task_packet(tmp_path, config)
 
-    prompt = (run_dir / "prompts" / f"{task_packet.prompt_id}.md").read_text(
-        encoding="utf-8"
-    )
+    prompt = (run_dir / "prompts" / f"{task_packet.prompt_id}.md").read_text(encoding="utf-8")
     hot_path_contract = task_packet.evaluation_plan["runtime_hot_path_contract"]
-    neural_contract = task_packet.candidate_api_contract[
-        TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD
-    ]
+    neural_contract = task_packet.candidate_api_contract[TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD]
 
     assert hot_path_contract["budget_source"] == (
         "validated DiscoveryConfig.runtime_gpu_hot_path.budget"

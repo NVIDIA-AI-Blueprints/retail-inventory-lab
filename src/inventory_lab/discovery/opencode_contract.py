@@ -126,15 +126,11 @@ _CANDIDATE_INVISIBLE_PROMPT_PATH_PATTERNS: dict[str, tuple[re.Pattern[str], ...]
         re.compile(r"(?<![\w.-])context/context_pack\.json(?![\w.-])"),
         re.compile(r"\bcontext_pack\.json\b"),
     ),
-    "ideas/*.json": (
-        re.compile(r"(?<![\w.-])ideas/[A-Za-z0-9_.-]+\.json(?![\w.-])"),
-    ),
+    "ideas/*.json": (re.compile(r"(?<![\w.-])ideas/[A-Za-z0-9_.-]+\.json(?![\w.-])"),),
     "candidate_evidence/*.json": (
         re.compile(r"(?<![\w.-])candidate_evidence/[A-Za-z0-9_.-]+\.json(?![\w.-])"),
     ),
-    "artifacts/discovery/*": (
-        re.compile(r"(?<![\w.-])artifacts/discovery/[^\s`'\"<>]+"),
-    ),
+    "artifacts/discovery/*": (re.compile(r"(?<![\w.-])artifacts/discovery/[^\s`'\"<>]+"),),
 }
 _RUNTIME_HOT_PATH_PROMPT_TOKENS = (
     RUNTIME_HOT_PATH_CONTRACT_NAME,

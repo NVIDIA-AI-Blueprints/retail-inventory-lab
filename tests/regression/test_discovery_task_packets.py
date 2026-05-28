@@ -232,9 +232,7 @@ def test_task_packet_preserves_neural_representation_contract(
         "decentralized_mlp",
         "gnn_policy",
     }
-    assert "message_passing" in neural_contract["representation_guidance"][
-        "gnn_policy"
-    ]
+    assert "message_passing" in neural_contract["representation_guidance"]["gnn_policy"]
     assert ".cursor/skills" not in json.dumps(neural_contract, sort_keys=True)
     prompt_markdown = bundle.prompt_path.read_text(encoding="utf-8")
     assert TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD in prompt_markdown

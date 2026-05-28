@@ -270,9 +270,7 @@ def test_fixture_opencode_neural_candidate_reaches_runtime_hot_path_gate(
     assert metadata["action_format"] == "raw_representation"
 
     runtime_gate = next(
-        gate
-        for gate in result.evaluation_result.score.gates
-        if gate.name == "runtime_gpu_hot_path"
+        gate for gate in result.evaluation_result.score.gates if gate.name == "runtime_gpu_hot_path"
     )
     assert runtime_gate.status == "passed"
     assert runtime_gate.details["action_dim"] == 37
@@ -371,9 +369,7 @@ def test_fixture_opencode_runtime_ratio_failure_writes_repair_context(
     assert result.evaluation_result.score.failure_category == "hidden_cpu_sync"
 
     runtime_gate = next(
-        gate
-        for gate in result.evaluation_result.score.gates
-        if gate.name == "runtime_gpu_hot_path"
+        gate for gate in result.evaluation_result.score.gates if gate.name == "runtime_gpu_hot_path"
     )
     repair_context = runtime_gate.details["repair_context"]
     assert repair_context["diagnostic_kind"] == "runtime_ratio"

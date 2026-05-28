@@ -1398,9 +1398,7 @@ def test_nat_prompt_artifact_input_accepts_observation_argument_scoped_to_act(
         prompt_metadata={},
     )
 
-    assert "`observation` argument in `act` is a flat 2-d torch.tensor" in (
-        payload.prompt_markdown
-    )
+    assert "`observation` argument in `act` is a flat 2-d torch.tensor" in (payload.prompt_markdown)
 
 
 def test_nat_prompt_artifact_input_rejects_candidate_invisible_artifact_paths(

@@ -1358,9 +1358,7 @@ def _static_scan_repair_context(
             else {}
         ),
         mechanism_review=(
-            _mechanism_review_summary(scan_result)
-            if diagnostic_kind == "mechanism_drift"
-            else {}
+            _mechanism_review_summary(scan_result) if diagnostic_kind == "mechanism_drift" else {}
         ),
     )
 
@@ -1948,8 +1946,7 @@ def _run_real_training_stage(
             )
         except subprocess.TimeoutExpired as exc:
             raise TimeoutError(
-                f"distributed training exceeded stage budget "
-                f"{stage.max_wall_clock_sec:.3f}s"
+                f"distributed training exceeded stage budget {stage.max_wall_clock_sec:.3f}s"
             ) from exc
         if completed.returncode != 0:
             raise RuntimeError(
@@ -2075,8 +2072,7 @@ def _training_experiment_simulator_ref(training_experiment_path: Path) -> Path:
     raw = yaml.safe_load(training_experiment_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict) or not raw.get("simulator"):
         raise ValueError(
-            "experiment YAML has no top-level simulator field: "
-            f"{training_experiment_path}"
+            f"experiment YAML has no top-level simulator field: {training_experiment_path}"
         )
     return Path(str(raw["simulator"]))
 

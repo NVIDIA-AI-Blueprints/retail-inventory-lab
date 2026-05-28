@@ -352,9 +352,7 @@ def test_trainable_candidate_launches_torchrun_for_multigpu_training_experiment(
     assert Path(result.candidate_record.training_metrics_path).is_file()
 
     stage = json.loads(
-        Path(result.candidate_record.artifact_paths["training_stage"]).read_text(
-            encoding="utf-8"
-        )
+        Path(result.candidate_record.artifact_paths["training_stage"]).read_text(encoding="utf-8")
     )
     assert stage["training_launcher"] == "torchrun"
     assert stage["distributed_training"] is True
