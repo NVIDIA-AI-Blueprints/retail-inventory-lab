@@ -330,6 +330,21 @@ or generated candidate context.
   existing Pydantic models and artifact writers. LLM outputs may propose fields;
   repo code computes IDs, timestamps, hashes, paths, context refs, budget
   reports, and redaction status.
+- Agent-definition strictness is scoped, not blanket. The explicit definition
+  this plan requires - per-subagent permission specs, deny-all tails, typed
+  tools, validated artifacts, local traces, artifact-counted completion - is
+  required by repo safety contracts, not by Deep Agents itself, which permits
+  dynamic supervisor planning, optional subagents, and consolidated roles.
+  Implementers may use that latitude where it is safe: the supervisor's internal
+  planning/todos may be dynamic, and low-risk roles (for example suggest and
+  analyze) may be consolidated into fewer subagents or tools rather than cloning
+  the NAT role roster one-for-one. The latitude never reaches the contract
+  boundaries - permission specs stay explicit and deny-by-default, custom tools
+  enforce their own policy, artifact/trace/redaction contracts stay typed and
+  repo-owned, the candidate-coding subagent stays a strictly isolated
+  no-shell/no-MCP/no-web boundary, and agent planning or agent text is never the
+  authority for success; completion and acceptance are judged only from
+  persisted artifacts and the evaluator.
 - Candidate workspaces expose only controlled inputs such as `prompt.md`,
   `task_packet.json`, `candidate_metadata_template.json`, and first-class
   generated scaffold artifacts with owners, allowlists, hashes, redaction
