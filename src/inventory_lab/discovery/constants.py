@@ -57,6 +57,39 @@ TASK_PACKET_REQUIRED_METADATA_FIELDS = (
     "budgets",
 )
 
+RUNTIME_HOT_PATH_CONTRACT_NAME = "runtime_gpu_hot_path"
+RUNTIME_HOT_PATH_GATE_KIND = "runtime_gpu_hot_path"
+RUNTIME_HOT_PATH_CONTRACT_FIELD = "runtime_hot_path_contract"
+RUNTIME_HOT_PATH_BUDGET_SOURCE = "validated DiscoveryConfig.runtime_gpu_hot_path.budget"
+RUNTIME_HOT_PATH_REQUIRED_FIELDS = (
+    "schema_version",
+    "contract_name",
+    "budget_source",
+    "gate_name",
+    "gate_kind",
+    "seed_split",
+    "timeout_sec",
+    "memory_bytes",
+    "device",
+    "device_source",
+    "num_envs",
+    "episode_horizon",
+    "max_act_time_ratio",
+    "act_timing_warmup",
+    "act_timing_repeats",
+    "runtime_sync_policy",
+    "ratio_budget_metric",
+    "timing_source",
+    "cuda_timing_source",
+    "cpu_timing_source",
+    "cuda_runtime_category",
+    "cpu_runtime_category",
+    "gpu_synchronization_evidence_required",
+    "cpu_timing_is_diagnostic_only",
+    "gpu_claim_requires_cuda_event",
+    "enforced_failure_category",
+)
+
 OPENCODE_PROMPT_REQUIRED_TOKENS = (
     OPENCODE_CANDIDATE_MODULE_PATH,
     OPENCODE_CANDIDATE_METADATA_PATH,
@@ -75,6 +108,16 @@ OPENCODE_PROMPT_REQUIRED_TOKENS = (
     ".item()",
     "tolist()",
     "per-environment python loops",
+    RUNTIME_HOT_PATH_CONTRACT_NAME,
+    "validated discoveryconfig.runtime_gpu_hot_path.budget",
+    "max_act_time_ratio",
+    "act_timing_warmup",
+    "act_timing_repeats",
+    "runtime_sync_policy",
+    "cuda_event",
+    "cpu_runtime_diagnostic",
+    "gpu_synchronization_evidence",
+    "cpu timing is diagnostic only",
     "filesystem",
     "network",
     "subprocess",
@@ -171,6 +214,11 @@ __all__ = [
     "OPENCODE_STDERR_PATH",
     "OPENCODE_TASK_PACKET_PATH",
     "REQUIRED_REVIEW_AGENT_PROFILE",
+    "RUNTIME_HOT_PATH_BUDGET_SOURCE",
+    "RUNTIME_HOT_PATH_CONTRACT_FIELD",
+    "RUNTIME_HOT_PATH_CONTRACT_NAME",
+    "RUNTIME_HOT_PATH_GATE_KIND",
+    "RUNTIME_HOT_PATH_REQUIRED_FIELDS",
     "TASK_PACKET_REQUIRED_METADATA_FIELDS",
     "TS2_PASS_THROUGH_ACTION_SHAPE",
     "TS2_PASS_THROUGH_EXPERIMENT",

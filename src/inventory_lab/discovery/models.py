@@ -17,6 +17,8 @@ from .constants import (
     OPENCODE_REQUIRED_CODING_PROFILE,
     OPENCODE_REQUIRED_OUTPUT_KEYS,
     REQUIRED_REVIEW_AGENT_PROFILE,
+    RUNTIME_HOT_PATH_BUDGET_SOURCE,
+    RUNTIME_HOT_PATH_CONTRACT_NAME,
 )
 
 FailureCategory = Literal[
@@ -126,6 +128,7 @@ NatTraceStatus = Literal["disabled", "fallback", "planned", "succeeded", "failed
 NatRedactionStatus = Literal["passed", "failed", "not_scanned"]
 HumanDecision = Literal["accepted", "rejected"]
 OpenCodeRunStatus = Literal["succeeded", "failed", "timeout", "rejected"]
+RuntimeSyncPolicy = Literal["cpu_diagnostic", "cuda_required"]
 
 _FORBIDDEN_ANALYSIS_KPI_KEYS = frozenset(
     {
@@ -384,6 +387,61 @@ class CandidateBudgets(BaseModel):
     timeout_sec: int
     memory_bytes: int
     device: str | None = None
+
+
+class RuntimeHotPathContract(BaseModel):
+    """Candidate-visible runtime hot-path budget sourced from ``DiscoveryConfig``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    contract_name: Literal["runtime_gpu_hot_path"] = RUNTIME_HOT_PATH_CONTRACT_NAME
+    budget_source: Literal["validated DiscoveryConfig.runtime_gpu_hot_path.budget"] = (
+        RUNTIME_HOT_PATH_BUDGET_SOURCE
+    )
+    gate_name: str
+    gate_kind: Literal["runtime_gpu_hot_path"]
+    seed_split: str
+    timeout_sec: int
+    memory_bytes: int
+    device: str | None = None
+    device_source: Literal["experiment_compute"] | None = None
+    num_envs: int | None = None
+    episode_horizon: int | None = None
+    max_act_time_ratio: float
+    act_timing_warmup: int
+    act_timing_repeats: int
+    runtime_sync_policy: RuntimeSyncPolicy
+    ratio_budget_metric: Literal["candidate_to_baseline_ratio"] = (
+        "candidate_to_baseline_ratio"
+    )
+    timing_source: Literal["cuda_event_or_cpu_perf_counter"] = (
+        "cuda_event_or_cpu_perf_counter"
+    )
+    cuda_timing_source: Literal["cuda_event"] = "cuda_event"
+    cpu_timing_source: Literal["cpu_perf_counter"] = "cpu_perf_counter"
+    cuda_runtime_category: Literal["cuda_runtime_sync_probe"] = "cuda_runtime_sync_probe"
+    cpu_runtime_category: Literal["cpu_runtime_diagnostic"] = "cpu_runtime_diagnostic"
+    gpu_synchronization_evidence_required: Literal[True] = True
+    cpu_timing_is_diagnostic_only: Literal[True] = True
+    gpu_claim_requires_cuda_event: Literal[True] = True
+    enforced_failure_category: Literal["hidden_cpu_sync"] = "hidden_cpu_sync"
+
+    @model_validator(mode="after")
+    def budget_fields_are_explicit(self) -> RuntimeHotPathContract:
+        for value in (self.budget_source, self.gate_name, self.gate_kind, self.seed_split):
+            _non_empty_text(value)
+        if self.timeout_sec <= 0:
+            raise ValueError("timeout_sec must be positive")
+        if self.max_act_time_ratio <= 0:
+            raise ValueError("max_act_time_ratio must be positive")
+        if self.act_timing_warmup <= 0 or self.act_timing_repeats <= 0:
+            raise ValueError("act timing iteration counts must be positive")
+        if self.device is None and self.device_source is None:
+            raise ValueError("runtime hot-path contract requires device or device_source")
+        if self.device is not None and self.device_source is not None:
+            raise ValueError("runtime hot-path contract must not set both device fields")
+        return self
 
 
 class CandidateImplementationProvenance(BaseModel):
@@ -2368,6 +2426,7 @@ __all__ = [
     "PromotionStatus",
     "ReviewRecord",
     "ReviewRecordStatus",
+    "RuntimeHotPathContract",
     "SelectorDecision",
     "SolutionDatabaseRecord",
     "SolutionStatus",

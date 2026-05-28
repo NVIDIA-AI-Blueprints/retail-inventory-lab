@@ -178,6 +178,102 @@ def test_review_rejects_invalid_opencode_output_summary_hash(
     assert "output hashes" in review.review_record.check_results["failure"]["reason"]
 
 
+def test_opencode_preflight_rejects_missing_runtime_hot_path_contract(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("inf_key", "fake-token")
+    config = _opencode_discovery_config(tmp_path)
+    run_dir, task_packet = _task_packet(tmp_path, config)
+    drifted = task_packet.model_copy(
+        update={
+            "evaluation_plan": {
+                key: value
+                for key, value in task_packet.evaluation_plan.items()
+                if key != "runtime_hot_path_contract"
+            }
+        }
+    )
+
+    result = _run_successful_harness(run_dir, drifted, tmp_path)
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "static_check_failed"
+    assert result.run_record.failure_reason is not None
+    assert "runtime_hot_path_contract" in result.run_record.failure_reason
+    assert result.accepted_artifact_dir is None
+
+
+def test_opencode_preflight_rejects_runtime_hot_path_source_drift(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("inf_key", "fake-token")
+    config = _opencode_discovery_config(tmp_path)
+    run_dir, task_packet = _task_packet(tmp_path, config)
+    drifted_evaluation = {
+        **task_packet.evaluation_plan,
+        "runtime_hot_path_contract": {
+            **task_packet.evaluation_plan["runtime_hot_path_contract"],
+            "budget_source": "hardcoded prompt prose",
+        },
+    }
+    drifted = task_packet.model_copy(update={"evaluation_plan": drifted_evaluation})
+
+    result = _run_successful_harness(run_dir, drifted, tmp_path)
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "static_check_failed"
+    assert result.run_record.failure_reason is not None
+    assert "budget_source" in result.run_record.failure_reason
+    assert result.accepted_artifact_dir is None
+
+
+def test_opencode_prompt_rejects_repo_local_skill_path(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("inf_key", "fake-token")
+    config = _opencode_discovery_config(tmp_path)
+    run_dir, task_packet = _task_packet(tmp_path, config)
+    metadata = _candidate_metadata(task_packet)
+    runner = _FakeOpenCodeRunner(
+        writes={
+            "candidate.py": f"CANDIDATE_METADATA = {metadata!r}\n\n{_zero_candidate_body()}",
+            "candidate_metadata.json": json.dumps(metadata, indent=2, sort_keys=True) + "\n",
+        }
+    )
+    manifest = _manifest(run_dir, task_packet)
+
+    result = run_opencode_harness(
+        manifest=manifest,
+        task_packet=task_packet,
+        prompt_text=(
+            "Implement candidate.py and candidate_metadata.json. Define "
+            "CandidatePolicy and CANDIDATE_METADATA. Read task_packet.json and "
+            "candidate_metadata_template.json. reset(*, batch_size: int, device: str). "
+            "act(observation, context). The observation is a flat 2-D torch.Tensor. "
+            "Use context.action_dim. runtime_gpu_hot_path from validated "
+            "DiscoveryConfig.runtime_gpu_hot_path.budget with max_act_time_ratio "
+            "act_timing_warmup act_timing_repeats runtime_sync_policy cuda_event "
+            "cpu_runtime_diagnostic gpu_synchronization_evidence. CPU timing is "
+            "diagnostic only. Do not use .cpu(), .numpy(), .item(), tolist(), "
+            "tensor truthiness, tensor-to-Python conversion, per-environment Python loops, "
+            "filesystem, network, subprocess, or agent calls in act(). "
+            "torch.nn.Module-backed. expected_outputs.required_metadata_fields. "
+            "Read .cursor/skills/gpu-hot-path-review/SKILL.md."
+        ),
+        hidden_seed_ids=[999_991, 999_992],
+        repo_root=tmp_path,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+        manifest_path=run_dir / "opencode" / "jobs" / f"{manifest.manifest_id}.json",
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "static_check_failed"
+    assert result.run_record.failure_reason is not None
+    assert ".cursor/skills/*" in result.run_record.failure_reason
+    assert result.accepted_artifact_dir is None
+
+
 def _opencode_discovery_config(tmp_path: Path) -> Path:
     search = _seed_bundle(tmp_path, name="search_test", split="search", visible=True, seeds=[11])
     validation = _seed_bundle(
@@ -224,6 +320,22 @@ def _opencode_discovery_config(tmp_path: Path) -> Path:
                 "name": "static_scan",
                 "seed_split": "search",
                 "budget": {"timeout_sec": 5, "memory_bytes": -1, "device": "cpu"},
+            },
+            {
+                "name": "runtime_gpu_hot_path",
+                "kind": "runtime_gpu_hot_path",
+                "seed_split": "search",
+                "budget": {
+                    "timeout_sec": 12,
+                    "memory_bytes": -1,
+                    "device": "cpu",
+                    "num_envs": 2,
+                    "episode_horizon": 1,
+                    "act_timing_warmup": 2,
+                    "act_timing_repeats": 4,
+                    "max_act_time_ratio": 17.5,
+                    "runtime_sync_policy": "cpu_diagnostic",
+                },
             },
             {
                 "name": "tiny_invariant_rollout",
@@ -315,6 +427,12 @@ def _run_successful_harness(
             "`expected_outputs.required_metadata_fields`. Use `context.action_dim` "
             "as the action-width source of truth. The observation is a flat "
             "2-D torch.Tensor. "
+            "runtime_gpu_hot_path budget from validated "
+            "DiscoveryConfig.runtime_gpu_hot_path.budget: max_act_time_ratio=17.5, "
+            "act_timing_warmup=2, act_timing_repeats=4, "
+            "runtime_sync_policy=cpu_diagnostic. CUDA-visible timing uses "
+            "cuda_event and gpu_synchronization_evidence=true; CPU timing is "
+            "diagnostic only and records cpu_runtime_diagnostic. "
             "If the metadata template names a neural "
             "policy-search representation, use a torch.nn.Module-backed policy. "
             "Do not use .cpu(), .numpy(), .item(), "

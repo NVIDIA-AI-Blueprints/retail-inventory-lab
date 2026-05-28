@@ -35,6 +35,10 @@ from .constants import (
     OPENCODE_PROMPT_REQUIRED_TOKENS,
     OPENCODE_REQUIRED_OUTPUT_KEYS,
     OPENCODE_RUN_LOG_PATH,
+    RUNTIME_HOT_PATH_BUDGET_SOURCE,
+    RUNTIME_HOT_PATH_CONTRACT_FIELD,
+    RUNTIME_HOT_PATH_CONTRACT_NAME,
+    RUNTIME_HOT_PATH_REQUIRED_FIELDS,
     TASK_PACKET_REQUIRED_METADATA_FIELDS,
     TS2_PASS_THROUGH_ACTION_SHAPE,
     TS2_PASS_THROUGH_EXPERIMENT,
@@ -58,6 +62,7 @@ from .models import (
     ContractCheckSummary,
     ContractDiagnosticClassificationImpact,
     ContractDiagnosticSeverity,
+    RuntimeHotPathContract,
     contract_diagnostic,
     redact_contract_diagnostic,
     redact_contract_diagnostic_text,
@@ -69,6 +74,7 @@ from .prompts import (
     prompt_contract_refs,
     prompt_evaluation_plan,
     render_coding_prompt,
+    runtime_hot_path_contract,
 )
 from .reproducibility import gate_action_shape, gate_kind, gate_target
 
@@ -91,6 +97,7 @@ _OPENCODE_ARTIFACT_OUTPUT_DIR_CONTRACT = (
     f"{_DISCOVERY_CONSTANTS_PATH} candidate_artifact_output_dir"
 )
 _OPENCODE_PROMPT_TOKENS_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} OPENCODE_PROMPT_REQUIRED_TOKENS"
+_RUNTIME_HOT_PATH_CONTRACT = RUNTIME_HOT_PATH_BUDGET_SOURCE
 _TS2_PASS_THROUGH_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} TS2_PASS_THROUGH_*"
 _REPAIR_SKILL_CONTRACT = ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md"
 _RUN_DIR_OPTION_CONTRACT = (
@@ -221,7 +228,11 @@ def run_discovery_contract_check(
             diagnostics=diagnostics,
         )
         _check_opencode_task_packet_contract(discovery_config, diagnostics=diagnostics)
-        _check_prompt_contract_tokens(discovery_config, diagnostics=diagnostics)
+        _check_prompt_contract_tokens(
+            discovery_config,
+            config_path=config_path,
+            diagnostics=diagnostics,
+        )
         _check_ts2_gate_contract(discovery_config, diagnostics=diagnostics)
 
     _check_readme_workflow(
@@ -504,6 +515,66 @@ def _check_raw_discovery_config(
                 hint="Add the discovery target section before running discovery.",
             )
         )
+    _check_raw_runtime_hot_path_budget(raw, config_path=config_path, diagnostics=diagnostics)
+
+
+def _check_raw_runtime_hot_path_budget(
+    raw: Mapping[str, Any],
+    *,
+    config_path: Path,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    gates = raw.get("gates")
+    runtime_gate: Mapping[str, Any] | None = None
+    if isinstance(gates, Sequence) and not isinstance(gates, (str, bytes)):
+        for gate in gates:
+            if not isinstance(gate, Mapping):
+                continue
+            gate_kind = gate.get("kind") or gate.get("name")
+            if gate_kind == RUNTIME_HOT_PATH_CONTRACT_NAME:
+                runtime_gate = gate
+                break
+    if runtime_gate is None:
+        diagnostics.append(
+            _diagnostic(
+                code="RUNTIME_HOT_PATH_GATE_MISSING",
+                severity="error",
+                field="gates.runtime_gpu_hot_path",
+                producer=_safe_path(config_path),
+                consumer="prompt/task-packet/NAT/OpenCode runtime hot-path contract",
+                owner="Runtime hot-path discovery config",
+                owning_contract=_RUNTIME_HOT_PATH_CONTRACT,
+                path_or_command=_safe_path(config_path),
+                hint="Restore the runtime_gpu_hot_path gate before rendering candidate contracts.",
+            )
+        )
+        return
+    budget = runtime_gate.get("budget")
+    if not isinstance(budget, Mapping):
+        diagnostics.append(
+            _runtime_hot_path_diag(
+                "RUNTIME_HOT_PATH_BUDGET_MISSING",
+                "gates.runtime_gpu_hot_path.budget",
+                config_path,
+                "Restore the runtime_gpu_hot_path budget mapping.",
+            )
+        )
+        return
+    for field in (
+        "max_act_time_ratio",
+        "act_timing_warmup",
+        "act_timing_repeats",
+        "runtime_sync_policy",
+    ):
+        if field not in budget:
+            diagnostics.append(
+                _runtime_hot_path_diag(
+                    "RUNTIME_HOT_PATH_BUDGET_FIELD_MISSING",
+                    f"gates.runtime_gpu_hot_path.budget.{field}",
+                    config_path,
+                    f"Restore {field} in the runtime_gpu_hot_path gate budget.",
+                )
+            )
 
 
 def _check_validated_discovery_config(
@@ -562,6 +633,62 @@ def _check_validated_discovery_config(
                 hint=(
                     "Keep raw_representation enabled so evaluator-owned action "
                     "decoding is explicit."
+                ),
+            )
+        )
+    _check_validated_runtime_hot_path_contract(
+        config,
+        config_path=config_path,
+        diagnostics=diagnostics,
+    )
+
+
+def _check_validated_runtime_hot_path_contract(
+    config: DiscoveryConfig,
+    *,
+    config_path: Path,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    try:
+        contract = runtime_hot_path_contract(config)
+        RuntimeHotPathContract.model_validate(contract)
+    except (ValueError, ValidationError) as exc:
+        diagnostics.append(
+            _runtime_hot_path_diag(
+                "RUNTIME_HOT_PATH_CONTRACT_INVALID",
+                "runtime_hot_path_contract",
+                config_path,
+                (
+                    "Restore the config-sourced runtime hot-path budget before "
+                    f"rendering candidate contracts; validator error type: {type(exc).__name__}."
+                ),
+            )
+        )
+        return
+    evaluation = prompt_evaluation_plan(config)
+    evaluation_hot_path = evaluation.get(RUNTIME_HOT_PATH_CONTRACT_FIELD)
+    missing_fields = sorted(
+        set(RUNTIME_HOT_PATH_REQUIRED_FIELDS)
+        - set(evaluation_hot_path if isinstance(evaluation_hot_path, Mapping) else {})
+    )
+    if missing_fields:
+        diagnostics.append(
+            _runtime_hot_path_diag(
+                "RUNTIME_HOT_PATH_CONTRACT_FIELD_DRIFT",
+                "evaluation_plan.runtime_hot_path_contract",
+                config_path,
+                "Restore runtime hot-path contract field(s): " + ", ".join(missing_fields) + ".",
+            )
+        )
+    if evaluation_hot_path != contract:
+        diagnostics.append(
+            _runtime_hot_path_diag(
+                "RUNTIME_HOT_PATH_CONTRACT_SURFACE_DRIFT",
+                "evaluation_plan.runtime_hot_path_contract",
+                config_path,
+                (
+                    "Render the config-sourced runtime_hot_path_contract into "
+                    "evaluation_plan."
                 ),
             )
         )
@@ -730,11 +857,26 @@ def _check_opencode_task_packet_contract(
 def _check_prompt_contract_tokens(
     config: DiscoveryConfig,
     *,
+    config_path: Path,
     diagnostics: list[ContractCheckDiagnostic],
 ) -> None:
-    api_contract = candidate_api_contract(config)
-    governance = governance_constraints(config)
-    evaluation = prompt_evaluation_plan(config)
+    try:
+        api_contract = candidate_api_contract(config)
+        governance = governance_constraints(config)
+        evaluation = prompt_evaluation_plan(config)
+    except ValueError as exc:
+        diagnostics.append(
+            _runtime_hot_path_diag(
+                "PROMPT_RUNTIME_HOT_PATH_CONTRACT_UNRENDERABLE",
+                "prompt.runtime_hot_path_contract",
+                config_path,
+                (
+                    "Restore the runtime hot-path config fields so prompt and "
+                    f"task-packet contracts can render; error type: {type(exc).__name__}."
+                ),
+            )
+        )
+        return
     refs = prompt_contract_refs(
         candidate_api=api_contract,
         governance=governance,
@@ -1462,6 +1604,25 @@ def _ts2_gate_diag(field: str, hint: str) -> ContractCheckDiagnostic:
         owner="TS2 pass-through gate",
         owning_contract=_TS2_PASS_THROUGH_CONTRACT,
         path_or_command=TS2_PASS_THROUGH_GATE_NAME,
+        hint=hint,
+    )
+
+
+def _runtime_hot_path_diag(
+    code: str,
+    field: str,
+    config_path: Path,
+    hint: str,
+) -> ContractCheckDiagnostic:
+    return _diagnostic(
+        code=code,
+        severity="error",
+        field=field,
+        producer=_safe_path(config_path),
+        consumer="prompt markdown, task packet JSON, NAT schema, and OpenCode preflight",
+        owner="Runtime hot-path candidate-visible contract",
+        owning_contract=_RUNTIME_HOT_PATH_CONTRACT,
+        path_or_command=RUNTIME_HOT_PATH_CONTRACT_NAME,
         hint=hint,
     )
 

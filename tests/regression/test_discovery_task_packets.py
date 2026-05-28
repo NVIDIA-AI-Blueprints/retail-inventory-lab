@@ -77,6 +77,21 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     assert packet.baseline_pack_id == "baseline_pack_001"
     assert packet.allowed_mutation_surface == ["candidate_policy", "candidate_config"]
     assert packet.candidate_api_contract["action_shape"] == "(B, 37)"
+    hot_path_contract = packet.evaluation_plan["runtime_hot_path_contract"]
+    assert "runtime_hot_path_contract" not in packet.candidate_api_contract
+    assert hot_path_contract["contract_name"] == "runtime_gpu_hot_path"
+    assert (
+        hot_path_contract["budget_source"]
+        == "validated DiscoveryConfig.runtime_gpu_hot_path.budget"
+    )
+    assert hot_path_contract["max_act_time_ratio"] == 17.5
+    assert hot_path_contract["act_timing_warmup"] == 2
+    assert hot_path_contract["act_timing_repeats"] == 4
+    assert hot_path_contract["runtime_sync_policy"] == "cpu_diagnostic"
+    assert hot_path_contract["cuda_timing_source"] == "cuda_event"
+    assert hot_path_contract["cpu_runtime_category"] == "cpu_runtime_diagnostic"
+    assert hot_path_contract["gpu_synchronization_evidence_required"] is True
+    assert hot_path_contract["cpu_timing_is_diagnostic_only"] is True
     assert "flat 2-D torch.Tensor" in packet.candidate_api_contract["observation_contract"]
     assert "on-hand inventory" in packet.candidate_api_contract["observation_layout"]
     assert "context.action_dim" in packet.candidate_api_contract["action_width_source"]
@@ -118,6 +133,16 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     assert "context.action_dim" in prompt_markdown
     assert "torch.nn.Module-backed" in prompt_markdown
     assert "per-environment Python loops" in prompt_markdown
+    assert "runtime_gpu_hot_path" in prompt_markdown
+    assert "validated DiscoveryConfig.runtime_gpu_hot_path.budget" in prompt_markdown
+    assert "max_act_time_ratio=17.5" in prompt_markdown
+    assert "act_timing_warmup=2" in prompt_markdown
+    assert "act_timing_repeats=4" in prompt_markdown
+    assert "runtime_sync_policy=cpu_diagnostic" in prompt_markdown
+    assert "CPU timing is diagnostic only" in prompt_markdown
+    assert "gpu_synchronization_evidence=true" in prompt_markdown
+    assert ".cursor/skills" not in prompt_markdown
+    assert ".cursor/skills" not in json.dumps(packet.model_dump(mode="json"), sort_keys=True)
     assert "do not write nested candidate artifact paths" in prompt_markdown
     assert prompt_metadata["prompt_hash"] == packet.prompt_hash
 
@@ -483,6 +508,22 @@ def _discovery_config(tmp_path: Path) -> Path:
                         "timeout_sec": 5,
                         "memory_bytes": -1,
                         "device": "cpu",
+                    },
+                },
+                {
+                    "name": "runtime_gpu_hot_path",
+                    "kind": "runtime_gpu_hot_path",
+                    "seed_split": "search",
+                    "budget": {
+                        "timeout_sec": 12,
+                        "memory_bytes": -1,
+                        "device": "cpu",
+                        "num_envs": 2,
+                        "episode_horizon": 1,
+                        "act_timing_warmup": 2,
+                        "act_timing_repeats": 4,
+                        "max_act_time_ratio": 17.5,
+                        "runtime_sync_policy": "cpu_diagnostic",
                     },
                 },
                 {

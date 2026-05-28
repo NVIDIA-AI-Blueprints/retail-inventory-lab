@@ -95,6 +95,37 @@ BASELINE_DISCOVERY_CONFIG = REPO_ROOT / "configs" / "discovery" / "baseline.yaml
 NOW = "2026-05-06T00:00:00+00:00"
 
 
+def _runtime_hot_path_contract(max_ratio: float = 17.5) -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "contract_name": "runtime_gpu_hot_path",
+        "budget_source": "validated DiscoveryConfig.runtime_gpu_hot_path.budget",
+        "gate_name": "runtime_gpu_hot_path",
+        "gate_kind": "runtime_gpu_hot_path",
+        "seed_split": "search",
+        "timeout_sec": 12,
+        "memory_bytes": -1,
+        "device": "cpu",
+        "device_source": None,
+        "num_envs": 2,
+        "episode_horizon": 1,
+        "max_act_time_ratio": max_ratio,
+        "act_timing_warmup": 2,
+        "act_timing_repeats": 4,
+        "runtime_sync_policy": "cpu_diagnostic",
+        "ratio_budget_metric": "candidate_to_baseline_ratio",
+        "timing_source": "cuda_event_or_cpu_perf_counter",
+        "cuda_timing_source": "cuda_event",
+        "cpu_timing_source": "cpu_perf_counter",
+        "cuda_runtime_category": "cuda_runtime_sync_probe",
+        "cpu_runtime_category": "cpu_runtime_diagnostic",
+        "gpu_synchronization_evidence_required": True,
+        "cpu_timing_is_diagnostic_only": True,
+        "gpu_claim_requires_cuda_event": True,
+        "enforced_failure_category": "hidden_cpu_sync",
+    }
+
+
 def _concrete_opencode_prompt_markdown(prefix: str = "# Candidate Implementation") -> str:
     return (
         f"{prefix}\n\n"
@@ -105,6 +136,12 @@ def _concrete_opencode_prompt_markdown(prefix: str = "# Candidate Implementation
         "reset(*, batch_size: int, device: str). act(observation, context). "
         "The observation is a flat 2-D torch.Tensor. "
         "Use context.action_dim as the action-width source of truth. "
+        "runtime_gpu_hot_path budget from validated "
+        "DiscoveryConfig.runtime_gpu_hot_path.budget: max_act_time_ratio=17.5, "
+        "act_timing_warmup=2, act_timing_repeats=4, "
+        "runtime_sync_policy=cpu_diagnostic. CUDA-visible timing uses "
+        "cuda_event and gpu_synchronization_evidence=true; "
+        "CPU timing is diagnostic only and records cpu_runtime_diagnostic. "
         "If the metadata template names a neural "
         "policy-search representation, use a torch.nn.Module-backed policy. "
         "Do not use .cpu(), .numpy(), .item(), "
@@ -1175,6 +1212,16 @@ def test_nat_task_packet_input_schema_exposes_proposal_contract() -> None:
         assert repo_owned not in proposal, (
             f"{repo_owned!r} is repo-owned artifact metadata and must not be exposed to the LLM"
         )
+    serialized_schema = json.dumps(schema, sort_keys=True)
+    assert "runtime_hot_path_contract" in serialized_schema
+    assert "validated DiscoveryConfig.runtime_gpu_hot_path.budget" in serialized_schema
+    assert "max_act_time_ratio" in serialized_schema
+    assert "act_timing_warmup" in serialized_schema
+    assert "act_timing_repeats" in serialized_schema
+    assert "runtime_sync_policy" in serialized_schema
+    assert "cpu_runtime_diagnostic" in serialized_schema
+    assert "gpu_synchronization_evidence" in serialized_schema
+    assert ".cursor/skills" not in serialized_schema
 
 
 def test_nat_prompt_artifact_input_rejects_plan_only_output_json_prompt(
@@ -1223,6 +1270,10 @@ def test_nat_prompt_artifact_input_requires_task_packet_and_hot_path_contract(
     assert "expected_outputs.required_metadata_fields" in message
     assert "torch.nn.Module" in message
     assert "per-environment python loops" in message
+    assert "runtime_gpu_hot_path" in message
+    assert "budget source" in message
+    assert "max_act_time_ratio" in message
+    assert "cpu_runtime_diagnostic" in message
 
 
 def test_nat_prompt_artifact_input_accepts_documented_class_method_signature(
@@ -1247,6 +1298,12 @@ def test_nat_prompt_artifact_input_accepts_documented_class_method_signature(
             "```\n\n"
             "The observation is a flat 2-D torch.Tensor.\n\n"
             "Use context.action_dim as the action-width source of truth.\n\n"
+            "runtime_gpu_hot_path budget from validated "
+            "DiscoveryConfig.runtime_gpu_hot_path.budget: max_act_time_ratio=17.5, "
+            "act_timing_warmup=2, act_timing_repeats=4, "
+            "runtime_sync_policy=cpu_diagnostic. CUDA-visible timing uses "
+            "cuda_event and gpu_synchronization_evidence=true; "
+            "CPU timing is diagnostic only and records cpu_runtime_diagnostic.\n\n"
             "If the metadata template names a neural policy-search representation, "
             "use a torch.nn.Module-backed policy.\n\n"
             "Do not use .cpu(), .numpy(), .item(), tolist(), tensor truthiness, "
@@ -1280,6 +1337,12 @@ def test_nat_prompt_artifact_input_accepts_typed_act_constraints_section(
             "- The observation is a flat 2-D torch.Tensor.\n"
             "- Return tensor of shape (B, |F|), nonnegative, same device as observation.\n"
             "- Use context.action_dim as the action-width source of truth.\n"
+            "- runtime_gpu_hot_path budget from validated "
+            "DiscoveryConfig.runtime_gpu_hot_path.budget: max_act_time_ratio=17.5, "
+            "act_timing_warmup=2, act_timing_repeats=4, "
+            "runtime_sync_policy=cpu_diagnostic; CUDA-visible timing uses cuda_event "
+            "with gpu_synchronization_evidence=true, while CPU timing is diagnostic only "
+            "as cpu_runtime_diagnostic.\n"
             "- If the metadata template names a neural policy-search representation, "
             "use a torch.nn.Module-backed policy.\n"
             "- **Constraints in act()**:\n"
@@ -1361,6 +1424,24 @@ def test_nat_prompt_artifact_input_rejects_candidate_invisible_artifact_paths(
     assert "candidate-invisible run-dir artifact paths" in message
     assert "context/context_pack.json" in message
     assert "ideas/*.json" in message
+
+
+def test_nat_prompt_artifact_input_rejects_repo_local_skill_paths(tmp_path: Path) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        NatPromptArtifactInput(
+            run_dir=str(tmp_path),
+            output_artifact_ids=["prompts/latest", "nat_trace"],
+            prompt_id="candidate_prompt_v1",
+            prompt_markdown=(
+                _concrete_opencode_prompt_markdown()
+                + "\n\nRead .cursor/skills/gpu-hot-path-review/SKILL.md before coding."
+            ),
+            prompt_metadata={},
+        )
+
+    message = str(exc_info.value)
+    assert "candidate-invisible run-dir artifact paths" in message
+    assert ".cursor/skills/*" in message
 
 
 def test_nat_prompt_artifact_input_rejects_prompt_generation_meta_prompt(
@@ -1446,7 +1527,10 @@ def _nat_task_packet_proposal_payload() -> dict[str, Any]:
         },
         "artifact_output_dir": "candidates/task_xyz",
         "review_gate_requirements": {"static_scan": True},
-        "evaluation_plan": {"gate": "static_scan"},
+        "evaluation_plan": {
+            "gate": "static_scan",
+            "runtime_hot_path_contract": _runtime_hot_path_contract(),
+        },
         "governance_constraints": {"no_simulator_semantic_changes": True},
         "prompt_hash": "abc123",
         "input_artifact_hashes": {"task_packets/task_xyz.json": "hash-x"},
@@ -1539,6 +1623,63 @@ def test_nat_task_packet_input_rejects_prompt_generator_candidate_contract(
     message = str(exc_info.value)
     assert "action_shape" in message
     assert "candidate_metadata_template" in message
+
+
+def test_nat_task_packet_input_rejects_missing_runtime_hot_path_contract(
+    tmp_path: Path,
+) -> None:
+    payload = _nat_task_packet_proposal_payload()
+    payload["evaluation_plan"].pop("runtime_hot_path_contract")
+
+    with pytest.raises(ValidationError) as exc_info:
+        NatTaskPacketInput(
+            run_dir=str(tmp_path),
+            input_artifacts=_nat_input_artifact_refs(),
+            output_artifact_ids=["task_packets/latest", "nat_trace"],
+            task_packet=payload,
+        )
+
+    assert "runtime_hot_path_contract" in str(exc_info.value)
+
+
+def test_nat_task_packet_input_rejects_runtime_hot_path_source_drift(
+    tmp_path: Path,
+) -> None:
+    payload = _nat_task_packet_proposal_payload()
+    payload["evaluation_plan"]["runtime_hot_path_contract"] = {
+        **_runtime_hot_path_contract(),
+        "budget_source": "hardcoded prompt prose",
+    }
+
+    with pytest.raises(ValidationError) as exc_info:
+        NatTaskPacketInput(
+            run_dir=str(tmp_path),
+            input_artifacts=_nat_input_artifact_refs(),
+            output_artifact_ids=["task_packets/latest", "nat_trace"],
+            task_packet=payload,
+        )
+
+    assert "budget_source" in str(exc_info.value)
+
+
+def test_nat_task_packet_input_rejects_cpu_cuda_evidence_semantics_drift(
+    tmp_path: Path,
+) -> None:
+    payload = _nat_task_packet_proposal_payload()
+    payload["evaluation_plan"]["runtime_hot_path_contract"] = {
+        **_runtime_hot_path_contract(),
+        "cpu_timing_is_diagnostic_only": False,
+    }
+
+    with pytest.raises(ValidationError) as exc_info:
+        NatTaskPacketInput(
+            run_dir=str(tmp_path),
+            input_artifacts=_nat_input_artifact_refs(),
+            output_artifact_ids=["task_packets/latest", "nat_trace"],
+            task_packet=payload,
+        )
+
+    assert "cpu_timing_is_diagnostic_only" in str(exc_info.value)
 
 
 def test_nat_task_packet_input_rejects_model_profile_metadata_template(
@@ -2793,6 +2934,14 @@ def test_task_packet_step_rebinds_repo_owned_candidate_contracts_from_runtime(
 
     task_packet = payload["task_packet"]
     assert task_packet["candidate_api_contract"]["action_shape"] == "(B, 375)"
+    hot_path = task_packet["evaluation_plan"]["runtime_hot_path_contract"]
+    assert "runtime_hot_path_contract" not in task_packet["candidate_api_contract"]
+    assert hot_path["max_act_time_ratio"] == 25.0
+    assert hot_path["act_timing_warmup"] == 3
+    assert hot_path["act_timing_repeats"] == 10
+    assert hot_path["runtime_sync_policy"] == "cpu_diagnostic"
+    assert hot_path["cuda_timing_source"] == "cuda_event"
+    assert hot_path["cpu_runtime_category"] == "cpu_runtime_diagnostic"
     assert isinstance(task_packet["candidate_metadata_template"]["mdp_declaration"], dict)
     assert task_packet["candidate_metadata_template"]["allowed_imports"] == ["torch"]
     assert task_packet["candidate_metadata_template"]["mutation_scope"] == [

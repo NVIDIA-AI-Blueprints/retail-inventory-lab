@@ -29,6 +29,36 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-28 - Runtime hot-path producer contract</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added a typed
+            <code>RuntimeHotPathContract</code> that renders from the validated
+            <code>runtime_gpu_hot_path</code> gate budget instead of duplicating
+            the ratio value in producer logic.
+          </li>
+          <li>
+            <strong>Changes:</strong> Prompt markdown, task-packet JSON,
+            NAT task-packet schemas, OpenCode preflight, and
+            <code>discover-contract-check</code> now carry or validate the same
+            budget fields and CPU/CUDA evidence semantics.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> CPU timing remains diagnostic-only in
+            candidate-visible contracts; <code>hidden_cpu_sync</code> enforcement
+            still requires CUDA-event timing with
+            <code>gpu_synchronization_evidence=true</code>.
+          </li>
+          <li>
+            <strong>Validation:</strong> Phase validation commands are recorded
+            in the phase closeout report. No simulator, seed, rollout, KPI, or
+            evaluator threshold semantics were changed.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-28 - Contract skills plan refresh</h2>
         <ul>
           <li>

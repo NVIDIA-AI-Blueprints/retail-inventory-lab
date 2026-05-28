@@ -24,12 +24,16 @@ from .constants import (
     OPENCODE_METADATA_TEMPLATE_PATH,
     OPENCODE_NOTES_PATH,
     OPENCODE_TASK_PACKET_PATH,
+    RUNTIME_HOT_PATH_BUDGET_SOURCE,
+    RUNTIME_HOT_PATH_CONTRACT_FIELD,
+    RUNTIME_HOT_PATH_GATE_KIND,
     forbidden_mutation_surfaces,
 )
 from .models import (
     BaselineEvidencePack,
     DiscoveryContextBudgetReport,
     IdeaRecord,
+    RuntimeHotPathContract,
     SelectorDecision,
 )
 from .representations import (
@@ -236,10 +240,47 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
             ]
         )
 
+    evaluation = context["evaluation_plan"]
     api = context["candidate_api_contract"]
     constraints = context["governance_constraints"]
-    evaluation = context["evaluation_plan"]
     contract_refs = context["contract_refs"]
+    visible_gates = ", ".join(
+        (
+            f"{gate['name']}[{gate['seed_split']}, "
+            f"{gate['action_shape']}, {gate['target']}]"
+        )
+        for gate in evaluation["candidate_visible_gates"]
+    ) or "none"
+    withheld_gates = ", ".join(evaluation["withheld_gate_policy"]["gate_kinds"]) or "none"
+    runtime_hot_path_lines: list[str] = []
+    hot_path = evaluation.get(RUNTIME_HOT_PATH_CONTRACT_FIELD)
+    if isinstance(hot_path, Mapping):
+        runtime_hot_path_lines = [
+            "## Runtime Hot-Path Contract",
+            "",
+            (
+                f"- {hot_path['contract_name']} from {hot_path['budget_source']} "
+                f"for gate {hot_path['gate_name']} ({hot_path['seed_split']})."
+            ),
+            (
+                "- Budget: max_act_time_ratio="
+                f"{hot_path['max_act_time_ratio']}, act_timing_warmup="
+                f"{hot_path['act_timing_warmup']}, act_timing_repeats="
+                f"{hot_path['act_timing_repeats']}, runtime_sync_policy="
+                f"{hot_path['runtime_sync_policy']}"
+            ),
+            (
+                "- Timing source: CUDA-visible uses cuda_event and "
+                "cuda_runtime_sync_probe with gpu_synchronization_evidence=true; "
+                "CPU/non-CUDA uses cpu_perf_counter and cpu_runtime_diagnostic."
+            ),
+            (
+                "- Enforcement: candidate_to_baseline_ratio above "
+                "max_act_time_ratio becomes hidden_cpu_sync only with "
+                "gpu_synchronization_evidence=true. CPU timing is diagnostic only."
+            ),
+            "",
+        ]
     lines.extend(
         [
             "## Candidate API Contract",
@@ -258,13 +299,8 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
             ),
             f"- Expected device: {api['expected_device']}",
             f"- Hot-path constraints: {'; '.join(api['hot_path_constraints'])}",
-            (
-                "- Neural representation rule: if `candidate_metadata_template.json` "
-                "sets `policy_search_representation` to `centralized_mlp`, "
-                "`decentralized_mlp`, or `gnn_policy`, implement `CandidatePolicy` "
-                "as a torch.nn.Module-backed policy."
-            ),
             "",
+            *runtime_hot_path_lines,
             "## Governance Constraints",
             "",
             f"- Allowed imports: {', '.join(context['allowed_imports'])}",
@@ -275,8 +311,8 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
             "",
             "## Evaluation Plan",
             "",
-            f"- Visible gates: {json.dumps(evaluation['candidate_visible_gates'], sort_keys=True)}",
-            f"- Withheld gates: {json.dumps(evaluation['withheld_gate_policy'], sort_keys=True)}",
+            f"- Visible gates: {visible_gates}",
+            f"- Withheld gates: {withheld_gates}",
             f"- Final ranking: {evaluation['final_ranking']}",
             "",
             "## Contract References",
@@ -444,6 +480,34 @@ def candidate_api_contract(discovery_config: DiscoveryConfig) -> dict[str, Any]:
     }
 
 
+def runtime_hot_path_contract(discovery_config: DiscoveryConfig) -> dict[str, Any]:
+    """Return the config-sourced candidate-visible runtime hot-path contract."""
+    gate = _runtime_hot_path_gate(discovery_config)
+    budget = gate.budget
+    if budget.max_act_time_ratio is None:
+        raise ValueError(
+            "runtime_gpu_hot_path budget must set max_act_time_ratio before "
+            "candidate-visible contracts can be rendered"
+        )
+    contract = RuntimeHotPathContract(
+        budget_source=RUNTIME_HOT_PATH_BUDGET_SOURCE,
+        gate_name=gate.name,
+        gate_kind=gate.kind or gate.name,
+        seed_split=gate.seed_split,
+        timeout_sec=budget.timeout_sec,
+        memory_bytes=budget.memory_bytes,
+        device=budget.device,
+        device_source=budget.device_source,
+        num_envs=budget.num_envs,
+        episode_horizon=budget.episode_horizon,
+        max_act_time_ratio=budget.max_act_time_ratio,
+        act_timing_warmup=budget.act_timing_warmup,
+        act_timing_repeats=budget.act_timing_repeats,
+        runtime_sync_policy=budget.runtime_sync_policy,
+    )
+    return contract.model_dump(mode="json")
+
+
 def candidate_metadata_template(
     discovery_config: DiscoveryConfig,
     ideas: Sequence[IdeaRecord],
@@ -517,6 +581,11 @@ def prompt_evaluation_plan(discovery_config: DiscoveryConfig) -> dict[str, Any]:
     visible_splits = set(discovery_config.seeds.candidate_visible_splits)
     visible_gates: list[dict[str, Any]] = []
     withheld_gates: list[str] = []
+    runtime_contract = (
+        runtime_hot_path_contract(discovery_config)
+        if _has_runtime_hot_path_gate(discovery_config)
+        else None
+    )
     for gate in discovery_config.gates:
         gate_kind = gate.kind or gate.name
         if gate.seed_split in visible_splits:
@@ -536,7 +605,7 @@ def prompt_evaluation_plan(discovery_config: DiscoveryConfig) -> dict[str, Any]:
             )
         else:
             withheld_gates.append(gate_kind)
-    return {
+    plan = {
         "primary_metric": discovery_config.target.primary_metric,
         "candidate_visible_gates": visible_gates,
         "withheld_gate_policy": {
@@ -550,6 +619,26 @@ def prompt_evaluation_plan(discovery_config: DiscoveryConfig) -> dict[str, Any]:
             "evaluation after review; prompt context is not promotion evidence."
         ),
     }
+    if runtime_contract is not None:
+        plan[RUNTIME_HOT_PATH_CONTRACT_FIELD] = runtime_contract
+    return plan
+
+
+def _runtime_hot_path_gate(discovery_config: DiscoveryConfig) -> Any:
+    for gate in discovery_config.gates:
+        if (gate.kind or gate.name) == RUNTIME_HOT_PATH_GATE_KIND:
+            return gate
+    raise ValueError(
+        "DiscoveryConfig must define a runtime_gpu_hot_path gate before "
+        "candidate-visible runtime hot-path contracts can be rendered"
+    )
+
+
+def _has_runtime_hot_path_gate(discovery_config: DiscoveryConfig) -> bool:
+    return any(
+        (gate.kind or gate.name) == RUNTIME_HOT_PATH_GATE_KIND
+        for gate in discovery_config.gates
+    )
 
 
 def prompt_contract_refs(
@@ -1009,6 +1098,7 @@ __all__ = [
     "prompt_contract_refs",
     "prompt_evaluation_plan",
     "render_coding_prompt",
+    "runtime_hot_path_contract",
     "stable_hash",
     "write_prompt_artifacts",
 ]

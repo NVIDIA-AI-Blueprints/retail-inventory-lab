@@ -176,6 +176,42 @@ def test_opencode_expected_output_drift_produces_diagnostic(
     assert report_exit_code(report) == 1
 
 
+def test_runtime_hot_path_budget_field_missing_produces_diagnostic(tmp_path: Path) -> None:
+    def mutate(raw: dict) -> None:
+        for gate in raw["gates"]:
+            if gate["name"] == "runtime_gpu_hot_path":
+                gate["budget"].pop("max_act_time_ratio")
+
+    config_path = _mutated_config(tmp_path, mutate)
+
+    report = run_discovery_contract_check(config_path)
+
+    assert "RUNTIME_HOT_PATH_BUDGET_FIELD_MISSING" in _codes(report)
+    assert "RUNTIME_HOT_PATH_CONTRACT_INVALID" in _codes(report)
+    assert report_exit_code(report) == 1
+
+
+def test_runtime_hot_path_contract_surface_drift_produces_diagnostic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = contract_check.prompt_evaluation_plan
+
+    def drifted_evaluation_plan(config) -> dict:
+        plan = original(config)
+        plan["runtime_hot_path_contract"] = {
+            **plan["runtime_hot_path_contract"],
+            "act_timing_repeats": 99,
+        }
+        return plan
+
+    monkeypatch.setattr(contract_check, "prompt_evaluation_plan", drifted_evaluation_plan)
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG)
+
+    assert "RUNTIME_HOT_PATH_CONTRACT_SURFACE_DRIFT" in _codes(report)
+    assert report_exit_code(report) == 1
+
+
 def test_prompt_token_source_drift_produces_diagnostic(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

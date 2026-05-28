@@ -2,11 +2,11 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 1 - Candidate-Visible Runtime Hot-Path Contract
+**Current Phase:** Phase 2 - TS1 Neural Implementation Guide And Scaffold Contract
 
 **Status:** pending
 
-**Next Phase:** Phase 2 - TS1 Neural Implementation Guide And Scaffold Contract
+**Next Phase:** Phase 3 - Producer-Side Static And Pre-Handoff Validation
 
 **Approval Gate:** Human review of the Phase 1 contract fields, validator
 boundary, and OpenCode/NAT visibility boundary before introducing any new
@@ -208,7 +208,7 @@ evidence with CPU-only evidence for GPU-sensitive claims.
 semantics into every producer-visible contract that can generate or validate a
 TS1 neural candidate.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 

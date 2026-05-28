@@ -38,6 +38,8 @@ from .constants import (
     OPENCODE_SESSION_OUTPUT_PATH,
     OPENCODE_STDERR_PATH,
     OPENCODE_TASK_PACKET_PATH,
+    RUNTIME_HOT_PATH_CONTRACT_FIELD,
+    RUNTIME_HOT_PATH_REQUIRED_FIELDS,
 )
 from .models import (
     CandidateImplementationProvenance,
@@ -49,8 +51,10 @@ from .models import (
     OpenCodeJobManifest,
     OpenCodeRunRecord,
     OpenCodeRunStatus,
+    RuntimeHotPathContract,
 )
 from .opencode_contract import (
+    evaluation_plan_requires_runtime_hot_path_contract,
     forbidden_opencode_prompt_path_references,
     missing_opencode_prompt_contract_tokens,
 )
@@ -306,7 +310,12 @@ def run_opencode_harness(
             workspace_path,
             config,
         )
-        _validate_prompt_text_contract(prompt_text)
+        _validate_prompt_text_contract(
+            prompt_text,
+            require_runtime_hot_path=evaluation_plan_requires_runtime_hot_path_contract(
+                task_packet.evaluation_plan
+            ),
+        )
         env, credential_values = _build_opencode_env(
             config,
             run_dir,
@@ -581,8 +590,15 @@ def opencode_command_template_hash(config: OpenCodeHarnessConfig | None = None) 
     return _sha256_text(json.dumps(template, separators=(",", ":"), sort_keys=True))
 
 
-def _validate_prompt_text_contract(prompt_text: str) -> None:
-    missing = missing_opencode_prompt_contract_tokens(prompt_text)
+def _validate_prompt_text_contract(
+    prompt_text: str,
+    *,
+    require_runtime_hot_path: bool,
+) -> None:
+    missing = missing_opencode_prompt_contract_tokens(
+        prompt_text,
+        require_runtime_hot_path=require_runtime_hot_path,
+    )
     if missing:
         raise OpenCodeHarnessError(
             category="static_check_failed",
@@ -736,6 +752,7 @@ def _validate_task_packet_context_contracts(task_packet: CodingTaskPacket) -> No
             category="memory_budget_exceeded",
             reason="CodingTaskPacket JSON exceeds the configured byte budget",
         )
+    _validate_task_packet_runtime_hot_path_contract(task_packet)
     _validate_contract_ref(
         task_packet,
         "candidate_api_contract",
@@ -886,6 +903,39 @@ def _validate_task_packet_candidate_contract(task_packet: CodingTaskPacket) -> N
             reason=(
                 "CodingTaskPacket candidate_metadata_template does not match "
                 f"the discovery candidate contract: {_validation_summary(exc)}"
+            ),
+        ) from exc
+
+
+def _validate_task_packet_runtime_hot_path_contract(task_packet: CodingTaskPacket) -> None:
+    if not evaluation_plan_requires_runtime_hot_path_contract(task_packet.evaluation_plan):
+        return
+    evaluation_contract = task_packet.evaluation_plan.get(RUNTIME_HOT_PATH_CONTRACT_FIELD)
+    if not isinstance(evaluation_contract, Mapping):
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket evaluation_plan must include "
+                f"{RUNTIME_HOT_PATH_CONTRACT_FIELD}"
+            ),
+        )
+    missing = sorted(set(RUNTIME_HOT_PATH_REQUIRED_FIELDS) - set(evaluation_contract))
+    if missing:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket runtime hot-path contract is missing field(s): "
+                f"{missing}"
+            ),
+        )
+    try:
+        RuntimeHotPathContract.model_validate(evaluation_contract)
+    except ValidationError as exc:
+        raise OpenCodeHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket runtime hot-path contract is invalid: "
+                f"{_validation_summary(exc)}"
             ),
         ) from exc
 
