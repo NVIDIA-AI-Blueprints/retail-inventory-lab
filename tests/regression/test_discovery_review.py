@@ -606,10 +606,12 @@ class CandidatePolicy:
     assert {finding.category for finding in result.findings} == {
         "invalid_interface",
         "semantic_drift",
+        "static_check_failed",
     }
     assert "observation data" in result.failure_reason()
     assert "torch.nn.Module" in result.failure_reason()
     assert "constant-zero behavior" in result.failure_reason()
+    assert "static tensor factory inside act()" in result.failure_reason()
 
 
 def test_static_scan_allows_explicit_action_scale_probe_template(tmp_path: Path) -> None:

@@ -1,4 +1,5 @@
 import re
+import runpy
 import shlex
 from pathlib import Path
 
@@ -34,6 +35,13 @@ WORKFLOW_SKILLS = {
 
 def _text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
+
+
+def _doc_check_targeted_workflow_validation_command() -> str:
+    namespace = runpy.run_path(str(REPO_ROOT / "scripts" / "check_discovery_docs.py"))
+    command = namespace["TARGETED_WORKFLOW_VALIDATION_COMMAND"]
+    assert isinstance(command, str)
+    return command
 
 
 def _line_count(path: Path) -> int:
@@ -373,9 +381,11 @@ def test_phase6_operator_runbook_documents_targeted_workflow_validation() -> Non
     readme = _text(README)
     operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
     subsystem = _text(REPO_ROOT / "docs" / "algorithmic-discovery" / "discovery-subsystem.md")
-    doc_check = _text(REPO_ROOT / "scripts" / "check_discovery_docs.py")
+    doc_check_command = _doc_check_targeted_workflow_validation_command()
 
-    for text in (readme, operations, subsystem, doc_check):
+    assert doc_check_command == TARGETED_WORKFLOW_VALIDATION_COMMAND
+
+    for text in (readme, operations, subsystem):
         assert TARGETED_WORKFLOW_VALIDATION_COMMAND in text
 
     for text in (readme, operations, subsystem):

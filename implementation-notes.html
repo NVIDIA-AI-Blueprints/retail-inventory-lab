@@ -29,6 +29,37 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-28 - Full-suite contract drift fixes</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the two full-suite failures as
+            regression-test contract drift from the prior candidate-contract
+            fixes. No simulator MDP, seed, graph, cost, reward, KPI, or action
+            semantics were changed.
+          </li>
+          <li>
+            <strong>Changes:</strong> The governance docs test now validates
+            <code>scripts/check_discovery_docs.py</code>'s owned targeted
+            workflow command value instead of requiring an unwrapped duplicate
+            literal in the script source. The static-scan review test now
+            expects the independent neural hot-path
+            <code>static_check_failed</code> category and message.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Did not reintroduce the long command
+            comment that previously broke lint, and did not suppress the new
+            static-scan finding when other neural contract findings are also
+            present.
+          </li>
+          <li>
+            <strong>Validation:</strong> Re-ran the two failed tests, the docs
+            hygiene script, ruff, and a full pytest suite after the fix.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-28 - Code review fixes for candidate contracts</h2>
         <ul>
           <li>
