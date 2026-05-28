@@ -29,6 +29,104 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-28 - Deep Agents migration plan review addendum</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated complete removal of NAT and
+            OpenCode from production discovery as a final migration requirement,
+            not an open decision. Historical readers may remain only behind an
+            explicit legacy boundary.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated
+            <code>deep-agents-migration.md</code> with missed high/medium
+            blockers covering CLI/API facades, candidate workspace contracts,
+            provenance vocabulary, operator smoke scripts, Researcher UI
+            preflight/output checks, broader tests, lockfile closeout, legacy
+            artifact-reader isolation, and durable Deep Agents run state.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> No runtime code, simulator behavior,
+            evaluator behavior, seed contracts, NAT execution, OpenCode
+            execution, or dependency metadata was changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Docs-only review; read back the edited
+            migration sections and checked workspace status. No tests, live
+            agent smokes, evaluator runs, or GPU validation were run.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Use the addendum as required scope for
+            any future Deep Agents implementation phases.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-28 - Deep Agents migration plan</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the requested Deep Agents work
+            as a migration plan rather than a runtime implementation. The plan
+            requires governance approval before replacing NAT/OpenCode because
+            current docs make NAT/OpenCode production boundaries.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>deep-agents-migration.md</code> with Deep Agents findings,
+            local docs review findings, required documentation updates,
+            required architecture changes, migration phases, validation, risks,
+            and open human decisions.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept simulator, evaluator, seed,
+            artifact, GPU hot-path, NAT, and OpenCode runtime behavior
+            unchanged. The plan recommends replacing NAT first and treating
+            OpenCode replacement as a separate parity-gated candidate-harness
+            phase.
+          </li>
+          <li>
+            <strong>Validation:</strong> Docs-only planning task; no live NAT,
+            OpenCode, evaluator, Deep Agents, or GPU validation was run.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Approve a new roadmap phase before
+            implementation, then start with runtime-neutral agent contracts and
+            a low-risk Deep Agents suggest/analyze pilot.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-28 - Deep Agents discovery architecture review</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Recorded the Deep Agents review as an
+            architecture assessment, not an implementation migration. The
+            recommendation keeps NAT/OpenCode/evaluator as the production path
+            unless governance is explicitly changed.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added
+            <code>deep-agents-review.md</code> with findings from repo discovery
+            contracts and current LangChain Deep Agents documentation.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> No framework dependency, agent runtime,
+            simulator, evaluator, OpenCode harness, config, seed, or artifact
+            contract was changed. The report recommends a narrow future pilot
+            before any broader migration.
+          </li>
+          <li>
+            <strong>Validation:</strong> Review-only task; verified the report
+            content by reading it back. No live NAT, OpenCode, evaluator, or GPU
+            validation was run.
+          </li>
+          <li><strong>Follow-up:</strong> None unless a future roadmap phase approves a Deep Agents pilot.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-28 - Full-suite contract drift fixes</h2>
         <ul>
           <li>
