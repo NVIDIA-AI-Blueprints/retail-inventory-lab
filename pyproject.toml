@@ -33,6 +33,10 @@ dependencies = [
     "ray[tune]>=2.9,<2.50",
     "nvidia-nat>=1.6.0",
     "langchain-core>=1.4.0",
+    "deepagents>=0.5.2",
+    "langgraph>=1.2.2",
+    "langchain-nvidia-ai-endpoints>=1.4.0",
+    "langchain-openai>=1.2.2",
 ]
 
 [project.scripts]
