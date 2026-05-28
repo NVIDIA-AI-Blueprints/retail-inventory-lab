@@ -13,9 +13,9 @@ optimizer:
   eps: 1.0e-5
 
 training:
-  total_steps: 4976640000 #3317760000 #2654208000
+  total_steps: 5000000000 #3317760000 #2654208000
   rollout_length: 90
-  minibatch_size: 131072 #65536 #32768
+  minibatch_size: 196608 # 131072 #65536 #32768
   update_epochs: 4
   gamma: 0.997
   gae_lambda: 0.95
