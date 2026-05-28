@@ -55,6 +55,7 @@ from .models import (
     DiscoveryScore,
     FailureCategory,
     GateResult,
+    PreHandoffValidationReport,
     ReviewRecord,
     ReviewRecordStatus,
 )
@@ -839,6 +840,64 @@ def load_seed_bundle(path: Path) -> DiscoverySeedBundleConfig:
     if not isinstance(raw, dict):
         raise ValueError(f"seed bundle must be a YAML mapping: {path}")
     return DiscoverySeedBundleConfig(**raw)
+
+
+def run_pre_handoff_static_validation(
+    discovery_config_path: Path,
+    *,
+    candidate: str | Path,
+    output: Path,
+    gate_name: str | None = None,
+    report_artifact_id: str | Path = Path("implementation") / "pre_handoff_validation.json",
+) -> PreHandoffValidationReport:
+    """Run evaluator-owned static validation before generated-candidate handoff.
+
+    This path intentionally stops at static-scan semantics. It does not import
+    candidate code, launch rollout/runtime gates, rank candidates, or touch TS2
+    and promotion gates.
+    """
+
+    discovery_config = load_discovery_config(discovery_config_path)
+    selected_gate = _select_gate(discovery_config, gate_name)
+    candidate_path = Path(candidate)
+    report_artifact_path = Path(report_artifact_id)
+    scan_result = _run_static_scan(str(candidate_path), discovery_config)
+    failure_category: FailureCategory | None = None
+    failure_reason: str | None = None
+    if not scan_result.passed:
+        failure_category = (
+            scan_result.findings[0].category if scan_result.findings else "static_check_failed"
+        )
+        failure_reason = scan_result.failure_reason()
+    report = PreHandoffValidationReport(
+        status="passed" if scan_result.passed else "failed",
+        candidate_source_path=(
+            scan_result.candidate_source_path
+            if scan_result.candidate_source_path is not None
+            else str(candidate_path)
+        ),
+        owning_contract=scan_result.owning_contract,
+        gate_name=selected_gate.name,
+        gate_kind=_gate_kind(selected_gate),
+        report_artifact_id=report_artifact_path.as_posix(),
+        failure_category=failure_category,
+        failure_reason=failure_reason,
+        static_scan={
+            "status": "passed" if scan_result.passed else "failed",
+            "finding_count": len(scan_result.findings),
+            "findings": [
+                {
+                    "category": finding.category,
+                    "message": finding.message,
+                    "line": finding.line,
+                }
+                for finding in scan_result.findings
+            ],
+        },
+    )
+    report_path = output / report_artifact_path
+    _write_json(report_path, report.model_dump(mode="json"))
+    return report
 
 
 def _resolve_gate_execution_mode(
@@ -2203,15 +2262,9 @@ def _run_runtime_hot_path_gate(
     ratio_budget_exceeded = (
         gate.budget.max_act_time_ratio is not None and ratio > gate.budget.max_act_time_ratio
     )
-    if ratio_budget_exceeded and runtime_evidence["gpu_synchronization_evidence"]:
-        raise CandidateExecutionError(
-            "hidden_cpu_sync",
-            "candidate act() CUDA timing ratio "
-            f"{ratio:.3f} exceeded configured budget {gate.budget.max_act_time_ratio:.3f}",
-        )
-
     details = {
         "kind": _gate_kind(gate),
+        "offending_gate_name": gate.name,
         "seed_split": gate.seed_split,
         "num_envs": context.batch_size,
         "observation_dim": context.observation_dim,
@@ -2219,6 +2272,11 @@ def _run_runtime_hot_path_gate(
         "warmup_calls": gate.budget.act_timing_warmup,
         "measured_calls": gate.budget.act_timing_repeats,
         "timing_source": timing_source,
+        "device": context.device,
+        "candidate_latency_ms": candidate_ms,
+        "baseline_latency_ms": baseline_ms,
+        "ratio": ratio,
+        "budget": gate.budget.max_act_time_ratio,
         "candidate_act_ms": candidate_ms,
         "baseline_no_order_act_ms": baseline_ms,
         "candidate_to_baseline_ratio": ratio,
@@ -2233,6 +2291,12 @@ def _run_runtime_hot_path_gate(
         ),
         **runtime_evidence,
     }
+    if ratio_budget_exceeded and runtime_evidence["gpu_synchronization_evidence"]:
+        raise CandidateExecutionError(
+            "hidden_cpu_sync",
+            _runtime_hot_path_failure_reason(details),
+        )
+
     metrics = {
         "candidate_act_ms": candidate_ms,
         "baseline_no_order_act_ms": baseline_ms,
@@ -2248,6 +2312,21 @@ def _run_runtime_hot_path_gate(
             details=details,
         ),
         peak_memory,
+    )
+
+
+def _runtime_hot_path_failure_reason(details: dict[str, Any]) -> str:
+    return (
+        "candidate act() CUDA timing ratio exceeded configured budget; "
+        f"offending_gate_name={details['offending_gate_name']}; "
+        f"candidate_latency_ms={details['candidate_latency_ms']:.6f}; "
+        f"baseline_latency_ms={details['baseline_latency_ms']:.6f}; "
+        f"ratio={details['ratio']:.6f}; "
+        f"budget={details['budget']}; "
+        f"timing_source={details['timing_source']}; "
+        f"device={details['device']}; "
+        "gpu_synchronization_evidence="
+        f"{details['gpu_synchronization_evidence']}"
     )
 
 
@@ -3393,4 +3472,5 @@ __all__ = [
     "load_seed_bundle",
     "map_training_failure",
     "run_discover_evaluate",
+    "run_pre_handoff_static_validation",
 ]

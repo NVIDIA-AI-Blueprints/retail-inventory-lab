@@ -1195,6 +1195,60 @@ class ContractCheckReport(BaseModel):
         return self
 
 
+class PreHandoffValidationReport(BaseModel):
+    """Narrow generated-candidate validation report before review/evaluation handoff."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    validation_name: Literal["producer_pre_handoff_static_validation"] = (
+        "producer_pre_handoff_static_validation"
+    )
+    status: Literal["passed", "failed"]
+    candidate_source_path: str
+    owning_contract: str
+    gate_name: str
+    gate_kind: str
+    report_artifact_id: str = "implementation/pre_handoff_validation.json"
+    failure_category: FailureCategory | None = None
+    failure_reason: str | None = None
+    static_scan: dict[str, Any]
+    runtime_gates_launched: Literal[False] = False
+    ranking_gates_launched: Literal[False] = False
+    ts2_or_promotion_gates_launched: Literal[False] = False
+
+    @field_validator(
+        "candidate_source_path",
+        "owning_contract",
+        "gate_name",
+        "gate_kind",
+        "report_artifact_id",
+        "failure_reason",
+        mode="before",
+    )
+    @classmethod
+    def pre_handoff_text_is_redacted(cls, value: str | None) -> str | None:
+        return _redact_diagnostic_value(value)
+
+    @model_validator(mode="after")
+    def pre_handoff_fields_match_status(self) -> PreHandoffValidationReport:
+        for value in (
+            self.candidate_source_path,
+            self.owning_contract,
+            self.gate_name,
+            self.gate_kind,
+            self.report_artifact_id,
+        ):
+            _non_empty_text(value)
+        if self.status == "failed" and self.failure_category is None:
+            raise ValueError("failed pre-handoff validation requires failure_category")
+        if self.status == "passed" and self.failure_category is not None:
+            raise ValueError("passed pre-handoff validation must not include failure_category")
+        if not self.static_scan:
+            raise ValueError("static_scan must not be empty")
+        return self
+
+
 class BaselineEvidencePack(BaseModel):
     """Reproducible baseline evidence bundle for later discovery phases."""
 
@@ -2522,6 +2576,7 @@ __all__ = [
     "OpenCodeJobManifest",
     "OpenCodeRunRecord",
     "OpenCodeRunStatus",
+    "PreHandoffValidationReport",
     "PromotionEvidenceNode",
     "PromotionFinding",
     "PromotionPackageReportStatus",

@@ -10,6 +10,7 @@ import pytest
 import torch
 import yaml
 
+import inventory_lab.discovery.evaluator as evaluator_module
 from inventory_lab.config.discovery import DiscoveryCandidateConfig
 from inventory_lab.discovery.evaluator import (
     _assert_promotion_seeds_hidden,
@@ -19,6 +20,7 @@ from inventory_lab.discovery.evaluator import (
     load_discovery_config,
     load_seed_bundle,
     run_discover_evaluate,
+    run_pre_handoff_static_validation,
 )
 from inventory_lab.discovery.promotion import _promotion_gpu_runtime_probe_findings
 from inventory_lab.discovery.runtime_guard import CandidateExecutionError, candidate_runtime_guard
@@ -753,6 +755,117 @@ class CandidatePolicy:
     assert "int" in result.failure_reason()
 
 
+def test_static_scan_rejects_act_setup_loop_factory_and_transfer_patterns(
+    tmp_path: Path,
+) -> None:
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class HelperModule(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.layer = torch.nn.Linear(1, 1)
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        self.batch_size = batch_size
+        self.device = device
+
+    def act(self, observation, context):
+        layer = torch.nn.Linear(
+            observation.shape[1], context.action_dim, device=observation.device
+        )
+        helper = HelperModule()
+        for action_index in range(context.action_dim):
+            _ = action_index
+        scratch = torch.zeros(observation.shape[0], context.action_dim)
+        moved = torch.tensor([1.0, 2.0]).to(observation.device)
+        data_sized = torch.zeros(
+            observation.sum(), context.action_dim, device=observation.device
+        )
+        good = torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+        return good + scratch.to(observation.device) * 0.0 + moved.sum() * 0.0 + data_sized * 0.0
+""",
+    )
+    candidate_config = DiscoveryCandidateConfig(
+        family="direct_policy",
+        representations=["direct_policy"],
+        action_shape="(B, 37)",
+        allowed_imports=["torch"],
+        mutation_scope=["candidate_policy"],
+    )
+
+    result = scan_candidate_file(candidate, candidate_config)
+
+    assert not result.passed
+    reason = result.failure_reason()
+    assert "module or layer construction inside act()" in reason
+    assert "obvious per-batch or per-action Python loop inside act()" in reason
+    assert "tensor factory inside act() must be device-native" in reason
+    assert "CPU tensor creation followed by device transfer inside act()" in reason
+    assert "tensor factory inside act() uses a data-dependent shape" in reason
+    assert "owning_contract=" in reason
+    assert f"candidate_source_path={candidate.as_posix()}" in reason
+
+
+def test_pre_handoff_static_validation_uses_evaluator_static_gate_only(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path)
+    candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        self.device = device
+
+    def act(self, observation, context):
+        setup = torch.nn.Linear(
+            observation.shape[1], context.action_dim, device=observation.device
+        )
+        return setup(observation)
+""",
+    )
+
+    report = run_pre_handoff_static_validation(
+        config,
+        candidate=candidate,
+        output=tmp_path / "pre_handoff",
+        gate_name="tiny_invariant_rollout",
+        report_artifact_id=Path("implementation") / "pre_handoff_static_failure.json",
+    )
+
+    assert report.status == "failed"
+    assert report.gate_name == "tiny_invariant_rollout"
+    assert report.gate_kind == "tiny_invariant_rollout"
+    assert report.failure_category == "static_check_failed"
+    assert report.runtime_gates_launched is False
+    assert report.ranking_gates_launched is False
+    assert report.ts2_or_promotion_gates_launched is False
+    assert report.static_scan["finding_count"] >= 1
+    assert "owning_contract=" in (report.failure_reason or "")
+    assert "candidate_source_path=" in (report.failure_reason or "")
+    assert "999991" not in (report.failure_reason or "")
+    report_path = tmp_path / "pre_handoff" / report.report_artifact_id
+    assert report_path.exists()
+
+
 def test_shape_mismatch_fails_closed(tmp_path: Path) -> None:
     config = _discovery_config(tmp_path)
     candidate = _candidate_file(
@@ -980,9 +1093,95 @@ def test_runtime_hot_path_cpu_ratio_excess_is_diagnostic_not_rejection(
     assert result.score.status == "passed"
     gate = result.score.gates[-1]
     assert gate.details["runtime_category"] == "cpu_runtime_diagnostic"
+    assert "candidate_latency_ms" in gate.details
+    assert "baseline_latency_ms" in gate.details
+    assert "ratio" in gate.details
+    assert gate.details["budget"] == 1.0e-12
+    assert gate.details["offending_gate_name"] == "runtime_gpu_hot_path"
+    assert gate.details["device"] == "cpu"
     assert gate.details["act_time_ratio_budget_exceeded"] is True
     assert gate.details["act_time_ratio_enforced"] is False
     assert "diagnostic only" in gate.details["act_time_ratio_note"]
+
+
+def test_runtime_hot_path_ratio_failure_requires_cuda_sync_evidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _discovery_config(tmp_path)
+    raw = yaml.safe_load(config.read_text(encoding="utf-8"))
+    raw["gates"].append(
+        {
+            "name": "runtime_gpu_hot_path",
+            "kind": "runtime_gpu_hot_path",
+            "seed_split": "search",
+            "budget": {
+                "timeout_sec": 20,
+                "memory_bytes": -1,
+                "device": "cpu",
+                "num_envs": 2,
+                "episode_horizon": 2,
+                "act_timing_warmup": 1,
+                "act_timing_repeats": 2,
+                "max_act_time_ratio": 2.0,
+                "runtime_sync_policy": "cpu_diagnostic",
+            },
+        }
+    )
+    hot_path_config = _write_yaml(tmp_path / "hot_path_controlled_cuda.yaml", raw)
+
+    def fake_measure_act_latency_ms(
+        policy,
+        observation,
+        context,
+        artifact_dir,
+        *,
+        warmup,
+        repeats,
+        guard_candidate,
+    ) -> tuple[float, str]:
+        del policy, observation, context, artifact_dir, warmup, repeats
+        return (25.0 if guard_candidate else 5.0), "cuda_event"
+
+    def fake_runtime_sync_evidence(*, device, timing_source, gate) -> dict[str, object]:
+        return {
+            "runtime_sync_policy": gate.budget.runtime_sync_policy,
+            "runtime_category": "cuda_runtime_sync_probe",
+            "cuda_visible": True,
+            "gpu_synchronization_evidence": timing_source == "cuda_event",
+            "promotion_claim_gpu_evidence": timing_source == "cuda_event",
+            "cuda_evidence_note": f"controlled evidence on {device}",
+        }
+
+    monkeypatch.setattr(
+        evaluator_module,
+        "_measure_act_latency_ms",
+        fake_measure_act_latency_ms,
+    )
+    monkeypatch.setattr(
+        evaluator_module,
+        "_runtime_sync_evidence",
+        fake_runtime_sync_evidence,
+    )
+
+    result = run_discover_evaluate(
+        hot_path_config,
+        candidate=str(_zero_candidate(tmp_path)),
+        output=tmp_path / "hot_path_controlled_cuda",
+        gate_name="runtime_gpu_hot_path",
+    )
+
+    assert result.score.status == "failed"
+    assert result.score.failure_category == "hidden_cpu_sync"
+    reason = result.score.failure_reason or ""
+    assert "offending_gate_name=runtime_gpu_hot_path" in reason
+    assert "candidate_latency_ms=25.000000" in reason
+    assert "baseline_latency_ms=5.000000" in reason
+    assert "ratio=5.000000" in reason
+    assert "budget=2.0" in reason
+    assert "timing_source=cuda_event" in reason
+    assert "device=cpu" in reason
+    assert "gpu_synchronization_evidence=True" in reason
 
 
 def test_runtime_hot_path_cuda_required_blocks_cpu_only_evidence(tmp_path: Path) -> None:

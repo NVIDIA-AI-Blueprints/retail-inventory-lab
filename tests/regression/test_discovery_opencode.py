@@ -311,6 +311,87 @@ def test_opencode_prompt_rejects_repo_local_skill_path(tmp_path: Path, monkeypat
     assert result.accepted_artifact_dir is None
 
 
+def test_opencode_preflight_rejects_hot_path_loop_factory_and_transfer(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("inf_key", "fake-token")
+    config = _opencode_discovery_config(tmp_path)
+    run_dir, task_packet = _task_packet(tmp_path, config)
+    metadata = _candidate_metadata(task_packet)
+    runner = _FakeOpenCodeRunner(
+        writes={
+            "candidate.py": (
+                f"CANDIDATE_METADATA = {metadata!r}\n\n"
+                "import torch\n\n"
+                "class CandidatePolicy:\n"
+                "    family = 'direct_policy'\n\n"
+                "    def reset(self, *, batch_size, device):\n"
+                "        self.batch_size = batch_size\n"
+                "        self.device = device\n\n"
+                "    def act(self, observation, context):\n"
+                "        for action_index in range(context.action_dim):\n"
+                "            _ = action_index\n"
+                "        weights = torch.tensor([1.0, 2.0]).to(observation.device)\n"
+                "        bad = torch.zeros(observation.shape[0], context.action_dim)\n"
+                "        return torch.zeros(\n"
+                "            observation.shape[0], context.action_dim,\n"
+                "            dtype=torch.float32, device=observation.device\n"
+                "        ) + bad.to(observation.device) * 0.0 + weights.sum() * 0.0\n"
+            ),
+            "candidate_metadata.json": json.dumps(metadata, indent=2, sort_keys=True) + "\n",
+        }
+    )
+    manifest = _manifest(run_dir, task_packet)
+
+    result = run_opencode_harness(
+        manifest=manifest,
+        task_packet=task_packet,
+        prompt_text=(
+            "Implement `candidate.py` and `candidate_metadata.json` using "
+            "`task_packet.json` and `candidate_metadata_template.json`. Define "
+            "`CandidatePolicy` and `CANDIDATE_METADATA`. Implement "
+            "`reset(*, batch_size: int, device: str)` and "
+            "`act(observation, context)`. Populate every field listed by "
+            "`expected_outputs.required_metadata_fields`. Use `context.action_dim` "
+            "as the action-width source of truth. The observation is a flat "
+            "2-D torch.Tensor. "
+            "runtime_gpu_hot_path budget from validated "
+            "DiscoveryConfig.runtime_gpu_hot_path.budget: max_act_time_ratio=17.5, "
+            "act_timing_warmup=2, act_timing_repeats=4, "
+            "runtime_sync_policy=cpu_diagnostic. CUDA-visible timing uses "
+            "cuda_event and gpu_synchronization_evidence=true; CPU timing is "
+            "diagnostic only and records cpu_runtime_diagnostic. "
+            "If the metadata template names a neural policy-search representation, "
+            "use a torch.nn.Module-backed policy. ts1_neural_implementation_contract "
+            "covers centralized_mlp, decentralized_mlp, and gnn_policy. Neural "
+            "implementations must use observation values, derive output shape "
+            "(B, |F|) from context.action_dim, leave evaluator-owned action decoding "
+            "to the evaluator, use a vectorized device-native act, keep setup "
+            "outside rollout-facing act, be module-backed, and use no action-scale "
+            "probes. Do not use .cpu(), .numpy(), .item(), tolist(), tensor "
+            "truthiness, tensor-to-Python conversion, per-environment Python loops, "
+            "filesystem, network, subprocess, or agent calls in act()."
+        ),
+        hidden_seed_ids=[999_991, 999_992],
+        repo_root=tmp_path,
+        runtime_config=OpenCodeHarnessConfig(opencode_executable="fake-opencode"),
+        runner=runner,
+        manifest_path=run_dir / "opencode" / "jobs" / f"{manifest.manifest_id}.json",
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "static_check_failed"
+    reason = result.run_record.failure_reason or ""
+    assert "per-batch or per-action Python loop inside act()" in reason
+    assert "tensor factory inside act() must be device-native" in reason
+    assert "CPU tensor creation followed by device transfer inside act()" in reason
+    assert "owning_contract=" in reason
+    assert "candidate_source_path=" in reason
+    assert "999991" not in reason
+    assert result.accepted_artifact_dir is None
+
+
 def _opencode_discovery_config(tmp_path: Path) -> Path:
     search = _seed_bundle(tmp_path, name="search_test", split="search", visible=True, seeds=[11])
     validation = _seed_bundle(

@@ -203,9 +203,20 @@ def test_discover_implement_candidate_runs_handoff_end_to_end(tmp_path: Path) ->
     assert result.evaluation_result.score.status == "passed"
     assert result.candidate_path is not None
     assert result.candidate_path.exists()
+    assert result.pre_handoff_validation is not None
+    assert result.pre_handoff_validation.status == "passed"
+    assert result.pre_handoff_validation.runtime_gates_launched is False
+    assert result.pre_handoff_validation.ranking_gates_launched is False
+    assert result.pre_handoff_validation.ts2_or_promotion_gates_launched is False
+    assert (run_dir / result.pre_handoff_validation.report_artifact_id).exists()
 
     handoff = json.loads(result.handoff_path.read_text(encoding="utf-8"))
     assert handoff["opencode"]["status"] == "succeeded"
+    assert handoff["pre_handoff_validation"]["status"] == "passed"
+    assert handoff["pre_handoff_validation"]["path"].endswith(
+        f"pre_handoff_validation_{bundle.task_packet.task_packet_id}.json"
+    )
+    assert handoff["pre_handoff_validation"]["runtime_gates_launched"] is False
     assert handoff["review"]["status"] == "accepted"
     assert handoff["evaluation"]["status"] == "passed"
     assert handoff["review"]["command"][1] == "discover-review"
@@ -302,6 +313,7 @@ def test_discover_implement_candidate_rejects_task_packet_metadata_drift_before_
     assert result.evaluation_result is None
     handoff = json.loads(result.handoff_path.read_text(encoding="utf-8"))
     assert handoff["opencode"]["status"] == "rejected"
+    assert handoff["pre_handoff_validation"]["status"] == "skipped"
     assert handoff["review"]["status"] == "skipped"
     assert handoff["evaluation"]["status"] == "skipped"
     assert handoff["evaluation"]["failure_reason"] == "opencode_harness_not_succeeded"
@@ -332,6 +344,7 @@ def test_discover_implement_candidate_skips_review_when_opencode_generates_no_co
 
     handoff = json.loads(result.handoff_path.read_text(encoding="utf-8"))
     assert handoff["opencode"]["status"] == "rejected"
+    assert handoff["pre_handoff_validation"]["status"] == "skipped"
     assert handoff["review"]["status"] == "skipped"
     assert handoff["evaluation"]["status"] == "skipped"
     assert handoff["evaluation"]["failure_reason"] == "opencode_harness_not_succeeded"

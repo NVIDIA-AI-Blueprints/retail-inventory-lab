@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 3 - Producer-Side Static And Pre-Handoff Validation
+**Current Phase:** Phase 4 - Repair Diagnostics, Mechanism Review, And Evidence Curation
 
 **Status:** pending
 
-**Next Phase:** Phase 4 - Repair Diagnostics, Mechanism Review, And Evidence Curation
+**Next Phase:** Phase 5 - Regression Suite And CUDA Evidence Gate
 
 **Approval Gate:** Approved for parent `implement-whole-plan` coordinator to
-start Phase 3.
+start Phase 4.
 
 This roadmap starts after the completed 2026-05-28 contract skills review in
 `contract-skills-review.md`. The completed audit work from the previous plan is
@@ -387,7 +387,7 @@ git diff --check -- docs/algorithmic-discovery/discovery-subsystem.md src/invent
 **Goal:** Catch common GPU hot-path violations before generated candidates
 block longer discovery runs or reach promotion-grade evaluator gates.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 
