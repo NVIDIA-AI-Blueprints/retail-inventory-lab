@@ -62,9 +62,9 @@ outcomes, not command defects. Launch `terminal-error-fix` only for actual
 command, schema, producer/consumer, artifact-contract, environment, or
 redaction defects.
 
-The current workflow depends on the Phase 1 artifact-backed 10-NN count, the
-Phase 2 `discover-ts2-pass-through` resolver, and the Phase 3
-`discover-final-report` command/schema. If any of those contracts is absent or
+The current workflow depends on the artifact-backed 10-NN count, the
+`discover-ts2-pass-through` resolver, and the `discover-final-report`
+command/schema. If any of those contracts is absent or
 malformed in the checked-out code, this skill must stop as
 `blocked_artifact_contract` after command execution rather than declaring
 success from zero exit codes alone.
@@ -575,8 +575,8 @@ or if the only skipped steps were optional one-candidate promotion steps covered
 by `optional_promotion_path_unavailable`, verify the final findings report
 contract before going to Step 6:
 
-1. Locate the final report artifact recorded by the README workflow or, after
-   Phase 3, by the report-generation command output. It must be under the
+1. Locate the final report artifact recorded by the README workflow or by the
+   report-generation command output. It must be under the
    resolved run directory or another documented discovery artifact root.
 2. Load `final_findings_report.json` and confirm it contains a result
    classification, 10-NN TS1 study status, TS2 pass-through status for every

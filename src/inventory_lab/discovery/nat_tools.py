@@ -704,7 +704,11 @@ class NatCodingTaskPacketProposal(BaseModel):
         )
     )
     candidate_metadata_template: dict[str, Any] = Field(
-        description="Required candidate metadata fields and template values."
+        description=(
+            "Required candidate metadata fields and template values, including "
+            "config-sourced preflight_budget and execution_budget gate contracts "
+            "when present."
+        )
     )
     expected_outputs: dict[str, Any] = Field(
         description="Expected candidate workspace outputs (files, metadata, logs)."

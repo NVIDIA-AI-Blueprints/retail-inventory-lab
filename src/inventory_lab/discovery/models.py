@@ -431,6 +431,20 @@ class CandidateBudgets(BaseModel):
     device: str | None = None
 
 
+class CandidateGateBudget(BaseModel):
+    """Candidate-visible budget for one evaluator gate contract."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    gate_name: str
+    gate_kind: str
+    seed_split: str
+    timeout_sec: int
+    memory_bytes: int
+    device: str | None = None
+    device_source: str | None = None
+
+
 class RuntimeHotPathContract(BaseModel):
     """Candidate-visible runtime hot-path budget sourced from ``DiscoveryConfig``."""
 
@@ -780,6 +794,8 @@ class CandidateMetadata(BaseModel):
     mutation_scope: list[str] = Field(default_factory=list)
     device: str
     budgets: CandidateBudgets
+    preflight_budget: CandidateGateBudget | None = None
+    execution_budget: CandidateGateBudget | None = None
     action_format: Literal["simulator_action", "raw_representation"] = "simulator_action"
     implementation_mechanism: str = "manual_candidate"
     training_config: dict[str, Any] | None = None
@@ -2652,6 +2668,7 @@ __all__ = [
     "BaselineComparison",
     "BaselineEvidencePack",
     "CandidateBudgets",
+    "CandidateGateBudget",
     "CandidateHashes",
     "CandidateImplementationProvenance",
     "CandidateLineage",

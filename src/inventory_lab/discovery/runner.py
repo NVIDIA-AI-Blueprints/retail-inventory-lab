@@ -86,6 +86,7 @@ from .models import (
     contract_diagnostic,
 )
 from .nat_runner import NatWorkflowExecutorProtocol
+from .prompts import candidate_execution_budget, candidate_preflight_budget
 from .representations import SMOKE_ONLY_REPRESENTATIONS
 from .reproducibility import (
     build_gate_catalog,
@@ -433,7 +434,7 @@ class NNCandidateArtifactEvidence(BaseModel):
 
 
 class NNStudyProgress(BaseModel):
-    """Persisted progress toward the Phase 1 ten-NN TS1 target."""
+    """Persisted progress toward the artifact-backed 10-NN TS1 target."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -1193,6 +1194,12 @@ class StubMutationEngine:
             "mutation_scope": discovery_config.candidate.mutation_scope,
             "device": _candidate_expected_device(discovery_config),
             "budgets": _candidate_budget_declaration(discovery_config),
+            "preflight_budget": candidate_preflight_budget(discovery_config).model_dump(
+                mode="json"
+            ),
+            "execution_budget": candidate_execution_budget(discovery_config).model_dump(
+                mode="json"
+            ),
             "idea_ids": idea_ids or [],
             "selector_decision_id": selector_decision_id,
             "combination_plan_id": combination_plan_id,
@@ -3234,11 +3241,7 @@ def _write_runner_exception_artifacts(
         mdp_declaration={},
         allowed_imports=list(discovery_config.candidate.allowed_imports),
         mutation_scope=list(discovery_config.candidate.mutation_scope),
-        budgets=CandidateBudgets(
-            timeout_sec=_candidate_budget_gate(discovery_config).budget.timeout_sec,
-            memory_bytes=_candidate_budget_gate(discovery_config).budget.memory_bytes,
-            device=_candidate_expected_device(discovery_config),
-        ),
+        budgets=CandidateBudgets(**_candidate_budget_declaration(discovery_config)),
         expected_device=_candidate_expected_device(discovery_config),
         idea_ids=list(node.idea_ids),
         selector_decision_id=node.selector_decision_id,
@@ -3731,7 +3734,7 @@ def build_nn_study_progress(
     *,
     run_dir: Path,
 ) -> NNStudyProgress:
-    """Classify persisted artifacts against the Phase 1 ten-NN TS1 contract."""
+    """Classify persisted artifacts against the artifact-backed 10-NN TS1 contract."""
     target = discovery_config.workflow.target_nn_candidates
     candidates = [
         _nn_candidate_artifact_evidence(node, run_dir=run_dir)
@@ -4566,23 +4569,22 @@ def _candidate_mdp_declaration() -> dict[str, Any]:
 
 
 def _candidate_expected_device(discovery_config: DiscoveryConfig) -> str:
-    return _candidate_budget_gate(discovery_config).budget.device
+    budget = candidate_execution_budget(discovery_config)
+    if budget.device is None:
+        raise ValueError(
+            "candidate execution budget must resolve a literal device before "
+            "runner candidates can be rendered"
+        )
+    return budget.device
 
 
 def _candidate_budget_declaration(discovery_config: DiscoveryConfig) -> dict[str, Any]:
-    budget = _candidate_budget_gate(discovery_config).budget
+    budget = candidate_execution_budget(discovery_config)
     return {
         "timeout_sec": budget.timeout_sec,
         "memory_bytes": budget.memory_bytes,
         "device": budget.device,
     }
-
-
-def _candidate_budget_gate(discovery_config: DiscoveryConfig) -> Any:
-    for gate in discovery_config.gates:
-        if (gate.kind or gate.name) != "static_scan":
-            return gate
-    return discovery_config.gates[0]
 
 
 def _render_candidate_source(*, metadata: dict[str, Any], action_value: float) -> str:

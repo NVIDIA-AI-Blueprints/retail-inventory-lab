@@ -632,6 +632,15 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
     assert generated
     assert {node.policy_search_representation for node in generated} == {"action_scale_probe"}
     assert {node.implementation_mechanism for node in generated} == {"action_scale_probe"}
+    generated_metadata = _candidate_metadata(generated[0].candidate_ref)
+    assert generated_metadata["preflight_budget"]["gate_name"] == "static_scan"
+    assert generated_metadata["execution_budget"]["gate_name"] == "tiny_invariant_rollout"
+    assert generated_metadata["device"] == generated_metadata["execution_budget"]["device"]
+    assert generated_metadata["budgets"] == {
+        "timeout_sec": generated_metadata["execution_budget"]["timeout_sec"],
+        "memory_bytes": generated_metadata["execution_budget"]["memory_bytes"],
+        "device": generated_metadata["execution_budget"]["device"],
+    }
 
     journal_events = [
         json.loads(line)["event_type"]

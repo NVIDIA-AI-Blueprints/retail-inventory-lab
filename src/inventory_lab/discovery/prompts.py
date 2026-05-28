@@ -34,6 +34,7 @@ from .constants import (
 )
 from .models import (
     BaselineEvidencePack,
+    CandidateGateBudget,
     DiscoveryContextBudgetReport,
     IdeaRecord,
     RuntimeHotPathContract,
@@ -667,6 +668,8 @@ def candidate_metadata_template(
         "mutation_scope": list(discovery_config.candidate.mutation_scope),
         "device": _candidate_expected_device(discovery_config),
         "budgets": _candidate_budget_declaration(discovery_config),
+        "preflight_budget": candidate_preflight_budget(discovery_config).model_dump(mode="json"),
+        "execution_budget": candidate_execution_budget(discovery_config).model_dump(mode="json"),
         "action_format": action_format,
     }
     if representation in NEURAL_POLICY_REPRESENTATIONS:
@@ -1178,24 +1181,67 @@ def _combined_hypothesis(ideas: Sequence[IdeaRecord]) -> str:
     )
 
 
+def candidate_preflight_budget(discovery_config: DiscoveryConfig) -> CandidateGateBudget:
+    """Return the candidate-visible static/preflight budget contract."""
+    return _candidate_gate_budget(_candidate_preflight_budget_gate(discovery_config))
+
+
+def candidate_execution_budget(discovery_config: DiscoveryConfig) -> CandidateGateBudget:
+    """Return the first candidate-visible execution budget contract."""
+    return _candidate_gate_budget(_candidate_execution_budget_gate(discovery_config))
+
+
 def _candidate_expected_device(discovery_config: DiscoveryConfig) -> str:
-    for gate in discovery_config.gates:
-        if gate.seed_split in discovery_config.seeds.candidate_visible_splits:
-            return gate.budget.device
-    return discovery_config.gates[0].budget.device
+    budget = candidate_execution_budget(discovery_config)
+    if budget.device is None:
+        raise ValueError(
+            "candidate execution budget must resolve a literal device before "
+            "candidate-visible metadata can be rendered"
+        )
+    return budget.device
 
 
 def _candidate_budget_declaration(discovery_config: DiscoveryConfig) -> dict[str, Any]:
-    gate = discovery_config.gates[0]
-    for candidate_gate in discovery_config.gates:
-        if candidate_gate.seed_split in discovery_config.seeds.candidate_visible_splits:
-            gate = candidate_gate
-            break
+    budget = candidate_execution_budget(discovery_config)
     return {
-        "timeout_sec": gate.budget.timeout_sec,
-        "memory_bytes": gate.budget.memory_bytes,
-        "device": gate.budget.device,
+        "timeout_sec": budget.timeout_sec,
+        "memory_bytes": budget.memory_bytes,
+        "device": budget.device,
     }
+
+
+def _candidate_preflight_budget_gate(discovery_config: DiscoveryConfig) -> Any:
+    for gate in discovery_config.gates:
+        if gate.seed_split in discovery_config.seeds.candidate_visible_splits:
+            return gate
+    return discovery_config.gates[0]
+
+
+def _candidate_execution_budget_gate(discovery_config: DiscoveryConfig) -> Any:
+    visible_splits = set(discovery_config.seeds.candidate_visible_splits)
+    for gate in discovery_config.gates:
+        if gate.seed_split in visible_splits and _gate_kind(gate) != "static_scan":
+            return gate
+    for gate in discovery_config.gates:
+        if _gate_kind(gate) != "static_scan":
+            return gate
+    return _candidate_preflight_budget_gate(discovery_config)
+
+
+def _candidate_gate_budget(gate: Any) -> CandidateGateBudget:
+    return CandidateGateBudget(
+        gate_name=gate.name,
+        gate_kind=_gate_kind(gate),
+        seed_split=gate.seed_split,
+        timeout_sec=gate.budget.timeout_sec,
+        memory_bytes=gate.budget.memory_bytes,
+        device=gate.budget.device,
+        device_source=gate.budget.device_source,
+    )
+
+
+def _gate_kind(gate: Any) -> str:
+    return gate.kind or gate.name
 
 
 def _assert_text_has_no_hidden_seed_leaks(
@@ -1216,7 +1262,9 @@ __all__ = [
     "CodingPromptArtifact",
     "build_coding_prompt_artifact",
     "candidate_api_contract",
+    "candidate_execution_budget",
     "candidate_metadata_template",
+    "candidate_preflight_budget",
     "governance_constraints",
     "prompt_contract_refs",
     "prompt_evaluation_plan",

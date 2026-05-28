@@ -1449,6 +1449,8 @@ def _validate_candidate_metadata_matches_task_packet(
         "mutation_scope",
         "device",
         "budgets",
+        "preflight_budget",
+        "execution_budget",
         "task_packet_id",
         "idea_ids",
         "selector_decision_id",
@@ -1467,7 +1469,7 @@ def _validate_candidate_metadata_matches_task_packet(
                 "candidate_metadata.json changed task-packet-owned contract field(s): "
                 f"{mismatches}. OpenCode must preserve candidate_metadata_template "
                 "for representation, action format, mechanism, lineage, imports, "
-                "mutation scope, device, and budgets."
+                "mutation scope, device, and preflight/execution budgets."
             ),
         )
 

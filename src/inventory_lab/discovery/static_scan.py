@@ -1,8 +1,9 @@
 """Static checks for discovery candidate modules.
 
-Phase 1 scans are intentionally conservative. They reject candidate code before
-import when it asks for forbidden imports, filesystem/process/network surfaces,
-or known host-device synchronization APIs in rollout-facing code.
+Candidate static scans are intentionally conservative. They reject candidate
+code before import when it asks for forbidden imports,
+filesystem/process/network surfaces, or known host-device synchronization APIs
+in rollout-facing code.
 """
 
 from __future__ import annotations
@@ -165,7 +166,7 @@ def scan_candidate_file(
     path: Path,
     candidate_config: DiscoveryCandidateConfig,
 ) -> StaticScanResult:
-    """Scan candidate source for Phase 1 import/API violations."""
+    """Scan candidate source for candidate-local import/API violations."""
     try:
         source = path.read_text(encoding="utf-8")
     except OSError as exc:
@@ -258,7 +259,7 @@ def scan_candidate_file(
             continue
 
     _check_tensor_truthiness(tree, tensor_context, findings)
-    _check_act_hot_path_contract(tree, tensor_context, findings)
+    _check_act_hot_path_contract(tree, metadata, tensor_context, findings)
 
     return StaticScanResult(
         passed=not findings,
@@ -401,6 +402,18 @@ def _candidate_metadata_from_tree(tree: ast.AST) -> dict[str, Any]:
         if isinstance(value, dict):
             return value
     return {}
+
+
+def _candidate_metadata_is_neural(metadata: dict[str, Any]) -> bool:
+    if not metadata:
+        return False
+    representation = str(metadata.get("representation", "direct_policy"))
+    policy_search_representation = str(metadata.get("policy_search_representation", representation))
+    implementation_mechanism = str(metadata.get("implementation_mechanism", "manual_candidate"))
+    return (
+        policy_search_representation in NEURAL_POLICY_REPRESENTATIONS
+        and implementation_mechanism in NEURAL_IMPLEMENTATION_MECHANISMS
+    )
 
 
 def _check_representation_contract(
@@ -677,18 +690,25 @@ def _check_neural_setup_outside_act(
 
 def _check_act_hot_path_contract(
     tree: ast.AST,
+    metadata: dict[str, Any],
     tensor_context: _TensorContext,
     findings: list[StaticFinding],
 ) -> None:
     """Reject deterministic setup and transfer patterns inside ``act``."""
 
     module_class_names = _collect_module_class_names(tree)
+    metadata_is_neural = _candidate_metadata_is_neural(metadata)
     for act in _act_functions(tree):
         cpu_factory_names = _cpu_factory_assignments(act, tensor_context)
         for node in ast.walk(act):
             if isinstance(node, ast.Call):
                 _check_module_construction_in_act(node, module_class_names, findings)
-                _check_tensor_factory_in_act(node, tensor_context, findings)
+                _check_tensor_factory_in_act(
+                    node,
+                    tensor_context,
+                    findings,
+                    metadata_is_neural=metadata_is_neural,
+                )
                 _check_cpu_transfer_in_act(node, tensor_context, cpu_factory_names, findings)
             elif isinstance(node, ast.For):
                 _check_loop_in_act(node, tensor_context, findings)
@@ -824,11 +844,26 @@ def _check_tensor_factory_in_act(
     node: ast.Call,
     tensor_context: _TensorContext,
     findings: list[StaticFinding],
+    *,
+    metadata_is_neural: bool,
 ) -> None:
     factory_name = _tensor_factory_call_name(node, tensor_context)
     if factory_name is None:
         return
     if factory_name.endswith("_like"):
+        return
+    if metadata_is_neural:
+        findings.append(
+            StaticFinding(
+                category="static_check_failed",
+                message=(
+                    "static tensor factory inside act() violates the "
+                    f"{_ACT_HOT_PATH_OWNING_CONTRACT}; create reusable masks, "
+                    "offsets, and shape buffers in reset()"
+                ),
+                line=getattr(node, "lineno", None),
+            )
+        )
         return
 
     device_arg = _factory_device_arg(node)

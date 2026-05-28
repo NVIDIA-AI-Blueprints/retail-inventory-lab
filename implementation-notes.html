@@ -29,6 +29,37 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-28 - Code review fixes for candidate contracts</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated <code>PLAN.md</code> as
+            roadmap context because it has no active phase. No simulator MDP,
+            action decoding, cost, reward, KPI, seed, or graph semantics were
+            changed.
+          </li>
+          <li>
+            <strong>Changes:</strong> Neural candidate static scan now rejects
+            reusable tensor factories inside rollout-facing <code>act()</code>.
+            Candidate metadata now carries typed preflight and execution budget
+            contracts, with legacy <code>device</code> and <code>budgets</code>
+            derived from the execution budget.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept <code>*_like</code> factories
+            allowed because they derive shape and device from existing tensors;
+            non-<code>*_like</code> factories in neural <code>act()</code> must
+            be moved out of the hot path or removed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted static-scan, generated
+            candidate, task-packet, runner, NAT schema, docs, lint, collection,
+            and touched-area regression checks were run during closeout.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-28 - Coding task packet agent Super routing</h2>
         <ul>
           <li>

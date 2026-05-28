@@ -1225,6 +1225,8 @@ def test_nat_task_packet_input_schema_exposes_proposal_contract() -> None:
     assert "act_timing_warmup" in serialized_schema
     assert "act_timing_repeats" in serialized_schema
     assert "runtime_sync_policy" in serialized_schema
+    assert "preflight_budget" in serialized_schema
+    assert "execution_budget" in serialized_schema
     assert "cpu_runtime_diagnostic" in serialized_schema
     assert "gpu_synchronization_evidence" in serialized_schema
     assert ".cursor/skills" not in serialized_schema

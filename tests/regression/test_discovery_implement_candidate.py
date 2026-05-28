@@ -717,10 +717,5 @@ def _neural_candidate_source(metadata: dict[str, Any]) -> str:
         "    def act(self, observation, context):\n"
         "        features = observation[:, :4]\n"
         "        base_score = self.encoder(features)\n"
-        "        offsets = torch.arange(\n"
-        "            context.action_dim,\n"
-        "            dtype=observation.dtype,\n"
-        "            device=observation.device,\n"
-        "        ).reshape(1, context.action_dim)\n"
-        "        return base_score.expand(-1, context.action_dim) + offsets * 0.0\n"
+        "        return base_score.expand(-1, context.action_dim)\n"
     )

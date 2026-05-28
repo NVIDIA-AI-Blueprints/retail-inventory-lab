@@ -892,7 +892,7 @@ Pinned TS1 dimensions from current configs:
 - `obs_dim=3361` for the default observation config without action mask
 - candidate action shape `(B, 375)`
 
-Phase 1 default evaluator budgets:
+Default TS1 evaluator budgets:
 
 | Gate split | Seed bundle | Default budget | Determinism |
 |------------|-------------|----------------|-------------|

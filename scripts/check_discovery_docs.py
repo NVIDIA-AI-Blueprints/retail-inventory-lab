@@ -23,8 +23,8 @@ TARGETED_WORKFLOW_VALIDATION_COMMAND = (
     "tests/regression/test_discovery_implement_candidate.py::"
     "test_fixture_opencode_runtime_ratio_failure_writes_repair_context -q"
 )
-# Expanded command kept for docs drift tests:
-# uv run python -m pytest tests/regression/test_discovery_implement_candidate.py::test_fixture_opencode_neural_candidate_reaches_runtime_hot_path_gate tests/regression/test_discovery_implement_candidate.py::test_fixture_opencode_runtime_ratio_failure_writes_repair_context -q
+# Docs drift checks should use TARGETED_WORKFLOW_VALIDATION_COMMAND above as
+# the single source for the expanded targeted workflow command.
 
 REQUIRED_PATHS = [
     "PLAN.md",
@@ -158,7 +158,7 @@ REQUIRED_TOKENS = {
         "## Execution Isolation",
         "### Common Random Numbers",
         "## Revised 10-NN Study Contract",
-        "Phase 1 default evaluator budgets",
+        "Default TS1 evaluator budgets",
         "targets exactly 10 completed",
         "TS2 pass-through applies to every TS1-passing NN candidate",
         "final findings report",

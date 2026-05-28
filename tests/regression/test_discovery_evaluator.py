@@ -1062,6 +1062,74 @@ class CandidatePolicy:
     assert f"candidate_source_path={candidate.as_posix()}" in reason
 
 
+def test_static_scan_rejects_neural_tensor_factories_inside_act(
+    tmp_path: Path,
+) -> None:
+    candidate_config = _neural_candidate_config()
+    factories = {
+        "arange": (
+            "scratch = torch.arange(\n"
+            "            context.action_dim,\n"
+            "            dtype=observation.dtype,\n"
+            "            device=observation.device,\n"
+            "        ).reshape(1, context.action_dim)"
+        ),
+        "zeros": (
+            "scratch = torch.zeros(\n"
+            "            1,\n"
+            "            context.action_dim,\n"
+            "            dtype=observation.dtype,\n"
+            "            device=observation.device,\n"
+            "        )"
+        ),
+        "full": (
+            "scratch = torch.full(\n"
+            "            (1, context.action_dim),\n"
+            "            0.0,\n"
+            "            dtype=observation.dtype,\n"
+            "            device=observation.device,\n"
+            "        )"
+        ),
+    }
+
+    for factory_name, factory_source in factories.items():
+        candidate = _candidate_file(
+            tmp_path,
+            f"""
+import torch
+
+
+class CandidatePolicy(torch.nn.Module):
+    family = "direct_policy"
+
+    def __init__(self):
+        super().__init__()
+        self.encoder = torch.nn.Sequential(
+            torch.nn.Linear(4, 8),
+            torch.nn.Tanh(),
+            torch.nn.Linear(8, 1),
+        )
+
+    def reset(self, *, batch_size, device):
+        del batch_size
+        self.to(device)
+
+    def act(self, observation, context):
+        features = observation[:, :4]
+        base_score = self.encoder(features)
+        {factory_source}
+        return base_score.expand(-1, context.action_dim) + scratch * 0.0
+""",
+            metadata=_neural_candidate_metadata(),
+        )
+
+        result = scan_candidate_file(candidate, candidate_config)
+
+        assert not result.passed, factory_name
+        assert "static tensor factory inside act()" in result.failure_reason()
+        assert "runtime_gpu_hot_path" in result.failure_reason()
+
+
 def test_generated_candidate_blockers_fail_static_scan_before_runtime_timing(
     tmp_path: Path,
 ) -> None:
@@ -1266,12 +1334,7 @@ class CandidatePolicy(torch.nn.Module):
     def act(self, observation, context):
         features = observation[:, :4]
         base_score = self.encoder(features)
-        offsets = torch.arange(
-            context.action_dim,
-            dtype=observation.dtype,
-            device=observation.device,
-        ).reshape(1, context.action_dim)
-        return base_score.expand(-1, context.action_dim) + offsets * 0.0
+        return base_score.expand(-1, context.action_dim)
 """,
         metadata=_neural_candidate_metadata(),
     )

@@ -105,6 +105,20 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
         "raw_representation outputs are evaluator-decoded"
         in (packet.candidate_api_contract["return_tensor"])
     )
+    metadata_template = packet.candidate_metadata_template
+    preflight_budget = metadata_template["preflight_budget"]
+    execution_budget = metadata_template["execution_budget"]
+    assert preflight_budget["gate_name"] == "static_scan"
+    assert preflight_budget["gate_kind"] == "static_scan"
+    assert preflight_budget["device"] == "cpu"
+    assert execution_budget["gate_name"] == "runtime_gpu_hot_path"
+    assert execution_budget["gate_kind"] == "runtime_gpu_hot_path"
+    assert metadata_template["device"] == execution_budget["device"]
+    assert metadata_template["budgets"] == {
+        "timeout_sec": execution_budget["timeout_sec"],
+        "memory_bytes": execution_budget["memory_bytes"],
+        "device": execution_budget["device"],
+    }
     assert packet.candidate_metadata_template["mdp_declaration"]["objective_function"] == {
         "training_proxy": None,
         "final_metric": "mean_total_cost",
