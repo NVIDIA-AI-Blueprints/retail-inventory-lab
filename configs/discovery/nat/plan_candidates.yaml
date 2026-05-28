@@ -21,11 +21,11 @@ llms:
     retries: 1
     structured_output: guided_json
   coding_task_packet_agent:
-    model_name: nvidia/nvidia/Nemotron-3-Nano-30B-A3B
+    model_name: nvidia/nvidia/nemotron-3-super-v3
     endpoint_class: nvidia_inference_api
     endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
     credential_env: inf_key
-    timeout_sec: 60
+    timeout_sec: 240
     retries: 1
     structured_output: guided_json
 functions:

@@ -193,7 +193,7 @@ score policies, or merge promotion packages.
 - **Inputs.** `selector_decision`, `context_pack`, `prompt`.
 - **Outputs.** `coding_task_packet` JSON under `task_packets/` and `nat_trace`.
 - **Tools.** `write_task_packet`.
-- **Model.** `nano` (`nvidia/nvidia/Nemotron-3-Nano-30B-A3B`).
+- **Model.** `super` (`nvidia/nvidia/nemotron-3-super-v3`).
 - **Triggered by.** `inventory-lab discover-plan-candidates`
   (`configs/discovery/nat/plan_candidates.yaml`) and the task-packet step of
   `inventory-lab discover-run`
@@ -346,8 +346,8 @@ Default remote profiles (declared in
 
 | Profile name | Model | Endpoint class | Endpoint | Used by |
 | --- | --- | --- | --- | --- |
-| `super` | `nvidia/nvidia/nemotron-3-super-v3` | `nvidia_inference_api` | `https://inference-api.nvidia.com/v1/chat/completions` | Hypothesis Agent, Selector Agent, Prompt Agent, Analysis Agent, Promotion Drafter, and the Baseline Steward step inside `suggest.yaml` |
-| `nano` | `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` | `nvidia_inference_api` | `https://inference-api.nvidia.com/v1/chat/completions` | Baseline Steward (loop/analyze/promote), Coding Task Packet Agent, Evaluation Orchestrator |
+| `super` | `nvidia/nvidia/nemotron-3-super-v3` | `nvidia_inference_api` | `https://inference-api.nvidia.com/v1/chat/completions` | Hypothesis Agent, Selector Agent, Prompt Agent, Coding Task Packet Agent, Analysis Agent, Promotion Drafter, and the Baseline Steward step inside `suggest.yaml` |
+| `nano` | `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` | `nvidia_inference_api` | `https://inference-api.nvidia.com/v1/chat/completions` | Baseline Steward (loop/analyze/promote), Evaluation Orchestrator |
 | `chatgpt` | `openai/openai/gpt-5.5` | `openai_compatible` | `https://inference-api.nvidia.com/v1/chat/completions` | Candidate Implementation Agent (and the OpenCode harness it hands off to), Code Review Agent |
 
 Use `inf_key` as the credential source for NVIDIA Inference API authentication.

@@ -531,6 +531,8 @@ def test_nat_workflow_configs_validate_registered_functions_and_fail_closed() ->
     for profile in plan.llms.values():
         assert profile.max_tokens is None
     assert plan.input_artifacts == ["context_pack"]
+    assert plan.llms["coding_task_packet_agent"].model_name == "nvidia/nvidia/nemotron-3-super-v3"
+    assert plan.llms["coding_task_packet_agent"].timeout_sec == 240
     assert plan.functions["read_redacted_artifacts"].input_artifact_kinds == ["context_pack"]
     assert "idea_record" not in plan.input_artifacts
     assert "candidate_evidence_pack" not in plan.input_artifacts
@@ -543,6 +545,8 @@ def test_nat_workflow_configs_validate_registered_functions_and_fail_closed() ->
     assert "review_record" not in analyze.input_artifacts
     loop = configs["discovery_loop.yaml"]
     assert "context_pack" in loop.input_artifacts
+    assert loop.llms["coding_task_packet_agent"].model_name == "nvidia/nvidia/nemotron-3-super-v3"
+    assert loop.llms["coding_task_packet_agent"].timeout_sec == 240
     assert "analysis_evidence_pack" in loop.input_artifacts
     assert "candidate_evidence_pack" not in loop.input_artifacts
     assert "score" not in loop.input_artifacts
@@ -551,9 +555,9 @@ def test_nat_workflow_configs_validate_registered_functions_and_fail_closed() ->
     ]
     # All `nemotron-3-super-v3` (super) profiles are pinned to the longer 240s
     # timeout so heavy structured-output decodes (select_hypotheses,
-    # write_prompt_artifact, write_analysis_report, draft_promotion_package)
-    # don't hit the urllib transport timeout while the generation is still in
-    # flight.
+    # write_prompt_artifact, write_task_packet, write_analysis_report,
+    # draft_promotion_package) don't hit the urllib transport timeout while the
+    # generation is still in flight.
     super_profiles_240s = [
         configs["base_models.yaml"].llms["super"],
         configs["suggest.yaml"].llms["hypothesis_agent"],
@@ -561,8 +565,10 @@ def test_nat_workflow_configs_validate_registered_functions_and_fail_closed() ->
         configs["promote.yaml"].llms["promotion_drafter"],
         configs["plan_candidates.yaml"].llms["selector_agent"],
         configs["plan_candidates.yaml"].llms["prompt_agent"],
+        configs["plan_candidates.yaml"].llms["coding_task_packet_agent"],
         configs["discovery_loop.yaml"].llms["selector"],
         configs["discovery_loop.yaml"].llms["prompt_agent"],
+        configs["discovery_loop.yaml"].llms["coding_task_packet_agent"],
         configs["discovery_loop.yaml"].llms["analysis_agent"],
     ]
     for profile in super_profiles_240s:

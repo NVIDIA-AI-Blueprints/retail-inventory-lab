@@ -29,6 +29,37 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-28 - Coding task packet agent Super routing</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Retained the existing
+            <code>super</code> and <code>nano</code> model profiles, but moved
+            the Coding Task Packet Agent to the <code>super</code> model string
+            in the NAT workflow configs that invoke
+            <code>write_task_packet</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated
+            <code>plan_candidates.yaml</code>,
+            <code>discovery_loop.yaml</code>, README model routing,
+            agent-routing docs, the multi-agent HTML roster, and NAT config
+            regression assertions.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Increased the Coding Task Packet Agent
+            timeout from 60 seconds to the existing Super-profile 240-second
+            transport timeout so structured task-packet generation uses the
+            same budget as other Super-backed planning steps.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted NAT config and docs checks
+            were run for this routing-only change.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-28 - Phase 6 workflow validation and operator runbook</h2>
         <ul>
           <li>

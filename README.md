@@ -292,7 +292,7 @@ credential values.
 | Hypothesis Agent | `nvidia/nvidia/nemotron-3-super-v3` | Proposes seed-redacted `IdeaRecord` artifacts; it does not patch code or change simulator semantics. |
 | Selector Agent | `nvidia/nvidia/nemotron-3-super-v3` | Chooses candidate plans from ideas, score summaries, diversity, near misses, and failure context. |
 | Prompt Agent | `nvidia/nvidia/nemotron-3-super-v3` | Writes versioned, seed-redacted prompt artifacts from approved artifact IDs. |
-| Coding Task Packet Agent | `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` | Converts selected ideas and prompts into `CodingTaskPacket` artifacts for candidate-local implementation. |
+| Coding Task Packet Agent | `nvidia/nvidia/nemotron-3-super-v3` | Converts selected ideas and prompts into `CodingTaskPacket` artifacts for candidate-local implementation. |
 | Candidate Implementer | `openai/openai/gpt-5.5` through the repo-owned OpenCode harness, or a human-approved manual path | Implements candidate-local code/config under the allowed mutation surface; it cannot edit simulator, evaluator, graph/config, reward, cost, KPI, seed, or promotion logic. |
 | Code Review Agent | `openai/openai/gpt-5.5` | Writes review records and surfaces static/API risks before evaluator execution; it cannot waive hard gates. |
 | Evaluation Orchestrator | `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` through the steward profile | Records evaluator command intent and gate requests; the simulator-owned evaluator performs scoring. |
