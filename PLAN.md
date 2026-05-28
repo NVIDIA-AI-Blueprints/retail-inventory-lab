@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 4 - Repair Diagnostics, Mechanism Review, And Evidence Curation
+**Current Phase:** Phase 5 - Regression Suite And CUDA Evidence Gate
 
 **Status:** pending
 
-**Next Phase:** Phase 5 - Regression Suite And CUDA Evidence Gate
+**Next Phase:** Phase 6 - Workflow Validation And Operator Runbook
 
 **Approval Gate:** Approved for parent `implement-whole-plan` coordinator to
-start Phase 4.
+start Phase 5.
 
 This roadmap starts after the completed 2026-05-28 contract skills review in
 `contract-skills-review.md`. The completed audit work from the previous plan is
@@ -464,7 +464,7 @@ git diff --check -- src/inventory_lab/discovery/evaluator.py src/inventory_lab/d
 without broadening repair scope or turning skills into direct OpenCode/NAT
 inputs.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 

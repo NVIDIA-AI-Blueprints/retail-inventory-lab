@@ -23,8 +23,9 @@ from inventory_lab.discovery.evaluator import (
     run_pre_handoff_static_validation,
 )
 from inventory_lab.discovery.promotion import _promotion_gpu_runtime_probe_findings
+from inventory_lab.discovery.review import build_review_record
 from inventory_lab.discovery.runtime_guard import CandidateExecutionError, candidate_runtime_guard
-from inventory_lab.discovery.static_scan import scan_candidate_file
+from inventory_lab.discovery.static_scan import StaticFinding, StaticScanResult, scan_candidate_file
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -55,6 +56,42 @@ def _default_candidate_metadata() -> dict:
         "device": "cpu",
         "budgets": {"timeout_sec": 20, "memory_bytes": -1, "device": "cpu"},
     }
+
+
+def _neural_candidate_metadata(**overrides: object) -> dict:
+    metadata = _default_candidate_metadata()
+    metadata.update(
+        {
+            "representation": "centralized_mlp",
+            "policy_search_representation": "centralized_mlp",
+            "implementation_mechanism": "opencode_candidate",
+            "action_format": "raw_representation",
+            "uses_observation": True,
+            "action_decoder": "evaluator_owned_nonnegativity_decode",
+            "feature_contract": {
+                "observation_scope": "global",
+                "action_decoder": "evaluator_owned_nonnegativity_decode",
+            },
+        }
+    )
+    metadata.update(overrides)
+    return metadata
+
+
+def _neural_candidate_config(
+    *,
+    representations: list[str] | None = None,
+) -> DiscoveryCandidateConfig:
+    return DiscoveryCandidateConfig(
+        family="direct_policy",
+        representations=representations or ["centralized_mlp"],
+        policy_search_representations=["centralized_mlp"],
+        implementation_mechanisms=["opencode_candidate"],
+        action_formats=["raw_representation"],
+        action_shape="(B, 375)",
+        allowed_imports=["torch"],
+        mutation_scope=["candidate_policy", "candidate_config"],
+    )
 
 
 def _write_yaml(path: Path, payload: dict) -> Path:
@@ -553,6 +590,11 @@ class CandidatePolicy:
     assert result.score.failure_category != "hidden_cpu_sync"
     assert "item" in (result.score.failure_reason or "")
     assert "static host-synchronization risk" in (result.score.failure_reason or "")
+    repair_context = result.score.gates[0].details["repair_context"]
+    assert repair_context["diagnostic_kind"] == "explicit_static_sync"
+    assert repair_context["failure_category"] == "static_check_failed"
+    assert repair_context["redaction"]["hidden_seed_ids_absent"] is True
+    assert ".cursor/skills" not in json.dumps(repair_context, sort_keys=True)
 
 
 def test_static_scan_rejects_neural_candidate_without_context_action_dim(
@@ -622,6 +664,177 @@ class CandidatePolicy(torch.nn.Module):
     assert not result.passed
     assert {finding.category for finding in result.findings} == {"invalid_interface"}
     assert "context.action_dim" in result.failure_reason()
+
+
+def test_static_scan_rejects_neural_mechanism_drift_predicates(
+    tmp_path: Path,
+) -> None:
+    candidate_config = _neural_candidate_config(
+        representations=["centralized_mlp", "decentralized_mlp"]
+    )
+
+    mismatch_candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.net = torch.nn.Linear(6, 375)
+
+    def reset(self, *, batch_size, device):
+        del batch_size
+        self.to(device)
+
+    def act(self, observation, context):
+        features = observation[:, :6]
+        raw = torch.relu(self.net(features))
+        return raw[:, : context.action_dim]
+""",
+        metadata=_neural_candidate_metadata(representation="decentralized_mlp"),
+    )
+    mismatch = scan_candidate_file(mismatch_candidate, candidate_config)
+    assert not mismatch.passed
+    assert "representation metadata mismatch" in mismatch.failure_reason()
+
+    probe_candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.mode = "action_scale_probe"
+        self.net = torch.nn.Linear(6, 375)
+
+    def reset(self, *, batch_size, device):
+        del batch_size
+        self.to(device)
+
+    def act(self, observation, context):
+        features = observation[:, :6]
+        raw = torch.relu(self.net(features))
+        return raw[:, : context.action_dim]
+""",
+        metadata=_neural_candidate_metadata(),
+    )
+    probe = scan_candidate_file(probe_candidate, _neural_candidate_config())
+    assert not probe.passed
+    assert "action_scale_probe" in probe.failure_reason()
+    mechanism_context = evaluator_module._static_scan_repair_context(
+        probe,
+        failure_category="semantic_drift",
+    )
+    assert mechanism_context.diagnostic_kind == "mechanism_drift"
+    assert (
+        mechanism_context.mechanism_review["checks"]["neural_not_action_scale_probe"]
+        == "failed"
+    )
+    assert mechanism_context.redaction.repo_local_skill_bodies_absent is True
+
+    constant_zero_candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.net = torch.nn.Linear(6, 375)
+
+    def reset(self, *, batch_size, device):
+        del batch_size
+        self.to(device)
+
+    def act(self, observation, context):
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+""",
+        metadata=_neural_candidate_metadata(),
+    )
+    constant_zero = scan_candidate_file(constant_zero_candidate, _neural_candidate_config())
+    assert not constant_zero.passed
+    assert "constant-zero behavior" in constant_zero.failure_reason()
+
+    shape_only_candidate = _candidate_file(
+        tmp_path,
+        """
+import torch
+
+
+class CandidatePolicy(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.net = torch.nn.Linear(6, 375)
+
+    def reset(self, *, batch_size, device):
+        del batch_size
+        self.to(device)
+
+    def act(self, observation, context):
+        features = torch.ones(
+            observation.shape[0],
+            6,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+        raw = torch.relu(self.net(features))
+        return raw[:, : context.action_dim]
+""",
+        metadata=_neural_candidate_metadata(),
+    )
+    shape_only = scan_candidate_file(shape_only_candidate, _neural_candidate_config())
+    assert not shape_only.passed
+    assert "shape-only behavior" in shape_only.failure_reason()
+
+
+def test_review_record_includes_deterministic_mechanism_checks(tmp_path: Path) -> None:
+    scan_result = StaticScanResult(
+        passed=False,
+        candidate_source_path=str(tmp_path / "candidate.py"),
+        findings=[
+            StaticFinding(
+                category="semantic_drift",
+                message=(
+                    "centralized_mlp source implements constant-zero behavior; "
+                    "neural candidates must use observation values"
+                ),
+            ),
+            StaticFinding(
+                category="semantic_drift",
+                message="representation metadata mismatch: centralized_mlp != decentralized_mlp",
+            ),
+        ],
+    )
+    review = build_review_record(
+        candidate_id="candidate_mechanism_drift",
+        candidate="builtin:no_order",
+        task_packet_id="task_packet_test",
+        run_dir=tmp_path,
+        candidate_snapshot=None,
+        candidate_artifact_dir=tmp_path / "candidate_artifacts",
+        status="rejected",
+        static_scan_result=scan_result,
+        metadata={},
+        candidate_metadata=None,
+        failure_category="semantic_drift",
+        failure_reason=scan_result.failure_reason(),
+        runtime_sec=0.0,
+    )
+
+    mechanism_review = review.check_results["mechanism_review"]
+    assert mechanism_review["status"] == "failed"
+    assert mechanism_review["checks"]["non_constant_behavior"]["status"] == "failed"
+    assert mechanism_review["checks"]["representation_metadata_match"]["status"] == "failed"
 
 
 def test_static_scan_allows_configured_pathlib_import(tmp_path: Path) -> None:
@@ -862,8 +1075,14 @@ class CandidatePolicy:
     assert "owning_contract=" in (report.failure_reason or "")
     assert "candidate_source_path=" in (report.failure_reason or "")
     assert "999991" not in (report.failure_reason or "")
+    assert report.repair_context is not None
+    assert report.repair_context.failure_category == "static_check_failed"
+    assert report.repair_context.redaction.hidden_seed_ids_absent is True
+    assert report.repair_context.redaction.generated_artifact_dumps_absent is True
     report_path = tmp_path / "pre_handoff" / report.report_artifact_id
     assert report_path.exists()
+    report_payload = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report_payload["repair_context"]["redaction"]["credentials_absent"] is True
 
 
 def test_shape_mismatch_fails_closed(tmp_path: Path) -> None:
@@ -1182,6 +1401,27 @@ def test_runtime_hot_path_ratio_failure_requires_cuda_sync_evidence(
     assert "timing_source=cuda_event" in reason
     assert "device=cpu" in reason
     assert "gpu_synchronization_evidence=True" in reason
+    runtime_gate = next(gate for gate in result.score.gates if gate.name == "runtime_gpu_hot_path")
+    assert runtime_gate.status == "failed"
+    repair_context = runtime_gate.details["repair_context"]
+    assert repair_context["diagnostic_kind"] == "runtime_ratio"
+    assert repair_context["gate_name"] == "runtime_gpu_hot_path"
+    assert repair_context["candidate_latency_ms"] == 25.0
+    assert repair_context["baseline_latency_ms"] == 5.0
+    assert repair_context["candidate_to_baseline_ratio"] == 5.0
+    assert repair_context["max_act_time_ratio"] == 2.0
+    assert repair_context["timing_source"] == "cuda_event"
+    assert repair_context["device"] == "cpu"
+    assert repair_context["gpu_synchronization_evidence"] is True
+    assert repair_context["candidate_source_path"]
+    assert repair_context["owning_contract"] == "runtime_gpu_hot_path evaluator gate"
+    assert repair_context["redaction"]["hidden_stress_details_absent"] is True
+    timing_path = Path(result.score.artifacts["runtime_hot_path_gate"])
+    timing_payload = json.loads(timing_path.read_text(encoding="utf-8"))
+    assert timing_payload["gate"]["details"]["repair_context"] == repair_context
+    diagnosis_path = Path(result.score.artifacts["evaluation_diagnosis"])
+    diagnosis = json.loads(diagnosis_path.read_text(encoding="utf-8"))
+    assert diagnosis["repair_context"] == repair_context
 
 
 def test_runtime_hot_path_cuda_required_blocks_cpu_only_evidence(tmp_path: Path) -> None:

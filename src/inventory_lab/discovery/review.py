@@ -428,6 +428,7 @@ def _check_results(
         "hidden_cpu_sync": {"status": hidden_cpu_sync_status},
         "side_effect_boundary": {"status": side_effect_status},
         "task_packet_provenance": {"status": task_packet_status},
+        "mechanism_review": _mechanism_review_checks(static_scan_result),
     }
     if failure_category is not None:
         results["failure"] = {
@@ -435,6 +436,37 @@ def _check_results(
             "reason": failure_reason or "candidate failed review",
         }
     return results
+
+
+def _mechanism_review_checks(static_scan_result: StaticScanResult) -> dict[str, Any]:
+    messages = [finding.message.lower() for finding in static_scan_result.findings]
+
+    def failed_by(*tokens: str) -> bool:
+        return any(token in message for message in messages for token in tokens)
+
+    checks = {
+        "representation_metadata_match": not failed_by("representation metadata mismatch"),
+        "neural_not_action_scale_probe": not failed_by(
+            "action_scale_probe",
+            "smoke implementation",
+        ),
+        "observation_value_use": not failed_by(
+            "shape-only",
+            "not only observation shape/device",
+        ),
+        "non_constant_behavior": not failed_by("constant-zero"),
+        "feature_contract_matches_metadata": not failed_by("feature_contract"),
+    }
+    failed = [name for name, passed in checks.items() if not passed]
+    return {
+        "status": "failed" if failed else "passed",
+        "checks": {
+            name: {"status": "passed" if passed else "failed"}
+            for name, passed in checks.items()
+        },
+        "failed_checks": failed,
+        "static_finding_count": len(static_scan_result.findings),
+    }
 
 
 def _sanitized_failure_reason(

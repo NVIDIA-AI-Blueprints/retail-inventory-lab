@@ -40,6 +40,13 @@ FailureCategory = Literal[
     "memory_budget_exceeded",
     "unreproducible_artifact",
 ]
+FailureDiagnosticKind = Literal[
+    "explicit_static_sync",
+    "runtime_ratio",
+    "mechanism_drift",
+    "artifact_contract",
+    "other",
+]
 
 DiscoveryScoreStatus = Literal["passed", "failed"]
 GateStatus = Literal["passed", "failed", "skipped"]
@@ -174,9 +181,16 @@ _DIAGNOSTIC_CREDENTIAL_PATTERNS = (
 _DIAGNOSTIC_HIDDEN_PATH_PATTERN = re.compile(
     r"(?i)\b(hidden_(?:promotion|stress))[/\\][^\s,'\"`)}\]]+"
 )
+_DIAGNOSTIC_HIDDEN_MARKER_PATTERN = re.compile(
+    r"(?i)\bhidden_(?:promotion|stress)[A-Za-z0-9_.-]*"
+)
+_DIAGNOSTIC_REPO_SKILL_PATH_PATTERN = re.compile(
+    r"(?:\./)?\.cursor/skills/[^\s,'\"`)}\]]+"
+)
 _DIAGNOSTIC_CREDENTIAL_TOKEN = "[REDACTED_CREDENTIAL]"
 _DIAGNOSTIC_HIDDEN_DETAIL_TOKEN = "[REDACTED_HIDDEN_DETAIL]"
 _DIAGNOSTIC_HIDDEN_SEED_TOKEN = "[REDACTED_HIDDEN_SEED]"
+_DIAGNOSTIC_REPO_SKILL_TOKEN = "[REDACTED_REPO_LOCAL_SKILL_PATH]"
 
 
 def _non_empty_text(value: str) -> str:
@@ -215,9 +229,38 @@ def _redact_diagnostic_text(value: str, hidden_seed_ids: list[int] | None = None
         lambda match: f"{match.group(1)}/{_DIAGNOSTIC_HIDDEN_DETAIL_TOKEN}",
         redacted,
     )
+    redacted = _DIAGNOSTIC_HIDDEN_MARKER_PATTERN.sub(
+        _DIAGNOSTIC_HIDDEN_DETAIL_TOKEN,
+        redacted,
+    )
+    redacted = _DIAGNOSTIC_REPO_SKILL_PATH_PATTERN.sub(
+        _DIAGNOSTIC_REPO_SKILL_TOKEN,
+        redacted,
+    )
     for seed_id in hidden_seed_ids or []:
         redacted = redacted.replace(str(seed_id), _DIAGNOSTIC_HIDDEN_SEED_TOKEN)
     return redacted
+
+
+def _redact_diagnostic_payload(
+    value: Any,
+    hidden_seed_ids: list[int] | None = None,
+) -> Any:
+    if isinstance(value, dict):
+        return {
+            _redact_diagnostic_payload(key, hidden_seed_ids): _redact_diagnostic_payload(
+                item,
+                hidden_seed_ids,
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_diagnostic_payload(item, hidden_seed_ids) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_redact_diagnostic_payload(item, hidden_seed_ids) for item in value)
+    if isinstance(value, str):
+        return _redact_diagnostic_text(value, hidden_seed_ids)
+    return value
 
 
 def redact_contract_diagnostic_text(
@@ -444,6 +487,106 @@ class RuntimeHotPathContract(BaseModel):
             raise ValueError("runtime hot-path contract requires device or device_source")
         if self.device is not None and self.device_source is not None:
             raise ValueError("runtime hot-path contract must not set both device fields")
+        return self
+
+
+class FailureContextRedaction(BaseModel):
+    """Redaction flags attached to repair-facing failure contexts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    hidden_seed_ids_absent: Literal[True] = True
+    hidden_stress_details_absent: Literal[True] = True
+    credentials_absent: Literal[True] = True
+    repo_local_skill_bodies_absent: Literal[True] = True
+    generated_artifact_dumps_absent: Literal[True] = True
+
+
+class FailureRepairContext(BaseModel):
+    """Redacted context that lets maintainers route repeated discovery failures."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    failure_category: FailureCategory
+    diagnostic_kind: FailureDiagnosticKind
+    gate_name: str | None = None
+    gate_kind: str | None = None
+    candidate_latency_ms: float | None = None
+    baseline_latency_ms: float | None = None
+    candidate_to_baseline_ratio: float | None = None
+    max_act_time_ratio: float | None = None
+    timing_source: str | None = None
+    device: str | None = None
+    runtime_sync_policy: RuntimeSyncPolicy | str | None = None
+    runtime_category: str | None = None
+    gpu_synchronization_evidence: bool | None = None
+    synchronization_evidence: dict[str, Any] = Field(default_factory=dict)
+    candidate_source_path: str | None = None
+    owning_contract: str
+    mechanism_review: dict[str, Any] = Field(default_factory=dict)
+    artifact_contract: dict[str, Any] = Field(default_factory=dict)
+    redaction: FailureContextRedaction = Field(default_factory=FailureContextRedaction)
+
+    @field_validator(
+        "gate_name",
+        "gate_kind",
+        "timing_source",
+        "device",
+        "runtime_sync_policy",
+        "runtime_category",
+        "candidate_source_path",
+        "owning_contract",
+        mode="before",
+    )
+    @classmethod
+    def context_text_is_redacted(cls, value: str | None) -> str | None:
+        return _redact_diagnostic_value(value)
+
+    @field_validator(
+        "synchronization_evidence",
+        "mechanism_review",
+        "artifact_contract",
+        mode="before",
+    )
+    @classmethod
+    def context_payload_is_redacted(cls, value: Any) -> Any:
+        return _redact_diagnostic_payload(value)
+
+    @model_validator(mode="after")
+    def required_context_fields_are_valid(self) -> FailureRepairContext:
+        _non_empty_text(self.owning_contract)
+        for field_name in (
+            "candidate_latency_ms",
+            "baseline_latency_ms",
+            "candidate_to_baseline_ratio",
+            "max_act_time_ratio",
+        ):
+            value = getattr(self, field_name)
+            if value is not None and value < 0:
+                raise ValueError(f"{field_name} must be non-negative when set")
+        if self.diagnostic_kind == "runtime_ratio":
+            required = (
+                "gate_name",
+                "gate_kind",
+                "candidate_latency_ms",
+                "baseline_latency_ms",
+                "candidate_to_baseline_ratio",
+                "max_act_time_ratio",
+                "timing_source",
+                "device",
+                "runtime_sync_policy",
+                "runtime_category",
+                "gpu_synchronization_evidence",
+                "candidate_source_path",
+            )
+            missing = [field_name for field_name in required if getattr(self, field_name) is None]
+            if missing:
+                raise ValueError("runtime-ratio repair context missing: " + ", ".join(missing))
+            if not self.synchronization_evidence:
+                raise ValueError("runtime-ratio repair context requires synchronization_evidence")
+        if self.candidate_source_path is not None:
+            _non_empty_text(self.candidate_source_path)
         return self
 
 
@@ -1213,6 +1356,7 @@ class PreHandoffValidationReport(BaseModel):
     failure_category: FailureCategory | None = None
     failure_reason: str | None = None
     static_scan: dict[str, Any]
+    repair_context: FailureRepairContext | None = None
     runtime_gates_launched: Literal[False] = False
     ranking_gates_launched: Literal[False] = False
     ts2_or_promotion_gates_launched: Literal[False] = False
@@ -2554,6 +2698,9 @@ __all__ = [
     "EvaluationGateResult",
     "EvidenceSectionType",
     "FailureCategory",
+    "FailureContextRedaction",
+    "FailureDiagnosticKind",
+    "FailureRepairContext",
     "FinalFindingsReport",
     "FinalReportArtifactRef",
     "FinalReportBaselineComparison",

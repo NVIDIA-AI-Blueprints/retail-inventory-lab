@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from inventory_lab.discovery.artifacts import ArtifactRef
 from inventory_lab.discovery.constants import (
     TS2_PASS_THROUGH_ACTION_SHAPE,
     TS2_PASS_THROUGH_EXPERIMENT,
@@ -25,6 +26,7 @@ from inventory_lab.discovery.constants import (
     ts2_pass_through_manifest_relative_path,
 )
 from inventory_lab.discovery.evaluator import DiscoveryEvaluateResult, load_discovery_config
+from inventory_lab.discovery.evidence_memory import _CandidateEvidenceItem, _entry_for_item
 from inventory_lab.discovery.models import (
     BaselineComparison,
     CandidateBudgets,
@@ -249,6 +251,99 @@ def _fake_baseline_comparisons(sequence: int) -> list[BaselineComparison]:
 def _assert_no_hidden_seed_leaks(payload: object, seeds: list[int] | None = None) -> None:
     hidden_seeds = seeds or [999_991, 999_992]
     assert find_seed_id_leaks(payload, hidden_seeds) == []
+
+
+def test_candidate_evidence_entry_preserves_redacted_repair_context() -> None:
+    repair_context = {
+        "schema_version": 1,
+        "failure_category": "hidden_cpu_sync",
+        "diagnostic_kind": "runtime_ratio",
+        "gate_name": "runtime_gpu_hot_path",
+        "gate_kind": "runtime_gpu_hot_path",
+        "candidate_latency_ms": 25.0,
+        "baseline_latency_ms": 5.0,
+        "candidate_to_baseline_ratio": 5.0,
+        "max_act_time_ratio": 2.0,
+        "timing_source": "cuda_event",
+        "device": "cuda:0",
+        "runtime_sync_policy": "cuda_required",
+        "runtime_category": "cuda_runtime_sync_probe",
+        "gpu_synchronization_evidence": True,
+        "candidate_source_path": ".cursor/skills/gpu-hot-path-review/SKILL.md",
+        "owning_contract": "runtime_gpu_hot_path evaluator gate",
+        "synchronization_evidence": {"gpu_synchronization_evidence": True},
+        "redaction": {
+            "hidden_seed_ids_absent": True,
+            "hidden_stress_details_absent": True,
+            "credentials_absent": True,
+            "repo_local_skill_bodies_absent": True,
+            "generated_artifact_dumps_absent": True,
+        },
+    }
+    score = DiscoveryScore(
+        candidate_id="eval_repair_context",
+        status="failed",
+        metrics=_fake_metrics(0),
+        baseline_comparisons=_fake_baseline_comparisons(0),
+        seed_split="search",
+        scenario="test_structure_1",
+        failure_category="hidden_cpu_sync",
+        failure_reason="candidate act() CUDA timing ratio exceeded configured budget",
+        runtime_sec=1.0,
+        peak_memory_bytes=0,
+        gates=[
+            GateResult(
+                name="runtime_gpu_hot_path",
+                runtime_sec=1.0,
+                peak_memory_bytes=0,
+                status="failed",
+                details={
+                    "kind": "runtime_gpu_hot_path",
+                    "repair_context": repair_context,
+                },
+            )
+        ],
+    )
+    item = _CandidateEvidenceItem(
+        node=_node("repair_context_candidate", 0, "centralized_mlp", 0.0).model_copy(
+            update={
+                "status": "failed",
+                "failure_category": "hidden_cpu_sync",
+                "failure_reason": "runtime ratio exceeded",
+            }
+        ),
+        score_payload=score.model_dump(mode="json"),
+        record_payload={"family": "direct_policy", "representation": "centralized_mlp"},
+        artifact_refs=(
+            ArtifactRef(
+                artifact_id="score",
+                path="evaluations/repair_context_candidate/score.json",
+                kind="score",
+                hash="score_hash",
+                candidate_visible=True,
+            ),
+            ArtifactRef(
+                artifact_id="candidate_record",
+                path="evaluations/repair_context_candidate/candidate_record.json",
+                kind="candidate_record",
+                hash="record_hash",
+                candidate_visible=True,
+            ),
+        ),
+        score_hash="score_hash",
+        record_hash="record_hash",
+        candidate_visible=True,
+    )
+
+    entry = _entry_for_item(item, inclusion_reason="recent repair-worthy visible failure")
+
+    summary = entry["repair_context_summary"]
+    assert summary["candidate_latency_ms"] == 25.0
+    assert summary["baseline_latency_ms"] == 5.0
+    assert summary["candidate_to_baseline_ratio"] == 5.0
+    assert summary["max_act_time_ratio"] == 2.0
+    assert summary["redaction"]["repo_local_skill_bodies_absent"] is True
+    assert ".cursor/skills" not in json.dumps(summary, sort_keys=True)
 
 
 class _FakeEvaluator:

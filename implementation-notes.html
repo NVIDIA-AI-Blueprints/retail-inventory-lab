@@ -29,6 +29,33 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-28 - Phase 4 repair diagnostics and evidence curation</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept repair delegation scoped to one
+            failed command and one top-level repair skill while converting
+            hot-path, static-sync, mechanism-drift, and artifact-contract
+            failures into redacted structured repair context.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added repair-context schema plumbing,
+            deterministic mechanism-review/static-scan checks, bounded
+            candidate evidence summaries, and maintainer-only repair guidance.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Added a small evidence-memory write
+            surface because future planning reads repeated failure evidence
+            from candidate evidence packs, not directly from raw score dumps.
+          </li>
+          <li>
+            <strong>Validation:</strong> Phase 4 targeted docs, regression, ruff,
+            and diff-check commands were run during closeout.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-28 - Producer pre-handoff static validation</h2>
         <ul>
           <li>

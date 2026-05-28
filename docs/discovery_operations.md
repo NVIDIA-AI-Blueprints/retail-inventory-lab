@@ -316,6 +316,10 @@ When a selected idea targets `centralized_mlp`, `decentralized_mlp`, or
 `.cursor/skills/candidate-mechanism-reviewer/` runbooks before evaluation.
 After each batch, use `.cursor/skills/discovery-evidence-curator/` so the next
 planning turn sees real candidate outcomes rather than stale or empty context.
+Those repo-local runbooks are maintainer-only references. OpenCode and NAT
+receive only owned prompt, task-packet, schema, and evidence-pack artifacts; do
+not route `.cursor/skills` paths, file bodies, or generated dumps into
+candidate-visible or NAT-visible context.
 
 ```bash
 uv run inventory-lab discover-baseline configs/discovery/baseline.yaml \
@@ -623,11 +627,31 @@ Use file artifacts as the source of truth:
    solution-database artifacts as input IDs, treat the run as invalid for
    promotion review and rerun `discover-analyze` after fixing the analysis
    evidence-pack wiring.
+8. When `score.json`, `evaluation_diagnosis.json`,
+   `runtime_hot_path_gate.json`, review records, or
+   `candidate_evidence/candidate_evidence_pack.json` contain
+   `repair_context`, use it as bounded repair evidence. The expected fields
+   include `diagnostic_kind`, `gate_name`, `candidate_latency_ms`,
+   `baseline_latency_ms`, `candidate_to_baseline_ratio`,
+   `max_act_time_ratio`, `timing_source`, `device`,
+   `gpu_synchronization_evidence`, `candidate_source_path`,
+   `owning_contract`, and redaction flags such as `hidden_seed_ids_absent`,
+   `hidden_stress_details_absent`, `credentials_absent`,
+   `repo_local_skill_bodies_absent`, and
+   `generated_artifact_dumps_absent`.
 
 GPU-sensitive failures require checking `runtime_hot_path_gate.json` when
 present and the GPU visibility block in `manifest.json`. Do not add rollout-loop
 CPU fallbacks, `.cpu()`, `.numpy()`, `.item()`, or per-environment Python loops
 to make a candidate pass.
+`diagnostic_kind=runtime_ratio` is a hidden-CPU-sync repair only when CUDA
+synchronization evidence is present. `diagnostic_kind=explicit_static_sync`
+points to a static producer/candidate contract problem.
+`diagnostic_kind=mechanism_drift` covers action-scale probe, constant-zero,
+shape-only, and representation-metadata mismatch checks. `artifact_contract`
+covers stale or missing evidence packs. In all cases, keep hidden seeds, hidden
+stress details, credentials, repo-local skill bodies, and generated artifact
+dumps out of repair prompts and evidence packs.
 
 ## Promotion Handoff
 

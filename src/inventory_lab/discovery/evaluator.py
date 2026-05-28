@@ -54,6 +54,7 @@ from .models import (
     CandidateRecord,
     DiscoveryScore,
     FailureCategory,
+    FailureRepairContext,
     GateResult,
     PreHandoffValidationReport,
     ReviewRecord,
@@ -264,7 +265,7 @@ def run_discover_evaluate(
             runtime_sec=0.0,
             peak_memory_bytes=0,
             status="passed" if static_scan_result.passed else "failed",
-            details={"kind": "static_scan", "finding_count": len(static_scan_result.findings)},
+            details=_static_scan_gate_details(static_scan_result),
         )
     )
 
@@ -414,6 +415,7 @@ def run_discover_evaluate(
                 graph,
                 run_dir,
                 action_decode,
+                candidate_source_path=str(candidate_snapshot),
             )
             gates.append(gate_result)
             comparison_list: list[BaselineComparison] = []
@@ -427,6 +429,16 @@ def run_discover_evaluate(
                 metrics,
                 selected_gate,
             )
+            if gate_result.status == "failed":
+                raise CandidateExecutionError(
+                    str(gate_result.details.get("failure_category", "hidden_cpu_sync")),
+                    str(
+                        gate_result.details.get(
+                            "failure_reason",
+                            _runtime_hot_path_failure_reason(gate_result.details),
+                        )
+                    ),
+                )
         else:
             (
                 candidate_result,
@@ -869,6 +881,11 @@ def run_pre_handoff_static_validation(
             scan_result.findings[0].category if scan_result.findings else "static_check_failed"
         )
         failure_reason = scan_result.failure_reason()
+    repair_context = (
+        _static_scan_repair_context(scan_result, failure_category=failure_category)
+        if failure_category is not None
+        else None
+    )
     report = PreHandoffValidationReport(
         status="passed" if scan_result.passed else "failed",
         candidate_source_path=(
@@ -882,6 +899,7 @@ def run_pre_handoff_static_validation(
         report_artifact_id=report_artifact_path.as_posix(),
         failure_category=failure_category,
         failure_reason=failure_reason,
+        repair_context=repair_context,
         static_scan={
             "status": "passed" if scan_result.passed else "failed",
             "finding_count": len(scan_result.findings),
@@ -1293,6 +1311,131 @@ def _run_static_scan(candidate: str, config: DiscoveryConfig) -> StaticScanResul
     if candidate.startswith("builtin:"):
         return StaticScanResult(passed=True)
     return scan_candidate_file(Path(candidate), config.candidate)
+
+
+def _static_scan_gate_details(scan_result: StaticScanResult) -> dict[str, Any]:
+    details: dict[str, Any] = {
+        "kind": "static_scan",
+        "finding_count": len(scan_result.findings),
+    }
+    if scan_result.passed:
+        return details
+    failure_category = (
+        scan_result.findings[0].category if scan_result.findings else "static_check_failed"
+    )
+    details.update(
+        {
+            "failure_category": failure_category,
+            "failure_reason": scan_result.failure_reason(),
+            "repair_context": _static_scan_repair_context(
+                scan_result,
+                failure_category=failure_category,
+            ).model_dump(mode="json"),
+        }
+    )
+    return details
+
+
+def _static_scan_repair_context(
+    scan_result: StaticScanResult,
+    *,
+    failure_category: FailureCategory | None = None,
+) -> FailureRepairContext:
+    category = failure_category or (
+        scan_result.findings[0].category if scan_result.findings else "static_check_failed"
+    )
+    diagnostic_kind = _static_scan_diagnostic_kind(scan_result)
+    return FailureRepairContext(
+        failure_category=category,
+        diagnostic_kind=diagnostic_kind,
+        gate_name="static_scan",
+        gate_kind="static_scan",
+        candidate_source_path=scan_result.candidate_source_path,
+        owning_contract=scan_result.owning_contract,
+        synchronization_evidence=(
+            _static_finding_summary(scan_result)
+            if diagnostic_kind == "explicit_static_sync"
+            else {}
+        ),
+        mechanism_review=(
+            _mechanism_review_summary(scan_result)
+            if diagnostic_kind == "mechanism_drift"
+            else {}
+        ),
+    )
+
+
+def _static_scan_diagnostic_kind(scan_result: StaticScanResult) -> str:
+    messages = " ".join(finding.message.lower() for finding in scan_result.findings)
+    if any(
+        token in messages
+        for token in (
+            "host-synchronization",
+            ".cpu",
+            ".numpy",
+            ".item",
+            ".tolist",
+            "python scalar",
+        )
+    ):
+        return "explicit_static_sync"
+    if any(
+        token in messages
+        for token in (
+            "action_scale_probe",
+            "constant-zero",
+            "shape-only",
+            "representation metadata mismatch",
+            "feature_contract",
+            "smoke implementation",
+        )
+    ):
+        return "mechanism_drift"
+    if any(token in messages for token in ("artifact", "manifest", "evidence pack")):
+        return "artifact_contract"
+    return "other"
+
+
+def _static_finding_summary(scan_result: StaticScanResult) -> dict[str, Any]:
+    return {
+        "static_findings": [
+            {
+                "category": finding.category,
+                "message": finding.message,
+                "line": finding.line,
+            }
+            for finding in scan_result.findings
+        ]
+    }
+
+
+def _mechanism_review_summary(scan_result: StaticScanResult) -> dict[str, Any]:
+    messages = [finding.message.lower() for finding in scan_result.findings]
+
+    def status_for(*tokens: str) -> str:
+        has_token = any(token in message for message in messages for token in tokens)
+        return "failed" if has_token else "passed"
+
+    return {
+        "checks": {
+            "representation_metadata_match": status_for("representation metadata mismatch"),
+            "neural_not_action_scale_probe": status_for(
+                "action_scale_probe",
+                "smoke implementation",
+            ),
+            "observation_value_use": status_for("shape-only", "not only observation shape/device"),
+            "non_constant_behavior": status_for("constant-zero"),
+            "feature_contract_matches_metadata": status_for("feature_contract"),
+        },
+        "static_findings": [
+            {
+                "category": finding.category,
+                "message": finding.message,
+                "line": finding.line,
+            }
+            for finding in scan_result.findings
+        ],
+    }
 
 
 def _normalize_candidate_metadata(
@@ -2186,6 +2329,8 @@ def _run_runtime_hot_path_gate(
     graph: Any,
     run_dir: Path,
     action_decode: _ActionDecodeSettings,
+    *,
+    candidate_source_path: str,
 ) -> tuple[dict[str, float], GateResult, int]:
     """Measure candidate ``act()`` latency outside simulator rollout semantics."""
     gate_start = time.perf_counter()
@@ -2272,7 +2417,7 @@ def _run_runtime_hot_path_gate(
         "warmup_calls": gate.budget.act_timing_warmup,
         "measured_calls": gate.budget.act_timing_repeats,
         "timing_source": timing_source,
-        "device": context.device,
+        "device": str(context.device),
         "candidate_latency_ms": candidate_ms,
         "baseline_latency_ms": baseline_ms,
         "ratio": ratio,
@@ -2292,11 +2437,14 @@ def _run_runtime_hot_path_gate(
         **runtime_evidence,
     }
     if ratio_budget_exceeded and runtime_evidence["gpu_synchronization_evidence"]:
-        raise CandidateExecutionError(
-            "hidden_cpu_sync",
-            _runtime_hot_path_failure_reason(details),
-        )
+        details["failure_category"] = "hidden_cpu_sync"
+        details["failure_reason"] = _runtime_hot_path_failure_reason(details)
+        details["repair_context"] = _runtime_hot_path_repair_context(
+            details,
+            candidate_source_path=candidate_source_path,
+        ).model_dump(mode="json")
 
+    status = "failed" if details.get("failure_category") == "hidden_cpu_sync" else "passed"
     metrics = {
         "candidate_act_ms": candidate_ms,
         "baseline_no_order_act_ms": baseline_ms,
@@ -2308,10 +2456,48 @@ def _run_runtime_hot_path_gate(
             name=gate.name,
             runtime_sec=time.perf_counter() - gate_start,
             peak_memory_bytes=peak_memory,
-            status="passed",
+            status=status,
             details=details,
         ),
         peak_memory,
+    )
+
+
+def _runtime_hot_path_repair_context(
+    details: dict[str, Any],
+    *,
+    candidate_source_path: str,
+) -> FailureRepairContext:
+    synchronization_evidence = {
+        key: details.get(key)
+        for key in (
+            "runtime_sync_policy",
+            "runtime_category",
+            "requested_device",
+            "cuda_available",
+            "cuda_visible",
+            "gpu_synchronization_evidence",
+            "promotion_claim_gpu_evidence",
+        )
+        if key in details
+    }
+    return FailureRepairContext(
+        failure_category="hidden_cpu_sync",
+        diagnostic_kind="runtime_ratio",
+        gate_name=str(details.get("offending_gate_name") or ""),
+        gate_kind=str(details.get("kind") or "runtime_gpu_hot_path"),
+        candidate_latency_ms=float(details["candidate_latency_ms"]),
+        baseline_latency_ms=float(details["baseline_latency_ms"]),
+        candidate_to_baseline_ratio=float(details["candidate_to_baseline_ratio"]),
+        max_act_time_ratio=float(details["max_act_time_ratio"]),
+        timing_source=str(details["timing_source"]),
+        device=str(details["device"]),
+        runtime_sync_policy=str(details["runtime_sync_policy"]),
+        runtime_category=str(details["runtime_category"]),
+        gpu_synchronization_evidence=bool(details["gpu_synchronization_evidence"]),
+        synchronization_evidence=synchronization_evidence,
+        candidate_source_path=candidate_source_path,
+        owning_contract="runtime_gpu_hot_path evaluator gate",
     )
 
 
@@ -2347,7 +2533,7 @@ def _runtime_sync_evidence(
     return {
         "runtime_sync_policy": gate.budget.runtime_sync_policy,
         "runtime_category": runtime_category,
-        "requested_device": device,
+        "requested_device": str(device),
         "cuda_available": cuda_available,
         "cuda_visible": cuda_visible,
         "gpu_synchronization_evidence": gpu_synchronization_evidence,
@@ -2548,6 +2734,7 @@ def _write_evaluation_diagnosis(
     gate: DiscoveryGateConfig,
     gate_execution_mode: GateExecutionMode,
 ) -> Path:
+    repair_context = _score_repair_context(score)
     comparisons = [comparison.model_dump(mode="json") for comparison in score.baseline_comparisons]
     configured = [
         comparison
@@ -2599,12 +2786,31 @@ def _write_evaluation_diagnosis(
             "has_trivial_policy_baseline": bool(trivial),
         },
         "repair_route": _evaluation_repair_route(score, has_trivial_baseline=bool(trivial)),
+        "repair_context": repair_context,
         "simulator_semantics_changed": False,
         "final_metric_preserved": score.primary_metric == "mean_total_cost",
     }
     path = run_dir / "evaluation_diagnosis.json"
     _write_json(path, payload)
     return path
+
+
+def _score_repair_context(score: DiscoveryScore) -> dict[str, Any] | None:
+    for gate_result in reversed(score.gates):
+        repair_context = gate_result.details.get("repair_context")
+        if isinstance(repair_context, dict):
+            return repair_context
+    if score.failure_category == "unreproducible_artifact":
+        return FailureRepairContext(
+            failure_category="unreproducible_artifact",
+            diagnostic_kind="artifact_contract",
+            owning_contract="discovery evaluator artifact contract",
+            artifact_contract={
+                "failure_reason_summary": score.failure_reason,
+                "artifact_keys": sorted(score.artifacts),
+            },
+        ).model_dump(mode="json")
+    return None
 
 
 def _evaluation_repair_route(

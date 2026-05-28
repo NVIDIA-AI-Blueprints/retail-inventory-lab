@@ -389,6 +389,35 @@ def test_discovery_repair_skills_share_structured_failure_context_contract() -> 
     assert "GIT_ACTIONS: none" in fix_skill
 
 
+def test_discovery_repair_context_exposes_redacted_phase4_evidence() -> None:
+    run_skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
+    fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
+    operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
+
+    for content in (run_skill, fix_skill, operations):
+        assert "repair_context" in content
+        assert "candidate_latency_ms" in content
+        assert "baseline_latency_ms" in content
+        assert "candidate_to_baseline_ratio" in content
+        assert "max_act_time_ratio" in content
+        assert "gpu_synchronization_evidence" in content
+        assert "candidate_source_path" in content
+        assert "owning_contract" in content
+        assert "hidden_seed_ids_absent" in content
+        assert "generated_artifact_dumps_absent" in content
+
+    assert "hidden_cpu_sync" in fix_skill
+    assert "runtime_gpu_hot_path" in fix_skill
+    assert "candidate-mechanism-reviewer" in fix_skill
+    assert "discovery-evidence-curator" in fix_skill
+    assert "terminal-error-fix` is the only top-level skill for the repair" in run_skill
+    assert "second top-level skill" in run_skill
+    assert "repo-local skill paths" in run_skill
+    assert "OpenCode and NAT" in operations
+    assert "receive only owned prompt" in operations
+    assert "not route `.cursor/skills` paths" in operations
+
+
 def test_discovery_repair_skills_have_long_running_journal_contract() -> None:
     run_skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
     fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])

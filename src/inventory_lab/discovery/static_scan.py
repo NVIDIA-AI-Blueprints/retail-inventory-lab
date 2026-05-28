@@ -500,6 +500,28 @@ def _check_representation_contract(
         )
 
     if representation_is_neural:
+        if representation != policy_search_representation:
+            findings.append(
+                StaticFinding(
+                    category="semantic_drift",
+                    message=(
+                        "representation metadata mismatch: neural candidates must "
+                        "declare representation equal to policy_search_representation "
+                        f"({representation!r} != {policy_search_representation!r})"
+                    ),
+                )
+            )
+        if _source_has_action_scale_probe_marker(tree):
+            findings.append(
+                StaticFinding(
+                    category="semantic_drift",
+                    message=(
+                        f"{policy_search_representation} source references "
+                        "action_scale_probe; neural candidates must implement a "
+                        "module-backed mechanism rather than a non-neural probe"
+                    ),
+                )
+            )
         _check_neural_representation_contract(
             tree,
             metadata,
@@ -553,8 +575,20 @@ def _check_neural_representation_contract(
             StaticFinding(
                 category="invalid_interface",
                 message=(
-                    f"{policy_search_representation} source must use observation data, "
-                    "not only observation shape/device"
+                    f"{policy_search_representation} source must use observation data; "
+                    "shape-only behavior using only observation shape/device is not a "
+                    "neural mechanism"
+                ),
+            )
+        )
+    if _returns_constant_zero_action(tree):
+        findings.append(
+            StaticFinding(
+                category="semantic_drift",
+                message=(
+                    f"{policy_search_representation} source implements constant-zero "
+                    "behavior; neural candidates must use observation values and "
+                    "module outputs rather than a smoke/action-scale probe"
                 ),
             )
         )
@@ -1093,6 +1127,58 @@ def _uses_observation_data(tree: ast.AST) -> bool:
         if isinstance(parent, ast.Attribute) and parent.attr in {"shape", "device", "dtype"}:
             continue
         return True
+    return False
+
+
+def _source_has_action_scale_probe_marker(tree: ast.AST) -> bool:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if "action_scale_probe" in node.value:
+                return True
+        elif isinstance(node, ast.Name):
+            if "action_scale_probe" in node.id.lower():
+                return True
+        elif isinstance(node, ast.Attribute):
+            if "action_scale_probe" in node.attr.lower():
+                return True
+        elif (
+            isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+            and "action_scale_probe" in node.name.lower()
+        ):
+            return True
+    return False
+
+
+def _returns_constant_zero_action(tree: ast.AST) -> bool:
+    for act in _act_functions(tree):
+        zero_names: set[str] = set()
+        for node in ast.walk(act):
+            if isinstance(node, ast.Assign) and _is_constant_zero_expression(node.value):
+                zero_names.update(_target_names(list(node.targets)))
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                if _is_constant_zero_expression(node.value) and isinstance(node.target, ast.Name):
+                    zero_names.add(node.target.id)
+            elif isinstance(node, ast.Return) and node.value is not None:
+                if _is_constant_zero_expression(node.value):
+                    return True
+                if isinstance(node.value, ast.Name) and node.value.id in zero_names:
+                    return True
+    return False
+
+
+def _is_constant_zero_expression(node: ast.AST) -> bool:
+    if isinstance(node, ast.Constant):
+        return node.value == 0
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        return _is_constant_zero_expression(node.operand)
+    if isinstance(node, ast.Call):
+        dotted = _dotted_name(node.func) or _call_name(node.func) or ""
+        factory_name = dotted.rsplit(".", maxsplit=1)[-1]
+        if factory_name in {"zeros", "zeros_like"}:
+            return True
+        if factory_name in {"full", "full_like"}:
+            value_args = node.args[1:] if factory_name == "full" else node.args[1:2]
+            return any(_is_constant_zero_expression(arg) for arg in value_args)
     return False
 
 

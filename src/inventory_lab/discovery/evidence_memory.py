@@ -33,6 +33,7 @@ from .models import (
     DiscoveryEvidenceSection,
     DiscoveryRedactionAudit,
     DiscoverySourceArtifactRef,
+    redact_contract_diagnostic_text,
 )
 from .seed_visibility import find_seed_id_leaks
 
@@ -75,6 +76,27 @@ _OPAQUE_SOURCE_ARTIFACT_KEYS = frozenset(
         # Raw checkpoints are reproducibility payloads, not agent planning context.
         # Structured records retain their path, hash, and selected metric.
         "checkpoint_path",
+    }
+)
+_REPAIR_CONTEXT_SUMMARY_KEYS = frozenset(
+    {
+        "schema_version",
+        "failure_category",
+        "diagnostic_kind",
+        "gate_name",
+        "gate_kind",
+        "candidate_latency_ms",
+        "baseline_latency_ms",
+        "candidate_to_baseline_ratio",
+        "max_act_time_ratio",
+        "timing_source",
+        "device",
+        "runtime_sync_policy",
+        "runtime_category",
+        "gpu_synchronization_evidence",
+        "candidate_source_path",
+        "owning_contract",
+        "redaction",
     }
 )
 
@@ -813,6 +835,7 @@ def _entry_for_item(
             320,
         )
         or None,
+        "repair_context_summary": _repair_context_summary(score),
         "runtime_sec": score.get("runtime_sec", getattr(item.node, "runtime_sec", None)),
         "peak_memory_bytes": score.get(
             "peak_memory_bytes",
@@ -832,6 +855,47 @@ def _entry_for_item(
     }
     _require_candidate_evidence_anchors(entry)
     return entry
+
+
+def _repair_context_summary(score_payload: dict[str, Any]) -> dict[str, Any] | None:
+    context = score_payload.get("repair_context")
+    if not isinstance(context, dict):
+        for gate in reversed(score_payload.get("gates", []) or []):
+            if not isinstance(gate, dict):
+                continue
+            details = gate.get("details")
+            if not isinstance(details, dict):
+                continue
+            candidate_context = details.get("repair_context")
+            if isinstance(candidate_context, dict):
+                context = candidate_context
+                break
+    if not isinstance(context, dict):
+        return None
+
+    summary = {
+        key: value
+        for key, value in context.items()
+        if key in _REPAIR_CONTEXT_SUMMARY_KEYS and value is not None
+    }
+    for optional_key in ("synchronization_evidence", "mechanism_review", "artifact_contract"):
+        optional_value = context.get(optional_key)
+        if isinstance(optional_value, dict) and optional_value:
+            summary[optional_key] = optional_value
+    return _redact_repair_context_summary(summary) if summary else None
+
+
+def _redact_repair_context_summary(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            str(_redact_repair_context_summary(key)): _redact_repair_context_summary(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_repair_context_summary(item) for item in value]
+    if isinstance(value, str):
+        return redact_contract_diagnostic_text(value)
+    return value
 
 
 def _fit_entry_to_budget(
@@ -874,6 +938,7 @@ def _fit_entry_to_budget(
         "seed_split": candidate["seed_split"],
         "scenario": candidate["scenario"],
         "failure_category": candidate["failure_category"],
+        "repair_context_summary": candidate.get("repair_context_summary"),
         "inclusion_reason": candidate["inclusion_reason"],
         "artifact_refs": candidate["artifact_refs"][:2],
         "source_score_path": candidate["source_score_path"],
