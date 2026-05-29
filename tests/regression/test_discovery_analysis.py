@@ -10,11 +10,12 @@ from typing import Any
 import pytest
 import yaml
 
+from inventory_lab.discovery.agent_runtime import AgentWorkflowExecutionResult
 from inventory_lab.discovery.analysis import (
     generate_final_findings_report,
     run_discover_analyze,
+    write_agent_analysis_report_artifacts,
 )
-from inventory_lab.discovery.artifacts import DiscoveryArtifactStore
 from inventory_lab.discovery.constants import (
     REQUIRED_REVIEW_AGENT_PROFILE,
     TS2_PASS_THROUGH_ACTION_SHAPE,
@@ -49,25 +50,15 @@ from inventory_lab.discovery.models import (
     TS2PassThroughResolution,
     TS2PassThroughResolvedCandidate,
 )
-from inventory_lab.discovery.nat_register import _write_nat_analysis_report_artifacts
-from inventory_lab.discovery.nat_runner import (
-    NatWorkflowExecutionResult,
-    collect_validated_nat_result,
-)
-from inventory_lab.discovery.nat_tools import (
-    NatAnalysisReportInput,
-    NatArtifactRef,
-    load_nat_workflow_config,
-    nat_trace_log_path,
-)
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
 from inventory_lab.discovery.solution_db import (
     append_solution_database_records,
     load_solution_database,
     stable_record_hash,
 )
-from tests.regression.test_discovery_nat_config import (
-    MockNatExecutor,
+from tests.regression.deep_agents_fixtures import (
+    MockAgentExecutor,
+    _trace_path,
     _write_succeeded_traces,
 )
 
@@ -87,7 +78,7 @@ def test_discover_analyze_distinguishes_better_score_from_credible_improvement(
         review_status="accepted",
     )
 
-    result = run_discover_analyze(run_dir, nat_executor=MockNatExecutor())
+    result = run_discover_analyze(run_dir, agent_executor=MockAgentExecutor())
 
     assert len(result.candidate_results) == 1
     report = result.candidate_results[0].report
@@ -111,13 +102,13 @@ def test_discover_analyze_distinguishes_better_score_from_credible_improvement(
     assert result.analysis_evidence_pack_hash
     trace_inputs = {
         artifact_id
-        for trace in result.nat_result.traces
+        for trace in result.agent_result.traces
         for artifact_id in trace.input_artifact_ids
     }
     assert trace_inputs == {"analysis_evidence/analysis_evidence_pack.json"}
     assert all(
         trace.telemetry["analysis_evidence_pack_hash"] == result.analysis_evidence_pack_hash
-        for trace in result.nat_result.traces
+        for trace in result.agent_result.traces
     )
 
 
@@ -138,7 +129,7 @@ def test_discover_analyze_records_every_candidate_attempt(tmp_path: Path) -> Non
         candidate_record_path=None,
     )
 
-    result = run_discover_analyze(run_dir, nat_executor=MockNatExecutor())
+    result = run_discover_analyze(run_dir, agent_executor=MockAgentExecutor())
 
     assert {item.candidate_id for item in result.candidate_results} == {
         "candidate_evaluated",
@@ -171,7 +162,7 @@ def test_discover_analyze_live_single_report_executor_records_each_candidate(
         review_status="accepted",
     )
 
-    result = run_discover_analyze(run_dir, nat_executor=SingleReportNatExecutor())
+    result = run_discover_analyze(run_dir, agent_executor=SingleReportAgentExecutor())
 
     assert {item.candidate_id for item in result.candidate_results} == {
         "candidate_one",
@@ -196,7 +187,7 @@ def test_discover_analyze_overrides_contradictory_nat_prose_with_score_status(
         review_status="accepted",
     )
 
-    result = run_discover_analyze(run_dir, nat_executor=SingleReportNatExecutor())
+    result = run_discover_analyze(run_dir, agent_executor=SingleReportAgentExecutor())
 
     report = result.candidate_results[0].report
     assert report.candidate_status == "valid_but_worse"
@@ -222,7 +213,7 @@ def test_discover_analyze_marks_credible_promotion_candidate_only_with_full_evid
     result = run_discover_analyze(
         run_dir,
         candidate_ids=["candidate_promotion"],
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     report = result.candidate_results[0].report
@@ -233,7 +224,7 @@ def test_discover_analyze_marks_credible_promotion_candidate_only_with_full_evid
     assert report.failure_modes == []
 
 
-class SingleReportNatExecutor:
+class SingleReportAgentExecutor:
     """Live-style executor that writes only the requested candidate report."""
 
     def run(
@@ -246,54 +237,35 @@ class SingleReportNatExecutor:
         proposed_command_or_task: str,
         hidden_seed_ids: list[int] | None = None,
         workflow_input: dict[str, object] | None = None,
-    ) -> NatWorkflowExecutionResult:
+    ) -> AgentWorkflowExecutionResult:
         del hidden_seed_ids
-        config = load_nat_workflow_config(workflow_config_path)
-        store = DiscoveryArtifactStore(run_dir)
-        trace_path = store.path_for(nat_trace_log_path(config))
-        trace_start_index = (
-            sum(1 for line in trace_path.read_text(encoding="utf-8").splitlines() if line.strip())
-            if trace_path.exists()
-            else 0
-        )
         candidate_ids = list((workflow_input or {}).get("candidate_ids", []))
         assert len(candidate_ids) == 1
         candidate_id = str(candidate_ids[0])
-        evidence_artifact_id = str((workflow_input or {})["analysis_evidence_pack_artifact_id"])
-        payload = NatAnalysisReportInput(
-            run_dir=str(run_dir),
-            input_artifacts=[
-                NatArtifactRef(
-                    artifact_id=evidence_artifact_id,
-                    artifact_kind="analysis_evidence_pack",
-                    path=evidence_artifact_id,
-                )
-            ],
-            output_artifact_ids=output_artifact_ids,
-            analysis_report={
-                "candidate_id": candidate_id,
-                "prose_summary": (f"NAT prose claims {candidate_id} is a promotion-ready winner."),
-                "mechanism_interpretation": "NAT-authored mechanism interpretation.",
-                "risk_wording": ["search split only"],
-            },
+        write_agent_analysis_report_artifacts(
+            run_dir,
+            candidate_id=candidate_id,
+            prose_summary=f"Agent prose claims {candidate_id} is a promotion-ready winner.",
+            mechanism_interpretation="Agent-authored mechanism interpretation.",
+            risk_wording=["search split only"],
+            hidden_seed_ids=[],
+            analysis_evidence_pack_ref=(workflow_input or {}).get("analysis_evidence_pack_ref"),
         )
-        _write_nat_analysis_report_artifacts(payload)
-        _write_succeeded_traces(
+        traces = _write_succeeded_traces(
             workflow_config_path,
             run_dir=run_dir,
             input_artifact_ids=input_artifact_ids,
             output_artifact_ids=output_artifact_ids,
             proposed_command_or_task=proposed_command_or_task,
-            hidden_seed_ids=[],
             workflow_input=workflow_input or {},
         )
-        return collect_validated_nat_result(
-            config,
+        return AgentWorkflowExecutionResult(
             workflow_config_path=workflow_config_path,
             run_dir=run_dir,
             output_artifact_ids=output_artifact_ids,
-            hidden_seed_ids=[],
-            trace_start_index=trace_start_index,
+            traces=traces,
+            trace_path=_trace_path(run_dir, workflow_config_path),
+            agent_runtime="deep_agents",
         )
 
 
@@ -357,7 +329,7 @@ def test_deep_agents_analysis_fixture_has_contract_parity_with_legacy_nat_fixtur
     nat = run_discover_analyze(
         nat_dir,
         candidate_ids=["candidate_parity"],
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
     deep = run_discover_analyze(
         deep_dir,
@@ -512,7 +484,7 @@ def test_discover_analyze_requires_trivial_anchor_for_credible_improvement(
     result = run_discover_analyze(
         run_dir,
         candidate_ids=["candidate_missing_trivial"],
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     report = result.candidate_results[0].report
@@ -540,7 +512,7 @@ def test_discover_analyze_fails_closed_when_source_artifact_leaks_hidden_seed(
     )
 
     with pytest.raises(ValueError, match="source artifact leaked hidden promotion seed IDs"):
-        run_discover_analyze(run_dir, nat_executor=MockNatExecutor())
+        run_discover_analyze(run_dir, agent_executor=MockAgentExecutor())
 
 
 def test_discover_analyze_large_archives_use_bounded_analysis_evidence_pack(
@@ -570,7 +542,7 @@ def test_discover_analyze_large_archives_use_bounded_analysis_evidence_pack(
     result = run_discover_analyze(
         run_dir,
         all_evaluated=True,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     assert result.analysis_evidence_pack_path is not None
@@ -588,10 +560,10 @@ def test_discover_analyze_large_archives_use_bounded_analysis_evidence_pack(
     assert pack.budget_report["recent_attempts"].omitted_count > 0
     assert all(
         trace.input_artifact_ids == ["analysis_evidence/analysis_evidence_pack.json"]
-        for trace in result.nat_result.traces
+        for trace in result.agent_result.traces
     )
     trace_payload = json.dumps(
-        [trace.model_dump(mode="json") for trace in result.nat_result.traces],
+        [trace.model_dump(mode="json") for trace in result.agent_result.traces],
         sort_keys=True,
     )
     assert pack.evidence_pack_hash in trace_payload
@@ -612,7 +584,7 @@ def test_analysis_evidence_legacy_artifact_paths_normalize_to_run_relative_refs(
     )
     _rewrite_candidate_paths_as_legacy(run_dir, "candidate_legacy")
 
-    result = run_discover_analyze(run_dir, nat_executor=MockNatExecutor())
+    result = run_discover_analyze(run_dir, agent_executor=MockAgentExecutor())
 
     assert result.analysis_evidence_pack_path is not None
     pack = DiscoveryEvidencePack.model_validate(
@@ -647,7 +619,7 @@ def test_analysis_evidence_missing_baseline_anchor_fails_closed(tmp_path: Path) 
     score_path.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
 
     with pytest.raises(ValueError, match="missing required score/KPI/source anchors"):
-        run_discover_analyze(run_dir, nat_executor=MockNatExecutor())
+        run_discover_analyze(run_dir, agent_executor=MockAgentExecutor())
 
 
 def test_solution_database_index_supersedes_stale_win_status_from_latest_score(
@@ -749,7 +721,6 @@ def test_final_findings_report_cites_agent_trace_and_candidate_harness_artifacts
     cited_json = result.report_path.read_text(encoding="utf-8")
     assert "deep_agents/traces/discovery_loop.jsonl" in cited_json
     assert "deep_agents/jobs/candidate_nn_00_manifest.json" in cited_json
-    assert "opencode" not in cited_json.lower()
 
 
 def test_final_findings_report_fails_closed_on_external_source_ref(

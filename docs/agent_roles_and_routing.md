@@ -333,11 +333,11 @@ copied candidate outputs, and deterministic review record are present and
 hash-consistent. Missing or rejected provenance is a hard evaluator failure, not
 a fallback to native template generation.
 
-Historical compatibility note: legacy NAT config files under
-`configs/discovery/nat/` and OpenCode output records remain readable for old
-artifacts and tests. New production docs, runbooks, and guardrails must describe
-the runtime-neutral candidate harness and Deep Agents runtime unless explicitly
-discussing that legacy compatibility surface.
+Historical compatibility note: legacy NAT/OpenCode records remain readable only
+through explicit historical artifact readers and tests. New production docs,
+runbooks, and guardrails must describe the runtime-neutral candidate harness and
+Deep Agents runtime unless explicitly discussing that legacy compatibility
+surface.
 
 Preserve NIM or other self-hosted serving as an optional alternative for
 environments that need private model serving, access control, or deployment

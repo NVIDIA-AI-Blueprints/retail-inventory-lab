@@ -60,7 +60,6 @@ from inventory_lab.discovery.models import (
     TS2PassThroughManifest,
     contract_diagnostic,
 )
-from inventory_lab.discovery.nat_runner import NatWorkflowExecutor
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
 from inventory_lab.discovery.seed_visibility import find_seed_id_leaks
 from inventory_lab.discovery.solution_db import (
@@ -157,7 +156,7 @@ class DiscoveryAnalysisResult:
 
     @property
     def nat_result(self) -> AgentWorkflowExecutionResult | None:
-        """Legacy NAT result compatibility accessor."""
+        """Compatibility accessor for older tests and callers."""
         return self.agent_result
 
     @property
@@ -241,25 +240,12 @@ def run_discover_analyze(
     )
     if executors_conflict:
         raise ValueError("agent_executor and nat_executor must refer to the same executor")
-    legacy_nat_requested = (
-        nat_executor is not None
-        or nat_workflow_config is not None
-        or _is_legacy_nat_workflow_config(agent_workflow_config)
-    )
-    executor = (
-        agent_executor
-        or nat_executor
-        or (NatWorkflowExecutor() if legacy_nat_requested else DeepAgentsWorkflowExecutor())
-    )
+    executor = agent_executor or nat_executor or DeepAgentsWorkflowExecutor()
     workflow_config = resolve_agent_workflow_config_path(
         agent_workflow_config,
         nat_workflow_config,
-    ) or Path(
-        "configs/discovery/nat/analyze.yaml"
-        if legacy_nat_requested
-        else "configs/discovery/deep_agents/analyze.yaml"
-    )
-    trace_output_artifact_id = "nat_trace" if legacy_nat_requested else "agent_trace"
+    ) or Path("configs/discovery/deep_agents/analyze.yaml")
+    trace_output_artifact_id = "agent_trace"
     output_artifact_ids = [
         "analysis/latest",
         "analysis_summary.json",
@@ -2156,7 +2142,7 @@ def collect_nat_analysis_result(
     nat_result: AgentWorkflowExecutionResult,
     analysis_evidence: AnalysisEvidencePackBuildResult | None = None,
 ) -> DiscoveryAnalysisResult:
-    """Legacy NAT compatibility wrapper for analysis result collection."""
+    """Compatibility wrapper for analysis result collection."""
     return collect_agent_analysis_result(
         run_dir,
         selected_nodes=selected_nodes,
@@ -2277,7 +2263,7 @@ def _validate_nat_analysis_evidence_citations(
     nat_result: AgentWorkflowExecutionResult,
     analysis_evidence: AnalysisEvidencePackBuildResult,
 ) -> None:
-    """Legacy NAT compatibility wrapper for trace citation validation."""
+    """Compatibility wrapper for trace citation validation."""
     _validate_agent_analysis_evidence_citations(nat_result, analysis_evidence)
 
 
@@ -2301,14 +2287,8 @@ def _merge_agent_analysis_results(
 def _merge_nat_analysis_results(
     nat_results: list[AgentWorkflowExecutionResult],
 ) -> AgentWorkflowExecutionResult:
-    """Legacy NAT compatibility wrapper for merged analysis workflow results."""
+    """Compatibility wrapper for merged analysis workflow results."""
     return _merge_agent_analysis_results(nat_results)
-
-
-def _is_legacy_nat_workflow_config(path: Path | str | None) -> bool:
-    if path is None:
-        return False
-    return "configs/discovery/nat" in Path(path).as_posix()
 
 
 def _select_nodes(

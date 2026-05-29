@@ -31,14 +31,14 @@ from .artifacts import read_json_artifact, write_json_artifact
 from .candidates import build_candidate_context, load_candidate_from_ref
 from .constants import REQUIRED_REVIEW_AGENT_PROFILE
 from .models import (
+    CandidateHarnessManifest,
+    CandidateHarnessRunRecord,
     CandidateImplementationProvenance,
     CandidateMetadata,
     CandidateWorkspaceOutputSummary,
     CodingTaskPacket,
     FailureCategory,
     GateResult,
-    OpenCodeJobManifest,
-    OpenCodeRunRecord,
     ReviewRecord,
     ReviewRecordStatus,
 )
@@ -638,7 +638,7 @@ def validate_task_packet_provenance_artifact(
 
 def _requires_candidate_harness_handoff(metadata: dict[str, Any]) -> bool:
     return (
-        metadata.get("implementation_mechanism") in {"agent_candidate", "opencode_candidate"}
+        metadata.get("implementation_mechanism") == "agent_candidate"
         or metadata.get("implementation_provenance") is not None
     )
 
@@ -647,7 +647,7 @@ def _requires_candidate_metadata_harness_handoff(
     candidate_metadata: CandidateMetadata,
 ) -> bool:
     return (
-        candidate_metadata.implementation_mechanism in {"agent_candidate", "opencode_candidate"}
+        candidate_metadata.implementation_mechanism == "agent_candidate"
         or candidate_metadata.implementation_provenance is not None
     )
 
@@ -681,8 +681,8 @@ def _validate_task_packet_candidate_harness_artifacts(
     )
 
     try:
-        manifest = read_json_artifact(manifest_path, OpenCodeJobManifest)
-        run_record = read_json_artifact(run_record_path, OpenCodeRunRecord)
+        manifest = read_json_artifact(manifest_path, CandidateHarnessManifest)
+        run_record = read_json_artifact(run_record_path, CandidateHarnessRunRecord)
         output_summary = read_json_artifact(
             output_summary_path,
             CandidateWorkspaceOutputSummary,
@@ -804,11 +804,7 @@ def _candidate_harness_artifact_root(
 def _candidate_harness_runtime_dirs(metadata: dict[str, Any]) -> tuple[str, ...]:
     provenance = _candidate_implementation_provenance(metadata)
     if provenance is None:
-        return (
-            ("opencode",)
-            if metadata.get("implementation_mechanism") == "opencode_candidate"
-            else ("deep_agents",)
-        )
+        return ("deep_agents",)
     dirs = []
     for relative in (
         provenance.candidate_harness_manifest_path,
@@ -820,7 +816,7 @@ def _candidate_harness_runtime_dirs(metadata: dict[str, Any]) -> tuple[str, ...]
         parts = Path(relative).parts
         if parts:
             dirs.append(parts[0])
-    return tuple(sorted(set(dirs))) or ("opencode",)
+    return tuple(sorted(set(dirs))) or ("deep_agents",)
 
 
 def _implementation_artifact_paths(
@@ -835,25 +831,16 @@ def _implementation_artifact_paths(
         and provenance.candidate_harness_run_record_path
         and provenance.candidate_workspace_output_summary_path
     ):
-        legacy_opencode_record = provenance.candidate_harness_run_record_path.startswith(
-            "opencode/"
-        )
-        run_record_name = (
-            "OpenCodeRunRecord" if legacy_opencode_record else "CandidateHarnessRunRecord"
-        )
-        manifest_name = (
-            "OpenCodeJobManifest" if legacy_opencode_record else "CandidateHarnessManifest"
-        )
         return (
             _required_relative_artifact_path(
                 root,
                 provenance.candidate_harness_manifest_path,
-                manifest_name,
+                "CandidateHarnessManifest",
             ),
             _required_relative_artifact_path(
                 root,
                 provenance.candidate_harness_run_record_path,
-                run_record_name,
+                "CandidateHarnessRunRecord",
             ),
             _required_relative_artifact_path(
                 root,
@@ -862,21 +849,21 @@ def _implementation_artifact_paths(
             ),
         )
     return (
-        _required_legacy_opencode_artifact_path(
+        _required_candidate_harness_artifact_path(
             root,
-            "opencode/jobs",
+            "deep_agents/jobs",
             f"*{task_packet.task_packet_id}*.json",
-            "OpenCodeJobManifest",
+            "CandidateHarnessManifest",
         ),
-        _required_legacy_opencode_artifact_path(
+        _required_candidate_harness_artifact_path(
             root,
-            "opencode/runs",
+            "deep_agents/runs",
             f"*{task_packet.task_packet_id}*_run.json",
-            "OpenCodeRunRecord",
+            "CandidateHarnessRunRecord",
         ),
-        _required_legacy_opencode_artifact_path(
+        _required_candidate_harness_artifact_path(
             root,
-            "opencode/runs",
+            "deep_agents/runs",
             f"*{task_packet.task_packet_id}*_outputs.json",
             "CandidateWorkspaceOutputSummary",
         ),
@@ -908,7 +895,7 @@ def _required_relative_artifact_path(root: Path, relative: str, artifact_name: s
     return path
 
 
-def _required_legacy_opencode_artifact_path(
+def _required_candidate_harness_artifact_path(
     root: Path,
     relative_dir: str,
     pattern: str,
@@ -1161,8 +1148,8 @@ def _refresh_review_metadata_output_hashes(
             task_packet=task_packet,
             metadata=metadata,
         )
-        manifest = read_json_artifact(manifest_path, OpenCodeJobManifest)
-        run_record = read_json_artifact(run_record_path, OpenCodeRunRecord)
+        manifest = read_json_artifact(manifest_path, CandidateHarnessManifest)
+        run_record = read_json_artifact(run_record_path, CandidateHarnessRunRecord)
         output_summary = read_json_artifact(output_summary_path, CandidateWorkspaceOutputSummary)
     except Exception:
         return

@@ -1,10 +1,8 @@
 """Runtime-neutral candidate workspace contract.
 
 This module owns the live candidate-local workspace contract used by prompt
-rendering, task packets, contract checks, and the current OpenCode execution
-harness. OpenCode-named modules may wrap these helpers for historical
-compatibility, but they must not be the source of truth for live candidate
-workspace eligibility.
+rendering, task packets, contract checks, and the Deep Agents candidate
+harness. Historical runtime names are handled only by explicit legacy readers.
 """
 
 from __future__ import annotations
@@ -23,11 +21,11 @@ CANDIDATE_METADATA_PATH = "candidate_metadata.json"
 CANDIDATE_FORBIDDEN_GENERIC_OUTPUT_PATH = "output.json"
 CANDIDATE_METADATA_TEMPLATE_PATH = "candidate_metadata_template.json"
 CANDIDATE_PROMPT_PATH = "prompt.md"
-CANDIDATE_WORKSPACE_CONFIG_PATH = "opencode.json"
-CANDIDATE_RUN_LOG_PATH = "run/opencode.log"
+CANDIDATE_WORKSPACE_CONFIG_PATH = "candidate_harness.json"
+CANDIDATE_RUN_LOG_PATH = "run/candidate_harness.log"
 CANDIDATE_FILE_HASH_MANIFEST_PATH = "run/file_hashes.json"
-CANDIDATE_SESSION_OUTPUT_PATH = "run/opencode_session.jsonl"
-CANDIDATE_STDERR_PATH = "run/opencode.stderr"
+CANDIDATE_SESSION_OUTPUT_PATH = "run/candidate_harness_session.jsonl"
+CANDIDATE_STDERR_PATH = "run/candidate_harness.stderr"
 CANDIDATE_NOTES_PATH = "notes.md"
 CANDIDATE_TASK_PACKET_PATH = "task_packet.json"
 

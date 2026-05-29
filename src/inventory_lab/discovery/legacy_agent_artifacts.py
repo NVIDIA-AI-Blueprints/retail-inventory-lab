@@ -10,14 +10,16 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .constants import RUNTIME_NEUTRAL_CODING_PROFILE
 from .models import (
+    CandidateHarnessManifest,
+    CandidateHarnessRunRecord,
     CandidateImplementationProvenance,
     CandidateWorkspaceOutputSummary,
-    NatTraceRecord,
-    OpenCodeJobManifest,
-    OpenCodeRunRecord,
 )
 
 LEGACY_OPENCODE_PROVENANCE_ALIASES = {
@@ -25,6 +27,50 @@ LEGACY_OPENCODE_PROVENANCE_ALIASES = {
     "opencode_run_record_path": "candidate_harness_run_record_path",
     "output_summary_path": "candidate_workspace_output_summary_path",
 }
+
+
+class NatTraceRecord(BaseModel):
+    """Historical trace/audit record for one legacy orchestration action."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    trace_id: str
+    agent_role: str
+    model_profile: str | None = None
+    endpoint_class: str
+    workflow_config_path: str
+    function_name: str
+    input_artifact_ids: list[str]
+    output_artifact_ids: list[str] = Field(default_factory=list)
+    proposed_command_or_task: str
+    permissions: list[str]
+    status: str
+    timestamp: str
+    prompt_hash: str
+    response_hash: str
+    redaction_status: str
+    telemetry: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def required_trace_fields_are_valid(self) -> NatTraceRecord:
+        for value in (
+            self.trace_id,
+            self.agent_role,
+            self.workflow_config_path,
+            self.function_name,
+            self.proposed_command_or_task,
+            self.timestamp,
+            self.prompt_hash,
+            self.response_hash,
+        ):
+            if not value.strip():
+                raise ValueError("historical trace text fields must not be empty")
+        if not self.input_artifact_ids:
+            raise ValueError("input_artifact_ids must not be empty")
+        if not self.permissions:
+            raise ValueError("permissions must not be empty")
+        return self
 
 
 def normalize_legacy_candidate_implementation_provenance(
@@ -55,21 +101,53 @@ def read_legacy_nat_trace_records(path: Path | str) -> list[NatTraceRecord]:
     return [NatTraceRecord.model_validate(item) for item in _read_record_sequence(Path(path))]
 
 
-def read_legacy_opencode_job_manifest(path: Path | str) -> OpenCodeJobManifest:
+def read_legacy_opencode_job_manifest(path: Path | str) -> CandidateHarnessManifest:
     """Read a historical OpenCode job manifest JSON artifact."""
-    return OpenCodeJobManifest.model_validate(_read_json_mapping(Path(path)))
+    return CandidateHarnessManifest.model_validate(
+        _normalize_legacy_candidate_harness_artifact(_read_json_mapping(Path(path)))
+    )
 
 
-def read_legacy_opencode_run_record(path: Path | str) -> OpenCodeRunRecord:
+def read_legacy_opencode_run_record(path: Path | str) -> CandidateHarnessRunRecord:
     """Read a historical OpenCode run record JSON artifact."""
-    return OpenCodeRunRecord.model_validate(_read_json_mapping(Path(path)))
+    return CandidateHarnessRunRecord.model_validate(
+        _normalize_legacy_candidate_harness_artifact(_read_json_mapping(Path(path)))
+    )
 
 
 def read_legacy_candidate_workspace_output_summary(
     path: Path | str,
 ) -> CandidateWorkspaceOutputSummary:
     """Read a historical accepted workspace output summary JSON artifact."""
-    return CandidateWorkspaceOutputSummary.model_validate(_read_json_mapping(Path(path)))
+    return CandidateWorkspaceOutputSummary.model_validate(
+        _normalize_legacy_candidate_harness_artifact(_read_json_mapping(Path(path)))
+    )
+
+
+def _normalize_legacy_candidate_harness_artifact(payload: Mapping[str, Any]) -> dict[str, Any]:
+    normalized = dict(payload)
+    if normalized.get("candidate_harness_runtime") == "opencode_legacy":
+        normalized["candidate_harness_runtime"] = "legacy_agent"
+    normalized.setdefault("candidate_harness_runtime", "legacy_agent")
+    normalized["coding_agent_profile"] = RUNTIME_NEUTRAL_CODING_PROFILE
+    if "opencode_session_output_required" in normalized:
+        normalized["candidate_session_output_required"] = normalized.pop(
+            "opencode_session_output_required"
+        )
+    if "opencode_session_output_reference" in normalized:
+        normalized["candidate_session_output_reference"] = normalized.pop(
+            "opencode_session_output_reference"
+        )
+    if "opencode_session_output_hash" in normalized:
+        normalized["candidate_session_output_hash"] = normalized.pop(
+            "opencode_session_output_hash"
+        )
+    output_summary = normalized.get("output_summary")
+    if isinstance(output_summary, Mapping):
+        normalized["output_summary"] = _normalize_legacy_candidate_harness_artifact(
+            output_summary
+        )
+    return normalized
 
 
 def _read_record_sequence(path: Path) -> list[Mapping[str, Any]]:
@@ -106,6 +184,7 @@ def _assert_mapping(value: Any, path: Path) -> Mapping[str, Any]:
 
 __all__ = [
     "LEGACY_OPENCODE_PROVENANCE_ALIASES",
+    "NatTraceRecord",
     "normalize_legacy_candidate_implementation_provenance",
     "read_legacy_candidate_implementation_provenance",
     "read_legacy_candidate_workspace_output_summary",

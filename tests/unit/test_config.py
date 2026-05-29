@@ -197,8 +197,11 @@ class TestExistingYAMLs:
         assert cfg.automation.allow_pr_creation is False
         assert cfg.automation.allow_champion_status is False
         assert cfg.automation.allow_human_decision_synthesis is False
-        assert cfg.nat is not None
-        assert cfg.nat.workflow_config.as_posix() == "configs/discovery/nat/discovery_loop.yaml"
+        assert cfg.agent_runtime is not None
+        assert cfg.agent_runtime.runtime == "deep_agents"
+        assert cfg.agent_runtime.workflow.workflow_config.as_posix() == (
+            "configs/discovery/deep_agents/discovery_loop.yaml"
+        )
         assert cfg.gates[0].name == "static_scan"
 
 

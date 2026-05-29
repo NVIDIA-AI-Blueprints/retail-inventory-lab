@@ -1,7 +1,7 @@
 """Bounded analysis-evidence memory for discovery analysis.
 
 Analysis evidence packs are the analysis boundary between append-only discovery
-archives and NAT working context. They summarize candidate attempts and prior
+archives and agent working context. They summarize candidate attempts and prior
 solution-memory records under explicit budgets; they do not score candidates,
 run rollouts, select seeds, or alter simulator semantics.
 """
@@ -121,7 +121,7 @@ class _AnalysisCandidateItem:
 
 
 class AnalysisEvidenceMemory:
-    """Build bounded evidence packs for NAT analysis."""
+    """Build bounded evidence packs for agent analysis."""
 
     def __init__(
         self,

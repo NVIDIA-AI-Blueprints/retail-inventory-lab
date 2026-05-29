@@ -138,7 +138,9 @@ def test_contract_check_reports_shared_constant_owners() -> None:
 
     assert report.status == "passed"
     assert candidate_workspace_required_outputs()["candidate_module"] == CANDIDATE_MODULE_PATH
-    assert contract_check.opencode_required_outputs() == candidate_workspace_required_outputs()
+    assert contract_check.candidate_workspace_required_outputs() == (
+        candidate_workspace_required_outputs()
+    )
     raw = yaml.safe_load(DISCOVERY_CONFIG.read_text(encoding="utf-8"))
     assert any(gate["name"] == TS2_PASS_THROUGH_GATE_NAME for gate in raw["gates"])
 

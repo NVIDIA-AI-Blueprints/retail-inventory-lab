@@ -17,7 +17,6 @@ CandidateImplementationMechanism = Literal[
     "builtin_policy",
     "manual_candidate",
     "agent_candidate",
-    "opencode_candidate",
     "trainable_module",
     "trained_checkpoint",
     "bounded_optimizer",
@@ -29,7 +28,7 @@ NEURAL_POLICY_REPRESENTATIONS = frozenset({"centralized_mlp", "decentralized_mlp
 SMOKE_ONLY_REPRESENTATIONS = frozenset({"smoke_template", "action_scale_probe"})
 SMOKE_IMPLEMENTATION_MECHANISMS = frozenset({"smoke_template", "action_scale_probe"})
 NEURAL_IMPLEMENTATION_MECHANISMS = frozenset(
-    {"agent_candidate", "opencode_candidate", "trainable_module", "trained_checkpoint"}
+    {"agent_candidate", "trainable_module", "trained_checkpoint"}
 )
 
 

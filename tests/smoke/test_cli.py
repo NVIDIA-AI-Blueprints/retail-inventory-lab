@@ -156,11 +156,11 @@ class TestCLIHelp:
         assert "agent-workflow-config" in result.stdout.lower()
         assert "deep agents" in result.stdout.lower()
 
-    def test_discover_suggest_legacy_workflow_config_prints_deprecation_notice(
+    def test_discover_suggest_agent_workflow_config_is_passed_through(
         self,
         tmp_path: Path,
     ) -> None:
-        workflow_config = CONFIGS_DIR / "discovery" / "nat" / "suggest.yaml"
+        workflow_config = CONFIGS_DIR / "discovery" / "deep_agents" / "suggest.yaml"
         suggest_result = SimpleNamespace(
             ideas=[SimpleNamespace(idea_id="idea_001")],
             index_path=tmp_path / "run" / "ideas" / "index.jsonl",
@@ -173,16 +173,14 @@ class TestCLIHelp:
                     str(DISCOVERY_YAML),
                     "--output",
                     str(tmp_path / "run"),
-                    "--nat-workflow-config",
+                    "--agent-workflow-config",
                     str(workflow_config),
                 ],
             )
 
         assert result.exit_code == 0
-        assert "deprecated" in result.stdout.lower()
         kwargs = run.call_args.kwargs
         assert kwargs["agent_workflow_config"] == workflow_config
-        assert "nat_workflow_config" not in kwargs
 
     def test_discover_plan_candidates_help(self) -> None:
         result = runner.invoke(app, ["discover-plan-candidates", "--help"])

@@ -1319,7 +1319,6 @@ def _ts2_exclusion_field(reason: TS2PassThroughExclusionReason) -> str:
         "non_passing_ts1_score": "DiscoveryScore.status",
         "non_ts1_terminal_score": "DiscoveryScore.gates.ts1_search_ranking",
         "agent_candidate_provenance_missing": "CandidateRecord.implementation_provenance",
-        "opencode_provenance_missing": "CandidateRecord.implementation_provenance",
         "ts2_gate_not_configured": "gates.ts2_scaled_stress",
         "ts2_gate_target_mismatch": "gates.ts2_scaled_stress.target",
         "evaluation_exception": "discover-evaluate ts2_scaled_stress",
@@ -1337,7 +1336,6 @@ def _ts2_exclusion_producer(reason: TS2PassThroughExclusionReason) -> str:
         "missing_training_artifact",
         "non_neural_candidate_metadata",
         "agent_candidate_provenance_missing",
-        "opencode_provenance_missing",
     }:
         return "discover-evaluate candidate record artifact"
     if reason.startswith("ts2_gate"):
@@ -1383,7 +1381,6 @@ def _ts2_exclusion_ref_kinds(reason: TS2PassThroughExclusionReason) -> tuple[str
         "missing_training_artifact",
         "non_neural_candidate_metadata",
         "agent_candidate_provenance_missing",
-        "opencode_provenance_missing",
     }:
         return ("candidate_record",)
     return ("candidate_store",)
@@ -1418,9 +1415,6 @@ def _ts2_exclusion_hint(reason: TS2PassThroughExclusionReason, message: str) -> 
         "non_ts1_terminal_score": "Regenerate a terminal TS1 ranking score on test_structure_1.",
         "agent_candidate_provenance_missing": (
             "Restore accepted candidate harness implementation provenance for the candidate."
-        ),
-        "opencode_provenance_missing": (
-            "Restore accepted legacy OpenCode implementation provenance for the candidate."
         ),
         "ts2_gate_not_configured": "Restore the ts2_scaled_stress gate in discovery config.",
         "ts2_gate_target_mismatch": "Repair the ts2_scaled_stress target and action shape.",

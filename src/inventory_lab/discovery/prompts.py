@@ -576,7 +576,7 @@ def _discovery_config_supports_ts1_neural(discovery_config: DiscoveryConfig) -> 
 
 
 def ts1_neural_implementation_contract(discovery_config: DiscoveryConfig) -> dict[str, Any]:
-    """Return the structured TS1 neural implementation contract for OpenCode."""
+    """Return the structured TS1 neural implementation contract for the candidate harness."""
     del discovery_config
     contract = Ts1NeuralImplementationContract(
         policy_search_representations=list(TS1_NEURAL_POLICY_REPRESENTATIONS),
@@ -599,7 +599,7 @@ def ts1_neural_implementation_contract(discovery_config: DiscoveryConfig) -> dic
             "decentralized_mlp": ("role/local Module; vectorized (B, |F|); no per-env loops"),
             "gnn_policy": ("message_passing Module; static graph outside act; flat (B, |F|)"),
         },
-        open_code_visibility={
+        candidate_harness_visibility={
             "direct_skill_file_read_allowed": False,
             "workspace_artifact_required": False,
         },
@@ -907,7 +907,7 @@ def _context_pack_prompt_lines(context_pack_ref: Mapping[str, Any]) -> list[str]
         return ["- Context pack: not available for this legacy direct task."]
     return [
         "- Context pack artifact: hash-addressed provenance only; do not read "
-        "run-dir context or idea artifacts from OpenCode.",
+            "run-dir context or idea artifacts from the candidate harness.",
         f"- Context pack ID: {context_pack_ref.get('context_pack_id')}",
         f"- Context pack hash: {context_pack_ref.get('context_pack_hash')}",
         (

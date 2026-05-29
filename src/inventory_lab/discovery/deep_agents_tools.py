@@ -23,7 +23,6 @@ from .models import (
     DiscoveryEvidencePack,
     NatRedactionStatus,
 )
-from .nat_tools import NatAnalysisReportProposal, NatIdeaProposal
 
 DeepAgentsToolPermission = Literal[
     "read_artifacts",
@@ -303,10 +302,85 @@ class DeepAgentsTaskPacketOutput(BaseModel):
     redaction_status: NatRedactionStatus = "passed"
 
 
+class DeepAgentsIdeaProposal(BaseModel):
+    """Agent-authored idea content that is materialized into an IdeaRecord."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source: str | None = None
+    mechanism: str
+    expected_kpi_impact: dict[str, Any]
+    novelty_diversity_tag: str
+    risk: str
+    mutation_surface: list[str]
+    evaluation_cost_estimate: dict[str, Any]
+    state_features: list[str]
+    action_mapping: str
+    objective_kpi_hypothesis: dict[str, Any]
+    evaluation_plan: list[str]
+    prior_evidence_artifact_ids: list[str] = Field(default_factory=list)
+    parent_idea_ids: list[str] = Field(default_factory=list)
+    compatible_idea_ids: list[str] = Field(default_factory=list)
+    conflicting_idea_ids: list[str] = Field(default_factory=list)
+    ablation_requirements: list[str] = Field(default_factory=list)
+    user_preference_tags: list[str] = Field(default_factory=list)
+    selector_notes: str | None = None
+
+    @field_validator("source", "mechanism", "novelty_diversity_tag", "risk", "action_mapping")
+    @classmethod
+    def text_fields_are_not_empty(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("idea proposal text fields must not be empty")
+        return value
+
+    @field_validator("mutation_surface", "state_features", "evaluation_plan")
+    @classmethod
+    def text_lists_are_not_empty(cls, value: list[str]) -> list[str]:
+        if not value:
+            raise ValueError("idea proposal lists must not be empty")
+        for item in value:
+            if not item.strip():
+                raise ValueError("idea proposal list items must not be empty")
+        return value
+
+    @field_validator("expected_kpi_impact", "evaluation_cost_estimate", "objective_kpi_hypothesis")
+    @classmethod
+    def mappings_not_empty(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if not value:
+            raise ValueError("idea proposal mappings must not be empty")
+        return value
+
+
+class DeepAgentsAnalysisReportProposal(BaseModel):
+    """Agent-authored analysis prose folded into a repo-owned AnalysisReport."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    candidate_id: str
+    prose_summary: str
+    mechanism_interpretation: str
+    risk_wording: list[str] = Field(default_factory=list)
+
+    @field_validator("candidate_id", "prose_summary", "mechanism_interpretation")
+    @classmethod
+    def required_text_is_not_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("analysis report text fields must not be empty")
+        return value
+
+    @field_validator("risk_wording")
+    @classmethod
+    def risk_wording_items_are_not_empty(cls, value: list[str]) -> list[str]:
+        for item in value:
+            if not item.strip():
+                raise ValueError("analysis risk wording must not be empty")
+        return value
+
+
 class DeepAgentsWriteIdeaRecordInput(DeepAgentsToolInputBase):
     """Structured Deep Agents input for repo-owned IdeaRecord materialization."""
 
-    idea_records: list[NatIdeaProposal] = Field(
+    idea_records: list[DeepAgentsIdeaProposal] = Field(
         description=(
             "Strict idea proposals to materialize as IdeaRecord artifacts. Do not "
             "include repo-owned fields such as idea_id, created_at, status, or idea_hash."
@@ -315,7 +389,10 @@ class DeepAgentsWriteIdeaRecordInput(DeepAgentsToolInputBase):
 
     @field_validator("idea_records")
     @classmethod
-    def idea_records_not_empty(cls, value: list[NatIdeaProposal]) -> list[NatIdeaProposal]:
+    def idea_records_not_empty(
+        cls,
+        value: list[DeepAgentsIdeaProposal],
+    ) -> list[DeepAgentsIdeaProposal]:
         if not value:
             raise ValueError("idea_records must not be empty")
         return value
@@ -334,7 +411,7 @@ class DeepAgentsWriteIdeaRecordOutput(BaseModel):
 class DeepAgentsAnalysisReportInput(DeepAgentsToolInputBase):
     """Structured Deep Agents input for repo-owned analysis artifacts."""
 
-    analysis_report: NatAnalysisReportProposal
+    analysis_report: DeepAgentsAnalysisReportProposal
 
 
 class DeepAgentsAnalysisReportOutput(BaseModel):

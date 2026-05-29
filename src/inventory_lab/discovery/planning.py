@@ -28,7 +28,6 @@ from .evaluator import load_discovery_config, load_seed_bundle
 from .evidence_memory import CandidateEvidenceMemory, CandidateEvidencePackBuildResult
 from .ideas import IdeaCatalog, IdeaCatalogEntry, IdeaCatalogSelection
 from .models import CodingTaskPacket, DiscoveryContextPack, IdeaRecord, SelectorDecision
-from .nat_runner import NatWorkflowExecutor
 from .runner import CandidateStore
 from .selector import load_latest_selector_decision
 from .task_packets import TaskPacketArtifactBundle
@@ -59,7 +58,7 @@ class DiscoveryPlanCandidatesResult:
 
     @property
     def nat_result(self) -> AgentWorkflowExecutionResult:
-        """Legacy NAT result compatibility accessor."""
+        """Compatibility accessor for older tests and callers."""
         return self.agent_result
 
 
@@ -114,24 +113,11 @@ def run_discover_plan_candidates(
     )
     if executors_conflict:
         raise ValueError("agent_executor and nat_executor must refer to the same executor")
-    legacy_nat_requested = (
-        nat_executor is not None
-        or nat_workflow_config is not None
-        or _is_legacy_nat_workflow_config(agent_workflow_config)
-    )
-    executor = (
-        agent_executor
-        or nat_executor
-        or (NatWorkflowExecutor() if legacy_nat_requested else DeepAgentsWorkflowExecutor())
-    )
+    executor = agent_executor or nat_executor or DeepAgentsWorkflowExecutor()
     workflow_config = resolve_agent_workflow_config_path(
         agent_workflow_config,
         nat_workflow_config,
-    ) or Path(
-        "configs/discovery/nat/plan_candidates.yaml"
-        if legacy_nat_requested
-        else "configs/discovery/deep_agents/plan_candidates.yaml"
-    )
+    ) or Path("configs/discovery/deep_agents/plan_candidates.yaml")
     agent_result = executor.run(
         workflow_config,
         run_dir=run_dir,
@@ -140,7 +126,7 @@ def run_discover_plan_candidates(
             "selector/latest",
             "prompts/latest",
             "task_packets/latest",
-            "nat_trace" if legacy_nat_requested else "agent_trace",
+            "agent_trace",
         ],
         proposed_command_or_task="discover-plan-candidates",
         hidden_seed_ids=hidden_seed_ids,
@@ -396,12 +382,6 @@ def _validate_selected_ideas_exist(
     missing = sorted(set(decision.selected_idea_ids) - available)
     if missing:
         raise ValueError(f"agent selector decision references missing idea IDs: {missing}")
-
-
-def _is_legacy_nat_workflow_config(path: Path | str | None) -> bool:
-    if path is None:
-        return False
-    return "configs/discovery/nat" in Path(path).as_posix()
 
 
 def _combination_plan_path(

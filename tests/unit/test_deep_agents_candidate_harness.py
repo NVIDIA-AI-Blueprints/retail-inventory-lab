@@ -11,7 +11,12 @@ from inventory_lab.discovery.candidate_workspace_contract import (
     CANDIDATE_METADATA_PATH,
     CANDIDATE_MODULE_PATH,
     CANDIDATE_NOTES_PATH,
+    CANDIDATE_RUN_LOG_PATH,
+    CANDIDATE_SESSION_OUTPUT_PATH,
+    candidate_artifact_output_dir,
+    task_packet_expected_outputs,
 )
+from inventory_lab.discovery.constants import RUNTIME_NEUTRAL_CODING_PROFILE
 from inventory_lab.discovery.deep_agents_candidate_harness import (
     run_deep_agents_candidate_harness,
 )
@@ -20,13 +25,10 @@ from inventory_lab.discovery.deep_agents_runner import (
     DeepAgentsCandidateRunRequest,
     DeepAgentsCandidateRunResult,
 )
+from inventory_lab.discovery.models import CodingTaskPacket
 from inventory_lab.discovery.prompts import stable_hash
-from tests.unit.test_opencode_harness import (
-    _candidate_metadata,
-    _candidate_source,
-    _prompt_text,
-    _task_packet,
-)
+
+NOW = "2026-05-20T00:00:00+00:00"
 
 
 @dataclass
@@ -98,7 +100,7 @@ def test_deep_agents_harness_exports_only_after_virtual_validation(tmp_path: Pat
         "/task/task_packet.json",
     ]
 
-    run_log = json.loads((result.accepted_artifact_dir / "run/opencode.log").read_text())
+    run_log = json.loads((result.accepted_artifact_dir / CANDIDATE_RUN_LOG_PATH).read_text())
     assert run_log["shell"] is False
     assert run_log["mcp"] is False
     assert run_log["web"] is False
@@ -143,7 +145,9 @@ def test_deep_agents_harness_redacts_hidden_seed_from_session(tmp_path: Path) ->
 
     assert result.run_record.status == "succeeded"
     assert result.accepted_artifact_dir is not None
-    session_text = (result.accepted_artifact_dir / "run/opencode_session.jsonl").read_text()
+    session_text = (
+        result.accepted_artifact_dir / CANDIDATE_SESSION_OUTPUT_PATH
+    ).read_text()
     assert "999991" not in session_text
     assert "[REDACTED_HIDDEN_PROMOTION_SEED]" in session_text
 
@@ -349,7 +353,7 @@ def test_deep_agents_harness_rejects_missing_ts1_neural_contract(tmp_path: Path)
             "family": "policy_representation",
             "representation": "centralized_mlp",
             "policy_search_representation": "centralized_mlp",
-            "implementation_mechanism": "opencode_candidate",
+            "implementation_mechanism": "agent_candidate",
             "action_format": "raw_representation",
             "uses_observation": True,
             "action_decoder": "evaluator_owned_nonnegativity_decode",
@@ -390,3 +394,146 @@ def test_deep_agents_harness_rejects_missing_ts1_neural_contract(tmp_path: Path)
     assert result.run_record.failure_category == "static_check_failed"
     assert "ts1_neural_implementation_contract" in str(result.run_record.failure_reason)
     assert runner.request is None
+
+
+def _default_mdp_declaration() -> dict:
+    return {
+        "state_variables": {"reads": ["observation"], "changes": []},
+        "decision_variables": {
+            "emits": "(B, |F|) nonnegative shipment quantities over eligible edge-SKU pairs",
+            "changes": [],
+        },
+        "exogenous_information": {"reads": [], "changes": []},
+        "transition_function": {"reads": "simulator outputs only", "changes": []},
+        "objective_function": {
+            "training_proxy": None,
+            "final_metric": "mean_total_cost",
+            "changes": [],
+        },
+    }
+
+
+def _candidate_metadata() -> str:
+    payload = {
+        "family": "direct_policy",
+        "representation": "no_order",
+        "policy_search_representation": "direct_policy",
+        "implementation_mechanism": "agent_candidate",
+        "hypothesis": "candidate-local no-order policy for harness smoke",
+        "mdp_declaration": _default_mdp_declaration(),
+        "allowed_imports": ["torch"],
+        "mutation_scope": ["candidate_policy"],
+        "device": "cpu",
+        "budgets": {"timeout_sec": 10, "memory_bytes": -1, "device": "cpu"},
+    }
+    return json.dumps(payload, indent=2, sort_keys=True) + "\n"
+
+
+def _candidate_source() -> str:
+    return """
+import torch
+
+
+class CandidatePolicy:
+    family = "direct_policy"
+
+    def reset(self, *, batch_size, device):
+        self.batch_size = batch_size
+        self.device = device
+
+    def act(self, observation, context):
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        )
+    """
+
+
+def _prompt_text() -> str:
+    return (
+        "Implement `candidate.py` and `candidate_metadata.json` using "
+        "`task_packet.json` and `candidate_metadata_template.json`. Define "
+        "`CandidatePolicy` and `CANDIDATE_METADATA`. Preserve "
+        "`expected_outputs.required_metadata_fields`. Include the "
+        "ts1_neural_implementation_contract when neural metadata is requested. "
+        "Implement `reset(*, batch_size: int, device: str)` and "
+        "`act(observation, context)`. The observation is a flat 2-D torch.Tensor "
+        "and uses observation values. Use `context.action_dim` for output shape "
+        "(B, |F|). Neural implementations must be torch.nn.Module-backed, "
+        "module-backed, use evaluator-owned action decoding, vectorized "
+        "device-native act, setup outside rollout-facing act, and no action-scale "
+        "probes for centralized_mlp, decentralized_mlp, or gnn_policy. "
+        "The runtime_gpu_hot_path contract uses validated "
+        "DiscoveryConfig.runtime_gpu_hot_path.budget, max_act_time_ratio, "
+        "act_timing_warmup, act_timing_repeats, runtime_sync_policy, cuda_event, "
+        "cpu_runtime_diagnostic, gpu_synchronization_evidence, and CPU timing is "
+        "diagnostic only. Do not use .cpu(), .numpy(), .item(), tolist(), "
+        "per-environment Python loops, filesystem, network, subprocess, or "
+        "agent calls in act()."
+    )
+
+
+def _task_packet() -> CodingTaskPacket:
+    api_contract = {"action_shape": "(B, |F|)"}
+    governance = {"no_simulator_semantic_changes": True}
+    evaluation = {"gate": "static_scan"}
+    context_hash = "hash-context-pack"
+    return CodingTaskPacket(
+        task_packet_id="task_001",
+        created_at=NOW,
+        prompt_id="prompt_001",
+        idea_ids=["idea_001"],
+        selector_decision_id="selector_001",
+        baseline_pack_id="baseline_pack_001",
+        allowed_mutation_surface=["candidate_policy"],
+        candidate_api_contract=api_contract,
+        candidate_metadata_template=json.loads(_candidate_metadata()),
+        expected_outputs=task_packet_expected_outputs("task_001"),
+        artifact_output_dir=candidate_artifact_output_dir("task_001"),
+        review_gate_requirements={"static_scan": True},
+        evaluation_plan=evaluation,
+        governance_constraints=governance,
+        task_packet_hash="hash-task",
+        prompt_hash="hash-prompt",
+        input_artifact_hashes={
+            "context/context_pack.json": context_hash,
+            "task_packets/task_001.json": "hash-task",
+        },
+        context_pack_ref={
+            "context_pack_artifact_id": "context/context_pack.json",
+            "context_pack_id": "context_pack_001",
+            "context_pack_hash": context_hash,
+        },
+        contract_refs={
+            "candidate_api_contract": {
+                "version": "candidate_api_contract.v1",
+                "hash": stable_hash(api_contract),
+            },
+            "governance_constraints": {
+                "version": "governance_constraints.v1",
+                "hash": stable_hash(governance),
+            },
+            "evaluation_plan": {
+                "version": "evaluation_plan.v1",
+                "hash": stable_hash(evaluation),
+            },
+        },
+        budget_report={
+            "task_packet": {
+                "max_items": 16,
+                "max_chars_per_item": 1500,
+                "max_total_chars": 12000,
+                "max_bytes": 65536,
+                "raw_source_count": 5,
+                "included_count": 5,
+                "omitted_count": 0,
+                "emitted_chars": 1000,
+                "emitted_bytes": 1000,
+                "truncation_reason": None,
+                "inclusion_reason": "unit_test_task_packet",
+            }
+        },
+        coding_agent_profile=RUNTIME_NEUTRAL_CODING_PROFILE,
+    )

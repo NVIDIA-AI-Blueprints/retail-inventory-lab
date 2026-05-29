@@ -109,7 +109,6 @@ RunnerSourceKind = Literal[
     "template",
     "mutation",
     "agent_candidate",
-    "opencode",
     "trainable",
 ]
 
@@ -3537,20 +3536,6 @@ def _next_accepted_agent_candidate_handoff_plan(
     return None
 
 
-def _next_accepted_opencode_handoff_plan(
-    *,
-    discovery_config: DiscoveryConfig,
-    store: CandidateStore,
-    sequence: int,
-) -> CandidatePlan | None:
-    """Historical alias for accepted agent-candidate handoff planning."""
-    return _next_accepted_agent_candidate_handoff_plan(
-        discovery_config=discovery_config,
-        store=store,
-        sequence=sequence,
-    )
-
-
 def _next_trainable_checkpoint_handoff_plan(
     *,
     discovery_config: DiscoveryConfig,
@@ -3638,8 +3623,6 @@ def _next_trainable_checkpoint_handoff_plan(
 
 def _handoff_is_accepted_agent_candidate(handoff: dict[str, Any]) -> bool:
     candidate_harness = handoff.get("candidate_harness")
-    if not isinstance(candidate_harness, dict):
-        candidate_harness = handoff.get("opencode")
     review = handoff.get("review")
     if not isinstance(candidate_harness, dict) or not isinstance(review, dict):
         return False
@@ -3649,11 +3632,6 @@ def _handoff_is_accepted_agent_candidate(handoff: dict[str, Any]) -> bool:
         if not _handoff_artifact_path(candidate_harness.get(key)).exists():
             return False
     return _handoff_artifact_path(review.get("review_path")).exists()
-
-
-def _handoff_is_accepted_opencode(handoff: dict[str, Any]) -> bool:
-    """Historical alias for accepted agent-candidate handoff records."""
-    return _handoff_is_accepted_agent_candidate(handoff)
 
 
 def _handoff_artifact_path(value: Any) -> Path:
@@ -3671,11 +3649,6 @@ def _metadata_is_evaluable_agent_candidate(metadata: dict[str, Any]) -> bool:
         and bool(provenance.get("source_diff_hash"))
         and bool(provenance.get("output_summary_hash"))
     )
-
-
-def _metadata_is_evaluable_opencode_candidate(metadata: dict[str, Any]) -> bool:
-    """Historical alias for accepted agent-candidate metadata checks."""
-    return _metadata_is_evaluable_agent_candidate(metadata)
 
 
 def _candidate_metadata_from_source(candidate_path: Path) -> dict[str, Any]:

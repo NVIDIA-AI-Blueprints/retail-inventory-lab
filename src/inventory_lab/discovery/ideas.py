@@ -26,9 +26,6 @@ from .artifacts import DiscoveryArtifactStore, assert_no_hidden_seed_leaks, json
 from .deep_agents_runner import DeepAgentsWorkflowExecutor
 from .evaluator import load_discovery_config, load_seed_bundle
 from .models import CatalogVisibility, IdeaRecord, IdeaStatus
-from .nat_runner import (
-    NatWorkflowExecutor,
-)
 
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9_]+")
 _ACTIVE_IDEA_STATUSES = {"proposed", "selected", "combined", "implemented"}
@@ -70,7 +67,7 @@ class DiscoverySuggestResult:
 
     @property
     def nat_result(self) -> AgentWorkflowExecutionResult:
-        """Legacy NAT result compatibility accessor."""
+        """Compatibility accessor for older tests and callers."""
         return self.agent_result
 
 
@@ -199,24 +196,11 @@ def run_discover_suggest(
     )
     if executors_conflict:
         raise ValueError("agent_executor and nat_executor must refer to the same executor")
-    legacy_nat_requested = (
-        nat_executor is not None
-        or nat_workflow_config is not None
-        or _is_legacy_nat_workflow_config(agent_workflow_config)
-    )
-    executor = (
-        agent_executor
-        or nat_executor
-        or (NatWorkflowExecutor() if legacy_nat_requested else DeepAgentsWorkflowExecutor())
-    )
+    executor = agent_executor or nat_executor or DeepAgentsWorkflowExecutor()
     workflow_config = resolve_agent_workflow_config_path(
         agent_workflow_config,
         nat_workflow_config,
-    ) or Path(
-        "configs/discovery/nat/suggest.yaml"
-        if legacy_nat_requested
-        else "configs/discovery/deep_agents/suggest.yaml"
-    )
+    ) or Path("configs/discovery/deep_agents/suggest.yaml")
     agent_result = _run_agent_for_suggest(
         discovery_config_path=discovery_config_path,
         output=output,
@@ -226,7 +210,7 @@ def run_discover_suggest(
         hidden_seed_ids=hidden_seed_ids,
         workflow_config=workflow_config,
         executor=executor,
-        trace_output_artifact_id="nat_trace" if legacy_nat_requested else "agent_trace",
+        trace_output_artifact_id="agent_trace",
     )
     return collect_agent_suggest_result(
         output=output,
@@ -268,7 +252,7 @@ def collect_nat_suggest_result(
     nat_result: AgentWorkflowExecutionResult,
     idea_budget: int,
 ) -> DiscoverySuggestResult:
-    """Legacy NAT compatibility wrapper for suggest result collection."""
+    """Compatibility wrapper for suggest result collection."""
     return collect_agent_suggest_result(
         output=output,
         agent_result=nat_result,
@@ -301,7 +285,7 @@ def _build_nat_suggest_input_artifacts(
     output: Path,
     baseline_pack: Path | None,
 ) -> list[str]:
-    """Legacy NAT compatibility wrapper for suggest input artifact IDs."""
+    """Compatibility wrapper for suggest input artifact IDs."""
     return _build_agent_suggest_input_artifacts(
         discovery_config_path=discovery_config_path,
         output=output,
@@ -362,36 +346,6 @@ def _run_agent_for_suggest(
             "user_preference_tags": list(user_preference_tags),
         },
     )
-
-
-def _run_nat_for_suggest(
-    *,
-    discovery_config_path: Path,
-    output: Path,
-    baseline_pack: Path | None,
-    idea_budget: int,
-    user_preference_tags: Sequence[str],
-    hidden_seed_ids: list[int],
-    nat_workflow_config: Path | None,
-    nat_executor: AgentWorkflowExecutorProtocol | None,
-) -> AgentWorkflowExecutionResult:
-    return _run_agent_for_suggest(
-        discovery_config_path=discovery_config_path,
-        output=output,
-        baseline_pack=baseline_pack,
-        idea_budget=idea_budget,
-        user_preference_tags=user_preference_tags,
-        hidden_seed_ids=hidden_seed_ids,
-        workflow_config=nat_workflow_config or Path("configs/discovery/nat/suggest.yaml"),
-        executor=nat_executor or NatWorkflowExecutor(),
-        trace_output_artifact_id="nat_trace",
-    )
-
-
-def _is_legacy_nat_workflow_config(path: Path | str | None) -> bool:
-    if path is None:
-        return False
-    return "configs/discovery/nat" in Path(path).as_posix()
 
 
 def create_idea_record(

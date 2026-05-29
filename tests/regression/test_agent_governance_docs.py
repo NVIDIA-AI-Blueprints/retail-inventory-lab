@@ -149,13 +149,8 @@ def test_deep_agents_migration_guardrails_reject_stale_authority_wording() -> No
 
     expected = {
         "docs/agent_governance.md": "legacy production paths",
-        "docs/agent_roles_and_routing.md": (
-            "Agent workflows must run through NeMo Agent Toolkit"
-        ),
-        "docs/multi-agent-architecture.md": "legacy production path remains NAT",
-        "docs/discovery_operations.md": "does not invoke NAT/OpenCode",
-        "README.md": "OpenCode-authored code",
-        "docs/README.md": "NAT technical architecture appendix",
+        "docs/agent_roles_and_routing.md": "legacy compatibility runtime",
+        "README.md": "used by the planned candidate harness",
     }
 
     for relative, token in expected.items():

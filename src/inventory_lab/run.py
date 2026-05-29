@@ -45,11 +45,6 @@ from inventory_lab.tracking.tracker import CompositeTracker, create_tracker
 
 _log = logging.getLogger(__name__)
 TRAIN_METRICS_FILENAME = "train_metrics.json"
-_NAT_WORKFLOW_CONFIG_DEPRECATION = (
-    "--nat-workflow-config is deprecated; use --agent-workflow-config. "
-    "It routes to the NAT compatibility adapter only when a legacy NAT workflow "
-    "path or executor is explicitly supplied."
-)
 
 
 def train_metrics_payload(metrics: Any) -> dict[str, Any]:
@@ -81,7 +76,11 @@ def _resolve_agent_workflow_config_arg(
     from inventory_lab.discovery.agent_runtime import resolve_agent_workflow_config_path
 
     if nat_workflow_config is not None:
-        warnings.warn(_NAT_WORKFLOW_CONFIG_DEPRECATION, DeprecationWarning, stacklevel=3)
+        warnings.warn(
+            "legacy workflow config alias is deprecated; use agent_workflow_config.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
     return resolve_agent_workflow_config_path(agent_workflow_config, nat_workflow_config)
 
 
@@ -92,7 +91,7 @@ def _resolve_agent_executor_arg(agent_executor: Any | None, nat_executor: Any | 
         and agent_executor is not nat_executor
     )
     if executors_conflict:
-        raise ValueError("agent_executor and nat_executor must refer to the same executor")
+        raise ValueError("agent executor aliases must refer to the same executor")
     return agent_executor or nat_executor
 
 
@@ -1108,8 +1107,8 @@ def run_discover_suggest(
 ) -> Any:
     """Run mandatory agent idea discovery and read generated artifacts.
 
-    ``nat_workflow_config`` is a deprecated alias for ``agent_workflow_config``
-    and routes suggest to the legacy NAT adapter.
+    The legacy workflow-config argument is retained as a private compatibility
+    alias for older in-process callers.
     """
     from inventory_lab.discovery.ideas import run_discover_suggest as _run
 
@@ -1185,8 +1184,6 @@ def run_discover_implement_candidate(
     nat_executor: Any | None = None,
     candidate_harness_runtime_config: Any | None = None,
     candidate_harness_runner: Any | None = None,
-    opencode_runtime_config: Any | None = None,
-    opencode_runner: Any | None = None,
     deep_agents_runtime_config: Any | None = None,
     deep_agents_runner: Any | None = None,
     repo_root: str | Path | None = None,
@@ -1221,9 +1218,7 @@ def run_discover_implement_candidate(
         gate_execution_mode=gate_execution_mode,
         cascade=cascade,
         nat_workflow_config=workflow_config,
-        nat_executor=_resolve_agent_executor_arg(agent_executor, nat_executor),
-        opencode_runtime_config=opencode_runtime_config,
-        opencode_runner=opencode_runner,
+        nat_executor=None,
         deep_agents_runtime_config=runtime_config,
         deep_agents_runner=runner,
         repo_root=Path(repo_root) if repo_root is not None else None,

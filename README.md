@@ -730,10 +730,9 @@ uv run python scripts/smoke_deep_agents.py --env-file .env
 uv run python scripts/run_live_deep_agents_candidate_harness_smoke.py --env-file .env
 ```
 
-Legacy compatibility-only checks remain available for historical NAT/OpenCode
-artifact replay, not production operation: `scripts/smoke_llm.py`,
-`scripts/run_live_opencode_smoke.py`, `scripts/run_live_nat_opencode_smoke.py`,
-`command -v opencode`, and `opencode --version`.
+Historical NAT/OpenCode artifacts remain readable only through explicit legacy
+artifact-reader tests and `legacy_agent_artifacts.py`; the production validation
+suite no longer includes live legacy runtime smoke scripts or CLI preflights.
 
 `configs/runtime/compute.yaml` is the device contract. With `device: cuda` or
 `cuda:N`, GPU-sensitive claims require visible CUDA execution evidence. The

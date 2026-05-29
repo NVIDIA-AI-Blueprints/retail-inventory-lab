@@ -3,25 +3,8 @@
 from __future__ import annotations
 
 from .candidate_workspace_contract import (
-    CANDIDATE_FILE_HASH_MANIFEST_PATH,
-    CANDIDATE_FORBIDDEN_GENERIC_OUTPUT_PATH,
-    CANDIDATE_METADATA_PATH,
-    CANDIDATE_METADATA_TEMPLATE_PATH,
-    CANDIDATE_MODULE_PATH,
-    CANDIDATE_NOTES_PATH,
-    CANDIDATE_PROMPT_PATH,
-    CANDIDATE_RUN_LOG_PATH,
-    CANDIDATE_SESSION_OUTPUT_PATH,
-    CANDIDATE_STDERR_PATH,
-    CANDIDATE_TASK_PACKET_PATH,
-    CANDIDATE_WORKSPACE_ALLOWED_OUTPUT_PATHS,
-    CANDIDATE_WORKSPACE_CONFIG_PATH,
-    CANDIDATE_WORKSPACE_PROMPT_REQUIRED_TOKENS,
     CANDIDATE_WORKSPACE_REQUIRED_METADATA_FIELDS,
-    CANDIDATE_WORKSPACE_REQUIRED_OUTPUT_KEYS,
-    candidate_workspace_allowed_output_paths,
     candidate_workspace_required_metadata_fields,
-    candidate_workspace_required_outputs,
 )
 from .candidate_workspace_contract import (
     candidate_artifact_output_dir as _candidate_workspace_artifact_output_dir,
@@ -30,14 +13,10 @@ from .candidate_workspace_contract import (
     task_packet_expected_outputs as _candidate_workspace_task_packet_expected_outputs,
 )
 
-OPENCODE_REQUIRED_CODING_PROFILE = "openai/openai/gpt-5.5"
+DEFAULT_AGENT_MODEL_PROFILE = "openai/openai/gpt-5.5"
 RUNTIME_NEUTRAL_CODING_PROFILE = "candidate_implementation_agent"
-HISTORICAL_OPENCODE_CODING_PROFILE_ALIAS = OPENCODE_REQUIRED_CODING_PROFILE
-SUPPORTED_CODING_AGENT_PROFILES = (
-    RUNTIME_NEUTRAL_CODING_PROFILE,
-    HISTORICAL_OPENCODE_CODING_PROFILE_ALIAS,
-)
-REQUIRED_REVIEW_AGENT_PROFILE = OPENCODE_REQUIRED_CODING_PROFILE
+SUPPORTED_CODING_AGENT_PROFILES = (RUNTIME_NEUTRAL_CODING_PROFILE,)
+REQUIRED_REVIEW_AGENT_PROFILE = DEFAULT_AGENT_MODEL_PROFILE
 
 FORBIDDEN_MUTATION_SURFACES = (
     "simulator_transition",
@@ -52,20 +31,6 @@ FORBIDDEN_MUTATION_SURFACES = (
     "evaluator_scoring",
 )
 
-OPENCODE_CANDIDATE_MODULE_PATH = CANDIDATE_MODULE_PATH
-OPENCODE_CANDIDATE_METADATA_PATH = CANDIDATE_METADATA_PATH
-OPENCODE_FORBIDDEN_GENERIC_OUTPUT_PATH = CANDIDATE_FORBIDDEN_GENERIC_OUTPUT_PATH
-OPENCODE_METADATA_TEMPLATE_PATH = CANDIDATE_METADATA_TEMPLATE_PATH
-OPENCODE_PROMPT_PATH = CANDIDATE_PROMPT_PATH
-OPENCODE_PROJECT_CONFIG_PATH = CANDIDATE_WORKSPACE_CONFIG_PATH
-OPENCODE_RUN_LOG_PATH = CANDIDATE_RUN_LOG_PATH
-OPENCODE_FILE_HASH_MANIFEST_PATH = CANDIDATE_FILE_HASH_MANIFEST_PATH
-OPENCODE_SESSION_OUTPUT_PATH = CANDIDATE_SESSION_OUTPUT_PATH
-OPENCODE_STDERR_PATH = CANDIDATE_STDERR_PATH
-OPENCODE_NOTES_PATH = CANDIDATE_NOTES_PATH
-OPENCODE_TASK_PACKET_PATH = CANDIDATE_TASK_PACKET_PATH
-OPENCODE_REQUIRED_OUTPUT_KEYS = CANDIDATE_WORKSPACE_REQUIRED_OUTPUT_KEYS
-OPENCODE_ALLOWED_OUTPUT_PATHS = CANDIDATE_WORKSPACE_ALLOWED_OUTPUT_PATHS
 TASK_PACKET_REQUIRED_METADATA_FIELDS = CANDIDATE_WORKSPACE_REQUIRED_METADATA_FIELDS
 
 TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD = "ts1_neural_implementation_contract"
@@ -95,7 +60,7 @@ TS1_NEURAL_REQUIRED_FIELDS = (
     "setup_outside_act_required",
     "rollout_act_forbidden",
     "representation_guidance",
-    "open_code_visibility",
+    "candidate_harness_visibility",
 )
 
 RUNTIME_HOT_PATH_CONTRACT_NAME = "runtime_gpu_hot_path"
@@ -131,8 +96,6 @@ RUNTIME_HOT_PATH_REQUIRED_FIELDS = (
     "enforced_failure_category",
 )
 
-OPENCODE_PROMPT_REQUIRED_TOKENS = CANDIDATE_WORKSPACE_PROMPT_REQUIRED_TOKENS
-
 TS2_PASS_THROUGH_OUTPUT_DIR = "ts2_stress"
 TS2_PASS_THROUGH_SUMMARY_KEY = "ts2_pass_through"
 TS2_PASS_THROUGH_GATE_NAME = "ts2_scaled_stress"
@@ -152,16 +115,6 @@ FINAL_FINDINGS_REPORT_MD = "final_findings_report.md"
 def forbidden_mutation_surfaces() -> list[str]:
     """Return forbidden simulator-semantic mutation surfaces."""
     return list(FORBIDDEN_MUTATION_SURFACES)
-
-
-def opencode_required_outputs() -> dict[str, str]:
-    """Return legacy OpenCode aliases for required candidate workspace outputs."""
-    return candidate_workspace_required_outputs()
-
-
-def opencode_allowed_output_paths() -> list[str]:
-    """Return legacy OpenCode aliases for candidate workspace output allowlists."""
-    return candidate_workspace_allowed_output_paths()
 
 
 def candidate_artifact_output_dir(task_packet_id: str) -> str:
@@ -190,27 +143,11 @@ def ts2_pass_through_candidate_result_relative_path(node_id: str) -> str:
 
 
 __all__ = [
+    "DEFAULT_AGENT_MODEL_PROFILE",
     "FINAL_FINDINGS_REPORT_JSON",
     "FINAL_FINDINGS_REPORT_MD",
     "FINAL_REPORT_DIR",
     "FORBIDDEN_MUTATION_SURFACES",
-    "HISTORICAL_OPENCODE_CODING_PROFILE_ALIAS",
-    "OPENCODE_ALLOWED_OUTPUT_PATHS",
-    "OPENCODE_CANDIDATE_METADATA_PATH",
-    "OPENCODE_CANDIDATE_MODULE_PATH",
-    "OPENCODE_FILE_HASH_MANIFEST_PATH",
-    "OPENCODE_FORBIDDEN_GENERIC_OUTPUT_PATH",
-    "OPENCODE_METADATA_TEMPLATE_PATH",
-    "OPENCODE_NOTES_PATH",
-    "OPENCODE_PROJECT_CONFIG_PATH",
-    "OPENCODE_PROMPT_PATH",
-    "OPENCODE_PROMPT_REQUIRED_TOKENS",
-    "OPENCODE_REQUIRED_CODING_PROFILE",
-    "OPENCODE_REQUIRED_OUTPUT_KEYS",
-    "OPENCODE_RUN_LOG_PATH",
-    "OPENCODE_SESSION_OUTPUT_PATH",
-    "OPENCODE_STDERR_PATH",
-    "OPENCODE_TASK_PACKET_PATH",
     "REQUIRED_REVIEW_AGENT_PROFILE",
     "RUNTIME_HOT_PATH_BUDGET_SOURCE",
     "RUNTIME_HOT_PATH_CONTRACT_FIELD",
@@ -237,8 +174,6 @@ __all__ = [
     "TS2_PASS_THROUGH_SUMMARY_KEY",
     "candidate_artifact_output_dir",
     "forbidden_mutation_surfaces",
-    "opencode_allowed_output_paths",
-    "opencode_required_outputs",
     "task_packet_expected_outputs",
     "task_packet_required_metadata_fields",
     "ts2_pass_through_candidate_result_relative_path",

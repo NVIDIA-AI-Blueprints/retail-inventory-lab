@@ -9,6 +9,7 @@ from inventory_lab.discovery.candidate_workspace_contract import (
     CANDIDATE_METADATA_TEMPLATE_PATH,
     CANDIDATE_MODULE_PATH,
     CANDIDATE_NOTES_PATH,
+    CANDIDATE_RUN_LOG_PATH,
     CANDIDATE_TASK_PACKET_PATH,
     candidate_workspace_allowed_output_paths,
     candidate_workspace_contract_metadata,
@@ -21,12 +22,6 @@ from inventory_lab.discovery.deep_agents_graphs import load_deep_agents_workflow
 from inventory_lab.discovery.deep_agents_permissions import (
     assert_candidate_implementation_profile_isolated,
     load_deep_agents_permissions_config,
-)
-from inventory_lab.discovery.opencode_contract import (
-    forbidden_opencode_prompt_path_references,
-    missing_opencode_prompt_contract_tokens,
-    opencode_allowed_output_paths,
-    opencode_required_outputs,
 )
 
 
@@ -61,13 +56,13 @@ def test_candidate_workspace_contract_owns_required_outputs_and_metadata() -> No
     assert required == {
         "candidate_module": CANDIDATE_MODULE_PATH,
         "candidate_metadata": CANDIDATE_METADATA_PATH,
-        "run_log": "run/opencode.log",
+        "run_log": CANDIDATE_RUN_LOG_PATH,
         "file_hash_manifest": "run/file_hashes.json",
     }
     assert candidate_workspace_allowed_output_paths() == [
         CANDIDATE_MODULE_PATH,
         CANDIDATE_METADATA_PATH,
-        "run/opencode.log",
+        CANDIDATE_RUN_LOG_PATH,
         "run/file_hashes.json",
         CANDIDATE_NOTES_PATH,
     ]
@@ -76,19 +71,6 @@ def test_candidate_workspace_contract_owns_required_outputs_and_metadata() -> No
     assert expected["accepted_artifact_output_dir"] == "candidates/task_123"
     assert metadata["required_outputs"] == required
     assert metadata["task_packet_expected_outputs"] == expected
-
-
-def test_opencode_contract_names_are_legacy_wrappers() -> None:
-    prompt = _complete_prompt()
-
-    assert opencode_required_outputs() == candidate_workspace_required_outputs()
-    assert opencode_allowed_output_paths() == candidate_workspace_allowed_output_paths()
-    assert missing_opencode_prompt_contract_tokens(prompt) == (
-        missing_candidate_workspace_prompt_contract_tokens(prompt)
-    )
-    assert forbidden_opencode_prompt_path_references(prompt) == (
-        forbidden_candidate_workspace_prompt_path_references(prompt)
-    )
 
 
 def test_candidate_workspace_prompt_rejects_forbidden_legacy_cases() -> None:

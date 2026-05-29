@@ -202,19 +202,7 @@ AgentWorkflowConfigOpt = Annotated[
         "--agent-workflow-config",
         help=(
             "Optional agent-runtime workflow YAML override. Suggest/analyze default "
-            "to Deep Agents; NAT workflow files remain legacy compatibility inputs."
-        ),
-        exists=True,
-        readable=True,
-    ),
-]
-NatWorkflowConfigOpt = Annotated[
-    Path | None,
-    typer.Option(
-        "--nat-workflow-config",
-        help=(
-            "Deprecated alias for --agent-workflow-config; routes to the legacy NAT "
-            "compatibility adapter."
+            "to Deep Agents."
         ),
         exists=True,
         readable=True,
@@ -236,17 +224,8 @@ def _setup_logging(verbose: bool = False) -> None:
 
 def _resolve_cli_agent_workflow_config(
     agent_workflow_config: Path | None,
-    nat_workflow_config: Path | None,
 ) -> Path | None:
-    from inventory_lab.discovery.agent_runtime import resolve_agent_workflow_config_path
-
-    resolved = resolve_agent_workflow_config_path(agent_workflow_config, nat_workflow_config)
-    if nat_workflow_config is not None:
-        console.print(
-            "[yellow]Deprecated:[/yellow] --nat-workflow-config is a legacy alias; "
-            "use --agent-workflow-config."
-        )
-    return resolved
+    return agent_workflow_config
 
 
 def _exit_with_error(
@@ -526,7 +505,7 @@ def discover_baseline(
     ] = None,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Create a NAT-free discovery baseline evidence pack."""
+    """Create a discovery baseline evidence pack."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discover_baseline
 
@@ -711,7 +690,6 @@ def discover_suggest(
         typer.Option("--user-preference-tag", help="Preference tag to copy into idea records."),
     ] = None,
     agent_workflow_config: AgentWorkflowConfigOpt = None,
-    nat_workflow_config: NatWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
     """Run mandatory agent idea discovery and write idea artifacts."""
@@ -725,10 +703,7 @@ def discover_suggest(
             baseline_pack=baseline_pack,
             idea_budget=idea_budget,
             user_preference_tags=user_preference_tag,
-            agent_workflow_config=_resolve_cli_agent_workflow_config(
-                agent_workflow_config,
-                nat_workflow_config,
-            ),
+            agent_workflow_config=_resolve_cli_agent_workflow_config(agent_workflow_config),
         )
         console.print(
             "[green]Discovery ideas written:[/green] "
@@ -788,7 +763,6 @@ def discover_plan_candidates(
         ),
     ] = None,
     agent_workflow_config: AgentWorkflowConfigOpt = None,
-    nat_workflow_config: NatWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
     """Run mandatory agent selector, prompt, and task-packet planning."""
@@ -807,10 +781,7 @@ def discover_plan_candidates(
             user_preference_tags=user_preference_tag,
             baseline_pack=baseline_pack,
             interactive=interactive,
-            agent_workflow_config=_resolve_cli_agent_workflow_config(
-                agent_workflow_config,
-                nat_workflow_config,
-            ),
+            agent_workflow_config=_resolve_cli_agent_workflow_config(agent_workflow_config),
         )
         console.print(
             f"[green]Discovery candidate plan written:[/green] {result.selector_decision_path}"
@@ -890,7 +861,6 @@ def discover_implement_candidate(
         ),
     ] = False,
     agent_workflow_config: AgentWorkflowConfigOpt = None,
-    nat_workflow_config: NatWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
     """Implement one planned candidate through agent workflow, harness, and evaluation."""
@@ -905,10 +875,7 @@ def discover_implement_candidate(
             gate=gate,
             legacy_review_compatibility=legacy_review_compatibility,
             gate_execution_mode="single_gate" if single_gate else "cascade",
-            agent_workflow_config=_resolve_cli_agent_workflow_config(
-                agent_workflow_config,
-                nat_workflow_config,
-            ),
+            agent_workflow_config=_resolve_cli_agent_workflow_config(agent_workflow_config),
         )
         harness_result = result.candidate_harness_result
         if harness_result.run_record.status != "succeeded":
@@ -1272,7 +1239,6 @@ def discover_analyze(
         typer.Option("--human-note", help="Optional human note copied into analysis reports."),
     ] = None,
     agent_workflow_config: AgentWorkflowConfigOpt = None,
-    nat_workflow_config: NatWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
     """Run mandatory agent analysis and append solution-memory records."""
@@ -1285,10 +1251,7 @@ def discover_analyze(
             candidate_ids=candidate_id,
             all_evaluated=all_evaluated,
             human_notes=human_note,
-            agent_workflow_config=_resolve_cli_agent_workflow_config(
-                agent_workflow_config,
-                nat_workflow_config,
-            ),
+            agent_workflow_config=_resolve_cli_agent_workflow_config(agent_workflow_config),
         )
         console.print(
             "[green]Discovery analysis written:[/green] "
@@ -1413,7 +1376,6 @@ def discover_promote(
     validation_command: ValidationCommandOpt = None,
     risk: PromotionRiskOpt = None,
     agent_workflow_config: AgentWorkflowConfigOpt = None,
-    nat_workflow_config: NatWorkflowConfigOpt = None,
     allow_blocked: Annotated[
         bool,
         typer.Option(
@@ -1437,10 +1399,7 @@ def discover_promote(
             output=output,
             validation_commands=validation_command,
             risks=risk,
-            agent_workflow_config=_resolve_cli_agent_workflow_config(
-                agent_workflow_config,
-                nat_workflow_config,
-            ),
+            agent_workflow_config=_resolve_cli_agent_workflow_config(agent_workflow_config),
         )
         if result.artifact.status == "needs_human_review":
             console.print(

@@ -18,7 +18,6 @@ def test_legacy_agent_artifacts_not_imported_by_production_command_modules() -> 
         "inventory_lab.discovery.implementation",
         "inventory_lab.discovery.runner",
         "inventory_lab.discovery.evaluator",
-        "inventory_lab.discovery.opencode_harness",
     ):
         importlib.import_module(module_name)
 
@@ -28,7 +27,6 @@ def test_legacy_agent_artifacts_not_imported_by_production_command_modules() -> 
         "src/inventory_lab/discovery/implementation.py",
         "src/inventory_lab/discovery/runner.py",
         "src/inventory_lab/discovery/evaluator.py",
-        "src/inventory_lab/discovery/opencode_harness.py",
     ):
         assert "legacy_agent_artifacts" not in (REPO_ROOT / relative).read_text(encoding="utf-8")
 
@@ -96,8 +94,9 @@ def test_historical_opencode_provenance_aliases_parse(tmp_path: Path) -> None:
     assert provenance.candidate_harness_manifest_path == (
         legacy_payload["opencode_job_manifest_path"]
     )
-    assert provenance.opencode_job_manifest_path == legacy_payload["opencode_job_manifest_path"]
-    assert provenance.output_summary_path == legacy_payload["output_summary_path"]
+    assert provenance.candidate_workspace_output_summary_path == (
+        legacy_payload["output_summary_path"]
+    )
 
 
 def _legacy_nat_trace_record() -> dict[str, object]:
@@ -139,8 +138,8 @@ def _legacy_opencode_run_record() -> dict[str, object]:
         "candidate_metadata_path": "candidate_metadata.json",
         "run_log_path": "run/opencode.log",
         "file_hash_manifest_path": "run/file_hashes.json",
-        "opencode_session_output_reference": "run/opencode_session.jsonl",
-        "opencode_session_output_hash": "session-hash",
+        "candidate_session_output_reference": "run/opencode_session.jsonl",
+        "candidate_session_output_hash": "session-hash",
         "validation_intent": {"review": "discover-review", "evaluation": "discover-evaluate"},
         "accepted_output_paths": [
             "candidate.py",
@@ -175,8 +174,8 @@ def _legacy_opencode_run_record() -> dict[str, object]:
         "timeout_exceeded": False,
         "run_log_path": "run/opencode.log",
         "file_hash_manifest_path": "run/file_hashes.json",
-        "opencode_session_output_reference": "run/opencode_session.jsonl",
-        "opencode_session_output_hash": "session-hash",
+        "candidate_session_output_reference": "run/opencode_session.jsonl",
+        "candidate_session_output_hash": "session-hash",
         "validation_intent": {"review": "discover-review", "evaluation": "discover-evaluate"},
         "accepted_output_paths": output_summary["accepted_output_paths"],
         "output_hashes": output_summary["output_hashes"],

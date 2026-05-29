@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from inventory_lab.discovery.agent_runtime import AgentWorkflowExecutionResult
 from inventory_lab.discovery.analysis import generate_final_findings_report
 from inventory_lab.discovery.experiment_tree import ExperimentTreeNode, ExperimentTreeStore
 from inventory_lab.discovery.models import (
@@ -17,16 +18,15 @@ from inventory_lab.discovery.models import (
     CandidateRecord,
     SolutionDatabaseRecord,
 )
-from inventory_lab.discovery.nat_runner import NatWorkflowExecutionResult
-from inventory_lab.discovery.nat_tools import NatArtifactRef
 from inventory_lab.discovery.promotion import (
+    AgentArtifactRef,
     PromotionArtifactPreflightError,
     PromotionArtifactStaleError,
+    _promotion_agent_input_artifact_refs,
     _promotion_artifact_ref_findings,
     _promotion_input_artifact_ids,
-    _promotion_nat_input_artifact_refs,
     build_champion_promotion_package,
-    collect_nat_promotion_result,
+    collect_agent_promotion_result,
     load_champion_promotion_artifact,
 )
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
@@ -35,7 +35,7 @@ from inventory_lab.discovery.selector import (
     select_promotion_review_candidate,
     select_ts2_finalist_candidate,
 )
-from tests.regression.test_discovery_nat_config import MockNatExecutor
+from tests.regression.deep_agents_fixtures import MockAgentExecutor
 
 
 def _write_yaml(path: Path, payload: dict) -> Path:
@@ -143,16 +143,16 @@ def test_promotion_package_writes_blocked_state_for_missing_promotion_stage_evid
     tmp_path: Path,
 ) -> None:
     run_dir, candidate_id = _promotion_run(tmp_path, held_out=False)
-    executor = _NoStartNatExecutor()
+    executor = _NoStartAgentExecutor()
 
     result = build_champion_promotion_package(
         run_dir,
         candidate_node_id=candidate_id,
-        nat_executor=executor,
+        agent_executor=executor,
     )
 
     assert executor.called is False
-    assert result.nat_result is None
+    assert result.agent_result is None
     assert result.artifact.status == "blocked"
     assert result.artifact.approval_status == "not_approved"
     assert {finding.category for finding in result.artifact.blocker_findings} >= {
@@ -171,18 +171,18 @@ def test_promotion_package_writes_review_ready_pr_body(tmp_path: Path) -> None:
             "uv run python -m pytest tests/regression/test_discovery_promotion.py"
         ],
         risks=["Operator must verify champion artifact paths before opening the PR."],
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     assert result.output_dir == run_dir / candidate_id
-    assert result.nat_result is not None
-    assert result.nat_result.output_artifact_ids == [
+    assert result.agent_result is not None
+    assert result.agent_result.output_artifact_ids == [
         f"{candidate_id}/promotion_draft.json",
-        "nat_trace",
+        "agent_trace",
     ]
-    promotion_trace_refs = result.nat_result.traces[0].telemetry["promotion_input_artifacts"]
+    promotion_trace_refs = result.agent_result.traces[0].telemetry["promotion_input_artifacts"]
     assert [ref["artifact_id"] for ref in promotion_trace_refs] == (
-        result.nat_result.traces[0].input_artifact_ids
+        result.agent_result.traces[0].input_artifact_ids
     )
     assert all(not Path(ref["artifact_id"]).is_absolute() for ref in promotion_trace_refs)
     assert all(ref["hash"] and len(ref["hash"]) == 64 for ref in promotion_trace_refs)
@@ -237,16 +237,16 @@ def test_allow_blocked_path_keeps_worse_candidate_ineligible_with_deterministic_
         held_out=True,
         configured_baseline_delta=12.5,
     )
-    executor = _NoStartNatExecutor()
+    executor = _NoStartAgentExecutor()
 
     result = build_champion_promotion_package(
         run_dir,
         candidate_node_id=candidate_id,
-        nat_executor=executor,
+        agent_executor=executor,
     )
 
     assert executor.called is False
-    assert result.nat_result is None
+    assert result.agent_result is None
     assert result.artifact.status == "blocked"
     assert result.artifact.deterministic_status == "blocked"
     assert result.artifact.promotion_criteria_status == "blocked"
@@ -278,7 +278,7 @@ def test_final_findings_report_reports_blocked_promotion_package_status(
     package = build_champion_promotion_package(
         run_dir,
         candidate_node_id=candidate_id,
-        nat_executor=_NoStartNatExecutor(),
+        agent_executor=_NoStartAgentExecutor(),
     )
     config_path = Path(
         json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))["discovery_config"]
@@ -326,12 +326,12 @@ def test_promotion_package_blocks_missing_trivial_policy_comparison(
         held_out=True,
         include_trivial_baseline=False,
     )
-    executor = _NoStartNatExecutor()
+    executor = _NoStartAgentExecutor()
 
     result = build_champion_promotion_package(
         run_dir,
         candidate_node_id=candidate_id,
-        nat_executor=executor,
+        agent_executor=executor,
     )
 
     assert executor.called is False
@@ -365,7 +365,7 @@ def test_promotion_package_reconstructs_status_when_nat_contradicts_gates(
             "candidate_ref": "builtin:no_order",
             "family": "direct_policy",
             "representation": "no_order",
-            "hypothesis": "promotion malicious NAT fixture",
+            "hypothesis": "promotion malicious agent fixture",
         },
         "mdp_effects": {
             "summary": "candidate metadata declares no MDP changes",
@@ -397,9 +397,9 @@ def test_promotion_package_reconstructs_status_when_nat_contradicts_gates(
     draft_path.write_text(
         json.dumps(
             {
-                "review_summary": "NAT claims this is ready, but repo gates disagree.",
-                "risk_wording": ["NAT prose is not promotion authority."],
-                "pr_body_markdown": "# Draft\n\nNAT prose-only draft.",
+                "review_summary": "agent claims this is ready, but repo gates disagree.",
+                "risk_wording": ["agent prose is not promotion authority."],
+                "pr_body_markdown": "# Draft\n\nagent prose-only draft.",
             },
             indent=2,
             sort_keys=True,
@@ -407,20 +407,20 @@ def test_promotion_package_reconstructs_status_when_nat_contradicts_gates(
         + "\n",
         encoding="utf-8",
     )
-    pr_path.write_text("# Stale NAT PR\n", encoding="utf-8")
-    nat_result = NatWorkflowExecutionResult(
-        workflow_config_path=Path("configs/discovery/nat/promote.yaml"),
+    pr_path.write_text("# Stale agent PR\n", encoding="utf-8")
+    agent_result = AgentWorkflowExecutionResult(
+        workflow_config_path=Path("configs/discovery/deep_agents/promote.yaml"),
         run_dir=run_dir,
-        output_artifact_ids=[f"{candidate_id}/promotion_draft.json", "nat_trace"],
+        output_artifact_ids=[f"{candidate_id}/promotion_draft.json", "agent_trace"],
         traces=[],
-        trace_path=run_dir / "nat_trace.jsonl",
+        trace_path=run_dir / "agent_trace.jsonl",
     )
 
-    result = collect_nat_promotion_result(
+    result = collect_agent_promotion_result(
         run_dir,
         candidate_node_id=candidate_id,
         output_dir=output_dir,
-        nat_result=nat_result,
+        agent_result=agent_result,
     )
 
     assert result.artifact.status == "blocked"
@@ -430,7 +430,7 @@ def test_promotion_package_reconstructs_status_when_nat_contradicts_gates(
     final_review = json.loads(review_path.read_text(encoding="utf-8"))
     assert final_review["status"] == "blocked"
     assert final_review["source_artifacts"] != malicious["source_artifacts"]
-    assert final_review["drafting_prose"]["review_summary"].startswith("NAT claims")
+    assert final_review["drafting_prose"]["review_summary"].startswith("agent claims")
     assert sorted(path.name for path in output_dir.glob("champion_review.json.stale*"))
 
 
@@ -440,12 +440,12 @@ def test_promotion_package_blocks_non_crn_baseline_without_reason(tmp_path: Path
         held_out=True,
         common_random_numbers=False,
     )
-    executor = _NoStartNatExecutor()
+    executor = _NoStartAgentExecutor()
 
     result = build_champion_promotion_package(
         run_dir,
         candidate_node_id=candidate_id,
-        nat_executor=executor,
+        agent_executor=executor,
     )
 
     assert executor.called is False
@@ -469,7 +469,7 @@ def test_promotion_package_allows_documented_non_crn_baseline_reason(
     result = build_champion_promotion_package(
         run_dir,
         candidate_node_id=candidate_id,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     assert result.artifact.status == "needs_human_review"
@@ -486,7 +486,7 @@ def test_promotion_package_requires_run_summary_for_hidden_seed_redaction(
         build_champion_promotion_package(
             run_dir,
             candidate_node_id=candidate_id,
-            nat_executor=MockNatExecutor(),
+            agent_executor=MockAgentExecutor(),
         )
 
     assert {finding.category for finding in exc_info.value.findings} >= {
@@ -514,20 +514,20 @@ def test_promotion_final_reconstructed_artifact_rejects_nat_seed_leak(
         + "\n",
         encoding="utf-8",
     )
-    nat_result = NatWorkflowExecutionResult(
-        workflow_config_path=Path("configs/discovery/nat/promote.yaml"),
+    agent_result = AgentWorkflowExecutionResult(
+        workflow_config_path=Path("configs/discovery/deep_agents/promote.yaml"),
         run_dir=run_dir,
-        output_artifact_ids=[f"{candidate_id}/promotion_draft.json", "nat_trace"],
+        output_artifact_ids=[f"{candidate_id}/promotion_draft.json", "agent_trace"],
         traces=[],
-        trace_path=run_dir / "nat_trace.jsonl",
+        trace_path=run_dir / "agent_trace.jsonl",
     )
 
     with pytest.raises(ValueError, match="leaked hidden promotion seed IDs"):
-        collect_nat_promotion_result(
+        collect_agent_promotion_result(
             run_dir,
             candidate_node_id=candidate_id,
             output_dir=output_dir,
-            nat_result=nat_result,
+            agent_result=agent_result,
         )
 
 
@@ -544,20 +544,20 @@ def test_promotion_nat_input_artifacts_are_readable_files(tmp_path: Path) -> Non
     assert all((run_dir / artifact_id).is_file() for artifact_id in artifact_ids)
 
 
-def test_promotion_nat_preflight_rejects_missing_file_before_startup(
+def test_promotion_agent_preflight_rejects_missing_file_before_startup(
     tmp_path: Path,
 ) -> None:
     run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
     candidate = CandidateStore(run_dir).get(candidate_id)
     assert candidate is not None and candidate.score_path is not None
     Path(candidate.score_path).unlink()
-    executor = _NoStartNatExecutor()
+    executor = _NoStartAgentExecutor()
 
     with pytest.raises(PromotionArtifactPreflightError) as exc_info:
         build_champion_promotion_package(
             run_dir,
             candidate_node_id=candidate_id,
-            nat_executor=executor,
+            agent_executor=executor,
         )
 
     assert executor.called is False
@@ -566,19 +566,19 @@ def test_promotion_nat_preflight_rejects_missing_file_before_startup(
     }
 
 
-def test_promotion_nat_preflight_rejects_directory_before_startup(
+def test_promotion_agent_preflight_rejects_directory_before_startup(
     tmp_path: Path,
 ) -> None:
     run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
     analysis_dir = run_dir / "analysis" / candidate_id
     (analysis_dir / "nested").mkdir(parents=True)
-    executor = _NoStartNatExecutor()
+    executor = _NoStartAgentExecutor()
 
     with pytest.raises(PromotionArtifactPreflightError) as exc_info:
         build_champion_promotion_package(
             run_dir,
             candidate_node_id=candidate_id,
-            nat_executor=executor,
+            agent_executor=executor,
         )
 
     assert executor.called is False
@@ -587,17 +587,19 @@ def test_promotion_nat_preflight_rejects_directory_before_startup(
     }
 
 
-def test_promotion_nat_preflight_reports_hash_mismatch(tmp_path: Path) -> None:
+def test_promotion_agent_preflight_reports_hash_mismatch(tmp_path: Path) -> None:
     run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
-    refs = _promotion_nat_input_artifact_refs(run_dir, candidate_id)
-    tampered = NatArtifactRef.model_validate({**refs[0].model_dump(mode="json"), "hash": "0" * 64})
+    refs = _promotion_agent_input_artifact_refs(run_dir, candidate_id)
+    tampered = AgentArtifactRef.model_validate(
+        {**refs[0].model_dump(mode="json"), "hash": "0" * 64}
+    )
 
     findings = _promotion_artifact_ref_findings(run_dir, [tampered])
 
     assert [finding.category for finding in findings] == ["promotion_input_hash_mismatch"]
 
 
-def test_promotion_nat_preflight_rejects_non_promotion_score_metadata(
+def test_promotion_agent_preflight_rejects_non_promotion_score_metadata(
     tmp_path: Path,
 ) -> None:
     run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
@@ -607,12 +609,12 @@ def test_promotion_nat_preflight_rejects_non_promotion_score_metadata(
     score = json.loads(score_path.read_text(encoding="utf-8"))
     score["seed_split"] = "search"
     score_path.write_text(json.dumps(score, indent=2, sort_keys=True), encoding="utf-8")
-    executor = _NoStartNatExecutor()
+    executor = _NoStartAgentExecutor()
 
     result = build_champion_promotion_package(
         run_dir,
         candidate_node_id=candidate_id,
-        nat_executor=executor,
+        agent_executor=executor,
     )
 
     assert executor.called is False
@@ -770,12 +772,12 @@ def test_promotion_preflight_reports_missing_analysis_before_nat(
         with_analysis=False,
         with_solution_memory=False,
     )
-    executor = _NoStartNatExecutor()
+    executor = _NoStartAgentExecutor()
 
     result = build_champion_promotion_package(
         run_dir,
         candidate_node_id=candidate_id,
-        nat_executor=executor,
+        agent_executor=executor,
     )
 
     assert executor.called is False
@@ -795,7 +797,7 @@ def test_promotion_review_selector_rejects_analysis_that_is_not_credible(
     analysis["candidate_status"] = "promotion_candidate"
     analysis["credible_scientific_improvement"] = False
     analysis_path.write_text(json.dumps(analysis, indent=2, sort_keys=True), encoding="utf-8")
-    executor = _NoStartNatExecutor()
+    executor = _NoStartAgentExecutor()
 
     with pytest.raises(PromotionEligibilitySelectionError) as select_exc:
         select_promotion_review_candidate(run_dir)
@@ -810,7 +812,7 @@ def test_promotion_review_selector_rejects_analysis_that_is_not_credible(
     result = build_champion_promotion_package(
         run_dir,
         candidate_node_id=candidate_id,
-        nat_executor=executor,
+        agent_executor=executor,
     )
 
     assert executor.called is False
@@ -820,13 +822,13 @@ def test_promotion_review_selector_rejects_analysis_that_is_not_credible(
     }
 
 
-class _NoStartNatExecutor:
+class _NoStartAgentExecutor:
     def __init__(self) -> None:
         self.called = False
 
-    def run(self, *args: object, **kwargs: object) -> NatWorkflowExecutionResult:
+    def run(self, *args: object, **kwargs: object) -> AgentWorkflowExecutionResult:
         self.called = True
-        raise AssertionError("NAT executor should not start after preflight failure")
+        raise AssertionError("agent executor should not start after preflight failure")
 
 
 def _promotion_run(

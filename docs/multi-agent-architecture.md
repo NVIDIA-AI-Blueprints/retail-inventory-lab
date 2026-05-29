@@ -348,9 +348,8 @@ citations.
 
 ## Legacy Compatibility Appendix
 
-NAT configs under `configs/discovery/nat/`, OpenCode wrappers, and historical
-record class names remain compatibility surfaces for old artifacts and targeted
-legacy regressions. They are not production discovery authority. Documentation
-may mention them only in clearly labeled historical or legacy contexts, and new
-operator guidance must name the Deep Agents runtime, `AgentTraceRecord`, and the
-runtime-neutral candidate harness instead.
+Historical NAT/OpenCode record readers remain compatibility surfaces for old
+artifacts and targeted legacy regressions. They are not production discovery
+authority. Documentation may mention them only in clearly labeled historical or
+legacy contexts, and new operator guidance must name the Deep Agents runtime,
+`AgentTraceRecord`, and the runtime-neutral candidate harness instead.

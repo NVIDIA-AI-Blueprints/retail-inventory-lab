@@ -16,8 +16,8 @@ from inventory_lab.discovery.deep_agents_runner import (
 )
 from inventory_lab.discovery.models import IdeaRecord
 from inventory_lab.run import run_discover_suggest
+from tests.regression.deep_agents_fixtures import MockAgentExecutor
 from tests.regression.test_discovery_ideas_selector import _discovery_config
-from tests.regression.test_discovery_nat_config import MockNatExecutor
 
 DEEP_AGENTS_SUGGEST = Path("configs/discovery/deep_agents/suggest.yaml")
 
@@ -58,19 +58,19 @@ def test_deep_agents_suggest_fixture_writes_schema_valid_ideas_and_trace(
     assert "sk-" not in trace_payload
 
 
-def test_deep_agents_suggest_fixture_has_contract_parity_with_legacy_nat_fixture(
+def test_deep_agents_suggest_fixtures_have_stable_contract_parity(
     tmp_path: Path,
 ) -> None:
     config = _discovery_config(tmp_path)
-    nat_dir = tmp_path / "nat_suggest"
+    agent_dir = tmp_path / "agent_suggest"
     deep_dir = tmp_path / "deep_suggest"
 
-    nat = run_discover_suggest(
+    agent = run_discover_suggest(
         config,
-        output=nat_dir,
-        baseline_pack=_write_baseline_pack(nat_dir),
+        output=agent_dir,
+        baseline_pack=_write_baseline_pack(agent_dir),
         idea_budget=3,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
     deep = run_discover_suggest(
         config,
@@ -80,10 +80,10 @@ def test_deep_agents_suggest_fixture_has_contract_parity_with_legacy_nat_fixture
         agent_executor=DeepAgentsSuggestFixtureExecutor(idea_count=3),
     )
 
-    assert nat.agent_result.agent_runtime == "nat_legacy"
+    assert agent.agent_result.agent_runtime == "deep_agents"
     assert deep.agent_result.agent_runtime == "deep_agents"
-    assert len(deep.ideas) == len(nat.ideas) == 3
-    nat_index = _index_entries(nat.index_path)
+    assert len(deep.ideas) == len(agent.ideas) == 3
+    agent_index = _index_entries(agent.index_path)
     deep_index = _index_entries(deep.index_path)
     parity_fields = (
         "schema_version",
@@ -94,10 +94,10 @@ def test_deep_agents_suggest_fixture_has_contract_parity_with_legacy_nat_fixture
         "risk",
         "mutation_surface",
     )
-    assert set(deep_index[0]) == set(nat_index[0])
-    for nat_entry, deep_entry in zip(nat_index, deep_index, strict=True):
+    assert set(deep_index[0]) == set(agent_index[0])
+    for agent_entry, deep_entry in zip(agent_index, deep_index, strict=True):
         for field in parity_fields:
-            assert nat_entry[field] == deep_entry[field]
+            assert agent_entry[field] == deep_entry[field]
         assert deep_entry["path"].startswith("ideas/")
         assert deep_entry["full_record_hash"]
         assert deep_entry["compact_summary_hash"]

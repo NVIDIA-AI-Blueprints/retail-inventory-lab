@@ -450,10 +450,10 @@ uv run python scripts/smoke_deep_agents.py --env-file .env
 uv run python scripts/run_live_deep_agents_candidate_harness_smoke.py --env-file .env
 ```
 
-Legacy compatibility-only checks remain available for historical NAT/OpenCode
-artifact replay, not production operation: `scripts/smoke_llm.py`,
-`scripts/run_live_opencode_smoke.py`, `scripts/run_live_nat_opencode_smoke.py`,
-`command -v opencode`, and `opencode --version`.
+Historical NAT/OpenCode artifacts remain readable only through explicit legacy
+artifact-reader tests and `legacy_agent_artifacts.py`; production operator
+validation no longer includes live legacy runtime smoke scripts or CLI
+preflights.
 
 Do not print `.env`, `inf_key`, bearer tokens, or provider responses that may
 contain secrets. The Deep Agents model smoke command reports model availability

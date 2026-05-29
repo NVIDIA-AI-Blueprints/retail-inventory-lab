@@ -43,7 +43,7 @@ from inventory_lab.discovery.task_packets import (
     write_task_packet_for_selector_decision,
 )
 from inventory_lab.run import run_discover_plan_candidates
-from tests.regression.test_discovery_nat_config import MockNatExecutor
+from tests.regression.deep_agents_fixtures import MockAgentExecutor
 
 NOW = "2026-05-06T00:00:00+00:00"
 
@@ -224,7 +224,7 @@ def test_task_packet_preserves_neural_representation_contract(
     template = bundle.task_packet.candidate_metadata_template
     assert template["representation"] == "gnn_policy"
     assert template["policy_search_representation"] == "gnn_policy"
-    assert template["implementation_mechanism"] == "opencode_candidate"
+    assert template["implementation_mechanism"] == "agent_candidate"
     assert template["action_format"] == "raw_representation"
     assert template["uses_observation"] is True
     assert template["action_decoder"] == "evaluator_owned_nonnegativity_decode"
@@ -282,7 +282,7 @@ def test_plan_candidates_writes_prompt_and_task_packet(tmp_path: Path) -> None:
         candidate_budget=1,
         combine=True,
         baseline_pack=baseline_path,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     assert result.task_packet_bundle is not None
@@ -624,7 +624,7 @@ def _mixed_neural_discovery_config(tmp_path: Path) -> Path:
             "family": "policy_representation",
             "representations": ["action_scale_probe", "gnn_policy"],
             "policy_search_representations": ["action_scale_probe", "gnn_policy"],
-            "implementation_mechanisms": ["action_scale_probe", "opencode_candidate"],
+            "implementation_mechanisms": ["action_scale_probe", "agent_candidate"],
             "action_formats": ["simulator_action", "raw_representation"],
         }
     )

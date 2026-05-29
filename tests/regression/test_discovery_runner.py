@@ -52,7 +52,7 @@ from inventory_lab.discovery.runner import (
 )
 from inventory_lab.discovery.seed_visibility import find_seed_id_leaks
 from inventory_lab.discovery.static_scan import scan_candidate_file
-from tests.regression.test_discovery_nat_config import MockNatExecutor
+from tests.regression.deep_agents_fixtures import MockAgentExecutor
 
 
 def _write_yaml(path: Path, payload: dict) -> Path:
@@ -589,7 +589,7 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
         max_candidates=100,
         gate_name="tiny_invariant_rollout",
         evaluate_fn=evaluator,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     assert len([node for node in result.nodes if node.evaluated]) == 100
@@ -720,7 +720,7 @@ def test_runner_generates_100_stub_candidates_and_resumes(tmp_path: Path) -> Non
         max_candidates=100,
         gate_name="tiny_invariant_rollout",
         evaluate_fn=evaluator,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     assert len([node for node in resumed.nodes if node.evaluated]) == 100
@@ -788,7 +788,7 @@ def test_runner_search_controller_stops_on_failure_rate_and_redacts_seeds(
         output=tmp_path / "failure_rate_runner",
         gate_name="tiny_invariant_rollout",
         evaluate_fn=evaluator,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     evaluated = [node for node in result.nodes if node.evaluated]
@@ -821,7 +821,7 @@ def test_runner_records_evaluation_exceptions_without_aborting(
         max_candidates=3,
         gate_name="tiny_invariant_rollout",
         evaluate_fn=evaluator,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     evaluated = [node for node in result.nodes if node.evaluated]
@@ -850,7 +850,7 @@ def test_runner_records_explicit_hidden_promotion_gate_requests(tmp_path: Path) 
         max_candidates=1,
         gate_name="held_out_promotion",
         evaluate_fn=_GateModeAwareFakeEvaluator(),
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     controller = json.loads(result.search_controller_path.read_text(encoding="utf-8"))
@@ -875,7 +875,7 @@ def test_runner_single_gate_promotion_request_stores_promotion_score(
         gate_name="held_out_promotion",
         gate_execution_mode="single_gate",
         evaluate_fn=evaluator,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     assert evaluator.gate_execution_modes == ["single_gate"]
@@ -915,7 +915,7 @@ def test_runner_resumed_promotion_gate_ignores_search_budget_count(
         gate_name="tiny_invariant_rollout",
         gate_execution_mode="single_gate",
         evaluate_fn=evaluator,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
     assert len([node for node in search.nodes if node.evaluated]) == 3
 
@@ -927,7 +927,7 @@ def test_runner_resumed_promotion_gate_ignores_search_budget_count(
         gate_name="held_out_promotion",
         gate_execution_mode="single_gate",
         evaluate_fn=evaluator,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     assert len(evaluator.calls) == before_promotion_calls + 1
@@ -954,7 +954,7 @@ def test_runner_default_gate_execution_mode_remains_cascade(tmp_path: Path) -> N
         max_candidates=1,
         gate_name="tiny_invariant_rollout",
         evaluate_fn=evaluator,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     assert evaluator.gate_execution_modes == ["cascade"]
@@ -996,7 +996,7 @@ def test_runner_forwards_cascade_override_to_evaluator(tmp_path: Path) -> None:
         gate_name="held_out_promotion",
         cascade=False,
         evaluate_fn=evaluator,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     assert evaluator.cascade_values == [False]
@@ -1019,7 +1019,7 @@ def test_runner_process_pool_carries_single_gate_mode(tmp_path: Path) -> None:
         gate_name="held_out_promotion",
         gate_execution_mode="single_gate",
         max_workers=2,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     throughput = json.loads(result.throughput_path.read_text(encoding="utf-8"))
@@ -1066,7 +1066,7 @@ def test_runner_uses_configured_automation_policy_budget(tmp_path: Path) -> None
         output=run_dir,
         gate_name="tiny_invariant_rollout",
         evaluate_fn=evaluator,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     assert len([node for node in result.nodes if node.evaluated]) == 3
@@ -1101,7 +1101,7 @@ def test_runner_resume_uses_selector_combination_artifacts_for_new_candidates(
         max_candidates=8,
         gate_name="tiny_invariant_rollout",
         evaluate_fn=evaluator,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     assert first.selector_decision_path is not None
@@ -1113,7 +1113,7 @@ def test_runner_resume_uses_selector_combination_artifacts_for_new_candidates(
         max_candidates=10,
         gate_name="tiny_invariant_rollout",
         evaluate_fn=evaluator,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     new_nodes = [node for node in resumed.nodes if node.sequence >= 8]
@@ -1152,7 +1152,7 @@ def test_runner_local_concurrency_writes_throughput_and_resumes(tmp_path: Path) 
         gate_name="tiny_invariant_rollout",
         max_workers=3,
         evaluate_fn=evaluator,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     assert len([node for node in result.nodes if node.evaluated]) == 6
@@ -1191,7 +1191,7 @@ def test_runner_local_concurrency_writes_throughput_and_resumes(tmp_path: Path) 
         gate_name="tiny_invariant_rollout",
         max_workers=3,
         evaluate_fn=evaluator,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     assert len([node for node in resumed.nodes if node.evaluated]) == 6
@@ -1233,7 +1233,7 @@ def test_runner_ts1_action_scale_probe_template_smoke_rollout(tmp_path: Path) ->
         output=tmp_path / "ts1_runner",
         max_candidates=5,
         gate_name="tiny_invariant_rollout",
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     template_nodes = [node for node in result.nodes if node.source_kind == "template"]
@@ -1278,7 +1278,7 @@ def test_runner_blocks_non_smoke_ts1_template_generation(tmp_path: Path) -> None
             max_candidates=5,
             gate_name="tiny_invariant_rollout",
             evaluate_fn=_FakeEvaluator(),
-            nat_executor=MockNatExecutor(),
+            agent_executor=MockAgentExecutor(),
         )
 
 
@@ -1368,7 +1368,7 @@ def test_runner_schedules_trainable_checkpoint_workflow_handoff(tmp_path: Path) 
         max_candidates=1,
         gate_name="tiny_invariant_rollout",
         evaluate_fn=evaluator,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     assert evaluator.calls == [str(candidate_path)]
@@ -1679,7 +1679,7 @@ def test_stub_engine_generates_static_scan_clean_candidates(tmp_path: Path) -> N
         output=tmp_path / "static_scan_runner",
         max_candidates=8,
         gate_name="tiny_invariant_rollout",
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     for node in result.nodes:

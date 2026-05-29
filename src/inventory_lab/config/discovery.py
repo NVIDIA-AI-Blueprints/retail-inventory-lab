@@ -27,7 +27,6 @@ CandidateImplementationMechanism = Literal[
     "builtin_policy",
     "manual_candidate",
     "agent_candidate",
-    "opencode_candidate",
     "trainable_module",
     "trained_checkpoint",
     "bounded_optimizer",
@@ -53,7 +52,7 @@ TrainableEvidenceTier = Literal["smoke", "ranking", "promotion"]
 RuntimeSyncPolicy = Literal["cpu_diagnostic", "cuda_required"]
 Ts1ClaimMode = Literal["interface_only", "representation_ranking"]
 BaselineEvidenceTier = Literal["smoke", "ranking", "promotion"]
-AgentRuntimeName = Literal["nat_legacy", "deep_agents"]
+AgentRuntimeName = Literal["deep_agents"]
 DeepAgentsEndpointClass = Literal["nvidia_inference_api", "nim", "openai_compatible"]
 DeepAgentsStructuredOutputMode = Literal["guided_json", "json_schema"]
 DeepAgentsProviderPackage = Literal["langchain-nvidia-ai-endpoints", "langchain-openai"]
@@ -194,7 +193,7 @@ _NEURAL_POLICY_REPRESENTATIONS = frozenset({"centralized_mlp", "decentralized_ml
 _SMOKE_ONLY_REPRESENTATIONS = frozenset({"smoke_template", "action_scale_probe"})
 _SMOKE_IMPLEMENTATION_MECHANISMS = frozenset({"smoke_template", "action_scale_probe"})
 _NEURAL_IMPLEMENTATION_MECHANISMS = frozenset(
-    {"agent_candidate", "opencode_candidate", "trainable_module", "trained_checkpoint"}
+    {"agent_candidate", "trainable_module", "trained_checkpoint"}
 )
 
 
@@ -580,7 +579,7 @@ class DiscoveryGateConfig(BaseModel):
 
 
 class DiscoveryContextBudgetConfig(BaseModel):
-    """Bounded LLM/NAT working-context budget for one context section.
+    """Bounded LLM/agent working-context budget for one context section.
 
     The fields are explicit units used by later context-pack builders. They
     bound prompt-facing summaries only and do not change evaluator, simulator,
@@ -893,15 +892,14 @@ def _validate_agent_orchestration_permissions(
 class AgentWorkflowConfig(BaseModel):
     """Runtime-neutral workflow inputs for discovery agent orchestration.
 
-    In Phase 1 this remains a compatibility surface over legacy NAT workflow
-    YAML. It selects orchestration inputs only and does not define simulator,
+    It selects orchestration inputs only and does not define simulator,
     evaluator, rollout, seed, reward, cost, KPI, or ranking semantics.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     workflow_config: Path | None = None
-    trace_dir: Path = Path("nat/traces")
+    trace_dir: Path = Path("deep_agents/traces")
 
     @field_validator("workflow_config")
     @classmethod
@@ -923,18 +921,14 @@ class AgentWorkflowConfig(BaseModel):
 
 
 class AgentRuntimeConfig(BaseModel):
-    """Runtime-neutral discovery agent runtime selection.
-
-    ``nat_legacy`` remains a temporary compatibility adapter. ``deep_agents``
-    is the native planning runtime and cannot use the legacy NAT adapter.
-    """
+    """Runtime-neutral discovery agent runtime selection."""
 
     model_config = ConfigDict(extra="forbid")
 
-    runtime: AgentRuntimeName = "nat_legacy"
+    runtime: AgentRuntimeName = "deep_agents"
     workflow: AgentWorkflowConfig = Field(default_factory=AgentWorkflowConfig)
     permissions: list[str] = Field(default_factory=lambda: ["read_artifacts", "write_trace"])
-    legacy_compatibility_adapter: Literal["nat"] | None = "nat"
+    legacy_compatibility_adapter: None = None
 
     @field_validator("permissions")
     @classmethod
@@ -947,23 +941,9 @@ class AgentRuntimeConfig(BaseModel):
 
     @model_validator(mode="after")
     def adapter_matches_runtime(self) -> AgentRuntimeConfig:
-        if self.runtime == "nat_legacy" and self.legacy_compatibility_adapter != "nat":
-            raise ValueError("nat_legacy agent runtime requires legacy_compatibility_adapter: nat")
         if self.runtime == "deep_agents" and self.legacy_compatibility_adapter is not None:
-            raise ValueError("deep_agents agent runtime must not use a legacy NAT adapter")
+            raise ValueError("deep_agents agent runtime must not use a compatibility adapter")
         return self
-
-    @classmethod
-    def from_nat_config(cls, nat: DiscoveryNatConfig) -> AgentRuntimeConfig:
-        return cls(
-            runtime="nat_legacy",
-            workflow=AgentWorkflowConfig(
-                workflow_config=nat.workflow_config,
-                trace_dir=nat.trace_dir,
-            ),
-            permissions=list(nat.permissions),
-            legacy_compatibility_adapter="nat",
-        )
 
 
 class DeepAgentsModelProfileConfig(BaseModel):
@@ -1306,49 +1286,6 @@ class DeepAgentsWorkflowConfig(BaseModel):
         return self
 
 
-class DiscoveryNatConfig(BaseModel):
-    """NAT orchestration settings for discovery agent commands.
-
-    Legacy compatibility settings for the NAT-backed Phase 1 agent runtime
-    adapter. This config only selects offline orchestration inputs. It does not
-    define simulator, evaluator, rollout, seed, reward, cost, KPI, or ranking
-    semantics.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    workflow_config: Path | None = None
-    trace_dir: Path = Path("nat/traces")
-    permissions: list[str] = Field(default_factory=lambda: ["read_artifacts", "write_trace"])
-
-    @field_validator("permissions")
-    @classmethod
-    def permissions_non_empty_explicit(cls, value: list[str]) -> list[str]:
-        return _validate_agent_orchestration_permissions(
-            value,
-            field_label="nat.permissions",
-            forbidden_label="NAT",
-        )
-
-    @field_validator("workflow_config")
-    @classmethod
-    def workflow_config_must_be_safe_when_present(cls, value: Path | None) -> Path | None:
-        if value is None:
-            return value
-        if value.is_absolute() or ".." in value.parts:
-            raise ValueError("nat.workflow_config must be a relative path without traversal")
-        if not value.exists():
-            raise ValueError(f"nat.workflow_config does not exist: {value}")
-        return value
-
-    @field_validator("trace_dir")
-    @classmethod
-    def trace_dir_must_be_relative(cls, value: Path) -> Path:
-        if value.is_absolute() or ".." in value.parts:
-            raise ValueError("nat.trace_dir must be a relative path without traversal")
-        return value
-
-
 class DiscoveryTs1ReadinessConfig(BaseModel):
     """Claim-gate metadata for TS1 representation-ranking evidence.
 
@@ -1451,7 +1388,6 @@ class DiscoveryConfig(BaseModel):
         default_factory=_default_context_budgets
     )
     agent_runtime: AgentRuntimeConfig | None = None
-    nat: DiscoveryNatConfig | None = None
     ts1_readiness: DiscoveryTs1ReadinessConfig = Field(default_factory=DiscoveryTs1ReadinessConfig)
     notes: Any | None = None
 
@@ -1494,30 +1430,11 @@ class DiscoveryConfig(BaseModel):
                     "artifact_root must stay under artifacts/discovery/ unless "
                     "trusted_external_artifact_store is true"
                 )
-        if self.agent_runtime is None and self.nat is not None:
-            self.agent_runtime = AgentRuntimeConfig.from_nat_config(self.nat)
-        if self.agent_runtime is not None and self.nat is not None:
-            expected = AgentRuntimeConfig.from_nat_config(self.nat)
-            if self.agent_runtime.runtime == "nat_legacy":
-                if self.agent_runtime.workflow != expected.workflow:
-                    raise ValueError(
-                        "agent_runtime.workflow must match nat workflow settings during "
-                        "legacy NAT compatibility"
-                    )
-                if self.agent_runtime.permissions != expected.permissions:
-                    raise ValueError(
-                        "agent_runtime.permissions must match nat.permissions during "
-                        "legacy NAT compatibility"
-                    )
-                if self.agent_runtime.legacy_compatibility_adapter != "nat":
-                    raise ValueError("agent_runtime.legacy_compatibility_adapter must be nat")
-            elif self.agent_runtime.runtime == "deep_agents":
-                if self.agent_runtime.legacy_compatibility_adapter is not None:
-                    raise ValueError(
-                        "deep_agents agent_runtime must not use legacy_compatibility_adapter"
-                    )
-            else:
-                raise ValueError("agent_runtime.runtime must be nat_legacy or deep_agents")
+        if (
+            self.agent_runtime is not None
+            and self.agent_runtime.legacy_compatibility_adapter is not None
+        ):
+            raise ValueError("deep_agents agent_runtime must not use legacy_compatibility_adapter")
 
         actual_dim = _action_shape_num_actions(self.candidate.action_shape)
         expected_dim = _KNOWN_ACTION_DIMS.get(self.target.scenario)
@@ -1632,7 +1549,6 @@ __all__ = [
     "DiscoveryGateBudgetConfig",
     "DiscoveryGateConfig",
     "DiscoveryGateKind",
-    "DiscoveryNatConfig",
     "DiscoveryScoringConfig",
     "DiscoverySeedBundleConfig",
     "DiscoverySeedsConfig",

@@ -2,14 +2,13 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 10 - Legacy NAT/OpenCode Removal And Closeout
+**Current Phase:** None - all phases complete
 
-**Status:** pending
+**Status:** complete
 
 **Next Phase:** None
 
-**Approval Gate:** Pending parent coordinator checkpoint and assignment. Do not
-start Phase 10 without parent coordinator assignment.
+**Approval Gate:** No further roadmap phase.
 
 This roadmap supersedes the completed NAT/OpenCode hot-path contract roadmap.
 Completed work from the previous plan is intentionally not retained as active
@@ -1427,7 +1426,7 @@ git diff --check -- README.md docs/agent_governance.md docs/agent_roles_and_rout
 **Goal:** Delete NAT and OpenCode production dependencies, isolate historical
 readers, and prove the active environment is Deep Agents-backed.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 

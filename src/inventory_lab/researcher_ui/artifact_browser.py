@@ -980,7 +980,7 @@ def _telemetry_record_from_payload(
 ) -> OpsTelemetryRecord:
     telemetry = _first_mapping(
         payload.get("telemetry"),
-        payload.get("nat_telemetry"),
+        payload.get("legacy_agent_telemetry"),
         payload.get("model_telemetry"),
         payload.get("usage"),
     )
@@ -1726,7 +1726,7 @@ def _iter_ops_artifact_paths(run_dir: Path) -> list[Path]:
         "agent_action_*.json",
         "agent_telemetry*.json",
         "model_telemetry*.json",
-        "nat_telemetry*.json",
+        "legacy_agent_telemetry*.json",
         "ui_launch_*.json",
     )
     paths: list[Path] = []
@@ -1751,7 +1751,7 @@ def _is_ops_telemetry_artifact_name(name: str) -> bool:
         "agent_action_",
         "agent_telemetry",
         "model_telemetry",
-        "nat_telemetry",
+        "legacy_agent_telemetry",
     )
     return filename.endswith(".json") and filename.startswith(prefixes)
 

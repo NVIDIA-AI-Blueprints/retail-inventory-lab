@@ -161,9 +161,6 @@ _RUN_DIR_OPTION_CONTRACT = (
     "docs/algorithmic-discovery/discovery-subsystem.md Contract Diagnostic Preflight"
 )
 
-# Historical compatibility for tests and operators that inspect this module.
-opencode_required_outputs = candidate_workspace_required_outputs
-opencode_allowed_output_paths = candidate_workspace_allowed_output_paths
 _PLANNING_ARTIFACT_FORBIDDEN_MARKERS = (
     ".env",
     ".cursor/skills",
@@ -606,7 +603,6 @@ def _check_raw_agent_runtime_config(
     diagnostics: list[ContractCheckDiagnostic],
 ) -> None:
     agent_runtime = raw.get("agent_runtime")
-    nat = raw.get("nat")
     if not isinstance(agent_runtime, Mapping):
         diagnostics.append(
             _agent_runtime_diag(
@@ -658,54 +654,12 @@ def _check_raw_agent_runtime_config(
                     )
                 )
         return
-    if runtime == "nat_legacy":
-        if not isinstance(nat, Mapping):
-            diagnostics.append(
-                _agent_runtime_diag(
-                    "CONFIG_AGENT_RUNTIME_LEGACY_NAT_MISSING",
-                    "nat",
-                    config_path,
-                    "Keep the legacy nat block when using the NAT compatibility adapter.",
-                )
-            )
-            return
-        expected_pairs = {
-            "agent_runtime.workflow.workflow_config": (
-                workflow.get("workflow_config"),
-                nat.get("workflow_config"),
-            ),
-            "agent_runtime.workflow.trace_dir": (workflow.get("trace_dir"), nat.get("trace_dir")),
-            "agent_runtime.legacy_compatibility_adapter": (
-                agent_runtime.get("legacy_compatibility_adapter"),
-                "nat",
-            ),
-        }
-        for field, (actual, expected) in expected_pairs.items():
-            if actual != expected:
-                diagnostics.append(
-                    _agent_runtime_diag(
-                        "CONFIG_AGENT_RUNTIME_LEGACY_MISMATCH",
-                        field,
-                        config_path,
-                        "Keep agent_runtime aligned with the legacy NAT block.",
-                    )
-                )
-        if list(agent_runtime.get("permissions") or []) != list(nat.get("permissions") or []):
-            diagnostics.append(
-                _agent_runtime_diag(
-                    "CONFIG_AGENT_RUNTIME_PERMISSION_MISMATCH",
-                    "agent_runtime.permissions",
-                    config_path,
-                    "Keep NAT compatibility permissions aligned with nat.permissions.",
-                )
-            )
-        return
     diagnostics.append(
         _agent_runtime_diag(
             "CONFIG_AGENT_RUNTIME_UNKNOWN",
             "agent_runtime.runtime",
             config_path,
-            "Use runtime: deep_agents or the temporary legacy nat_legacy adapter.",
+            "Use runtime: deep_agents.",
         )
     )
 

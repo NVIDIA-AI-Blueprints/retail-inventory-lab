@@ -8,21 +8,26 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import yaml
+
+from inventory_lab.discovery.artifacts import DiscoveryArtifactStore
 from inventory_lab.discovery.deep_agents_runner import (
     DeepAgentsCandidateRunner,
     DeepAgentsCandidateRunRequest,
     DeepAgentsCandidateRunResult,
 )
+from inventory_lab.discovery.ideas import write_idea_records
 from inventory_lab.discovery.implementation import run_discover_implement_candidate
+from inventory_lab.discovery.models import CodingTaskPacket
 from inventory_lab.discovery.prompts import stable_hash
-from tests.regression.test_discovery_evaluator import _discovery_config
-from tests.regression.test_discovery_implement_candidate import (
-    _candidate_metadata,
-    _candidate_source,
-    _neural_candidate_source,
-    _neural_task_packet_bundle,
-    _runtime_hot_path_neural_discovery_config,
-    _task_packet_bundle,
+from inventory_lab.run import run_discover_plan_candidates
+from tests.regression.deep_agents_fixtures import MockAgentExecutor
+from tests.regression.test_discovery_evaluator import _default_candidate_metadata, _discovery_config
+from tests.regression.test_discovery_review import _zero_candidate_body
+from tests.regression.test_discovery_task_packets import (
+    _idea,
+    _write_baseline_pack,
+    _write_ideas_and_selector,
 )
 
 
@@ -81,9 +86,9 @@ def test_deep_agents_candidate_harness_default_handoff_end_to_end(
     )
 
     assert result.nat_result is None
-    assert result.opencode_result.run_record.status == "succeeded"
-    assert result.opencode_result.run_record.candidate_harness_runtime == "deep_agents"
-    assert result.opencode_result.output_summary is not None
+    assert result.candidate_harness_result.run_record.status == "succeeded"
+    assert result.candidate_harness_result.run_record.candidate_harness_runtime == "deep_agents"
+    assert result.candidate_harness_result.output_summary is not None
     assert result.candidate_path is not None
     assert result.candidate_path.exists()
     assert result.review_result is not None
@@ -101,7 +106,6 @@ def test_deep_agents_candidate_harness_default_handoff_end_to_end(
     assert provenance["review_status"] == "accepted"
 
     handoff = json.loads(result.handoff_path.read_text(encoding="utf-8"))
-    assert handoff["nat"]["status"] == "skipped"
     assert handoff["candidate_harness"]["runtime"] == "deep_agents"
     assert handoff["candidate_harness"]["virtual_workspace"] is True
     assert handoff["candidate_harness"]["filesystem_tool_access"] == (
@@ -137,8 +141,8 @@ def test_deep_agents_neural_candidate_reaches_runtime_hot_path_gate(
         repo_root=tmp_path,
     )
 
-    assert result.opencode_result.run_record.status == "succeeded"
-    assert result.opencode_result.run_record.candidate_harness_runtime == "deep_agents"
+    assert result.candidate_harness_result.run_record.status == "succeeded"
+    assert result.candidate_harness_result.run_record.candidate_harness_runtime == "deep_agents"
     assert result.pre_handoff_validation is not None
     assert result.pre_handoff_validation.status == "passed"
     assert result.review_result is not None
@@ -194,7 +198,7 @@ def test_deep_agents_candidate_harness_malformed_outputs_are_artifact_blockers(
         repo_root=tmp_path,
     )
 
-    run_record = result.opencode_result.run_record
+    run_record = result.candidate_harness_result.run_record
     assert run_record.status == "rejected"
     assert run_record.failure_category == "static_check_failed"
     assert run_record.contract_diagnostics
@@ -203,3 +207,124 @@ def test_deep_agents_candidate_harness_malformed_outputs_are_artifact_blockers(
     assert diagnostic.missing_or_invalid_field == "candidate_metadata.json"
     assert diagnostic.owner == "Runtime-neutral candidate harness artifact contract"
     assert result.candidate_path is None
+
+
+def _task_packet_bundle(tmp_path: Path, config: Path):
+    run_dir = tmp_path / "implementation_run"
+    baseline_path = _write_baseline_pack(run_dir)
+    ideas, _decision = _write_ideas_and_selector(run_dir)
+    result = run_discover_plan_candidates(
+        config,
+        run_dir=run_dir,
+        idea_ids=[ideas[0].idea_id],
+        idea_budget=1,
+        candidate_budget=1,
+        combine=False,
+        baseline_pack=baseline_path,
+        agent_executor=MockAgentExecutor(),
+    )
+    assert result.task_packet_bundle is not None
+    return run_dir, result.task_packet_bundle
+
+
+def _neural_task_packet_bundle(tmp_path: Path, config: Path):
+    run_dir = tmp_path / "implementation_run"
+    baseline_path = _write_baseline_pack(run_dir)
+    store = DiscoveryArtifactStore(run_dir)
+    idea = _idea(
+        "idea_centralized_mlp",
+        tag="centralized_mlp",
+        state_features=["on-hand inventory I[n,k]", "pipeline inventory P[e,k,tau]"],
+    )
+    write_idea_records(store, [idea], hidden_seed_ids=[999_991])
+    result = run_discover_plan_candidates(
+        config,
+        run_dir=run_dir,
+        idea_ids=[idea.idea_id],
+        idea_budget=1,
+        candidate_budget=1,
+        combine=False,
+        baseline_pack=baseline_path,
+        agent_executor=MockAgentExecutor(),
+    )
+    assert result.task_packet_bundle is not None
+    return run_dir, result.task_packet_bundle
+
+
+def _runtime_hot_path_neural_discovery_config(
+    tmp_path: Path,
+    *,
+    max_act_time_ratio: float = 1000000.0,
+) -> Path:
+    config = _discovery_config(tmp_path)
+    raw = yaml.safe_load(config.read_text(encoding="utf-8"))
+    raw["candidate"].update(
+        {
+            "family": "policy_representation",
+            "representations": ["centralized_mlp", "decentralized_mlp", "gnn_policy"],
+            "policy_search_representations": [
+                "centralized_mlp",
+                "decentralized_mlp",
+                "gnn_policy",
+            ],
+            "implementation_mechanisms": ["agent_candidate"],
+            "action_formats": ["raw_representation"],
+            "action_shape": "(B, 37)",
+            "allowed_imports": ["torch"],
+            "mutation_scope": ["candidate_policy", "candidate_config"],
+        }
+    )
+    raw["gates"].append(
+        {
+            "name": "runtime_gpu_hot_path",
+            "kind": "runtime_gpu_hot_path",
+            "seed_split": "search",
+            "budget": {
+                "timeout_sec": 20,
+                "memory_bytes": -1,
+                "device": "cpu",
+                "num_envs": 2,
+                "episode_horizon": 2,
+                "act_timing_warmup": 1,
+                "act_timing_repeats": 2,
+                "max_act_time_ratio": max_act_time_ratio,
+                "runtime_sync_policy": "cpu_diagnostic",
+            },
+        }
+    )
+    neural_path = tmp_path / "deep_agents_neural_runtime_hot_path.yaml"
+    neural_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    return neural_path
+
+
+def _candidate_metadata(task_packet: CodingTaskPacket) -> dict[str, Any]:
+    metadata = dict(task_packet.candidate_metadata_template)
+    metadata.setdefault("hypothesis", _default_candidate_metadata()["hypothesis"])
+    return metadata
+
+
+def _candidate_source(metadata: dict[str, Any]) -> str:
+    return f"CANDIDATE_METADATA = {metadata!r}\n\n{_zero_candidate_body()}"
+
+
+def _neural_candidate_source(metadata: dict[str, Any]) -> str:
+    return (
+        "import torch\n\n"
+        f"CANDIDATE_METADATA = {metadata!r}\n\n"
+        "class CandidatePolicy(torch.nn.Module):\n"
+        "    family = 'policy_representation'\n\n"
+        "    def __init__(self):\n"
+        "        super().__init__()\n"
+        "        self.encoder = torch.nn.Sequential(\n"
+        "            torch.nn.Linear(4, 8),\n"
+        "            torch.nn.Tanh(),\n"
+        "            torch.nn.Linear(8, 1),\n"
+        "        )\n\n"
+        "    def reset(self, *, batch_size, device):\n"
+        "        del batch_size\n"
+        "        self.to(device)\n\n"
+        "    def act(self, observation, context):\n"
+        "        features = observation[:, :4]\n"
+        "        base_score = self.encoder(features)\n"
+        "        return base_score.expand(-1, context.action_dim)\n"
+    )

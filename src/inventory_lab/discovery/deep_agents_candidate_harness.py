@@ -21,6 +21,8 @@ from typing import Any, get_args
 
 from pydantic import ValidationError
 
+from inventory_lab.config.discovery import DiscoveryCandidateConfig
+
 from .artifacts import write_json_artifact
 from .candidate_workspace_contract import (
     CANDIDATE_FILE_HASH_MANIFEST_PATH,
@@ -35,8 +37,17 @@ from .candidate_workspace_contract import (
     candidate_workspace_allowed_output_paths,
     candidate_workspace_required_outputs,
     evaluation_plan_requires_runtime_hot_path_contract,
+    forbidden_candidate_workspace_prompt_path_references,
+    missing_candidate_workspace_prompt_contract_tokens,
 )
-from .constants import RUNTIME_NEUTRAL_CODING_PROFILE
+from .constants import (
+    RUNTIME_HOT_PATH_CONTRACT_FIELD,
+    RUNTIME_HOT_PATH_REQUIRED_FIELDS,
+    RUNTIME_NEUTRAL_CODING_PROFILE,
+    TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
+    TS1_NEURAL_POLICY_REPRESENTATIONS,
+    TS1_NEURAL_REQUIRED_FIELDS,
+)
 from .deep_agents_backends import backend_routes_hash, candidate_virtual_workspace_backends_config
 from .deep_agents_permissions import (
     assert_candidate_implementation_profile_isolated,
@@ -50,6 +61,9 @@ from .deep_agents_runner import (
     DeepAgentsGraphCandidateRunner,
 )
 from .models import (
+    CandidateHarnessManifest,
+    CandidateHarnessRunRecord,
+    CandidateHarnessRunStatus,
     CandidateImplementationProvenance,
     CandidateMetadata,
     CandidateWorkspaceOutputSummary,
@@ -57,22 +71,9 @@ from .models import (
     ContractDiagnostic,
     FailureCategory,
     NatRedactionStatus,
-    OpenCodeJobManifest,
-    OpenCodeRunRecord,
-    OpenCodeRunStatus,
+    RuntimeHotPathContract,
+    Ts1NeuralImplementationContract,
     contract_diagnostic,
-)
-from .opencode_harness import (
-    OpenCodeHarnessError,
-    OpenCodeHarnessResult,
-    OpenCodeOutputLimits,
-    _assert_source_tree_unchanged,
-    _snapshot_source_tree,
-    _static_scan_config,
-    _validate_candidate_metadata_matches_task_packet,
-    _validate_prompt_text_contract,
-    _validate_task_packet_context_contracts,
-    _validate_task_packet_workspace_output_contract,
 )
 from .prompts import stable_hash
 from .seed_visibility import find_seed_id_leaks, redact_seed_id_tokens
@@ -105,6 +106,40 @@ _BUILT_IN_FILESYSTEM_TOOL_NAMES = frozenset(
     }
 )
 _FORBIDDEN_TOOL_MARKERS = ("shell", "bash", "subprocess", "mcp", "web", "http")
+_AGENT_PROFILE_METADATA_MARKERS = ("gpt-", "openai", "nvidia", "nemotron")
+_SOURCE_TREE_SKIP_NAMES = frozenset(
+    {
+        ".git",
+        ".mypy_cache",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".venv",
+        "__pycache__",
+    }
+)
+
+
+@dataclass(frozen=True)
+class CandidateHarnessOutputLimits:
+    """Size caps for files accepted from the controlled virtual workspace."""
+
+    max_file_bytes: int = 1_000_000
+    max_total_bytes: int = 5_000_000
+    max_file_count: int = 16
+    memory_budget_bytes: int | None = None
+
+
+@dataclass(frozen=True)
+class CandidateHarnessResult:
+    """Structured artifacts produced by the Deep Agents candidate harness."""
+
+    manifest: CandidateHarnessManifest
+    run_record: CandidateHarnessRunRecord
+    output_summary: CandidateWorkspaceOutputSummary | None
+    manifest_path: Path | None = None
+    run_record_path: Path | None = None
+    output_summary_path: Path | None = None
+    accepted_artifact_dir: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -113,7 +148,9 @@ class DeepAgentsCandidateHarnessConfig:
 
     workflow_config_path: Path = DEFAULT_DEEP_AGENTS_CANDIDATE_WORKFLOW_CONFIG
     coding_agent_profile: str = RUNTIME_NEUTRAL_CODING_PROFILE
-    output_limits: OpenCodeOutputLimits = field(default_factory=OpenCodeOutputLimits)
+    output_limits: CandidateHarnessOutputLimits = field(
+        default_factory=CandidateHarnessOutputLimits
+    )
 
 
 class DeepAgentsCandidateHarnessError(ValueError):
@@ -124,7 +161,7 @@ class DeepAgentsCandidateHarnessError(ValueError):
         *,
         category: FailureCategory,
         reason: str,
-        status: OpenCodeRunStatus = "rejected",
+        status: CandidateHarnessRunStatus = "rejected",
         redaction_status: NatRedactionStatus = "passed",
         exit_code: int | None = None,
         timeout_exceeded: bool = False,
@@ -162,7 +199,7 @@ class DeepAgentsCandidateHarness:
         repo_root: Path | None = None,
         scaffold_files: Mapping[str, str] | None = None,
         manifest_path: Path | None = None,
-    ) -> OpenCodeHarnessResult:
+    ) -> CandidateHarnessResult:
         return run_deep_agents_candidate_harness(
             task_packet=task_packet,
             prompt_text=prompt_text,
@@ -187,7 +224,7 @@ def run_deep_agents_candidate_harness(
     runner: DeepAgentsCandidateRunner | None = None,
     scaffold_files: Mapping[str, str] | None = None,
     manifest_path: Path | None = None,
-) -> OpenCodeHarnessResult:
+) -> CandidateHarnessResult:
     """Execute one Deep Agents candidate harness attempt from validated inputs."""
     config = runtime_config or DeepAgentsCandidateHarnessConfig()
     candidate_runner = runner or DeepAgentsGraphCandidateRunner()
@@ -336,13 +373,6 @@ def run_deep_agents_candidate_harness(
             credential_values=credential_values,
             artifact_name="Deep Agents candidate harness run record",
         )
-    except OpenCodeHarnessError as exc:
-        run_record = _failure_run_record_from_opencode_error(
-            manifest=manifest,
-            started_at=started_at,
-            exc=exc,
-            run_result=run_result,
-        )
     except DeepAgentsCandidateHarnessError as exc:
         run_record = _run_record(
             manifest=manifest,
@@ -397,7 +427,7 @@ def run_deep_agents_candidate_harness(
         hidden_seed_ids=hidden,
         scan_for_seed_leaks=True,
     )
-    return OpenCodeHarnessResult(
+    return CandidateHarnessResult(
         manifest=manifest,
         run_record=run_record,
         output_summary=output_summary,
@@ -458,7 +488,7 @@ def _manifest(
     run_dir: Path,
     task_packet: CodingTaskPacket,
     config: DeepAgentsCandidateHarnessConfig,
-) -> OpenCodeJobManifest:
+) -> CandidateHarnessManifest:
     from .deep_agents_graphs import load_deep_agents_workflow_config
 
     workflow = load_deep_agents_workflow_config(config.workflow_config_path)
@@ -466,7 +496,7 @@ def _manifest(
         max_bytes=config.output_limits.max_file_bytes
     )
     permissions = load_deep_agents_permissions_config(workflow.permissions_config)
-    return OpenCodeJobManifest(
+    return CandidateHarnessManifest(
         manifest_id=f"deep_agents_job_{task_packet.task_packet_id}",
         created_at=_now(),
         task_packet_id=task_packet.task_packet_id,
@@ -500,7 +530,7 @@ def _manifest(
 
 
 def _validate_task_contracts(
-    manifest: OpenCodeJobManifest,
+    manifest: CandidateHarnessManifest,
     task_packet: CodingTaskPacket,
     prompt_text: str,
 ) -> None:
@@ -514,6 +544,419 @@ def _validate_task_contracts(
         require_ts1_neural_contract=(
             "ts1_neural_implementation_contract" in task_packet.candidate_api_contract
         ),
+    )
+
+
+def _validate_prompt_text_contract(
+    prompt_text: str,
+    *,
+    require_runtime_hot_path: bool,
+    require_ts1_neural_contract: bool,
+) -> None:
+    missing = missing_candidate_workspace_prompt_contract_tokens(
+        prompt_text,
+        require_runtime_hot_path=require_runtime_hot_path,
+        require_ts1_neural_contract=require_ts1_neural_contract,
+    )
+    if missing:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=(
+                "Candidate workspace prompt artifact missing required implementation "
+                f"contract token(s): {missing}"
+            ),
+        )
+    forbidden_paths = forbidden_candidate_workspace_prompt_path_references(prompt_text)
+    if forbidden_paths:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=(
+                "Candidate workspace prompt artifact references candidate-invisible run-dir "
+                "artifact path(s); prompts may instruct reads only from the controlled "
+                f"workspace contract files: {forbidden_paths}"
+            ),
+        )
+
+
+def _validate_task_packet_context_contracts(task_packet: CodingTaskPacket) -> None:
+    context_ref = task_packet.context_pack_ref
+    context_hash = context_ref.get("context_pack_hash") if context_ref else None
+    if not isinstance(context_hash, str) or not context_hash.strip():
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason="CodingTaskPacket is missing a context_pack_ref.context_pack_hash",
+        )
+    context_artifact_id = context_ref.get("context_pack_artifact_id")
+    if not isinstance(context_artifact_id, str) or not context_artifact_id.strip():
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason="CodingTaskPacket is missing a context_pack_ref.context_pack_artifact_id",
+        )
+    recorded_context_hash = task_packet.input_artifact_hashes.get(context_artifact_id.strip())
+    if recorded_context_hash != context_hash.strip():
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason="CodingTaskPacket input_artifact_hashes must cite the context pack hash",
+        )
+    if "task_packet" not in task_packet.budget_report:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason="CodingTaskPacket is missing a task_packet budget report",
+        )
+    task_budget = task_packet.budget_report["task_packet"]
+    if task_budget.emitted_chars > task_budget.max_total_chars:
+        raise DeepAgentsCandidateHarnessError(
+            category="memory_budget_exceeded",
+            reason="CodingTaskPacket JSON exceeds the configured char budget",
+        )
+    if task_budget.max_bytes is not None and task_budget.emitted_bytes > task_budget.max_bytes:
+        raise DeepAgentsCandidateHarnessError(
+            category="memory_budget_exceeded",
+            reason="CodingTaskPacket JSON exceeds the configured byte budget",
+        )
+    _validate_task_packet_runtime_hot_path_contract(task_packet)
+    _validate_contract_ref(
+        task_packet,
+        "candidate_api_contract",
+        task_packet.candidate_api_contract,
+    )
+    _validate_contract_ref(
+        task_packet,
+        "governance_constraints",
+        task_packet.governance_constraints,
+    )
+    _validate_contract_ref(task_packet, "evaluation_plan", task_packet.evaluation_plan)
+    _validate_task_packet_candidate_contract(task_packet)
+
+
+def _validate_task_packet_workspace_output_contract(
+    manifest: CandidateHarnessManifest,
+    task_packet: CodingTaskPacket,
+) -> None:
+    expected_outputs = task_packet.expected_outputs
+    candidate_file = _expected_output_path(
+        expected_outputs,
+        "candidate_file",
+        "candidate_module",
+        "program_file",
+        "workspace_candidate_file",
+    )
+    metadata_file = _expected_output_path(
+        expected_outputs,
+        "candidate_metadata_file",
+        "candidate_metadata",
+        "workspace_candidate_metadata_file",
+    )
+    required_candidate = manifest.required_outputs.get("candidate_module")
+    required_metadata = manifest.required_outputs.get("candidate_metadata")
+    if candidate_file != required_candidate:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket expected_outputs.candidate_file must match the "
+                f"candidate workspace required output {required_candidate!r}; got "
+                f"{candidate_file!r}"
+            ),
+        )
+    if metadata_file != required_metadata:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket expected_outputs.candidate_metadata_file must match "
+                f"the candidate workspace required output {required_metadata!r}; got "
+                f"{metadata_file!r}"
+            ),
+        )
+    if required_candidate is None or "/" in PurePosixPath(required_candidate).as_posix():
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=(
+                "Candidate module path must be a workspace-root file, "
+                f"got {required_candidate!r}"
+            ),
+        )
+    if required_metadata != CANDIDATE_METADATA_PATH:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=(
+                "Candidate metadata path must remain the canonical "
+                f"workspace root path {CANDIDATE_METADATA_PATH!r}"
+            ),
+        )
+    for relative in (required_candidate, required_metadata):
+        if relative not in manifest.allowed_output_paths:
+            raise DeepAgentsCandidateHarnessError(
+                category="static_check_failed",
+                reason=f"Candidate workspace required output is not allowlisted: {relative}",
+            )
+
+
+def _expected_output_path(expected_outputs: Mapping[str, Any], *keys: str) -> str | None:
+    for key in keys:
+        value = expected_outputs.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    workspace_outputs = expected_outputs.get("workspace_outputs")
+    if isinstance(workspace_outputs, Mapping):
+        for key in keys:
+            value = workspace_outputs.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return None
+
+
+def _validate_contract_ref(
+    task_packet: CodingTaskPacket,
+    name: str,
+    payload: Mapping[str, Any],
+) -> None:
+    ref = task_packet.contract_refs.get(name)
+    if not isinstance(ref, dict):
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=f"CodingTaskPacket is missing contract ref for {name}",
+        )
+    digest = ref.get("hash")
+    if digest != _stable_contract_hash(payload):
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=f"CodingTaskPacket contract hash mismatch for {name}",
+        )
+
+
+def _stable_contract_hash(payload: Mapping[str, Any]) -> str:
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode()
+    ).hexdigest()
+
+
+def _validate_task_packet_candidate_contract(task_packet: CodingTaskPacket) -> None:
+    try:
+        metadata = CandidateMetadata.model_validate(task_packet.candidate_metadata_template)
+    except ValidationError as exc:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket candidate_metadata_template is invalid: "
+                f"{_validation_summary(exc)}"
+            ),
+        ) from exc
+
+    _reject_agent_profile_candidate_metadata(metadata)
+    action_shape = _required_candidate_action_shape(task_packet)
+    try:
+        DiscoveryCandidateConfig(
+            family=metadata.family,
+            representations=[metadata.representation],
+            policy_search_representations=[metadata.policy_search_representation],
+            implementation_mechanisms=[metadata.implementation_mechanism],
+            action_formats=[metadata.action_format],
+            action_shape=action_shape,
+            allowed_imports=metadata.allowed_imports,
+            mutation_scope=metadata.mutation_scope,
+        )
+    except ValidationError as exc:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket candidate_metadata_template does not match "
+                f"the discovery candidate contract: {_validation_summary(exc)}"
+            ),
+        ) from exc
+    _validate_task_packet_ts1_neural_contract(task_packet)
+
+
+def _validate_task_packet_runtime_hot_path_contract(task_packet: CodingTaskPacket) -> None:
+    if not evaluation_plan_requires_runtime_hot_path_contract(task_packet.evaluation_plan):
+        return
+    evaluation_contract = task_packet.evaluation_plan.get(RUNTIME_HOT_PATH_CONTRACT_FIELD)
+    if not isinstance(evaluation_contract, Mapping):
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=(
+                f"CodingTaskPacket evaluation_plan must include {RUNTIME_HOT_PATH_CONTRACT_FIELD}"
+            ),
+        )
+    missing = sorted(set(RUNTIME_HOT_PATH_REQUIRED_FIELDS) - set(evaluation_contract))
+    if missing:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=f"CodingTaskPacket runtime hot-path contract is missing field(s): {missing}",
+        )
+    try:
+        RuntimeHotPathContract.model_validate(evaluation_contract)
+    except ValidationError as exc:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=(
+                f"CodingTaskPacket runtime hot-path contract is invalid: {_validation_summary(exc)}"
+            ),
+        ) from exc
+
+
+def _validate_task_packet_ts1_neural_contract(task_packet: CodingTaskPacket) -> None:
+    metadata_template = task_packet.candidate_metadata_template
+    representation = str(
+        metadata_template.get(
+            "policy_search_representation",
+            metadata_template.get("representation", ""),
+        )
+    )
+    contract_payload = task_packet.candidate_api_contract.get(
+        TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD
+    )
+    if not isinstance(contract_payload, Mapping):
+        if representation not in TS1_NEURAL_POLICY_REPRESENTATIONS:
+            return
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket candidate_api_contract is missing "
+                f"{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}"
+            ),
+        )
+    missing_fields = sorted(set(TS1_NEURAL_REQUIRED_FIELDS) - set(contract_payload))
+    if missing_fields:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket TS1 neural implementation contract is missing "
+                f"field(s): {missing_fields}"
+            ),
+        )
+    try:
+        contract = Ts1NeuralImplementationContract.model_validate(contract_payload)
+    except ValidationError as exc:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket TS1 neural implementation contract is invalid: "
+                f"{_validation_summary(exc)}"
+            ),
+        ) from exc
+
+    if ".cursor/skills" in json.dumps(contract_payload, sort_keys=True, default=str):
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket TS1 neural implementation contract must not expose "
+                "repo-local skill paths"
+            ),
+        )
+    if representation not in TS1_NEURAL_POLICY_REPRESENTATIONS:
+        return
+    if representation not in contract.policy_search_representations:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=(
+                "CodingTaskPacket TS1 neural implementation contract does not cover "
+                f"template representation {representation!r}"
+            ),
+        )
+    if metadata_template.get("action_format") != contract.action_format:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=(
+                "Neural candidate metadata_template must declare raw_representation "
+                "for evaluator-owned action decoding"
+            ),
+        )
+    if metadata_template.get("uses_observation") is not True:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason="Neural candidate metadata_template must declare uses_observation=true",
+        )
+    if not metadata_template.get("action_decoder"):
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason="Neural candidate metadata_template must declare evaluator-owned action_decoder",
+        )
+    feature_contract = metadata_template.get("feature_contract")
+    if not isinstance(feature_contract, Mapping) or not feature_contract:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason="Neural candidate metadata_template must declare feature_contract",
+        )
+
+
+def _required_candidate_action_shape(task_packet: CodingTaskPacket) -> str:
+    action_shape = task_packet.candidate_api_contract.get("action_shape")
+    if not isinstance(action_shape, str) or not action_shape.strip():
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason="CodingTaskPacket candidate_api_contract must include action_shape",
+        )
+    return action_shape.strip()
+
+
+def _reject_agent_profile_candidate_metadata(metadata: CandidateMetadata) -> None:
+    for field_name in ("family", "representation", "policy_search_representation"):
+        value = str(getattr(metadata, field_name)).strip().lower()
+        if "/" in value or any(marker in value for marker in _AGENT_PROFILE_METADATA_MARKERS):
+            raise DeepAgentsCandidateHarnessError(
+                category="static_check_failed",
+                reason=(
+                    "CodingTaskPacket candidate_metadata_template must describe an "
+                    f"inventory candidate, not an agent/model profile in {field_name}={value!r}"
+                ),
+            )
+
+
+def _validate_candidate_metadata_matches_task_packet(
+    metadata_payload: Mapping[str, Any],
+    *,
+    task_packet: CodingTaskPacket,
+) -> None:
+    template = task_packet.candidate_metadata_template
+    contract_fields = (
+        "family",
+        "representation",
+        "policy_search_representation",
+        "implementation_mechanism",
+        "action_format",
+        "allowed_imports",
+        "mutation_scope",
+        "device",
+        "budgets",
+        "preflight_budget",
+        "execution_budget",
+        "task_packet_id",
+        "idea_ids",
+        "selector_decision_id",
+        "artifact_output_dir",
+    )
+    mismatches: list[str] = []
+    for field_name in contract_fields:
+        if field_name not in template:
+            continue
+        if metadata_payload.get(field_name) != template[field_name]:
+            mismatches.append(field_name)
+    if mismatches:
+        raise DeepAgentsCandidateHarnessError(
+            category="semantic_drift",
+            reason=(
+                "candidate_metadata.json changed task-packet-owned contract field(s): "
+                f"{mismatches}. Candidate harness output must preserve "
+                "candidate_metadata_template for representation, action format, "
+                "mechanism, lineage, imports, mutation scope, device, and budgets."
+            ),
+        )
+
+
+def _static_scan_config(
+    metadata: CandidateMetadata,
+    task_packet: CodingTaskPacket,
+) -> DiscoveryCandidateConfig:
+    action_shape = _required_candidate_action_shape(task_packet)
+    return DiscoveryCandidateConfig(
+        family=metadata.family,
+        representations=[metadata.representation],
+        policy_search_representations=[metadata.policy_search_representation],
+        implementation_mechanisms=[metadata.implementation_mechanism],
+        action_formats=[metadata.action_format],
+        action_shape=action_shape,
+        allowed_imports=metadata.allowed_imports,
+        mutation_scope=metadata.mutation_scope,
     )
 
 
@@ -583,7 +1026,7 @@ def _validate_runner_boundary(run_result: DeepAgentsCandidateRunResult) -> None:
 
 def _validate_virtual_outputs(
     *,
-    manifest: OpenCodeJobManifest,
+    manifest: CandidateHarnessManifest,
     task_packet: CodingTaskPacket,
     output_files: Mapping[str, str],
     hidden_seed_ids: Sequence[int],
@@ -641,17 +1084,10 @@ def _validate_virtual_outputs(
             category="static_check_failed",
             reason=f"candidate metadata is invalid: {_validation_summary(exc)}",
         ) from exc
-    try:
-        _validate_candidate_metadata_matches_task_packet(
-            metadata_payload,
-            task_packet=task_packet,
-        )
-    except OpenCodeHarnessError as exc:
-        raise DeepAgentsCandidateHarnessError(
-            category=exc.category,
-            reason=exc.reason.replace("OpenCode", "Deep Agents candidate harness"),
-            redaction_status=exc.redaction_status,
-        ) from exc
+    _validate_candidate_metadata_matches_task_packet(
+        metadata_payload,
+        task_packet=task_packet,
+    )
     scan_result = scan_candidate_source(
         normalized[CANDIDATE_MODULE_PATH],
         _static_scan_config(metadata, task_packet),
@@ -670,7 +1106,7 @@ def _validate_virtual_outputs(
 
 def _apply_pending_implementation_provenance(
     *,
-    manifest: OpenCodeJobManifest,
+    manifest: CandidateHarnessManifest,
     task_packet: CodingTaskPacket,
     output_files: Mapping[str, str],
     session_text: str,
@@ -744,7 +1180,7 @@ def _hash_accepted_outputs(
     accepted_files: Mapping[str, str],
     *,
     session_text: str,
-    limits: OpenCodeOutputLimits,
+    limits: CandidateHarnessOutputLimits,
 ) -> dict[str, str]:
     if len(accepted_files) + 1 > limits.max_file_count:
         raise DeepAgentsCandidateHarnessError(
@@ -798,7 +1234,7 @@ def _export_accepted_outputs(
 
 def _output_summary(
     *,
-    manifest: OpenCodeJobManifest,
+    manifest: CandidateHarnessManifest,
     accepted_paths: Sequence[str],
     output_hashes: Mapping[str, str],
     run_result: DeepAgentsCandidateRunResult,
@@ -819,8 +1255,8 @@ def _output_summary(
         candidate_metadata_path=manifest.required_outputs["candidate_metadata"],
         run_log_path=manifest.required_outputs["run_log"],
         file_hash_manifest_path=manifest.required_outputs["file_hash_manifest"],
-        opencode_session_output_reference=DEEP_AGENTS_CANDIDATE_SESSION_OUTPUT_PATH,
-        opencode_session_output_hash=_sha256_text(session_text),
+        candidate_session_output_reference=DEEP_AGENTS_CANDIDATE_SESSION_OUTPUT_PATH,
+        candidate_session_output_hash=_sha256_text(session_text),
         validation_intent=manifest.validation_intent,
         accepted_output_paths=list(accepted_paths),
         output_hashes=dict(output_hashes),
@@ -830,9 +1266,9 @@ def _output_summary(
 
 def _run_record(
     *,
-    manifest: OpenCodeJobManifest,
+    manifest: CandidateHarnessManifest,
     started_at: str,
-    status: OpenCodeRunStatus,
+    status: CandidateHarnessRunStatus,
     redaction_status: NatRedactionStatus,
     output_summary: CandidateWorkspaceOutputSummary | None,
     run_result: DeepAgentsCandidateRunResult | None,
@@ -842,13 +1278,13 @@ def _run_record(
     contract_diagnostics: Sequence[ContractDiagnostic] = (),
     exit_code: int | None = None,
     timeout_exceeded: bool = False,
-) -> OpenCodeRunRecord:
+) -> CandidateHarnessRunRecord:
     runtime_metadata = (
         _runtime_metadata(run_result)
         if run_result is not None
         else _manifest_runtime_metadata(manifest)
     )
-    return OpenCodeRunRecord(
+    return CandidateHarnessRunRecord(
         run_record_id=f"{manifest.manifest_id}_run",
         manifest_id=manifest.manifest_id,
         task_packet_id=manifest.task_packet_id,
@@ -867,8 +1303,8 @@ def _run_record(
         timeout_exceeded=timeout_exceeded,
         run_log_path=manifest.required_outputs["run_log"],
         file_hash_manifest_path=manifest.required_outputs["file_hash_manifest"],
-        opencode_session_output_reference=DEEP_AGENTS_CANDIDATE_SESSION_OUTPUT_PATH,
-        opencode_session_output_hash=_sha256_text(session_text),
+        candidate_session_output_reference=DEEP_AGENTS_CANDIDATE_SESSION_OUTPUT_PATH,
+        candidate_session_output_hash=_sha256_text(session_text),
         validation_intent=manifest.validation_intent,
         accepted_output_paths=(
             [] if output_summary is None else output_summary.accepted_output_paths
@@ -882,38 +1318,11 @@ def _run_record(
     )
 
 
-def _failure_run_record_from_opencode_error(
-    *,
-    manifest: OpenCodeJobManifest,
-    started_at: str,
-    exc: OpenCodeHarnessError,
-    run_result: DeepAgentsCandidateRunResult | None,
-) -> OpenCodeRunRecord:
-    return _run_record(
-        manifest=manifest,
-        started_at=started_at,
-        status=exc.status,
-        redaction_status=exc.redaction_status,
-        output_summary=None,
-        failure_category=exc.category,
-        failure_reason=exc.reason.replace("OpenCode", "Deep Agents candidate harness"),
-        contract_diagnostics=_candidate_harness_failure_diagnostics(
-            category=exc.category,
-            reason=exc.reason.replace("OpenCode", "Deep Agents candidate harness"),
-            manifest=manifest,
-        ),
-        exit_code=exc.exit_code,
-        timeout_exceeded=exc.timeout_exceeded,
-        run_result=run_result,
-        session_text="",
-    )
-
-
 def _candidate_harness_failure_diagnostics(
     *,
     category: FailureCategory,
     reason: str,
-    manifest: OpenCodeJobManifest,
+    manifest: CandidateHarnessManifest,
 ) -> list[ContractDiagnostic]:
     impact = (
         "blocked_environment"
@@ -990,7 +1399,7 @@ def _runtime_metadata(run_result: DeepAgentsCandidateRunResult) -> dict[str, Any
     }
 
 
-def _manifest_runtime_metadata(manifest: OpenCodeJobManifest) -> dict[str, Any]:
+def _manifest_runtime_metadata(manifest: CandidateHarnessManifest) -> dict[str, Any]:
     return {
         "candidate_harness_runtime": "deep_agents",
         "agent_runtime": "deep_agents",
@@ -1006,7 +1415,7 @@ def _manifest_runtime_metadata(manifest: OpenCodeJobManifest) -> dict[str, Any]:
 
 def _write_run_record(
     run_dir: Path,
-    run_record: OpenCodeRunRecord,
+    run_record: CandidateHarnessRunRecord,
     *,
     hidden_seed_ids: Iterable[int],
 ) -> Path:
@@ -1045,8 +1454,8 @@ def _file_hash_manifest_text(
 ) -> str:
     payload = {
         "accepted_output_hashes": dict(sorted(output_hashes.items())),
-        "opencode_session_output_hash": _sha256_text(session_text),
-        "opencode_session_output_reference": DEEP_AGENTS_CANDIDATE_SESSION_OUTPUT_PATH,
+        "candidate_session_output_hash": _sha256_text(session_text),
+        "candidate_session_output_reference": DEEP_AGENTS_CANDIDATE_SESSION_OUTPUT_PATH,
     }
     return json.dumps(payload, indent=2, sort_keys=True) + "\n"
 
@@ -1244,7 +1653,7 @@ def _source_diff_hash(
 
 def _output_summary_contract_hash(
     *,
-    manifest: OpenCodeJobManifest,
+    manifest: CandidateHarnessManifest,
     accepted_paths: Sequence[str],
     session_text: str,
 ) -> str:
@@ -1263,8 +1672,8 @@ def _output_summary_contract_hash(
         "candidate_metadata_path": manifest.required_outputs["candidate_metadata"],
         "run_log_path": manifest.required_outputs["run_log"],
         "file_hash_manifest_path": manifest.required_outputs["file_hash_manifest"],
-        "opencode_session_output_reference": DEEP_AGENTS_CANDIDATE_SESSION_OUTPUT_PATH,
-        "opencode_session_output_hash": _sha256_text(session_text),
+        "candidate_session_output_reference": DEEP_AGENTS_CANDIDATE_SESSION_OUTPUT_PATH,
+        "candidate_session_output_hash": _sha256_text(session_text),
         "validation_intent": manifest.validation_intent,
         "accepted_output_paths": list(accepted_paths),
         "candidate_harness_runtime": "deep_agents",
@@ -1305,6 +1714,82 @@ def _validate_relative_output_path(path: str, field_name: str) -> None:
 
 def _relative_path(path: str) -> Path:
     return Path(*PurePosixPath(_normalize_relative_path(path, "workspace path")).parts)
+
+
+def _snapshot_source_tree(
+    root: Path,
+    *,
+    excluded_roots: Sequence[Path],
+) -> dict[str, str]:
+    resolved_excluded = tuple(path.resolve() for path in excluded_roots)
+    snapshot: dict[str, str] = {}
+    if not root.exists():
+        return snapshot
+    for path in root.rglob("*"):
+        if _should_skip_source_path(path, root, resolved_excluded):
+            continue
+        relative = _posix_rel(path, root)
+        if path.is_symlink():
+            snapshot[relative] = f"symlink:{os.readlink(path)}"
+        elif path.is_file():
+            snapshot[relative] = _sha256_file(path)
+    return snapshot
+
+
+def _should_skip_source_path(path: Path, root: Path, excluded_roots: Sequence[Path]) -> bool:
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        return True
+    if any(part in _SOURCE_TREE_SKIP_NAMES for part in relative.parts):
+        return True
+    resolved = path.resolve()
+    return any(_is_relative_to(resolved, excluded) for excluded in excluded_roots)
+
+
+def _assert_source_tree_unchanged(
+    before: Mapping[str, str],
+    after: Mapping[str, str],
+) -> None:
+    if before == after:
+        return
+    before_keys = set(before)
+    after_keys = set(after)
+    added = sorted(after_keys - before_keys)
+    deleted = sorted(before_keys - after_keys)
+    modified = sorted(key for key in before_keys & after_keys if before[key] != after[key])
+    details = {
+        "added": added[:5],
+        "deleted": deleted[:5],
+        "modified": modified[:5],
+    }
+    raise DeepAgentsCandidateHarnessError(
+        category="forbidden_side_effect",
+        reason=(
+            "Deep Agents candidate harness changed repo files outside workspace/run_dir: "
+            f"{details}"
+        ),
+    )
+
+
+def _posix_rel(path: Path, root: Path) -> str:
+    return path.relative_to(root).as_posix()
+
+
+def _is_relative_to(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _sha256_text(text: str) -> str:

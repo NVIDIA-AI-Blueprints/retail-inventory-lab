@@ -1,8 +1,7 @@
 """Runtime-neutral discovery agent workflow contracts.
 
-Generic orchestration callers use this contract for both the legacy NAT adapter
-and the native Deep Agents runtime. This module intentionally imports neither
-concrete runtime.
+Generic orchestration callers use this contract for the configured Deep Agents
+runtime. This module intentionally imports no concrete executor.
 """
 
 from __future__ import annotations
@@ -25,7 +24,7 @@ class AgentWorkflowExecutionResult:
     output_artifact_ids: list[str]
     traces: list[AgentTraceRecord]
     trace_path: Path
-    agent_runtime: str = "nat_legacy"
+    agent_runtime: str = "deep_agents"
 
 
 class AgentWorkflowExecutorProtocol(Protocol):
@@ -50,11 +49,7 @@ def resolve_agent_workflow_config_path(
     agent_workflow_config: Path | str | None,
     legacy_nat_workflow_config: Path | str | None,
 ) -> Path | None:
-    """Resolve generic and deprecated workflow-config arguments.
-
-    The deprecated NAT flag is still accepted as a legacy compatibility alias,
-    but it must select the same workflow path as the generic flag if both are set.
-    """
+    """Resolve workflow-config arguments while preserving old call-site shape."""
 
     agent_path = Path(agent_workflow_config) if agent_workflow_config is not None else None
     nat_path = (
@@ -62,8 +57,7 @@ def resolve_agent_workflow_config_path(
     )
     if agent_path is not None and nat_path is not None and agent_path != nat_path:
         raise ValueError(
-            "--agent-workflow-config and deprecated --nat-workflow-config must point "
-            "to the same workflow path"
+            "agent workflow config aliases must point to the same workflow path"
         )
     return agent_path or nat_path
 
