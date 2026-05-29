@@ -22,6 +22,9 @@ from .deep_agents_tools import (
     validate_deep_agents_tool_declaration,
     write_deep_agents_analysis_report,
     write_deep_agents_idea_records,
+    write_deep_agents_prompt_artifact,
+    write_deep_agents_selector_decision,
+    write_deep_agents_task_packet,
     write_workflow_artifact,
 )
 from .models import AgentTraceRecord
@@ -266,6 +269,15 @@ def _execute_fixture_tool(
     if tool_name == "write_analysis_report":
         output = write_deep_agents_analysis_report(payload, context=context)
         return list(output.output_artifact_ids)
+    if tool_name == "select_hypotheses":
+        output = write_deep_agents_selector_decision(payload, context=context)
+        return list(output.output_artifact_ids)
+    if tool_name == "write_prompt_artifact":
+        output = write_deep_agents_prompt_artifact(payload, context=context)
+        return list(output.output_artifact_ids)
+    if tool_name == "write_task_packet":
+        output = write_deep_agents_task_packet(payload, context=context)
+        return list(output.output_artifact_ids)
     if tool_name == "write_agent_trace":
         raise DeepAgentsWorkflowExecutionError(
             "fixture workflows write traces through the executor"
@@ -447,6 +459,62 @@ def _validate_output_artifacts(
             )
         _scan_paths_for_seed_leaks(
             [*(run_dir / "ideas").glob("*.json"), run_dir / "ideas" / "index.jsonl"],
+            hidden_seed_ids=hidden_seed_ids,
+        )
+    elif purpose == "plan_candidates":
+        from .artifacts import read_json_artifact
+        from .models import CodingTaskPacket, SelectorDecision
+
+        selector_paths = sorted((run_dir / "selector").glob("selector_*.json"))
+        task_packet_paths = sorted((run_dir / "task_packets").glob("task_*.json"))
+        prompt_metadata_paths = sorted((run_dir / "prompts").glob("prompt_*.json"))
+        if not selector_paths:
+            raise DeepAgentsWorkflowExecutionError(
+                "Deep Agents plan workflow wrote no SelectorDecision"
+            )
+        if not prompt_metadata_paths:
+            raise DeepAgentsWorkflowExecutionError(
+                "Deep Agents plan workflow wrote no prompt metadata"
+            )
+        if not task_packet_paths:
+            raise DeepAgentsWorkflowExecutionError(
+                "Deep Agents plan workflow wrote no CodingTaskPacket"
+            )
+        read_json_artifact(
+            max(selector_paths, key=lambda path: (path.stat().st_mtime_ns, path.name)),
+            SelectorDecision,
+        )
+        task_packet_path = max(
+            task_packet_paths,
+            key=lambda path: (path.stat().st_mtime_ns, path.name),
+        )
+        task_packet = read_json_artifact(task_packet_path, CodingTaskPacket)
+        prompt_path = run_dir / "prompts" / f"{task_packet.prompt_id}.md"
+        prompt_metadata_path = run_dir / "prompts" / f"{task_packet.prompt_id}.json"
+        if not prompt_path.exists() or not prompt_metadata_path.exists():
+            raise DeepAgentsWorkflowExecutionError(
+                "Deep Agents plan workflow omitted prompt artifacts cited by task packet"
+            )
+        prompt_metadata = json.loads(prompt_metadata_path.read_text(encoding="utf-8"))
+        if prompt_metadata.get("prompt_hash") != task_packet.prompt_hash:
+            raise DeepAgentsWorkflowExecutionError(
+                "Deep Agents plan workflow prompt hash drifted from task packet"
+            )
+        context_ref = task_packet.context_pack_ref
+        context_hash = context_ref.get("context_pack_hash") if context_ref else None
+        context_artifact_id = (
+            context_ref.get("context_pack_artifact_id") if context_ref else None
+        )
+        if not context_hash or not context_artifact_id:
+            raise DeepAgentsWorkflowExecutionError(
+                "Deep Agents plan workflow omitted context pack hash citation"
+            )
+        if task_packet.input_artifact_hashes.get(str(context_artifact_id)) != context_hash:
+            raise DeepAgentsWorkflowExecutionError(
+                "Deep Agents plan workflow context pack hash citation drifted"
+            )
+        _scan_paths_for_seed_leaks(
+            [*selector_paths, prompt_path, prompt_metadata_path, task_packet_path],
             hidden_seed_ids=hidden_seed_ids,
         )
     elif purpose == "analyze":

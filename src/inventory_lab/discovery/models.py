@@ -21,6 +21,8 @@ from .constants import (
     REQUIRED_REVIEW_AGENT_PROFILE,
     RUNTIME_HOT_PATH_BUDGET_SOURCE,
     RUNTIME_HOT_PATH_CONTRACT_NAME,
+    RUNTIME_NEUTRAL_CODING_PROFILE,
+    SUPPORTED_CODING_AGENT_PROFILES,
     TS1_NEURAL_IMPLEMENTATION_CONTRACT_NAME,
     TS1_NEURAL_IMPLEMENTATION_CONTRACT_SOURCE,
     TS1_NEURAL_POLICY_REPRESENTATIONS,
@@ -141,6 +143,10 @@ NatRedactionStatus = Literal["passed", "failed", "not_scanned"]
 AgentRuntimeName = Literal["nat_legacy", "deep_agents"]
 AgentTraceStatus = Literal["disabled", "fallback", "planned", "succeeded", "failed"]
 AgentTraceCompatibility = Literal["legacy_nat_adapter", "native_deep_agents"]
+CodingAgentProfile = Literal[
+    "candidate_implementation_agent",
+    "openai/openai/gpt-5.5",
+]
 HumanDecision = Literal["accepted", "rejected"]
 OpenCodeRunStatus = Literal["succeeded", "failed", "timeout", "rejected"]
 RuntimeSyncPolicy = Literal["cpu_diagnostic", "cuda_required"]
@@ -1852,7 +1858,7 @@ class CodingTaskPacket(BaseModel):
     contract_refs: dict[str, Any] = Field(default_factory=dict)
     budget_report: dict[str, DiscoveryContextBudgetReport] = Field(default_factory=dict)
     human_approval_id: str | None = None
-    coding_agent_profile: str | None = None
+    coding_agent_profile: CodingAgentProfile = RUNTIME_NEUTRAL_CODING_PROFILE
     repair_context: dict[str, Any] | None = None
     ablation_plan_id: str | None = None
     combination_parent_ids: list[str] = Field(default_factory=list)
@@ -1888,6 +1894,11 @@ class CodingTaskPacket(BaseModel):
                     "input_artifact_hashes must cite context_pack_hash at "
                     f"{context_artifact_id.strip()!r}"
                 )
+        if self.coding_agent_profile not in SUPPORTED_CODING_AGENT_PROFILES:
+            raise ValueError(
+                "coding_agent_profile must use a runtime-neutral coding profile or "
+                "the historical OpenCode alias"
+            )
         return self
 
 
@@ -1942,11 +1953,10 @@ class OpenCodeJobManifest(BaseModel):
             )
         if self.output_hashes and self.redaction_status != "passed":
             raise ValueError("finalized OpenCode job manifests require redaction_status='passed'")
-        if self.coding_agent_profile != OPENCODE_REQUIRED_CODING_PROFILE:
-            raise ValueError(
-                "OpenCode job manifests require "
-                f"coding_agent_profile={OPENCODE_REQUIRED_CODING_PROFILE!r}"
-            )
+        self.coding_agent_profile = _legacy_opencode_profile(
+            self.coding_agent_profile,
+            record_name="OpenCode job manifests",
+        )
         if not self.validation_intent:
             raise ValueError("validation_intent must not be empty")
 
@@ -2015,11 +2025,10 @@ class CandidateWorkspaceOutputSummary(BaseModel):
             raise ValueError("timeout_sec must be positive")
         if self.redaction_status != "passed":
             raise ValueError("accepted workspace outputs require redaction_status='passed'")
-        if self.coding_agent_profile != OPENCODE_REQUIRED_CODING_PROFILE:
-            raise ValueError(
-                "accepted workspace outputs require "
-                f"coding_agent_profile={OPENCODE_REQUIRED_CODING_PROFILE!r}"
-            )
+        self.coding_agent_profile = _legacy_opencode_profile(
+            self.coding_agent_profile,
+            record_name="accepted workspace outputs",
+        )
         if not self.validation_intent:
             raise ValueError("validation_intent must not be empty")
 
@@ -2096,11 +2105,10 @@ class OpenCodeRunRecord(BaseModel):
         _non_empty_string_map(self.input_artifact_hashes, "input_artifact_hashes")
         if self.timeout_sec <= 0:
             raise ValueError("timeout_sec must be positive")
-        if self.coding_agent_profile != OPENCODE_REQUIRED_CODING_PROFILE:
-            raise ValueError(
-                "OpenCode run records require "
-                f"coding_agent_profile={OPENCODE_REQUIRED_CODING_PROFILE!r}"
-            )
+        self.coding_agent_profile = _legacy_opencode_profile(
+            self.coding_agent_profile,
+            record_name="OpenCode run records",
+        )
         if not self.validation_intent:
             raise ValueError("validation_intent must not be empty")
         _relative_artifact_path(self.run_log_path, "run_log_path")
@@ -2151,6 +2159,15 @@ class OpenCodeRunRecord(BaseModel):
         ]
         if mismatched:
             raise ValueError(f"output_summary does not match run record: {mismatched}")
+
+
+def _legacy_opencode_profile(value: str, *, record_name: str) -> str:
+    if value in {RUNTIME_NEUTRAL_CODING_PROFILE, OPENCODE_REQUIRED_CODING_PROFILE}:
+        return OPENCODE_REQUIRED_CODING_PROFILE
+    raise ValueError(
+        f"{record_name} require coding_agent_profile="
+        f"{OPENCODE_REQUIRED_CODING_PROFILE!r} or the runtime-neutral task-packet alias"
+    )
 
 
 class ReviewRecord(BaseModel):

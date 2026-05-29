@@ -18,6 +18,7 @@ from inventory_lab.discovery.constants import (
     OPENCODE_CANDIDATE_MODULE_PATH,
     OPENCODE_METADATA_TEMPLATE_PATH,
     OPENCODE_TASK_PACKET_PATH,
+    RUNTIME_NEUTRAL_CODING_PROFILE,
     TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
     candidate_artifact_output_dir,
     task_packet_expected_outputs,
@@ -80,6 +81,7 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     assert first.task_packet == second.task_packet
     assert first.task_packet_path == second.task_packet_path
     assert packet.task_packet_id == first.task_packet.task_packet_id
+    assert packet.coding_agent_profile == RUNTIME_NEUTRAL_CODING_PROFILE
     assert packet.baseline_pack_id == "baseline_pack_001"
     assert packet.allowed_mutation_surface == ["candidate_policy", "candidate_config"]
     assert packet.candidate_api_contract["action_shape"] == "(B, 37)"

@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 4 - Deep Agents Planning And Task Packets
+**Current Phase:** Phase 5 - Runtime-Neutral Candidate Workspace Contract
 
 **Status:** pending
 
-**Next Phase:** Phase 5 - Runtime-Neutral Candidate Workspace Contract
+**Next Phase:** Phase 6 - Deep Agents Candidate Harness
 
 **Approval Gate:** Pending parent coordinator checkpoint and assignment. Do not
-start Phase 4 from a Phase 3 sub-agent closeout.
+start Phase 5 from a Phase 4 sub-agent closeout.
 
 This roadmap supersedes the completed NAT/OpenCode hot-path contract roadmap.
 Completed work from the previous plan is intentionally not retained as active
@@ -784,7 +784,7 @@ git diff --check -- configs/discovery/baseline.yaml configs/discovery/deep_agent
 **Goal:** Replace NAT selector, prompt, and task-packet workflows with Deep
 Agents while preserving candidate-visible contracts and artifact hashes.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 

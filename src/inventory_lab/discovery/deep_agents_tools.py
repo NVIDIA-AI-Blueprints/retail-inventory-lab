@@ -17,7 +17,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from inventory_lab.config.discovery import DeepAgentsToolConfig
 
 from .artifacts import DiscoveryArtifactStore
-from .models import AgentTraceRecord, DiscoveryEvidencePack, NatRedactionStatus
+from .models import (
+    AgentTraceRecord,
+    DiscoveryContextPack,
+    DiscoveryEvidencePack,
+    NatRedactionStatus,
+)
 from .nat_tools import NatAnalysisReportProposal, NatIdeaProposal
 
 DeepAgentsToolPermission = Literal[
@@ -189,6 +194,115 @@ class DeepAgentsWorkflowArtifactOutput(BaseModel):
     redaction_status: NatRedactionStatus = "passed"
 
 
+class DeepAgentsSelectorDecisionInput(DeepAgentsToolInputBase):
+    """Structured input for repo-owned selector decision materialization."""
+
+    discovery_config_path: str
+    context_pack_artifact_id: str = "context/context_pack.json"
+    context_pack_hash: str
+    idea_ids: list[str] = Field(default_factory=list)
+    idea_budget: int = 4
+    candidate_budget: int = 4
+    combine: bool = True
+    interactive: bool = False
+    user_preference_tags: list[str] = Field(default_factory=list)
+    created_at: str | None = None
+
+    @field_validator("discovery_config_path", "context_pack_artifact_id", "context_pack_hash")
+    @classmethod
+    def text_fields_not_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("selector tool text fields must not be empty")
+        return value
+
+    @field_validator("context_pack_artifact_id")
+    @classmethod
+    def context_pack_path_is_relative(cls, value: str) -> str:
+        return _relative_artifact_path(value)
+
+    @field_validator("idea_budget", "candidate_budget")
+    @classmethod
+    def budgets_positive(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("selector budgets must be positive")
+        return value
+
+
+class DeepAgentsSelectorDecisionOutput(BaseModel):
+    """Output after the selector decision is written."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    selector_decision_id: str
+    selector_decision_path: str
+    output_artifact_ids: list[str]
+    redaction_status: NatRedactionStatus = "passed"
+
+
+class DeepAgentsPromptArtifactInput(DeepAgentsToolInputBase):
+    """Structured input for repo-owned prompt artifact materialization."""
+
+    discovery_config_path: str
+    context_pack_artifact_id: str = "context/context_pack.json"
+    context_pack_hash: str
+    selector_decision_id: str | None = None
+    baseline_pack: str | None = None
+
+    @field_validator("discovery_config_path", "context_pack_artifact_id", "context_pack_hash")
+    @classmethod
+    def text_fields_not_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("prompt tool text fields must not be empty")
+        return value
+
+    @field_validator("context_pack_artifact_id")
+    @classmethod
+    def context_pack_path_is_relative(cls, value: str) -> str:
+        return _relative_artifact_path(value)
+
+
+class DeepAgentsPromptArtifactOutput(BaseModel):
+    """Output after prompt markdown and metadata artifacts are written."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    prompt_id: str
+    prompt_hash: str
+    prompt_path: str
+    prompt_metadata_path: str
+    output_artifact_ids: list[str]
+    redaction_status: NatRedactionStatus = "passed"
+
+
+class DeepAgentsTaskPacketInput(DeepAgentsPromptArtifactInput):
+    """Structured input for repo-owned CodingTaskPacket materialization."""
+
+    prompt_id: str | None = None
+    prompt_hash: str | None = None
+    created_at: str | None = None
+    coding_agent_profile: str | None = None
+
+    @field_validator("prompt_id", "prompt_hash")
+    @classmethod
+    def prompt_fields_not_empty(cls, value: str | None) -> str | None:
+        if value is not None and not value.strip():
+            raise ValueError("task-packet prompt fields must not be empty")
+        return value
+
+
+class DeepAgentsTaskPacketOutput(BaseModel):
+    """Output after the CodingTaskPacket artifact is written."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    task_packet_id: str
+    task_packet_hash: str
+    prompt_hash: str
+    task_packet_path: str
+    output_artifact_ids: list[str]
+    redaction_status: NatRedactionStatus = "passed"
+
+
 class DeepAgentsWriteIdeaRecordInput(DeepAgentsToolInputBase):
     """Structured Deep Agents input for repo-owned IdeaRecord materialization."""
 
@@ -275,20 +389,20 @@ REGISTERED_DEEP_AGENTS_TOOLS: dict[str, DeepAgentsRegisteredTool] = {
     ),
     "select_hypotheses": DeepAgentsRegisteredTool(
         "select_hypotheses",
-        "DeepAgentsWorkflowArtifactInput",
-        "DeepAgentsWorkflowArtifactOutput",
+        "DeepAgentsSelectorDecisionInput",
+        "DeepAgentsSelectorDecisionOutput",
         ("write_artifacts", "write_selector_decisions", "write_trace"),
     ),
     "write_prompt_artifact": DeepAgentsRegisteredTool(
         "write_prompt_artifact",
-        "DeepAgentsWorkflowArtifactInput",
-        "DeepAgentsWorkflowArtifactOutput",
+        "DeepAgentsPromptArtifactInput",
+        "DeepAgentsPromptArtifactOutput",
         ("write_artifacts", "write_prompts", "write_trace"),
     ),
     "write_task_packet": DeepAgentsRegisteredTool(
         "write_task_packet",
-        "DeepAgentsWorkflowArtifactInput",
-        "DeepAgentsWorkflowArtifactOutput",
+        "DeepAgentsTaskPacketInput",
+        "DeepAgentsTaskPacketOutput",
         ("write_artifacts", "write_task_packets", "write_trace"),
     ),
     "prepare_candidate_workspace": DeepAgentsRegisteredTool(
@@ -443,6 +557,164 @@ def write_workflow_artifact(
         redaction_status="passed",
     )
     return DeepAgentsWorkflowArtifactOutput.model_validate(output.model_dump(mode="json"))
+
+
+def write_deep_agents_selector_decision(
+    payload: DeepAgentsSelectorDecisionInput | Mapping[str, Any],
+    *,
+    context: DeepAgentsToolContext,
+) -> DeepAgentsSelectorDecisionOutput:
+    """Materialize selector decisions through the repo-owned selector."""
+    from .combination import plan_idea_combination, write_combination_plan
+    from .evaluator import load_discovery_config
+    from .ideas import IdeaCatalog
+    from .selector import EvidenceBackedSelector, write_selector_decision
+
+    request = DeepAgentsSelectorDecisionInput.model_validate(payload)
+    _validate_common_payload(request, context=context, tool_name="select_hypotheses")
+    context_pack = _validated_context_pack(request, context=context)
+    discovery_config = load_discovery_config(Path(request.discovery_config_path))
+    requested_ids = request.idea_ids or [entry.idea_id for entry in context_pack.idea_catalog]
+    selected_ids = list(dict.fromkeys(requested_ids))[: request.idea_budget]
+    if not selected_ids:
+        raise ValueError("context pack contains no selectable idea IDs")
+    catalog = IdeaCatalog(context.run_dir)
+    ideas = catalog.records_for_ids(
+        selected_ids,
+        max_items=max(1, len(selected_ids)),
+        budget=discovery_config.context_budgets.get("idea_catalog"),
+    ).ideas
+    preferences: dict[str, Any] = {"prefer_tags": list(request.user_preference_tags)}
+    if request.interactive:
+        preferences.update(
+            {
+                "interactive": True,
+                "interactive_selected_idea_ids": [idea.idea_id for idea in ideas],
+                "selection_source": "human_cli",
+            }
+        )
+    selector = EvidenceBackedSelector(
+        idea_budget=request.idea_budget,
+        candidate_budget=request.candidate_budget,
+    )
+    decision = selector.select(
+        ideas=ideas,
+        input_artifact_ids=[request.context_pack_artifact_id],
+        user_preferences=preferences,
+        created_at=request.created_at,
+    )
+    if request.combine and len(ideas) >= 2:
+        combination = plan_idea_combination(
+            ideas,
+            allowed_mutation_surface=discovery_config.candidate.mutation_scope,
+            created_at=decision.created_at,
+        )
+        write_combination_plan(
+            DiscoveryArtifactStore(context.run_dir),
+            combination,
+            hidden_seed_ids=context.hidden_seed_ids,
+        )
+        decision = selector.select(
+            ideas=ideas,
+            input_artifact_ids=[request.context_pack_artifact_id],
+            user_preferences=preferences,
+            combination_plan_id=combination.combination_plan_id,
+            ablation_plan=combination.ablation_plan,
+            created_at=decision.created_at,
+        )
+    path = write_selector_decision(
+        DiscoveryArtifactStore(context.run_dir),
+        decision,
+        hidden_seed_ids=context.hidden_seed_ids,
+    )
+    output_artifact_ids = _declared_or_default_output_ids(
+        request.output_artifact_ids,
+        default_id="selector/latest",
+        context=context,
+    )
+    return DeepAgentsSelectorDecisionOutput(
+        selector_decision_id=decision.selector_decision_id,
+        selector_decision_path=path.relative_to(context.run_dir).as_posix(),
+        output_artifact_ids=output_artifact_ids,
+        redaction_status="passed",
+    )
+
+
+def write_deep_agents_prompt_artifact(
+    payload: DeepAgentsPromptArtifactInput | Mapping[str, Any],
+    *,
+    context: DeepAgentsToolContext,
+) -> DeepAgentsPromptArtifactOutput:
+    """Materialize prompt artifacts through the repo-owned prompt builder."""
+    from .selector import load_latest_selector_decision
+    from .task_packets import write_prompt_for_selector_decision
+
+    request = DeepAgentsPromptArtifactInput.model_validate(payload)
+    _validate_common_payload(request, context=context, tool_name="write_prompt_artifact")
+    _validated_context_pack(request, context=context)
+    decision = _selector_decision_for_request(context.run_dir, request.selector_decision_id)
+    bundle = write_prompt_for_selector_decision(
+        Path(request.discovery_config_path),
+        run_dir=context.run_dir,
+        selector_decision=decision or load_latest_selector_decision(context.run_dir),
+        baseline_pack_path=_optional_run_path(request.baseline_pack, context.run_dir),
+    )
+    output_artifact_ids = _declared_or_default_output_ids(
+        request.output_artifact_ids,
+        default_id="prompts/latest",
+        context=context,
+    )
+    return DeepAgentsPromptArtifactOutput(
+        prompt_id=bundle.prompt_id,
+        prompt_hash=bundle.prompt_hash,
+        prompt_path=bundle.prompt_path.relative_to(context.run_dir).as_posix(),
+        prompt_metadata_path=bundle.prompt_metadata_path.relative_to(context.run_dir).as_posix(),
+        output_artifact_ids=output_artifact_ids,
+        redaction_status="passed",
+    )
+
+
+def write_deep_agents_task_packet(
+    payload: DeepAgentsTaskPacketInput | Mapping[str, Any],
+    *,
+    context: DeepAgentsToolContext,
+) -> DeepAgentsTaskPacketOutput:
+    """Materialize CodingTaskPacket artifacts through the repo-owned builder."""
+    from .selector import load_latest_selector_decision
+    from .task_packets import write_task_packet_for_existing_prompt
+
+    request = DeepAgentsTaskPacketInput.model_validate(payload)
+    _validate_common_payload(request, context=context, tool_name="write_task_packet")
+    _validated_context_pack(request, context=context)
+    decision = _selector_decision_for_request(context.run_dir, request.selector_decision_id)
+    prompt_id, prompt_hash = _prompt_ref_for_request(
+        context.run_dir,
+        prompt_id=request.prompt_id,
+        prompt_hash=request.prompt_hash,
+    )
+    packet, path = write_task_packet_for_existing_prompt(
+        Path(request.discovery_config_path),
+        run_dir=context.run_dir,
+        prompt_id=prompt_id,
+        prompt_hash=prompt_hash,
+        selector_decision=decision or load_latest_selector_decision(context.run_dir),
+        baseline_pack_path=_optional_run_path(request.baseline_pack, context.run_dir),
+        created_at=request.created_at,
+        coding_agent_profile=request.coding_agent_profile,
+    )
+    output_artifact_ids = _declared_or_default_output_ids(
+        request.output_artifact_ids,
+        default_id="task_packets/latest",
+        context=context,
+    )
+    return DeepAgentsTaskPacketOutput(
+        task_packet_id=packet.task_packet_id,
+        task_packet_hash=packet.task_packet_hash,
+        prompt_hash=packet.prompt_hash,
+        task_packet_path=path.relative_to(context.run_dir).as_posix(),
+        output_artifact_ids=output_artifact_ids,
+        redaction_status="passed",
+    )
 
 
 def write_deep_agents_idea_records(
@@ -607,6 +879,33 @@ def build_deep_agents_structured_tools(
                     args_schema=DeepAgentsAnalysisReportInput,
                 )
             )
+        elif name == "select_hypotheses":
+            tools.append(
+                StructuredTool.from_function(
+                    func=_bind_selector_tool(context),
+                    name=name,
+                    description=config.description,
+                    args_schema=DeepAgentsSelectorDecisionInput,
+                )
+            )
+        elif name == "write_prompt_artifact":
+            tools.append(
+                StructuredTool.from_function(
+                    func=_bind_prompt_tool(context),
+                    name=name,
+                    description=config.description,
+                    args_schema=DeepAgentsPromptArtifactInput,
+                )
+            )
+        elif name == "write_task_packet":
+            tools.append(
+                StructuredTool.from_function(
+                    func=_bind_task_packet_tool(context),
+                    name=name,
+                    description=config.description,
+                    args_schema=DeepAgentsTaskPacketInput,
+                )
+            )
         else:
             tools.append(
                 StructuredTool.from_function(
@@ -718,6 +1017,29 @@ def _bind_analysis_tool(context: DeepAgentsToolContext) -> Callable[..., dict[st
     return _tool
 
 
+def _bind_selector_tool(context: DeepAgentsToolContext) -> Callable[..., dict[str, Any]]:
+    def _tool(**kwargs: Any) -> dict[str, Any]:
+        return write_deep_agents_selector_decision(kwargs, context=context).model_dump(
+            mode="json"
+        )
+
+    return _tool
+
+
+def _bind_prompt_tool(context: DeepAgentsToolContext) -> Callable[..., dict[str, Any]]:
+    def _tool(**kwargs: Any) -> dict[str, Any]:
+        return write_deep_agents_prompt_artifact(kwargs, context=context).model_dump(mode="json")
+
+    return _tool
+
+
+def _bind_task_packet_tool(context: DeepAgentsToolContext) -> Callable[..., dict[str, Any]]:
+    def _tool(**kwargs: Any) -> dict[str, Any]:
+        return write_deep_agents_task_packet(kwargs, context=context).model_dump(mode="json")
+
+    return _tool
+
+
 def _bind_write_tool(
     context: DeepAgentsToolContext,
     tool_name: str,
@@ -783,6 +1105,73 @@ def _analysis_evidence_pack_ref_from_artifacts(
             },
         }
     return {}
+
+
+def _validated_context_pack(
+    request: DeepAgentsSelectorDecisionInput | DeepAgentsPromptArtifactInput,
+    *,
+    context: DeepAgentsToolContext,
+) -> DiscoveryContextPack:
+    from .context_pack import assert_context_pack_redacted, validate_context_pack_hash
+
+    input_artifact_ids = {artifact.artifact_id for artifact in request.input_artifacts}
+    if request.context_pack_artifact_id not in input_artifact_ids:
+        raise ValueError("Deep Agents planning tools must cite the context pack input artifact")
+    pack = DiscoveryArtifactStore(context.run_dir).read_json(
+        request.context_pack_artifact_id,
+        DiscoveryContextPack,
+    )
+    validate_context_pack_hash(pack)
+    assert_context_pack_redacted(pack, hidden_seed_ids=context.hidden_seed_ids)
+    if pack.context_pack_hash != request.context_pack_hash:
+        raise ValueError("Deep Agents planning context_pack_hash does not match context pack")
+    return pack
+
+
+def _selector_decision_for_request(run_dir: Path, selector_decision_id: str | None):
+    from .artifacts import read_json_artifact
+    from .models import SelectorDecision
+
+    if selector_decision_id is None:
+        return None
+    path = run_dir / "selector" / f"{selector_decision_id}.json"
+    if not path.exists():
+        raise ValueError(f"selector decision artifact is missing: {selector_decision_id}")
+    return read_json_artifact(path, SelectorDecision)
+
+
+def _prompt_ref_for_request(
+    run_dir: Path,
+    *,
+    prompt_id: str | None,
+    prompt_hash: str | None,
+) -> tuple[str, str]:
+    if prompt_id is not None and prompt_hash is not None:
+        return prompt_id, prompt_hash
+    if prompt_id is not None or prompt_hash is not None:
+        raise ValueError("prompt_id and prompt_hash must be provided together")
+    prompt_paths = sorted((run_dir / "prompts").glob("prompt_*.json"))
+    if not prompt_paths:
+        raise ValueError("task-packet tool requires a prior prompt artifact")
+    prompt_metadata_path = max(
+        prompt_paths,
+        key=lambda path: (path.stat().st_mtime_ns, path.name),
+    )
+    metadata = json.loads(prompt_metadata_path.read_text(encoding="utf-8"))
+    resolved_prompt_id = metadata.get("prompt_id")
+    resolved_prompt_hash = metadata.get("prompt_hash")
+    if not isinstance(resolved_prompt_id, str) or not resolved_prompt_id.strip():
+        raise ValueError("latest prompt metadata is missing prompt_id")
+    if not isinstance(resolved_prompt_hash, str) or not resolved_prompt_hash.strip():
+        raise ValueError("latest prompt metadata is missing prompt_hash")
+    return resolved_prompt_id, resolved_prompt_hash
+
+
+def _optional_run_path(value: str | None, run_dir: Path) -> Path | None:
+    if value is None:
+        return None
+    path = Path(value)
+    return path if path.is_absolute() else run_dir / path
 
 
 def _safe_output_fragment(value: str) -> str:
@@ -893,9 +1282,15 @@ def _now_iso() -> str:
 __all__ = [
     "REGISTERED_DEEP_AGENTS_TOOLS",
     "DeepAgentsArtifactRef",
+    "DeepAgentsPromptArtifactInput",
+    "DeepAgentsPromptArtifactOutput",
     "DeepAgentsReadRedactedArtifactsInput",
     "DeepAgentsRedactedArtifactsOutput",
     "DeepAgentsRegisteredTool",
+    "DeepAgentsSelectorDecisionInput",
+    "DeepAgentsSelectorDecisionOutput",
+    "DeepAgentsTaskPacketInput",
+    "DeepAgentsTaskPacketOutput",
     "DeepAgentsToolContext",
     "DeepAgentsToolInputBase",
     "DeepAgentsTraceWriteInput",
@@ -907,5 +1302,8 @@ __all__ = [
     "read_redacted_artifacts",
     "validate_deep_agents_tool_declaration",
     "write_agent_trace",
+    "write_deep_agents_prompt_artifact",
+    "write_deep_agents_selector_decision",
+    "write_deep_agents_task_packet",
     "write_workflow_artifact",
 ]

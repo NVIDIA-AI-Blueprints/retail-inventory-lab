@@ -26,7 +26,7 @@ from pydantic import ConfigDict, ValidationError
 from inventory_lab.config.discovery import DiscoveryContextBudgetConfig
 
 from .artifacts import DiscoveryArtifactStore, read_json_artifact
-from .constants import OPENCODE_REQUIRED_CODING_PROFILE
+from .constants import OPENCODE_REQUIRED_CODING_PROFILE, SUPPORTED_CODING_AGENT_PROFILES
 from .context_pack import assert_context_pack_redacted, validate_context_pack_hash
 from .ideas import IdeaCatalog, create_idea_record, write_idea_records
 from .models import (
@@ -1117,10 +1117,9 @@ def _opencode_manifest_from_nat_payload(
         "coding_task_packet",
         CodingTaskPacket,
     )
-    if task_packet.coding_agent_profile != OPENCODE_REQUIRED_CODING_PROFILE:
+    if task_packet.coding_agent_profile not in SUPPORTED_CODING_AGENT_PROFILES:
         raise ValueError(
-            "CodingTaskPacket must preserve "
-            f"coding_agent_profile={OPENCODE_REQUIRED_CODING_PROFILE!r}"
+            "CodingTaskPacket must preserve a supported coding_agent_profile"
         )
     manifest_artifact_id = _manifest_artifact_id(payload, task_packet)
     manifest = OpenCodeJobManifest(

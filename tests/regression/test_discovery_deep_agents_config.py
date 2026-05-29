@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from inventory_lab.discovery.constants import RUNTIME_NEUTRAL_CODING_PROFILE
 from inventory_lab.discovery.deep_agents_backends import (
     backend_routes_hash,
     load_deep_agents_backends_config,
@@ -19,11 +20,20 @@ from inventory_lab.discovery.deep_agents_permissions import (
     compile_permission_profile,
     load_deep_agents_permissions_config,
 )
-from inventory_lab.discovery.deep_agents_runner import DeepAgentsWorkflowExecutor
+from inventory_lab.discovery.deep_agents_runner import (
+    DeepAgentsWorkflowExecutionError,
+    DeepAgentsWorkflowExecutor,
+)
 from inventory_lab.discovery.deep_agents_tools import (
     DeepAgentsToolContext,
     DeepAgentsWorkflowArtifactInput,
     write_workflow_artifact,
+)
+from inventory_lab.run import run_discover_plan_candidates
+from tests.regression.test_discovery_task_packets import (
+    _discovery_config,
+    _write_baseline_pack,
+    _write_ideas_and_selector,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -61,6 +71,21 @@ def test_all_workflow_subagents_have_explicit_permission_profiles() -> None:
         compile_permission_profile(permissions, workflow.supervisor.permission_profile)
         for subagent in workflow.subagents:
             compile_permission_profile(permissions, subagent.permission_profile)
+
+
+def test_plan_candidate_workflow_uses_typed_planning_tools() -> None:
+    workflow = load_deep_agents_workflow_config(DEEP_AGENTS_DIR / "plan_candidates.yaml")
+
+    assert workflow.tools["select_hypotheses"].input_model == "DeepAgentsSelectorDecisionInput"
+    assert workflow.tools["select_hypotheses"].output_model == "DeepAgentsSelectorDecisionOutput"
+    assert workflow.tools["write_prompt_artifact"].input_model == (
+        "DeepAgentsPromptArtifactInput"
+    )
+    assert workflow.tools["write_prompt_artifact"].output_model == (
+        "DeepAgentsPromptArtifactOutput"
+    )
+    assert workflow.tools["write_task_packet"].input_model == "DeepAgentsTaskPacketInput"
+    assert workflow.tools["write_task_packet"].output_model == "DeepAgentsTaskPacketOutput"
 
 
 def test_backend_routes_are_bounded_and_hashable() -> None:
@@ -173,6 +198,87 @@ def test_fixture_executor_writes_native_agent_trace(tmp_path: Path) -> None:
     assert payloads[1]["tool_name"] == "write_idea_record"
 
 
+def test_plan_candidates_fixture_writes_selector_prompt_and_task_packet(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir = tmp_path / "deep_agents_plan_run"
+    baseline_path = _write_baseline_pack(run_dir)
+    ideas, _decision = _write_ideas_and_selector(run_dir)
+
+    result = run_discover_plan_candidates(
+        config,
+        run_dir=run_dir,
+        idea_ids=[idea.idea_id for idea in ideas],
+        idea_budget=2,
+        candidate_budget=1,
+        combine=True,
+        baseline_pack=baseline_path,
+        agent_executor=_PlanningFixtureExecutor(),
+    )
+
+    assert result.agent_result.agent_runtime == "deep_agents"
+    assert [trace.tool_name for trace in result.agent_result.traces] == [
+        "read_redacted_artifacts",
+        "select_hypotheses",
+        "write_prompt_artifact",
+        "write_task_packet",
+    ]
+    assert result.context_pack_hash
+    assert result.task_packet_bundle is not None
+    packet = result.task_packet_bundle.task_packet
+    assert packet.coding_agent_profile == RUNTIME_NEUTRAL_CODING_PROFILE
+    assert packet.context_pack_ref["context_pack_hash"] == result.context_pack_hash
+    assert packet.input_artifact_hashes["context/context_pack.json"] == result.context_pack_hash
+    assert packet.prompt_hash
+    prompt_text = result.task_packet_bundle.prompt_path.read_text(encoding="utf-8")
+    task_text = result.task_packet_bundle.task_packet_path.read_text(encoding="utf-8")
+    assert ".cursor/skills" not in prompt_text
+    assert ".cursor/skills" not in task_text
+    assert "999991" not in prompt_text
+    assert "999991" not in task_text
+    assert result.agent_result.trace_path.exists()
+
+
+def test_plan_fixture_executor_rejects_missing_traces(tmp_path: Path) -> None:
+    executor = DeepAgentsWorkflowExecutor()
+
+    with pytest.raises(DeepAgentsWorkflowExecutionError, match="produced no traces"):
+        executor.run(
+            DEEP_AGENTS_DIR / "plan_candidates.yaml",
+            run_dir=tmp_path,
+            input_artifact_ids=["context/context_pack.json"],
+            output_artifact_ids=[
+                "selector/latest",
+                "prompts/latest",
+                "task_packets/latest",
+                "agent_trace",
+            ],
+            proposed_command_or_task="fixture plan",
+            hidden_seed_ids=[999991],
+            workflow_input={"fixture_tool_calls": []},
+        )
+
+
+def test_plan_fixture_executor_rejects_redaction_failure(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir = tmp_path / "deep_agents_redaction_failure"
+    baseline_path = _write_baseline_pack(run_dir)
+    ideas, _decision = _write_ideas_and_selector(run_dir)
+
+    with pytest.raises(ValueError, match="hidden seed IDs are denied"):
+        run_discover_plan_candidates(
+            config,
+            run_dir=run_dir,
+            idea_ids=[idea.idea_id for idea in ideas],
+            idea_budget=2,
+            candidate_budget=1,
+            combine=True,
+            baseline_pack=baseline_path,
+            agent_executor=_PlanningFixtureExecutor(leak_hidden_seed=True),
+        )
+
+
 def _tool_context(tmp_path: Path) -> DeepAgentsToolContext:
     backends = load_deep_agents_backends_config(DEEP_AGENTS_DIR / "backends.yaml")
     return DeepAgentsToolContext(
@@ -257,6 +363,113 @@ def _valid_idea_payload(evidence_hash: str) -> dict:
             }
         ],
     }
+
+
+class _PlanningFixtureExecutor:
+    agent_runtime = "deep_agents"
+
+    def __init__(self, *, leak_hidden_seed: bool = False) -> None:
+        self._executor = DeepAgentsWorkflowExecutor()
+        self._leak_hidden_seed = leak_hidden_seed
+
+    def run(
+        self,
+        workflow_config_path: Path,
+        *,
+        run_dir: Path,
+        input_artifact_ids: list[str],
+        output_artifact_ids: list[str],
+        proposed_command_or_task: str,
+        hidden_seed_ids: list[int] | None = None,
+        workflow_input: dict | None = None,
+    ):
+        resolved_input = dict(workflow_input or {})
+        context_ref = _context_pack_ref(run_dir, resolved_input)
+        resolved_input["fixture_tool_calls"] = _planning_fixture_tool_calls(
+            context_ref,
+            resolved_input,
+            leak_hidden_seed=self._leak_hidden_seed,
+        )
+        return self._executor.run(
+            workflow_config_path,
+            run_dir=run_dir,
+            input_artifact_ids=input_artifact_ids,
+            output_artifact_ids=output_artifact_ids,
+            proposed_command_or_task=proposed_command_or_task,
+            hidden_seed_ids=hidden_seed_ids,
+            workflow_input=resolved_input,
+        )
+
+
+def _context_pack_ref(run_dir: Path, workflow_input: dict) -> dict:
+    artifact_id = workflow_input["context_pack_artifact_id"]
+    path = run_dir / artifact_id
+    return {
+        "artifact_id": artifact_id,
+        "artifact_kind": "context_pack",
+        "path": artifact_id,
+        "hash": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "hash_basis": "persisted_bytes",
+        "candidate_visible": False,
+    }
+
+
+def _planning_fixture_tool_calls(
+    context_ref: dict,
+    workflow_input: dict,
+    *,
+    leak_hidden_seed: bool,
+) -> list[dict]:
+    common = {
+        "input_artifacts": [context_ref],
+        "hidden_seed_ids_redacted": True,
+        "discovery_config_path": workflow_input["discovery_config_path"],
+        "context_pack_artifact_id": workflow_input["context_pack_artifact_id"],
+        "context_pack_hash": workflow_input["context_pack_hash"],
+    }
+    user_preference_tags = list(workflow_input.get("user_preference_tags") or [])
+    if leak_hidden_seed:
+        user_preference_tags.append("999991")
+    return [
+        {
+            "tool_name": "read_redacted_artifacts",
+            "payload": {
+                "input_artifacts": [context_ref],
+                "output_artifact_ids": ["redacted_artifact_summary"],
+                "hidden_seed_ids_redacted": True,
+                "preview_bytes": 512,
+            },
+        },
+        {
+            "tool_name": "select_hypotheses",
+            "payload": {
+                **common,
+                "output_artifact_ids": ["selector/latest"],
+                "idea_ids": workflow_input["idea_ids"],
+                "idea_budget": workflow_input["idea_budget"],
+                "candidate_budget": workflow_input["candidate_budget"],
+                "combine": workflow_input["combine"],
+                "interactive": workflow_input["interactive"],
+                "user_preference_tags": user_preference_tags,
+            },
+        },
+        {
+            "tool_name": "write_prompt_artifact",
+            "payload": {
+                **common,
+                "output_artifact_ids": ["prompts/latest"],
+                "baseline_pack": workflow_input.get("baseline_pack"),
+            },
+        },
+        {
+            "tool_name": "write_task_packet",
+            "payload": {
+                **common,
+                "output_artifact_ids": ["task_packets/latest"],
+                "baseline_pack": workflow_input.get("baseline_pack"),
+            },
+        },
+    ]
 
 
 def _merge_payload(payload: dict, patch: dict) -> dict:

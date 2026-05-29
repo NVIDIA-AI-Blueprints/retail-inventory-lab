@@ -29,6 +29,49 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-29 - Phase 4 Deep Agents planning and task packets</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made
+            <code>discover-plan-candidates</code> and the planning portion of
+            <code>discover-run</code> use Deep Agents by default while keeping
+            explicit NAT executor/config inputs as legacy compatibility.
+            <code>DiscoveryContextPack</code> remains the only planning context
+            surface. Legacy OpenCode-specific records normalize the new
+            task-packet profile alias back to the historical model string at
+            the OpenCode boundary.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added typed Deep Agents selector, prompt,
+            and task-packet tools that call the repo-owned selector and
+            prompt/task-packet builders. Task packets now use the runtime-neutral
+            <code>candidate_implementation_agent</code> coding profile with the
+            historical OpenCode model string retained only as an alias.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Candidate implementation remains on the
+            legacy harness, and evaluator/simulator semantics were left
+            unchanged. The legacy <code>nat</code> config block is retained for
+            compatibility, but <code>agent_runtime</code> now points at the Deep
+            Agents loop config.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added fixture-backed planning tests for
+            successful Deep Agents selector/prompt/task-packet writes, missing
+            traces, redaction failures, malformed planning artifacts, context
+            hash gaps, hash drift, stale runtime-budget fields, and forbidden
+            path exposure. Required Phase 4 validation is recorded in the
+            closeout report.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Phase 5 still owns candidate workspace
+            contract migration; Phase 6 and later still own candidate harness,
+            full loop, promotion, docs authority, and legacy dependency removal.
+          </li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-28 - Phase 3 Deep Agents suggest and analyze pilot</h2>
         <ul>
           <li>

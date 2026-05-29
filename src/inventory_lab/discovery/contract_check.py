@@ -57,6 +57,7 @@ from .constants import (
     task_packet_expected_outputs,
     ts2_pass_through_manifest_relative_path,
 )
+from .context_pack import assert_context_pack_redacted, validate_context_pack_hash
 from .deep_agents_backends import load_deep_agents_backends_config
 from .deep_agents_graphs import load_deep_agents_workflow_config
 from .deep_agents_permissions import (
@@ -66,19 +67,24 @@ from .deep_agents_permissions import (
 from .deep_agents_tools import REGISTERED_DEEP_AGENTS_TOOLS, validate_deep_agents_tool_declaration
 from .models import (
     AgentTraceRecord,
+    CodingTaskPacket,
     ContractCheckDiagnostic,
     ContractCheckRedaction,
     ContractCheckReport,
     ContractCheckSummary,
     ContractDiagnosticClassificationImpact,
     ContractDiagnosticSeverity,
+    DiscoveryContextPack,
     RuntimeHotPathContract,
     Ts1NeuralImplementationContract,
     contract_diagnostic,
     redact_contract_diagnostic,
     redact_contract_diagnostic_text,
 )
-from .opencode_contract import missing_opencode_prompt_contract_tokens
+from .opencode_contract import (
+    forbidden_opencode_prompt_path_references,
+    missing_opencode_prompt_contract_tokens,
+)
 from .prompts import (
     candidate_api_contract,
     governance_constraints,
@@ -86,9 +92,11 @@ from .prompts import (
     prompt_evaluation_plan,
     render_coding_prompt,
     runtime_hot_path_contract,
+    stable_hash,
     ts1_neural_implementation_contract,
 )
 from .reproducibility import gate_action_shape, gate_kind, gate_target
+from .seed_visibility import find_seed_id_leaks
 
 _README_WORKFLOW_HEADING = "### Runnable discovery workflow"
 _README_WORKFLOW_END_HEADING = "### Trainable checkpoint tier"
@@ -106,6 +114,9 @@ _DEEP_AGENTS_CONFIG_CONTRACT = "configs/discovery/deep_agents/*.yaml"
 _DEEP_AGENTS_PERMISSION_CONTRACT = "configs/discovery/deep_agents/permissions.yaml"
 _DEEP_AGENTS_BACKEND_CONTRACT = "configs/discovery/deep_agents/backends.yaml"
 _DEEP_AGENTS_TRACE_CONTRACT = "src/inventory_lab/discovery/models.py AgentTraceRecord"
+_PLANNING_ARTIFACT_CONTRACT = (
+    "DiscoveryContextPack -> prompt metadata -> CodingTaskPacket planning artifact contract"
+)
 _LANGGRAPH_TOPOLOGY_CONTRACT = "langgraph.json"
 _DEEP_AGENTS_CONFIG_DIR = Path("configs/discovery/deep_agents")
 _DEEP_AGENTS_PERMISSIONS_CONFIG = _DEEP_AGENTS_CONFIG_DIR / "permissions.yaml"
@@ -137,6 +148,16 @@ _TS2_PASS_THROUGH_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} TS2_PASS_THROUGH_*"
 _REPAIR_SKILL_CONTRACT = ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md"
 _RUN_DIR_OPTION_CONTRACT = (
     "docs/algorithmic-discovery/discovery-subsystem.md Contract Diagnostic Preflight"
+)
+_PLANNING_ARTIFACT_FORBIDDEN_MARKERS = (
+    ".env",
+    ".cursor/skills",
+    "configs/discovery/seeds",
+    "hidden_promotion",
+    "hidden_stress",
+    "src/inventory_lab",
+    "tests/",
+    "docs/",
 )
 
 _REQUIRED_README_COMMANDS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
@@ -281,10 +302,14 @@ def run_discovery_contract_check(
         diagnostics=diagnostics,
     )
     _check_deep_agents_foundation(root, diagnostics=diagnostics)
+    hidden_seed_ids = _hidden_seed_ids_from_raw_config(config_path, raw_config)
     _check_optional_run_dir(run_dir, diagnostics=diagnostics)
     _check_deep_agents_traces(run_dir, diagnostics=diagnostics)
-
-    hidden_seed_ids = _hidden_seed_ids_from_raw_config(config_path, raw_config)
+    _check_planning_artifact_contracts(
+        run_dir,
+        hidden_seed_ids=hidden_seed_ids,
+        diagnostics=diagnostics,
+    )
     diagnostics = _redact_contract_check_diagnostics(
         diagnostics,
         hidden_seed_ids=hidden_seed_ids,
@@ -571,19 +596,9 @@ def _check_raw_agent_runtime_config(
                 "agent_runtime",
                 config_path,
                 (
-                    "Add agent_runtime.runtime: nat_legacy as the Phase 1 temporary "
-                    "compatibility layer over the legacy NAT adapter."
+                    "Add agent_runtime.runtime: deep_agents with the validated "
+                    "Deep Agents discovery loop workflow."
                 ),
-            )
-        )
-        return
-    if not isinstance(nat, Mapping):
-        diagnostics.append(
-            _agent_runtime_diag(
-                "CONFIG_AGENT_RUNTIME_LEGACY_NAT_MISSING",
-                "nat",
-                config_path,
-                "Keep the legacy nat block while Phase 1 routes through the NAT adapter.",
             )
         )
         return
@@ -594,47 +609,87 @@ def _check_raw_agent_runtime_config(
                 "CONFIG_AGENT_RUNTIME_WORKFLOW_MISSING",
                 "agent_runtime.workflow",
                 config_path,
-                "Add agent_runtime.workflow with the legacy NAT workflow and trace paths.",
+                "Add agent_runtime.workflow with workflow and trace paths.",
             )
         )
         return
-    expected_pairs = {
-        "agent_runtime.runtime": (agent_runtime.get("runtime"), "nat_legacy"),
-        "agent_runtime.workflow.workflow_config": (
-            workflow.get("workflow_config"),
-            nat.get("workflow_config"),
-        ),
-        "agent_runtime.workflow.trace_dir": (workflow.get("trace_dir"), nat.get("trace_dir")),
-        "agent_runtime.legacy_compatibility_adapter": (
-            agent_runtime.get("legacy_compatibility_adapter"),
-            "nat",
-        ),
-    }
-    for field, (actual, expected) in expected_pairs.items():
-        if actual != expected:
+    runtime = agent_runtime.get("runtime")
+    if runtime == "deep_agents":
+        expected_pairs = {
+            "agent_runtime.workflow.workflow_config": (
+                workflow.get("workflow_config"),
+                "configs/discovery/deep_agents/discovery_loop.yaml",
+            ),
+            "agent_runtime.workflow.trace_dir": (
+                workflow.get("trace_dir"),
+                "deep_agents/traces",
+            ),
+            "agent_runtime.legacy_compatibility_adapter": (
+                agent_runtime.get("legacy_compatibility_adapter"),
+                None,
+            ),
+        }
+        for field, (actual, expected) in expected_pairs.items():
+            if actual != expected:
+                diagnostics.append(
+                    _agent_runtime_diag(
+                        "CONFIG_AGENT_RUNTIME_DEEP_AGENTS_MISMATCH",
+                        field,
+                        config_path,
+                        "Route discovery planning through Deep Agents workflow config.",
+                    )
+                )
+        return
+    if runtime == "nat_legacy":
+        if not isinstance(nat, Mapping):
             diagnostics.append(
                 _agent_runtime_diag(
-                    "CONFIG_AGENT_RUNTIME_LEGACY_MISMATCH",
-                    field,
+                    "CONFIG_AGENT_RUNTIME_LEGACY_NAT_MISSING",
+                    "nat",
                     config_path,
-                    (
-                        "Keep agent_runtime aligned with the legacy NAT block until "
-                        "a later phase replaces the compatibility adapter."
-                    ),
+                    "Keep the legacy nat block when using the NAT compatibility adapter.",
                 )
             )
-    if list(agent_runtime.get("permissions") or []) != list(nat.get("permissions") or []):
-        diagnostics.append(
-            _agent_runtime_diag(
-                "CONFIG_AGENT_RUNTIME_PERMISSION_MISMATCH",
-                "agent_runtime.permissions",
-                config_path,
-                (
-                    "Keep Phase 1 agent_runtime.permissions identical to nat.permissions; "
-                    "this is compatibility wiring, not migration completion."
-                ),
+            return
+        expected_pairs = {
+            "agent_runtime.workflow.workflow_config": (
+                workflow.get("workflow_config"),
+                nat.get("workflow_config"),
+            ),
+            "agent_runtime.workflow.trace_dir": (workflow.get("trace_dir"), nat.get("trace_dir")),
+            "agent_runtime.legacy_compatibility_adapter": (
+                agent_runtime.get("legacy_compatibility_adapter"),
+                "nat",
+            ),
+        }
+        for field, (actual, expected) in expected_pairs.items():
+            if actual != expected:
+                diagnostics.append(
+                    _agent_runtime_diag(
+                        "CONFIG_AGENT_RUNTIME_LEGACY_MISMATCH",
+                        field,
+                        config_path,
+                        "Keep agent_runtime aligned with the legacy NAT block.",
+                    )
+                )
+        if list(agent_runtime.get("permissions") or []) != list(nat.get("permissions") or []):
+            diagnostics.append(
+                _agent_runtime_diag(
+                    "CONFIG_AGENT_RUNTIME_PERMISSION_MISMATCH",
+                    "agent_runtime.permissions",
+                    config_path,
+                    "Keep NAT compatibility permissions aligned with nat.permissions.",
+                )
             )
+        return
+    diagnostics.append(
+        _agent_runtime_diag(
+            "CONFIG_AGENT_RUNTIME_UNKNOWN",
+            "agent_runtime.runtime",
+            config_path,
+            "Use runtime: deep_agents or the temporary legacy nat_legacy adapter.",
         )
+    )
 
 
 def _check_raw_runtime_hot_path_budget(
@@ -1903,6 +1958,468 @@ def _check_optional_run_dir(
         )
 
 
+def _check_planning_artifact_contracts(
+    run_dir: Path | None,
+    *,
+    hidden_seed_ids: Sequence[int],
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    if run_dir is None or not run_dir.exists() or not run_dir.is_dir():
+        return
+    planning_paths = [
+        *(run_dir / "selector").glob("selector_*.json"),
+        *(run_dir / "prompts").glob("prompt_*.*"),
+        *(run_dir / "task_packets").glob("task_*.json"),
+    ]
+    context_pack_path = run_dir / "context" / "context_pack.json"
+    if context_pack_path.exists():
+        planning_paths.append(context_pack_path)
+    if not planning_paths:
+        return
+    for path in sorted(planning_paths):
+        _scan_planning_artifact_text(
+            path,
+            hidden_seed_ids=hidden_seed_ids,
+            diagnostics=diagnostics,
+        )
+    context_pack = _load_context_pack_for_artifact_check(
+        context_pack_path,
+        hidden_seed_ids=hidden_seed_ids,
+        diagnostics=diagnostics,
+    )
+    prompt_hashes = _check_prompt_artifact_hashes(
+        run_dir,
+        context_pack=context_pack,
+        diagnostics=diagnostics,
+    )
+    for task_packet_path in sorted((run_dir / "task_packets").glob("task_*.json")):
+        _check_task_packet_artifact(
+            task_packet_path,
+            run_dir=run_dir,
+            context_pack=context_pack,
+            prompt_hashes=prompt_hashes,
+            diagnostics=diagnostics,
+        )
+
+
+def _load_context_pack_for_artifact_check(
+    context_pack_path: Path,
+    *,
+    hidden_seed_ids: Sequence[int],
+    diagnostics: list[ContractCheckDiagnostic],
+) -> DiscoveryContextPack | None:
+    if not context_pack_path.exists():
+        return None
+    try:
+        payload = json.loads(context_pack_path.read_text(encoding="utf-8"))
+        pack = DiscoveryContextPack.model_validate(payload)
+        validate_context_pack_hash(pack)
+        assert_context_pack_redacted(pack, hidden_seed_ids=hidden_seed_ids)
+    except Exception as exc:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "CONTEXT_PACK_ARTIFACT_INVALID",
+                "context/context_pack.json",
+                context_pack_path,
+                (
+                    "Repair the DiscoveryContextPack before planning artifacts are "
+                    f"consumed; validation error type: {type(exc).__name__}."
+                ),
+            )
+        )
+        return None
+    return pack
+
+
+def _check_prompt_artifact_hashes(
+    run_dir: Path,
+    *,
+    context_pack: DiscoveryContextPack | None,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> dict[str, str]:
+    prompt_hashes: dict[str, str] = {}
+    for metadata_path in sorted((run_dir / "prompts").glob("prompt_*.json")):
+        try:
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            diagnostics.append(
+                _planning_artifact_diag(
+                    "PROMPT_METADATA_INVALID",
+                    "prompt_metadata",
+                    metadata_path,
+                    f"Repair prompt metadata JSON; parse error type: {type(exc).__name__}.",
+                )
+            )
+            continue
+        prompt_id = metadata.get("prompt_id")
+        prompt_hash = metadata.get("prompt_hash")
+        if not isinstance(prompt_id, str) or not prompt_id.strip():
+            diagnostics.append(
+                _planning_artifact_diag(
+                    "PROMPT_METADATA_FIELD_MISSING",
+                    "prompt_id",
+                    metadata_path,
+                    "Prompt metadata must retain the prompt_id written by the prompt builder.",
+                )
+            )
+            continue
+        if not isinstance(prompt_hash, str) or not prompt_hash.strip():
+            diagnostics.append(
+                _planning_artifact_diag(
+                    "PROMPT_METADATA_FIELD_MISSING",
+                    "prompt_hash",
+                    metadata_path,
+                    "Prompt metadata must retain the prompt_hash written by the prompt builder.",
+                )
+            )
+            continue
+        markdown_path = run_dir / "prompts" / f"{prompt_id}.md"
+        if not markdown_path.exists():
+            diagnostics.append(
+                _planning_artifact_diag(
+                    "PROMPT_MARKDOWN_MISSING",
+                    "prompt_markdown",
+                    markdown_path,
+                    "Keep prompt markdown beside prompt metadata.",
+                )
+            )
+            continue
+        prompt_body = markdown_path.read_text(encoding="utf-8", errors="replace")
+        if prompt_body.endswith("\n"):
+            prompt_body = prompt_body[:-1]
+        expected_hash = stable_hash({"markdown": prompt_body})
+        if prompt_hash != expected_hash:
+            diagnostics.append(
+                _planning_artifact_diag(
+                    "PROMPT_HASH_DRIFT",
+                    "prompt_hash",
+                    metadata_path,
+                    "Regenerate prompt artifacts through the repo-owned prompt builder.",
+                )
+            )
+        prompt_hashes[prompt_id] = prompt_hash
+        _check_prompt_context_pack_hash(
+            metadata,
+            metadata_path=metadata_path,
+            context_pack=context_pack,
+            diagnostics=diagnostics,
+        )
+    return prompt_hashes
+
+
+def _check_prompt_context_pack_hash(
+    metadata: Mapping[str, Any],
+    *,
+    metadata_path: Path,
+    context_pack: DiscoveryContextPack | None,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    context_ref = metadata.get("context_pack_ref")
+    context_hash = (
+        context_ref.get("context_pack_hash") if isinstance(context_ref, Mapping) else None
+    )
+    if not isinstance(context_hash, str) or not context_hash.strip():
+        diagnostics.append(
+            _planning_artifact_diag(
+                "PROMPT_CONTEXT_PACK_HASH_MISSING",
+                "context_pack_ref.context_pack_hash",
+                metadata_path,
+                "Prompt metadata must cite the context_pack_hash it was built from.",
+            )
+        )
+        return
+    if context_pack is not None and context_hash != context_pack.context_pack_hash:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "PROMPT_CONTEXT_PACK_HASH_DRIFT",
+                "context_pack_ref.context_pack_hash",
+                metadata_path,
+                "Regenerate prompt metadata from the current DiscoveryContextPack.",
+            )
+        )
+
+
+def _check_task_packet_artifact(
+    task_packet_path: Path,
+    *,
+    run_dir: Path,
+    context_pack: DiscoveryContextPack | None,
+    prompt_hashes: Mapping[str, str],
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    try:
+        payload = json.loads(task_packet_path.read_text(encoding="utf-8"))
+        task_packet = CodingTaskPacket.model_validate(payload)
+    except Exception as exc:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_ARTIFACT_INVALID",
+                "CodingTaskPacket",
+                task_packet_path,
+                f"Repair task packet JSON; validation error type: {type(exc).__name__}.",
+            )
+        )
+        return
+    _check_task_packet_hash(task_packet, task_packet_path, diagnostics=diagnostics)
+    _check_task_packet_context_pack_hash(
+        task_packet,
+        task_packet_path=task_packet_path,
+        context_pack=context_pack,
+        diagnostics=diagnostics,
+    )
+    _check_task_packet_prompt_hash(
+        task_packet,
+        task_packet_path=task_packet_path,
+        run_dir=run_dir,
+        prompt_hashes=prompt_hashes,
+        diagnostics=diagnostics,
+    )
+    _check_task_packet_runtime_hot_path(
+        task_packet,
+        task_packet_path=task_packet_path,
+        diagnostics=diagnostics,
+    )
+    _check_task_packet_ts1_contract(
+        task_packet,
+        task_packet_path=task_packet_path,
+        diagnostics=diagnostics,
+    )
+
+
+def _check_task_packet_hash(
+    task_packet: CodingTaskPacket,
+    task_packet_path: Path,
+    *,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    hash_payload = task_packet.model_dump(mode="json")
+    hash_payload["task_packet_hash"] = "pending"
+    expected_hash = stable_hash(hash_payload)
+    if task_packet.task_packet_hash != expected_hash:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_HASH_DRIFT",
+                "task_packet_hash",
+                task_packet_path,
+                "Regenerate task packets through the repo-owned task-packet builder.",
+            )
+        )
+
+
+def _check_task_packet_context_pack_hash(
+    task_packet: CodingTaskPacket,
+    *,
+    task_packet_path: Path,
+    context_pack: DiscoveryContextPack | None,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    context_ref = task_packet.context_pack_ref
+    context_artifact_id = context_ref.get("context_pack_artifact_id")
+    context_hash = context_ref.get("context_pack_hash")
+    if not isinstance(context_artifact_id, str) or not isinstance(context_hash, str):
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_CONTEXT_PACK_HASH_MISSING",
+                "context_pack_ref.context_pack_hash",
+                task_packet_path,
+                "Task packets must cite the context pack artifact ID and hash.",
+            )
+        )
+        return
+    if task_packet.input_artifact_hashes.get(context_artifact_id) != context_hash:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_CONTEXT_PACK_HASH_DRIFT",
+                "input_artifact_hashes.context_pack",
+                task_packet_path,
+                "Keep task-packet input_artifact_hashes aligned to context_pack_ref.",
+            )
+        )
+    if context_pack is not None and context_hash != context_pack.context_pack_hash:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_CONTEXT_PACK_HASH_DRIFT",
+                "context_pack_ref.context_pack_hash",
+                task_packet_path,
+                "Regenerate task packets from the current DiscoveryContextPack.",
+            )
+        )
+
+
+def _check_task_packet_prompt_hash(
+    task_packet: CodingTaskPacket,
+    *,
+    task_packet_path: Path,
+    run_dir: Path,
+    prompt_hashes: Mapping[str, str],
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    prompt_metadata_path = run_dir / "prompts" / f"{task_packet.prompt_id}.json"
+    prompt_markdown_path = run_dir / "prompts" / f"{task_packet.prompt_id}.md"
+    if not prompt_metadata_path.exists() or not prompt_markdown_path.exists():
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_PROMPT_ARTIFACT_MISSING",
+                "prompt_id",
+                task_packet_path,
+                "Keep prompt markdown and metadata artifacts cited by each task packet.",
+            )
+        )
+        return
+    if prompt_hashes.get(task_packet.prompt_id) != task_packet.prompt_hash:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "PROMPT_TASK_PACKET_HASH_DRIFT",
+                "prompt_hash",
+                task_packet_path,
+                "Regenerate prompt and task-packet artifacts in one planning workflow.",
+            )
+        )
+
+
+def _check_task_packet_runtime_hot_path(
+    task_packet: CodingTaskPacket,
+    *,
+    task_packet_path: Path,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    hot_path = task_packet.evaluation_plan.get(RUNTIME_HOT_PATH_CONTRACT_FIELD)
+    if not isinstance(hot_path, Mapping):
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_RUNTIME_HOT_PATH_MISSING",
+                f"evaluation_plan.{RUNTIME_HOT_PATH_CONTRACT_FIELD}",
+                task_packet_path,
+                "Task packets must render the runtime hot-path contract.",
+            )
+        )
+        return
+    missing_fields = sorted(set(RUNTIME_HOT_PATH_REQUIRED_FIELDS) - set(hot_path))
+    if missing_fields:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_RUNTIME_HOT_PATH_FIELD_MISSING",
+                f"evaluation_plan.{RUNTIME_HOT_PATH_CONTRACT_FIELD}",
+                task_packet_path,
+                "Restore runtime hot-path field(s): " + ", ".join(missing_fields) + ".",
+            )
+        )
+    if hot_path.get("budget_source") != RUNTIME_HOT_PATH_BUDGET_SOURCE:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_RUNTIME_HOT_PATH_STALE_BUDGET",
+                f"evaluation_plan.{RUNTIME_HOT_PATH_CONTRACT_FIELD}.budget_source",
+                task_packet_path,
+                "Render runtime hot-path budgets from the validated DiscoveryConfig source.",
+            )
+        )
+    try:
+        RuntimeHotPathContract.model_validate(hot_path)
+    except ValidationError as exc:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_RUNTIME_HOT_PATH_INVALID",
+                f"evaluation_plan.{RUNTIME_HOT_PATH_CONTRACT_FIELD}",
+                task_packet_path,
+                (
+                    "Repair runtime hot-path contract shape; validation error type: "
+                    f"{type(exc).__name__}."
+                ),
+            )
+        )
+
+
+def _check_task_packet_ts1_contract(
+    task_packet: CodingTaskPacket,
+    *,
+    task_packet_path: Path,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    contract = task_packet.candidate_api_contract.get(TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD)
+    if contract is None:
+        return
+    rendered = json.dumps(contract, sort_keys=True, default=str)
+    if ".cursor/skills" in rendered:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_TS1_SKILL_PATH_EXPOSURE",
+                f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
+                task_packet_path,
+                "Do not expose repo-local skill paths in candidate-visible contracts.",
+            )
+        )
+    try:
+        Ts1NeuralImplementationContract.model_validate(contract)
+    except ValidationError as exc:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_TS1_CONTRACT_INVALID",
+                f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
+                task_packet_path,
+                (
+                    "Repair TS1 neural implementation contract shape; validation "
+                    f"error type: {type(exc).__name__}."
+                ),
+            )
+        )
+
+
+def _scan_planning_artifact_text(
+    path: Path,
+    *,
+    hidden_seed_ids: Sequence[int],
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    if not path.exists() or not path.is_file():
+        return
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "PLANNING_ARTIFACT_UNREADABLE",
+                path.name,
+                path,
+                f"Make planning artifact readable; error type: {type(exc).__name__}.",
+            )
+        )
+        return
+    leaked = find_seed_id_leaks(text, hidden_seed_ids)
+    if leaked:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "PLANNING_ARTIFACT_HIDDEN_SEED_LEAK",
+                path.name,
+                path,
+                "Regenerate planning artifacts from seed-redacted typed tools.",
+            )
+        )
+    lowered = text.lower()
+    forbidden_markers = [
+        marker for marker in _PLANNING_ARTIFACT_FORBIDDEN_MARKERS if marker in lowered
+    ]
+    if forbidden_markers:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "PLANNING_ARTIFACT_FORBIDDEN_MARKER_EXPOSURE",
+                path.name,
+                path,
+                "Remove hidden seed, skill, docs, tests, source, or credential path markers.",
+            )
+        )
+    if path.suffix == ".md":
+        forbidden_prompt_paths = forbidden_opencode_prompt_path_references(text)
+        if forbidden_prompt_paths:
+            diagnostics.append(
+                _planning_artifact_diag(
+                    "PLANNING_ARTIFACT_CANDIDATE_INVISIBLE_PATH_EXPOSURE",
+                    path.name,
+                    path,
+                    "Prompt markdown must not expose candidate-invisible run artifacts.",
+                )
+            )
+
+
 def _extract_readme_bash_block(readme_text: str) -> str:
     if _README_WORKFLOW_HEADING not in readme_text:
         raise ValueError("missing Runnable discovery workflow heading")
@@ -2190,6 +2707,25 @@ def _deep_agents_trace_diag(
         consumer="Deep Agents trace validators and final reports",
         owner="Deep Agents local trace artifacts",
         owning_contract=_DEEP_AGENTS_TRACE_CONTRACT,
+        path_or_command=_safe_path(path),
+        hint=hint,
+    )
+
+
+def _planning_artifact_diag(
+    code: str,
+    field: str,
+    path: Path,
+    hint: str,
+) -> ContractCheckDiagnostic:
+    return _diagnostic(
+        code=code,
+        severity="error",
+        field=field,
+        producer=_safe_path(path),
+        consumer="Deep Agents planning validator, OpenCode handoff, and contract preflight",
+        owner="Deep Agents planning artifacts",
+        owning_contract=_PLANNING_ARTIFACT_CONTRACT,
         path_or_command=_safe_path(path),
         hint=hint,
     )

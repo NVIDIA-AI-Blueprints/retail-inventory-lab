@@ -924,8 +924,8 @@ class AgentWorkflowConfig(BaseModel):
 class AgentRuntimeConfig(BaseModel):
     """Runtime-neutral discovery agent runtime selection.
 
-    The only supported Phase 1 runtime is ``nat_legacy``. This model is a
-    temporary compatibility layer, not Deep Agents migration completion.
+    ``nat_legacy`` remains a temporary compatibility adapter. ``deep_agents``
+    is the native planning runtime and cannot use the legacy NAT adapter.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1478,20 +1478,26 @@ class DiscoveryConfig(BaseModel):
             self.agent_runtime = AgentRuntimeConfig.from_nat_config(self.nat)
         if self.agent_runtime is not None and self.nat is not None:
             expected = AgentRuntimeConfig.from_nat_config(self.nat)
-            if self.agent_runtime.runtime != "nat_legacy":
-                raise ValueError("agent_runtime.runtime must be nat_legacy in Phase 1")
-            if self.agent_runtime.workflow != expected.workflow:
-                raise ValueError(
-                    "agent_runtime.workflow must match nat workflow settings during "
-                    "legacy NAT compatibility"
-                )
-            if self.agent_runtime.permissions != expected.permissions:
-                raise ValueError(
-                    "agent_runtime.permissions must match nat.permissions during "
-                    "legacy NAT compatibility"
-                )
-            if self.agent_runtime.legacy_compatibility_adapter != "nat":
-                raise ValueError("agent_runtime.legacy_compatibility_adapter must be nat")
+            if self.agent_runtime.runtime == "nat_legacy":
+                if self.agent_runtime.workflow != expected.workflow:
+                    raise ValueError(
+                        "agent_runtime.workflow must match nat workflow settings during "
+                        "legacy NAT compatibility"
+                    )
+                if self.agent_runtime.permissions != expected.permissions:
+                    raise ValueError(
+                        "agent_runtime.permissions must match nat.permissions during "
+                        "legacy NAT compatibility"
+                    )
+                if self.agent_runtime.legacy_compatibility_adapter != "nat":
+                    raise ValueError("agent_runtime.legacy_compatibility_adapter must be nat")
+            elif self.agent_runtime.runtime == "deep_agents":
+                if self.agent_runtime.legacy_compatibility_adapter is not None:
+                    raise ValueError(
+                        "deep_agents agent_runtime must not use legacy_compatibility_adapter"
+                    )
+            else:
+                raise ValueError("agent_runtime.runtime must be nat_legacy or deep_agents")
 
         actual_dim = _action_shape_num_actions(self.candidate.action_shape)
         expected_dim = _KNOWN_ACTION_DIMS.get(self.target.scenario)

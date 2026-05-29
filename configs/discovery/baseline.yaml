@@ -169,14 +169,14 @@ workflow:
   target_nn_candidates: 10
 
 agent_runtime:
-  runtime: nat_legacy
+  runtime: deep_agents
   workflow:
-    workflow_config: configs/discovery/nat/discovery_loop.yaml
-    trace_dir: nat/traces
+    workflow_config: configs/discovery/deep_agents/discovery_loop.yaml
+    trace_dir: deep_agents/traces
   permissions:
     - read_artifacts
     - write_trace
-  legacy_compatibility_adapter: nat
+  legacy_compatibility_adapter: null
 
 nat:
   workflow_config: configs/discovery/nat/discovery_loop.yaml

@@ -22,6 +22,13 @@ from inventory_lab.discovery.contract_check import (
     report_to_json,
     run_discovery_contract_check,
 )
+from inventory_lab.run import run_discover_plan_candidates
+from tests.regression.test_discovery_deep_agents_config import _PlanningFixtureExecutor
+from tests.regression.test_discovery_task_packets import (
+    _discovery_config,
+    _write_baseline_pack,
+    _write_ideas_and_selector,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DISCOVERY_CONFIG = REPO_ROOT / "configs" / "discovery" / "baseline.yaml"
@@ -153,6 +160,64 @@ def test_malformed_deep_agents_trace_produces_diagnostic(tmp_path: Path) -> None
     report = run_discovery_contract_check(DISCOVERY_CONFIG, run_dir=tmp_path)
 
     assert "DEEP_AGENTS_TRACE_MALFORMED" in _codes(report)
+    assert report_exit_code(report) == 1
+
+
+def test_planning_artifact_context_hash_missing_produces_diagnostic(tmp_path: Path) -> None:
+    run_dir, task_packet_path = _deep_agents_planning_run(tmp_path)
+    payload = json.loads(task_packet_path.read_text(encoding="utf-8"))
+    payload["context_pack_ref"] = {}
+    payload["input_artifact_hashes"].pop("context/context_pack.json", None)
+    task_packet_path.write_text(json.dumps(payload, sort_keys=True, indent=2) + "\n")
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG, run_dir=run_dir)
+
+    assert "TASK_PACKET_CONTEXT_PACK_HASH_MISSING" in _codes(report)
+    assert report_exit_code(report) == 1
+
+
+def test_planning_artifact_hash_drift_produces_diagnostic(tmp_path: Path) -> None:
+    run_dir, task_packet_path = _deep_agents_planning_run(tmp_path)
+    payload = json.loads(task_packet_path.read_text(encoding="utf-8"))
+    payload["prompt_hash"] = "0" * 64
+    task_packet_path.write_text(json.dumps(payload, sort_keys=True, indent=2) + "\n")
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG, run_dir=run_dir)
+
+    assert "TASK_PACKET_HASH_DRIFT" in _codes(report)
+    assert "PROMPT_TASK_PACKET_HASH_DRIFT" in _codes(report)
+    assert report_exit_code(report) == 1
+
+
+def test_planning_artifact_stale_runtime_budget_produces_diagnostic(
+    tmp_path: Path,
+) -> None:
+    run_dir, task_packet_path = _deep_agents_planning_run(tmp_path)
+    payload = json.loads(task_packet_path.read_text(encoding="utf-8"))
+    payload["evaluation_plan"]["runtime_hot_path_contract"].pop("act_timing_repeats")
+    task_packet_path.write_text(json.dumps(payload, sort_keys=True, indent=2) + "\n")
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG, run_dir=run_dir)
+
+    assert "TASK_PACKET_RUNTIME_HOT_PATH_FIELD_MISSING" in _codes(report)
+    assert report_exit_code(report) == 1
+
+
+def test_planning_artifact_redaction_failures_produce_diagnostics(tmp_path: Path) -> None:
+    run_dir, task_packet_path = _deep_agents_planning_run(tmp_path)
+    prompt_id = json.loads(task_packet_path.read_text(encoding="utf-8"))["prompt_id"]
+    prompt_path = run_dir / "prompts" / f"{prompt_id}.md"
+    prompt_path.write_text(
+        prompt_path.read_text(encoding="utf-8")
+        + "\nDo not expose context/context_pack.json or .cursor/skills/run; seed 2101.\n",
+        encoding="utf-8",
+    )
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG, run_dir=run_dir)
+
+    assert "PLANNING_ARTIFACT_HIDDEN_SEED_LEAK" in _codes(report)
+    assert "PLANNING_ARTIFACT_FORBIDDEN_MARKER_EXPOSURE" in _codes(report)
+    assert "PLANNING_ARTIFACT_CANDIDATE_INVISIBLE_PATH_EXPOSURE" in _codes(report)
     assert report_exit_code(report) == 1
 
 
@@ -331,6 +396,25 @@ def _mutated_config(tmp_path: Path, mutate: Callable[[dict], None]) -> Path:
     path = tmp_path / "discovery.yaml"
     path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
     return path
+
+
+def _deep_agents_planning_run(tmp_path: Path) -> tuple[Path, Path]:
+    config = _discovery_config(tmp_path)
+    run_dir = tmp_path / "deep_agents_contract_run"
+    baseline_path = _write_baseline_pack(run_dir)
+    ideas, _decision = _write_ideas_and_selector(run_dir)
+    result = run_discover_plan_candidates(
+        config,
+        run_dir=run_dir,
+        idea_ids=[idea.idea_id for idea in ideas],
+        idea_budget=2,
+        candidate_budget=1,
+        combine=True,
+        baseline_pack=baseline_path,
+        agent_executor=_PlanningFixtureExecutor(),
+    )
+    assert result.task_packet_bundle is not None
+    return run_dir, result.task_packet_bundle.task_packet_path
 
 
 def _codes(report: object) -> set[str]:

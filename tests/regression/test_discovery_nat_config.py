@@ -3967,18 +3967,20 @@ def test_collect_plan_candidates_validates_newest_task_packet_not_lexicographic_
     assert result.trace_path.name == "discovery_nat_plan_candidates.jsonl"
 
 
-def test_discovery_config_accepts_mandatory_nat_and_rejects_forbidden_permission() -> None:
+def test_discovery_config_deep_agents_with_legacy_nat_rejects_forbidden_permission(
+) -> None:
     raw = yaml.safe_load(BASELINE_DISCOVERY_CONFIG.read_text(encoding="utf-8"))
     config = DiscoveryConfig.model_validate(raw)
 
     assert config.nat is not None
     assert config.nat.workflow_config == Path("configs/discovery/nat/discovery_loop.yaml")
     assert config.agent_runtime is not None
-    assert config.agent_runtime.runtime == "nat_legacy"
-    assert config.agent_runtime.workflow.workflow_config == config.nat.workflow_config
-    assert config.agent_runtime.workflow.trace_dir == config.nat.trace_dir
-    assert config.agent_runtime.permissions == config.nat.permissions
-    assert config.agent_runtime.legacy_compatibility_adapter == "nat"
+    assert config.agent_runtime.runtime == "deep_agents"
+    assert config.agent_runtime.workflow.workflow_config == Path(
+        "configs/discovery/deep_agents/discovery_loop.yaml"
+    )
+    assert config.agent_runtime.workflow.trace_dir == Path("deep_agents/traces")
+    assert config.agent_runtime.legacy_compatibility_adapter is None
 
     raw["nat"]["permissions"].append("change_simulator")
     with pytest.raises(ValueError, match="forbidden NAT permission"):

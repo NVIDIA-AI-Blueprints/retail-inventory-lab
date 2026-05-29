@@ -23,6 +23,7 @@ from .context_pack import (
     build_and_write_context_pack,
     validate_context_pack_hash,
 )
+from .deep_agents_runner import DeepAgentsWorkflowExecutor
 from .evaluator import load_discovery_config, load_seed_bundle
 from .evidence_memory import CandidateEvidenceMemory, CandidateEvidencePackBuildResult
 from .ideas import IdeaCatalog, IdeaCatalogEntry, IdeaCatalogSelection
@@ -113,11 +114,24 @@ def run_discover_plan_candidates(
     )
     if executors_conflict:
         raise ValueError("agent_executor and nat_executor must refer to the same executor")
-    executor = agent_executor or nat_executor or NatWorkflowExecutor()
+    legacy_nat_requested = (
+        nat_executor is not None
+        or nat_workflow_config is not None
+        or _is_legacy_nat_workflow_config(agent_workflow_config)
+    )
+    executor = (
+        agent_executor
+        or nat_executor
+        or (NatWorkflowExecutor() if legacy_nat_requested else DeepAgentsWorkflowExecutor())
+    )
     workflow_config = resolve_agent_workflow_config_path(
         agent_workflow_config,
         nat_workflow_config,
-    ) or Path("configs/discovery/nat/plan_candidates.yaml")
+    ) or Path(
+        "configs/discovery/nat/plan_candidates.yaml"
+        if legacy_nat_requested
+        else "configs/discovery/deep_agents/plan_candidates.yaml"
+    )
     agent_result = executor.run(
         workflow_config,
         run_dir=run_dir,
@@ -126,7 +140,7 @@ def run_discover_plan_candidates(
             "selector/latest",
             "prompts/latest",
             "task_packets/latest",
-            "nat_trace",
+            "nat_trace" if legacy_nat_requested else "agent_trace",
         ],
         proposed_command_or_task="discover-plan-candidates",
         hidden_seed_ids=hidden_seed_ids,
@@ -147,8 +161,8 @@ def run_discover_plan_candidates(
             "context_pack_budget_report": context_pack.budget_report,
         },
     )
-    _validate_nat_context_pack_citations(agent_result, context_pack)
-    decision = _require_nat_selector_decision(run_dir)
+    _validate_agent_context_pack_citations(agent_result, context_pack)
+    decision = _require_agent_selector_decision(run_dir, agent_result.agent_runtime)
     selected_entries = _hydrate_selected_idea_entries(
         run_dir,
         decision,
@@ -282,21 +296,22 @@ def _input_artifact_ids(context_pack: DiscoveryContextPackBuildResult) -> list[s
     return [context_pack.context_pack_artifact_id]
 
 
-def _validate_nat_context_pack_citations(
-    nat_result: AgentWorkflowExecutionResult,
+def _validate_agent_context_pack_citations(
+    agent_result: AgentWorkflowExecutionResult,
     context_pack: DiscoveryContextPackBuildResult,
 ) -> None:
     expected_id = context_pack.context_pack.context_pack_id
     expected_hash = context_pack.context_pack.context_pack_hash
-    for trace in nat_result.traces:
+    for trace in agent_result.traces:
         if context_pack.context_pack_artifact_id not in trace.input_artifact_ids:
             raise ValueError(
-                f"NAT plan trace did not cite the context pack input artifact: {trace.trace_id}"
+                "agent plan trace did not cite the context pack input artifact: "
+                f"{trace.trace_id}"
             )
         if trace.telemetry.get("context_pack_id") != expected_id:
-            raise ValueError(f"NAT plan trace did not cite context_pack_id: {trace.trace_id}")
+            raise ValueError(f"agent plan trace did not cite context_pack_id: {trace.trace_id}")
         if trace.telemetry.get("context_pack_hash") != expected_hash:
-            raise ValueError(f"NAT plan trace did not cite context_pack_hash: {trace.trace_id}")
+            raise ValueError(f"agent plan trace did not cite context_pack_hash: {trace.trace_id}")
 
 
 def _hydrate_selected_idea_entries(
@@ -313,7 +328,7 @@ def _hydrate_selected_idea_entries(
     )
     if missing_from_pack:
         raise ValueError(
-            "NAT selector decision references idea IDs outside the context pack: "
+            "agent selector decision references idea IDs outside the context pack: "
             f"{missing_from_pack}"
         )
     selection = IdeaCatalog(run_dir).records_for_ids(
@@ -366,10 +381,10 @@ def _write_interactive_selection(
     )
 
 
-def _require_nat_selector_decision(run_dir: Path) -> SelectorDecision:
+def _require_agent_selector_decision(run_dir: Path, agent_runtime: str) -> SelectorDecision:
     decision = load_latest_selector_decision(run_dir)
     if decision is None:
-        raise ValueError("NAT plan workflow succeeded without a SelectorDecision")
+        raise ValueError(f"{agent_runtime} plan workflow succeeded without a SelectorDecision")
     return decision
 
 
@@ -380,7 +395,13 @@ def _validate_selected_ideas_exist(
     available = {idea.idea_id for idea in ideas}
     missing = sorted(set(decision.selected_idea_ids) - available)
     if missing:
-        raise ValueError(f"NAT selector decision references missing idea IDs: {missing}")
+        raise ValueError(f"agent selector decision references missing idea IDs: {missing}")
+
+
+def _is_legacy_nat_workflow_config(path: Path | str | None) -> bool:
+    if path is None:
+        return False
+    return "configs/discovery/nat" in Path(path).as_posix()
 
 
 def _combination_plan_path(
@@ -397,7 +418,7 @@ def _load_latest_task_packet_bundle(run_dir: Path) -> TaskPacketArtifactBundle:
     task_packet_dir = run_dir / "task_packets"
     task_packet_paths = sorted(task_packet_dir.glob("task_*.json"))
     if not task_packet_paths:
-        raise ValueError("NAT plan workflow succeeded without a CodingTaskPacket")
+        raise ValueError("agent plan workflow succeeded without a CodingTaskPacket")
     task_packet_path = max(
         task_packet_paths,
         key=lambda path: (path.stat().st_mtime_ns, path.name),
@@ -406,7 +427,7 @@ def _load_latest_task_packet_bundle(run_dir: Path) -> TaskPacketArtifactBundle:
     prompt_path = run_dir / "prompts" / f"{task_packet.prompt_id}.md"
     prompt_metadata_path = run_dir / "prompts" / f"{task_packet.prompt_id}.json"
     if not prompt_path.exists() or not prompt_metadata_path.exists():
-        raise ValueError("NAT plan workflow succeeded without prompt artifacts")
+        raise ValueError("agent plan workflow succeeded without prompt artifacts")
     return TaskPacketArtifactBundle(
         task_packet=task_packet,
         task_packet_path=task_packet_path,

@@ -1145,8 +1145,10 @@ def run_discover_plan_candidates(
         user_preference_tags=user_preference_tags,
         baseline_pack=Path(baseline_pack) if baseline_pack is not None else None,
         interactive=interactive,
-        agent_workflow_config=workflow_config,
-        agent_executor=_resolve_agent_executor_arg(agent_executor, nat_executor),
+        agent_workflow_config=workflow_config if nat_workflow_config is None else None,
+        nat_workflow_config=workflow_config if nat_workflow_config is not None else None,
+        agent_executor=agent_executor,
+        nat_executor=nat_executor,
     )
 
 

@@ -1430,7 +1430,8 @@ def run_discovery_runner(
         run_dir=output,
         selected=selected,
         journal=journal,
-        agent_executor=workflow_executor,
+        agent_executor=agent_executor,
+        nat_executor=nat_executor,
     )
     prompt_context = build_prompt_context(discovery_config, store.nodes, selected)
     runtime_sec = time.perf_counter() - start
@@ -2416,6 +2417,7 @@ def _run_agent_planning_artifacts(
     selected: list[RunnerNode],
     journal: DiscoveryJournal,
     agent_executor: AgentWorkflowExecutorProtocol | None,
+    nat_executor: AgentWorkflowExecutorProtocol | None,
 ) -> PlanningArtifactBundle:
     from .ideas import run_discover_suggest
     from .planning import run_discover_plan_candidates
@@ -2426,14 +2428,16 @@ def _run_agent_planning_artifacts(
         discovery_config_path,
         output=run_dir,
         idea_budget=idea_budget,
-        nat_executor=agent_executor,
+        agent_executor=agent_executor,
+        nat_executor=nat_executor,
     )
     journal.append(
-        "nat_ideas_written",
+        "agent_ideas_written",
         {
             "idea_count": len(suggest_result.ideas),
             "trace_path": str(suggest_result.nat_result.trace_path),
             "idea_paths": [str(path) for path in suggest_result.idea_paths],
+            "agent_runtime": suggest_result.agent_result.agent_runtime,
         },
     )
     plan_result = run_discover_plan_candidates(
@@ -2443,9 +2447,10 @@ def _run_agent_planning_artifacts(
         candidate_budget=candidate_budget,
         combine=True,
         agent_executor=agent_executor,
+        nat_executor=nat_executor,
     )
     journal.append(
-        "nat_selector_decision_written",
+        "agent_selector_decision_written",
         {
             "selector_decision_id": plan_result.selector_decision.selector_decision_id,
             "selected_idea_ids": plan_result.selector_decision.selected_idea_ids,
@@ -2466,11 +2471,12 @@ def _run_agent_planning_artifacts(
             "context_pack_artifact_id": plan_result.context_pack_artifact_id,
             "context_pack_id": plan_result.context_pack_id,
             "context_pack_hash": plan_result.context_pack_hash,
+            "agent_runtime": plan_result.agent_result.agent_runtime,
         },
     )
     if plan_result.combination_plan is not None:
         journal.append(
-            "nat_combination_plan_written",
+            "agent_combination_plan_written",
             {
                 "combination_plan_id": plan_result.combination_plan.combination_plan_id,
                 "idea_ids": plan_result.combination_plan.idea_ids,
@@ -2479,7 +2485,7 @@ def _run_agent_planning_artifacts(
         )
     if plan_result.task_packet_bundle is not None:
         journal.append(
-            "nat_task_packet_written",
+            "agent_task_packet_written",
             {
                 "task_packet_id": plan_result.task_packet_bundle.task_packet.task_packet_id,
                 "task_packet_path": str(plan_result.task_packet_bundle.task_packet_path),

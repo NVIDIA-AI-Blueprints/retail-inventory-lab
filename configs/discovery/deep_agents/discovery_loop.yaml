@@ -96,22 +96,22 @@ tools:
   select_hypotheses:
     description: Write selector decisions from explicit artifacts.
     permissions: [write_artifacts, write_selector_decisions, write_trace]
-    input_model: DeepAgentsWorkflowArtifactInput
-    output_model: DeepAgentsWorkflowArtifactOutput
+    input_model: DeepAgentsSelectorDecisionInput
+    output_model: DeepAgentsSelectorDecisionOutput
     input_artifact_kinds: [redacted_artifact_summary, idea_record]
     output_artifact_kinds: [selector_decision, agent_trace]
   write_prompt_artifact:
     description: Write seed-redacted prompt artifacts for selected ideas.
     permissions: [write_artifacts, write_prompts, write_trace]
-    input_model: DeepAgentsWorkflowArtifactInput
-    output_model: DeepAgentsWorkflowArtifactOutput
+    input_model: DeepAgentsPromptArtifactInput
+    output_model: DeepAgentsPromptArtifactOutput
     input_artifact_kinds: [selector_decision, context_pack, redacted_artifact_summary]
     output_artifact_kinds: [prompt, agent_trace]
   write_task_packet:
     description: Write CodingTaskPacket workflow artifacts from selected ideas and prompts.
     permissions: [write_artifacts, write_task_packets, write_trace]
-    input_model: DeepAgentsWorkflowArtifactInput
-    output_model: DeepAgentsWorkflowArtifactOutput
+    input_model: DeepAgentsTaskPacketInput
+    output_model: DeepAgentsTaskPacketOutput
     input_artifact_kinds: [selector_decision, context_pack, prompt]
     output_artifact_kinds: [coding_task_packet, agent_trace]
   write_review_record:
