@@ -201,8 +201,7 @@ AgentWorkflowConfigOpt = Annotated[
     typer.Option(
         "--agent-workflow-config",
         help=(
-            "Optional agent-runtime workflow YAML override. Suggest/analyze default "
-            "to Deep Agents."
+            "Optional agent-runtime workflow YAML override. Suggest/analyze default to Deep Agents."
         ),
         exists=True,
         readable=True,
@@ -1470,9 +1469,7 @@ def artifact_browser(
         str,
         typer.Option(
             "--agent-endpoint-class",
-            help=(
-                "Agent endpoint class: mock, nvidia_inference_api, nim, or openai_compatible."
-            ),
+            help=("Agent endpoint class: mock, nvidia_inference_api, nim, or openai_compatible."),
         ),
     ] = "mock",
     agent_model_profile: Annotated[
@@ -1497,8 +1494,7 @@ def artifact_browser(
     if agent_copilot:
         endpoint_class = (
             agent_endpoint_class
-            if agent_endpoint_class
-            in {"mock", "nvidia_inference_api", "nim", "openai_compatible"}
+            if agent_endpoint_class in {"mock", "nvidia_inference_api", "nim", "openai_compatible"}
             else "mock"
         )
         agent_settings = AgentCopilotSettings(

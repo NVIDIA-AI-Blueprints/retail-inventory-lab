@@ -33,7 +33,7 @@ def test_interactive_idea_selection_records_explicit_human_choice(tmp_path: Path
         _idea("idea_other", tag="centralized_mlp"),
     ]
     write_idea_records(store, ideas, hidden_seed_ids=HIDDEN_SEEDS)
-    nat_executor = MockAgentExecutor()
+    agent_executor = MockAgentExecutor()
 
     result = run_discover_plan_candidates(
         config,
@@ -43,7 +43,7 @@ def test_interactive_idea_selection_records_explicit_human_choice(tmp_path: Path
         candidate_budget=1,
         combine=False,
         interactive=True,
-        nat_executor=nat_executor,
+        agent_executor=agent_executor,
     )
 
     assert result.selector_decision.selected_idea_ids == ["idea_keep"]
@@ -141,7 +141,7 @@ def test_selector_stop_conditions_and_budgets_are_explicit(tmp_path: Path) -> No
         [_idea("idea_budget", tag="gnn_policy")],
         hidden_seed_ids=HIDDEN_SEEDS,
     )
-    nat_executor = MockAgentExecutor()
+    agent_executor = MockAgentExecutor()
 
     result = run_discover_plan_candidates(
         config,
@@ -149,7 +149,7 @@ def test_selector_stop_conditions_and_budgets_are_explicit(tmp_path: Path) -> No
         idea_budget=1,
         candidate_budget=1,
         combine=False,
-        nat_executor=nat_executor,
+        agent_executor=agent_executor,
     )
 
     assert result.selector_decision.stop_condition_status == "continue"

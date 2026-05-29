@@ -78,9 +78,7 @@ def test_plan_candidate_workflow_uses_typed_planning_tools() -> None:
 
     assert workflow.tools["select_hypotheses"].input_model == "DeepAgentsSelectorDecisionInput"
     assert workflow.tools["select_hypotheses"].output_model == "DeepAgentsSelectorDecisionOutput"
-    assert workflow.tools["write_prompt_artifact"].input_model == (
-        "DeepAgentsPromptArtifactInput"
-    )
+    assert workflow.tools["write_prompt_artifact"].input_model == ("DeepAgentsPromptArtifactInput")
     assert workflow.tools["write_prompt_artifact"].output_model == (
         "DeepAgentsPromptArtifactOutput"
     )
@@ -190,8 +188,7 @@ def test_fixture_executor_writes_native_agent_trace(tmp_path: Path) -> None:
     assert trace.redaction_status == "passed"
     assert (tmp_path / "ideas" / "index.jsonl").exists()
     payloads = [
-        json.loads(line)
-        for line in result.trace_path.read_text(encoding="utf-8").splitlines()
+        json.loads(line) for line in result.trace_path.read_text(encoding="utf-8").splitlines()
     ]
     assert payloads[0]["agent_runtime"] == "deep_agents"
     assert payloads[0]["tool_name"] == "read_redacted_artifacts"

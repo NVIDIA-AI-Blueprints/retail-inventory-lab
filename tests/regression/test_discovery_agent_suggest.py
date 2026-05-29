@@ -47,9 +47,10 @@ def test_deep_agents_suggest_fixture_writes_schema_valid_ideas_and_trace(
     assert all(trace.agent_runtime == "deep_agents" for trace in result.agent_result.traces)
     assert all(trace.model_name for trace in result.agent_result.traces)
     assert all(trace.model_profile == "hypothesis_agent" for trace in result.agent_result.traces)
-    assert {
-        trace.tool_name for trace in result.agent_result.traces
-    } == {"read_redacted_artifacts", "write_idea_record"}
+    assert {trace.tool_name for trace in result.agent_result.traces} == {
+        "read_redacted_artifacts",
+        "write_idea_record",
+    }
     trace_payload = json.dumps(
         [trace.model_dump(mode="json") for trace in result.agent_result.traces],
         sort_keys=True,
@@ -221,9 +222,7 @@ class DeepAgentsSuggestFixtureExecutor:
             ]
         fixture_tool_calls: list[dict[str, Any]]
         if self.mode == "missing_write_trace":
-            fixture_tool_calls = [
-                {"tool_name": "read_redacted_artifacts", "payload": read_payload}
-            ]
+            fixture_tool_calls = [{"tool_name": "read_redacted_artifacts", "payload": read_payload}]
         elif self.mode == "undeclared_tool":
             fixture_tool_calls = [{"tool_name": "shell", "payload": idea_payload}]
         else:

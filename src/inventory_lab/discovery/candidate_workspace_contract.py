@@ -12,9 +12,7 @@ from collections.abc import Mapping, Sequence
 
 CANDIDATE_WORKSPACE_CONTRACT_NAME = "candidate_workspace_contract"
 CANDIDATE_WORKSPACE_CONTRACT_VERSION = "candidate_workspace_contract.v1"
-CANDIDATE_WORKSPACE_CONTRACT_OWNER = (
-    "src/inventory_lab/discovery/candidate_workspace_contract.py"
-)
+CANDIDATE_WORKSPACE_CONTRACT_OWNER = "src/inventory_lab/discovery/candidate_workspace_contract.py"
 
 CANDIDATE_MODULE_PATH = "candidate.py"
 CANDIDATE_METADATA_PATH = "candidate_metadata.json"

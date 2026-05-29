@@ -134,7 +134,7 @@ def test_discover_baseline_writes_reproducible_redacted_pack(tmp_path: Path) -> 
         "source": "discovery.target.primary_metric",
     }
     assert pack.constraints["simulator_source_of_truth"] is True
-    assert pack.constraints["nat_required"] is False
+    assert pack.constraints["external_agent_orchestrator_required"] is False
     assert pack.evaluation_budget["gate"] == "baseline_smoke"
     assert pack.evaluation_budget["num_envs"] == 2
     assert pack.evaluation_budget["episode_horizon"] == 2
@@ -153,7 +153,7 @@ def test_discover_baseline_writes_reproducible_redacted_pack(tmp_path: Path) -> 
     assert "trivial_no_order_summary" in pack.artifact_paths
     assert pack.gate_results[0].status == "passed"
     assert pack.commands[0]["name"] == "discover-baseline"
-    assert pack.commands[0]["nat"] == "disabled"
+    assert pack.commands[0]["agent_runtime"] == "not_required"
 
     assert first.pack.resolved_config_hash == second.pack.resolved_config_hash
     assert first.pack.baseline_policy_hash == second.pack.baseline_policy_hash

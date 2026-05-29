@@ -388,7 +388,7 @@ def _baseline_constraints(config: DiscoveryConfig) -> dict[str, Any]:
         "simulator_source_of_truth": True,
         "no_simulator_semantic_changes": True,
         "no_reward_cost_kpi_redefinition": True,
-        "nat_required": False,
+        "external_agent_orchestrator_required": False,
         "candidate_action_shape": config.candidate.action_shape,
         "allowed_mutation_surface": config.candidate.mutation_scope,
         "candidate_visible_seed_splits": config.seeds.candidate_visible_splits,
@@ -432,7 +432,7 @@ def _command_record(
         "argv": argv,
         "cwd": str(Path.cwd()),
         "gate": gate.name,
-        "nat": "disabled",
+        "agent_runtime": "not_required",
     }
 
 

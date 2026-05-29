@@ -1324,7 +1324,6 @@ def run_discovery_runner(
     mutation_engine: CandidateMutationEngine | None = None,
     evaluate_fn: EvaluateCandidateFn = run_discover_evaluate,
     agent_executor: AgentWorkflowExecutorProtocol | None = None,
-    nat_executor: AgentWorkflowExecutorProtocol | None = None,
 ) -> DiscoveryRunnerResult:
     """Run a resumable candidate loop with optional local concurrency.
 
@@ -1339,13 +1338,6 @@ def run_discovery_runner(
     """
     if max_workers <= 0:
         raise ValueError("max_workers must be positive")
-    executors_conflict = (
-        agent_executor is not None
-        and nat_executor is not None
-        and agent_executor is not nat_executor
-    )
-    if executors_conflict:
-        raise ValueError("agent_executor and nat_executor must refer to the same executor")
     start = time.perf_counter()
     discovery_config = load_discovery_config(discovery_config_path)
     automation_policy = _resolve_automation_policy(
@@ -1435,7 +1427,6 @@ def run_discovery_runner(
         selected=selected,
         journal=journal,
         agent_executor=agent_executor,
-        nat_executor=nat_executor,
     )
     prompt_context = build_prompt_context(discovery_config, store.nodes, selected)
     runtime_sec = time.perf_counter() - start
@@ -1569,7 +1560,6 @@ def run_discovery_runner(
     analysis_result = run_discover_analyze(
         output,
         agent_executor=agent_executor,
-        nat_executor=nat_executor,
     )
     analysis_artifacts = {
         "analysis_summary_path": str(analysis_result.summary_path),
@@ -2425,7 +2415,6 @@ def _run_agent_planning_artifacts(
     selected: list[RunnerNode],
     journal: DiscoveryJournal,
     agent_executor: AgentWorkflowExecutorProtocol | None,
-    nat_executor: AgentWorkflowExecutorProtocol | None,
 ) -> PlanningArtifactBundle:
     from .ideas import run_discover_suggest
     from .planning import run_discover_plan_candidates
@@ -2437,7 +2426,6 @@ def _run_agent_planning_artifacts(
         output=run_dir,
         idea_budget=idea_budget,
         agent_executor=agent_executor,
-        nat_executor=nat_executor,
     )
     journal.append(
         "agent_ideas_written",
@@ -2455,7 +2443,6 @@ def _run_agent_planning_artifacts(
         candidate_budget=candidate_budget,
         combine=True,
         agent_executor=agent_executor,
-        nat_executor=nat_executor,
     )
     journal.append(
         "agent_selector_decision_written",
@@ -4217,9 +4204,8 @@ def _agent_candidate_provenance_artifacts_complete(
         run_dir,
         provenance.candidate_workspace_output_summary_path,
     )
-    return (
-        output_summary_path is not None
-        and provenance.output_summary_hash == _hash_text_or_file(str(output_summary_path))
+    return output_summary_path is not None and provenance.output_summary_hash == _hash_text_or_file(
+        str(output_summary_path)
     )
 
 

@@ -18,10 +18,10 @@ from inventory_lab.config.discovery import DeepAgentsToolConfig
 
 from .artifacts import DiscoveryArtifactStore
 from .models import (
+    AgentRedactionStatus,
     AgentTraceRecord,
     DiscoveryContextPack,
     DiscoveryEvidencePack,
-    NatRedactionStatus,
 )
 
 DeepAgentsToolPermission = Literal[
@@ -138,7 +138,7 @@ class DeepAgentsRedactedArtifactsOutput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     artifact_summaries: list[dict[str, Any]]
-    redaction_status: NatRedactionStatus = "passed"
+    redaction_status: AgentRedactionStatus = "passed"
 
 
 class DeepAgentsWorkflowArtifactInput(DeepAgentsToolInputBase):
@@ -190,7 +190,7 @@ class DeepAgentsWorkflowArtifactOutput(BaseModel):
     relative_path: str
     artifact_hash: str
     output_artifact_ids: list[str]
-    redaction_status: NatRedactionStatus = "passed"
+    redaction_status: AgentRedactionStatus = "passed"
 
 
 class DeepAgentsSelectorDecisionInput(DeepAgentsToolInputBase):
@@ -235,7 +235,7 @@ class DeepAgentsSelectorDecisionOutput(BaseModel):
     selector_decision_id: str
     selector_decision_path: str
     output_artifact_ids: list[str]
-    redaction_status: NatRedactionStatus = "passed"
+    redaction_status: AgentRedactionStatus = "passed"
 
 
 class DeepAgentsPromptArtifactInput(DeepAgentsToolInputBase):
@@ -270,7 +270,7 @@ class DeepAgentsPromptArtifactOutput(BaseModel):
     prompt_path: str
     prompt_metadata_path: str
     output_artifact_ids: list[str]
-    redaction_status: NatRedactionStatus = "passed"
+    redaction_status: AgentRedactionStatus = "passed"
 
 
 class DeepAgentsTaskPacketInput(DeepAgentsPromptArtifactInput):
@@ -299,7 +299,7 @@ class DeepAgentsTaskPacketOutput(BaseModel):
     prompt_hash: str
     task_packet_path: str
     output_artifact_ids: list[str]
-    redaction_status: NatRedactionStatus = "passed"
+    redaction_status: AgentRedactionStatus = "passed"
 
 
 class DeepAgentsIdeaProposal(BaseModel):
@@ -405,7 +405,7 @@ class DeepAgentsWriteIdeaRecordOutput(BaseModel):
 
     idea_ids: list[str]
     output_artifact_ids: list[str]
-    redaction_status: NatRedactionStatus = "passed"
+    redaction_status: AgentRedactionStatus = "passed"
 
 
 class DeepAgentsAnalysisReportInput(DeepAgentsToolInputBase):
@@ -421,7 +421,7 @@ class DeepAgentsAnalysisReportOutput(BaseModel):
 
     analysis_report_id: str
     output_artifact_ids: list[str]
-    redaction_status: NatRedactionStatus = "passed"
+    redaction_status: AgentRedactionStatus = "passed"
 
 
 class DeepAgentsTraceWriteInput(DeepAgentsToolInputBase):
@@ -438,7 +438,7 @@ class DeepAgentsTraceWriteOutput(BaseModel):
     trace_id: str
     trace_path: str
     output_artifact_ids: list[str]
-    redaction_status: NatRedactionStatus = "passed"
+    redaction_status: AgentRedactionStatus = "passed"
 
 
 @dataclass(frozen=True)
@@ -1015,7 +1015,7 @@ def create_agent_trace_record(
     prompt_hash: str,
     response_hash: str,
     tool_payload: Mapping[str, Any],
-    redaction_status: NatRedactionStatus = "passed",
+    redaction_status: AgentRedactionStatus = "passed",
     telemetry: Mapping[str, Any] | None = None,
 ) -> AgentTraceRecord:
     """Create a native Deep Agents trace record with stable hashes."""
@@ -1096,9 +1096,7 @@ def _bind_analysis_tool(context: DeepAgentsToolContext) -> Callable[..., dict[st
 
 def _bind_selector_tool(context: DeepAgentsToolContext) -> Callable[..., dict[str, Any]]:
     def _tool(**kwargs: Any) -> dict[str, Any]:
-        return write_deep_agents_selector_decision(kwargs, context=context).model_dump(
-            mode="json"
-        )
+        return write_deep_agents_selector_decision(kwargs, context=context).model_dump(mode="json")
 
     return _tool
 

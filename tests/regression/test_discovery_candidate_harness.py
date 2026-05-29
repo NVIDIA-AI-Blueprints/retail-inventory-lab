@@ -44,13 +44,17 @@ class FakeDeepAgentsImplementRunner(DeepAgentsCandidateRunner):
     def run(self, request: DeepAgentsCandidateRunRequest) -> DeepAgentsCandidateRunResult:
         self.request = request
         self.calls.append(request)
-        output_files = dict(self.custom_output_files) if self.custom_output_files is not None else {
-            "candidate.py": self.candidate_source,
-            "candidate_metadata.json": (
-                json.dumps(self.candidate_metadata, indent=2, sort_keys=True) + "\n"
-            ),
-            "notes.md": "fake Deep Agents implementation\n",
-        }
+        output_files = (
+            dict(self.custom_output_files)
+            if self.custom_output_files is not None
+            else {
+                "candidate.py": self.candidate_source,
+                "candidate_metadata.json": (
+                    json.dumps(self.candidate_metadata, indent=2, sort_keys=True) + "\n"
+                ),
+                "notes.md": "fake Deep Agents implementation\n",
+            }
+        )
         return DeepAgentsCandidateRunResult(
             output_files=output_files,
             session_events=self.session_events,
@@ -85,7 +89,7 @@ def test_deep_agents_candidate_harness_default_handoff_end_to_end(
         repo_root=tmp_path,
     )
 
-    assert result.nat_result is None
+    assert result.agent_result is None
     assert result.candidate_harness_result.run_record.status == "succeeded"
     assert result.candidate_harness_result.run_record.candidate_harness_runtime == "deep_agents"
     assert result.candidate_harness_result.output_summary is not None
@@ -108,9 +112,7 @@ def test_deep_agents_candidate_harness_default_handoff_end_to_end(
     handoff = json.loads(result.handoff_path.read_text(encoding="utf-8"))
     assert handoff["candidate_harness"]["runtime"] == "deep_agents"
     assert handoff["candidate_harness"]["virtual_workspace"] is True
-    assert handoff["candidate_harness"]["filesystem_tool_access"] == (
-        "built_in_filesystem_only"
-    )
+    assert handoff["candidate_harness"]["filesystem_tool_access"] == ("built_in_filesystem_only")
     assert ".cursor/skills" not in json.dumps(handoff, sort_keys=True)
     assert runner.request is not None
     assert sorted(runner.request.virtual_input_files) == [

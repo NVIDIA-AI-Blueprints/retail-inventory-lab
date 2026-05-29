@@ -65,11 +65,6 @@ class DiscoverySuggestResult:
     index_path: Path
     agent_result: AgentWorkflowExecutionResult
 
-    @property
-    def nat_result(self) -> AgentWorkflowExecutionResult:
-        """Compatibility accessor for older tests and callers."""
-        return self.agent_result
-
 
 @dataclass(frozen=True)
 class IdeaCatalogEntry:
@@ -180,8 +175,6 @@ def run_discover_suggest(
     user_preference_tags: Sequence[str] = (),
     agent_workflow_config: Path | None = None,
     agent_executor: AgentWorkflowExecutorProtocol | None = None,
-    nat_workflow_config: Path | None = None,
-    nat_executor: AgentWorkflowExecutorProtocol | None = None,
 ) -> DiscoverySuggestResult:
     """Run the configured agent workflow and read schema-valid idea artifacts."""
     if idea_budget <= 0:
@@ -189,18 +182,10 @@ def run_discover_suggest(
 
     discovery_config = load_discovery_config(discovery_config_path)
     hidden_seed_ids = load_seed_bundle(discovery_config.seeds.promotion).seed_ids
-    executors_conflict = (
-        agent_executor is not None
-        and nat_executor is not None
-        and agent_executor is not nat_executor
+    executor = agent_executor or DeepAgentsWorkflowExecutor()
+    workflow_config = resolve_agent_workflow_config_path(agent_workflow_config) or Path(
+        "configs/discovery/deep_agents/suggest.yaml"
     )
-    if executors_conflict:
-        raise ValueError("agent_executor and nat_executor must refer to the same executor")
-    executor = agent_executor or nat_executor or DeepAgentsWorkflowExecutor()
-    workflow_config = resolve_agent_workflow_config_path(
-        agent_workflow_config,
-        nat_workflow_config,
-    ) or Path("configs/discovery/deep_agents/suggest.yaml")
     agent_result = _run_agent_for_suggest(
         discovery_config_path=discovery_config_path,
         output=output,
@@ -246,20 +231,6 @@ def collect_agent_suggest_result(
     )
 
 
-def collect_nat_suggest_result(
-    *,
-    output: Path,
-    nat_result: AgentWorkflowExecutionResult,
-    idea_budget: int,
-) -> DiscoverySuggestResult:
-    """Compatibility wrapper for suggest result collection."""
-    return collect_agent_suggest_result(
-        output=output,
-        agent_result=nat_result,
-        idea_budget=idea_budget,
-    )
-
-
 def _build_agent_suggest_input_artifacts(
     *,
     discovery_config_path: Path,
@@ -277,20 +248,6 @@ def _build_agent_suggest_input_artifacts(
         )
     )
     return [_artifact_id_for_run_dir(path, output) for path in artifacts]
-
-
-def _build_nat_suggest_input_artifacts(
-    *,
-    discovery_config_path: Path,
-    output: Path,
-    baseline_pack: Path | None,
-) -> list[str]:
-    """Compatibility wrapper for suggest input artifact IDs."""
-    return _build_agent_suggest_input_artifacts(
-        discovery_config_path=discovery_config_path,
-        output=output,
-        baseline_pack=baseline_pack,
-    )
 
 
 def _discovery_config_artifact_for_suggest(

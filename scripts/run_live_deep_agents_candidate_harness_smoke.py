@@ -332,9 +332,7 @@ def _status_payload(
         "task_packet_id": _TASK_PACKET_ID,
         "run_dir": str(run_dir),
         "manifest_path": None if result.manifest_path is None else str(result.manifest_path),
-        "run_record_path": None
-        if result.run_record_path is None
-        else str(result.run_record_path),
+        "run_record_path": None if result.run_record_path is None else str(result.run_record_path),
         "output_summary_path": None
         if result.output_summary_path is None
         else str(result.output_summary_path),

@@ -572,8 +572,7 @@ def test_deep_agents_preflight_blocks_missing_local_prerequisites(tmp_path: Path
     assert readiness.launch_ready is False
     assert "required_credentials_missing" in failed_preflights["required_credentials"]
     assert (
-        "agent_model_credentials_missing"
-        in failed_preflights["required_agent_model_credentials"]
+        "agent_model_credentials_missing" in failed_preflights["required_agent_model_credentials"]
     )
 
 

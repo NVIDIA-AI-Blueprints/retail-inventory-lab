@@ -77,11 +77,8 @@ def test_candidate_workspace_prompt_rejects_forbidden_legacy_cases() -> None:
     prompt = _complete_prompt()
 
     assert missing_candidate_workspace_prompt_contract_tokens(prompt) == []
-    assert (
-        CANDIDATE_TASK_PACKET_PATH
-        in missing_candidate_workspace_prompt_contract_tokens(
-            prompt.replace(f"`{CANDIDATE_TASK_PACKET_PATH}`", "`task.json`")
-        )
+    assert CANDIDATE_TASK_PACKET_PATH in missing_candidate_workspace_prompt_contract_tokens(
+        prompt.replace(f"`{CANDIDATE_TASK_PACKET_PATH}`", "`task.json`")
     )
     permissive = prompt.replace(
         "Do not use .cpu(), .numpy(), .item(), tolist(),",
@@ -99,8 +96,7 @@ def test_candidate_workspace_prompt_rejects_forbidden_legacy_cases() -> None:
 
 def test_candidate_workspace_prompt_rejects_candidate_invisible_paths() -> None:
     forbidden = forbidden_candidate_workspace_prompt_path_references(
-        _complete_prompt()
-        + "\nRead context/context_pack.json, ideas/idea_001.json, "
+        _complete_prompt() + "\nRead context/context_pack.json, ideas/idea_001.json, "
         "candidate_evidence/candidate_001.json, artifacts/discovery/run, and "
         ".cursor/skills/gpu-hot-path-review/SKILL.md."
     )

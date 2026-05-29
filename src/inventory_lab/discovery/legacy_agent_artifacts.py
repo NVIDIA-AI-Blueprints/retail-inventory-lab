@@ -139,14 +139,10 @@ def _normalize_legacy_candidate_harness_artifact(payload: Mapping[str, Any]) -> 
             "opencode_session_output_reference"
         )
     if "opencode_session_output_hash" in normalized:
-        normalized["candidate_session_output_hash"] = normalized.pop(
-            "opencode_session_output_hash"
-        )
+        normalized["candidate_session_output_hash"] = normalized.pop("opencode_session_output_hash")
     output_summary = normalized.get("output_summary")
     if isinstance(output_summary, Mapping):
-        normalized["output_summary"] = _normalize_legacy_candidate_harness_artifact(
-            output_summary
-        )
+        normalized["output_summary"] = _normalize_legacy_candidate_harness_artifact(output_summary)
     return normalized
 
 

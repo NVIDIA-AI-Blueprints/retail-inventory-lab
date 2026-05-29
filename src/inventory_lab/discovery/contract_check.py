@@ -688,8 +688,7 @@ def _check_raw_runtime_hot_path_budget(
                 field="gates.runtime_gpu_hot_path",
                 producer=_safe_path(config_path),
                 consumer=(
-                    "prompt/task-packet/Deep Agents runtime-neutral candidate "
-                    "hot-path contract"
+                    "prompt/task-packet/Deep Agents runtime-neutral candidate hot-path contract"
                 ),
                 owner="Runtime hot-path discovery config",
                 owning_contract=_RUNTIME_HOT_PATH_CONTRACT,
@@ -1222,9 +1221,7 @@ def _check_prompt_contract_tokens(
                 severity="error",
                 field="CANDIDATE_WORKSPACE_PROMPT_REQUIRED_TOKENS",
                 producer="src/inventory_lab/discovery/prompts.py render_coding_prompt",
-                consumer=(
-                    "runtime-neutral candidate harness prelaunch prompt validator"
-                ),
+                consumer=("runtime-neutral candidate harness prelaunch prompt validator"),
                 owner="Candidate workspace prompt token contract",
                 owning_contract=_CANDIDATE_PROMPT_TOKENS_CONTRACT,
                 path_or_command="render_coding_prompt",
@@ -1716,9 +1713,7 @@ def _check_deep_agents_foundation(
                     )
                 )
     workflow_config_paths = [
-        path
-        for path in config_paths
-        if path.name not in {"permissions.yaml", "backends.yaml"}
+        path for path in config_paths if path.name not in {"permissions.yaml", "backends.yaml"}
     ]
     for path in workflow_config_paths:
         try:

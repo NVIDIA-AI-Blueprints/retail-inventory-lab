@@ -263,14 +263,14 @@ def test_combination_rejects_disallowed_or_conflicting_mutation_surface() -> Non
 def test_discover_suggest_and_plan_candidates_write_planning_artifacts(tmp_path: Path) -> None:
     config = _discovery_config(tmp_path)
     run_dir = tmp_path / "planning_cli_run"
-    nat_executor = MockAgentExecutor()
+    agent_executor = MockAgentExecutor()
 
     suggest = run_discover_suggest(
         config,
         output=run_dir,
         idea_budget=3,
         user_preference_tags=["gnn_policy"],
-        nat_executor=nat_executor,
+        agent_executor=agent_executor,
     )
 
     assert len(suggest.ideas) == 3
@@ -287,7 +287,7 @@ def test_discover_suggest_and_plan_candidates_write_planning_artifacts(tmp_path:
         candidate_budget=2,
         combine=True,
         user_preference_tags=["gnn_policy"],
-        nat_executor=nat_executor,
+        agent_executor=agent_executor,
     )
 
     assert plan.selector_decision_path.exists()

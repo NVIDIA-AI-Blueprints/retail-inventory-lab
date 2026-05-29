@@ -182,7 +182,7 @@ class AnalysisEvidenceMemory:
                     "analysis_evidence_pack_hash_mismatch",
                     "failed_redaction_audit",
                     "budget_report_gap",
-                    "raw_history_artifacts_as_nat_input",
+                    "raw_history_artifacts_as_agent_input",
                 ],
                 required_downstream_citation_fields=["evidence_pack_hash"],
             ).model_dump(mode="json"),

@@ -333,9 +333,7 @@ class DeepAgentsWorkflowExecutor:
             run_dir=run_dir,
             hidden_seed_ids=hidden_seed_ids,
         )
-        result = graph.invoke(
-            {"messages": [{"role": "user", "content": proposed_command_or_task}]}
-        )
+        result = graph.invoke({"messages": [{"role": "user", "content": proposed_command_or_task}]})
         if not isinstance(result, Mapping):
             raise DeepAgentsWorkflowExecutionError(
                 "Deep Agents graph returned a non-mapping result"
@@ -660,9 +658,7 @@ def _validate_output_artifacts(
             )
         context_ref = task_packet.context_pack_ref
         context_hash = context_ref.get("context_pack_hash") if context_ref else None
-        context_artifact_id = (
-            context_ref.get("context_pack_artifact_id") if context_ref else None
-        )
+        context_artifact_id = context_ref.get("context_pack_artifact_id") if context_ref else None
         if not context_hash or not context_artifact_id:
             raise DeepAgentsWorkflowExecutionError(
                 "Deep Agents plan workflow omitted context pack hash citation"

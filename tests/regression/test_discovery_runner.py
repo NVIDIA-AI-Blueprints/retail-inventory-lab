@@ -1995,9 +1995,7 @@ def _write_ts1_nn_candidate_artifacts(
     )
     store_path = run_dir / "candidate_store.json"
     existing = (
-        json.loads(store_path.read_text(encoding="utf-8"))
-        if append and store_path.exists()
-        else []
+        json.loads(store_path.read_text(encoding="utf-8")) if append and store_path.exists() else []
     )
     existing.append(
         {
@@ -2038,8 +2036,7 @@ def _write_agent_candidate_harness_fixture(
     for path in (manifest_path, run_record_path, output_summary_path, review_path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
-            json.dumps({"schema_version": 1, "artifact_id": path.stem}, sort_keys=True)
-            + "\n",
+            json.dumps({"schema_version": 1, "artifact_id": path.stem}, sort_keys=True) + "\n",
             encoding="utf-8",
         )
     return CandidateImplementationProvenance(

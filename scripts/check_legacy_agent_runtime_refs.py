@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -10,12 +11,15 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 LEGACY_TOKENS = (
     "NAT",
     "OpenCode",
+    "nat_",
     "opencode",
     "nvidia-nat",
     "nat-workflow",
     "NatTraceRecord",
     "OpenCodeRunRecord",
 )
+
+LEGACY_PATTERNS = (("nat", re.compile(r"(?<![A-Za-z0-9])nat(?![A-Za-z0-9])")),)
 
 SCAN_ROOTS = (
     "pyproject.toml",
@@ -30,9 +34,7 @@ SCAN_ROOTS = (
     "PLAN.md",
 )
 
-ALLOWED_PREFIXES = (
-    "docs/",
-)
+ALLOWED_PREFIXES = ("docs/",)
 
 ALLOWED_PATHS = {
     "README.md",
@@ -88,6 +90,7 @@ def main() -> int:
         text = path.read_text(encoding="utf-8", errors="replace")
         for line_number, line in enumerate(text.splitlines(), start=1):
             matches = [token for token in LEGACY_TOKENS if token in line]
+            matches.extend(label for label, pattern in LEGACY_PATTERNS if pattern.search(line))
             if not matches:
                 continue
             if _allowed(relative):

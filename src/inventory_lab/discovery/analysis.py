@@ -155,11 +155,6 @@ class DiscoveryAnalysisResult:
     agent_result: AgentWorkflowExecutionResult | None = None
 
     @property
-    def nat_result(self) -> AgentWorkflowExecutionResult | None:
-        """Compatibility accessor for older tests and callers."""
-        return self.agent_result
-
-    @property
     def analysis_report_paths(self) -> list[Path]:
         return [result.analysis_report_path for result in self.candidate_results]
 
@@ -212,8 +207,6 @@ def run_discover_analyze(
     human_notes: str | None = None,
     agent_workflow_config: Path | None = None,
     agent_executor: AgentWorkflowExecutorProtocol | None = None,
-    nat_workflow_config: Path | None = None,
-    nat_executor: AgentWorkflowExecutorProtocol | None = None,
 ) -> DiscoveryAnalysisResult:
     """Run mandatory agent analysis and load schema-valid output artifacts.
 
@@ -233,18 +226,10 @@ def run_discover_analyze(
         selected_nodes=selected_nodes,
         hidden_seed_ids=hidden_seed_ids,
     )
-    executors_conflict = (
-        agent_executor is not None
-        and nat_executor is not None
-        and agent_executor is not nat_executor
+    executor = agent_executor or DeepAgentsWorkflowExecutor()
+    workflow_config = resolve_agent_workflow_config_path(agent_workflow_config) or Path(
+        "configs/discovery/deep_agents/analyze.yaml"
     )
-    if executors_conflict:
-        raise ValueError("agent_executor and nat_executor must refer to the same executor")
-    executor = agent_executor or nat_executor or DeepAgentsWorkflowExecutor()
-    workflow_config = resolve_agent_workflow_config_path(
-        agent_workflow_config,
-        nat_workflow_config,
-    ) or Path("configs/discovery/deep_agents/analyze.yaml")
     trace_output_artifact_id = "agent_trace"
     output_artifact_ids = [
         "analysis/latest",
@@ -2135,22 +2120,6 @@ def collect_agent_analysis_result(
     )
 
 
-def collect_nat_analysis_result(
-    run_dir: Path,
-    *,
-    selected_nodes: list[RunnerNode],
-    nat_result: AgentWorkflowExecutionResult,
-    analysis_evidence: AnalysisEvidencePackBuildResult | None = None,
-) -> DiscoveryAnalysisResult:
-    """Compatibility wrapper for analysis result collection."""
-    return collect_agent_analysis_result(
-        run_dir,
-        selected_nodes=selected_nodes,
-        agent_result=nat_result,
-        analysis_evidence=analysis_evidence,
-    )
-
-
 def _analysis_selection(
     run_dir: Path,
     *,
@@ -2259,14 +2228,6 @@ def _validate_agent_analysis_evidence_citations(
             )
 
 
-def _validate_nat_analysis_evidence_citations(
-    nat_result: AgentWorkflowExecutionResult,
-    analysis_evidence: AnalysisEvidencePackBuildResult,
-) -> None:
-    """Compatibility wrapper for trace citation validation."""
-    _validate_agent_analysis_evidence_citations(nat_result, analysis_evidence)
-
-
 def _merge_agent_analysis_results(
     agent_results: list[AgentWorkflowExecutionResult],
 ) -> AgentWorkflowExecutionResult:
@@ -2282,13 +2243,6 @@ def _merge_agent_analysis_results(
         trace_path=agent_results[-1].trace_path,
         agent_runtime=first.agent_runtime,
     )
-
-
-def _merge_nat_analysis_results(
-    nat_results: list[AgentWorkflowExecutionResult],
-) -> AgentWorkflowExecutionResult:
-    """Compatibility wrapper for merged analysis workflow results."""
-    return _merge_agent_analysis_results(nat_results)
 
 
 def _select_nodes(
@@ -3588,7 +3542,6 @@ def _iter_string_values(value: Any) -> Iterable[str]:
 __all__ = [
     "DiscoveryAnalysisCandidateResult",
     "DiscoveryAnalysisResult",
-    "collect_nat_analysis_result",
     "generate_final_findings_report",
     "run_discover_analyze",
 ]

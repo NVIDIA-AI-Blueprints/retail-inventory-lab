@@ -56,11 +56,6 @@ class DiscoveryPlanCandidatesResult:
     context_pack_hash: str | None = None
     context_pack_budget_report: dict[str, Any] | None = None
 
-    @property
-    def nat_result(self) -> AgentWorkflowExecutionResult:
-        """Compatibility accessor for older tests and callers."""
-        return self.agent_result
-
 
 def run_discover_plan_candidates(
     discovery_config_path: Path,
@@ -75,8 +70,6 @@ def run_discover_plan_candidates(
     interactive: bool = False,
     agent_workflow_config: Path | None = None,
     agent_executor: AgentWorkflowExecutorProtocol | None = None,
-    nat_workflow_config: Path | None = None,
-    nat_executor: AgentWorkflowExecutorProtocol | None = None,
 ) -> DiscoveryPlanCandidatesResult:
     """Run the agent workflow and read selector, prompt, and task-packet artifacts."""
     if idea_budget <= 0 or candidate_budget <= 0:
@@ -106,18 +99,10 @@ def run_discover_plan_candidates(
         hidden_seed_ids=hidden_seed_ids,
     )
     input_artifact_ids = _input_artifact_ids(context_pack)
-    executors_conflict = (
-        agent_executor is not None
-        and nat_executor is not None
-        and agent_executor is not nat_executor
+    executor = agent_executor or DeepAgentsWorkflowExecutor()
+    workflow_config = resolve_agent_workflow_config_path(agent_workflow_config) or Path(
+        "configs/discovery/deep_agents/plan_candidates.yaml"
     )
-    if executors_conflict:
-        raise ValueError("agent_executor and nat_executor must refer to the same executor")
-    executor = agent_executor or nat_executor or DeepAgentsWorkflowExecutor()
-    workflow_config = resolve_agent_workflow_config_path(
-        agent_workflow_config,
-        nat_workflow_config,
-    ) or Path("configs/discovery/deep_agents/plan_candidates.yaml")
     agent_result = executor.run(
         workflow_config,
         run_dir=run_dir,
@@ -291,8 +276,7 @@ def _validate_agent_context_pack_citations(
     for trace in agent_result.traces:
         if context_pack.context_pack_artifact_id not in trace.input_artifact_ids:
             raise ValueError(
-                "agent plan trace did not cite the context pack input artifact: "
-                f"{trace.trace_id}"
+                f"agent plan trace did not cite the context pack input artifact: {trace.trace_id}"
             )
         if trace.telemetry.get("context_pack_id") != expected_id:
             raise ValueError(f"agent plan trace did not cite context_pack_id: {trace.trace_id}")

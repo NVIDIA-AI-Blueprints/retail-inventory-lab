@@ -2267,7 +2267,7 @@ def _failure_domain_label(category: str, domains: Mapping[str, int]) -> str:
     normalized = category.lower()
     if any(token in normalized for token in ("scheduler", "queue", "worker", "dispatch")):
         return "scheduler"
-    if any(token in normalized for token in ("agent", "nat", "model", "llm", "tool")):
+    if any(token in normalized for token in ("agent", "model", "llm", "tool")):
         return "agent workflow"
     if "artifact" in normalized or "write" in normalized:
         return "artifact I/O"

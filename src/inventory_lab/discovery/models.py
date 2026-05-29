@@ -129,17 +129,9 @@ EvidenceSectionType = Literal[
 ReviewRecordStatus = Literal["accepted", "rejected", "blocked", "needs_human_review"]
 GateResultStatus = Literal["passed", "failed", "skipped", "blocked"]
 SolutionStatus = CandidateStatus
-NatEndpointClass = Literal[
-    "disabled",
-    "nvidia_inference_api",
-    "nim",
-    "openai_compatible",
-    "nat",
-]
-NatTraceStatus = Literal["disabled", "fallback", "planned", "succeeded", "failed"]
-NatRedactionStatus = Literal["passed", "failed", "not_scanned"]
 AgentRuntimeName = Literal["deep_agents"]
 AgentTraceStatus = Literal["disabled", "fallback", "planned", "succeeded", "failed"]
+AgentRedactionStatus = Literal["passed", "failed", "not_scanned"]
 AgentTraceCompatibility = Literal["native_deep_agents"]
 CandidateHarnessRuntime = Literal["legacy_agent", "deep_agents"]
 CodingAgentProfile = Literal[
@@ -1920,7 +1912,7 @@ class CandidateHarnessManifest(BaseModel):
     workspace_path: str
     timeout_sec: int
     command_template_hash: str
-    redaction_status: NatRedactionStatus
+    redaction_status: AgentRedactionStatus
     required_outputs: dict[str, str]
     allowed_output_paths: list[str]
     output_hashes: dict[str, str] = Field(default_factory=dict)
@@ -1971,9 +1963,7 @@ class CandidateHarnessManifest(BaseModel):
         if not self.validation_intent:
             raise ValueError("validation_intent must not be empty")
 
-        missing = sorted(
-            set(CANDIDATE_WORKSPACE_REQUIRED_OUTPUT_KEYS) - set(self.required_outputs)
-        )
+        missing = sorted(set(CANDIDATE_WORKSPACE_REQUIRED_OUTPUT_KEYS) - set(self.required_outputs))
         if missing:
             raise ValueError(f"required_outputs missing keys: {missing}")
         allowed = set(self.allowed_output_paths)
@@ -2006,7 +1996,7 @@ class CandidateWorkspaceOutputSummary(BaseModel):
     workspace_path: str
     timeout_sec: int
     command_template_hash: str
-    redaction_status: NatRedactionStatus
+    redaction_status: AgentRedactionStatus
     candidate_module_path: str
     candidate_metadata_path: str
     run_log_path: str
@@ -2090,7 +2080,7 @@ class CandidateHarnessRunRecord(BaseModel):
     workspace_path: str
     timeout_sec: int
     command_template_hash: str
-    redaction_status: NatRedactionStatus
+    redaction_status: AgentRedactionStatus
     status: CandidateHarnessRunStatus
     started_at: str
     completed_at: str
@@ -2226,9 +2216,7 @@ def _candidate_harness_profile(
     if runtime == "legacy_agent":
         if value in SUPPORTED_CODING_AGENT_PROFILES:
             return value
-        raise ValueError(
-            f"{record_name} require a supported runtime-neutral coding profile"
-        )
+        raise ValueError(f"{record_name} require a supported runtime-neutral coding profile")
     raise ValueError(
         f"{record_name} require coding_agent_profile={RUNTIME_NEUTRAL_CODING_PROFILE!r}"
     )
@@ -2554,7 +2542,7 @@ class AgentTraceRecord(BaseModel):
     prompt_hash: str
     response_hash: str
     tool_call_hash: str
-    redaction_status: NatRedactionStatus
+    redaction_status: AgentRedactionStatus
     tool_calls: list[dict[str, Any]] = Field(default_factory=list)
     telemetry: dict[str, Any] = Field(default_factory=dict)
     runtime_compatibility: AgentTraceCompatibility = "native_deep_agents"
@@ -2811,6 +2799,7 @@ class ChampionPromotionArtifact(BaseModel):
 
 
 __all__ = [
+    "AgentRedactionStatus",
     "AgentRuntimeName",
     "AgentTraceCompatibility",
     "AgentTraceRecord",
@@ -2876,9 +2865,6 @@ __all__ = [
     "IdeaRecord",
     "IdeaStatus",
     "MDPDeclaration",
-    "NatEndpointClass",
-    "NatRedactionStatus",
-    "NatTraceStatus",
     "PreHandoffValidationReport",
     "PromotionEvidenceNode",
     "PromotionFinding",

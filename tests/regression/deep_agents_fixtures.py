@@ -77,10 +77,14 @@ class MockAgentExecutor:
                 inputs.get("idea_ids") or [entry.idea_id for entry in context_pack.idea_catalog]
             )
             selected_ids = requested[: int(inputs.get("idea_budget", 2))]
-            ideas = IdeaCatalog(run_dir).records_for_ids(
-                selected_ids,
-                max_items=max(1, len(selected_ids)),
-            ).ideas
+            ideas = (
+                IdeaCatalog(run_dir)
+                .records_for_ids(
+                    selected_ids,
+                    max_items=max(1, len(selected_ids)),
+                )
+                .ideas
+            )
             user_preferences: dict[str, Any] = {
                 "prefer_tags": inputs.get("user_preference_tags", [])
             }

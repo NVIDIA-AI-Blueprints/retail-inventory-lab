@@ -1311,7 +1311,7 @@ def _failure_domain(category: str) -> str:
     normalized = category.lower()
     if any(token in normalized for token in ("scheduler", "queue", "worker", "dispatch")):
         return "scheduler"
-    if any(token in normalized for token in ("agent", "nat", "model", "llm", "tool")):
+    if any(token in normalized for token in ("agent", "model", "llm", "tool")):
         return "agent_workflow"
     if "artifact" in normalized or "write" in normalized:
         return "artifact_io"

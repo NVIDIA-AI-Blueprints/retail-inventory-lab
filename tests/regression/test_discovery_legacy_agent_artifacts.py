@@ -91,11 +91,12 @@ def test_historical_opencode_provenance_aliases_parse(tmp_path: Path) -> None:
 
     assert "opencode_job_manifest_path" not in normalized
     assert normalized["candidate_harness_manifest_path"].startswith("opencode/jobs/")
-    assert provenance.candidate_harness_manifest_path == (
-        legacy_payload["opencode_job_manifest_path"]
+    assert (
+        provenance.candidate_harness_manifest_path == (legacy_payload["opencode_job_manifest_path"])
     )
-    assert provenance.candidate_workspace_output_summary_path == (
-        legacy_payload["output_summary_path"]
+    assert (
+        provenance.candidate_workspace_output_summary_path
+        == (legacy_payload["output_summary_path"])
     )
 
 

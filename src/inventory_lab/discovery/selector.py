@@ -1221,9 +1221,8 @@ def _ts2_agent_candidate_provenance_artifacts_complete(
         if provenance.candidate_workspace_output_summary_path
         else None
     )
-    return (
-        output_summary_path is not None
-        and provenance.output_summary_hash == _hash_text_or_file(str(output_summary_path))
+    return output_summary_path is not None and provenance.output_summary_hash == _hash_text_or_file(
+        str(output_summary_path)
     )
 
 

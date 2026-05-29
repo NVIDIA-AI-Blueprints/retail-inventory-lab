@@ -47,19 +47,10 @@ class AgentWorkflowExecutorProtocol(Protocol):
 
 def resolve_agent_workflow_config_path(
     agent_workflow_config: Path | str | None,
-    legacy_nat_workflow_config: Path | str | None,
 ) -> Path | None:
-    """Resolve workflow-config arguments while preserving old call-site shape."""
+    """Resolve the runtime-neutral workflow-config argument."""
 
-    agent_path = Path(agent_workflow_config) if agent_workflow_config is not None else None
-    nat_path = (
-        Path(legacy_nat_workflow_config) if legacy_nat_workflow_config is not None else None
-    )
-    if agent_path is not None and nat_path is not None and agent_path != nat_path:
-        raise ValueError(
-            "agent workflow config aliases must point to the same workflow path"
-        )
-    return agent_path or nat_path
+    return Path(agent_workflow_config) if agent_workflow_config is not None else None
 
 
 __all__ = [

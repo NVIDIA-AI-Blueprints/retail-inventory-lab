@@ -143,11 +143,6 @@ class ChampionPromotionResult:
     artifact: ChampionPromotionArtifact
     agent_result: AgentWorkflowExecutionResult | None = None
 
-    @property
-    def nat_result(self) -> AgentWorkflowExecutionResult | None:
-        """Compatibility accessor for older tests and callers."""
-        return self.agent_result
-
 
 class PromotionArtifactPreflightError(ValueError):
     """Raised when promotion agent input artifacts fail typed preflight."""
@@ -186,8 +181,6 @@ def build_champion_promotion_package(
     risks: list[str] | None = None,
     agent_workflow_config: Path | None = None,
     agent_executor: AgentWorkflowExecutorProtocol | None = None,
-    nat_workflow_config: Path | None = None,
-    nat_executor: AgentWorkflowExecutorProtocol | None = None,
 ) -> ChampionPromotionResult:
     """Run mandatory agent promotion drafting and load output artifacts.
 
@@ -232,18 +225,10 @@ def build_champion_promotion_package(
     )
     input_artifact_ids = [artifact.artifact_id for artifact in input_artifact_refs]
     draft_artifact_id = _promotion_draft_artifact_id(candidate_node_id)
-    executors_conflict = (
-        agent_executor is not None
-        and nat_executor is not None
-        and agent_executor is not nat_executor
+    executor = agent_executor or DeepAgentsWorkflowExecutor()
+    workflow_config = resolve_agent_workflow_config_path(agent_workflow_config) or Path(
+        "configs/discovery/deep_agents/promote.yaml"
     )
-    if executors_conflict:
-        raise ValueError("agent_executor and nat_executor must refer to the same executor")
-    executor = agent_executor or nat_executor or DeepAgentsWorkflowExecutor()
-    workflow_config = resolve_agent_workflow_config_path(
-        agent_workflow_config,
-        nat_workflow_config,
-    ) or Path("configs/discovery/deep_agents/promote.yaml")
     trace_output_artifact_id = "agent_trace"
     agent_result = executor.run(
         workflow_config,
@@ -644,9 +629,7 @@ def _promotion_input_artifact_specs(
     )
     record = _load_candidate_record(candidate.candidate_record_path)
     if record is not None and record.implementation_provenance is not None:
-        specs.extend(
-            _candidate_harness_promotion_artifact_specs(record)
-        )
+        specs.extend(_candidate_harness_promotion_artifact_specs(record))
     analysis_dir = run_dir / "analysis" / candidate_node_id
     if analysis_dir.exists():
         specs.extend(

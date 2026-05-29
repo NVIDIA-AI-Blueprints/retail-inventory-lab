@@ -342,7 +342,7 @@ def test_promotion_package_blocks_missing_trivial_policy_comparison(
     }
 
 
-def test_promotion_package_reconstructs_status_when_nat_contradicts_gates(
+def test_promotion_package_reconstructs_status_when_agent_contradicts_gates(
     tmp_path: Path,
 ) -> None:
     run_dir, candidate_id = _promotion_run(
@@ -494,7 +494,7 @@ def test_promotion_package_requires_run_summary_for_hidden_seed_redaction(
     }
 
 
-def test_promotion_final_reconstructed_artifact_rejects_nat_seed_leak(
+def test_promotion_final_reconstructed_artifact_rejects_agent_seed_leak(
     tmp_path: Path,
 ) -> None:
     run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
@@ -531,7 +531,7 @@ def test_promotion_final_reconstructed_artifact_rejects_nat_seed_leak(
         )
 
 
-def test_promotion_nat_input_artifacts_are_readable_files(tmp_path: Path) -> None:
+def test_promotion_agent_input_artifacts_are_readable_files(tmp_path: Path) -> None:
     run_dir, candidate_id = _promotion_run(tmp_path, held_out=True)
     candidate_eval_dir = run_dir / "evaluations" / candidate_id
 
@@ -763,7 +763,7 @@ def test_promotion_review_selector_fails_closed_when_no_candidate_is_eligible(
         select_promotion_review_candidate(run_dir)
 
 
-def test_promotion_preflight_reports_missing_analysis_before_nat(
+def test_promotion_preflight_reports_missing_analysis_before_agent(
     tmp_path: Path,
 ) -> None:
     run_dir, candidate_id = _promotion_run(

@@ -175,7 +175,7 @@ def test_discover_analyze_live_single_report_executor_records_each_candidate(
     assert summary["analyzed_candidate_ids"] == ["candidate_one", "candidate_two"]
 
 
-def test_discover_analyze_overrides_contradictory_nat_prose_with_score_status(
+def test_discover_analyze_overrides_contradictory_agent_prose_with_score_status(
     tmp_path: Path,
 ) -> None:
     run_dir = _analysis_run(tmp_path)
@@ -308,16 +308,16 @@ def test_discover_analyze_deep_agents_fixture_writes_reports_solution_memory_and
     )
 
 
-def test_deep_agents_analysis_fixture_has_contract_parity_with_legacy_nat_fixture(
+def test_deep_agents_analysis_fixture_matches_agent_fixture_contract(
     tmp_path: Path,
 ) -> None:
-    nat_base = tmp_path / "nat"
+    agent_base = tmp_path / "agent"
     deep_base = tmp_path / "deep"
-    nat_base.mkdir()
+    agent_base.mkdir()
     deep_base.mkdir()
-    nat_dir = _analysis_run(nat_base)
+    agent_dir = _analysis_run(agent_base)
     deep_dir = _analysis_run(deep_base)
-    for run_dir in (nat_dir, deep_dir):
+    for run_dir in (agent_dir, deep_dir):
         _write_candidate_attempt(
             run_dir,
             "candidate_parity",
@@ -326,8 +326,8 @@ def test_deep_agents_analysis_fixture_has_contract_parity_with_legacy_nat_fixtur
             review_status="accepted",
         )
 
-    nat = run_discover_analyze(
-        nat_dir,
+    agent = run_discover_analyze(
+        agent_dir,
         candidate_ids=["candidate_parity"],
         agent_executor=MockAgentExecutor(),
     )
@@ -337,7 +337,7 @@ def test_deep_agents_analysis_fixture_has_contract_parity_with_legacy_nat_fixtur
         agent_executor=DeepAgentsAnalysisFixtureExecutor(),
     )
 
-    nat_report = nat.candidate_results[0].report
+    agent_report = agent.candidate_results[0].report
     deep_report = deep.candidate_results[0].report
     for field in (
         "candidate_status",
@@ -345,12 +345,12 @@ def test_deep_agents_analysis_fixture_has_contract_parity_with_legacy_nat_fixtur
         "kpi_movement",
         "credible_scientific_improvement",
     ):
-        assert getattr(nat_report, field) == getattr(deep_report, field)
-    assert nat_report.input_review_hash
+        assert getattr(agent_report, field) == getattr(deep_report, field)
+    assert agent_report.input_review_hash
     assert deep_report.input_review_hash
-    assert nat_report.candidate_record_hash
+    assert agent_report.candidate_record_hash
     assert deep_report.candidate_record_hash
-    assert nat.solution_database.index_path.exists()
+    assert agent.solution_database.index_path.exists()
     assert deep.solution_database.index_path.exists()
 
 
@@ -426,18 +426,14 @@ class DeepAgentsAnalysisFixtureExecutor:
             analysis_report["prose_summary"] = "Deep Agents prose api_key=sk-abcdefghijklmnop"
         write_payload = {
             "input_artifacts": [artifact],
-            "output_artifact_ids": [
-                item for item in output_artifact_ids if item != "agent_trace"
-            ],
+            "output_artifact_ids": [item for item in output_artifact_ids if item != "agent_trace"],
             "hidden_seed_ids_redacted": True,
             "analysis_report": analysis_report,
         }
         if self.mode == "missing_analysis_report":
             write_payload.pop("analysis_report")
         if self.mode == "missing_write_trace":
-            fixture_tool_calls = [
-                {"tool_name": "read_redacted_artifacts", "payload": read_payload}
-            ]
+            fixture_tool_calls = [{"tool_name": "read_redacted_artifacts", "payload": read_payload}]
         elif self.mode == "undeclared_tool":
             fixture_tool_calls = [{"tool_name": "shell", "payload": write_payload}]
         else:
@@ -708,9 +704,7 @@ def test_final_findings_report_cites_agent_trace_and_candidate_harness_artifacts
 
     source_kinds = {ref.kind for ref in result.report.source_artifact_refs}
     assert "agent_trace" in source_kinds
-    candidate = next(
-        item for item in result.report.candidates if item.node_id == "candidate_nn_00"
-    )
+    candidate = next(item for item in result.report.candidates if item.node_id == "candidate_nn_00")
     artifact_kinds = {ref.kind for ref in candidate.artifact_refs}
     assert {
         "candidate_harness_manifest",
@@ -1089,8 +1083,7 @@ def _attach_candidate_harness_provenance(run_dir: Path, node_id: str) -> None:
     for path in (manifest_path, run_record_path, output_summary_path, review_path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
-            json.dumps({"schema_version": 1, "artifact_id": path.stem}, sort_keys=True)
-            + "\n",
+            json.dumps({"schema_version": 1, "artifact_id": path.stem}, sort_keys=True) + "\n",
             encoding="utf-8",
         )
     record_path = run_dir / "evaluations" / node_id / "candidate_record.json"

@@ -74,8 +74,7 @@ def apply_structured_output_strategy(
     if profile.structured_output_strategy == "json_schema":
         return model.with_structured_output(schema, method="json_schema")
     raise ValueError(
-        "unsupported Deep Agents structured output strategy: "
-        f"{profile.structured_output_strategy}"
+        f"unsupported Deep Agents structured output strategy: {profile.structured_output_strategy}"
     )
 
 

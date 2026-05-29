@@ -145,9 +145,7 @@ def test_deep_agents_harness_redacts_hidden_seed_from_session(tmp_path: Path) ->
 
     assert result.run_record.status == "succeeded"
     assert result.accepted_artifact_dir is not None
-    session_text = (
-        result.accepted_artifact_dir / CANDIDATE_SESSION_OUTPUT_PATH
-    ).read_text()
+    session_text = (result.accepted_artifact_dir / CANDIDATE_SESSION_OUTPUT_PATH).read_text()
     assert "999991" not in session_text
     assert "[REDACTED_HIDDEN_PROMOTION_SEED]" in session_text
 
@@ -329,8 +327,7 @@ def test_deep_agents_harness_rejects_missing_runtime_hot_path_contract(
 
     result = run_deep_agents_candidate_harness(
         task_packet=task_packet,
-        prompt_text=_prompt_text()
-        + " runtime_gpu_hot_path max_act_time_ratio act_timing_warmup "
+        prompt_text=_prompt_text() + " runtime_gpu_hot_path max_act_time_ratio act_timing_warmup "
         "act_timing_repeats runtime_sync_policy cuda_event cpu_runtime_diagnostic "
         "gpu_synchronization_evidence CPU timing is diagnostic only",
         hidden_seed_ids=[],

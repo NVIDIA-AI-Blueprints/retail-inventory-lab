@@ -53,11 +53,6 @@ class DiscoveryImplementCandidateResult:
     handoff_path: Path
     agent_result: Any | None = None
 
-    @property
-    def nat_result(self) -> Any | None:
-        """Compatibility accessor for older tests and callers."""
-        return self.agent_result
-
 
 def run_discover_implement_candidate(
     discovery_config_path: Path,
@@ -68,8 +63,7 @@ def run_discover_implement_candidate(
     legacy_review_compatibility: bool = False,
     gate_execution_mode: GateExecutionMode | None = None,
     cascade: bool | None = None,
-    nat_workflow_config: Path | None = None,
-    nat_executor: Any | None = None,
+    agent_workflow_config: Path | None = None,
     deep_agents_runtime_config: DeepAgentsCandidateHarnessConfig | None = None,
     deep_agents_runner: DeepAgentsCandidateRunner | None = None,
     repo_root: Path | None = None,
@@ -85,9 +79,7 @@ def run_discover_implement_candidate(
     prompt_text = prompt_path.read_text(encoding="utf-8")
     _validate_prompt_artifact_contract(prompt_text, prompt_path, task_packet_model)
 
-    if nat_executor is not None:
-        raise ValueError("custom candidate implementation executors are no longer supported")
-    workflow_config_path = nat_workflow_config or DEFAULT_DEEP_AGENTS_CANDIDATE_WORKFLOW_CONFIG
+    workflow_config_path = agent_workflow_config or DEFAULT_DEEP_AGENTS_CANDIDATE_WORKFLOW_CONFIG
     runtime_config = deep_agents_runtime_config or DeepAgentsCandidateHarnessConfig(
         workflow_config_path=workflow_config_path
     )

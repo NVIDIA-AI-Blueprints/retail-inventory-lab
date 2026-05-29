@@ -61,6 +61,7 @@ from .deep_agents_runner import (
     DeepAgentsGraphCandidateRunner,
 )
 from .models import (
+    AgentRedactionStatus,
     CandidateHarnessManifest,
     CandidateHarnessRunRecord,
     CandidateHarnessRunStatus,
@@ -70,7 +71,6 @@ from .models import (
     CodingTaskPacket,
     ContractDiagnostic,
     FailureCategory,
-    NatRedactionStatus,
     RuntimeHotPathContract,
     Ts1NeuralImplementationContract,
     contract_diagnostic,
@@ -162,7 +162,7 @@ class DeepAgentsCandidateHarnessError(ValueError):
         category: FailureCategory,
         reason: str,
         status: CandidateHarnessRunStatus = "rejected",
-        redaction_status: NatRedactionStatus = "passed",
+        redaction_status: AgentRedactionStatus = "passed",
         exit_code: int | None = None,
         timeout_exceeded: bool = False,
     ) -> None:
@@ -469,9 +469,7 @@ def _validate_runtime_config(config: DeepAgentsCandidateHarnessConfig) -> None:
         from .deep_agents_graphs import load_deep_agents_workflow_config
 
         workflow = load_deep_agents_workflow_config(config.workflow_config_path)
-        permissions = load_deep_agents_permissions_config(
-            workflow.permissions_config
-        )
+        permissions = load_deep_agents_permissions_config(workflow.permissions_config)
         assert_candidate_implementation_profile_isolated(permissions)
     except Exception as exc:
         raise DeepAgentsCandidateHarnessError(
@@ -671,8 +669,7 @@ def _validate_task_packet_workspace_output_contract(
         raise DeepAgentsCandidateHarnessError(
             category="static_check_failed",
             reason=(
-                "Candidate module path must be a workspace-root file, "
-                f"got {required_candidate!r}"
+                f"Candidate module path must be a workspace-root file, got {required_candidate!r}"
             ),
         )
     if required_metadata != CANDIDATE_METADATA_PATH:
@@ -1143,9 +1140,7 @@ def _apply_pending_implementation_provenance(
     )
     metadata_payload["implementation_provenance"] = provenance.model_dump(mode="json")
     updated = dict(output_files)
-    updated[CANDIDATE_METADATA_PATH] = (
-        json.dumps(metadata_payload, indent=2, sort_keys=True) + "\n"
-    )
+    updated[CANDIDATE_METADATA_PATH] = json.dumps(metadata_payload, indent=2, sort_keys=True) + "\n"
     updated[CANDIDATE_MODULE_PATH] = _candidate_source_with_metadata_assignment(
         output_files[CANDIDATE_MODULE_PATH],
         metadata_payload,
@@ -1269,7 +1264,7 @@ def _run_record(
     manifest: CandidateHarnessManifest,
     started_at: str,
     status: CandidateHarnessRunStatus,
-    redaction_status: NatRedactionStatus,
+    redaction_status: AgentRedactionStatus,
     output_summary: CandidateWorkspaceOutputSummary | None,
     run_result: DeepAgentsCandidateRunResult | None,
     session_text: str,
@@ -1766,8 +1761,7 @@ def _assert_source_tree_unchanged(
     raise DeepAgentsCandidateHarnessError(
         category="forbidden_side_effect",
         reason=(
-            "Deep Agents candidate harness changed repo files outside workspace/run_dir: "
-            f"{details}"
+            f"Deep Agents candidate harness changed repo files outside workspace/run_dir: {details}"
         ),
     )
 

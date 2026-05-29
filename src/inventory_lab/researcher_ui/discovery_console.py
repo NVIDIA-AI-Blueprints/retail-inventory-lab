@@ -157,9 +157,7 @@ class TrainableCheckpointWorkflowArtifact(BaseModel):
 _DEFAULT_WORKFLOW_CONFIGS: dict[CommandKind, Path] = {
     "discover-suggest": Path("configs/discovery/deep_agents/suggest.yaml"),
     "discover-plan-candidates": Path("configs/discovery/deep_agents/plan_candidates.yaml"),
-    "discover-implement-candidate": Path(
-        "configs/discovery/deep_agents/implement_candidate.yaml"
-    ),
+    "discover-implement-candidate": Path("configs/discovery/deep_agents/implement_candidate.yaml"),
     "discover-run": Path("configs/discovery/deep_agents/discovery_loop.yaml"),
     "discover-analyze": Path("configs/discovery/deep_agents/analyze.yaml"),
     "discover-promote": Path("configs/discovery/deep_agents/promote.yaml"),
@@ -3096,9 +3094,7 @@ def _preflight_required_credentials(
     )
 
 
-def _preflight_agent_model_credentials(
-    meta: CommandMeta, context: StepContext
-) -> PreflightCheck:
+def _preflight_agent_model_credentials(meta: CommandMeta, context: StepContext) -> PreflightCheck:
     findings: list[CheckFinding] = []
     if not context.environment.get("inf_key"):
         findings.append(
