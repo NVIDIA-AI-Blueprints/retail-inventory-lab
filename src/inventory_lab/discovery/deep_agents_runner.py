@@ -45,6 +45,17 @@ from .seed_visibility import find_seed_id_leaks
 class DeepAgentsWorkflowExecutionError(RuntimeError):
     """Raised when a Deep Agents workflow fails validation or execution."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        classification_impact: str = "blocked_artifact_contract",
+        category: str = "artifact_contract",
+    ) -> None:
+        self.classification_impact = classification_impact
+        self.category = category
+        super().__init__(message)
+
 
 @dataclass(frozen=True)
 class DeepAgentsCandidateRunRequest:
@@ -211,19 +222,24 @@ class DeepAgentsWorkflowExecutor:
                 workflow_input=workflow_input,
             )
         else:
-            traces = self._run_model_workflow(
-                workflow_path=workflow_path,
-                run_dir=run_dir,
-                workflow=workflow,
-                permissions=permissions,
-                backends=backends,
-                context=context,
-                input_artifact_ids=input_artifact_ids,
-                output_artifact_ids=output_artifact_ids,
-                proposed_command_or_task=proposed_command_or_task,
-                hidden_seed_ids=hidden_seed_ids or [],
-                workflow_input=workflow_input or {},
-            )
+            try:
+                traces = self._run_model_workflow(
+                    workflow_path=workflow_path,
+                    run_dir=run_dir,
+                    workflow=workflow,
+                    permissions=permissions,
+                    backends=backends,
+                    context=context,
+                    input_artifact_ids=input_artifact_ids,
+                    output_artifact_ids=output_artifact_ids,
+                    proposed_command_or_task=proposed_command_or_task,
+                    hidden_seed_ids=hidden_seed_ids or [],
+                    workflow_input=workflow_input or {},
+                )
+            except DeepAgentsWorkflowExecutionError:
+                raise
+            except Exception as exc:
+                raise _classified_deep_agents_execution_error(exc) from exc
         _validate_deep_agents_result(
             workflow,
             traces,
@@ -526,6 +542,36 @@ def _validate_deep_agents_result(
         output_artifact_ids=output_artifact_ids,
         hidden_seed_ids=hidden_seed_ids,
     )
+
+
+def _classified_deep_agents_execution_error(exc: Exception) -> DeepAgentsWorkflowExecutionError:
+    message = f"Deep Agents workflow execution failed: {type(exc).__name__}: {exc}"
+    category = _deep_agents_exception_category(exc)
+    if category in {"deep_agents_runtime", "model_credentials"}:
+        return DeepAgentsWorkflowExecutionError(
+            message,
+            classification_impact="blocked_environment",
+            category=category,
+        )
+    return DeepAgentsWorkflowExecutionError(message)
+
+
+def _deep_agents_exception_category(exc: Exception) -> str:
+    if isinstance(exc, (ImportError, ModuleNotFoundError)):
+        return "deep_agents_runtime"
+    text = f"{type(exc).__name__}: {exc}".lower()
+    if (
+        "required model credential environment variable is unset" in text
+        or "credential environment variable" in text
+        or "missing model credential" in text
+        or "model credential" in text
+        or "missing api key" in text
+        or "api key is missing" in text
+    ):
+        return "model_credentials"
+    if "deepagents" in text or "deep agents runtime" in text:
+        return "deep_agents_runtime"
+    return "artifact_contract"
 
 
 def _model_only_trace(traces: list[AgentTraceRecord]) -> bool:

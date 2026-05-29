@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from inventory_lab.discovery import contract_check
+from inventory_lab.discovery import contract_check, deep_agents_runner
 from inventory_lab.discovery.candidate_workspace_contract import (
     CANDIDATE_MODULE_PATH,
     candidate_artifact_output_dir,
@@ -24,6 +24,10 @@ from inventory_lab.discovery.contract_check import (
     report_to_human,
     report_to_json,
     run_discovery_contract_check,
+)
+from inventory_lab.discovery.deep_agents_runner import (
+    DeepAgentsWorkflowExecutionError,
+    DeepAgentsWorkflowExecutor,
 )
 from inventory_lab.run import run_discover_plan_candidates
 from tests.regression.test_discovery_deep_agents_config import _PlanningFixtureExecutor
@@ -163,6 +167,86 @@ def test_malformed_deep_agents_trace_produces_diagnostic(tmp_path: Path) -> None
 
     assert "DEEP_AGENTS_TRACE_MALFORMED" in _codes(report)
     assert report_exit_code(report) == 1
+
+
+def test_missing_deep_agents_runtime_package_classifies_blocked_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        contract_check,
+        "_missing_deep_agents_runtime_packages",
+        lambda: ["deepagents"],
+    )
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG)
+
+    diagnostic = next(
+        item for item in report.diagnostics if item.code == "DEEP_AGENTS_RUNTIME_MISSING"
+    )
+    assert diagnostic.classification_impact == "blocked_environment"
+    assert diagnostic.missing_or_invalid_field == "python_packages"
+    assert report_exit_code(report) == 1
+
+
+def test_missing_deep_agents_model_credentials_classifies_blocked_environment(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    def _missing_credential(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("required model credential environment variable is unset: inf_key")
+
+    monkeypatch.setattr(deep_agents_runner, "build_deep_agent_graph", _missing_credential)
+
+    with pytest.raises(DeepAgentsWorkflowExecutionError) as exc_info:
+        DeepAgentsWorkflowExecutor().run(
+            REPO_ROOT / "configs" / "discovery" / "deep_agents" / "analyze.yaml",
+            run_dir=tmp_path,
+            input_artifact_ids=["analysis_evidence/analysis_evidence_pack.json"],
+            output_artifact_ids=["analysis_report", "agent_trace"],
+            proposed_command_or_task="discover-analyze",
+            hidden_seed_ids=[999_991],
+        )
+
+    assert exc_info.value.classification_impact == "blocked_environment"
+    assert exc_info.value.category == "model_credentials"
+
+
+def test_historical_legacy_nat_trace_reader_is_explicit_boundary(tmp_path: Path) -> None:
+    from inventory_lab.discovery.legacy_agent_artifacts import read_legacy_nat_trace_records
+
+    trace_path = tmp_path / "nat_trace.jsonl"
+    trace_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "trace_id": "nat_trace_task_001",
+                "agent_role": "implementation_planner",
+                "model_profile": "openai/openai/gpt-5.5",
+                "endpoint_class": "nat",
+                "workflow_config_path": "configs/discovery/nat/implement_candidate.yaml",
+                "function_name": "prepare_opencode_job_manifest",
+                "input_artifact_ids": ["task_packets/task_001.json"],
+                "output_artifact_ids": ["opencode/jobs/opencode_job_task_001.json"],
+                "proposed_command_or_task": "discover-implement-candidate",
+                "permissions": ["read_artifacts", "write_opencode_manifests"],
+                "status": "succeeded",
+                "timestamp": "2026-05-20T00:00:00+00:00",
+                "prompt_hash": "prompt-hash",
+                "response_hash": "response-hash",
+                "redaction_status": "passed",
+                "telemetry": {"tokens": 128},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    records = read_legacy_nat_trace_records(trace_path)
+
+    assert len(records) == 1
+    assert records[0].trace_id == "nat_trace_task_001"
+    assert records[0].function_name == "prepare_opencode_job_manifest"
+    assert records[0].status == "succeeded"
 
 
 def test_planning_artifact_context_hash_missing_produces_diagnostic(tmp_path: Path) -> None:

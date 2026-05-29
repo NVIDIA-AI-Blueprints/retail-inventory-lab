@@ -1124,7 +1124,7 @@ def _preferred_implementation_mechanism(
             if mechanism in NEURAL_IMPLEMENTATION_MECHANISMS:
                 return mechanism
         raise ValueError(
-            f"{representation} requires opencode_candidate, trainable_module, "
+            f"{representation} requires agent_candidate, trainable_module, "
             "or trained_checkpoint implementation mechanism"
         )
     for mechanism in discovery_config.candidate.implementation_mechanisms:

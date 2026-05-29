@@ -1401,6 +1401,7 @@ def test_nn_study_progress_counts_only_completed_neural_artifacts(tmp_path: Path
             ],
             "implementation_mechanisms": [
                 "builtin_policy",
+                "agent_candidate",
                 "trainable_module",
                 "trained_checkpoint",
                 "action_scale_probe",
@@ -1422,7 +1423,17 @@ def test_nn_study_progress_counts_only_completed_neural_artifacts(tmp_path: Path
             implementation_mechanism="trainable_module",
             status="passed",
         )
-        for idx in range(10)
+        for idx in range(5)
+    ] + [
+        _write_progress_node(
+            run_dir,
+            sequence=idx,
+            representation="centralized_mlp",
+            source_kind="agent_candidate",
+            implementation_mechanism="agent_candidate",
+            status="passed",
+        )
+        for idx in range(5, 10)
     ]
     smoke = _write_progress_node(
         run_dir,
@@ -1470,7 +1481,11 @@ def test_nn_study_progress_counts_only_completed_neural_artifacts(tmp_path: Path
     assert len(completed_evidence) == 10
     assert all(item.has_configured_baseline_comparison for item in completed_evidence)
     assert all(item.has_trivial_policy_comparison for item in completed_evidence)
-    assert all(item.checkpoint_hash for item in completed_evidence)
+    assert all(
+        item.checkpoint_hash
+        for item in completed_evidence
+        if item.implementation_mechanism == "trainable_module"
+    )
     assert all(item.terminal_ts1_outcome for item in completed_evidence)
 
     by_id = {item.node_id: item for item in progress.candidates}
@@ -1481,6 +1496,49 @@ def test_nn_study_progress_counts_only_completed_neural_artifacts(tmp_path: Path
     assert by_id[failed_training.node_id].attempted_candidate is True
     assert by_id[failed_training.node_id].failure_category == "nan_or_inf"
     assert "training_failure" in by_id[failed_training.node_id].training_artifact_paths
+
+
+def test_nn_study_progress_requires_agent_candidate_harness_provenance(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(
+        tmp_path,
+        scenario="test_structure_1",
+        experiment="configs/experiments/ts1_experiment.yaml",
+        action_shape="(B, 375)",
+        candidate={
+            "family": "direct_policy",
+            "representations": ["centralized_mlp"],
+            "policy_search_representations": ["centralized_mlp"],
+            "implementation_mechanisms": ["agent_candidate"],
+            "action_formats": ["raw_representation"],
+            "action_shape": "(B, 375)",
+            "allowed_imports": ["torch"],
+            "mutation_scope": ["candidate_policy"],
+        },
+    )
+    discovery_config = load_discovery_config(config)
+    run_dir = tmp_path / "agent_candidate_progress"
+    node = _write_progress_node(
+        run_dir,
+        sequence=0,
+        representation="centralized_mlp",
+        source_kind="agent_candidate",
+        implementation_mechanism="agent_candidate",
+        status="passed",
+    )
+    record_path = Path(node.candidate_record_path or "")
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    record["implementation_provenance"] = None
+    record_path.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
+
+    progress = build_nn_study_progress(discovery_config, [node], run_dir=run_dir)
+
+    candidate = progress.candidates[0]
+    assert candidate.count_status == "non_counting"
+    assert candidate.reason == "agent_candidate_missing_accepted_implementation_provenance"
+    assert candidate.diagnostics
+    assert candidate.diagnostics[0].classification_impact == "blocked_artifact_contract"
 
 
 def test_search_controller_stops_from_persisted_nn_target_artifacts(tmp_path: Path) -> None:
@@ -1644,7 +1702,7 @@ def test_ts2_pass_through_runs_selected_candidates_and_persists_manifest(
             "family": "direct_policy",
             "representations": ["centralized_mlp"],
             "policy_search_representations": ["centralized_mlp"],
-            "implementation_mechanisms": ["opencode_candidate"],
+            "implementation_mechanisms": ["agent_candidate"],
             "action_formats": ["raw_representation"],
             "action_shape": "(B, 375)",
             "allowed_imports": ["torch"],
@@ -1653,6 +1711,7 @@ def test_ts2_pass_through_runs_selected_candidates_and_persists_manifest(
     )
     run_dir = tmp_path / "ts1_run"
     _write_ts1_nn_candidate_artifacts(run_dir, node_id="candidate_a")
+    _write_ts1_nn_candidate_artifacts(run_dir, node_id="candidate_b", append=True)
     evaluator = _TS2PassThroughFakeEvaluator()
 
     manifest = run_ts2_pass_through(
@@ -1662,20 +1721,24 @@ def test_ts2_pass_through_runs_selected_candidates_and_persists_manifest(
         evaluate_fn=evaluator,
     )
 
-    assert evaluator.calls == [str(run_dir / "candidates" / "candidate_a.py")]
-    assert evaluator.gate_names == [TS2_PASS_THROUGH_GATE_NAME]
-    assert evaluator.gate_execution_modes == ["single_gate"]
+    assert evaluator.calls == [
+        str(run_dir / "candidates" / "candidate_a.py"),
+        str(run_dir / "candidates" / "candidate_b.py"),
+    ]
+    assert evaluator.gate_names == [TS2_PASS_THROUGH_GATE_NAME, TS2_PASS_THROUGH_GATE_NAME]
+    assert evaluator.gate_execution_modes == ["single_gate", "single_gate"]
     assert manifest.counts == {
-        "total": 1,
-        "selected_by_resolver": 1,
+        "total": 2,
+        "selected_by_resolver": 2,
         "resolver_excluded": 0,
-        "passed": 1,
+        "passed": 2,
         "failed": 0,
         "excluded": 0,
     }
     assert manifest.gate_target["scenario"] == TS2_PASS_THROUGH_SCENARIO
     assert manifest.gate_action_shape == TS2_PASS_THROUGH_ACTION_SHAPE
-    result = manifest.candidate_results[0]
+    assert len(manifest.candidate_results) == 2
+    result = next(item for item in manifest.candidate_results if item.node_id == "candidate_a")
     assert result.status == "passed"
     assert result.ts2_score_path == f"{TS2_PASS_THROUGH_OUTPUT_DIR}/candidate_a/score.json"
     assert result.ts2_gate_artifact_path == (
@@ -1698,7 +1761,7 @@ def test_ts2_pass_through_runs_selected_candidates_and_persists_manifest(
         TS2_PASS_THROUGH_MANIFEST_PATH
     )
     summary = json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))
-    assert summary["ts2_pass_through"]["counts"]["passed"] == 1
+    assert summary["ts2_pass_through"]["counts"]["passed"] == 2
     _assert_no_hidden_seed_leaks(summary)
 
 
@@ -1714,7 +1777,7 @@ def test_ts2_pass_through_records_typed_gate_exclusion_without_evaluator(
             "family": "direct_policy",
             "representations": ["centralized_mlp"],
             "policy_search_representations": ["centralized_mlp"],
-            "implementation_mechanisms": ["opencode_candidate"],
+            "implementation_mechanisms": ["agent_candidate"],
             "action_formats": ["raw_representation"],
             "action_shape": "(B, 375)",
             "allowed_imports": ["torch"],
@@ -1778,7 +1841,7 @@ def test_ts2_pass_through_rejects_hidden_seed_leaks_before_writing_results(
             "family": "direct_policy",
             "representations": ["centralized_mlp"],
             "policy_search_representations": ["centralized_mlp"],
-            "implementation_mechanisms": ["opencode_candidate"],
+            "implementation_mechanisms": ["agent_candidate"],
             "action_formats": ["raw_representation"],
             "action_shape": "(B, 375)",
             "allowed_imports": ["torch"],
@@ -1879,7 +1942,12 @@ class _TS2PassThroughFakeEvaluator:
         )
 
 
-def _write_ts1_nn_candidate_artifacts(run_dir: Path, *, node_id: str) -> None:
+def _write_ts1_nn_candidate_artifacts(
+    run_dir: Path,
+    *,
+    node_id: str,
+    append: bool = False,
+) -> None:
     candidate_path = run_dir / "candidates" / f"{node_id}.py"
     score_path = run_dir / "evaluations" / node_id / "score.json"
     record_path = run_dir / "evaluations" / node_id / "candidate_record.json"
@@ -1913,7 +1981,10 @@ def _write_ts1_nn_candidate_artifacts(run_dir: Path, *, node_id: str) -> None:
             )
         ],
     )
-    record = _nn_candidate_record(candidate_id=score.candidate_id)
+    record = _nn_candidate_record(
+        candidate_id=score.candidate_id,
+        implementation_provenance=_write_agent_candidate_harness_fixture(run_dir, node_id),
+    )
     score_path.write_text(
         json.dumps(score.model_dump(mode="json"), sort_keys=True),
         encoding="utf-8",
@@ -1922,45 +1993,92 @@ def _write_ts1_nn_candidate_artifacts(run_dir: Path, *, node_id: str) -> None:
         json.dumps(record.model_dump(mode="json"), sort_keys=True),
         encoding="utf-8",
     )
-    (run_dir / "candidate_store.json").write_text(
-        json.dumps(
-            [
-                {
-                    "schema_version": 1,
-                    "node_id": node_id,
-                    "sequence": 0,
-                    "generation": 0,
-                    "candidate_ref": f"candidates/{node_id}.py",
-                    "source_kind": "opencode",
-                    "family": "direct_policy",
-                    "representation": "centralized_mlp",
-                    "policy_search_representation": "centralized_mlp",
-                    "action_format": "raw_representation",
-                    "implementation_mechanism": "opencode_candidate",
-                    "mutation_kind": "seed",
-                    "diversity_key": "centralized_mlp",
-                    "hypothesis": "artifact-backed neural candidate",
-                    "status": "passed",
-                    "primary_metric": 9.0,
-                    "score_path": f"evaluations/{node_id}/score.json",
-                    "candidate_record_path": f"evaluations/{node_id}/candidate_record.json",
-                }
-            ],
-            indent=2,
-            sort_keys=True,
-        ),
+    store_path = run_dir / "candidate_store.json"
+    existing = (
+        json.loads(store_path.read_text(encoding="utf-8"))
+        if append and store_path.exists()
+        else []
+    )
+    existing.append(
+        {
+            "schema_version": 1,
+            "node_id": node_id,
+            "sequence": len(existing),
+            "generation": 0,
+            "candidate_ref": f"candidates/{node_id}.py",
+            "source_kind": "agent_candidate",
+            "family": "direct_policy",
+            "representation": "centralized_mlp",
+            "policy_search_representation": "centralized_mlp",
+            "action_format": "raw_representation",
+            "implementation_mechanism": "agent_candidate",
+            "mutation_kind": "seed",
+            "diversity_key": "centralized_mlp",
+            "hypothesis": "artifact-backed neural candidate",
+            "status": "passed",
+            "primary_metric": 9.0,
+            "score_path": f"evaluations/{node_id}/score.json",
+            "candidate_record_path": f"evaluations/{node_id}/candidate_record.json",
+        }
+    )
+    store_path.write_text(
+        json.dumps(existing, indent=2, sort_keys=True),
         encoding="utf-8",
     )
 
 
-def _nn_candidate_record(*, candidate_id: str) -> CandidateRecord:
+def _write_agent_candidate_harness_fixture(
+    run_dir: Path,
+    node_id: str,
+) -> CandidateImplementationProvenance:
+    manifest_path = run_dir / "deep_agents" / "jobs" / f"{node_id}_manifest.json"
+    run_record_path = run_dir / "deep_agents" / "runs" / f"{node_id}_run.json"
+    output_summary_path = run_dir / "deep_agents" / "runs" / f"{node_id}_outputs.json"
+    review_path = run_dir / "reviews" / f"review_{node_id}.json"
+    for path in (manifest_path, run_record_path, output_summary_path, review_path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"schema_version": 1, "artifact_id": path.stem}, sort_keys=True)
+            + "\n",
+            encoding="utf-8",
+        )
+    return CandidateImplementationProvenance(
+        task_packet_hash="task_hash",
+        prompt_hash="prompt_hash",
+        source_diff_hash="diff_hash",
+        output_summary_hash=_sha256_bytes(output_summary_path.read_bytes()),
+        review_status="accepted",
+        accepted_rejected_reason="review accepted",
+        candidate_harness_manifest_path=manifest_path.relative_to(run_dir).as_posix(),
+        candidate_harness_run_record_path=run_record_path.relative_to(run_dir).as_posix(),
+        candidate_workspace_output_summary_path=(
+            output_summary_path.relative_to(run_dir).as_posix()
+        ),
+        review_record_path=review_path.relative_to(run_dir).as_posix(),
+    )
+
+
+def _nn_candidate_record(
+    *,
+    candidate_id: str,
+    implementation_provenance: CandidateImplementationProvenance | None = None,
+) -> CandidateRecord:
+    provenance = implementation_provenance or CandidateImplementationProvenance(
+        task_packet_hash="task_hash",
+        prompt_hash="prompt_hash",
+        source_diff_hash="diff_hash",
+        output_summary_hash="summary_hash",
+        review_status="accepted",
+        accepted_rejected_reason="review accepted",
+        review_record_path="reviews/review_candidate_a.json",
+    )
     return CandidateRecord(
         candidate_id=candidate_id,
         family="direct_policy",
         representation="centralized_mlp",
         policy_search_representation="centralized_mlp",
         action_format="raw_representation",
-        implementation_mechanism="opencode_candidate",
+        implementation_mechanism="agent_candidate",
         hypothesis="artifact-backed neural candidate",
         lineage=CandidateLineage(),
         hashes=CandidateHashes(
@@ -1972,15 +2090,7 @@ def _nn_candidate_record(*, candidate_id: str) -> CandidateRecord:
         allowed_imports=["torch"],
         mutation_scope=["candidate_policy"],
         budgets=CandidateBudgets(timeout_sec=5, memory_bytes=-1, device="cpu"),
-        implementation_provenance=CandidateImplementationProvenance(
-            task_packet_hash="task_hash",
-            prompt_hash="prompt_hash",
-            source_diff_hash="diff_hash",
-            output_summary_hash="summary_hash",
-            review_status="accepted",
-            accepted_rejected_reason="review accepted",
-            review_record_path="reviews/review_candidate_a.json",
-        ),
+        implementation_provenance=provenance,
         prompt_summary="Scenario test_structure_1; promotion seed IDs withheld.",
     )
 
@@ -2010,7 +2120,7 @@ def _write_progress_node(
     action_format = (
         "raw_representation"
         if implementation_mechanism
-        in {"trainable_module", "trained_checkpoint", "action_scale_probe"}
+        in {"agent_candidate", "trainable_module", "trained_checkpoint", "action_scale_probe"}
         else "simulator_action"
     )
     family = (
@@ -2031,6 +2141,33 @@ def _write_progress_node(
     training_ranking_eligible: bool | None = None
     training_budget: dict[str, object] | None = None
     selected_checkpoint_metric: dict[str, object] | None = None
+    implementation_provenance: CandidateImplementationProvenance | None = None
+    if implementation_mechanism == "agent_candidate":
+        harness_dir = run_dir / "deep_agents" / "runs"
+        review_dir = run_dir / "reviews"
+        harness_dir.mkdir(parents=True, exist_ok=True)
+        review_dir.mkdir(parents=True, exist_ok=True)
+        manifest_path = run_dir / "deep_agents" / "jobs" / f"{node_id}_manifest.json"
+        run_record_path = harness_dir / f"{node_id}_run.json"
+        output_summary_path = harness_dir / f"{node_id}_outputs.json"
+        review_path = review_dir / f"review_{node_id}.json"
+        for path in (manifest_path, run_record_path, output_summary_path, review_path):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('{"schema_version": 1}\n', encoding="utf-8")
+        implementation_provenance = CandidateImplementationProvenance(
+            task_packet_hash="task_hash",
+            prompt_hash="prompt_hash",
+            source_diff_hash="diff_hash",
+            output_summary_hash=_sha256_bytes(output_summary_path.read_bytes()),
+            review_status="accepted",
+            accepted_rejected_reason="review accepted",
+            candidate_harness_manifest_path=manifest_path.relative_to(run_dir).as_posix(),
+            candidate_harness_run_record_path=run_record_path.relative_to(run_dir).as_posix(),
+            candidate_workspace_output_summary_path=(
+                output_summary_path.relative_to(run_dir).as_posix()
+            ),
+            review_record_path=review_path.relative_to(run_dir).as_posix(),
+        )
     if implementation_mechanism in {"trainable_module", "trained_checkpoint"}:
         snapshot_path = training_dir / "training_config_snapshot.json"
         curve_path = training_dir / "training_curve.json"
@@ -2117,6 +2254,7 @@ def _write_progress_node(
         checkpoint_path=checkpoint_path,
         checkpoint_hash=checkpoint_hash,
         evaluation_score_path=str(score_path) if family == "trainable_policy" else None,
+        implementation_provenance=implementation_provenance,
         prompt_summary="Fixture candidate; promotion seed IDs are withheld.",
         artifact_paths=artifact_paths,
     )

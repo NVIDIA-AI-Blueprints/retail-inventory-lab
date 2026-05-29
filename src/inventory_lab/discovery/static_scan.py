@@ -572,7 +572,7 @@ def _check_neural_representation_contract(
                 category="invalid_interface",
                 message=(
                     f"{policy_search_representation} requires implementation_mechanism "
-                    "opencode_candidate, trainable_module, or trained_checkpoint"
+                    "agent_candidate, trainable_module, or trained_checkpoint"
                 ),
             )
         )

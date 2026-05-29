@@ -1,13 +1,14 @@
 """Offline discovery contract preflight.
 
 The checker is a static producer/consumer diagnostic aid. It reads repository
-files and validated config models, but it does not invoke NAT, OpenCode,
+files and validated config models, but it does not invoke agent runtimes,
 candidate generation, evaluator rollouts, TS2 stress, promotion, or final
 report generation.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import shlex
@@ -733,7 +734,7 @@ def _check_raw_runtime_hot_path_budget(
                 field="gates.runtime_gpu_hot_path",
                 producer=_safe_path(config_path),
                 consumer=(
-                    "prompt/task-packet/agent-runtime legacy NAT/OpenCode runtime "
+                    "prompt/task-packet/Deep Agents runtime-neutral candidate "
                     "hot-path contract"
                 ),
                 owner="Runtime hot-path discovery config",
@@ -1040,7 +1041,7 @@ def _check_candidate_workspace_task_packet_contract(
                 severity="error",
                 field="candidate_workspace_required_outputs",
                 producer=_CANDIDATE_WORKSPACE_PATH,
-                consumer="src/inventory_lab/discovery/models.py OpenCodeJobManifest",
+                consumer="src/inventory_lab/discovery/models.py candidate harness manifest",
                 owner="Candidate workspace output contract",
                 owning_contract=_CANDIDATE_REQUIRED_OUTPUTS_CONTRACT,
                 path_or_command=_CANDIDATE_WORKSPACE_PATH,
@@ -1054,7 +1055,7 @@ def _check_candidate_workspace_task_packet_contract(
                 severity="error",
                 field="candidate_workspace_required_outputs",
                 producer=_CANDIDATE_WORKSPACE_PATH,
-                consumer="src/inventory_lab/discovery/opencode_harness.py OpenCodeJobManifest",
+                consumer="candidate harness manifest writer",
                 owner="Candidate workspace output contract",
                 owning_contract=_CANDIDATE_REQUIRED_OUTPUTS_CONTRACT,
                 path_or_command=_CANDIDATE_WORKSPACE_PATH,
@@ -1072,9 +1073,7 @@ def _check_candidate_workspace_task_packet_contract(
                     severity="error",
                     field="candidate_workspace_allowed_output_paths",
                     producer=_CANDIDATE_WORKSPACE_PATH,
-                    consumer=(
-                        "src/inventory_lab/discovery/opencode_harness.py workspace allowlist"
-                    ),
+                    consumer="runtime-neutral candidate harness workspace allowlist",
                     owner="Candidate workspace output contract",
                     owning_contract=_CANDIDATE_ALLOWED_OUTPUTS_CONTRACT,
                     path_or_command=output_path,
@@ -1106,7 +1105,7 @@ def _check_candidate_workspace_task_packet_contract(
                 severity="error",
                 field="expected_outputs.candidate_file",
                 producer="src/inventory_lab/discovery/task_packets.py",
-                consumer="src/inventory_lab/discovery/opencode_harness.py",
+                consumer="runtime-neutral candidate harness",
                 owner="Prompt/task-packet output contract",
                 owning_contract=_CANDIDATE_TASK_PACKET_OUTPUTS_CONTRACT,
                 path_or_command="task_packet.expected_outputs.candidate_file",
@@ -1125,7 +1124,7 @@ def _check_candidate_workspace_task_packet_contract(
                 severity="error",
                 field="expected_outputs.candidate_metadata_file",
                 producer="src/inventory_lab/discovery/task_packets.py",
-                consumer="src/inventory_lab/discovery/opencode_harness.py",
+                consumer="runtime-neutral candidate harness",
                 owner="Prompt/task-packet output contract",
                 owning_contract=_CANDIDATE_TASK_PACKET_OUTPUTS_CONTRACT,
                 path_or_command="task_packet.expected_outputs.candidate_metadata_file",
@@ -1142,7 +1141,7 @@ def _check_candidate_workspace_task_packet_contract(
                 severity="error",
                 field="expected_outputs.accepted_artifact_output_dir",
                 producer="src/inventory_lab/discovery/task_packets.py",
-                consumer="src/inventory_lab/discovery/opencode_harness.py accepted output copy",
+                consumer="runtime-neutral candidate harness accepted output copy",
                 owner="Prompt/task-packet output contract",
                 owning_contract=_CANDIDATE_ARTIFACT_OUTPUT_DIR_CONTRACT,
                 path_or_command="task_packet.expected_outputs.accepted_artifact_output_dir",
@@ -1270,7 +1269,7 @@ def _check_prompt_contract_tokens(
                 field="CANDIDATE_WORKSPACE_PROMPT_REQUIRED_TOKENS",
                 producer="src/inventory_lab/discovery/prompts.py render_coding_prompt",
                 consumer=(
-                    "src/inventory_lab/discovery/opencode_harness.py prelaunch prompt validator"
+                    "runtime-neutral candidate harness prelaunch prompt validator"
                 ),
                 owner="Candidate workspace prompt token contract",
                 owning_contract=_CANDIDATE_PROMPT_TOKENS_CONTRACT,
@@ -1680,6 +1679,20 @@ def _check_deep_agents_foundation(
     *,
     diagnostics: list[ContractCheckDiagnostic],
 ) -> None:
+    missing_runtime = _missing_deep_agents_runtime_packages()
+    if missing_runtime:
+        diagnostics.append(
+            _deep_agents_diag(
+                "DEEP_AGENTS_RUNTIME_MISSING",
+                "python_packages",
+                "deepagents",
+                (
+                    "Install the Deep Agents runtime packages before running live "
+                    f"agent workflows; missing: {', '.join(missing_runtime)}."
+                ),
+                impact="blocked_environment",
+            )
+        )
     config_paths = [repo_root / path for path in _DEEP_AGENTS_EXPECTED_CONFIG_PATHS]
     for path in config_paths:
         if not path.exists():
@@ -1828,6 +1841,11 @@ def _check_deep_agents_foundation(
                         )
                     )
     _check_langgraph_topology(repo_root, diagnostics=diagnostics)
+
+
+def _missing_deep_agents_runtime_packages() -> list[str]:
+    packages = ("deepagents", "langchain_core")
+    return [package for package in packages if importlib.util.find_spec(package) is None]
 
 
 def _check_langgraph_topology(
@@ -2666,8 +2684,8 @@ def _runtime_hot_path_diag(
         field=field,
         producer=_safe_path(config_path),
         consumer=(
-            "prompt markdown, task packet JSON, agent-runtime schema "
-            "(legacy NAT compatibility), and OpenCode preflight"
+            "prompt markdown, task packet JSON, agent-runtime schema, "
+            "and runtime-neutral candidate harness preflight"
         ),
         owner="Runtime hot-path candidate-visible contract",
         owning_contract=_RUNTIME_HOT_PATH_CONTRACT,
@@ -2688,7 +2706,7 @@ def _agent_runtime_diag(
         field=field,
         producer=_safe_path(config_path),
         consumer="public discovery CLI/API agent workflow config",
-        owner="Phase 1 agent runtime compatibility config",
+        owner="Deep Agents agent runtime config",
         owning_contract=_DISCOVERY_AGENT_RUNTIME_CONTRACT,
         path_or_command="agent_runtime",
         hint=hint,
@@ -2700,6 +2718,8 @@ def _deep_agents_diag(
     field: str,
     path_or_command: str,
     hint: str,
+    *,
+    impact: ContractDiagnosticClassificationImpact | None = None,
 ) -> ContractCheckDiagnostic:
     return _diagnostic(
         code=code,
@@ -2711,6 +2731,7 @@ def _deep_agents_diag(
         owning_contract=_DEEP_AGENTS_CONFIG_CONTRACT,
         path_or_command=path_or_command,
         hint=hint,
+        impact=impact,
     )
 
 
@@ -2743,7 +2764,7 @@ def _planning_artifact_diag(
         severity="error",
         field=field,
         producer=_safe_path(path),
-        consumer="Deep Agents planning validator, OpenCode handoff, and contract preflight",
+        consumer="Deep Agents planning validator, candidate harness, and contract preflight",
         owner="Deep Agents planning artifacts",
         owning_contract=_PLANNING_ARTIFACT_CONTRACT,
         path_or_command=_safe_path(path),

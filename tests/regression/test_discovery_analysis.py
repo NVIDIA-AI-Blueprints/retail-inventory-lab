@@ -36,6 +36,7 @@ from inventory_lab.discovery.models import (
     BaselineComparison,
     CandidateBudgets,
     CandidateHashes,
+    CandidateImplementationProvenance,
     CandidateRecord,
     DiscoveryEvidencePack,
     DiscoveryScore,
@@ -719,6 +720,38 @@ def test_final_findings_report_classifies_completed_no_winner_from_artifacts(
             assert ref.hash and len(ref.hash) == 64
 
 
+def test_final_findings_report_cites_agent_trace_and_candidate_harness_artifacts(
+    tmp_path: Path,
+) -> None:
+    run_dir, config_path = _final_report_run(
+        tmp_path,
+        ts1_status="passed",
+        ts2_status="passed",
+        configured_delta=4.0,
+    )
+    _write_final_report_agent_trace(run_dir)
+    _attach_candidate_harness_provenance(run_dir, "candidate_nn_00")
+
+    result = generate_final_findings_report(config_path, run_dir)
+
+    source_kinds = {ref.kind for ref in result.report.source_artifact_refs}
+    assert "agent_trace" in source_kinds
+    candidate = next(
+        item for item in result.report.candidates if item.node_id == "candidate_nn_00"
+    )
+    artifact_kinds = {ref.kind for ref in candidate.artifact_refs}
+    assert {
+        "candidate_harness_manifest",
+        "candidate_harness_run_record",
+        "candidate_workspace_output_summary",
+        "candidate_harness_review_record",
+    }.issubset(artifact_kinds)
+    cited_json = result.report_path.read_text(encoding="utf-8")
+    assert "deep_agents/traces/discovery_loop.jsonl" in cited_json
+    assert "deep_agents/jobs/candidate_nn_00_manifest.json" in cited_json
+    assert "opencode" not in cited_json.lower()
+
+
 def test_final_findings_report_fails_closed_on_external_source_ref(
     tmp_path: Path,
 ) -> None:
@@ -890,7 +923,7 @@ def _final_report_discovery_config(tmp_path: Path) -> Path:
                 "family": "trainable_policy",
                 "representations": ["centralized_mlp"],
                 "policy_search_representations": ["centralized_mlp"],
-                "implementation_mechanisms": ["trained_checkpoint"],
+                "implementation_mechanisms": ["agent_candidate", "trained_checkpoint"],
                 "action_formats": ["raw_representation"],
                 "action_shape": "(B, 375)",
                 "allowed_imports": ["torch"],
@@ -1039,6 +1072,85 @@ def _write_final_report_candidate(
             peak_memory_bytes=2048,
             expected_device="cpu",
         )
+    )
+
+
+def _write_final_report_agent_trace(run_dir: Path) -> None:
+    trace_dir = run_dir / "deep_agents" / "traces"
+    trace_dir.mkdir(parents=True, exist_ok=True)
+    trace_path = trace_dir / "discovery_loop.jsonl"
+    trace_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "trace_id": "agent_trace_candidate_harness_001",
+                "agent_runtime": "deep_agents",
+                "runtime_compatibility": "native_deep_agents",
+                "agent_role": "analysis_agent",
+                "model_profile": "analysis_agent",
+                "model_name": "nvidia/nvidia/nemotron-3-super-v3",
+                "endpoint_class": "nvidia_inference_api",
+                "workflow_config_path": "configs/discovery/deep_agents/discovery_loop.yaml",
+                "graph_id": "discovery_deep_agents_loop",
+                "tool_name": "write_analysis_report",
+                "tool_calls": ["write_analysis_report"],
+                "input_artifact_ids": ["analysis_evidence/analysis_evidence_pack.json"],
+                "output_artifact_ids": ["analysis_report"],
+                "permissions": ["write_artifacts", "write_analysis", "write_trace"],
+                "status": "succeeded",
+                "timestamp": NOW,
+                "prompt_hash": "prompt-hash",
+                "response_hash": "response-hash",
+                "redaction_status": "passed",
+                "telemetry": {"execution_mode": "fixture"},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def _attach_candidate_harness_provenance(run_dir: Path, node_id: str) -> None:
+    manifest_path = run_dir / "deep_agents" / "jobs" / f"{node_id}_manifest.json"
+    run_record_path = run_dir / "deep_agents" / "runs" / f"{node_id}_run.json"
+    output_summary_path = run_dir / "deep_agents" / "runs" / f"{node_id}_outputs.json"
+    review_path = run_dir / "reviews" / f"review_{node_id}.json"
+    for path in (manifest_path, run_record_path, output_summary_path, review_path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"schema_version": 1, "artifact_id": path.stem}, sort_keys=True)
+            + "\n",
+            encoding="utf-8",
+        )
+    record_path = run_dir / "evaluations" / node_id / "candidate_record.json"
+    payload = json.loads(record_path.read_text(encoding="utf-8"))
+    payload["implementation_mechanism"] = "agent_candidate"
+    payload["implementation_provenance"] = CandidateImplementationProvenance(
+        task_packet_hash="task-hash",
+        prompt_hash="prompt-hash",
+        source_diff_hash="source-diff-hash",
+        output_summary_hash=hashlib.sha256(output_summary_path.read_bytes()).hexdigest(),
+        review_status="accepted",
+        accepted_rejected_reason="accepted",
+        candidate_harness_manifest_path=_rel(run_dir, manifest_path),
+        candidate_harness_run_record_path=_rel(run_dir, run_record_path),
+        candidate_workspace_output_summary_path=_rel(run_dir, output_summary_path),
+        review_record_path=_rel(run_dir, review_path),
+    ).model_dump(mode="json")
+    record_path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    store_path = run_dir / "candidate_store.json"
+    store_payload = json.loads(store_path.read_text(encoding="utf-8"))
+    for node in store_payload:
+        if node.get("node_id") == node_id:
+            node["source_kind"] = "agent_candidate"
+            node["implementation_mechanism"] = "agent_candidate"
+            break
+    store_path.write_text(
+        json.dumps(store_payload, indent=2, sort_keys=True),
+        encoding="utf-8",
     )
 
 

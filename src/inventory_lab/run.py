@@ -47,8 +47,8 @@ _log = logging.getLogger(__name__)
 TRAIN_METRICS_FILENAME = "train_metrics.json"
 _NAT_WORKFLOW_CONFIG_DEPRECATION = (
     "--nat-workflow-config is deprecated; use --agent-workflow-config. "
-    "For suggest/analyze it is legacy-only; other discovery commands still use "
-    "the NAT compatibility adapter until their migration phase."
+    "It routes to the NAT compatibility adapter only when a legacy NAT workflow "
+    "path or executor is explicitly supplied."
 )
 
 

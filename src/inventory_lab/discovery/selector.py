@@ -46,10 +46,10 @@ _NN_POLICY_SEARCH_REPRESENTATIONS = frozenset(
     {"centralized_mlp", "decentralized_mlp", "gnn_policy"}
 )
 _NN_IMPLEMENTATION_MECHANISMS = frozenset(
-    {"opencode_candidate", "trainable_module", "trained_checkpoint"}
+    {"agent_candidate", "trainable_module", "trained_checkpoint"}
 )
 _TRAINED_NN_IMPLEMENTATION_MECHANISMS = frozenset({"trainable_module", "trained_checkpoint"})
-_NN_SOURCE_KINDS = frozenset({"opencode", "trainable"})
+_NN_SOURCE_KINDS = frozenset({"agent_candidate", "trainable"})
 _TS2_CONTRACT_EXCLUSION_REASONS = frozenset(
     {
         "candidate_ref_missing",
@@ -63,7 +63,7 @@ _TS2_CONTRACT_EXCLUSION_REASONS = frozenset(
         "missing_training_artifact",
         "non_neural_candidate_metadata",
         "non_ts1_terminal_score",
-        "opencode_provenance_missing",
+        "agent_candidate_provenance_missing",
         "ts2_gate_not_configured",
         "ts2_gate_target_mismatch",
         "evaluation_exception",
@@ -524,9 +524,9 @@ def select_ts2_finalist_candidate(run_dir: Path) -> FinalistCandidateSelection:
         source_kind = str(candidate.source_kind or "")
         artifact_backed_rank = (
             0
-            if mechanism in {"trainable_module", "trained_checkpoint", "opencode_candidate"}
+            if mechanism in {"trainable_module", "trained_checkpoint", "agent_candidate"}
             or family == "trainable_policy"
-            or source_kind in {"trainable", "opencode"}
+            or source_kind in _NN_SOURCE_KINDS
             else 1
         )
         metric = (
@@ -544,7 +544,7 @@ def select_ts2_finalist_candidate(run_dir: Path) -> FinalistCandidateSelection:
         explanation=[
             (
                 "Selected the lowest-cost passed artifact-backed candidate from "
-                "candidate_store.json, preferring OpenCode and trainable mechanisms over "
+                "candidate_store.json, preferring agent-candidate and trainable mechanisms over "
                 "deterministic smoke probes."
             )
         ],
@@ -646,7 +646,7 @@ def promotion_review_preflight_findings(
     run_dir: Path,
     candidate_node_id: str,
 ) -> list[PromotionFinding]:
-    """Return pre-NAT promotion prerequisite findings for one candidate."""
+    """Return pre-agent promotion prerequisite findings for one candidate."""
     candidates = evaluate_promotion_review_candidates(run_dir)
     candidate = next(
         (item for item in candidates if item.candidate_node_id == candidate_node_id),
@@ -1128,12 +1128,12 @@ def _ts2_score_record_exclusion_reason(
             "candidate artifacts are not a recognized TS1 NN candidate",
         )
     if (
-        record.implementation_mechanism == "opencode_candidate"
-        and record.implementation_provenance is None
+        record.implementation_mechanism == "agent_candidate"
+        and not _ts2_agent_candidate_provenance_artifacts_complete(record, run_dir=run_dir)
     ):
         return (
-            "opencode_provenance_missing",
-            "OpenCode NN candidates require accepted implementation provenance",
+            "agent_candidate_provenance_missing",
+            "agent-candidate NN candidates require accepted candidate harness provenance",
         )
     if not _ts2_training_artifacts_complete(record, run_dir=run_dir):
         return (
@@ -1179,6 +1179,51 @@ def _ts2_training_artifacts_complete(record: CandidateRecord, *, run_dir: Path) 
     checkpoint_path = _resolve_run_artifact_path(run_dir, Path(str(record.checkpoint_path)))
     return checkpoint_path is not None and record.checkpoint_hash == _hash_text_or_file(
         str(checkpoint_path)
+    )
+
+
+def _ts2_agent_candidate_provenance_artifacts_complete(
+    record: CandidateRecord,
+    *,
+    run_dir: Path,
+) -> bool:
+    if record.implementation_mechanism != "agent_candidate":
+        return True
+    provenance = record.implementation_provenance
+    if provenance is None or provenance.review_status != "accepted":
+        return False
+    required_text = (
+        provenance.task_packet_hash,
+        provenance.prompt_hash,
+        provenance.source_diff_hash,
+        provenance.output_summary_hash,
+        provenance.accepted_rejected_reason,
+    )
+    if any(value in {None, ""} for value in required_text):
+        return False
+    required_paths = (
+        provenance.candidate_harness_manifest_path,
+        provenance.candidate_harness_run_record_path,
+        provenance.candidate_workspace_output_summary_path,
+        provenance.review_record_path,
+    )
+    resolved_paths = [
+        _resolve_run_artifact_path(run_dir, Path(str(value))) if value else None
+        for value in required_paths
+    ]
+    if any(path is None or not path.is_file() for path in resolved_paths):
+        return False
+    output_summary_path = (
+        _resolve_run_artifact_path(
+            run_dir,
+            Path(str(provenance.candidate_workspace_output_summary_path)),
+        )
+        if provenance.candidate_workspace_output_summary_path
+        else None
+    )
+    return (
+        output_summary_path is not None
+        and provenance.output_summary_hash == _hash_text_or_file(str(output_summary_path))
     )
 
 
@@ -1273,6 +1318,7 @@ def _ts2_exclusion_field(reason: TS2PassThroughExclusionReason) -> str:
         "non_neural_candidate_metadata": "CandidateRecord.policy_search_representation",
         "non_passing_ts1_score": "DiscoveryScore.status",
         "non_ts1_terminal_score": "DiscoveryScore.gates.ts1_search_ranking",
+        "agent_candidate_provenance_missing": "CandidateRecord.implementation_provenance",
         "opencode_provenance_missing": "CandidateRecord.implementation_provenance",
         "ts2_gate_not_configured": "gates.ts2_scaled_stress",
         "ts2_gate_target_mismatch": "gates.ts2_scaled_stress.target",
@@ -1290,6 +1336,7 @@ def _ts2_exclusion_producer(reason: TS2PassThroughExclusionReason) -> str:
         "metadata_mismatch",
         "missing_training_artifact",
         "non_neural_candidate_metadata",
+        "agent_candidate_provenance_missing",
         "opencode_provenance_missing",
     }:
         return "discover-evaluate candidate record artifact"
@@ -1335,6 +1382,7 @@ def _ts2_exclusion_ref_kinds(reason: TS2PassThroughExclusionReason) -> tuple[str
         "metadata_mismatch",
         "missing_training_artifact",
         "non_neural_candidate_metadata",
+        "agent_candidate_provenance_missing",
         "opencode_provenance_missing",
     }:
         return ("candidate_record",)
@@ -1368,8 +1416,11 @@ def _ts2_exclusion_hint(reason: TS2PassThroughExclusionReason, message: str) -> 
             "Keep TS2 pass-through limited to artifact-backed TS1 NN candidates."
         ),
         "non_ts1_terminal_score": "Regenerate a terminal TS1 ranking score on test_structure_1.",
+        "agent_candidate_provenance_missing": (
+            "Restore accepted candidate harness implementation provenance for the candidate."
+        ),
         "opencode_provenance_missing": (
-            "Restore accepted OpenCode implementation provenance for the candidate."
+            "Restore accepted legacy OpenCode implementation provenance for the candidate."
         ),
         "ts2_gate_not_configured": "Restore the ts2_scaled_stress gate in discovery config.",
         "ts2_gate_target_mismatch": "Repair the ts2_scaled_stress target and action shape.",

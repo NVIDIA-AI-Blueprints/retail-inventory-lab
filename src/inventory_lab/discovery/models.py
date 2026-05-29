@@ -90,6 +90,7 @@ TS2PassThroughExclusionReason = Literal[
     "non_neural_candidate_metadata",
     "non_passing_ts1_score",
     "non_ts1_terminal_score",
+    "agent_candidate_provenance_missing",
     "opencode_provenance_missing",
     "ts2_gate_not_configured",
     "ts2_gate_target_mismatch",
@@ -2142,6 +2143,7 @@ class OpenCodeRunRecord(BaseModel):
     output_summary: CandidateWorkspaceOutputSummary | None = None
     failure_category: FailureCategory | None = None
     failure_reason: str | None = None
+    contract_diagnostics: list[ContractDiagnostic] = Field(default_factory=list)
     candidate_harness_runtime: CandidateHarnessRuntime = "opencode_legacy"
     agent_runtime: AgentRuntimeName | None = None
     graph_id: str | None = None

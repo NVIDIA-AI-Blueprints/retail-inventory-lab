@@ -326,7 +326,7 @@ class TestDiscoverRunCommand:
         assert {"centralized_mlp", "decentralized_mlp", "gnn_policy"}.issubset(
             set(config.candidate.representations)
         )
-        assert "opencode_candidate" in config.candidate.implementation_mechanisms
+        assert "agent_candidate" in config.candidate.implementation_mechanisms
         assert "action_scale_probe" in config.candidate.representations
         assert "action_scale_probe" in config.candidate.implementation_mechanisms
         assert "raw_representation" in config.candidate.action_formats

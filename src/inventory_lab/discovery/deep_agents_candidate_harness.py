@@ -54,11 +54,13 @@ from .models import (
     CandidateMetadata,
     CandidateWorkspaceOutputSummary,
     CodingTaskPacket,
+    ContractDiagnostic,
     FailureCategory,
     NatRedactionStatus,
     OpenCodeJobManifest,
     OpenCodeRunRecord,
     OpenCodeRunStatus,
+    contract_diagnostic,
 )
 from .opencode_harness import (
     OpenCodeHarnessError,
@@ -352,10 +354,16 @@ def run_deep_agents_candidate_harness(
             failure_reason=exc.reason,
             exit_code=exc.exit_code,
             timeout_exceeded=exc.timeout_exceeded,
+            contract_diagnostics=_candidate_harness_failure_diagnostics(
+                category=exc.category,
+                reason=exc.reason,
+                manifest=manifest,
+            ),
             run_result=run_result,
             session_text="",
         )
     except Exception as exc:
+        reason = f"Deep Agents candidate runner failed: {type(exc).__name__}: {exc}"
         run_record = _run_record(
             manifest=manifest,
             started_at=started_at,
@@ -363,7 +371,12 @@ def run_deep_agents_candidate_harness(
             redaction_status="passed",
             output_summary=None,
             failure_category="import_failed",
-            failure_reason=f"Deep Agents candidate runner failed: {type(exc).__name__}: {exc}",
+            failure_reason=reason,
+            contract_diagnostics=_candidate_harness_failure_diagnostics(
+                category="import_failed",
+                reason=reason,
+                manifest=manifest,
+            ),
             run_result=run_result,
             session_text="",
         )
@@ -826,6 +839,7 @@ def _run_record(
     session_text: str,
     failure_category: FailureCategory | None = None,
     failure_reason: str | None = None,
+    contract_diagnostics: Sequence[ContractDiagnostic] = (),
     exit_code: int | None = None,
     timeout_exceeded: bool = False,
 ) -> OpenCodeRunRecord:
@@ -863,6 +877,7 @@ def _run_record(
         output_summary=output_summary,
         failure_category=failure_category,
         failure_reason=failure_reason,
+        contract_diagnostics=list(contract_diagnostics),
         **runtime_metadata,
     )
 
@@ -882,11 +897,83 @@ def _failure_run_record_from_opencode_error(
         output_summary=None,
         failure_category=exc.category,
         failure_reason=exc.reason.replace("OpenCode", "Deep Agents candidate harness"),
+        contract_diagnostics=_candidate_harness_failure_diagnostics(
+            category=exc.category,
+            reason=exc.reason.replace("OpenCode", "Deep Agents candidate harness"),
+            manifest=manifest,
+        ),
         exit_code=exc.exit_code,
         timeout_exceeded=exc.timeout_exceeded,
         run_result=run_result,
         session_text="",
     )
+
+
+def _candidate_harness_failure_diagnostics(
+    *,
+    category: FailureCategory,
+    reason: str,
+    manifest: OpenCodeJobManifest,
+) -> list[ContractDiagnostic]:
+    impact = (
+        "blocked_environment"
+        if _is_deep_agents_environment_reason(reason)
+        else "blocked_artifact_contract"
+    )
+    return [
+        contract_diagnostic(
+            code=f"CANDIDATE_HARNESS_{str(category).upper()}",
+            severity="error",
+            classification_impact=impact,
+            missing_or_invalid_field=_candidate_harness_failure_field(reason),
+            producer="Deep Agents candidate harness",
+            consumer="discover-implement-candidate and discover-run NN artifact accounting",
+            owner="Runtime-neutral candidate harness artifact contract",
+            owning_contract="src/inventory_lab/discovery/deep_agents_candidate_harness.py",
+            path_or_command=manifest.manifest_id,
+            redacted_remediation_hint=_candidate_harness_failure_hint(reason, impact),
+        )
+    ]
+
+
+def _is_deep_agents_environment_reason(reason: str) -> bool:
+    normalized = reason.lower()
+    return any(
+        marker in normalized
+        for marker in (
+            "required model credential environment variable is unset",
+            "credential environment variable",
+            "missing model credential",
+            "model credential",
+            "missing api key",
+            "api key is missing",
+            "deepagents",
+            "deep agents runtime",
+            "modulenotfounderror",
+            "importerror",
+        )
+    )
+
+
+def _candidate_harness_failure_field(reason: str) -> str:
+    normalized = reason.lower()
+    if "missing required output" in normalized:
+        return "candidate_workspace_required_outputs"
+    if "metadata is not valid json" in normalized or "candidate metadata" in normalized:
+        return CANDIDATE_METADATA_PATH
+    if "credential" in normalized:
+        return "deep_agents.llms[].credential_env"
+    return "candidate_harness_run_record.failure_reason"
+
+
+def _candidate_harness_failure_hint(reason: str, impact: str) -> str:
+    if impact == "blocked_environment":
+        return (
+            "Provide the missing Deep Agents runtime or model credential without printing values."
+        )
+    if "missing required output" in reason.lower():
+        return "Regenerate the virtual workspace with all required candidate harness outputs."
+    return "Repair malformed candidate harness output artifacts before evaluation handoff."
 
 
 def _runtime_metadata(run_result: DeepAgentsCandidateRunResult) -> dict[str, Any]:

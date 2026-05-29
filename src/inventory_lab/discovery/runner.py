@@ -384,10 +384,10 @@ _NN_POLICY_SEARCH_REPRESENTATIONS = frozenset(
     {"centralized_mlp", "decentralized_mlp", "gnn_policy"}
 )
 _NN_IMPLEMENTATION_MECHANISMS = frozenset(
-    {"opencode_candidate", "trainable_module", "trained_checkpoint"}
+    {"agent_candidate", "trainable_module", "trained_checkpoint"}
 )
 _TRAINED_NN_IMPLEMENTATION_MECHANISMS = frozenset({"trainable_module", "trained_checkpoint"})
-_NN_SOURCE_KINDS = frozenset({"agent_candidate", "opencode", "trainable"})
+_NN_SOURCE_KINDS = frozenset({"agent_candidate", "trainable"})
 _TS1_RANKING_GATE_KINDS = frozenset({"ts1_search_ranking", "ts1_validation_ranking"})
 _TS1_SCENARIO = "test_structure_1"
 
@@ -1068,7 +1068,7 @@ class StubMutationEngine:
         if not smoke_representations:
             raise ValueError(
                 "default discovery runner cannot generate non-smoke TS1 candidates; "
-                "provide accepted OpenCode/trained candidate artifacts or use an "
+                "provide accepted agent-candidate/trained candidate artifacts or use an "
                 "explicit smoke representation such as action_scale_probe"
             )
         if template_idx < len(smoke_representations):
@@ -1347,8 +1347,6 @@ def run_discovery_runner(
     )
     if executors_conflict:
         raise ValueError("agent_executor and nat_executor must refer to the same executor")
-    workflow_executor = agent_executor or nat_executor
-
     start = time.perf_counter()
     discovery_config = load_discovery_config(discovery_config_path)
     automation_policy = _resolve_automation_policy(
@@ -1569,7 +1567,11 @@ def run_discovery_runner(
     _write_run_summary(summary_path, summary_payload, discovery_config=discovery_config)
     from inventory_lab.discovery.analysis import run_discover_analyze
 
-    analysis_result = run_discover_analyze(output, nat_executor=workflow_executor)
+    analysis_result = run_discover_analyze(
+        output,
+        agent_executor=agent_executor,
+        nat_executor=nat_executor,
+    )
     analysis_artifacts = {
         "analysis_summary_path": str(analysis_result.summary_path),
         "solution_database_path": str(analysis_result.solution_database.database_path),
@@ -2442,7 +2444,7 @@ def _run_agent_planning_artifacts(
         "agent_ideas_written",
         {
             "idea_count": len(suggest_result.ideas),
-            "trace_path": str(suggest_result.nat_result.trace_path),
+            "trace_path": str(suggest_result.agent_result.trace_path),
             "idea_paths": [str(path) for path in suggest_result.idea_paths],
             "agent_runtime": suggest_result.agent_result.agent_runtime,
         },
@@ -2463,7 +2465,7 @@ def _run_agent_planning_artifacts(
             "selected_idea_ids": plan_result.selector_decision.selected_idea_ids,
             "selected_candidate_ids": plan_result.selector_decision.selected_candidate_ids,
             "path": str(plan_result.selector_decision_path),
-            "trace_path": str(plan_result.nat_result.trace_path),
+            "trace_path": str(plan_result.agent_result.trace_path),
             "candidate_evidence_pack_path": (
                 str(plan_result.candidate_evidence_pack_path)
                 if plan_result.candidate_evidence_pack_path is not None
@@ -3661,7 +3663,7 @@ def _handoff_artifact_path(value: Any) -> Path:
 def _metadata_is_evaluable_agent_candidate(metadata: dict[str, Any]) -> bool:
     provenance = metadata.get("implementation_provenance")
     return (
-        metadata.get("implementation_mechanism") == "opencode_candidate"
+        metadata.get("implementation_mechanism") == "agent_candidate"
         and isinstance(provenance, dict)
         and provenance.get("review_status") == "accepted"
         and bool(provenance.get("task_packet_hash"))
@@ -3875,9 +3877,9 @@ def _nn_candidate_artifact_evidence(
     )
     real_nn_source = node.source_kind in _NN_SOURCE_KINDS
     training_complete = _training_artifacts_complete(record, run_dir=run_dir)
-    agent_candidate_complete = (
-        record.implementation_mechanism != "opencode_candidate"
-        or record.implementation_provenance is not None
+    agent_candidate_complete = _agent_candidate_provenance_artifacts_complete(
+        record,
+        run_dir=run_dir,
     )
     counts_toward_target = (
         node.status == "passed"
@@ -4127,7 +4129,7 @@ def _nn_progress_missing_field(reason: str) -> str:
             "CandidateRecord.training_artifacts"
         ),
         "agent_candidate_missing_accepted_implementation_provenance": (
-            "CandidateRecord.implementation_provenance"
+            "CandidateRecord.implementation_provenance.candidate_harness_*"
         ),
     }
     return fields.get(reason, "NNStudyProgress.candidates[]")
@@ -4148,7 +4150,7 @@ def _nn_progress_hint(reason: str) -> str:
             "Restore training config, checkpoint, hashes, and ranking eligibility evidence."
         ),
         "agent_candidate_missing_accepted_implementation_provenance": (
-            "Restore accepted agent-candidate implementation provenance."
+            "Restore accepted agent-candidate candidate harness provenance and artifacts."
         ),
     }
     return hints.get(reason, "Repair the artifact contract before counting NN progress.")
@@ -4207,6 +4209,44 @@ def _training_artifacts_complete(record: CandidateRecord, *, run_dir: Path) -> b
     checkpoint_path = _runner_artifact_path(run_dir, record.checkpoint_path)
     return checkpoint_path is not None and record.checkpoint_hash == _hash_text_or_file(
         str(checkpoint_path)
+    )
+
+
+def _agent_candidate_provenance_artifacts_complete(
+    record: CandidateRecord,
+    *,
+    run_dir: Path,
+) -> bool:
+    if record.implementation_mechanism != "agent_candidate":
+        return True
+    provenance = record.implementation_provenance
+    if provenance is None or provenance.review_status != "accepted":
+        return False
+    required_text = (
+        provenance.task_packet_hash,
+        provenance.prompt_hash,
+        provenance.source_diff_hash,
+        provenance.output_summary_hash,
+        provenance.accepted_rejected_reason,
+    )
+    if any(value in {None, ""} for value in required_text):
+        return False
+    required_paths = (
+        provenance.candidate_harness_manifest_path,
+        provenance.candidate_harness_run_record_path,
+        provenance.candidate_workspace_output_summary_path,
+        provenance.review_record_path,
+    )
+    resolved_paths = [_runner_artifact_path(run_dir, value) for value in required_paths]
+    if any(path is None or not path.is_file() for path in resolved_paths):
+        return False
+    output_summary_path = _runner_artifact_path(
+        run_dir,
+        provenance.candidate_workspace_output_summary_path,
+    )
+    return (
+        output_summary_path is not None
+        and provenance.output_summary_hash == _hash_text_or_file(str(output_summary_path))
     )
 
 

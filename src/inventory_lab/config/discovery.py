@@ -26,6 +26,7 @@ CandidateActionFormat = Literal["simulator_action", "raw_representation"]
 CandidateImplementationMechanism = Literal[
     "builtin_policy",
     "manual_candidate",
+    "agent_candidate",
     "opencode_candidate",
     "trainable_module",
     "trained_checkpoint",
@@ -193,7 +194,7 @@ _NEURAL_POLICY_REPRESENTATIONS = frozenset({"centralized_mlp", "decentralized_ml
 _SMOKE_ONLY_REPRESENTATIONS = frozenset({"smoke_template", "action_scale_probe"})
 _SMOKE_IMPLEMENTATION_MECHANISMS = frozenset({"smoke_template", "action_scale_probe"})
 _NEURAL_IMPLEMENTATION_MECHANISMS = frozenset(
-    {"opencode_candidate", "trainable_module", "trained_checkpoint"}
+    {"agent_candidate", "opencode_candidate", "trainable_module", "trained_checkpoint"}
 )
 
 
@@ -348,7 +349,7 @@ class DiscoveryCandidateConfig(BaseModel):
             raise ValueError(
                 "centralized_mlp, decentralized_mlp, and gnn_policy require an "
                 "implementation mechanism such as trainable_module, trained_checkpoint, "
-                "or opencode_candidate"
+                "or agent_candidate"
             )
         if neural_representations and smoke_mechanisms and not neural_mechanisms:
             raise ValueError(

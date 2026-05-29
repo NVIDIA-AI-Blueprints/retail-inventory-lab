@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 7 - Deep Agents Full Discovery Loop
+**Current Phase:** Phase 8 - Public CLI, UI, And Operator Smoke Migration
 
 **Status:** pending
 
-**Next Phase:** Phase 8 - Public CLI, UI, And Operator Smoke Migration
+**Next Phase:** Phase 9 - Coordinated Documentation And Guardrail Migration
 
 **Approval Gate:** Pending parent coordinator checkpoint and assignment. Do not
-start Phase 7 without parent coordinator assignment.
+start Phase 8 without parent coordinator assignment.
 
 This roadmap supersedes the completed NAT/OpenCode hot-path contract roadmap.
 Completed work from the previous plan is intentionally not retained as active
@@ -1088,7 +1088,7 @@ git diff --check -- src/inventory_lab/discovery/deep_agents_candidate_harness.py
 runtime-neutral candidate harness artifacts without NAT/OpenCode production
 semantics.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 

@@ -30,6 +30,7 @@ from tests.regression.test_discovery_implement_candidate import (
 class FakeDeepAgentsImplementRunner(DeepAgentsCandidateRunner):
     candidate_source: str
     candidate_metadata: dict[str, Any]
+    custom_output_files: Mapping[str, str] | None = None
     request: DeepAgentsCandidateRunRequest | None = None
     tool_calls: tuple[str, ...] = ("read_file", "write_file")
     session_events: tuple[Mapping[str, object], ...] = ({"type": "done"},)
@@ -38,7 +39,7 @@ class FakeDeepAgentsImplementRunner(DeepAgentsCandidateRunner):
     def run(self, request: DeepAgentsCandidateRunRequest) -> DeepAgentsCandidateRunResult:
         self.request = request
         self.calls.append(request)
-        output_files = {
+        output_files = dict(self.custom_output_files) if self.custom_output_files is not None else {
             "candidate.py": self.candidate_source,
             "candidate_metadata.json": (
                 json.dumps(self.candidate_metadata, indent=2, sort_keys=True) + "\n"
@@ -166,3 +167,39 @@ def test_deep_agents_neural_candidate_reaches_runtime_hot_path_gate(
     assert ".cursor/skills" not in serialized
     assert "999991" not in serialized
     assert "999992" not in serialized
+
+
+def test_deep_agents_candidate_harness_malformed_outputs_are_artifact_blockers(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir, bundle = _task_packet_bundle(tmp_path, config)
+    metadata = _candidate_metadata(bundle.task_packet)
+    runner = FakeDeepAgentsImplementRunner(
+        candidate_source=_candidate_source(metadata),
+        candidate_metadata=metadata,
+        custom_output_files={
+            "candidate.py": _candidate_source(metadata),
+            "candidate_metadata.json": "{not json",
+        },
+    )
+
+    result = run_discover_implement_candidate(
+        config,
+        run_dir=run_dir,
+        task_packet=bundle.task_packet.task_packet_id,
+        gate_name="tiny_invariant_rollout",
+        cascade=False,
+        deep_agents_runner=runner,
+        repo_root=tmp_path,
+    )
+
+    run_record = result.opencode_result.run_record
+    assert run_record.status == "rejected"
+    assert run_record.failure_category == "static_check_failed"
+    assert run_record.contract_diagnostics
+    diagnostic = run_record.contract_diagnostics[0]
+    assert diagnostic.classification_impact == "blocked_artifact_contract"
+    assert diagnostic.missing_or_invalid_field == "candidate_metadata.json"
+    assert diagnostic.owner == "Runtime-neutral candidate harness artifact contract"
+    assert result.candidate_path is None

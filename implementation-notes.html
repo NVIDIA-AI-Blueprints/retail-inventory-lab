@@ -29,6 +29,46 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-29 - Phase 7 Deep Agents full discovery loop</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made the live TS1 NN discovery path use
+            <code>agent_candidate</code> and runtime-neutral
+            <code>candidate_harness</code> vocabulary. Historical NAT/OpenCode
+            names remain only as explicit legacy compatibility wrappers,
+            aliases, fixtures, or artifact readers.
+          </li>
+          <li>
+            <strong>Changes:</strong> Routed discovery planning, analysis, and
+            promotion defaults through Deep Agents workflow configs, tightened
+            10-NN accounting so agent candidates count only when persisted
+            candidate/evaluator artifacts plus candidate-harness provenance
+            artifacts are present, and made TS2 pass-through resolve every
+            artifact-backed TS1-passing NN candidate.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Some legacy public parameter names and
+            OpenCode-shaped model containers remain for compatibility until the
+            later removal phases, but live eligibility, blocker diagnostics,
+            final-report citations, and promotion drafting now prefer the
+            runtime-neutral Deep Agents path.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added regression coverage for completed
+            10-NN artifact accounting, accepted agent-candidate provenance,
+            TS2 pass-through, missing Deep Agents runtime, missing model
+            credentials, malformed candidate-harness outputs, historical legacy
+            trace reads, and final-report candidate-harness citations.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Phase 8 owns public CLI/UI/operator
+            smoke migration. No simulator, graph, demand, lead-time, reward,
+            cost, KPI, rollout, action, or seed semantics changed in Phase 7.
+          </li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-29 - Phase 6 Deep Agents candidate harness parity</h2>
         <ul>
           <li>

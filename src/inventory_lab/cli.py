@@ -893,7 +893,7 @@ def discover_implement_candidate(
     nat_workflow_config: NatWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Implement one planned candidate through the agent workflow, OpenCode, and evaluation."""
+    """Implement one planned candidate through agent workflow, harness, and evaluation."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discover_implement_candidate
 

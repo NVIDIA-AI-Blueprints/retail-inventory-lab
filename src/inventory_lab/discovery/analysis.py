@@ -95,9 +95,10 @@ _ENVIRONMENT_BLOCKER_MARKERS = (
     "inf_key missing",
     "missing credential",
     "credential missing",
-    "opencode not found",
-    "opencode unavailable",
-    "nat unavailable",
+    "deep agents runtime missing",
+    "deep agents unavailable",
+    "deepagents unavailable",
+    "required model credential environment variable is unset",
     "nvidia inference api",
 )
 _STATIC_FAILURE_CATEGORIES = {
@@ -306,7 +307,7 @@ def generate_final_findings_report(
     """Generate the durable final 10-NN study report from persisted artifacts.
 
     The report is a reader over existing discovery artifacts. It does not run
-    evaluators, select candidates, invoke NAT, or change simulator semantics.
+    evaluators, select candidates, invoke agent workflows, or change simulator semantics.
     Missing evidence is represented as a typed blocked classification.
     """
     run_dir = Path(run_dir)
@@ -1214,6 +1215,14 @@ def _base_source_refs(run_dir: Path) -> list[FinalReportArtifactRef]:
         path = run_dir / relative
         if path.exists():
             refs.append(_artifact_ref(run_dir, relative, kind=kind))
+    refs.extend(_agent_trace_source_refs(run_dir))
+    return refs
+
+
+def _agent_trace_source_refs(run_dir: Path) -> list[FinalReportArtifactRef]:
+    refs: list[FinalReportArtifactRef] = []
+    for path in sorted((run_dir / "deep_agents" / "traces").glob("*.jsonl")):
+        refs.append(_artifact_ref(run_dir, path, kind="agent_trace"))
     return refs
 
 
@@ -1259,6 +1268,19 @@ def _candidate_record_artifact_refs(
     ):
         if value:
             refs.append(_artifact_ref(run_dir, value, kind=kind))
+    provenance = record.implementation_provenance
+    if provenance is not None:
+        for kind, value in (
+            ("candidate_harness_manifest", provenance.candidate_harness_manifest_path),
+            ("candidate_harness_run_record", provenance.candidate_harness_run_record_path),
+            (
+                "candidate_workspace_output_summary",
+                provenance.candidate_workspace_output_summary_path,
+            ),
+            ("candidate_harness_review_record", provenance.review_record_path),
+        ):
+            if value:
+                refs.append(_artifact_ref(run_dir, value, kind=kind))
     return refs
 
 
@@ -1491,7 +1513,7 @@ def _report_blocker_producer(category: str) -> str:
 
 def _report_blocker_owner(category: str, kind: str) -> str:
     if kind == "environment":
-        return "External discovery runtime contract"
+        return "Deep Agents runtime and model credential contract"
     if "candidate_store" in category or category == "invalid_nn_study_progress":
         return "Final report candidate store contract"
     if "ts2_pass_through" in category:
@@ -1503,7 +1525,9 @@ def _report_blocker_owner(category: str, kind: str) -> str:
 
 def _report_blocker_hint(category: str, kind: str) -> str:
     if kind == "environment":
-        return "Provide the missing external runtime contract without printing credential values."
+        return (
+            "Provide the missing Deep Agents runtime or model credential without printing values."
+        )
     hints = {
         "invalid_discovery_config": "Repair the discovery config schema before reporting.",
         "missing_candidate_store": "Run or restore discover-run candidate_store.json.",
@@ -1845,8 +1869,8 @@ def _write_analysis_artifacts_for_mock(
     """Write analysis artifacts from explicit inputs.
 
     This helper is intended for regression executor mocks. Public discovery
-    commands must use :func:`run_discover_analyze`, which fails closed unless a
-    NAT workflow succeeds first.
+    commands must use :func:`run_discover_analyze`, which fails closed unless an
+    agent workflow succeeds first.
     """
     run_dir = Path(run_dir)
     selected_nodes = _analysis_selection(
@@ -2056,9 +2080,9 @@ def collect_agent_analysis_result(
         analysis_report_path = run_dir / relative_dir / "analysis_report.json"
         markdown_report_path = run_dir / relative_dir / "report.md"
         if not analysis_report_path.exists():
-            raise ValueError(f"NAT analysis omitted report artifact: {analysis_report_path}")
+            raise ValueError(f"agent analysis omitted report artifact: {analysis_report_path}")
         if not markdown_report_path.exists():
-            raise ValueError(f"NAT analysis omitted markdown artifact: {markdown_report_path}")
+            raise ValueError(f"agent analysis omitted markdown artifact: {markdown_report_path}")
         report = read_json_artifact(analysis_report_path, AnalysisReport)
         loaded = _load_candidate_artifacts(node, run_dir=run_dir, tree_store=tree_store)
         _assert_report_authority_matches_artifacts(
@@ -2074,7 +2098,7 @@ def collect_agent_analysis_result(
             and report.analysis_report_id in record.analysis_report_ids
         ]
         if not records:
-            raise ValueError(f"NAT analysis omitted solution record for {node.node_id}")
+            raise ValueError(f"agent analysis omitted solution record for {node.node_id}")
         candidate_results.append(
             DiscoveryAnalysisCandidateResult(
                 candidate_id=node.node_id,
@@ -2087,7 +2111,7 @@ def collect_agent_analysis_result(
 
     summary_path = run_dir / "analysis_summary.json"
     if not summary_path.exists():
-        raise ValueError("NAT analysis omitted analysis_summary.json")
+        raise ValueError("agent analysis omitted analysis_summary.json")
     database_path = run_dir / "solution_database.jsonl"
     index_path = run_dir / "solution_database_index.json"
     all_records = load_solution_database(run_dir)

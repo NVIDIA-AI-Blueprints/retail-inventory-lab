@@ -18,6 +18,7 @@ from inventory_lab.discovery.agent_runtime import (
     AgentWorkflowExecutorProtocol,
     resolve_agent_workflow_config_path,
 )
+from inventory_lab.discovery.deep_agents_runner import DeepAgentsWorkflowExecutor
 from inventory_lab.discovery.evaluator import load_discovery_config, load_seed_bundle
 from inventory_lab.discovery.experiment_tree import (
     AutomatedReviewReport,
@@ -58,7 +59,7 @@ _DEFAULT_VALIDATION_COMMANDS = (
 _TRIVIAL_BASELINE_MARKERS = ("trivial", "no_order", "no-order")
 _PROMOTION_ARTIFACT_CONTRACT_VERSION = "promotion_artifact_contract.v1"
 _GPU_SENSITIVE_IMPLEMENTATION_MECHANISMS = {
-    "opencode_candidate",
+    "agent_candidate",
     "trainable_module",
     "trained_checkpoint",
 }
@@ -96,12 +97,12 @@ class ChampionPromotionResult:
 
 
 class PromotionArtifactPreflightError(ValueError):
-    """Raised when promotion NAT input artifacts fail typed preflight."""
+    """Raised when promotion agent input artifacts fail typed preflight."""
 
     def __init__(self, findings: list[PromotionFinding]) -> None:
         self.findings = tuple(findings)
         rendered = "; ".join(f"{finding.category}: {finding.message}" for finding in findings)
-        super().__init__(f"promotion NAT input preflight failed: {rendered}")
+        super().__init__(f"promotion agent input preflight failed: {rendered}")
 
 
 class PromotionArtifactStaleError(ValueError):
@@ -138,8 +139,9 @@ def build_champion_promotion_package(
     """Run mandatory agent promotion drafting and load output artifacts.
 
     The agent-produced package is evidence-only. A successful status means the
-    package is ready for human review, not approved for merge. In Phase 1 this
-    runs through the legacy NAT compatibility adapter.
+    package is ready for human review, not approved for merge. The production
+    default runs through Deep Agents; the deprecated NAT adapter remains
+    available only when explicitly requested.
     """
     run_dir = Path(run_dir)
     output_dir = Path(output) if output is not None else run_dir / candidate_node_id
@@ -185,18 +187,32 @@ def build_champion_promotion_package(
     )
     if executors_conflict:
         raise ValueError("agent_executor and nat_executor must refer to the same executor")
-    executor = agent_executor or nat_executor or NatWorkflowExecutor()
+    legacy_nat_requested = (
+        nat_executor is not None
+        or nat_workflow_config is not None
+        or _is_legacy_nat_workflow_config(agent_workflow_config)
+    )
+    executor = (
+        agent_executor
+        or nat_executor
+        or (NatWorkflowExecutor() if legacy_nat_requested else DeepAgentsWorkflowExecutor())
+    )
     workflow_config = resolve_agent_workflow_config_path(
         agent_workflow_config,
         nat_workflow_config,
-    ) or Path("configs/discovery/nat/promote.yaml")
+    ) or Path(
+        "configs/discovery/nat/promote.yaml"
+        if legacy_nat_requested
+        else "configs/discovery/deep_agents/promote.yaml"
+    )
+    trace_output_artifact_id = "nat_trace" if legacy_nat_requested else "agent_trace"
     agent_result = executor.run(
         workflow_config,
         run_dir=run_dir,
         input_artifact_ids=input_artifact_ids,
         output_artifact_ids=[
             draft_artifact_id,
-            "nat_trace",
+            trace_output_artifact_id,
         ],
         proposed_command_or_task="discover-promote",
         hidden_seed_ids=hidden_seed_ids,
@@ -284,7 +300,7 @@ def collect_nat_promotion_result(
     validation_commands: list[str] | None = None,
     risks: list[str] | None = None,
 ) -> ChampionPromotionResult:
-    """Reconstruct final promotion artifacts from deterministic state plus NAT prose."""
+    """Reconstruct final promotion artifacts from deterministic state plus agent prose."""
     draft = _load_nat_promotion_draft(
         run_dir,
         output_artifact_ids=nat_result.output_artifact_ids,
@@ -312,6 +328,12 @@ def collect_nat_promotion_result(
         artifact=result.artifact,
         agent_result=nat_result,
     )
+
+
+def _is_legacy_nat_workflow_config(path: Path | str | None) -> bool:
+    if path is None:
+        return False
+    return "configs/discovery/nat" in Path(path).as_posix()
 
 
 def _validate_promotion_inputs(run_dir: Path, candidate_node_id: str) -> None:
@@ -491,7 +513,7 @@ def _load_nat_promotion_draft(
             draft_path = run_dir / draft_path
         raw = json.loads(draft_path.read_text(encoding="utf-8"))
         return NatPromotionDraftProse.model_validate(raw)
-    raise ValueError("NAT promotion result omitted prose-only promotion_draft.json")
+    raise ValueError("agent promotion result omitted prose-only promotion_draft.json")
 
 
 def _drafting_prose(draft: NatPromotionDraftProse) -> dict[str, str]:
@@ -587,6 +609,11 @@ def _promotion_input_artifact_specs(
             ("gate_summary", candidate.candidate_record_path, "candidate record"),
         ]
     )
+    record = _load_candidate_record(candidate.candidate_record_path)
+    if record is not None and record.implementation_provenance is not None:
+        specs.extend(
+            _candidate_harness_promotion_artifact_specs(record)
+        )
     analysis_dir = run_dir / "analysis" / candidate_node_id
     if analysis_dir.exists():
         specs.extend(
@@ -594,6 +621,36 @@ def _promotion_input_artifact_specs(
             for path in sorted(analysis_dir.glob("*"))
         )
     return specs
+
+
+def _candidate_harness_promotion_artifact_specs(
+    record: CandidateRecord,
+) -> list[tuple[str, Path | str | None, str]]:
+    provenance = record.implementation_provenance
+    if provenance is None:
+        return []
+    return [
+        (
+            "candidate_harness",
+            provenance.candidate_harness_manifest_path,
+            "candidate harness manifest",
+        ),
+        (
+            "candidate_harness",
+            provenance.candidate_harness_run_record_path,
+            "candidate harness run record",
+        ),
+        (
+            "candidate_harness",
+            provenance.candidate_workspace_output_summary_path,
+            "candidate workspace output summary",
+        ),
+        (
+            "candidate_harness",
+            provenance.review_record_path,
+            "candidate harness review record",
+        ),
+    ]
 
 
 def _build_typed_promotion_artifact_refs(
@@ -632,13 +689,13 @@ def _typed_promotion_artifact_ref(
     if raw_path is None or not str(raw_path).strip():
         return None, _promotion_artifact_preflight_finding(
             "malformed_reference",
-            f"promotion NAT input {label} has no artifact path",
+            f"promotion agent input {label} has no artifact path",
         )
     raw = Path(str(raw_path))
     if ".." in raw.parts:
         return None, _promotion_artifact_preflight_finding(
             "malformed_reference",
-            f"promotion NAT input {label} contains path traversal: {raw_path}",
+            f"promotion agent input {label} contains path traversal: {raw_path}",
         )
     path = _resolve_promotion_artifact_path(run_dir, raw)
     try:
@@ -646,22 +703,22 @@ def _typed_promotion_artifact_ref(
     except ValueError:
         return None, _promotion_artifact_preflight_finding(
             "malformed_reference",
-            f"promotion NAT input {label} is outside run_dir: {raw_path}",
+            f"promotion agent input {label} is outside run_dir: {raw_path}",
         )
     if not path.exists():
         return None, _promotion_artifact_preflight_finding(
             "missing_file",
-            f"promotion NAT input {label} is missing: {relative_path}",
+            f"promotion agent input {label} is missing: {relative_path}",
         )
     if path.is_dir():
         return None, _promotion_artifact_preflight_finding(
             "directory_input",
-            f"promotion NAT input {label} is a directory: {relative_path}",
+            f"promotion agent input {label} is a directory: {relative_path}",
         )
     if not path.is_file():
         return None, _promotion_artifact_preflight_finding(
             "malformed_reference",
-            f"promotion NAT input {label} is not a regular file: {relative_path}",
+            f"promotion agent input {label} is not a regular file: {relative_path}",
         )
     return (
         NatArtifactRef(
@@ -697,7 +754,7 @@ def _promotion_artifact_ref_findings(
             findings.append(
                 _promotion_artifact_preflight_finding(
                     "directory_input",
-                    f"promotion NAT input {ref.artifact_id} is not declared as a file",
+                    f"promotion agent input {ref.artifact_id} is not declared as a file",
                 )
             )
             continue
@@ -709,7 +766,7 @@ def _promotion_artifact_ref_findings(
             findings.append(
                 _promotion_artifact_preflight_finding(
                     "malformed_reference",
-                    f"promotion NAT input {ref.artifact_id} is outside run_dir",
+                    f"promotion agent input {ref.artifact_id} is outside run_dir",
                 )
             )
             continue
@@ -717,7 +774,7 @@ def _promotion_artifact_ref_findings(
             findings.append(
                 _promotion_artifact_preflight_finding(
                     "missing_file",
-                    f"promotion NAT input {ref.artifact_id} is missing: {relative_path}",
+                    f"promotion agent input {ref.artifact_id} is missing: {relative_path}",
                 )
             )
             continue
@@ -725,7 +782,7 @@ def _promotion_artifact_ref_findings(
             findings.append(
                 _promotion_artifact_preflight_finding(
                     "directory_input",
-                    f"promotion NAT input {ref.artifact_id} is a directory: {relative_path}",
+                    f"promotion agent input {ref.artifact_id} is a directory: {relative_path}",
                 )
             )
             continue
@@ -735,7 +792,7 @@ def _promotion_artifact_ref_findings(
                 _promotion_artifact_preflight_finding(
                     "hash_mismatch",
                     (
-                        f"promotion NAT input {ref.artifact_id} hash mismatch: "
+                        f"promotion agent input {ref.artifact_id} hash mismatch: "
                         f"expected {ref.hash}, got {actual_hash}"
                     ),
                 )
