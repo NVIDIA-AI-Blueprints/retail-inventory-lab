@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 3 - Deep Agents Suggest And Analyze Pilot
+**Current Phase:** Phase 4 - Deep Agents Planning And Task Packets
 
 **Status:** pending
 
-**Next Phase:** Phase 4 - Deep Agents Planning And Task Packets
+**Next Phase:** Phase 5 - Runtime-Neutral Candidate Workspace Contract
 
 **Approval Gate:** Pending parent coordinator checkpoint and assignment. Do not
-start this phase from a Phase 2 sub-agent closeout.
+start Phase 4 from a Phase 3 sub-agent closeout.
 
 This roadmap supersedes the completed NAT/OpenCode hot-path contract roadmap.
 Completed work from the previous plan is intentionally not retained as active
@@ -691,7 +691,7 @@ git diff --check -- pyproject.toml uv.lock langgraph.json configs/discovery/deep
 **Goal:** Replace low-risk NAT suggest and analyze workflows with Deep Agents
 while producing the same typed artifacts and preserving fail-closed validation.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 
@@ -721,9 +721,11 @@ while producing the same typed artifacts and preserving fail-closed validation.
 - `configs/discovery/baseline.yaml`
 - `configs/discovery/deep_agents/suggest.yaml`
 - `configs/discovery/deep_agents/analyze.yaml`
+- `configs/discovery/deep_agents/discovery_loop.yaml`
 - `src/inventory_lab/discovery/agent_runtime.py`
 - `src/inventory_lab/discovery/deep_agents_runner.py`
 - `src/inventory_lab/discovery/deep_agents_tools.py`
+- `src/inventory_lab/discovery/ideas.py`
 - `src/inventory_lab/discovery/planning.py`
 - `src/inventory_lab/discovery/analysis.py`
 - `src/inventory_lab/discovery/runner.py`
@@ -762,8 +764,8 @@ while producing the same typed artifacts and preserving fail-closed validation.
 ```bash
 uv run python scripts/check_discovery_docs.py
 uv run python -m pytest tests/regression/test_discovery_deep_agents_config.py tests/regression/test_discovery_agent_suggest.py tests/regression/test_discovery_ideas_selector.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_contract_check.py tests/smoke/test_cli.py -q
-uv run python -m ruff check src/inventory_lab/discovery/agent_runtime.py src/inventory_lab/discovery/deep_agents_runner.py src/inventory_lab/discovery/deep_agents_tools.py src/inventory_lab/discovery/planning.py src/inventory_lab/discovery/analysis.py src/inventory_lab/discovery/runner.py src/inventory_lab/discovery/contract_check.py src/inventory_lab/run.py src/inventory_lab/cli.py tests/regression/test_discovery_deep_agents_config.py tests/regression/test_discovery_agent_suggest.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_contract_check.py tests/smoke/test_cli.py
-git diff --check -- configs/discovery/baseline.yaml configs/discovery/deep_agents/suggest.yaml configs/discovery/deep_agents/analyze.yaml src/inventory_lab/discovery/agent_runtime.py src/inventory_lab/discovery/deep_agents_runner.py src/inventory_lab/discovery/deep_agents_tools.py src/inventory_lab/discovery/planning.py src/inventory_lab/discovery/analysis.py src/inventory_lab/discovery/runner.py src/inventory_lab/discovery/contract_check.py src/inventory_lab/run.py src/inventory_lab/cli.py tests/regression/test_discovery_deep_agents_config.py tests/regression/test_discovery_agent_suggest.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_contract_check.py tests/smoke/test_cli.py implementation-notes.html PLAN.md
+uv run python -m ruff check src/inventory_lab/discovery/agent_runtime.py src/inventory_lab/discovery/deep_agents_runner.py src/inventory_lab/discovery/deep_agents_tools.py src/inventory_lab/discovery/ideas.py src/inventory_lab/discovery/planning.py src/inventory_lab/discovery/analysis.py src/inventory_lab/discovery/runner.py src/inventory_lab/discovery/contract_check.py src/inventory_lab/run.py src/inventory_lab/cli.py tests/regression/test_discovery_deep_agents_config.py tests/regression/test_discovery_agent_suggest.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_contract_check.py tests/smoke/test_cli.py
+git diff --check -- configs/discovery/baseline.yaml configs/discovery/deep_agents/suggest.yaml configs/discovery/deep_agents/analyze.yaml configs/discovery/deep_agents/discovery_loop.yaml src/inventory_lab/discovery/agent_runtime.py src/inventory_lab/discovery/deep_agents_runner.py src/inventory_lab/discovery/deep_agents_tools.py src/inventory_lab/discovery/ideas.py src/inventory_lab/discovery/planning.py src/inventory_lab/discovery/analysis.py src/inventory_lab/discovery/runner.py src/inventory_lab/discovery/contract_check.py src/inventory_lab/run.py src/inventory_lab/cli.py tests/regression/test_discovery_deep_agents_config.py tests/regression/test_discovery_agent_suggest.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_contract_check.py tests/smoke/test_cli.py implementation-notes.html PLAN.md
 ```
 
 **Acceptance checks:**

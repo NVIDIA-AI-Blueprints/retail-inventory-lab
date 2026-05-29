@@ -29,6 +29,46 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-28 - Phase 3 Deep Agents suggest and analyze pilot</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made <code>discover-suggest</code> and
+            <code>discover-analyze</code> default to native Deep Agents workflow
+            configs through the runtime-neutral executor contract. Explicit NAT
+            config or executor inputs remain legacy-only compatibility for
+            tests and historical workflows.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added typed Deep Agents idea and analysis
+            tool payloads that materialize <code>IdeaRecord</code>, idea index,
+            <code>AnalysisReport</code>, solution-memory, and
+            <code>AgentTraceRecord</code> artifacts through repo-owned writers
+            and validators. The executor now validates required tool traces,
+            declared permissions, output IDs, and schema-valid suggest/analyze
+            artifacts.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept planning, task packets, candidate
+            implementation, OpenCode, evaluator, TS2, and promotion routing on
+            their existing paths. The discovery-loop Deep Agents config was
+            updated only so the shared tool registry remains internally
+            consistent; it is not promoted as a production loop path in this
+            phase.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added fixture-backed parity and
+            fail-closed tests for Deep Agents suggest/analyze, including hidden
+            seed, credential, raw archive, malformed-output, missing-trace, and
+            undeclared-tool cases. Required Phase 3 validation is recorded in
+            the phase closeout.
+          </li>
+          <li><strong>Follow-up:</strong> Later phases still own planning, task
+          packets, candidate harness, evaluator, TS2, promotion, docs authority,
+          and full loop migration.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-28 - Phase 2 Deep Agents runtime foundation</h2>
         <ul>
           <li>

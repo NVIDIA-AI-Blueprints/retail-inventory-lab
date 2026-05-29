@@ -201,8 +201,8 @@ AgentWorkflowConfigOpt = Annotated[
     typer.Option(
         "--agent-workflow-config",
         help=(
-            "Optional agent workflow YAML override. During Phase 1 this routes to "
-            "the legacy NAT adapter for NAT workflow files."
+            "Optional agent-runtime workflow YAML override. Suggest/analyze default "
+            "to Deep Agents; NAT workflow files remain legacy compatibility inputs."
         ),
         exists=True,
         readable=True,
@@ -704,7 +704,7 @@ def discover_suggest(
     ] = None,
     idea_budget: Annotated[
         int,
-        typer.Option("--idea-budget", help="Maximum number of NAT-generated ideas to accept."),
+        typer.Option("--idea-budget", help="Maximum number of agent-generated ideas to accept."),
     ] = 4,
     user_preference_tag: Annotated[
         list[str] | None,
@@ -735,7 +735,7 @@ def discover_suggest(
             f"{len(result.ideas)} ideas, index {result.index_path}"
         )
     except Exception as exc:
-        _exit_with_error("[red]Discovery suggest failed:[/red]", exc, verbose=verbose)
+        _exit_with_error("[red]TS2 pass-through failed:[/red]", exc, verbose=verbose)
 
 
 @app.command("discover-plan-candidates")
@@ -1244,7 +1244,7 @@ def discover_ts2_pass_through(
                 detail_path=manifest.artifact_paths["manifest"],
             )
     except Exception as exc:
-        _exit_with_error("[red]TS2 pass-through failed:[/red]", exc, verbose=verbose)
+        _exit_with_error("[red]Discovery suggest failed:[/red]", exc, verbose=verbose)
 
 
 @app.command("discover-analyze")

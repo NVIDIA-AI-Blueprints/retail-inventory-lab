@@ -47,7 +47,8 @@ _log = logging.getLogger(__name__)
 TRAIN_METRICS_FILENAME = "train_metrics.json"
 _NAT_WORKFLOW_CONFIG_DEPRECATION = (
     "--nat-workflow-config is deprecated; use --agent-workflow-config. "
-    "During Phase 1 it still routes to the legacy NAT adapter."
+    "For suggest/analyze it is legacy-only; other discovery commands still use "
+    "the NAT compatibility adapter until their migration phase."
 )
 
 
@@ -1090,7 +1091,7 @@ def run_discover_suggest(
     """Run mandatory agent idea discovery and read generated artifacts.
 
     ``nat_workflow_config`` is a deprecated alias for ``agent_workflow_config``
-    and routes to the legacy NAT adapter during Phase 1.
+    and routes suggest to the legacy NAT adapter.
     """
     from inventory_lab.discovery.ideas import run_discover_suggest as _run
 
@@ -1104,8 +1105,10 @@ def run_discover_suggest(
         baseline_pack=Path(baseline_pack) if baseline_pack is not None else None,
         idea_budget=idea_budget,
         user_preference_tags=user_preference_tags or [],
-        nat_workflow_config=workflow_config,
-        nat_executor=_resolve_agent_executor_arg(agent_executor, nat_executor),
+        agent_workflow_config=workflow_config if nat_workflow_config is None else None,
+        nat_workflow_config=workflow_config if nat_workflow_config is not None else None,
+        agent_executor=agent_executor,
+        nat_executor=nat_executor,
     )
 
 
@@ -1242,8 +1245,10 @@ def run_discover_analyze(
         candidate_ids=candidate_ids,
         all_evaluated=all_evaluated,
         human_notes=human_notes,
-        agent_workflow_config=workflow_config,
-        agent_executor=_resolve_agent_executor_arg(agent_executor, nat_executor),
+        agent_workflow_config=workflow_config if nat_workflow_config is None else None,
+        nat_workflow_config=workflow_config if nat_workflow_config is not None else None,
+        agent_executor=agent_executor,
+        nat_executor=nat_executor,
     )
 
 

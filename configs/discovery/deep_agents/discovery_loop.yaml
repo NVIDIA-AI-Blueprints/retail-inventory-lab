@@ -89,8 +89,8 @@ tools:
   write_idea_record:
     description: Materialize strict inventory-control MDP policy proposals into seed-redacted idea workflow artifacts.
     permissions: [write_artifacts, write_ideas, write_trace]
-    input_model: DeepAgentsWorkflowArtifactInput
-    output_model: DeepAgentsWorkflowArtifactOutput
+    input_model: DeepAgentsWriteIdeaRecordInput
+    output_model: DeepAgentsWriteIdeaRecordOutput
     input_artifact_kinds: [redacted_artifact_summary]
     output_artifact_kinds: [idea_record, agent_trace]
   select_hypotheses:
@@ -131,8 +131,8 @@ tools:
   write_analysis_report:
     description: Draft analysis artifacts that cite simulator-backed evidence only.
     permissions: [write_artifacts, write_analysis, write_trace]
-    input_model: DeepAgentsWorkflowArtifactInput
-    output_model: DeepAgentsWorkflowArtifactOutput
+    input_model: DeepAgentsAnalysisReportInput
+    output_model: DeepAgentsAnalysisReportOutput
     input_artifact_kinds: [analysis_evidence_pack]
     output_artifact_kinds: [analysis_report, agent_trace]
 supervisor:

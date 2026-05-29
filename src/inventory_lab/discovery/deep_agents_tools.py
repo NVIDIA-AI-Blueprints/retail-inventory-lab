@@ -16,7 +16,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from inventory_lab.config.discovery import DeepAgentsToolConfig
 
-from .models import AgentTraceRecord, NatRedactionStatus
+from .artifacts import DiscoveryArtifactStore
+from .models import AgentTraceRecord, DiscoveryEvidencePack, NatRedactionStatus
+from .nat_tools import NatAnalysisReportProposal, NatIdeaProposal
 
 DeepAgentsToolPermission = Literal[
     "read_artifacts",
@@ -187,6 +189,50 @@ class DeepAgentsWorkflowArtifactOutput(BaseModel):
     redaction_status: NatRedactionStatus = "passed"
 
 
+class DeepAgentsWriteIdeaRecordInput(DeepAgentsToolInputBase):
+    """Structured Deep Agents input for repo-owned IdeaRecord materialization."""
+
+    idea_records: list[NatIdeaProposal] = Field(
+        description=(
+            "Strict idea proposals to materialize as IdeaRecord artifacts. Do not "
+            "include repo-owned fields such as idea_id, created_at, status, or idea_hash."
+        )
+    )
+
+    @field_validator("idea_records")
+    @classmethod
+    def idea_records_not_empty(cls, value: list[NatIdeaProposal]) -> list[NatIdeaProposal]:
+        if not value:
+            raise ValueError("idea_records must not be empty")
+        return value
+
+
+class DeepAgentsWriteIdeaRecordOutput(BaseModel):
+    """Structured output after Deep Agents idea artifacts are written."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    idea_ids: list[str]
+    output_artifact_ids: list[str]
+    redaction_status: NatRedactionStatus = "passed"
+
+
+class DeepAgentsAnalysisReportInput(DeepAgentsToolInputBase):
+    """Structured Deep Agents input for repo-owned analysis artifacts."""
+
+    analysis_report: NatAnalysisReportProposal
+
+
+class DeepAgentsAnalysisReportOutput(BaseModel):
+    """Structured output after Deep Agents analysis artifacts are written."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    analysis_report_id: str
+    output_artifact_ids: list[str]
+    redaction_status: NatRedactionStatus = "passed"
+
+
 class DeepAgentsTraceWriteInput(DeepAgentsToolInputBase):
     """Structured trace write request from a Deep Agents workflow."""
 
@@ -223,8 +269,8 @@ REGISTERED_DEEP_AGENTS_TOOLS: dict[str, DeepAgentsRegisteredTool] = {
     ),
     "write_idea_record": DeepAgentsRegisteredTool(
         "write_idea_record",
-        "DeepAgentsWorkflowArtifactInput",
-        "DeepAgentsWorkflowArtifactOutput",
+        "DeepAgentsWriteIdeaRecordInput",
+        "DeepAgentsWriteIdeaRecordOutput",
         ("write_artifacts", "write_ideas", "write_trace"),
     ),
     "select_hypotheses": DeepAgentsRegisteredTool(
@@ -271,8 +317,8 @@ REGISTERED_DEEP_AGENTS_TOOLS: dict[str, DeepAgentsRegisteredTool] = {
     ),
     "write_analysis_report": DeepAgentsRegisteredTool(
         "write_analysis_report",
-        "DeepAgentsWorkflowArtifactInput",
-        "DeepAgentsWorkflowArtifactOutput",
+        "DeepAgentsAnalysisReportInput",
+        "DeepAgentsAnalysisReportOutput",
         ("write_artifacts", "write_analysis", "write_trace"),
     ),
     "draft_promotion_package": DeepAgentsRegisteredTool(
@@ -399,6 +445,101 @@ def write_workflow_artifact(
     return DeepAgentsWorkflowArtifactOutput.model_validate(output.model_dump(mode="json"))
 
 
+def write_deep_agents_idea_records(
+    payload: DeepAgentsWriteIdeaRecordInput | Mapping[str, Any],
+    *,
+    context: DeepAgentsToolContext,
+) -> DeepAgentsWriteIdeaRecordOutput:
+    """Materialize Deep Agents idea proposals through repo-owned IdeaRecord writers."""
+    from .ideas import create_idea_record, write_idea_records
+
+    request = DeepAgentsWriteIdeaRecordInput.model_validate(payload)
+    _validate_common_payload(request, context=context, tool_name="write_idea_record")
+    input_artifact_ids = _artifact_source_ids(request.input_artifacts)
+    source = _idea_source_from_artifacts(input_artifact_ids)
+    ideas = []
+    for proposal in request.idea_records:
+        prior_evidence_artifact_ids = list(
+            dict.fromkeys([*input_artifact_ids, *proposal.prior_evidence_artifact_ids])
+        )
+        ideas.append(
+            create_idea_record(
+                source=proposal.source or source,
+                mechanism=proposal.mechanism,
+                expected_kpi_impact=proposal.expected_kpi_impact,
+                novelty_diversity_tag=proposal.novelty_diversity_tag,
+                risk=proposal.risk,
+                mutation_surface=proposal.mutation_surface,
+                evaluation_cost_estimate=proposal.evaluation_cost_estimate,
+                prior_evidence_artifact_ids=prior_evidence_artifact_ids,
+                parent_idea_ids=proposal.parent_idea_ids,
+                compatible_idea_ids=proposal.compatible_idea_ids,
+                conflicting_idea_ids=proposal.conflicting_idea_ids,
+                ablation_requirements=proposal.ablation_requirements,
+                user_preference_tags=proposal.user_preference_tags,
+                selector_notes=proposal.selector_notes,
+                mdp_grounding={
+                    "state_features": proposal.state_features,
+                    "action_mapping": proposal.action_mapping,
+                    "objective_kpi_hypothesis": proposal.objective_kpi_hypothesis,
+                    "evaluation_plan": proposal.evaluation_plan,
+                },
+            )
+        )
+    write_idea_records(
+        DiscoveryArtifactStore(context.run_dir),
+        ideas,
+        hidden_seed_ids=context.hidden_seed_ids,
+    )
+    output_artifact_ids = _declared_or_default_output_ids(
+        request.output_artifact_ids,
+        default_id="ideas/index.jsonl",
+        context=context,
+    )
+    output = DeepAgentsWriteIdeaRecordOutput(
+        idea_ids=[idea.idea_id for idea in ideas],
+        output_artifact_ids=output_artifact_ids,
+        redaction_status="passed",
+    )
+    return DeepAgentsWriteIdeaRecordOutput.model_validate(output.model_dump(mode="json"))
+
+
+def write_deep_agents_analysis_report(
+    payload: DeepAgentsAnalysisReportInput | Mapping[str, Any],
+    *,
+    context: DeepAgentsToolContext,
+) -> DeepAgentsAnalysisReportOutput:
+    """Materialize Deep Agents analysis prose through repo-owned report writers."""
+    from .analysis import write_agent_analysis_report_artifacts
+
+    request = DeepAgentsAnalysisReportInput.model_validate(payload)
+    _validate_common_payload(request, context=context, tool_name="write_analysis_report")
+    proposal = request.analysis_report
+    report = write_agent_analysis_report_artifacts(
+        context.run_dir,
+        candidate_id=proposal.candidate_id,
+        prose_summary=proposal.prose_summary,
+        mechanism_interpretation=proposal.mechanism_interpretation,
+        risk_wording=proposal.risk_wording,
+        hidden_seed_ids=context.hidden_seed_ids,
+        analysis_evidence_pack_ref=_analysis_evidence_pack_ref_from_artifacts(
+            request.input_artifacts,
+            context=context,
+        ),
+    )
+    output_artifact_ids = _declared_or_default_output_ids(
+        request.output_artifact_ids,
+        default_id=f"analysis/{_safe_output_fragment(report.candidate_id)}/analysis_report.json",
+        context=context,
+    )
+    output = DeepAgentsAnalysisReportOutput(
+        analysis_report_id=report.analysis_report_id,
+        output_artifact_ids=output_artifact_ids,
+        redaction_status="passed",
+    )
+    return DeepAgentsAnalysisReportOutput.model_validate(output.model_dump(mode="json"))
+
+
 def write_agent_trace(
     payload: DeepAgentsTraceWriteInput | Mapping[str, Any],
     *,
@@ -446,6 +587,24 @@ def build_deep_agents_structured_tools(
                     name=name,
                     description=config.description,
                     args_schema=DeepAgentsTraceWriteInput,
+                )
+            )
+        elif name == "write_idea_record":
+            tools.append(
+                StructuredTool.from_function(
+                    func=_bind_idea_tool(context),
+                    name=name,
+                    description=config.description,
+                    args_schema=DeepAgentsWriteIdeaRecordInput,
+                )
+            )
+        elif name == "write_analysis_report":
+            tools.append(
+                StructuredTool.from_function(
+                    func=_bind_analysis_tool(context),
+                    name=name,
+                    description=config.description,
+                    args_schema=DeepAgentsAnalysisReportInput,
                 )
             )
         else:
@@ -545,6 +704,20 @@ def _bind_trace_tool(context: DeepAgentsToolContext) -> Callable[..., dict[str, 
     return _tool
 
 
+def _bind_idea_tool(context: DeepAgentsToolContext) -> Callable[..., dict[str, Any]]:
+    def _tool(**kwargs: Any) -> dict[str, Any]:
+        return write_deep_agents_idea_records(kwargs, context=context).model_dump(mode="json")
+
+    return _tool
+
+
+def _bind_analysis_tool(context: DeepAgentsToolContext) -> Callable[..., dict[str, Any]]:
+    def _tool(**kwargs: Any) -> dict[str, Any]:
+        return write_deep_agents_analysis_report(kwargs, context=context).model_dump(mode="json")
+
+    return _tool
+
+
 def _bind_write_tool(
     context: DeepAgentsToolContext,
     tool_name: str,
@@ -557,6 +730,64 @@ def _bind_write_tool(
         ).model_dump(mode="json")
 
     return _tool
+
+
+def _artifact_source_ids(artifacts: Sequence[DeepAgentsArtifactRef]) -> list[str]:
+    return [artifact.path or artifact.artifact_id for artifact in artifacts]
+
+
+def _idea_source_from_artifacts(input_artifact_ids: list[str]) -> str:
+    if not input_artifact_ids:
+        raise ValueError("write_idea_record requires input artifacts to derive idea source")
+    return "deep_agents:" + ",".join(input_artifact_ids)
+
+
+def _declared_or_default_output_ids(
+    declared_ids: Sequence[str],
+    *,
+    default_id: str,
+    context: DeepAgentsToolContext,
+) -> list[str]:
+    output_ids = list(dict.fromkeys(declared_ids))
+    if default_id in context.allowed_output_artifact_ids and default_id not in output_ids:
+        output_ids.append(default_id)
+    if not output_ids:
+        raise ValueError(f"Deep Agents tool did not declare output artifact ID: {default_id}")
+    for output_id in output_ids:
+        if output_id not in context.allowed_output_artifact_ids:
+            raise ValueError(f"unknown Deep Agents output artifact ID: {output_id}")
+    return output_ids
+
+
+def _analysis_evidence_pack_ref_from_artifacts(
+    artifacts: Sequence[DeepAgentsArtifactRef],
+    *,
+    context: DeepAgentsToolContext,
+) -> dict[str, Any]:
+    store = DiscoveryArtifactStore(context.run_dir)
+    for artifact in artifacts:
+        artifact_id = artifact.path or artifact.artifact_id
+        if artifact.artifact_kind != "analysis_evidence_pack" and (
+            not artifact_id or Path(artifact_id).name != "analysis_evidence_pack.json"
+        ):
+            continue
+        pack = store.read_json(artifact_id, DiscoveryEvidencePack)
+        return {
+            "analysis_evidence_pack_artifact_id": artifact_id,
+            "evidence_pack_id": pack.evidence_pack_id,
+            "evidence_pack_hash": pack.evidence_pack_hash,
+            "hash_basis": pack.hash_basis,
+            "section_count": len(pack.sections),
+            "budget_report": {
+                key: value.model_dump(mode="json") for key, value in pack.budget_report.items()
+            },
+        }
+    return {}
+
+
+def _safe_output_fragment(value: str) -> str:
+    cleaned = re.sub(r"[^0-9A-Za-z._-]+", "_", value).strip("._")
+    return cleaned or "candidate"
 
 
 def _validate_common_payload(

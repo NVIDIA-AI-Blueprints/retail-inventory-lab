@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -25,6 +26,10 @@ from inventory_lab.discovery.constants import (
     TS2_PASS_THROUGH_RESULT_PATH,
     TS2_PASS_THROUGH_SCENARIO,
     ts2_pass_through_manifest_relative_path,
+)
+from inventory_lab.discovery.deep_agents_runner import (
+    DeepAgentsWorkflowExecutionError,
+    DeepAgentsWorkflowExecutor,
 )
 from inventory_lab.discovery.experiment_tree import ExperimentTreeNode, ExperimentTreeStore
 from inventory_lab.discovery.models import (
@@ -289,6 +294,204 @@ class SingleReportNatExecutor:
             hidden_seed_ids=[],
             trace_start_index=trace_start_index,
         )
+
+
+def test_discover_analyze_deep_agents_fixture_writes_reports_solution_memory_and_trace(
+    tmp_path: Path,
+) -> None:
+    run_dir = _analysis_run(tmp_path)
+    _write_candidate_attempt(
+        run_dir,
+        "candidate_deep_agents",
+        seed_split="search",
+        delta_mean_total_cost=2.0,
+        review_status="accepted",
+    )
+
+    result = run_discover_analyze(
+        run_dir,
+        candidate_ids=["candidate_deep_agents"],
+        agent_executor=DeepAgentsAnalysisFixtureExecutor(),
+    )
+
+    assert result.agent_result is not None
+    assert result.agent_result.agent_runtime == "deep_agents"
+    assert len(result.candidate_results) == 1
+    report = result.candidate_results[0].report
+    assert report.candidate_status == "valid_but_worse"
+    assert report.agent_analysis_notes is not None
+    assert report.agent_analysis_notes["source"] == "deep_agents_analysis_prose"
+    assert result.analysis_evidence_pack_artifact_id in report.input_score_hashes
+    assert result.solution_database.index_path.exists()
+    trace_inputs = {
+        artifact_id
+        for trace in result.agent_result.traces
+        for artifact_id in trace.input_artifact_ids
+    }
+    assert trace_inputs == {"analysis_evidence/analysis_evidence_pack.json"}
+    assert all(
+        trace.telemetry["analysis_evidence_pack_hash"] == result.analysis_evidence_pack_hash
+        for trace in result.agent_result.traces
+    )
+
+
+def test_deep_agents_analysis_fixture_has_contract_parity_with_legacy_nat_fixture(
+    tmp_path: Path,
+) -> None:
+    nat_base = tmp_path / "nat"
+    deep_base = tmp_path / "deep"
+    nat_base.mkdir()
+    deep_base.mkdir()
+    nat_dir = _analysis_run(nat_base)
+    deep_dir = _analysis_run(deep_base)
+    for run_dir in (nat_dir, deep_dir):
+        _write_candidate_attempt(
+            run_dir,
+            "candidate_parity",
+            seed_split="search",
+            delta_mean_total_cost=4.0,
+            review_status="accepted",
+        )
+
+    nat = run_discover_analyze(
+        nat_dir,
+        candidate_ids=["candidate_parity"],
+        nat_executor=MockNatExecutor(),
+    )
+    deep = run_discover_analyze(
+        deep_dir,
+        candidate_ids=["candidate_parity"],
+        agent_executor=DeepAgentsAnalysisFixtureExecutor(),
+    )
+
+    nat_report = nat.candidate_results[0].report
+    deep_report = deep.candidate_results[0].report
+    for field in (
+        "candidate_status",
+        "baseline_comparison",
+        "kpi_movement",
+        "credible_scientific_improvement",
+    ):
+        assert getattr(nat_report, field) == getattr(deep_report, field)
+    assert nat_report.input_review_hash
+    assert deep_report.input_review_hash
+    assert nat_report.candidate_record_hash
+    assert deep_report.candidate_record_hash
+    assert nat.solution_database.index_path.exists()
+    assert deep.solution_database.index_path.exists()
+
+
+@pytest.mark.parametrize(
+    ("mode", "match"),
+    [
+        ("missing_analysis_report", "analysis_report|Field required"),
+        ("hidden_seed", "hidden seed IDs|hidden promotion seed"),
+        ("credential", "credential-like content"),
+        ("missing_write_trace", "skipped required step trace|did not declare required output"),
+        ("undeclared_tool", "workflow has no step for tool"),
+    ],
+)
+def test_deep_agents_analysis_fixture_fail_closed_cases(
+    tmp_path: Path,
+    mode: str,
+    match: str,
+) -> None:
+    run_dir = _analysis_run(tmp_path)
+    _write_candidate_attempt(
+        run_dir,
+        "candidate_deep_agents_fail",
+        seed_split="search",
+        delta_mean_total_cost=1.0,
+        review_status="accepted",
+    )
+
+    with pytest.raises((ValueError, DeepAgentsWorkflowExecutionError), match=match):
+        run_discover_analyze(
+            run_dir,
+            candidate_ids=["candidate_deep_agents_fail"],
+            agent_executor=DeepAgentsAnalysisFixtureExecutor(mode=mode),
+        )
+
+
+class DeepAgentsAnalysisFixtureExecutor:
+    """Fixture executor for analysis that still uses the Deep Agents executor."""
+
+    agent_runtime = "deep_agents"
+
+    def __init__(self, *, mode: str = "normal") -> None:
+        self.mode = mode
+
+    def run(
+        self,
+        workflow_config_path: Path,
+        *,
+        run_dir: Path,
+        input_artifact_ids: list[str],
+        output_artifact_ids: list[str],
+        proposed_command_or_task: str,
+        hidden_seed_ids: list[int] | None = None,
+        workflow_input: dict[str, Any] | None = None,
+    ):
+        workflow_input = dict(workflow_input or {})
+        artifact = _analysis_evidence_artifact(run_dir, workflow_input)
+        candidate_id = str(workflow_input["candidate_ids"][0])
+        read_payload = {
+            "input_artifacts": [artifact],
+            "output_artifact_ids": ["redacted_artifact_summary"],
+            "hidden_seed_ids_redacted": True,
+            "preview_bytes": 2048,
+        }
+        analysis_report = {
+            "candidate_id": candidate_id,
+            "prose_summary": f"Deep Agents prose summary for {candidate_id}.",
+            "mechanism_interpretation": "Inventory-control mechanism interpretation.",
+            "risk_wording": ["search split only"],
+        }
+        if self.mode == "hidden_seed":
+            analysis_report["prose_summary"] = "Deep Agents prose mentions hidden seed 999991."
+        if self.mode == "credential":
+            analysis_report["prose_summary"] = "Deep Agents prose api_key=sk-abcdefghijklmnop"
+        write_payload = {
+            "input_artifacts": [artifact],
+            "output_artifact_ids": [
+                item for item in output_artifact_ids if item != "agent_trace"
+            ],
+            "hidden_seed_ids_redacted": True,
+            "analysis_report": analysis_report,
+        }
+        if self.mode == "missing_analysis_report":
+            write_payload.pop("analysis_report")
+        if self.mode == "missing_write_trace":
+            fixture_tool_calls = [
+                {"tool_name": "read_redacted_artifacts", "payload": read_payload}
+            ]
+        elif self.mode == "undeclared_tool":
+            fixture_tool_calls = [{"tool_name": "shell", "payload": write_payload}]
+        else:
+            fixture_tool_calls = [
+                {"tool_name": "read_redacted_artifacts", "payload": read_payload},
+                {"tool_name": "write_analysis_report", "payload": write_payload},
+            ]
+        return DeepAgentsWorkflowExecutor().run(
+            workflow_config_path,
+            run_dir=run_dir,
+            input_artifact_ids=input_artifact_ids,
+            output_artifact_ids=output_artifact_ids,
+            proposed_command_or_task=proposed_command_or_task,
+            hidden_seed_ids=hidden_seed_ids,
+            workflow_input={**workflow_input, "fixture_tool_calls": fixture_tool_calls},
+        )
+
+
+def _analysis_evidence_artifact(run_dir: Path, workflow_input: dict[str, Any]) -> dict[str, Any]:
+    artifact_id = str(workflow_input["analysis_evidence_pack_artifact_id"])
+    artifact_path = run_dir / artifact_id
+    return {
+        "artifact_id": artifact_id,
+        "artifact_kind": "analysis_evidence_pack",
+        "path": artifact_id,
+        "hash": hashlib.sha256(artifact_path.read_bytes()).hexdigest(),
+    }
 
 
 def test_discover_analyze_requires_trivial_anchor_for_credible_improvement(

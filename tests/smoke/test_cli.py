@@ -156,6 +156,7 @@ class TestCLIHelp:
         assert "agent-workflow-config" in result.stdout.lower()
         assert "nat-workflow-config" in result.stdout.lower()
         assert "deprecated" in result.stdout.lower()
+        assert "deep agents" in result.stdout.lower()
 
     def test_discover_suggest_nat_workflow_config_prints_deprecation_notice(
         self,
@@ -259,6 +260,7 @@ class TestCLIHelp:
         assert "all-evaluated" in result.stdout.lower()
         assert "agent-workflow-config" in result.stdout.lower()
         assert "nat-workflow-config" in result.stdout.lower()
+        assert "deep agents" in result.stdout.lower()
 
     def test_discover_human_decision_help(self) -> None:
         result = runner.invoke(app, ["discover-human-decision", "--help"])

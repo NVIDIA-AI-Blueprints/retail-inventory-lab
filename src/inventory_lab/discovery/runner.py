@@ -1561,7 +1561,7 @@ def run_discovery_runner(
     _write_run_summary(summary_path, summary_payload, discovery_config=discovery_config)
     from inventory_lab.discovery.analysis import run_discover_analyze
 
-    analysis_result = run_discover_analyze(output, agent_executor=workflow_executor)
+    analysis_result = run_discover_analyze(output, nat_executor=workflow_executor)
     analysis_artifacts = {
         "analysis_summary_path": str(analysis_result.summary_path),
         "solution_database_path": str(analysis_result.solution_database.database_path),

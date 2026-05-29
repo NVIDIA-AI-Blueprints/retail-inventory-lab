@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -131,16 +132,24 @@ def test_deep_agents_tools_reject_unsafe_inputs(tmp_path: Path) -> None:
 
 def test_fixture_executor_writes_native_agent_trace(tmp_path: Path) -> None:
     executor = DeepAgentsWorkflowExecutor()
+    evidence_hash = _write_baseline_evidence(tmp_path)
     result = executor.run(
         DEEP_AGENTS_DIR / "suggest.yaml",
         run_dir=tmp_path,
         input_artifact_ids=["baseline_evidence_pack", "discovery_config"],
-        output_artifact_ids=["idea_record", "agent_trace"],
+        output_artifact_ids=["ideas/index.jsonl", "agent_trace"],
         proposed_command_or_task="fixture suggest",
         hidden_seed_ids=[999991],
         workflow_input={
             "fixture_tool_calls": [
-                {"tool_name": "write_idea_record", "payload": _valid_write_payload()}
+                {
+                    "tool_name": "read_redacted_artifacts",
+                    "payload": _valid_read_payload(evidence_hash),
+                },
+                {
+                    "tool_name": "write_idea_record",
+                    "payload": _valid_idea_payload(evidence_hash),
+                },
             ]
         },
     )
@@ -154,12 +163,14 @@ def test_fixture_executor_writes_native_agent_trace(tmp_path: Path) -> None:
     assert trace.backend_routes_hash
     assert trace.tool_calls
     assert trace.redaction_status == "passed"
+    assert (tmp_path / "ideas" / "index.jsonl").exists()
     payloads = [
         json.loads(line)
         for line in result.trace_path.read_text(encoding="utf-8").splitlines()
     ]
     assert payloads[0]["agent_runtime"] == "deep_agents"
-    assert payloads[0]["tool_name"] == "write_idea_record"
+    assert payloads[0]["tool_name"] == "read_redacted_artifacts"
+    assert payloads[1]["tool_name"] == "write_idea_record"
 
 
 def _tool_context(tmp_path: Path) -> DeepAgentsToolContext:
@@ -193,6 +204,58 @@ def _valid_write_payload() -> dict:
         "payload": {"proposal": "candidate-local policy idea"},
         "input_artifact_hashes": {"evidence/baseline_evidence_pack.json": "hash-baseline"},
         "redaction_status": "passed",
+    }
+
+
+def _write_baseline_evidence(tmp_path: Path) -> str:
+    path = tmp_path / "evidence" / "baseline_evidence_pack.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"baseline_pack_id": "baseline_pack_fixture"}\n', encoding="utf-8")
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _valid_read_payload(evidence_hash: str) -> dict:
+    return {
+        "input_artifacts": [
+            {
+                "artifact_id": "baseline_evidence_pack",
+                "artifact_kind": "baseline_evidence_pack",
+                "path": "evidence/baseline_evidence_pack.json",
+                "hash": evidence_hash,
+            }
+        ],
+        "output_artifact_ids": ["redacted_artifact_summary"],
+        "hidden_seed_ids_redacted": True,
+        "preview_bytes": 512,
+    }
+
+
+def _valid_idea_payload(evidence_hash: str) -> dict:
+    return {
+        "input_artifacts": [
+            {
+                "artifact_id": "baseline_evidence_pack",
+                "artifact_kind": "baseline_evidence_pack",
+                "path": "evidence/baseline_evidence_pack.json",
+                "hash": evidence_hash,
+            }
+        ],
+        "output_artifact_ids": ["ideas/index.jsonl"],
+        "hidden_seed_ids_redacted": True,
+        "idea_records": [
+            {
+                "mechanism": "Use inventory position and pipeline features for a local policy.",
+                "expected_kpi_impact": {"mean_total_cost": "decrease"},
+                "novelty_diversity_tag": "centralized_mlp",
+                "risk": "low",
+                "mutation_surface": ["candidate_policy"],
+                "evaluation_cost_estimate": {"gate": "search"},
+                "state_features": ["on_hand_inventory", "pipeline_inventory", "time"],
+                "action_mapping": "Map state features to nonnegative edge-SKU shipments.",
+                "objective_kpi_hypothesis": {"mean_total_cost": "lower"},
+                "evaluation_plan": ["compare against configured baseline on search seeds"],
+            }
+        ],
     }
 
 

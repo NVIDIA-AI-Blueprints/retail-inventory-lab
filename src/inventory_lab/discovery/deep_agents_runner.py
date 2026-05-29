@@ -20,9 +20,12 @@ from .deep_agents_tools import (
     create_agent_trace_record,
     read_redacted_artifacts,
     validate_deep_agents_tool_declaration,
+    write_deep_agents_analysis_report,
+    write_deep_agents_idea_records,
     write_workflow_artifact,
 )
 from .models import AgentTraceRecord
+from .seed_visibility import find_seed_id_leaks
 
 
 class DeepAgentsWorkflowExecutionError(RuntimeError):
@@ -52,8 +55,28 @@ class DeepAgentsWorkflowExecutor:
         routes_hash = backend_routes_hash(backends)
         context = DeepAgentsToolContext(
             run_dir=run_dir,
-            known_artifact_ids=frozenset(input_artifact_ids),
-            allowed_output_artifact_ids=frozenset(output_artifact_ids),
+            known_artifact_ids=frozenset(
+                {
+                    *input_artifact_ids,
+                    *workflow.input_artifacts,
+                    *[
+                        artifact_id
+                        for step in workflow.workflow.steps
+                        for artifact_id in [*step.input_artifacts, *step.output_artifacts]
+                    ],
+                }
+            ),
+            allowed_output_artifact_ids=frozenset(
+                {
+                    *output_artifact_ids,
+                    *workflow.output_artifacts,
+                    *[
+                        artifact_id
+                        for step in workflow.workflow.steps
+                        for artifact_id in step.output_artifacts
+                    ],
+                }
+            ),
             hidden_seed_ids=tuple(hidden_seed_ids or ()),
             workflow_config_path=workflow_path.as_posix(),
             backend_routes_hash=routes_hash,
@@ -70,6 +93,7 @@ class DeepAgentsWorkflowExecutor:
                 context=context,
                 proposed_command_or_task=proposed_command_or_task,
                 fixture_tool_calls=workflow_input["fixture_tool_calls"],
+                workflow_input=workflow_input,
             )
         else:
             traces = self._run_model_workflow(
@@ -79,9 +103,19 @@ class DeepAgentsWorkflowExecutor:
                 permissions=permissions,
                 backends=backends,
                 context=context,
+                input_artifact_ids=input_artifact_ids,
+                output_artifact_ids=output_artifact_ids,
                 proposed_command_or_task=proposed_command_or_task,
                 hidden_seed_ids=hidden_seed_ids or [],
+                workflow_input=workflow_input or {},
             )
+        _validate_deep_agents_result(
+            workflow,
+            traces,
+            run_dir=run_dir,
+            output_artifact_ids=output_artifact_ids,
+            hidden_seed_ids=hidden_seed_ids or [],
+        )
         trace_path = _write_trace_log(run_dir, workflow.trace_dir, workflow.name, traces)
         return AgentWorkflowExecutionResult(
             workflow_config_path=workflow_path,
@@ -101,6 +135,7 @@ class DeepAgentsWorkflowExecutor:
         context: DeepAgentsToolContext,
         proposed_command_or_task: str,
         fixture_tool_calls: list[Mapping[str, Any]],
+        workflow_input: Mapping[str, Any],
     ) -> list[AgentTraceRecord]:
         traces: list[AgentTraceRecord] = []
         for index, call in enumerate(fixture_tool_calls):
@@ -110,8 +145,8 @@ class DeepAgentsWorkflowExecutor:
                 raise DeepAgentsWorkflowExecutionError(
                     "fixture tool calls require mapping payloads"
                 )
-            output_ids = _execute_fixture_tool(tool_name, payload, context)
             step = _step_for_tool(workflow, tool_name)
+            output_ids = _execute_fixture_tool(tool_name, payload, context)
             llm_key = step.llm or workflow.supervisor.llm
             profile = workflow.llms[llm_key]
             trace = create_agent_trace_record(
@@ -137,6 +172,8 @@ class DeepAgentsWorkflowExecutor:
                     "execution_mode": "fixture",
                     "workflow": workflow.name,
                     "backend_routes_hash": context.backend_routes_hash,
+                    **_workflow_input_telemetry(workflow_input),
+                    **_call_telemetry(call),
                 },
             )
             traces.append(trace)
@@ -151,8 +188,11 @@ class DeepAgentsWorkflowExecutor:
         permissions,
         backends,
         context: DeepAgentsToolContext,
+        input_artifact_ids: list[str],
+        output_artifact_ids: list[str],
         proposed_command_or_task: str,
         hidden_seed_ids: list[int],
+        workflow_input: Mapping[str, Any],
     ) -> list[AgentTraceRecord]:
         graph = build_deep_agent_graph(
             workflow=workflow,
@@ -182,15 +222,23 @@ class DeepAgentsWorkflowExecutor:
             thread_id=_metadata_text(result, "thread_id"),
             run_id=_metadata_text(result, "run_id"),
             tool_name="create_deep_agent",
-            input_artifact_ids=list(context.known_artifact_ids),
-            output_artifact_ids=[],
+            input_artifact_ids=list(input_artifact_ids),
+            output_artifact_ids=_materialized_output_artifact_ids(
+                run_dir,
+                output_artifact_ids=output_artifact_ids,
+            ),
             permissions=list(context.permissions),
             backend_routes_hash=context.backend_routes_hash,
             status="succeeded",
             prompt_hash=_stable_hash({"task": proposed_command_or_task}),
             response_hash=_stable_hash(result),
             tool_payload={"result_keys": sorted(str(key) for key in result)},
-            telemetry={"execution_mode": "model", "workflow": workflow.name},
+            telemetry={
+                "execution_mode": "model",
+                "workflow": workflow.name,
+                "backend_routes_hash": context.backend_routes_hash,
+                **_workflow_input_telemetry(workflow_input),
+            },
         )
         return [trace]
 
@@ -212,6 +260,12 @@ def _execute_fixture_tool(
     if tool_name == "read_redacted_artifacts":
         read_redacted_artifacts(payload, context=context)
         return list(payload.get("output_artifact_ids", []))
+    if tool_name == "write_idea_record":
+        output = write_deep_agents_idea_records(payload, context=context)
+        return list(output.output_artifact_ids)
+    if tool_name == "write_analysis_report":
+        output = write_deep_agents_analysis_report(payload, context=context)
+        return list(output.output_artifact_ids)
     if tool_name == "write_agent_trace":
         raise DeepAgentsWorkflowExecutionError(
             "fixture workflows write traces through the executor"
@@ -257,10 +311,252 @@ def _write_trace_log(
     target_dir = run_dir / trace_dir
     target_dir.mkdir(parents=True, exist_ok=True)
     trace_path = target_dir / f"{workflow_name}.jsonl"
-    with trace_path.open("w", encoding="utf-8") as handle:
+    with trace_path.open("a", encoding="utf-8") as handle:
         for trace in traces:
             handle.write(trace.model_dump_json() + "\n")
     return trace_path
+
+
+def _validate_deep_agents_result(
+    workflow,
+    traces: list[AgentTraceRecord],
+    *,
+    run_dir: Path,
+    output_artifact_ids: list[str],
+    hidden_seed_ids: list[int],
+) -> None:
+    if not traces:
+        raise DeepAgentsWorkflowExecutionError(
+            f"Deep Agents workflow {workflow.name} produced no traces"
+        )
+    bad_status = [
+        trace.trace_id
+        for trace in traces
+        if trace.status != "succeeded" or trace.redaction_status != "passed"
+    ]
+    if bad_status:
+        raise DeepAgentsWorkflowExecutionError(
+            "Deep Agents workflow contains non-succeeded or redaction-failed trace(s): "
+            f"{bad_status}"
+        )
+    unknown_tools = sorted(
+        {trace.tool_name for trace in traces if trace.tool_name not in workflow.tools}
+    )
+    unexpected_tools = [
+        tool_name for tool_name in unknown_tools if tool_name != "create_deep_agent"
+    ]
+    if unexpected_tools:
+        raise DeepAgentsWorkflowExecutionError(
+            f"Deep Agents trace(s) referenced undeclared tool(s): {unexpected_tools}"
+        )
+    undeclared_permissions = {
+        trace.trace_id: sorted(
+            set(trace.permissions) - set(workflow.tools[trace.tool_name].permissions)
+        )
+        for trace in traces
+        if trace.tool_name in workflow.tools
+        and sorted(set(trace.permissions) - set(workflow.tools[trace.tool_name].permissions))
+    }
+    if undeclared_permissions:
+        raise DeepAgentsWorkflowExecutionError(
+            "Deep Agents trace(s) referenced undeclared permission(s) for tool(s): "
+            f"{undeclared_permissions}"
+        )
+    if not _model_only_trace(traces):
+        by_step = {
+            (trace.agent_role, trace.tool_name): trace
+            for trace in traces
+            if trace.status == "succeeded" and trace.redaction_status == "passed"
+        }
+        missing_steps = [
+            f"{step.agent_role}:{step.tool}"
+            for step in workflow.workflow.steps
+            if (step.agent_role, step.tool) not in by_step
+        ]
+        if missing_steps:
+            raise DeepAgentsWorkflowExecutionError(
+                f"Deep Agents workflow skipped required step trace(s): {missing_steps}"
+            )
+    missing_outputs = [trace.trace_id for trace in traces if not trace.output_artifact_ids]
+    if missing_outputs:
+        raise DeepAgentsWorkflowExecutionError(
+            f"Deep Agents trace(s) omitted output artifact IDs: {missing_outputs}"
+        )
+    required_trace_outputs = {
+        artifact_id
+        for artifact_id in output_artifact_ids
+        if artifact_id != "agent_trace" and not artifact_id.endswith("/latest")
+    }
+    produced_trace_outputs = {
+        artifact_id for trace in traces for artifact_id in trace.output_artifact_ids
+    }
+    missing_required_outputs = sorted(required_trace_outputs - produced_trace_outputs)
+    if missing_required_outputs:
+        raise DeepAgentsWorkflowExecutionError(
+            "Deep Agents trace(s) did not declare required output artifact ID(s): "
+            f"{missing_required_outputs}"
+        )
+    _validate_output_artifacts(
+        run_dir,
+        purpose=workflow.purpose,
+        output_artifact_ids=output_artifact_ids,
+        hidden_seed_ids=hidden_seed_ids,
+    )
+
+
+def _model_only_trace(traces: list[AgentTraceRecord]) -> bool:
+    return len(traces) == 1 and traces[0].tool_name == "create_deep_agent"
+
+
+def _validate_output_artifacts(
+    run_dir: Path,
+    *,
+    purpose: str,
+    output_artifact_ids: list[str],
+    hidden_seed_ids: list[int],
+) -> None:
+    semantic_output_ids = {
+        "agent_trace",
+        "idea_record",
+        "analysis_report",
+        "redacted_artifact_summary",
+    }
+    for artifact_id in output_artifact_ids:
+        if artifact_id in semantic_output_ids or artifact_id.endswith("/latest"):
+            continue
+        path = run_dir / artifact_id
+        if not path.exists():
+            raise DeepAgentsWorkflowExecutionError(
+                f"Deep Agents output artifact is missing: {path}"
+            )
+
+    if purpose == "suggest":
+        from .ideas import IdeaCatalog
+
+        if not (run_dir / "ideas" / "index.jsonl").exists():
+            raise DeepAgentsWorkflowExecutionError(
+                "Deep Agents suggest workflow omitted ideas/index.jsonl"
+            )
+        try:
+            selection = IdeaCatalog(run_dir).active_selection(max_items=10_000)
+        except ValueError as exc:
+            raise DeepAgentsWorkflowExecutionError(str(exc)) from exc
+        if not selection.ideas:
+            raise DeepAgentsWorkflowExecutionError(
+                "Deep Agents suggest workflow wrote no active IdeaRecord artifacts"
+            )
+        _scan_paths_for_seed_leaks(
+            [*(run_dir / "ideas").glob("*.json"), run_dir / "ideas" / "index.jsonl"],
+            hidden_seed_ids=hidden_seed_ids,
+        )
+    elif purpose == "analyze":
+        from .artifacts import read_json_artifact
+        from .models import AnalysisReport
+        from .solution_db import load_solution_database
+
+        report_paths = sorted((run_dir / "analysis").glob("*/analysis_report.json"))
+        if not report_paths:
+            raise DeepAgentsWorkflowExecutionError(
+                "Deep Agents analysis workflow wrote no AnalysisReport"
+            )
+        markdown_paths: list[Path] = []
+        for report_path in report_paths:
+            read_json_artifact(report_path, AnalysisReport)
+            markdown_path = report_path.parent / "report.md"
+            if not markdown_path.exists():
+                raise DeepAgentsWorkflowExecutionError(
+                    f"Deep Agents analysis workflow omitted markdown report: {markdown_path}"
+                )
+            markdown_paths.append(markdown_path)
+        required_paths = [
+            run_dir / "analysis_summary.json",
+            run_dir / "solution_database.jsonl",
+            run_dir / "solution_database_index.json",
+        ]
+        missing = [path.name for path in required_paths if not path.exists()]
+        if missing:
+            raise DeepAgentsWorkflowExecutionError(
+                f"Deep Agents analysis workflow omitted required artifact(s): {missing}"
+            )
+        if not load_solution_database(run_dir):
+            raise DeepAgentsWorkflowExecutionError(
+                "Deep Agents analysis workflow wrote no solution records"
+            )
+        _scan_paths_for_seed_leaks(
+            [*report_paths, *markdown_paths, *required_paths],
+            hidden_seed_ids=hidden_seed_ids,
+        )
+
+
+def _scan_paths_for_seed_leaks(paths: list[Path], *, hidden_seed_ids: list[int]) -> None:
+    if not hidden_seed_ids:
+        return
+    for path in paths:
+        if not path.exists() or not path.is_file():
+            continue
+        leaked = find_seed_id_leaks(
+            path.read_text(encoding="utf-8", errors="replace"),
+            hidden_seed_ids,
+        )
+        if leaked:
+            raise DeepAgentsWorkflowExecutionError(
+                f"Deep Agents artifact leaked hidden promotion seed IDs: {path}"
+            )
+
+
+def _materialized_output_artifact_ids(
+    run_dir: Path,
+    *,
+    output_artifact_ids: list[str],
+) -> list[str]:
+    materialized: list[str] = []
+    for artifact_id in output_artifact_ids:
+        if artifact_id == "agent_trace":
+            continue
+        if artifact_id.endswith("/latest"):
+            materialized.append(artifact_id)
+            continue
+        if (run_dir / artifact_id).exists():
+            materialized.append(artifact_id)
+    return materialized or [
+        artifact_id for artifact_id in output_artifact_ids if artifact_id != "agent_trace"
+    ]
+
+
+def _workflow_input_telemetry(workflow_input: Mapping[str, Any]) -> dict[str, Any]:
+    telemetry: dict[str, Any] = {}
+    analysis_evidence_pack_id = workflow_input.get("analysis_evidence_pack_id")
+    analysis_evidence_pack_hash = workflow_input.get("analysis_evidence_pack_hash")
+    if isinstance(analysis_evidence_pack_id, str) and isinstance(
+        analysis_evidence_pack_hash,
+        str,
+    ):
+        telemetry.update(
+            {
+                "analysis_evidence_pack_id": analysis_evidence_pack_id,
+                "analysis_evidence_pack_hash": analysis_evidence_pack_hash,
+                "evidence_pack_hash": analysis_evidence_pack_hash,
+                "input_hash": analysis_evidence_pack_hash,
+            }
+        )
+    context_pack_id = workflow_input.get("context_pack_id")
+    context_pack_hash = workflow_input.get("context_pack_hash")
+    if isinstance(context_pack_id, str) and isinstance(context_pack_hash, str):
+        telemetry.update(
+            {
+                "context_pack_id": context_pack_id,
+                "context_pack_hash": context_pack_hash,
+                "input_hash": context_pack_hash,
+            }
+        )
+    return telemetry
+
+
+def _call_telemetry(call: Mapping[str, Any]) -> dict[str, Any]:
+    telemetry = call.get("telemetry")
+    if not isinstance(telemetry, Mapping):
+        return {}
+    return {str(key): value for key, value in telemetry.items()}
 
 
 def _stable_hash(payload: Mapping[str, Any]) -> str:

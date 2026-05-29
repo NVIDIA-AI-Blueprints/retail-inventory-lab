@@ -24,10 +24,10 @@ tools:
     input_artifact_kinds: [baseline_evidence_pack, discovery_config]
     output_artifact_kinds: [redacted_artifact_summary]
   write_idea_record:
-    description: Materialize strict inventory-control MDP policy proposals into seed-redacted immutable idea workflow artifacts.
+    description: Materialize strict inventory-control MDP policy proposals into seed-redacted immutable IdeaRecord artifacts and live-index catalog entries.
     permissions: [write_artifacts, write_ideas, write_trace]
-    input_model: DeepAgentsWorkflowArtifactInput
-    output_model: DeepAgentsWorkflowArtifactOutput
+    input_model: DeepAgentsWriteIdeaRecordInput
+    output_model: DeepAgentsWriteIdeaRecordOutput
     input_artifact_kinds: [redacted_artifact_summary]
     output_artifact_kinds: [idea_record, agent_trace]
 supervisor:

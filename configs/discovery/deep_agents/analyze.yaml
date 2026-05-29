@@ -26,8 +26,8 @@ tools:
   write_analysis_report:
     description: Draft prose-only analysis notes; inventory-lab reconstructs deterministic report fields from simulator artifacts.
     permissions: [write_artifacts, write_analysis, write_trace]
-    input_model: DeepAgentsWorkflowArtifactInput
-    output_model: DeepAgentsWorkflowArtifactOutput
+    input_model: DeepAgentsAnalysisReportInput
+    output_model: DeepAgentsAnalysisReportOutput
     input_artifact_kinds: [redacted_artifact_summary]
     output_artifact_kinds: [analysis_report, agent_trace]
 supervisor:
