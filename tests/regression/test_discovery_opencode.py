@@ -81,6 +81,12 @@ def test_opencode_handoff_records_provenance_and_review_acceptance(
     assert pending["output_summary_hash"]
     assert pending["review_status"] == "blocked"
     assert pending["accepted_rejected_reason"] == "pending_deterministic_review"
+    assert pending["candidate_harness_manifest_path"].startswith("opencode/jobs/")
+    assert pending["candidate_harness_run_record_path"].startswith("opencode/runs/")
+    assert pending["candidate_workspace_output_summary_path"].startswith("opencode/runs/")
+    assert "opencode_job_manifest_path" not in pending
+    assert "opencode_run_record_path" not in pending
+    assert "output_summary_path" not in pending
 
     review = run_discover_review(
         config,
@@ -95,6 +101,7 @@ def test_opencode_handoff_records_provenance_and_review_acceptance(
     assert accepted["review_status"] == "accepted"
     assert accepted["accepted_rejected_reason"] == "accepted"
     assert accepted["review_record_path"].startswith("reviews/")
+    assert accepted["candidate_harness_manifest_path"].startswith("opencode/jobs/")
 
     result = run_discover_evaluate(
         config,

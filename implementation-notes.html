@@ -29,6 +29,42 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-29 - Phase 5 runtime-neutral candidate workspace contract</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Moved live candidate workspace contract
+            authority into <code>candidate_workspace_contract.py</code> while
+            keeping OpenCode-named APIs as historical compatibility wrappers.
+            Historical NAT/OpenCode artifact readers now live behind the
+            explicit <code>legacy_agent_artifacts.py</code> boundary.
+          </li>
+          <li>
+            <strong>Changes:</strong> Prompt, task-packet, contract-check,
+            implementation, harness, model, and runner surfaces now share the
+            runtime-neutral required outputs, prompt tokens, allowlists,
+            metadata fields, diagnostics, and provenance aliases. Added
+            regression fixtures proving historical NAT/OpenCode records still
+            parse without becoming the live eligibility contract.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The OpenCode execution harness remains
+            in place for Phase 5; only contract ownership and production
+            vocabulary moved. Legacy exception text is retained where existing
+            compatibility tests match it.
+          </li>
+          <li>
+            <strong>Validation:</strong> Required Phase 5 pytest, ruff, and
+            diff checks passed after the compatibility wording fix. Broader
+            closeout validation is recorded in the phase report.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Phase 6 owns replacing the OpenCode
+            candidate harness with Deep Agents parity behavior.
+          </li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-29 - Phase 4 Deep Agents planning and task packets</h2>
         <ul>
           <li>

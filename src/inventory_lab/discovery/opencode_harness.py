@@ -25,19 +25,46 @@ from pydantic import ValidationError
 from inventory_lab.config.discovery import DiscoveryCandidateConfig
 
 from .artifacts import read_json_artifact, write_json_artifact
+from .candidate_workspace_contract import (
+    CANDIDATE_FILE_HASH_MANIFEST_PATH as OPENCODE_FILE_HASH_MANIFEST_PATH,
+)
+from .candidate_workspace_contract import (
+    CANDIDATE_METADATA_PATH as OPENCODE_CANDIDATE_METADATA_PATH,
+)
+from .candidate_workspace_contract import (
+    CANDIDATE_METADATA_TEMPLATE_PATH as OPENCODE_METADATA_TEMPLATE_PATH,
+)
+from .candidate_workspace_contract import (
+    CANDIDATE_MODULE_PATH as OPENCODE_CANDIDATE_MODULE_PATH,
+)
+from .candidate_workspace_contract import (
+    CANDIDATE_NOTES_PATH as OPENCODE_NOTES_PATH,
+)
+from .candidate_workspace_contract import (
+    CANDIDATE_PROMPT_PATH as OPENCODE_PROMPT_PATH,
+)
+from .candidate_workspace_contract import (
+    CANDIDATE_RUN_LOG_PATH as OPENCODE_RUN_LOG_PATH,
+)
+from .candidate_workspace_contract import (
+    CANDIDATE_SESSION_OUTPUT_PATH as OPENCODE_SESSION_OUTPUT_PATH,
+)
+from .candidate_workspace_contract import (
+    CANDIDATE_STDERR_PATH as OPENCODE_STDERR_PATH,
+)
+from .candidate_workspace_contract import (
+    CANDIDATE_TASK_PACKET_PATH as OPENCODE_TASK_PACKET_PATH,
+)
+from .candidate_workspace_contract import (
+    CANDIDATE_WORKSPACE_CONFIG_PATH as OPENCODE_PROJECT_CONFIG_PATH,
+)
+from .candidate_workspace_contract import (
+    evaluation_plan_requires_runtime_hot_path_contract,
+    forbidden_candidate_workspace_prompt_path_references,
+    missing_candidate_workspace_prompt_contract_tokens,
+)
 from .constants import (
-    OPENCODE_CANDIDATE_METADATA_PATH,
-    OPENCODE_CANDIDATE_MODULE_PATH,
-    OPENCODE_FILE_HASH_MANIFEST_PATH,
-    OPENCODE_METADATA_TEMPLATE_PATH,
-    OPENCODE_NOTES_PATH,
-    OPENCODE_PROJECT_CONFIG_PATH,
-    OPENCODE_PROMPT_PATH,
     OPENCODE_REQUIRED_CODING_PROFILE,
-    OPENCODE_RUN_LOG_PATH,
-    OPENCODE_SESSION_OUTPUT_PATH,
-    OPENCODE_STDERR_PATH,
-    OPENCODE_TASK_PACKET_PATH,
     RUNTIME_HOT_PATH_CONTRACT_FIELD,
     RUNTIME_HOT_PATH_REQUIRED_FIELDS,
     TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
@@ -56,11 +83,6 @@ from .models import (
     OpenCodeRunStatus,
     RuntimeHotPathContract,
     Ts1NeuralImplementationContract,
-)
-from .opencode_contract import (
-    evaluation_plan_requires_runtime_hot_path_contract,
-    forbidden_opencode_prompt_path_references,
-    missing_opencode_prompt_contract_tokens,
 )
 from .seed_visibility import find_seed_id_leaks, redact_seed_id_tokens
 from .static_scan import scan_candidate_file
@@ -603,7 +625,7 @@ def _validate_prompt_text_contract(
     require_runtime_hot_path: bool,
     require_ts1_neural_contract: bool,
 ) -> None:
-    missing = missing_opencode_prompt_contract_tokens(
+    missing = missing_candidate_workspace_prompt_contract_tokens(
         prompt_text,
         require_runtime_hot_path=require_runtime_hot_path,
         require_ts1_neural_contract=require_ts1_neural_contract,
@@ -612,16 +634,16 @@ def _validate_prompt_text_contract(
         raise OpenCodeHarnessError(
             category="static_check_failed",
             reason=(
-                "OpenCode prompt artifact missing required implementation "
+                "Candidate workspace prompt artifact missing required implementation "
                 f"contract token(s): {missing}"
             ),
         )
-    forbidden_paths = forbidden_opencode_prompt_path_references(prompt_text)
+    forbidden_paths = forbidden_candidate_workspace_prompt_path_references(prompt_text)
     if forbidden_paths:
         raise OpenCodeHarnessError(
             category="static_check_failed",
             reason=(
-                "OpenCode prompt artifact references candidate-invisible run-dir "
+                "Candidate workspace prompt artifact references candidate-invisible run-dir "
                 "artifact path(s); prompts may instruct reads only from the "
                 "controlled workspace contract files. Forbidden path references: "
                 f"{forbidden_paths}"
@@ -802,7 +824,7 @@ def _validate_task_packet_workspace_output_contract(
             category="static_check_failed",
             reason=(
                 "CodingTaskPacket expected_outputs.candidate_file must match the "
-                f"OpenCode workspace required output {required_candidate!r}; got "
+                f"candidate workspace required output {required_candidate!r}; got "
                 f"{candidate_file!r}"
             ),
         )
@@ -811,7 +833,7 @@ def _validate_task_packet_workspace_output_contract(
             category="static_check_failed",
             reason=(
                 "CodingTaskPacket expected_outputs.candidate_metadata_file must match "
-                f"the OpenCode workspace required output {required_metadata!r}; got "
+                f"the candidate workspace required output {required_metadata!r}; got "
                 f"{metadata_file!r}"
             ),
         )
@@ -819,7 +841,7 @@ def _validate_task_packet_workspace_output_contract(
         raise OpenCodeHarnessError(
             category="static_check_failed",
             reason=(
-                "OpenCode candidate module path must be a workspace-root file, "
+                "Candidate module path must be a workspace-root file, "
                 f"got {required_candidate!r}"
             ),
         )
@@ -827,7 +849,7 @@ def _validate_task_packet_workspace_output_contract(
         raise OpenCodeHarnessError(
             category="static_check_failed",
             reason=(
-                "OpenCode candidate metadata path must remain the canonical "
+                "Candidate metadata path must remain the canonical "
                 f"workspace root path {OPENCODE_CANDIDATE_METADATA_PATH!r}"
             ),
         )
@@ -835,7 +857,7 @@ def _validate_task_packet_workspace_output_contract(
         if relative not in manifest.allowed_output_paths:
             raise OpenCodeHarnessError(
                 category="static_check_failed",
-                reason=f"OpenCode required output is not allowlisted: {relative}",
+                reason=f"Candidate workspace required output is not allowlisted: {relative}",
             )
 
 
@@ -1482,7 +1504,7 @@ def _apply_pending_implementation_provenance(
     candidate_metadata: CandidateMetadata,
     session_path: Path,
 ) -> None:
-    """Attach repo-owned OpenCode provenance before accepted output hashing."""
+    """Attach repo-owned candidate harness provenance before accepted output hashing."""
     candidate_path = workspace_path / _relative_path(manifest.required_outputs["candidate_module"])
     metadata_path = workspace_path / _relative_path(manifest.required_outputs["candidate_metadata"])
     metadata_payload = candidate_metadata.model_dump(mode="json")
@@ -1507,13 +1529,13 @@ def _apply_pending_implementation_provenance(
         output_summary_hash=output_summary_hash,
         review_status="blocked",
         accepted_rejected_reason="pending_deterministic_review",
-        opencode_job_manifest_path=(
+        candidate_harness_manifest_path=(
             Path("opencode") / "jobs" / f"{manifest.manifest_id}.json"
         ).as_posix(),
-        opencode_run_record_path=(
+        candidate_harness_run_record_path=(
             Path("opencode") / "runs" / f"{manifest.manifest_id}_run.json"
         ).as_posix(),
-        output_summary_path=(
+        candidate_workspace_output_summary_path=(
             Path("opencode") / "runs" / f"{manifest.manifest_id}_outputs.json"
         ).as_posix(),
     )

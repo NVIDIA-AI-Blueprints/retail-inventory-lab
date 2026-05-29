@@ -10,11 +10,14 @@ import pytest
 import yaml
 
 from inventory_lab.discovery import contract_check
+from inventory_lab.discovery.candidate_workspace_contract import (
+    CANDIDATE_MODULE_PATH,
+    candidate_artifact_output_dir,
+    candidate_workspace_required_outputs,
+)
 from inventory_lab.discovery.constants import (
-    OPENCODE_CANDIDATE_MODULE_PATH,
     TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
     TS2_PASS_THROUGH_GATE_NAME,
-    candidate_artifact_output_dir,
 )
 from inventory_lab.discovery.contract_check import (
     report_exit_code,
@@ -130,9 +133,8 @@ def test_contract_check_reports_shared_constant_owners() -> None:
     report = run_discovery_contract_check(DISCOVERY_CONFIG)
 
     assert report.status == "passed"
-    assert contract_check.opencode_required_outputs()["candidate_module"] == (
-        OPENCODE_CANDIDATE_MODULE_PATH
-    )
+    assert candidate_workspace_required_outputs()["candidate_module"] == CANDIDATE_MODULE_PATH
+    assert contract_check.opencode_required_outputs() == candidate_workspace_required_outputs()
     raw = yaml.safe_load(DISCOVERY_CONFIG.read_text(encoding="utf-8"))
     assert any(gate["name"] == TS2_PASS_THROUGH_GATE_NAME for gate in raw["gates"])
 
@@ -262,7 +264,7 @@ def test_config_target_drift_produces_diagnostic(tmp_path: Path) -> None:
     assert report_exit_code(report) == 1
 
 
-def test_opencode_expected_output_drift_produces_diagnostic(
+def test_candidate_workspace_expected_output_drift_produces_diagnostic(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     original = contract_check.task_packet_expected_outputs
@@ -270,7 +272,7 @@ def test_opencode_expected_output_drift_produces_diagnostic(
     def drifted_expected_outputs(task_packet_id: str) -> dict[str, object]:
         expected = dict(original(task_packet_id))
         expected["candidate_file"] = (
-            f"{candidate_artifact_output_dir(task_packet_id)}/{OPENCODE_CANDIDATE_MODULE_PATH}"
+            f"{candidate_artifact_output_dir(task_packet_id)}/{CANDIDATE_MODULE_PATH}"
         )
         return expected
 
@@ -341,8 +343,8 @@ def test_prompt_token_source_drift_produces_diagnostic(
 ) -> None:
     monkeypatch.setattr(
         contract_check,
-        "missing_opencode_prompt_contract_tokens",
-        lambda _markdown, **_kwargs: [OPENCODE_CANDIDATE_MODULE_PATH],
+        "missing_candidate_workspace_prompt_contract_tokens",
+        lambda _markdown, **_kwargs: [CANDIDATE_MODULE_PATH],
     )
 
     report = run_discovery_contract_check(DISCOVERY_CONFIG)

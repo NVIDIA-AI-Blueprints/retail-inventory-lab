@@ -26,15 +26,24 @@ from inventory_lab.config.compute import (
 )
 from inventory_lab.config.discovery import DiscoveryConfig
 
+from .candidate_workspace_contract import (
+    CANDIDATE_FILE_HASH_MANIFEST_PATH,
+    CANDIDATE_METADATA_PATH,
+    CANDIDATE_MODULE_PATH,
+    CANDIDATE_NOTES_PATH,
+    CANDIDATE_RUN_LOG_PATH,
+    CANDIDATE_WORKSPACE_CONTRACT_OWNER,
+    CANDIDATE_WORKSPACE_PROMPT_REQUIRED_TOKENS,
+    CANDIDATE_WORKSPACE_REQUIRED_OUTPUT_KEYS,
+    candidate_artifact_output_dir,
+    candidate_workspace_allowed_output_paths,
+    candidate_workspace_required_outputs,
+    forbidden_candidate_workspace_prompt_path_references,
+    missing_candidate_workspace_prompt_contract_tokens,
+    task_packet_expected_outputs,
+)
 from .constants import (
     FINAL_REPORT_DIR,
-    OPENCODE_CANDIDATE_METADATA_PATH,
-    OPENCODE_CANDIDATE_MODULE_PATH,
-    OPENCODE_FILE_HASH_MANIFEST_PATH,
-    OPENCODE_NOTES_PATH,
-    OPENCODE_PROMPT_REQUIRED_TOKENS,
-    OPENCODE_REQUIRED_OUTPUT_KEYS,
-    OPENCODE_RUN_LOG_PATH,
     RUNTIME_HOT_PATH_BUDGET_SOURCE,
     RUNTIME_HOT_PATH_CONTRACT_FIELD,
     RUNTIME_HOT_PATH_CONTRACT_NAME,
@@ -51,10 +60,6 @@ from .constants import (
     TS2_PASS_THROUGH_RESOLUTION_PATH,
     TS2_PASS_THROUGH_RESULT_PATH,
     TS2_PASS_THROUGH_SCENARIO,
-    candidate_artifact_output_dir,
-    opencode_allowed_output_paths,
-    opencode_required_outputs,
-    task_packet_expected_outputs,
     ts2_pass_through_manifest_relative_path,
 )
 from .context_pack import assert_context_pack_redacted, validate_context_pack_hash
@@ -80,10 +85,6 @@ from .models import (
     contract_diagnostic,
     redact_contract_diagnostic,
     redact_contract_diagnostic_text,
-)
-from .opencode_contract import (
-    forbidden_opencode_prompt_path_references,
-    missing_opencode_prompt_contract_tokens,
 )
 from .prompts import (
     candidate_api_contract,
@@ -133,13 +134,22 @@ _DEEP_AGENTS_EXPECTED_CONFIG_PATHS: tuple[Path, ...] = (
     _DEEP_AGENTS_BACKENDS_CONFIG,
 )
 _DISCOVERY_CONSTANTS_PATH = "src/inventory_lab/discovery/constants.py"
-_OPENCODE_REQUIRED_OUTPUTS_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} opencode_required_outputs"
-_OPENCODE_ALLOWED_OUTPUTS_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} opencode_allowed_output_paths"
-_OPENCODE_TASK_PACKET_OUTPUTS_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} task_packet_expected_outputs"
-_OPENCODE_ARTIFACT_OUTPUT_DIR_CONTRACT = (
-    f"{_DISCOVERY_CONSTANTS_PATH} candidate_artifact_output_dir"
+_CANDIDATE_WORKSPACE_PATH = CANDIDATE_WORKSPACE_CONTRACT_OWNER
+_CANDIDATE_REQUIRED_OUTPUTS_CONTRACT = (
+    f"{_CANDIDATE_WORKSPACE_PATH} candidate_workspace_required_outputs"
 )
-_OPENCODE_PROMPT_TOKENS_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} OPENCODE_PROMPT_REQUIRED_TOKENS"
+_CANDIDATE_ALLOWED_OUTPUTS_CONTRACT = (
+    f"{_CANDIDATE_WORKSPACE_PATH} candidate_workspace_allowed_output_paths"
+)
+_CANDIDATE_TASK_PACKET_OUTPUTS_CONTRACT = (
+    f"{_CANDIDATE_WORKSPACE_PATH} task_packet_expected_outputs"
+)
+_CANDIDATE_ARTIFACT_OUTPUT_DIR_CONTRACT = (
+    f"{_CANDIDATE_WORKSPACE_PATH} candidate_artifact_output_dir"
+)
+_CANDIDATE_PROMPT_TOKENS_CONTRACT = (
+    f"{_CANDIDATE_WORKSPACE_PATH} CANDIDATE_WORKSPACE_PROMPT_REQUIRED_TOKENS"
+)
 _RUNTIME_HOT_PATH_CONTRACT = RUNTIME_HOT_PATH_BUDGET_SOURCE
 _TS1_NEURAL_IMPLEMENTATION_CONTRACT = (
     "src/inventory_lab/discovery/prompts.py ts1_neural_implementation_contract"
@@ -149,6 +159,10 @@ _REPAIR_SKILL_CONTRACT = ".cursor/skills/run-discovery-workflow-and-repair-error
 _RUN_DIR_OPTION_CONTRACT = (
     "docs/algorithmic-discovery/discovery-subsystem.md Contract Diagnostic Preflight"
 )
+
+# Historical compatibility for tests and operators that inspect this module.
+opencode_required_outputs = candidate_workspace_required_outputs
+opencode_allowed_output_paths = candidate_workspace_allowed_output_paths
 _PLANNING_ARTIFACT_FORBIDDEN_MARKERS = (
     ".env",
     ".cursor/skills",
@@ -283,7 +297,10 @@ def run_discovery_contract_check(
             config_path=config_path,
             diagnostics=diagnostics,
         )
-        _check_opencode_task_packet_contract(discovery_config, diagnostics=diagnostics)
+        _check_candidate_workspace_task_packet_contract(
+            discovery_config,
+            diagnostics=diagnostics,
+        )
         _check_prompt_contract_tokens(
             discovery_config,
             config_path=config_path,
@@ -889,7 +906,7 @@ def _check_validated_ts1_neural_implementation_contract(
                 severity="error",
                 field=TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
                 producer=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
-                consumer="OpenCode prompt/task-packet candidate implementation contract",
+                consumer="Candidate workspace prompt/task-packet implementation contract",
                 owner="TS1 neural implementation contract",
                 owning_contract=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
                 path_or_command=_safe_path(config_path),
@@ -910,13 +927,13 @@ def _check_validated_ts1_neural_implementation_contract(
                 severity="error",
                 field=f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
                 producer="src/inventory_lab/discovery/prompts.py candidate_api_contract",
-                consumer="CodingTaskPacket and OpenCode harness preflight",
+                consumer="CodingTaskPacket and candidate harness preflight",
                 owner="TS1 neural implementation contract",
                 owning_contract=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
                 path_or_command="candidate_api_contract",
                 hint=(
                     "Render ts1_neural_implementation_contract inside "
-                    "candidate_api_contract before launching OpenCode."
+                    "candidate_api_contract before launching the candidate harness."
                 ),
             )
         )
@@ -930,7 +947,7 @@ def _check_validated_ts1_neural_implementation_contract(
                 severity="error",
                 field=f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
                 producer="src/inventory_lab/discovery/prompts.py candidate_api_contract",
-                consumer="CodingTaskPacket and OpenCode harness preflight",
+                consumer="CodingTaskPacket and candidate harness preflight",
                 owner="TS1 neural implementation contract",
                 owning_contract=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
                 path_or_command="candidate_api_contract",
@@ -950,7 +967,7 @@ def _check_validated_ts1_neural_implementation_contract(
                 severity="error",
                 field=f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
                 producer="src/inventory_lab/discovery/prompts.py candidate_api_contract",
-                consumer="CodingTaskPacket and OpenCode harness preflight",
+                consumer="CodingTaskPacket and candidate harness preflight",
                 owner="TS1 neural implementation contract",
                 owning_contract=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
                 path_or_command="candidate_api_contract",
@@ -967,7 +984,7 @@ def _check_validated_ts1_neural_implementation_contract(
                 severity="error",
                 field=f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
                 producer="src/inventory_lab/discovery/prompts.py candidate_api_contract",
-                consumer="CodingTaskPacket and OpenCode harness preflight",
+                consumer="CodingTaskPacket and candidate harness preflight",
                 owner="TS1 neural implementation contract",
                 owning_contract=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
                 path_or_command="candidate_api_contract",
@@ -985,62 +1002,65 @@ def _check_validated_ts1_neural_implementation_contract(
                 severity="error",
                 field=f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
                 producer="src/inventory_lab/discovery/prompts.py candidate_api_contract",
-                consumer="OpenCode prompt/task-packet candidate implementation contract",
+                consumer="Candidate workspace prompt/task-packet implementation contract",
                 owner="TS1 neural implementation contract",
                 owning_contract=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
                 path_or_command="candidate_api_contract",
-                hint="Do not expose repo-local skill paths or file bodies to OpenCode.",
+                hint=(
+                    "Do not expose repo-local skill paths or file bodies to candidate "
+                    "implementation agents."
+                ),
             )
         )
 
 
-def _check_opencode_task_packet_contract(
+def _check_candidate_workspace_task_packet_contract(
     config: DiscoveryConfig,
     *,
     diagnostics: list[ContractCheckDiagnostic],
 ) -> None:
     del config
     task_packet_id = "task_contract_check"
-    required_outputs = opencode_required_outputs()
-    allowed_outputs = opencode_allowed_output_paths()
+    required_outputs = candidate_workspace_required_outputs()
+    allowed_outputs = candidate_workspace_allowed_output_paths()
     expected_outputs = task_packet_expected_outputs(task_packet_id)
     artifact_dir = candidate_artifact_output_dir(task_packet_id)
 
     expected_required_outputs = {
-        "candidate_module": OPENCODE_CANDIDATE_MODULE_PATH,
-        "candidate_metadata": OPENCODE_CANDIDATE_METADATA_PATH,
-        "run_log": OPENCODE_RUN_LOG_PATH,
-        "file_hash_manifest": OPENCODE_FILE_HASH_MANIFEST_PATH,
+        "candidate_module": CANDIDATE_MODULE_PATH,
+        "candidate_metadata": CANDIDATE_METADATA_PATH,
+        "run_log": CANDIDATE_RUN_LOG_PATH,
+        "file_hash_manifest": CANDIDATE_FILE_HASH_MANIFEST_PATH,
     }
-    expected_required_keys = set(OPENCODE_REQUIRED_OUTPUT_KEYS)
+    expected_required_keys = set(CANDIDATE_WORKSPACE_REQUIRED_OUTPUT_KEYS)
     if set(required_outputs) != expected_required_keys:
         diagnostics.append(
             _diagnostic(
-                code="OPENCODE_REQUIRED_OUTPUT_KEYS_DRIFT",
+                code="CANDIDATE_WORKSPACE_REQUIRED_OUTPUT_KEYS_DRIFT",
                 severity="error",
-                field="opencode_required_outputs",
-                producer=_DISCOVERY_CONSTANTS_PATH,
+                field="candidate_workspace_required_outputs",
+                producer=_CANDIDATE_WORKSPACE_PATH,
                 consumer="src/inventory_lab/discovery/models.py OpenCodeJobManifest",
-                owner="OpenCode output contract",
-                owning_contract=_OPENCODE_REQUIRED_OUTPUTS_CONTRACT,
-                path_or_command=_DISCOVERY_CONSTANTS_PATH,
-                hint="Keep OpenCode required output keys aligned with OpenCodeJobManifest.",
+                owner="Candidate workspace output contract",
+                owning_contract=_CANDIDATE_REQUIRED_OUTPUTS_CONTRACT,
+                path_or_command=_CANDIDATE_WORKSPACE_PATH,
+                hint="Keep candidate workspace output keys aligned with the harness manifest.",
             )
         )
     if required_outputs != expected_required_outputs:
         diagnostics.append(
             _diagnostic(
-                code="OPENCODE_REQUIRED_OUTPUTS_DRIFT",
+                code="CANDIDATE_WORKSPACE_REQUIRED_OUTPUTS_DRIFT",
                 severity="error",
-                field="opencode_required_outputs",
-                producer=_DISCOVERY_CONSTANTS_PATH,
+                field="candidate_workspace_required_outputs",
+                producer=_CANDIDATE_WORKSPACE_PATH,
                 consumer="src/inventory_lab/discovery/opencode_harness.py OpenCodeJobManifest",
-                owner="OpenCode output contract",
-                owning_contract=_OPENCODE_REQUIRED_OUTPUTS_CONTRACT,
-                path_or_command=_DISCOVERY_CONSTANTS_PATH,
+                owner="Candidate workspace output contract",
+                owning_contract=_CANDIDATE_REQUIRED_OUTPUTS_CONTRACT,
+                path_or_command=_CANDIDATE_WORKSPACE_PATH,
                 hint=(
-                    "Restore the canonical OpenCode workspace output names "
-                    "before launching OpenCode."
+                    "Restore the canonical candidate workspace output names before "
+                    "launching the candidate harness."
                 ),
             )
         )
@@ -1048,30 +1068,30 @@ def _check_opencode_task_packet_contract(
         if output_path not in allowed_outputs:
             diagnostics.append(
                 _diagnostic(
-                    code="OPENCODE_REQUIRED_OUTPUT_NOT_ALLOWLISTED",
+                    code="CANDIDATE_WORKSPACE_REQUIRED_OUTPUT_NOT_ALLOWLISTED",
                     severity="error",
-                    field="opencode_allowed_output_paths",
-                    producer=_DISCOVERY_CONSTANTS_PATH,
+                    field="candidate_workspace_allowed_output_paths",
+                    producer=_CANDIDATE_WORKSPACE_PATH,
                     consumer=(
                         "src/inventory_lab/discovery/opencode_harness.py workspace allowlist"
                     ),
-                    owner="OpenCode output contract",
-                    owning_contract=_OPENCODE_ALLOWED_OUTPUTS_CONTRACT,
+                    owner="Candidate workspace output contract",
+                    owning_contract=_CANDIDATE_ALLOWED_OUTPUTS_CONTRACT,
                     path_or_command=output_path,
-                    hint="Every required OpenCode output must be present in the allowlist.",
+                    hint="Every required candidate workspace output must be allowlisted.",
                 )
             )
-    if OPENCODE_NOTES_PATH not in allowed_outputs:
+    if CANDIDATE_NOTES_PATH not in allowed_outputs:
         diagnostics.append(
             _diagnostic(
-                code="OPENCODE_OPTIONAL_NOTES_NOT_ALLOWLISTED",
+                code="CANDIDATE_WORKSPACE_OPTIONAL_NOTES_NOT_ALLOWLISTED",
                 severity="warning",
-                field="opencode_allowed_output_paths",
-                producer=_DISCOVERY_CONSTANTS_PATH,
+                field="candidate_workspace_allowed_output_paths",
+                producer=_CANDIDATE_WORKSPACE_PATH,
                 consumer="prompt expected-output guidance",
-                owner="OpenCode output contract",
-                owning_contract=_OPENCODE_ALLOWED_OUTPUTS_CONTRACT,
-                path_or_command=OPENCODE_NOTES_PATH,
+                owner="Candidate workspace output contract",
+                owning_contract=_CANDIDATE_ALLOWED_OUTPUTS_CONTRACT,
+                path_or_command=CANDIDATE_NOTES_PATH,
                 hint=(
                     "Keep notes.md allowlisted so optional candidate-local notes remain bounded."
                 ),
@@ -1088,10 +1108,10 @@ def _check_opencode_task_packet_contract(
                 producer="src/inventory_lab/discovery/task_packets.py",
                 consumer="src/inventory_lab/discovery/opencode_harness.py",
                 owner="Prompt/task-packet output contract",
-                owning_contract=_OPENCODE_TASK_PACKET_OUTPUTS_CONTRACT,
+                owning_contract=_CANDIDATE_TASK_PACKET_OUTPUTS_CONTRACT,
                 path_or_command="task_packet.expected_outputs.candidate_file",
                 hint=(
-                    "Make task-packet candidate_file match the OpenCode "
+                    "Make task-packet candidate_file match the candidate "
                     "workspace-root candidate module path."
                 ),
             )
@@ -1107,7 +1127,7 @@ def _check_opencode_task_packet_contract(
                 producer="src/inventory_lab/discovery/task_packets.py",
                 consumer="src/inventory_lab/discovery/opencode_harness.py",
                 owner="Prompt/task-packet output contract",
-                owning_contract=_OPENCODE_TASK_PACKET_OUTPUTS_CONTRACT,
+                owning_contract=_CANDIDATE_TASK_PACKET_OUTPUTS_CONTRACT,
                 path_or_command="task_packet.expected_outputs.candidate_metadata_file",
                 hint=(
                     "Make task-packet candidate_metadata_file match the canonical "
@@ -1124,7 +1144,7 @@ def _check_opencode_task_packet_contract(
                 producer="src/inventory_lab/discovery/task_packets.py",
                 consumer="src/inventory_lab/discovery/opencode_harness.py accepted output copy",
                 owner="Prompt/task-packet output contract",
-                owning_contract=_OPENCODE_ARTIFACT_OUTPUT_DIR_CONTRACT,
+                owning_contract=_CANDIDATE_ARTIFACT_OUTPUT_DIR_CONTRACT,
                 path_or_command="task_packet.expected_outputs.accepted_artifact_output_dir",
                 hint=(
                     "Keep accepted artifact output directories under candidates/<task_packet_id>."
@@ -1143,9 +1163,9 @@ def _check_opencode_task_packet_contract(
                 severity="error",
                 field="expected_outputs.required_metadata_fields",
                 producer="src/inventory_lab/discovery/task_packets.py",
-                consumer="OpenCode prompt and candidate metadata validator",
+                consumer="candidate workspace prompt and candidate metadata validator",
                 owner="Prompt/task-packet metadata contract",
-                owning_contract=_OPENCODE_TASK_PACKET_OUTPUTS_CONTRACT,
+                owning_contract=_CANDIDATE_TASK_PACKET_OUTPUTS_CONTRACT,
                 path_or_command="task_packet.expected_outputs.required_metadata_fields",
                 hint="Restore required task-packet metadata fields: "
                 + ", ".join(missing_metadata)
@@ -1189,7 +1209,7 @@ def _check_prompt_contract_tokens(
                 severity="error",
                 field="contract_refs",
                 producer="src/inventory_lab/discovery/prompts.py",
-                consumer="CodingTaskPacket and OpenCode harness",
+                consumer="CodingTaskPacket and candidate harness",
                 owner="Prompt contract references",
                 owning_contract="src/inventory_lab/discovery/prompts.py prompt_contract_refs",
                 path_or_command="prompt.contract_refs",
@@ -1238,7 +1258,7 @@ def _check_prompt_contract_tokens(
             "allowed_mutation_surface": list(config.candidate.mutation_scope),
         }
     )
-    missing_tokens = missing_opencode_prompt_contract_tokens(
+    missing_tokens = missing_candidate_workspace_prompt_contract_tokens(
         markdown,
         require_ts1_neural_contract=(TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD in api_contract),
     )
@@ -1247,31 +1267,31 @@ def _check_prompt_contract_tokens(
             _diagnostic(
                 code="PROMPT_REQUIRED_TOKEN_DRIFT",
                 severity="error",
-                field="OPENCODE_PROMPT_REQUIRED_TOKENS",
+                field="CANDIDATE_WORKSPACE_PROMPT_REQUIRED_TOKENS",
                 producer="src/inventory_lab/discovery/prompts.py render_coding_prompt",
                 consumer=(
                     "src/inventory_lab/discovery/opencode_harness.py prelaunch prompt validator"
                 ),
-                owner="OpenCode prompt token contract",
-                owning_contract=_OPENCODE_PROMPT_TOKENS_CONTRACT,
+                owner="Candidate workspace prompt token contract",
+                owning_contract=_CANDIDATE_PROMPT_TOKENS_CONTRACT,
                 path_or_command="render_coding_prompt",
                 hint=(
                     "Restore required prompt tokens or update the shared token "
-                    "owner before OpenCode launches."
+                    "owner before the candidate harness launches."
                 ),
             )
         )
-    if not OPENCODE_PROMPT_REQUIRED_TOKENS:
+    if not CANDIDATE_WORKSPACE_PROMPT_REQUIRED_TOKENS:
         diagnostics.append(
             _diagnostic(
                 code="PROMPT_REQUIRED_TOKENS_EMPTY",
                 severity="error",
-                field="OPENCODE_PROMPT_REQUIRED_TOKENS",
-                producer=_DISCOVERY_CONSTANTS_PATH,
-                consumer="OpenCode prompt validator",
-                owner="OpenCode prompt token contract",
-                owning_contract=_OPENCODE_PROMPT_TOKENS_CONTRACT,
-                path_or_command=_DISCOVERY_CONSTANTS_PATH,
+                field="CANDIDATE_WORKSPACE_PROMPT_REQUIRED_TOKENS",
+                producer=_CANDIDATE_WORKSPACE_PATH,
+                consumer="candidate workspace prompt validator",
+                owner="Candidate workspace prompt token contract",
+                owning_contract=_CANDIDATE_PROMPT_TOKENS_CONTRACT,
+                path_or_command=_CANDIDATE_WORKSPACE_PATH,
                 hint="Keep the required prompt-token tuple populated.",
             )
         )
@@ -2408,7 +2428,7 @@ def _scan_planning_artifact_text(
             )
         )
     if path.suffix == ".md":
-        forbidden_prompt_paths = forbidden_opencode_prompt_path_references(text)
+        forbidden_prompt_paths = forbidden_candidate_workspace_prompt_path_references(text)
         if forbidden_prompt_paths:
             diagnostics.append(
                 _planning_artifact_diag(

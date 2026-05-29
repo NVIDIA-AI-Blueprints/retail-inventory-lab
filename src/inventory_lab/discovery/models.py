@@ -15,9 +15,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .candidate_workspace_contract import CANDIDATE_WORKSPACE_REQUIRED_OUTPUT_KEYS
 from .constants import (
     OPENCODE_REQUIRED_CODING_PROFILE,
-    OPENCODE_REQUIRED_OUTPUT_KEYS,
     REQUIRED_REVIEW_AGENT_PROFILE,
     RUNTIME_HOT_PATH_BUDGET_SOURCE,
     RUNTIME_HOT_PATH_CONTRACT_NAME,
@@ -703,8 +703,15 @@ class Ts1NeuralImplementationContract(BaseModel):
         return self
 
 
+_LEGACY_IMPLEMENTATION_PROVENANCE_ALIASES = {
+    "opencode_job_manifest_path": "candidate_harness_manifest_path",
+    "opencode_run_record_path": "candidate_harness_run_record_path",
+    "output_summary_path": "candidate_workspace_output_summary_path",
+}
+
+
 class CandidateImplementationProvenance(BaseModel):
-    """Repo-owned provenance for OpenCode-implemented candidate artifacts."""
+    """Repo-owned provenance for agent-implemented candidate artifacts."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -714,10 +721,23 @@ class CandidateImplementationProvenance(BaseModel):
     output_summary_hash: str
     review_status: ReviewRecordStatus
     accepted_rejected_reason: str
-    opencode_job_manifest_path: str | None = None
-    opencode_run_record_path: str | None = None
-    output_summary_path: str | None = None
+    candidate_harness_manifest_path: str | None = None
+    candidate_harness_run_record_path: str | None = None
+    candidate_workspace_output_summary_path: str | None = None
     review_record_path: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def map_legacy_opencode_provenance_aliases(cls, value: Any) -> Any:
+        if not isinstance(value, dict):
+            return value
+        payload = dict(value)
+        for legacy_field, current_field in _LEGACY_IMPLEMENTATION_PROVENANCE_ALIASES.items():
+            if legacy_field not in payload:
+                continue
+            payload.setdefault(current_field, payload[legacy_field])
+            payload.pop(legacy_field)
+        return payload
 
     @model_validator(mode="after")
     def required_fields_are_not_empty(self) -> CandidateImplementationProvenance:
@@ -730,15 +750,30 @@ class CandidateImplementationProvenance(BaseModel):
         ):
             _non_empty_text(value)
         for field_name in (
-            "opencode_job_manifest_path",
-            "opencode_run_record_path",
-            "output_summary_path",
+            "candidate_harness_manifest_path",
+            "candidate_harness_run_record_path",
+            "candidate_workspace_output_summary_path",
             "review_record_path",
         ):
             value = getattr(self, field_name)
             if value is not None:
                 _relative_artifact_path(value, field_name)
         return self
+
+    @property
+    def opencode_job_manifest_path(self) -> str | None:
+        """Historical alias for legacy OpenCode provenance readers."""
+        return self.candidate_harness_manifest_path
+
+    @property
+    def opencode_run_record_path(self) -> str | None:
+        """Historical alias for legacy OpenCode provenance readers."""
+        return self.candidate_harness_run_record_path
+
+    @property
+    def output_summary_path(self) -> str | None:
+        """Historical alias for legacy OpenCode provenance readers."""
+        return self.candidate_workspace_output_summary_path
 
 
 class MDPElementDeclaration(BaseModel):
@@ -1960,7 +1995,9 @@ class OpenCodeJobManifest(BaseModel):
         if not self.validation_intent:
             raise ValueError("validation_intent must not be empty")
 
-        missing = sorted(set(OPENCODE_REQUIRED_OUTPUT_KEYS) - set(self.required_outputs))
+        missing = sorted(
+            set(CANDIDATE_WORKSPACE_REQUIRED_OUTPUT_KEYS) - set(self.required_outputs)
+        )
         if missing:
             raise ValueError(f"required_outputs missing keys: {missing}")
         allowed = set(self.allowed_output_paths)

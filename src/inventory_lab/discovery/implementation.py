@@ -16,6 +16,10 @@ from typing import Any
 from inventory_lab.config.discovery import GateExecutionMode
 
 from .artifacts import DiscoveryArtifactStore, read_json_artifact
+from .candidate_workspace_contract import (
+    evaluation_plan_requires_runtime_hot_path_contract,
+    missing_candidate_workspace_prompt_contract_tokens,
+)
 from .evaluator import (
     load_discovery_config,
     load_seed_bundle,
@@ -27,10 +31,6 @@ from .nat_runner import (
     NatWorkflowExecutionResult,
     NatWorkflowExecutor,
     NatWorkflowExecutorProtocol,
-)
-from .opencode_contract import (
-    evaluation_plan_requires_runtime_hot_path_contract,
-    missing_opencode_prompt_contract_tokens,
 )
 from .opencode_harness import (
     OpenCodeHarnessConfig,
@@ -255,7 +255,7 @@ def _validate_prompt_artifact_contract(
     prompt_path: Path,
     task_packet: CodingTaskPacket,
 ) -> None:
-    missing = missing_opencode_prompt_contract_tokens(
+    missing = missing_candidate_workspace_prompt_contract_tokens(
         prompt_text,
         require_runtime_hot_path=evaluation_plan_requires_runtime_hot_path_contract(
             task_packet.evaluation_plan
@@ -263,8 +263,10 @@ def _validate_prompt_artifact_contract(
     )
     if missing:
         raise ValueError(
-            "OpenCode prompt artifact missing required implementation contract "
-            f"token(s) before NAT/OpenCode launch: {prompt_path}: {missing}"
+            "Candidate workspace prompt artifact missing required implementation "
+            "contract token(s) before candidate implementation launch "
+            "(legacy OpenCode prompt artifact missing required implementation "
+            f"contract token(s) before NAT/OpenCode launch): {prompt_path}: {missing}"
         )
 
 
@@ -358,6 +360,28 @@ def _write_handoff_artifact(
     hidden_seed_ids: list[int],
 ) -> Path:
     store = DiscoveryArtifactStore(run_dir)
+    candidate_harness_payload = {
+        "runtime": "opencode_legacy",
+        "manifest_path": str(manifest_path),
+        "run_record_path": (
+            None
+            if opencode_result.run_record_path is None
+            else str(opencode_result.run_record_path)
+        ),
+        "output_summary_path": (
+            None
+            if opencode_result.output_summary_path is None
+            else str(opencode_result.output_summary_path)
+        ),
+        "candidate_artifact_dir": (
+            None
+            if opencode_result.accepted_artifact_dir is None
+            else str(opencode_result.accepted_artifact_dir)
+        ),
+        "status": opencode_result.run_record.status,
+        "failure_category": opencode_result.run_record.failure_category,
+        "failure_reason": opencode_result.run_record.failure_reason,
+    }
     payload: dict[str, Any] = {
         "schema_version": 1,
         "implementation_id": f"implement_{task_packet.task_packet_id}",
@@ -372,27 +396,8 @@ def _write_handoff_artifact(
             "trace_path": str(nat_result.trace_path),
             "output_artifact_ids": list(nat_result.output_artifact_ids),
         },
-        "opencode": {
-            "manifest_path": str(manifest_path),
-            "run_record_path": (
-                None
-                if opencode_result.run_record_path is None
-                else str(opencode_result.run_record_path)
-            ),
-            "output_summary_path": (
-                None
-                if opencode_result.output_summary_path is None
-                else str(opencode_result.output_summary_path)
-            ),
-            "candidate_artifact_dir": (
-                None
-                if opencode_result.accepted_artifact_dir is None
-                else str(opencode_result.accepted_artifact_dir)
-            ),
-            "status": opencode_result.run_record.status,
-            "failure_category": opencode_result.run_record.failure_category,
-            "failure_reason": opencode_result.run_record.failure_reason,
-        },
+        "candidate_harness": candidate_harness_payload,
+        "opencode": {**candidate_harness_payload, "legacy_alias_for": "candidate_harness"},
         "pre_handoff_validation": _pre_handoff_payload(pre_handoff_validation),
         "review": _review_payload(review_result, review_command),
         "evaluation": _evaluation_payload(

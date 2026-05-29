@@ -12,16 +12,20 @@ from inventory_lab.discovery.artifacts import (
     DiscoveryArtifactSeedLeakError,
     DiscoveryArtifactStore,
 )
+from inventory_lab.discovery.candidate_workspace_contract import (
+    CANDIDATE_METADATA_PATH,
+    CANDIDATE_METADATA_TEMPLATE_PATH,
+    CANDIDATE_MODULE_PATH,
+    CANDIDATE_TASK_PACKET_PATH,
+    candidate_artifact_output_dir,
+    forbidden_candidate_workspace_prompt_path_references,
+    missing_candidate_workspace_prompt_contract_tokens,
+    task_packet_expected_outputs,
+)
 from inventory_lab.discovery.constants import (
     FORBIDDEN_MUTATION_SURFACES,
-    OPENCODE_CANDIDATE_METADATA_PATH,
-    OPENCODE_CANDIDATE_MODULE_PATH,
-    OPENCODE_METADATA_TEMPLATE_PATH,
-    OPENCODE_TASK_PACKET_PATH,
     RUNTIME_NEUTRAL_CODING_PROFILE,
     TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
-    candidate_artifact_output_dir,
-    task_packet_expected_outputs,
 )
 from inventory_lab.discovery.evaluator import load_discovery_config
 from inventory_lab.discovery.ideas import create_idea_record, write_idea_records
@@ -32,10 +36,6 @@ from inventory_lab.discovery.models import (
     GateResult,
     IdeaRecord,
     SelectorDecision,
-)
-from inventory_lab.discovery.opencode_contract import (
-    forbidden_opencode_prompt_path_references,
-    missing_opencode_prompt_contract_tokens,
 )
 from inventory_lab.discovery.selector import EvidenceBackedSelector, write_selector_decision
 from inventory_lab.discovery.task_packets import (
@@ -133,21 +133,21 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
         candidate_artifact_output_dir(packet.task_packet_id)
     )
     assert packet.expected_outputs == task_packet_expected_outputs(packet.task_packet_id)
-    assert packet.expected_outputs["candidate_file"] == OPENCODE_CANDIDATE_MODULE_PATH
-    assert packet.expected_outputs["candidate_metadata_file"] == OPENCODE_CANDIDATE_METADATA_PATH
+    assert packet.expected_outputs["candidate_file"] == CANDIDATE_MODULE_PATH
+    assert packet.expected_outputs["candidate_metadata_file"] == CANDIDATE_METADATA_PATH
     assert "task_packet_id" in packet.expected_outputs["required_metadata_fields"]
     assert packet.review_gate_requirements["no_hidden_seed_access"] is True
     assert (
         packet.review_gate_requirements["side_effect_boundary"]
-        == "opencode_workspace_allowlist_then_harness_copy"
+        == "candidate_workspace_allowlist_then_harness_copy"
     )
     assert packet.governance_constraints["no_simulator_semantic_changes"] is True
     assert packet.evaluation_plan["candidate_visible_gates"][0]["seed_split"] == "search"
     assert "999991" not in prompt_markdown
-    assert f"`{OPENCODE_CANDIDATE_MODULE_PATH}` at the OpenCode workspace root" in prompt_markdown
-    assert f"`{OPENCODE_CANDIDATE_METADATA_PATH}` at the OpenCode workspace root" in prompt_markdown
-    assert f"`{OPENCODE_TASK_PACKET_PATH}`" in prompt_markdown
-    assert f"`{OPENCODE_METADATA_TEMPLATE_PATH}`" in prompt_markdown
+    assert f"`{CANDIDATE_MODULE_PATH}` at the candidate workspace root" in prompt_markdown
+    assert f"`{CANDIDATE_METADATA_PATH}` at the candidate workspace root" in prompt_markdown
+    assert f"`{CANDIDATE_TASK_PACKET_PATH}`" in prompt_markdown
+    assert f"`{CANDIDATE_METADATA_TEMPLATE_PATH}`" in prompt_markdown
     assert "`expected_outputs.required_metadata_fields`" in prompt_markdown
     assert "reset(*, batch_size: int, device: str)" in prompt_markdown
     assert "act(observation, context)" in prompt_markdown
@@ -165,8 +165,8 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     assert "gpu_synchronization_evidence=true" in prompt_markdown
     assert ".cursor/skills" not in prompt_markdown
     assert ".cursor/skills" not in json.dumps(packet.model_dump(mode="json"), sort_keys=True)
-    assert missing_opencode_prompt_contract_tokens(prompt_markdown) == []
-    assert forbidden_opencode_prompt_path_references(prompt_markdown) == []
+    assert missing_candidate_workspace_prompt_contract_tokens(prompt_markdown) == []
+    assert forbidden_candidate_workspace_prompt_path_references(prompt_markdown) == []
     loaded_config = load_discovery_config(config)
     assert prompt_metadata["budget_report"]["prompt_markdown"]["max_total_chars"] == (
         loaded_config.context_budgets["prompt_markdown"].max_total_chars

@@ -19,11 +19,13 @@ from typing import Any
 from inventory_lab.config.discovery import DiscoveryConfig, DiscoveryContextBudgetConfig
 
 from .artifacts import DiscoveryArtifactStore, read_json_artifact
+from .candidate_workspace_contract import (
+    candidate_artifact_output_dir,
+    task_packet_expected_outputs,
+)
 from .constants import (
     RUNTIME_NEUTRAL_CODING_PROFILE,
-    candidate_artifact_output_dir,
     forbidden_mutation_surfaces,
-    task_packet_expected_outputs,
 )
 from .context_pack import assert_context_pack_redacted, validate_context_pack_hash
 from .evaluator import load_discovery_config, load_seed_bundle
@@ -652,7 +654,7 @@ def _review_gate_requirements() -> dict[str, Any]:
         "no_evaluator_loopholes": True,
         "no_hidden_seed_access": True,
         "no_hidden_cpu_sync": True,
-        "side_effect_boundary": "opencode_workspace_allowlist_then_harness_copy",
+        "side_effect_boundary": "candidate_workspace_allowlist_then_harness_copy",
         "simulation_requires_accepted_review": True,
     }
 

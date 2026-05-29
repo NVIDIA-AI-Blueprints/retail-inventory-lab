@@ -18,12 +18,14 @@ from typing import Any
 from inventory_lab.config.discovery import DiscoveryConfig, DiscoveryContextBudgetConfig
 
 from .artifacts import DiscoveryArtifactSeedLeakError, DiscoveryArtifactStore
+from .candidate_workspace_contract import (
+    CANDIDATE_METADATA_PATH,
+    CANDIDATE_METADATA_TEMPLATE_PATH,
+    CANDIDATE_MODULE_PATH,
+    CANDIDATE_NOTES_PATH,
+    CANDIDATE_TASK_PACKET_PATH,
+)
 from .constants import (
-    OPENCODE_CANDIDATE_METADATA_PATH,
-    OPENCODE_CANDIDATE_MODULE_PATH,
-    OPENCODE_METADATA_TEMPLATE_PATH,
-    OPENCODE_NOTES_PATH,
-    OPENCODE_TASK_PACKET_PATH,
     RUNTIME_HOT_PATH_BUDGET_SOURCE,
     RUNTIME_HOT_PATH_CONTRACT_FIELD,
     RUNTIME_HOT_PATH_GATE_KIND,
@@ -345,32 +347,32 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
             "## Expected Output",
             "",
             (
-                f"- Write `{OPENCODE_CANDIDATE_MODULE_PATH}` at the OpenCode "
+                f"- Write `{CANDIDATE_MODULE_PATH}` at the candidate "
                 "workspace root. It must contain `CANDIDATE_METADATA` and "
                 "`CandidatePolicy`."
             ),
             (
-                f"- Write `{OPENCODE_CANDIDATE_METADATA_PATH}` at the OpenCode "
+                f"- Write `{CANDIDATE_METADATA_PATH}` at the candidate "
                 "workspace root with JSON matching `CANDIDATE_METADATA`."
             ),
             (
-                f"- Read `{OPENCODE_TASK_PACKET_PATH}` and "
-                f"`{OPENCODE_METADATA_TEMPLATE_PATH}` from the workspace before "
+                f"- Read `{CANDIDATE_TASK_PACKET_PATH}` and "
+                f"`{CANDIDATE_METADATA_TEMPLATE_PATH}` from the workspace before "
                 "editing outputs; they are the source of truth for representation, "
                 "action format, allowed imports, mutation scope, budgets, and "
                 "metadata fields."
             ),
             (
                 "- Start `candidate_metadata.json` from "
-                f"`{OPENCODE_METADATA_TEMPLATE_PATH}` and preserve every "
-                f"`{OPENCODE_TASK_PACKET_PATH}` "
+                f"`{CANDIDATE_METADATA_TEMPLATE_PATH}` and preserve every "
+                f"`{CANDIDATE_TASK_PACKET_PATH}` "
                 "`expected_outputs.required_metadata_fields` entry, including "
                 "lineage, representation, MDP declaration, imports, mutation scope, "
                 "device, and budgets."
             ),
             (
                 "- Preserve representation-specific static-scan requirements from "
-                f"`{OPENCODE_METADATA_TEMPLATE_PATH}`; neural policy-search "
+                f"`{CANDIDATE_METADATA_TEMPLATE_PATH}`; neural policy-search "
                 "representations must be torch.nn.Module-backed and no "
                 "action-scale probes may stand in for centralized_mlp, "
                 "decentralized_mlp, or gnn_policy."
@@ -405,7 +407,7 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
                 "the rollout-facing act path must be a vectorized device-native act."
             ),
             (
-                f"- Optional notes may be written only to `{OPENCODE_NOTES_PATH}`; "
+                f"- Optional notes may be written only to `{CANDIDATE_NOTES_PATH}`; "
                 "do not write nested candidate artifact paths."
             ),
             (

@@ -104,7 +104,14 @@ from .static_scan import scan_candidate_file
 from .task_packets import TaskPacketArtifactBundle
 
 RunnerNodeStatus = Literal["generated", "passed", "failed"]
-RunnerSourceKind = Literal["builtin", "template", "mutation", "opencode", "trainable"]
+RunnerSourceKind = Literal[
+    "builtin",
+    "template",
+    "mutation",
+    "agent_candidate",
+    "opencode",
+    "trainable",
+]
 
 
 class RunnerNode(BaseModel):
@@ -380,7 +387,7 @@ _NN_IMPLEMENTATION_MECHANISMS = frozenset(
     {"opencode_candidate", "trainable_module", "trained_checkpoint"}
 )
 _TRAINED_NN_IMPLEMENTATION_MECHANISMS = frozenset({"trainable_module", "trained_checkpoint"})
-_NN_SOURCE_KINDS = frozenset({"opencode", "trainable"})
+_NN_SOURCE_KINDS = frozenset({"agent_candidate", "opencode", "trainable"})
 _TS1_RANKING_GATE_KINDS = frozenset({"ts1_search_ranking", "ts1_validation_ranking"})
 _TS1_SCENARIO = "test_structure_1"
 
@@ -3324,7 +3331,7 @@ def _next_node_for_evaluation(
         return node
 
     sequence = store.next_sequence()
-    handoff_plan = _next_accepted_opencode_handoff_plan(
+    handoff_plan = _next_accepted_agent_candidate_handoff_plan(
         discovery_config=discovery_config,
         store=store,
         sequence=sequence,
@@ -3336,7 +3343,7 @@ def _next_node_for_evaluation(
             node=node,
             batch_index=batch_plan.batch_index,
             acquisition_score=10.0,
-            reason="accepted_opencode_implementation_handoff",
+            reason="accepted_agent_candidate_implementation_handoff",
             gate_decision=batch_plan.gate_decision,
             pending_candidate=False,
             operator_plan=None,
@@ -3466,7 +3473,7 @@ def _next_node_for_evaluation(
     return node
 
 
-def _next_accepted_opencode_handoff_plan(
+def _next_accepted_agent_candidate_handoff_plan(
     *,
     discovery_config: DiscoveryConfig,
     store: CandidateStore,
@@ -3482,13 +3489,13 @@ def _next_accepted_opencode_handoff_plan(
             handoff = json.loads(handoff_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             continue
-        if not _handoff_is_accepted_opencode(handoff):
+        if not _handoff_is_accepted_agent_candidate(handoff):
             continue
         candidate_path = Path(str(handoff.get("candidate_path", "")))
         if not candidate_path.exists() or candidate_path.resolve() in consumed:
             continue
         metadata = _candidate_metadata_from_source(candidate_path)
-        if not _metadata_is_evaluable_opencode_candidate(metadata):
+        if not _metadata_is_evaluable_agent_candidate(metadata):
             continue
         if metadata.get("implementation_mechanism") not in (
             discovery_config.candidate.implementation_mechanisms
@@ -3506,7 +3513,7 @@ def _next_accepted_opencode_handoff_plan(
             sequence=sequence,
             generation=1,
             candidate_ref=str(candidate_path),
-            source_kind="opencode",
+            source_kind="agent_candidate",
             family=str(metadata.get("family", discovery_config.candidate.family)),
             representation=representation,
             policy_search_representation=policy_representation,
@@ -3517,7 +3524,7 @@ def _next_accepted_opencode_handoff_plan(
                 str(parent) for parent in lineage.get("parent_ids", []) if isinstance(parent, str)
             ],
             diversity_key=policy_representation,
-            hypothesis=str(metadata.get("hypothesis", "accepted OpenCode candidate handoff")),
+            hypothesis=str(metadata.get("hypothesis", "accepted agent candidate handoff")),
             idea_ids=tuple(
                 str(idea_id) for idea_id in metadata.get("idea_ids", []) if isinstance(idea_id, str)
             ),
@@ -3526,6 +3533,20 @@ def _next_accepted_opencode_handoff_plan(
             ablation_arm_id=_optional_str(metadata.get("ablation_arm_id")),
         )
     return None
+
+
+def _next_accepted_opencode_handoff_plan(
+    *,
+    discovery_config: DiscoveryConfig,
+    store: CandidateStore,
+    sequence: int,
+) -> CandidatePlan | None:
+    """Historical alias for accepted agent-candidate handoff planning."""
+    return _next_accepted_agent_candidate_handoff_plan(
+        discovery_config=discovery_config,
+        store=store,
+        sequence=sequence,
+    )
 
 
 def _next_trainable_checkpoint_handoff_plan(
@@ -3613,24 +3634,31 @@ def _next_trainable_checkpoint_handoff_plan(
     return None
 
 
-def _handoff_is_accepted_opencode(handoff: dict[str, Any]) -> bool:
-    opencode = handoff.get("opencode")
+def _handoff_is_accepted_agent_candidate(handoff: dict[str, Any]) -> bool:
+    candidate_harness = handoff.get("candidate_harness")
+    if not isinstance(candidate_harness, dict):
+        candidate_harness = handoff.get("opencode")
     review = handoff.get("review")
-    if not isinstance(opencode, dict) or not isinstance(review, dict):
+    if not isinstance(candidate_harness, dict) or not isinstance(review, dict):
         return False
-    if opencode.get("status") != "succeeded" or review.get("status") != "accepted":
+    if candidate_harness.get("status") != "succeeded" or review.get("status") != "accepted":
         return False
     for key in ("manifest_path", "run_record_path", "output_summary_path"):
-        if not _handoff_artifact_path(opencode.get(key)).exists():
+        if not _handoff_artifact_path(candidate_harness.get(key)).exists():
             return False
     return _handoff_artifact_path(review.get("review_path")).exists()
+
+
+def _handoff_is_accepted_opencode(handoff: dict[str, Any]) -> bool:
+    """Historical alias for accepted agent-candidate handoff records."""
+    return _handoff_is_accepted_agent_candidate(handoff)
 
 
 def _handoff_artifact_path(value: Any) -> Path:
     return Path(str(value)) if isinstance(value, str) and value.strip() else Path("__missing__")
 
 
-def _metadata_is_evaluable_opencode_candidate(metadata: dict[str, Any]) -> bool:
+def _metadata_is_evaluable_agent_candidate(metadata: dict[str, Any]) -> bool:
     provenance = metadata.get("implementation_provenance")
     return (
         metadata.get("implementation_mechanism") == "opencode_candidate"
@@ -3641,6 +3669,11 @@ def _metadata_is_evaluable_opencode_candidate(metadata: dict[str, Any]) -> bool:
         and bool(provenance.get("source_diff_hash"))
         and bool(provenance.get("output_summary_hash"))
     )
+
+
+def _metadata_is_evaluable_opencode_candidate(metadata: dict[str, Any]) -> bool:
+    """Historical alias for accepted agent-candidate metadata checks."""
+    return _metadata_is_evaluable_agent_candidate(metadata)
 
 
 def _candidate_metadata_from_source(candidate_path: Path) -> dict[str, Any]:
@@ -3842,7 +3875,7 @@ def _nn_candidate_artifact_evidence(
     )
     real_nn_source = node.source_kind in _NN_SOURCE_KINDS
     training_complete = _training_artifacts_complete(record, run_dir=run_dir)
-    opencode_complete = (
+    agent_candidate_complete = (
         record.implementation_mechanism != "opencode_candidate"
         or record.implementation_provenance is not None
     )
@@ -3857,7 +3890,7 @@ def _nn_candidate_artifact_evidence(
         and has_configured
         and has_trivial
         and training_complete
-        and opencode_complete
+        and agent_candidate_complete
     )
     if counts_toward_target:
         return _nn_artifact_evidence(
@@ -3910,7 +3943,7 @@ def _nn_candidate_artifact_evidence(
         has_configured=has_configured,
         has_trivial=has_trivial,
         training_complete=training_complete,
-        opencode_complete=opencode_complete,
+        agent_candidate_complete=agent_candidate_complete,
     )
     return _nn_artifact_evidence(
         node,
@@ -4046,7 +4079,7 @@ def _nn_progress_diagnostics(
         "score_is_not_terminal_ts1_ranking_evidence",
         "score_missing_configured_or_trivial_baseline_comparison",
         "trainable_candidate_missing_ranking_training_checkpoint_artifacts",
-        "opencode_candidate_missing_accepted_implementation_provenance",
+        "agent_candidate_missing_accepted_implementation_provenance",
     }:
         return [
             contract_diagnostic(
@@ -4093,7 +4126,7 @@ def _nn_progress_missing_field(reason: str) -> str:
         "trainable_candidate_missing_ranking_training_checkpoint_artifacts": (
             "CandidateRecord.training_artifacts"
         ),
-        "opencode_candidate_missing_accepted_implementation_provenance": (
+        "agent_candidate_missing_accepted_implementation_provenance": (
             "CandidateRecord.implementation_provenance"
         ),
     }
@@ -4114,8 +4147,8 @@ def _nn_progress_hint(reason: str) -> str:
         "trainable_candidate_missing_ranking_training_checkpoint_artifacts": (
             "Restore training config, checkpoint, hashes, and ranking eligibility evidence."
         ),
-        "opencode_candidate_missing_accepted_implementation_provenance": (
-            "Restore accepted OpenCode implementation provenance."
+        "agent_candidate_missing_accepted_implementation_provenance": (
+            "Restore accepted agent-candidate implementation provenance."
         ),
     }
     return hints.get(reason, "Repair the artifact contract before counting NN progress.")
@@ -4213,7 +4246,7 @@ def _nn_non_counting_reason(
     has_configured: bool,
     has_trivial: bool,
     training_complete: bool,
-    opencode_complete: bool,
+    agent_candidate_complete: bool,
 ) -> str:
     if node.source_kind in {"builtin", "template", "mutation"}:
         return "smoke_builtin_or_runner_generated_candidate"
@@ -4233,8 +4266,8 @@ def _nn_non_counting_reason(
         return "score_missing_configured_or_trivial_baseline_comparison"
     if not training_complete:
         return "trainable_candidate_missing_ranking_training_checkpoint_artifacts"
-    if not opencode_complete:
-        return "opencode_candidate_missing_accepted_implementation_provenance"
+    if not agent_candidate_complete:
+        return "agent_candidate_missing_accepted_implementation_provenance"
     if record.family not in {"direct_policy", "trainable_policy"}:
         return "candidate_family_is_not_policy_candidate"
     return "does_not_satisfy_completed_nn_candidate_contract"
