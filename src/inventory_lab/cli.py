@@ -911,8 +911,13 @@ def discover_implement_candidate(
             ),
         )
         if result.opencode_result.run_record.status != "succeeded":
+            runtime = getattr(
+                result.opencode_result.run_record,
+                "candidate_harness_runtime",
+                "candidate_harness",
+            )
             console.print(
-                "[red]OpenCode implementation failed:[/red] "
+                f"[red]Candidate implementation failed ({runtime}):[/red] "
                 f"{result.opencode_result.run_record.failure_category}: "
                 f"{result.opencode_result.run_record.failure_reason}"
             )

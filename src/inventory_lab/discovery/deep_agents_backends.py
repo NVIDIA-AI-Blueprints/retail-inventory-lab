@@ -290,6 +290,83 @@ def build_deep_agents_backend(
     return CompositeBackend(default=StateBackend(), routes=routes)
 
 
+def candidate_virtual_workspace_backends_config(
+    *,
+    max_bytes: int = 1_000_000,
+) -> DeepAgentsBackendsConfig:
+    """Return the in-memory route policy for candidate implementation coding."""
+    return DeepAgentsBackendsConfig(
+        routes=[
+            DeepAgentsBackendRouteConfig(
+                route_id="candidate_task",
+                virtual_prefix="/task/",
+                backend="state",
+                mode="read_only",
+                max_bytes=max_bytes,
+            ),
+            DeepAgentsBackendRouteConfig(
+                route_id="candidate_workspace",
+                virtual_prefix="/workspace/",
+                backend="state",
+                mode="write_once",
+                max_bytes=max_bytes,
+                allowed_write_paths=[
+                    "workspace/candidate.py",
+                    "workspace/candidate_metadata.json",
+                    "workspace/notes.md",
+                ],
+            ),
+            DeepAgentsBackendRouteConfig(
+                route_id="candidate_context_denied",
+                virtual_prefix="/context/",
+                backend="state",
+                mode="read_only",
+                max_bytes=max_bytes,
+                allowed_read_globs=[],
+            ),
+            DeepAgentsBackendRouteConfig(
+                route_id="candidate_evidence_denied",
+                virtual_prefix="/evidence/",
+                backend="state",
+                mode="read_only",
+                max_bytes=max_bytes,
+                allowed_read_globs=[],
+            ),
+            DeepAgentsBackendRouteConfig(
+                route_id="candidate_memories_denied",
+                virtual_prefix="/memories/",
+                backend="state",
+                mode="read_only",
+                max_bytes=max_bytes,
+                allowed_read_globs=[],
+            ),
+            DeepAgentsBackendRouteConfig(
+                route_id="candidate_scratch_denied",
+                virtual_prefix="/scratch/",
+                backend="state",
+                mode="read_only",
+                max_bytes=max_bytes,
+                allowed_read_globs=[],
+            ),
+        ]
+    )
+
+
+def build_candidate_virtual_workspace_backend(
+    *,
+    hidden_seed_ids: list[int] | None = None,
+    max_bytes: int = 1_000_000,
+) -> tuple[CompositeBackend, DeepAgentsBackendsConfig]:
+    """Build a deny-by-default in-memory backend for candidate coding."""
+    config = candidate_virtual_workspace_backends_config(max_bytes=max_bytes)
+    backend = build_deep_agents_backend(
+        config,
+        run_dir=Path("."),
+        hidden_seed_ids=hidden_seed_ids,
+    )
+    return backend, config
+
+
 def backend_routes_hash(config: DeepAgentsBackendsConfig) -> str:
     """Return a stable hash for trace metadata."""
     payload = config.model_dump(mode="json")
@@ -302,6 +379,8 @@ __all__ = [
     "DeepAgentsBackendsConfig",
     "PolicyWrappedBackend",
     "backend_routes_hash",
+    "build_candidate_virtual_workspace_backend",
     "build_deep_agents_backend",
+    "candidate_virtual_workspace_backends_config",
     "load_deep_agents_backends_config",
 ]

@@ -1,0 +1,392 @@
+"""Unit coverage for the Deep Agents candidate harness boundary."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from inventory_lab.discovery.candidate_workspace_contract import (
+    CANDIDATE_METADATA_PATH,
+    CANDIDATE_MODULE_PATH,
+    CANDIDATE_NOTES_PATH,
+)
+from inventory_lab.discovery.deep_agents_candidate_harness import (
+    run_deep_agents_candidate_harness,
+)
+from inventory_lab.discovery.deep_agents_runner import (
+    DeepAgentsCandidateRunner,
+    DeepAgentsCandidateRunRequest,
+    DeepAgentsCandidateRunResult,
+)
+from inventory_lab.discovery.prompts import stable_hash
+from tests.unit.test_opencode_harness import (
+    _candidate_metadata,
+    _candidate_source,
+    _prompt_text,
+    _task_packet,
+)
+
+
+@dataclass
+class FakeDeepAgentsCandidateRunner(DeepAgentsCandidateRunner):
+    output_files: Mapping[str, str]
+    session_events: tuple[Mapping[str, object], ...] = ({"type": "done"},)
+    tool_calls: tuple[str, ...] = ("read_file", "write_file")
+    symlink_paths: tuple[str, ...] = ()
+    side_effect_path: Path | None = None
+    request: DeepAgentsCandidateRunRequest | None = None
+
+    def run(self, request: DeepAgentsCandidateRunRequest) -> DeepAgentsCandidateRunResult:
+        self.request = request
+        if self.side_effect_path is not None:
+            self.side_effect_path.parent.mkdir(parents=True, exist_ok=True)
+            self.side_effect_path.write_text("outside workspace", encoding="utf-8")
+        return DeepAgentsCandidateRunResult(
+            output_files=self.output_files,
+            session_events=self.session_events,
+            graph_id="discovery_deep_agents_implement_candidate",
+            thread_id="thread-test",
+            run_id="run-test",
+            backend_routes_hash="routes-hash",
+            permission_profile_hash="permissions-hash",
+            response_hash=stable_hash({"outputs": sorted(self.output_files)}),
+            tool_calls=self.tool_calls,
+            symlink_paths=self.symlink_paths,
+        )
+
+
+def _successful_runner() -> FakeDeepAgentsCandidateRunner:
+    return FakeDeepAgentsCandidateRunner(
+        output_files={
+            CANDIDATE_MODULE_PATH: _candidate_source(),
+            CANDIDATE_METADATA_PATH: _candidate_metadata(),
+            CANDIDATE_NOTES_PATH: "candidate-local notes\n",
+        }
+    )
+
+
+def test_deep_agents_harness_exports_only_after_virtual_validation(tmp_path: Path) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    (repo_root / "tracked.txt").write_text("unchanged", encoding="utf-8")
+    run_dir = repo_root / "artifacts" / "discovery" / "run_001"
+    runner = _successful_runner()
+
+    result = run_deep_agents_candidate_harness(
+        task_packet=_task_packet(),
+        prompt_text=_prompt_text(),
+        hidden_seed_ids=[999_991],
+        run_dir=run_dir,
+        repo_root=repo_root,
+        runner=runner,
+    )
+
+    assert result.run_record.status == "succeeded"
+    assert result.run_record.candidate_harness_runtime == "deep_agents"
+    assert result.run_record.agent_runtime == "deep_agents"
+    assert result.run_record.virtual_workspace is True
+    assert result.run_record.filesystem_tool_access == "built_in_filesystem_only"
+    assert result.accepted_artifact_dir is not None
+    assert (result.accepted_artifact_dir / CANDIDATE_MODULE_PATH).exists()
+    assert not Path(result.manifest.workspace_path).exists()
+    assert runner.request is not None
+    assert sorted(runner.request.virtual_input_files) == [
+        "/task/candidate_metadata_template.json",
+        "/task/prompt.md",
+        "/task/task_packet.json",
+    ]
+
+    run_log = json.loads((result.accepted_artifact_dir / "run/opencode.log").read_text())
+    assert run_log["shell"] is False
+    assert run_log["mcp"] is False
+    assert run_log["web"] is False
+    assert run_log["custom_tools"] is False
+
+
+def test_deep_agents_harness_rejects_prompt_repo_local_skill_path(tmp_path: Path) -> None:
+    runner = _successful_runner()
+
+    result = run_deep_agents_candidate_harness(
+        task_packet=_task_packet(),
+        prompt_text=_prompt_text() + "\nRead .cursor/skills/gpu-hot-path-review/SKILL.md.",
+        hidden_seed_ids=[],
+        run_dir=tmp_path / "run",
+        repo_root=tmp_path,
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "static_check_failed"
+    assert ".cursor/skills/*" in str(result.run_record.failure_reason)
+    assert runner.request is None
+
+
+def test_deep_agents_harness_redacts_hidden_seed_from_session(tmp_path: Path) -> None:
+    runner = FakeDeepAgentsCandidateRunner(
+        output_files={
+            CANDIDATE_MODULE_PATH: _candidate_source(),
+            CANDIDATE_METADATA_PATH: _candidate_metadata(),
+        },
+        session_events=({"type": "assistant", "text": "checked 999991"},),
+    )
+
+    result = run_deep_agents_candidate_harness(
+        task_packet=_task_packet(),
+        prompt_text=_prompt_text(),
+        hidden_seed_ids=[999_991],
+        run_dir=tmp_path / "run",
+        repo_root=tmp_path,
+        runner=runner,
+    )
+
+    assert result.run_record.status == "succeeded"
+    assert result.accepted_artifact_dir is not None
+    session_text = (result.accepted_artifact_dir / "run/opencode_session.jsonl").read_text()
+    assert "999991" not in session_text
+    assert "[REDACTED_HIDDEN_PROMOTION_SEED]" in session_text
+
+
+def test_deep_agents_harness_rejects_credential_leak(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("inf_key", "secret-token")
+    runner = FakeDeepAgentsCandidateRunner(
+        output_files={
+            CANDIDATE_MODULE_PATH: _candidate_source() + "\n# secret-token\n",
+            CANDIDATE_METADATA_PATH: _candidate_metadata(),
+        }
+    )
+
+    result = run_deep_agents_candidate_harness(
+        task_packet=_task_packet(),
+        prompt_text=_prompt_text(),
+        hidden_seed_ids=[],
+        run_dir=tmp_path / "run",
+        repo_root=tmp_path,
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.redaction_status == "failed"
+    assert result.run_record.failure_category == "hidden_seed_access"
+    assert result.accepted_artifact_dir is None
+
+
+def test_deep_agents_harness_rejects_forbidden_virtual_outputs(tmp_path: Path) -> None:
+    bad_cases: list[tuple[str, FakeDeepAgentsCandidateRunner, str]] = [
+        (
+            "non-allowlisted",
+            FakeDeepAgentsCandidateRunner(
+                output_files={
+                    CANDIDATE_MODULE_PATH: _candidate_source(),
+                    CANDIDATE_METADATA_PATH: _candidate_metadata(),
+                    "extra.json": "{}\n",
+                }
+            ),
+            "not allowlisted",
+        ),
+        (
+            "path traversal",
+            FakeDeepAgentsCandidateRunner(
+                output_files={
+                    "../candidate.py": _candidate_source(),
+                    CANDIDATE_METADATA_PATH: _candidate_metadata(),
+                }
+            ),
+            "relative workspace path",
+        ),
+        (
+            "symlink",
+            FakeDeepAgentsCandidateRunner(
+                output_files={
+                    CANDIDATE_MODULE_PATH: _candidate_source(),
+                    CANDIDATE_METADATA_PATH: _candidate_metadata(),
+                },
+                symlink_paths=("candidate.py",),
+            ),
+            "symlink",
+        ),
+        (
+            "custom tool",
+            FakeDeepAgentsCandidateRunner(
+                output_files={
+                    CANDIDATE_MODULE_PATH: _candidate_source(),
+                    CANDIDATE_METADATA_PATH: _candidate_metadata(),
+                },
+                tool_calls=("shell",),
+            ),
+            "custom tool",
+        ),
+    ]
+
+    for label, runner, reason in bad_cases:
+        result = run_deep_agents_candidate_harness(
+            task_packet=_task_packet(),
+            prompt_text=_prompt_text(),
+            hidden_seed_ids=[],
+            run_dir=tmp_path / label,
+            repo_root=tmp_path,
+            runner=runner,
+        )
+
+        assert result.run_record.status == "rejected", label
+        assert result.run_record.failure_category == "forbidden_side_effect", label
+        assert reason in str(result.run_record.failure_reason), label
+        assert result.accepted_artifact_dir is None
+
+
+def test_deep_agents_harness_rejects_source_tree_side_effect(tmp_path: Path) -> None:
+    repo_root = tmp_path / "repo"
+    repo_root.mkdir()
+    runner = _successful_runner()
+    runner.side_effect_path = repo_root / "src" / "inventory_lab" / "side_effect.py"
+
+    result = run_deep_agents_candidate_harness(
+        task_packet=_task_packet(),
+        prompt_text=_prompt_text(),
+        hidden_seed_ids=[],
+        run_dir=repo_root / "run",
+        repo_root=repo_root,
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "forbidden_side_effect"
+    assert "changed repo files outside workspace" in str(result.run_record.failure_reason)
+
+
+def test_deep_agents_harness_rejects_invalid_metadata_and_static_scan_cases(
+    tmp_path: Path,
+) -> None:
+    invalid_metadata = json.loads(_candidate_metadata())
+    invalid_metadata["action_format"] = "not_an_action_format"
+    cases = [
+        (
+            "invalid_metadata",
+            _candidate_source(),
+            json.dumps(invalid_metadata),
+            "candidate metadata is invalid",
+        ),
+        (
+            "forbidden_import",
+            "import os\n\n" + _candidate_source(),
+            _candidate_metadata(),
+            "forbidden import",
+        ),
+        (
+            "host_sync",
+            _candidate_source().replace(
+                "return torch.zeros(",
+                "observation.cpu()\n        return torch.zeros(",
+            ),
+            _candidate_metadata(),
+            "host-synchronization",
+        ),
+    ]
+
+    for label, source, metadata, reason in cases:
+        result = run_deep_agents_candidate_harness(
+            task_packet=_task_packet(),
+            prompt_text=_prompt_text(),
+            hidden_seed_ids=[],
+            run_dir=tmp_path / label,
+            repo_root=tmp_path,
+            runner=FakeDeepAgentsCandidateRunner(
+                output_files={
+                    CANDIDATE_MODULE_PATH: source,
+                    CANDIDATE_METADATA_PATH: metadata,
+                }
+            ),
+        )
+
+        assert result.run_record.status == "rejected", label
+        assert result.run_record.failure_category == "static_check_failed", label
+        assert reason in str(result.run_record.failure_reason), label
+
+
+def test_deep_agents_harness_rejects_missing_runtime_hot_path_contract(
+    tmp_path: Path,
+) -> None:
+    evaluation_plan = {"gate": "runtime_gpu_hot_path"}
+    task_packet = _task_packet().model_copy(
+        deep=True,
+        update={
+            "evaluation_plan": evaluation_plan,
+            "contract_refs": {
+                **_task_packet().contract_refs,
+                "evaluation_plan": {
+                    "version": "evaluation_plan.v1",
+                    "hash": stable_hash(evaluation_plan),
+                },
+            },
+        },
+    )
+    runner = _successful_runner()
+
+    result = run_deep_agents_candidate_harness(
+        task_packet=task_packet,
+        prompt_text=_prompt_text()
+        + " runtime_gpu_hot_path max_act_time_ratio act_timing_warmup "
+        "act_timing_repeats runtime_sync_policy cuda_event cpu_runtime_diagnostic "
+        "gpu_synchronization_evidence CPU timing is diagnostic only",
+        hidden_seed_ids=[],
+        run_dir=tmp_path / "run",
+        repo_root=tmp_path,
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "static_check_failed"
+    assert "runtime_hot_path_contract" in str(result.run_record.failure_reason)
+    assert runner.request is None
+
+
+def test_deep_agents_harness_rejects_missing_ts1_neural_contract(tmp_path: Path) -> None:
+    api_contract = {"action_shape": "(B, 37)"}
+    metadata = json.loads(_candidate_metadata())
+    metadata.update(
+        {
+            "family": "policy_representation",
+            "representation": "centralized_mlp",
+            "policy_search_representation": "centralized_mlp",
+            "implementation_mechanism": "opencode_candidate",
+            "action_format": "raw_representation",
+            "uses_observation": True,
+            "action_decoder": "evaluator_owned_nonnegativity_decode",
+            "feature_contract": {
+                "observation_scope": "global",
+                "state_features": ["on-hand inventory I[n,k]"],
+                "action_decoder": "evaluator_owned_nonnegativity_decode",
+            },
+        }
+    )
+    base = _task_packet()
+    task_packet = base.model_copy(
+        deep=True,
+        update={
+            "candidate_api_contract": api_contract,
+            "candidate_metadata_template": metadata,
+            "contract_refs": {
+                **base.contract_refs,
+                "candidate_api_contract": {
+                    "version": "candidate_api_contract.v1",
+                    "hash": stable_hash(api_contract),
+                },
+            },
+        },
+    )
+    runner = _successful_runner()
+
+    result = run_deep_agents_candidate_harness(
+        task_packet=task_packet,
+        prompt_text=_prompt_text(),
+        hidden_seed_ids=[],
+        run_dir=tmp_path / "run",
+        repo_root=tmp_path,
+        runner=runner,
+    )
+
+    assert result.run_record.status == "rejected"
+    assert result.run_record.failure_category == "static_check_failed"
+    assert "ts1_neural_implementation_contract" in str(result.run_record.failure_reason)
+    assert runner.request is None

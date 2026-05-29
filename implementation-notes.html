@@ -29,6 +29,52 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-29 - Phase 6 Deep Agents candidate harness parity</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made the standalone
+            <code>discover-implement-candidate</code> path default to a Deep
+            Agents candidate harness while keeping explicit NAT/OpenCode
+            runner/config inputs as the legacy compatibility boundary. The
+            candidate implementation mechanism string remains compatible with
+            existing discovery configs; runtime provenance identifies
+            <code>deep_agents</code> and the runtime-neutral coding profile.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added an in-memory candidate workspace
+            harness that supplies only prompt, task packet, metadata template,
+            and first-class scaffold inputs; invokes Deep Agents with built-in
+            filesystem tools only; validates all virtual outputs before export;
+            and writes runtime-neutral manifest, run-record, output-summary,
+            file-hash, review, and evaluator handoff evidence.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The historical OpenCode record model
+            names remain as compatibility containers until later removal
+            phases, but accepted Deep Agents records now carry explicit
+            runtime, graph, thread, backend-route, permission-profile, virtual
+            workspace, and filesystem-tool metadata. The candidate config
+            schema now permits empty tool lists for the candidate implementation
+            workflow so production candidate coding grants no custom tools.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added fail-closed parity tests for
+            prompt path leaks, hidden seed and credential leaks, source-tree
+            side effects, non-allowlisted outputs, symlinks, path traversal,
+            metadata drift, missing runtime hot-path and TS1 neural contracts,
+            forbidden imports, host-sync patterns, custom-tool attempts, and a
+            compliant neural candidate reaching the runtime hot-path gate.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Phase 7 owns wiring the same harness
+            into the full <code>discover-run</code> loop. No simulator, graph,
+            demand, lead-time, reward, cost, KPI, rollout, action, or seed
+            semantics changed in this phase.
+          </li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-29 - Phase 5 runtime-neutral candidate workspace contract</h2>
         <ul>
           <li>

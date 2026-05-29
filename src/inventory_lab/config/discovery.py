@@ -1119,11 +1119,20 @@ class DeepAgentsSubAgentConfig(BaseModel):
             raise ValueError("Deep Agents subagent text fields must not be empty")
         return value
 
-    @field_validator("tools", "backend_routes")
+    @field_validator("tools")
     @classmethod
-    def list_fields_not_empty(cls, value: list[str]) -> list[str]:
+    def tool_list_is_explicit(cls, value: list[str]) -> list[str]:
+        if any(not item.strip() for item in value):
+            raise ValueError("Deep Agents subagent tool names must not be empty")
+        if len(set(value)) != len(value):
+            raise ValueError("Deep Agents subagent lists must be unique")
+        return value
+
+    @field_validator("backend_routes")
+    @classmethod
+    def backend_routes_not_empty(cls, value: list[str]) -> list[str]:
         if not value or any(not item.strip() for item in value):
-            raise ValueError("Deep Agents subagent lists must not be empty")
+            raise ValueError("Deep Agents subagent backend_routes must not be empty")
         if len(set(value)) != len(value):
             raise ValueError("Deep Agents subagent lists must be unique")
         return value
@@ -1148,11 +1157,20 @@ class DeepAgentsSupervisorConfig(BaseModel):
             raise ValueError("Deep Agents supervisor text fields must not be empty")
         return value
 
-    @field_validator("tools", "backend_routes")
+    @field_validator("tools")
     @classmethod
-    def list_fields_explicit(cls, value: list[str]) -> list[str]:
+    def tool_list_is_explicit(cls, value: list[str]) -> list[str]:
+        if any(not item.strip() for item in value):
+            raise ValueError("Deep Agents supervisor tool names must not be empty")
+        if len(set(value)) != len(value):
+            raise ValueError("Deep Agents supervisor lists must be unique")
+        return value
+
+    @field_validator("backend_routes")
+    @classmethod
+    def backend_routes_not_empty(cls, value: list[str]) -> list[str]:
         if not value or any(not item.strip() for item in value):
-            raise ValueError("Deep Agents supervisor lists must not be empty")
+            raise ValueError("Deep Agents supervisor backend_routes must not be empty")
         if len(set(value)) != len(value):
             raise ValueError("Deep Agents supervisor lists must be unique")
         return value
@@ -1253,9 +1271,10 @@ class DeepAgentsWorkflowConfig(BaseModel):
             raise ValueError("Deep Agents workflow configs must declare supervisor")
         if not self.required_agents:
             raise ValueError("Deep Agents workflow configs must declare required_agents")
-        if not self.tools:
+        candidate_implementation = self.purpose == "implement_candidate"
+        if not self.tools and not candidate_implementation:
             raise ValueError("Deep Agents workflow configs must declare tools")
-        if not self.workflow.steps:
+        if not self.workflow.steps and not candidate_implementation:
             raise ValueError("Deep Agents workflow configs must declare workflow steps")
         if not self.input_artifacts:
             raise ValueError("Deep Agents workflow configs must declare input_artifacts")

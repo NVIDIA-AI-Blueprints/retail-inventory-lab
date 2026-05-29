@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from inventory_lab.discovery.candidate_workspace_contract import (
     CANDIDATE_METADATA_PATH,
     CANDIDATE_METADATA_TEMPLATE_PATH,
@@ -14,6 +16,11 @@ from inventory_lab.discovery.candidate_workspace_contract import (
     forbidden_candidate_workspace_prompt_path_references,
     missing_candidate_workspace_prompt_contract_tokens,
     task_packet_expected_outputs,
+)
+from inventory_lab.discovery.deep_agents_graphs import load_deep_agents_workflow_config
+from inventory_lab.discovery.deep_agents_permissions import (
+    assert_candidate_implementation_profile_isolated,
+    load_deep_agents_permissions_config,
 )
 from inventory_lab.discovery.opencode_contract import (
     forbidden_opencode_prompt_path_references,
@@ -132,3 +139,18 @@ def test_task_packet_expected_outputs_reference_candidate_workspace_files() -> N
     assert expected["candidate_metadata_file"] == CANDIDATE_METADATA_PATH
     assert expected["optional_notes_file"] == CANDIDATE_NOTES_PATH
     assert CANDIDATE_METADATA_TEMPLATE_PATH != CANDIDATE_METADATA_PATH
+
+
+def test_deep_agents_candidate_config_uses_builtin_filesystem_only() -> None:
+    workflow = load_deep_agents_workflow_config(
+        Path("configs/discovery/deep_agents/implement_candidate.yaml")
+    )
+    permissions = load_deep_agents_permissions_config(workflow.permissions_config)
+
+    assert workflow.general["candidate_coding_tools"] == "built_in_filesystem_only"
+    assert workflow.general["custom_tools_exposed_to_candidate"] == []
+    assert workflow.tools == {}
+    assert workflow.supervisor is not None
+    assert workflow.supervisor.tools == []
+    assert workflow.subagents[0].tools == []
+    assert_candidate_implementation_profile_isolated(permissions)

@@ -181,12 +181,27 @@ def scan_candidate_file(
             ],
         )
 
+    return scan_candidate_source(
+        source,
+        candidate_config,
+        candidate_source_path=_safe_candidate_source_path(path),
+    )
+
+
+def scan_candidate_source(
+    source: str,
+    candidate_config: DiscoveryCandidateConfig,
+    *,
+    candidate_source_path: str | None = None,
+) -> StaticScanResult:
+    """Scan in-memory candidate source for candidate-local import/API violations."""
+    filename = candidate_source_path or "<candidate-source>"
     try:
-        tree = ast.parse(source, filename=str(path))
+        tree = ast.parse(source, filename=filename)
     except SyntaxError as exc:
         return StaticScanResult(
             passed=False,
-            candidate_source_path=_safe_candidate_source_path(path),
+            candidate_source_path=candidate_source_path,
             findings=[
                 StaticFinding(
                     category="static_check_failed",
@@ -264,7 +279,7 @@ def scan_candidate_file(
     return StaticScanResult(
         passed=not findings,
         findings=findings,
-        candidate_source_path=_safe_candidate_source_path(path),
+        candidate_source_path=candidate_source_path,
     )
 
 

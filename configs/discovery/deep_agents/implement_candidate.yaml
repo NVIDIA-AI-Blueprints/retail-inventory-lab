@@ -15,58 +15,36 @@ llms:
     provider_package: langchain-openai
     provider_class: ChatOpenAI
     structured_output_strategy: json_schema
-tools:
-  prepare_candidate_workspace:
-    description: Prepare a bounded candidate workspace from explicit prompt and task-packet artifacts without shell, MCP, web, repo source, or hidden seed access.
-    permissions: [read_artifacts, write_artifacts, prepare_candidate_workspace, write_trace]
-    input_model: DeepAgentsWorkflowArtifactInput
-    output_model: DeepAgentsWorkflowArtifactOutput
-    input_artifact_kinds: [coding_task_packet, prompt]
-    output_artifact_kinds: [candidate_workspace_manifest, agent_trace]
-  write_candidate_outputs:
-    description: Write candidate workspace outputs only to allowlisted files for later deterministic validation.
-    permissions: [write_artifacts, write_candidate_outputs, write_trace]
-    input_model: DeepAgentsWorkflowArtifactInput
-    output_model: DeepAgentsWorkflowArtifactOutput
-    input_artifact_kinds: [candidate_workspace_manifest]
-    output_artifact_kinds: [candidate_workspace_output, agent_trace]
+tools: {}
 supervisor:
   role: discovery_supervisor
   llm: candidate_implementation_agent
   permission_profile: supervisor_discovery
-  tools: [prepare_candidate_workspace, write_candidate_outputs]
-  backend_routes: [task, workspace, scratch]
+  tools: []
+  backend_routes: [task, workspace]
   system_prompt: >
-    Coordinate candidate workspace preparation through typed tools only. Do not
-    expose shell, MCP, web, repo source, docs, tests, credentials, hidden seeds,
-    or raw archives.
+    Candidate implementation is performed with Deep Agents built-in filesystem
+    tools only over controlled /task and /workspace virtual routes. Do not
+    expose shell, MCP, web, custom tools, repo source, docs, tests, credentials,
+    hidden seeds, hidden artifacts, or raw archives.
 subagents:
   - name: candidate_implementation_agent
     description: Write candidate-local outputs in the isolated workspace boundary.
     llm: candidate_implementation_agent
     permission_profile: candidate_implementation_agent
-    tools: [prepare_candidate_workspace, write_candidate_outputs]
-    backend_routes: [task, workspace, scratch]
+    tools: []
+    backend_routes: [task, workspace]
     system_prompt: >
-      Read only task inputs and write only allowlisted workspace files. Never
-      request simulator, evaluator, baseline, source-tree, seed, shell, MCP,
-      web, or credential access.
+      Read only /task/prompt.md, /task/task_packet.json, and
+      /task/candidate_metadata_template.json. Write only
+      /workspace/candidate.py, /workspace/candidate_metadata.json, and optional
+      /workspace/notes.md. Never request simulator, evaluator, baseline,
+      source-tree, docs, tests, .env, hidden seed, hidden artifact, shell, MCP,
+      web, credential, or custom-tool access.
 workflow:
   kind: sequential
   graph_id: discovery_deep_agents_implement_candidate
-  steps:
-    - name: prepare_candidate_workspace
-      agent_role: candidate_implementation_agent
-      tool: prepare_candidate_workspace
-      llm: candidate_implementation_agent
-      input_artifacts: [coding_task_packet, prompt]
-      output_artifacts: [candidate_workspace_manifest, agent_trace]
-    - name: write_candidate_outputs
-      agent_role: candidate_implementation_agent
-      tool: write_candidate_outputs
-      llm: candidate_implementation_agent
-      input_artifacts: [candidate_workspace_manifest]
-      output_artifacts: [candidate_workspace_output, agent_trace]
+  steps: []
 input_artifacts: [coding_task_packet, prompt]
 output_artifacts: [candidate_workspace_manifest, candidate_workspace_output, agent_trace]
 trace_dir: deep_agents/traces
@@ -76,4 +54,20 @@ telemetry_mode: metadata_only
 fail_closed: true
 general:
   candidate_workspace_boundary: controlled_deep_agents_workspace
-  denies: [shell, mcp, web, repo_source, env_files, hidden_seeds, raw_archives]
+  candidate_coding_tools: built_in_filesystem_only
+  custom_tools_exposed_to_candidate: []
+  virtual_workspace_backend: state
+  export_after_validation_only: true
+  denies:
+    - shell
+    - mcp
+    - web
+    - repo_source
+    - docs
+    - tests
+    - env_files
+    - cursor_skills
+    - hidden_seeds
+    - hidden_artifacts
+    - raw_archives
+    - custom_tools

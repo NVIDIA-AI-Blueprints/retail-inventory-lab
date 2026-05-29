@@ -154,11 +154,44 @@ def permission_profile_hash(config: DeepAgentsPermissionsConfig, profile_name: s
     return hashlib.sha256(data).hexdigest()
 
 
+def assert_candidate_implementation_profile_isolated(
+    config: DeepAgentsPermissionsConfig,
+    profile_name: str = "candidate_implementation_agent",
+) -> None:
+    """Validate the production candidate-coding filesystem boundary."""
+    compiled = compile_permission_profile(config, profile_name)
+    allowed_read_paths: set[str] = set()
+    allowed_write_paths: set[str] = set()
+    for rule in compiled:
+        if rule.mode != "allow":
+            continue
+        if "read" in rule.operations:
+            allowed_read_paths.update(rule.paths)
+        if "write" in rule.operations:
+            allowed_write_paths.update(rule.paths)
+
+    if allowed_read_paths != {"/task/**"}:
+        raise ValueError(
+            "candidate_implementation_agent may read only the controlled /task/** route"
+        )
+    expected_writes = {
+        "/workspace/candidate.py",
+        "/workspace/candidate_metadata.json",
+        "/workspace/notes.md",
+    }
+    if allowed_write_paths != expected_writes:
+        raise ValueError(
+            "candidate_implementation_agent may write only candidate.py, "
+            "candidate_metadata.json, and notes.md under /workspace"
+        )
+
+
 __all__ = [
     "DENY_ALL_PATH",
     "DeepAgentsPermissionProfileConfig",
     "DeepAgentsPermissionRuleConfig",
     "DeepAgentsPermissionsConfig",
+    "assert_candidate_implementation_profile_isolated",
     "compile_permission_profile",
     "load_deep_agents_permissions_config",
     "permission_profile_hash",

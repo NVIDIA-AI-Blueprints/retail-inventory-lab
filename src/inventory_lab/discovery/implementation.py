@@ -1,9 +1,10 @@
-"""OpenCode/NAT candidate implementation orchestration.
+"""Candidate implementation orchestration.
 
 This module coordinates existing discovery boundaries only. NAT prepares the
-OpenCode manifest, the local harness validates candidate-local outputs, and the
-existing review/evaluator paths retain authority over candidate acceptance,
-rollout, scoring, baselines, and promotion evidence.
+legacy OpenCode manifest when explicitly requested; the production default
+uses the Deep Agents candidate harness. The existing review/evaluator paths
+retain authority over candidate acceptance, rollout, scoring, baselines, and
+promotion evidence.
 """
 
 from __future__ import annotations
@@ -20,6 +21,12 @@ from .candidate_workspace_contract import (
     evaluation_plan_requires_runtime_hot_path_contract,
     missing_candidate_workspace_prompt_contract_tokens,
 )
+from .deep_agents_candidate_harness import (
+    DEFAULT_DEEP_AGENTS_CANDIDATE_WORKFLOW_CONFIG,
+    DeepAgentsCandidateHarnessConfig,
+    run_deep_agents_candidate_harness,
+)
+from .deep_agents_runner import DeepAgentsCandidateRunner
 from .evaluator import (
     load_discovery_config,
     load_seed_bundle,
@@ -40,7 +47,7 @@ from .opencode_harness import (
 )
 from .review import DiscoveryReviewResult, run_discover_review
 
-_DEFAULT_IMPLEMENT_WORKFLOW = Path("configs/discovery/nat/implement_candidate.yaml")
+_DEFAULT_LEGACY_NAT_IMPLEMENT_WORKFLOW = Path("configs/discovery/nat/implement_candidate.yaml")
 
 
 @dataclass(frozen=True)
@@ -51,7 +58,7 @@ class DiscoveryImplementCandidateResult:
     task_packet: CodingTaskPacket
     task_packet_path: Path
     prompt_path: Path
-    nat_result: NatWorkflowExecutionResult
+    nat_result: NatWorkflowExecutionResult | None
     manifest_path: Path
     opencode_result: OpenCodeHarnessResult
     candidate_path: Path | None
@@ -74,9 +81,11 @@ def run_discover_implement_candidate(
     nat_executor: NatWorkflowExecutorProtocol | None = None,
     opencode_runtime_config: OpenCodeHarnessConfig | None = None,
     opencode_runner: OpenCodeProcessRunner | None = None,
+    deep_agents_runtime_config: DeepAgentsCandidateHarnessConfig | None = None,
+    deep_agents_runner: DeepAgentsCandidateRunner | None = None,
     repo_root: Path | None = None,
 ) -> DiscoveryImplementCandidateResult:
-    """Implement one task packet through NAT, OpenCode, review, and evaluation."""
+    """Implement one task packet through a candidate harness, review, and evaluation."""
     discovery_config = load_discovery_config(discovery_config_path)
     hidden_seed_ids = load_seed_bundle(discovery_config.seeds.promotion).seed_ids
     resolved_run_dir = run_dir.resolve()
@@ -87,41 +96,51 @@ def run_discover_implement_candidate(
     prompt_text = prompt_path.read_text(encoding="utf-8")
     _validate_prompt_artifact_contract(prompt_text, prompt_path, task_packet_model)
 
-    workflow_path = nat_workflow_config or _DEFAULT_IMPLEMENT_WORKFLOW
-    manifest_artifact_id = _manifest_artifact_id(task_packet_model)
-    input_artifact_ids = [
-        _artifact_id_for_run_dir(resolved_task_packet_path, resolved_run_dir),
-        _artifact_id_for_run_dir(prompt_path, resolved_run_dir),
-    ]
-    output_artifact_ids = [manifest_artifact_id, "nat_trace"]
-    executor = nat_executor or NatWorkflowExecutor()
-    nat_result = executor.run(
-        workflow_path,
-        run_dir=resolved_run_dir,
-        input_artifact_ids=input_artifact_ids,
-        output_artifact_ids=output_artifact_ids,
-        proposed_command_or_task="discover-implement-candidate",
-        hidden_seed_ids=hidden_seed_ids,
-        workflow_input={
-            "discovery_config_path": str(discovery_config_path),
-            "task_packet_id": task_packet_model.task_packet_id,
-            "task_packet_artifact_id": input_artifact_ids[0],
-            "prompt_artifact_id": input_artifact_ids[1],
-        },
+    use_legacy_opencode = _use_legacy_opencode_candidate_harness(
+        workflow_config=nat_workflow_config,
+        nat_executor=nat_executor,
+        opencode_runtime_config=opencode_runtime_config,
+        opencode_runner=opencode_runner,
     )
-
-    manifest_path = resolved_run_dir / manifest_artifact_id
-    manifest = read_json_artifact(manifest_path, OpenCodeJobManifest)
-    opencode_result = run_opencode_harness(
-        manifest=manifest,
-        task_packet=task_packet_model,
-        prompt_text=prompt_text,
-        hidden_seed_ids=hidden_seed_ids,
-        repo_root=repo_root,
-        runtime_config=opencode_runtime_config,
-        runner=opencode_runner,
-        manifest_path=manifest_path,
-    )
+    if use_legacy_opencode:
+        nat_result, manifest_path, opencode_result = _run_legacy_opencode_candidate_harness(
+            discovery_config_path=discovery_config_path,
+            task_packet=task_packet_model,
+            task_packet_path=resolved_task_packet_path,
+            prompt_path=prompt_path,
+            prompt_text=prompt_text,
+            hidden_seed_ids=hidden_seed_ids,
+            run_dir=resolved_run_dir,
+            workflow_config=nat_workflow_config,
+            nat_executor=nat_executor,
+            opencode_runtime_config=opencode_runtime_config,
+            opencode_runner=opencode_runner,
+            repo_root=repo_root,
+        )
+    else:
+        nat_result = None
+        workflow_config_path = (
+            nat_workflow_config or DEFAULT_DEEP_AGENTS_CANDIDATE_WORKFLOW_CONFIG
+        )
+        runtime_config = deep_agents_runtime_config or DeepAgentsCandidateHarnessConfig(
+            workflow_config_path=workflow_config_path
+        )
+        manifest_path = (
+            resolved_run_dir
+            / "deep_agents"
+            / "jobs"
+            / f"deep_agents_job_{task_packet_model.task_packet_id}.json"
+        )
+        opencode_result = run_deep_agents_candidate_harness(
+            task_packet=task_packet_model,
+            prompt_text=prompt_text,
+            hidden_seed_ids=hidden_seed_ids,
+            run_dir=resolved_run_dir,
+            repo_root=repo_root,
+            runtime_config=runtime_config,
+            runner=deep_agents_runner,
+            manifest_path=manifest_path,
+        )
 
     candidate_path = _accepted_candidate_path(opencode_result)
     pre_handoff_validation: PreHandoffValidationReport | None = None
@@ -182,7 +201,7 @@ def run_discover_implement_candidate(
         else:
             evaluation_skipped_reason = "pre_handoff_validation_failed"
     else:
-        evaluation_skipped_reason = "opencode_harness_not_succeeded"
+        evaluation_skipped_reason = _harness_not_succeeded_reason(opencode_result)
 
     handoff_path = _write_handoff_artifact(
         resolved_run_dir,
@@ -217,6 +236,78 @@ def run_discover_implement_candidate(
         evaluation_result=evaluation_result,
         handoff_path=handoff_path,
     )
+
+
+def _use_legacy_opencode_candidate_harness(
+    *,
+    workflow_config: Path | None,
+    nat_executor: NatWorkflowExecutorProtocol | None,
+    opencode_runtime_config: OpenCodeHarnessConfig | None,
+    opencode_runner: OpenCodeProcessRunner | None,
+) -> bool:
+    if opencode_runtime_config is not None or opencode_runner is not None:
+        return True
+    if nat_executor is not None:
+        return True
+    return workflow_config is not None and "configs/discovery/nat" in workflow_config.as_posix()
+
+
+def _run_legacy_opencode_candidate_harness(
+    *,
+    discovery_config_path: Path,
+    task_packet: CodingTaskPacket,
+    task_packet_path: Path,
+    prompt_path: Path,
+    prompt_text: str,
+    hidden_seed_ids: list[int],
+    run_dir: Path,
+    workflow_config: Path | None,
+    nat_executor: NatWorkflowExecutorProtocol | None,
+    opencode_runtime_config: OpenCodeHarnessConfig | None,
+    opencode_runner: OpenCodeProcessRunner | None,
+    repo_root: Path | None,
+) -> tuple[NatWorkflowExecutionResult, Path, OpenCodeHarnessResult]:
+    workflow_path = workflow_config or _DEFAULT_LEGACY_NAT_IMPLEMENT_WORKFLOW
+    manifest_artifact_id = _manifest_artifact_id(task_packet)
+    input_artifact_ids = [
+        _artifact_id_for_run_dir(task_packet_path, run_dir),
+        _artifact_id_for_run_dir(prompt_path, run_dir),
+    ]
+    output_artifact_ids = [manifest_artifact_id, "nat_trace"]
+    executor = nat_executor or NatWorkflowExecutor()
+    nat_result = executor.run(
+        workflow_path,
+        run_dir=run_dir,
+        input_artifact_ids=input_artifact_ids,
+        output_artifact_ids=output_artifact_ids,
+        proposed_command_or_task="discover-implement-candidate",
+        hidden_seed_ids=hidden_seed_ids,
+        workflow_input={
+            "discovery_config_path": str(discovery_config_path),
+            "task_packet_id": task_packet.task_packet_id,
+            "task_packet_artifact_id": input_artifact_ids[0],
+            "prompt_artifact_id": input_artifact_ids[1],
+        },
+    )
+    manifest_path = run_dir / manifest_artifact_id
+    manifest = read_json_artifact(manifest_path, OpenCodeJobManifest)
+    harness_result = run_opencode_harness(
+        manifest=manifest,
+        task_packet=task_packet,
+        prompt_text=prompt_text,
+        hidden_seed_ids=hidden_seed_ids,
+        repo_root=repo_root,
+        runtime_config=opencode_runtime_config,
+        runner=opencode_runner,
+        manifest_path=manifest_path,
+    )
+    return nat_result, manifest_path, harness_result
+
+
+def _harness_not_succeeded_reason(result: OpenCodeHarnessResult) -> str:
+    if result.run_record.candidate_harness_runtime == "deep_agents":
+        return "candidate_harness_not_succeeded"
+    return "opencode_harness_not_succeeded"
 
 
 def _resolve_task_packet_path(run_dir: Path, task_packet: str | Path) -> Path:
@@ -347,7 +438,7 @@ def _write_handoff_artifact(
     task_packet: CodingTaskPacket,
     task_packet_path: Path,
     prompt_path: Path,
-    nat_result: NatWorkflowExecutionResult,
+    nat_result: NatWorkflowExecutionResult | None,
     manifest_path: Path,
     opencode_result: OpenCodeHarnessResult,
     candidate_path: Path | None,
@@ -360,8 +451,18 @@ def _write_handoff_artifact(
     hidden_seed_ids: list[int],
 ) -> Path:
     store = DiscoveryArtifactStore(run_dir)
+    runtime = opencode_result.run_record.candidate_harness_runtime
     candidate_harness_payload = {
-        "runtime": "opencode_legacy",
+        "runtime": runtime,
+        "agent_runtime": opencode_result.run_record.agent_runtime,
+        "coding_agent_profile": opencode_result.run_record.coding_agent_profile,
+        "graph_id": opencode_result.run_record.graph_id,
+        "thread_id": opencode_result.run_record.thread_id,
+        "run_id": opencode_result.run_record.run_id,
+        "backend_routes_hash": opencode_result.run_record.backend_routes_hash,
+        "permission_profile_hash": opencode_result.run_record.permission_profile_hash,
+        "virtual_workspace": opencode_result.run_record.virtual_workspace,
+        "filesystem_tool_access": opencode_result.run_record.filesystem_tool_access,
         "manifest_path": str(manifest_path),
         "run_record_path": (
             None
@@ -391,11 +492,7 @@ def _write_handoff_artifact(
         "task_packet_id": task_packet.task_packet_id,
         "task_packet_path": str(task_packet_path),
         "prompt_path": str(prompt_path),
-        "nat": {
-            "workflow_config_path": str(nat_result.workflow_config_path),
-            "trace_path": str(nat_result.trace_path),
-            "output_artifact_ids": list(nat_result.output_artifact_ids),
-        },
+        "nat": _nat_payload(nat_result),
         "candidate_harness": candidate_harness_payload,
         "opencode": {**candidate_harness_payload, "legacy_alias_for": "candidate_harness"},
         "pre_handoff_validation": _pre_handoff_payload(pre_handoff_validation),
@@ -443,6 +540,22 @@ def _pre_handoff_payload(
         "runtime_gates_launched": report.runtime_gates_launched,
         "ranking_gates_launched": report.ranking_gates_launched,
         "ts2_or_promotion_gates_launched": report.ts2_or_promotion_gates_launched,
+    }
+
+
+def _nat_payload(result: NatWorkflowExecutionResult | None) -> dict[str, Any]:
+    if result is None:
+        return {
+            "status": "skipped",
+            "workflow_config_path": None,
+            "trace_path": None,
+            "output_artifact_ids": [],
+        }
+    return {
+        "status": "succeeded",
+        "workflow_config_path": str(result.workflow_config_path),
+        "trace_path": str(result.trace_path),
+        "output_artifact_ids": list(result.output_artifact_ids),
     }
 
 

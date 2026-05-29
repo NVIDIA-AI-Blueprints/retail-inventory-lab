@@ -1167,9 +1167,11 @@ def run_discover_implement_candidate(
     nat_executor: Any | None = None,
     opencode_runtime_config: Any | None = None,
     opencode_runner: Any | None = None,
+    deep_agents_runtime_config: Any | None = None,
+    deep_agents_runner: Any | None = None,
     repo_root: str | Path | None = None,
 ) -> Any:
-    """Run the legacy agent/OpenCode implementation and hand off to evaluation."""
+    """Run candidate implementation and hand off to review/evaluation."""
     from inventory_lab.discovery.implementation import (
         run_discover_implement_candidate as _run,
     )
@@ -1190,6 +1192,8 @@ def run_discover_implement_candidate(
         nat_executor=_resolve_agent_executor_arg(agent_executor, nat_executor),
         opencode_runtime_config=opencode_runtime_config,
         opencode_runner=opencode_runner,
+        deep_agents_runtime_config=deep_agents_runtime_config,
+        deep_agents_runner=deep_agents_runner,
         repo_root=Path(repo_root) if repo_root is not None else None,
     )
 

@@ -5,15 +5,26 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from .agent_runtime import AgentWorkflowExecutionResult
-from .deep_agents_backends import backend_routes_hash, load_deep_agents_backends_config
-from .deep_agents_graphs import build_deep_agent_graph, load_deep_agents_workflow_config
+from .deep_agents_backends import (
+    backend_routes_hash,
+    build_candidate_virtual_workspace_backend,
+    load_deep_agents_backends_config,
+)
+from .deep_agents_graphs import (
+    build_chat_model_from_profile,
+    build_deep_agent_graph,
+    load_deep_agents_workflow_config,
+)
 from .deep_agents_permissions import (
+    assert_candidate_implementation_profile_isolated,
     compile_permission_profile,
     load_deep_agents_permissions_config,
+    permission_profile_hash,
 )
 from .deep_agents_tools import (
     DeepAgentsToolContext,
@@ -33,6 +44,107 @@ from .seed_visibility import find_seed_id_leaks
 
 class DeepAgentsWorkflowExecutionError(RuntimeError):
     """Raised when a Deep Agents workflow fails validation or execution."""
+
+
+@dataclass(frozen=True)
+class DeepAgentsCandidateRunRequest:
+    """Inputs for one isolated Deep Agents candidate-coding attempt."""
+
+    workflow_config_path: Path
+    virtual_input_files: Mapping[str, str]
+    user_message: str
+    hidden_seed_ids: list[int]
+    timeout_sec: int
+    max_file_bytes: int
+
+
+@dataclass(frozen=True)
+class DeepAgentsCandidateRunResult:
+    """Virtual outputs and runtime metadata from candidate coding."""
+
+    output_files: Mapping[str, str]
+    session_events: tuple[Mapping[str, Any], ...] = ()
+    graph_id: str = "discovery_deep_agents_implement_candidate"
+    thread_id: str | None = None
+    run_id: str | None = None
+    backend_routes_hash: str = ""
+    permission_profile_hash: str = ""
+    response_hash: str = ""
+    timeout_exceeded: bool = False
+    tool_calls: tuple[str, ...] = field(default_factory=tuple)
+    symlink_paths: tuple[str, ...] = field(default_factory=tuple)
+
+
+class DeepAgentsCandidateRunner(Protocol):
+    """Protocol for real or fixture Deep Agents candidate coding."""
+
+    def run(self, request: DeepAgentsCandidateRunRequest) -> DeepAgentsCandidateRunResult:
+        """Run candidate coding and return virtual workspace files."""
+        ...
+
+
+class DeepAgentsGraphCandidateRunner:
+    """Run candidate coding through ``create_deep_agent`` with filesystem tools only."""
+
+    def run(self, request: DeepAgentsCandidateRunRequest) -> DeepAgentsCandidateRunResult:
+        from deepagents import create_deep_agent
+
+        workflow = load_deep_agents_workflow_config(request.workflow_config_path)
+        _validate_candidate_workflow_runtime(workflow)
+        permissions_config = load_deep_agents_permissions_config(workflow.permissions_config)
+        assert_candidate_implementation_profile_isolated(permissions_config)
+        profile = workflow.llms["candidate_implementation_agent"]
+        model = build_chat_model_from_profile(profile)
+        permissions = compile_permission_profile(
+            permissions_config,
+            "candidate_implementation_agent",
+        )
+        backend, backend_config = build_candidate_virtual_workspace_backend(
+            hidden_seed_ids=request.hidden_seed_ids,
+            max_bytes=request.max_file_bytes,
+        )
+        graph_id = workflow.workflow.graph_id
+        graph = create_deep_agent(
+            model=model,
+            tools=[],
+            system_prompt=_candidate_system_prompt(workflow),
+            permissions=permissions,
+            backend=backend,
+            name=graph_id,
+        )
+        thread_id = f"{graph_id}_{_stable_hash(request.virtual_input_files)[:12]}"
+        result = graph.invoke(
+            {
+                "messages": [{"role": "user", "content": request.user_message}],
+                "files": dict(request.virtual_input_files),
+            },
+            config={"configurable": {"thread_id": thread_id}},
+        )
+        if not isinstance(result, Mapping):
+            raise DeepAgentsWorkflowExecutionError(
+                "Deep Agents candidate graph returned a non-mapping result"
+            )
+        files = _extract_workspace_files(result.get("files"))
+        return DeepAgentsCandidateRunResult(
+            output_files=files,
+            session_events=(
+                {
+                    "type": "deep_agents_result",
+                    "result_keys": sorted(str(key) for key in result),
+                    "workspace_output_paths": sorted(files),
+                },
+            ),
+            graph_id=graph_id,
+            thread_id=thread_id,
+            run_id=_metadata_text(result, "run_id"),
+            backend_routes_hash=backend_routes_hash(backend_config),
+            permission_profile_hash=permission_profile_hash(
+                permissions_config,
+                "candidate_implementation_agent",
+            ),
+            response_hash=_stable_hash(result),
+            tool_calls=_tool_names_from_result(result),
+        )
 
 
 class DeepAgentsWorkflowExecutor:
@@ -639,7 +751,100 @@ def _metadata_text(result: Mapping[str, Any], key: str) -> str | None:
     return str(value)
 
 
+def _validate_candidate_workflow_runtime(workflow) -> None:
+    if workflow.purpose != "implement_candidate":
+        raise DeepAgentsWorkflowExecutionError(
+            "Deep Agents candidate harness requires purpose=implement_candidate"
+        )
+    if "candidate_implementation_agent" not in workflow.llms:
+        raise DeepAgentsWorkflowExecutionError(
+            "Deep Agents candidate harness requires candidate_implementation_agent model"
+        )
+    general = workflow.general
+    if general.get("candidate_coding_tools") != "built_in_filesystem_only":
+        raise DeepAgentsWorkflowExecutionError(
+            "Deep Agents candidate harness config must declare built-in filesystem tools only"
+        )
+    if general.get("custom_tools_exposed_to_candidate") not in ([], ()):
+        raise DeepAgentsWorkflowExecutionError(
+            "Deep Agents candidate harness must expose no custom candidate-coding tools"
+        )
+    denied = set(general.get("denies", []))
+    required_denies = {
+        "shell",
+        "mcp",
+        "web",
+        "repo_source",
+        "docs",
+        "tests",
+        "env_files",
+        "hidden_seeds",
+        "raw_archives",
+        "custom_tools",
+    }
+    missing = sorted(required_denies - denied)
+    if missing:
+        raise DeepAgentsWorkflowExecutionError(
+            f"Deep Agents candidate harness config is missing deny markers: {missing}"
+        )
+
+
+def _candidate_system_prompt(workflow) -> str:
+    for subagent in workflow.subagents:
+        if subagent.name == "candidate_implementation_agent":
+            return subagent.system_prompt
+    if workflow.supervisor is not None:
+        return workflow.supervisor.system_prompt
+    return (
+        "Implement the candidate by reading only /task files and writing only "
+        "/workspace/candidate.py, /workspace/candidate_metadata.json, and optional "
+        "/workspace/notes.md. Do not use shell, MCP, web, repo source, docs, tests, "
+        ".env files, hidden artifacts, or custom tools."
+    )
+
+
+def _extract_workspace_files(raw_files: Any) -> dict[str, str]:
+    if not isinstance(raw_files, Mapping):
+        return {}
+    output: dict[str, str] = {}
+    for raw_path, raw_data in raw_files.items():
+        path = str(raw_path)
+        if not path.startswith("/workspace/"):
+            continue
+        content: str | None = None
+        if isinstance(raw_data, str):
+            content = raw_data
+        elif isinstance(raw_data, Mapping):
+            raw_content = raw_data.get("content")
+            if isinstance(raw_content, str):
+                content = raw_content
+        if content is None:
+            continue
+        output[path.removeprefix("/workspace/")] = content
+    return output
+
+
+def _tool_names_from_result(result: Mapping[str, Any]) -> tuple[str, ...]:
+    names: list[str] = []
+    messages = result.get("messages")
+    if isinstance(messages, list):
+        for message in messages:
+            tool_calls = getattr(message, "tool_calls", None)
+            if not tool_calls and isinstance(message, Mapping):
+                tool_calls = message.get("tool_calls")
+            if not isinstance(tool_calls, list):
+                continue
+            for call in tool_calls:
+                if isinstance(call, Mapping) and isinstance(call.get("name"), str):
+                    names.append(call["name"])
+    return tuple(names)
+
+
 __all__ = [
+    "DeepAgentsCandidateRunRequest",
+    "DeepAgentsCandidateRunResult",
+    "DeepAgentsCandidateRunner",
+    "DeepAgentsGraphCandidateRunner",
     "DeepAgentsWorkflowExecutionError",
     "DeepAgentsWorkflowExecutor",
 ]

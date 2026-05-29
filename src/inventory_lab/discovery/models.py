@@ -143,6 +143,7 @@ NatRedactionStatus = Literal["passed", "failed", "not_scanned"]
 AgentRuntimeName = Literal["nat_legacy", "deep_agents"]
 AgentTraceStatus = Literal["disabled", "fallback", "planned", "succeeded", "failed"]
 AgentTraceCompatibility = Literal["legacy_nat_adapter", "native_deep_agents"]
+CandidateHarnessRuntime = Literal["opencode_legacy", "deep_agents"]
 CodingAgentProfile = Literal[
     "candidate_implementation_agent",
     "openai/openai/gpt-5.5",
@@ -1963,6 +1964,15 @@ class OpenCodeJobManifest(BaseModel):
     output_hashes: dict[str, str] = Field(default_factory=dict)
     validation_intent: dict[str, Any]
     opencode_session_output_required: Literal[True] = True
+    candidate_harness_runtime: CandidateHarnessRuntime = "opencode_legacy"
+    agent_runtime: AgentRuntimeName | None = None
+    graph_id: str | None = None
+    thread_id: str | None = None
+    run_id: str | None = None
+    backend_routes_hash: str | None = None
+    permission_profile_hash: str | None = None
+    virtual_workspace: bool = False
+    filesystem_tool_access: str | None = None
 
     @model_validator(mode="after")
     def manifest_fields_are_valid(self) -> OpenCodeJobManifest:
@@ -1988,10 +1998,12 @@ class OpenCodeJobManifest(BaseModel):
             )
         if self.output_hashes and self.redaction_status != "passed":
             raise ValueError("finalized OpenCode job manifests require redaction_status='passed'")
-        self.coding_agent_profile = _legacy_opencode_profile(
+        self.coding_agent_profile = _candidate_harness_profile(
             self.coding_agent_profile,
-            record_name="OpenCode job manifests",
+            runtime=self.candidate_harness_runtime,
+            record_name="candidate harness job manifests",
         )
+        _validate_candidate_harness_runtime_fields(self)
         if not self.validation_intent:
             raise ValueError("validation_intent must not be empty")
 
@@ -2016,7 +2028,7 @@ class OpenCodeJobManifest(BaseModel):
 
 
 class CandidateWorkspaceOutputSummary(BaseModel):
-    """Accepted outputs from a controlled OpenCode candidate workspace."""
+    """Accepted outputs from a controlled candidate workspace."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -2040,6 +2052,15 @@ class CandidateWorkspaceOutputSummary(BaseModel):
     validation_intent: dict[str, Any]
     accepted_output_paths: list[str]
     output_hashes: dict[str, str]
+    candidate_harness_runtime: CandidateHarnessRuntime = "opencode_legacy"
+    agent_runtime: AgentRuntimeName | None = None
+    graph_id: str | None = None
+    thread_id: str | None = None
+    run_id: str | None = None
+    backend_routes_hash: str | None = None
+    permission_profile_hash: str | None = None
+    virtual_workspace: bool = False
+    filesystem_tool_access: str | None = None
 
     @model_validator(mode="after")
     def output_summary_fields_are_valid(self) -> CandidateWorkspaceOutputSummary:
@@ -2062,10 +2083,12 @@ class CandidateWorkspaceOutputSummary(BaseModel):
             raise ValueError("timeout_sec must be positive")
         if self.redaction_status != "passed":
             raise ValueError("accepted workspace outputs require redaction_status='passed'")
-        self.coding_agent_profile = _legacy_opencode_profile(
+        self.coding_agent_profile = _candidate_harness_profile(
             self.coding_agent_profile,
+            runtime=self.candidate_harness_runtime,
             record_name="accepted workspace outputs",
         )
+        _validate_candidate_harness_runtime_fields(self)
         if not self.validation_intent:
             raise ValueError("validation_intent must not be empty")
 
@@ -2088,7 +2111,7 @@ class CandidateWorkspaceOutputSummary(BaseModel):
 
 
 class OpenCodeRunRecord(BaseModel):
-    """Result record for one OpenCode harness attempt."""
+    """Result record for one candidate harness attempt."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -2119,6 +2142,15 @@ class OpenCodeRunRecord(BaseModel):
     output_summary: CandidateWorkspaceOutputSummary | None = None
     failure_category: FailureCategory | None = None
     failure_reason: str | None = None
+    candidate_harness_runtime: CandidateHarnessRuntime = "opencode_legacy"
+    agent_runtime: AgentRuntimeName | None = None
+    graph_id: str | None = None
+    thread_id: str | None = None
+    run_id: str | None = None
+    backend_routes_hash: str | None = None
+    permission_profile_hash: str | None = None
+    virtual_workspace: bool = False
+    filesystem_tool_access: str | None = None
 
     @model_validator(mode="after")
     def run_record_fields_are_valid(self) -> OpenCodeRunRecord:
@@ -2142,10 +2174,12 @@ class OpenCodeRunRecord(BaseModel):
         _non_empty_string_map(self.input_artifact_hashes, "input_artifact_hashes")
         if self.timeout_sec <= 0:
             raise ValueError("timeout_sec must be positive")
-        self.coding_agent_profile = _legacy_opencode_profile(
+        self.coding_agent_profile = _candidate_harness_profile(
             self.coding_agent_profile,
-            record_name="OpenCode run records",
+            runtime=self.candidate_harness_runtime,
+            record_name="candidate harness run records",
         )
+        _validate_candidate_harness_runtime_fields(self)
         if not self.validation_intent:
             raise ValueError("validation_intent must not be empty")
         _relative_artifact_path(self.run_log_path, "run_log_path")
@@ -2188,6 +2222,15 @@ class OpenCodeRunRecord(BaseModel):
             "file_hash_manifest_path",
             "opencode_session_output_reference",
             "opencode_session_output_hash",
+            "candidate_harness_runtime",
+            "agent_runtime",
+            "graph_id",
+            "thread_id",
+            "run_id",
+            "backend_routes_hash",
+            "permission_profile_hash",
+            "virtual_workspace",
+            "filesystem_tool_access",
         )
         mismatched = [
             field
@@ -2198,13 +2241,45 @@ class OpenCodeRunRecord(BaseModel):
             raise ValueError(f"output_summary does not match run record: {mismatched}")
 
 
-def _legacy_opencode_profile(value: str, *, record_name: str) -> str:
+def _candidate_harness_profile(
+    value: str,
+    *,
+    runtime: CandidateHarnessRuntime,
+    record_name: str,
+) -> str:
+    if runtime == "deep_agents":
+        if value == RUNTIME_NEUTRAL_CODING_PROFILE:
+            return value
+        raise ValueError(
+            f"{record_name} require coding_agent_profile="
+            f"{RUNTIME_NEUTRAL_CODING_PROFILE!r} for Deep Agents candidate harness runs"
+        )
     if value in {RUNTIME_NEUTRAL_CODING_PROFILE, OPENCODE_REQUIRED_CODING_PROFILE}:
         return OPENCODE_REQUIRED_CODING_PROFILE
     raise ValueError(
         f"{record_name} require coding_agent_profile="
         f"{OPENCODE_REQUIRED_CODING_PROFILE!r} or the runtime-neutral task-packet alias"
     )
+
+
+def _validate_candidate_harness_runtime_fields(value: Any) -> None:
+    runtime = getattr(value, "candidate_harness_runtime", "opencode_legacy")
+    if runtime == "opencode_legacy":
+        return
+    if getattr(value, "agent_runtime", None) != "deep_agents":
+        raise ValueError(
+            "Deep Agents candidate harness artifacts require agent_runtime='deep_agents'"
+        )
+    if getattr(value, "virtual_workspace", False) is not True:
+        raise ValueError("Deep Agents candidate harness artifacts require virtual_workspace=true")
+    if getattr(value, "filesystem_tool_access", None) != "built_in_filesystem_only":
+        raise ValueError(
+            "Deep Agents candidate harness artifacts require built_in_filesystem_only access"
+        )
+    for field_name in ("graph_id", "backend_routes_hash", "permission_profile_hash"):
+        field_value = getattr(value, field_name, None)
+        if not isinstance(field_value, str) or not field_value.strip():
+            raise ValueError(f"Deep Agents candidate harness artifacts require {field_name}")
 
 
 class ReviewRecord(BaseModel):
@@ -2872,6 +2947,7 @@ __all__ = [
     "BaselineEvidencePack",
     "CandidateBudgets",
     "CandidateGateBudget",
+    "CandidateHarnessRuntime",
     "CandidateHashes",
     "CandidateImplementationProvenance",
     "CandidateLineage",
