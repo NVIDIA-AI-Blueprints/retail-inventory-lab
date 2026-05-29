@@ -241,33 +241,6 @@ REQUIRED_TOKENS = {
         "candidate_harness_run_record",
         "candidate_workspace_summary",
     ],
-    ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md": [
-        "## Workflow Outcome Contract",
-        'Success is not "all README commands exited zero."',
-        "10 completed TS1 neural-network candidates",
-        "TS2 pass-through evidence for every TS1-passing NN candidate",
-        "durable final findings report",
-        "completed_no_winner",
-        "blocked_artifact_contract",
-        "Do not launch `terminal-error-fix` for `completed_no_winner`",
-        "nn_candidate_count_observed",
-        "ts1_completion_observed",
-        "ts2_pass_through_completed",
-        "final_report_located",
-        "result_classified",
-        "optional_promotion_path_unavailable",
-        "discover-final-report",
-        "discover-contract-check",
-        "offline preflight",
-        "diagnostic aid only",
-        "preflight_completed",
-        "preflight_report_path",
-        "diagnostic_count",
-        "hard_error",
-        "next_action",
-        "delegate_repair",
-        "blocked_artifact_contract",
-    ],
     ".cursor/skills/terminal-error-fix/SKILL.md": [
         "preflight_report_path",
         "preflight_diagnostics",
@@ -287,9 +260,9 @@ REQUIRED_TOKENS = {
         "report_to_json",
     ],
     ".claude/commands/run-discovery-workflow-and-resolve-errors.md": [
-        ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md",
+        ".cursor/skills/run-single-loop/SKILL.md",
         "authoritative workflow body",
-        "final findings report contract",
+        "Do not duplicate the workflow here",
     ],
 }
 
@@ -354,13 +327,6 @@ FORBIDDEN_WORKFLOW_DRIFT = {
         "One selected eligible finalist",
         "TS2 finalist stress",
     ],
-    ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md": [
-        ("If every step in the resolved sequence exits zero in a single attempt, go to Step 6."),
-        "When the full sequence exits zero in one attempt, report to the user:",
-    ],
-    ".claude/commands/run-discovery-workflow-and-repair-errors.md": [
-        "completes green",
-    ],
     ".claude/commands/run-discovery-workflow-and-resolve-errors.md": [
         "completes green",
     ],
@@ -397,7 +363,6 @@ CONTRACT_PREFLIGHT_TARGETS = [
     "README.md",
     "docs/discovery_operations.md",
     "docs/algorithmic-discovery/discovery-subsystem.md",
-    ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md",
 ]
 
 CONTRACT_PREFLIGHT_TOKENS = [

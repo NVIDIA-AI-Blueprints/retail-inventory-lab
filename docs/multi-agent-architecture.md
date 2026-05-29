@@ -15,8 +15,8 @@ discovery command sequence lives in `README.md` under "Discovery Workflow".
 Repo anchors:
 
 - `README.md` "Discovery Workflow" is the operator-facing runnable command
-  sequence and is consumed verbatim by
-  `.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`.
+  sequence and is consumed by
+  `.cursor/skills/run-single-loop/SKILL.md`.
 - `docs/agent_roles_and_routing.md` is the canonical roster of runtime
   discovery agents.
 - `docs/algorithmic-discovery/discovery-subsystem.md` is the canonical

@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from inventory_lab.config.discovery import DeepAgentsModelProfileConfig
 from inventory_lab.discovery.constants import RUNTIME_NEUTRAL_CODING_PROFILE
 from inventory_lab.discovery.deep_agents_backends import (
     backend_routes_hash,
@@ -46,11 +47,23 @@ def test_deep_agents_configs_load_and_preserve_model_profile_strings() -> None:
     assert base.llms["super"].model_name == "nvidia/nvidia/nemotron-3-super-v3"
     assert base.llms["super"].provider_package == "langchain-nvidia-ai-endpoints"
     assert base.llms["super"].provider_class == "ChatNVIDIA"
+    assert base.llms["super"].endpoint_url == "https://inference-api.nvidia.com/v1"
     assert base.llms["super"].structured_output_strategy == "nvidia_guided_json"
     assert base.llms["chatgpt"].model_name == "openai/openai/gpt-5.5"
     assert base.llms["chatgpt"].provider_package == "langchain-openai"
     assert base.llms["chatgpt"].provider_class == "ChatOpenAI"
+    assert base.llms["chatgpt"].endpoint_url == "https://inference-api.nvidia.com/v1"
     assert base.llms["chatgpt"].structured_output_strategy == "json_schema"
+
+
+def test_deep_agents_model_profile_rejects_chat_completions_endpoint_url() -> None:
+    with pytest.raises(ValidationError, match="provider base_url"):
+        DeepAgentsModelProfileConfig(
+            model_name="nvidia/example",
+            endpoint_class="nvidia_inference_api",
+            endpoint_url="https://inference-api.nvidia.com/v1/chat/completions",
+            credential_env="inf_key",
+        )
 
 
 def test_all_workflow_subagents_have_explicit_permission_profiles() -> None:

@@ -7,7 +7,7 @@ llms:
   promotion_drafter:
     model_name: nvidia/nvidia/nemotron-3-super-v3
     endpoint_class: nvidia_inference_api
-    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    endpoint_url: https://inference-api.nvidia.com/v1
     credential_env: inf_key
     timeout_sec: 240
     retries: 1

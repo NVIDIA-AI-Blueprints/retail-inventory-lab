@@ -10,6 +10,11 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .agent_runtime import AgentWorkflowExecutionResult
+from .candidate_workspace_contract import (
+    CANDIDATE_METADATA_PATH,
+    CANDIDATE_MODULE_PATH,
+    CANDIDATE_NOTES_PATH,
+)
 from .deep_agents_backends import (
     backend_routes_hash,
     build_candidate_virtual_workspace_backend,
@@ -106,6 +111,7 @@ class DeepAgentsGraphCandidateRunner:
         assert_candidate_implementation_profile_isolated(permissions_config)
         profile = workflow.llms["candidate_implementation_agent"]
         model = build_chat_model_from_profile(profile)
+        _register_candidate_harness_profile(profile.model_name)
         permissions = compile_permission_profile(
             permissions_config,
             "candidate_implementation_agent",
@@ -114,6 +120,7 @@ class DeepAgentsGraphCandidateRunner:
             hidden_seed_ids=request.hidden_seed_ids,
             max_bytes=request.max_file_bytes,
         )
+        state_files = _deep_agents_state_files(request.virtual_input_files)
         graph_id = workflow.workflow.graph_id
         graph = create_deep_agent(
             model=model,
@@ -127,7 +134,7 @@ class DeepAgentsGraphCandidateRunner:
         result = graph.invoke(
             {
                 "messages": [{"role": "user", "content": request.user_message}],
-                "files": dict(request.virtual_input_files),
+                "files": state_files,
             },
             config={"configurable": {"thread_id": thread_id}},
         )
@@ -793,6 +800,30 @@ def _metadata_text(result: Mapping[str, Any], key: str) -> str | None:
     return str(value)
 
 
+def _register_candidate_harness_profile(model_name: str) -> None:
+    """Constrain Deep Agents candidate coding to built-in filesystem tools."""
+    from deepagents import (
+        GeneralPurposeSubagentProfile,
+        HarnessProfile,
+        register_harness_profile,
+    )
+
+    register_harness_profile(
+        f"openai:{model_name}",
+        HarnessProfile(
+            excluded_tools=frozenset({"execute", "task", "write_todos"}),
+            general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
+        ),
+    )
+
+
+def _deep_agents_state_files(files: Mapping[str, str]) -> dict[str, Mapping[str, str]]:
+    """Convert repo text files to the Deep Agents state backend file shape."""
+    from deepagents.backends.utils import create_file_data
+
+    return {path: create_file_data(content) for path, content in files.items()}
+
+
 def _validate_candidate_workflow_runtime(workflow) -> None:
     if workflow.purpose != "implement_candidate":
         raise DeepAgentsWorkflowExecutionError(
@@ -851,7 +882,8 @@ def _extract_workspace_files(raw_files: Any) -> dict[str, str]:
     output: dict[str, str] = {}
     for raw_path, raw_data in raw_files.items():
         path = str(raw_path)
-        if not path.startswith("/workspace/"):
+        output_path = _candidate_output_path(path)
+        if output_path is None:
             continue
         content: str | None = None
         if isinstance(raw_data, str):
@@ -862,8 +894,15 @@ def _extract_workspace_files(raw_files: Any) -> dict[str, str]:
                 content = raw_content
         if content is None:
             continue
-        output[path.removeprefix("/workspace/")] = content
+        output[output_path] = content
     return output
+
+
+def _candidate_output_path(path: str) -> str | None:
+    normalized = path.removeprefix("/workspace/").removeprefix("/")
+    if normalized in {CANDIDATE_MODULE_PATH, CANDIDATE_METADATA_PATH, CANDIDATE_NOTES_PATH}:
+        return normalized
+    return None
 
 
 def _tool_names_from_result(result: Mapping[str, Any]) -> tuple[str, ...]:

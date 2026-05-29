@@ -968,6 +968,21 @@ class DeepAgentsModelProfileConfig(BaseModel):
             raise ValueError("model_name must not be empty")
         return value
 
+    @field_validator("endpoint_url")
+    @classmethod
+    def endpoint_url_is_provider_base(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("endpoint_url must not be empty when set")
+        if cleaned.rstrip("/").endswith("/chat/completions"):
+            raise ValueError(
+                "Deep Agents endpoint_url is passed to LangChain as provider base_url; "
+                "use the API base URL ending at /v1, not the /chat/completions route"
+            )
+        return cleaned
+
     @field_validator("credential_env")
     @classmethod
     def credential_env_is_a_name(cls, value: str | None) -> str | None:

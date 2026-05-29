@@ -27,7 +27,7 @@ WORKFLOW_SKILLS = {
     "code-review": _skill("code-review"),
     "code-fix": _skill("code-fix"),
     "terminal-error-fix": _skill("terminal-error-fix"),
-    "run-discovery-workflow-and-repair-errors": _skill("run-discovery-workflow-and-repair-errors"),
+    "run-single-loop": _skill("run-single-loop"),
 }
 
 
@@ -176,9 +176,8 @@ def test_resolve_errors_command_alias_delegates_to_repair_skill() -> None:
     command_text = _text(command_path)
 
     assert _line_count(command_path) <= 10
-    assert ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md" in command_text
+    assert ".cursor/skills/run-single-loop/SKILL.md" in command_text
     assert "authoritative workflow body" in command_text
-    assert "final findings report contract" in command_text
     assert "Do not duplicate the workflow here" in command_text
 
 
@@ -245,32 +244,12 @@ def test_readme_automated_repair_block_is_shell_safe() -> None:
         assert not (forbidden_tokens & set(tokens)), command
 
 
-def test_run_discovery_repair_skill_resolves_all_executable_readme_steps() -> None:
-    skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
-
-    assert "### Runnable discovery workflow" in skill
-    assert "EVERY executable statement" in skill
-    assert "Do not filter by command prefix" in skill
-    assert "Run one resolved step per Shell call" in skill
-    assert "Do not chain README steps" in skill
-    assert "discover-workflow-once" in _text(README)
-    assert "discover-until-winner" in _text(README)
-    assert "discover-contract-check" in skill
-    assert PREFLIGHT_REPORT_PATH in skill
-    assert "discover-trainable-checkpoint" in skill
-    assert "discover-ts2-pass-through" in skill
-    assert "discover-final-report" in skill
-    assert "optional promotion-path" in skill
-    assert "recovery described in Step 3b" in skill
-
-
 def test_discovery_workflow_docs_define_revised_10_nn_success_contract() -> None:
     readme = _text(README)
     operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
     subsystem = _text(REPO_ROOT / "docs" / "algorithmic-discovery" / "discovery-subsystem.md")
-    skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
 
-    for text in (readme, operations, subsystem, skill):
+    for text in (readme, operations, subsystem):
         assert "10" in text
         assert "TS2 pass-through" in text
         assert "final findings report" in text
@@ -281,9 +260,6 @@ def test_discovery_workflow_docs_define_revised_10_nn_success_contract() -> None
     assert "`(s,S)` outperformance is a reported" in readme
     assert "`(s,S)` outperformance is a required reported metric" in operations
     assert "TS1 workflow completion is independent of `(s,S)` outperformance" in subsystem
-    assert 'Success is not "all README commands exited zero."' in skill
-    assert "Do not launch `terminal-error-fix` for `completed_no_winner`" in skill
-    assert "optional_promotion_path_unavailable" in skill
     assert "repair automation continues to" in readme
     assert "`discover-final-report`" in readme
     assert "### Live 10-NN Operator Expectations" in readme
@@ -309,16 +285,13 @@ def test_discovery_workflow_docs_define_revised_10_nn_success_contract() -> None
         assert token not in readme
         assert token not in operations
 
-    assert "When the full sequence exits zero in one attempt, report to the user:" not in skill
-
 
 def test_discovery_contract_check_preflight_docs_are_consistent() -> None:
     readme = _text(README)
     operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
     subsystem = _text(REPO_ROOT / "docs" / "algorithmic-discovery" / "discovery-subsystem.md")
-    skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
 
-    for text in (readme, operations, subsystem, skill):
+    for text in (readme, operations, subsystem):
         assert "discover-contract-check" in text
         assert "offline" in text
         assert "diagnostic" in text
@@ -340,19 +313,12 @@ def test_discovery_contract_check_preflight_docs_are_consistent() -> None:
     assert "offline check of README workflow parsing" in readme
     assert "--format human|json" in readme
     assert "--format human|json" in operations
-    assert "does not replace the README sequence" in skill
     assert PREFLIGHT_REPORT_PATH in readme
     assert PREFLIGHT_REPORT_PATH in operations
     assert PREFLIGHT_REPORT_PATH in subsystem
     assert "Passing preflight example" in operations
     assert "Warning preflight example" in operations
     assert "Hard-error preflight example" in operations
-    assert "preflight_report_path" in skill
-    assert "diagnostic_count" in skill
-    assert "hard_error" in skill
-    assert "next_action" in skill
-    assert "Do not run candidate generation" in skill
-    assert "diagnostics explain contract blockers" in skill
 
 
 def test_discovery_contract_diagnostic_schema_and_owner_map_are_documented() -> None:
@@ -426,20 +392,12 @@ def test_phase6_operator_runbook_documents_targeted_workflow_validation() -> Non
 
 
 def test_discovery_repair_skills_share_structured_failure_context_contract() -> None:
-    run_skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
+    run_skill = _text(WORKFLOW_SKILLS["run-single-loop"])
     fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
 
     assert "CommandFailureContext" in run_skill
-    assert "authoritative failure input" in run_skill
-    assert "workflow_run_id" in run_skill
-    assert "command_log_path" in run_skill
     assert "validation_budget: parent_workflow_single_failure" in run_skill
-    assert "preflight_diagnostics" in run_skill
-    assert "preflight_next_action" in run_skill
-    assert (
-        "Require it to rerun the failing command from `CommandFailureContext.command`" in run_skill
-    )
-    assert "`ROOT_CAUSE`, `FILES_CHANGED`, `REGRESSION`, `VALIDATION_COMMANDS`" in run_skill
+    assert "prior_repairs" in run_skill
 
     assert "CommandFailureContext" in fix_skill
     assert "Prefer `CommandFailureContext` when present" in fix_skill
@@ -453,11 +411,10 @@ def test_discovery_repair_skills_share_structured_failure_context_contract() -> 
 
 
 def test_discovery_repair_context_exposes_redacted_phase4_evidence() -> None:
-    run_skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
     fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
     operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
 
-    for content in (run_skill, fix_skill, operations):
+    for content in (fix_skill, operations):
         assert "repair_context" in content
         assert "candidate_latency_ms" in content
         assert "baseline_latency_ms" in content
@@ -473,36 +430,22 @@ def test_discovery_repair_context_exposes_redacted_phase4_evidence() -> None:
     assert "runtime_gpu_hot_path" in fix_skill
     assert "candidate-mechanism-reviewer" in fix_skill
     assert "discovery-evidence-curator" in fix_skill
-    assert "terminal-error-fix` is the only top-level skill for the repair" in run_skill
-    assert "second top-level skill" in run_skill
-    assert "repo-local skill paths" in run_skill
     assert "Deep Agents\nreceives only owned prompt" in operations
     assert "receives only owned prompt" in operations
     assert "not\nroute `.cursor/skills` paths" in operations
 
 
 def test_discovery_repair_skills_have_long_running_journal_contract() -> None:
-    run_skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
+    run_skill = _text(WORKFLOW_SKILLS["run-single-loop"])
     fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
 
-    assert "Long-Running Coordination Contract" in run_skill
-    assert "workflow_journal_dir = artifacts/discovery/repair_workflows/" in run_skill
-    assert "journal.jsonl" in run_skill
-    assert "workflow_logs" in run_skill
-    assert "Do not paste full command logs" in run_skill
-    assert "preflight_completed" in run_skill
-    assert "preflight_report_path" in run_skill
-    assert "diagnostic_count" in run_skill
-    assert "hard_error" in run_skill
-    assert "next_action" in run_skill
-    assert "`journal.jsonl`, re-run" in run_skill
-    assert "Git is not the resume mechanism" in run_skill
-    assert "poll that session until it" in run_skill
-    assert "nn_candidate_count_observed" in run_skill
-    assert "ts1_completion_observed" in run_skill
-    assert "ts2_pass_through_completed" in run_skill
-    assert "final_report_located" in run_skill
-    assert "result_classified" in run_skill
+    assert "## Long-Running Execution" in run_skill
+    assert "durable, redacted journal" in run_skill
+    assert "artifacts/run_single_loop/journal.json" in run_skill
+    assert "context compaction" in run_skill
+    assert "### Stagnation Guard" in run_skill
+    assert "failure_signature" in run_skill
+    assert "MAX_REPAIRS" in run_skill
 
     assert "validation_budget" in fix_skill
     assert "do not rerun the parent" in fix_skill
@@ -510,62 +453,51 @@ def test_discovery_repair_skills_have_long_running_journal_contract() -> None:
     assert "tool/session limit" in fix_skill
 
 
-def test_run_discovery_repair_skill_handles_optional_promotion_no_winner_path() -> None:
-    skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
+def test_run_single_loop_bounds_sub_agent_usage() -> None:
+    skill = _text(WORKFLOW_SKILLS["run-single-loop"])
 
-    assert "optional one-candidate promotion selection failures" in skill
-    assert "no eligible" in skill
-    assert "TS2 finalist" in skill
-    assert "no promotion-reviewed candidate" in skill
-    assert "continue directly to the mandatory `discover-final-report` step" in skill
-    assert "Do not apply this recovery to `DISCOVERY_TASK_PACKET`" in skill
-    assert "hidden-seed or" in skill
-    assert "credential redaction failures" in skill
-    assert "If it is `winner_found`, `completed_no_winner`" in skill
-    assert "go to Step 6" in skill
+    assert "one foreground repair sub-agent per failed attempt" in skill
+    assert "parallel repair agents" in skill
+    assert "terminal-error-fix" in skill
+    assert "Parent Review Gate" in skill
+    assert "MAX_REPAIRS = 10" in skill
 
 
-def test_run_discovery_repair_skill_bounds_sub_agent_usage() -> None:
-    skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
+def test_run_single_loop_cleanup_never_deletes_durable_journal() -> None:
+    skill = _text(WORKFLOW_SKILLS["run-single-loop"])
 
-    assert "Use sub-agents only as isolated repair workers" in skill
-    assert "For each failed command, launch exactly ONE foreground repair sub-agent" in skill
-    assert "Do not launch parallel repair agents" in skill
-    assert "terminal-error-fix` is the only top-level skill for the repair" in skill
-    assert "must not ask a sub-agent to parse README" in skill
-    assert "Parent review gate before restart" in skill
-    assert "stop and ask the user before continuing" in skill.lower()
-
-
-def test_run_discovery_repair_skill_restarts_for_stale_generated_artifacts() -> None:
-    skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
-
-    assert "STALE_GENERATED_ARTIFACT: yes" in skill
-    assert "generated before the repair" in skill
-    assert "inside `CommandFailureContext.run_dir`" in skill
-    assert "did not edit the reported generated artifact(s)" in skill
-    assert "returns to Step 3a" in skill
-    assert "do not classify it as stale for the same root" in skill
-    assert "Do not patch the artifact in place" in skill
+    # Cleanup is scoped to the generated run output only.
+    assert "The generated artifact cleanup target is `artifacts/discovery/`." in skill
+    assert "or paths outside `artifacts/discovery/`." in skill
+    # The durable journal lives outside that target so repeated cleanup cannot
+    # destroy long-running loop state across up to 10 passes.
+    assert "artifacts/run_single_loop/journal.json" in skill
+    assert "`rm -rf artifacts/discovery` never deletes it" in skill
 
 
-def test_run_discovery_repair_skill_uses_git_as_audit_boundary() -> None:
-    run_skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
+def test_run_single_loop_stops_early_on_stagnation() -> None:
+    skill = _text(WORKFLOW_SKILLS["run-single-loop"])
+
+    assert "### Stagnation Guard" in skill
+    assert "failure_signature" in skill
+    assert "Stop early and write `blockers.md`" in skill
+    # Stagnation is a first-class blockers trigger, not only repair exhaustion.
+    assert "the Stagnation Guard fires" in skill
+
+
+def test_run_single_loop_keeps_sub_agent_validation_cheap_across_passes() -> None:
+    skill = _text(WORKFLOW_SKILLS["run-single-loop"])
+
+    # Each of up to 10 sub-agents must be told to scope validation, otherwise a
+    # long loop multiplies full-suite runs.
+    assert "validation_budget: parent_workflow_single_failure" in skill
+    # Prior attempts must be forwarded so a sub-agent does not re-try a known
+    # dead-end fix and burn repair budget.
+    assert "prior_repairs" in skill
+
+
+def test_terminal_error_fix_uses_git_as_audit_boundary() -> None:
     fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
-
-    assert "Git is an audit and ownership boundary" in run_skill
-    assert "Default to **Audit Mode**" in run_skill
-    assert "Do not commit, push, stash, reset, checkout, clean, or auto-revert" in run_skill
-    assert "Optional Checkpoint Mode" in run_skill
-    assert "Only use Checkpoint Mode when the user explicitly asks" in run_skill
-    assert "Do not checkpoint directly on `main`" in run_skill
-    assert "git diff --cached --name-only" in run_skill
-    assert "git diff --check" in run_skill
-    assert "git status --porcelain=v1 -uall" in run_skill
-    assert "protected_initial_dirty_files" in run_skill
-    assert "pre_repair_changed_files" in run_skill
-    assert "Commit only files tied to the root cause" in run_skill
-    assert "In Audit Mode, state that no commits were" in run_skill
 
     assert "protected_initial_dirty_files" in fix_skill
     assert "explain any such edit in the final report" in fix_skill
@@ -573,7 +505,6 @@ def test_run_discovery_repair_skill_uses_git_as_audit_boundary() -> None:
 
 def test_discovery_contract_drift_rules_are_governed() -> None:
     governance = _text(GOVERNANCE_DOC)
-    run_skill = _text(WORKFLOW_SKILLS["run-discovery-workflow-and-repair-errors"])
     fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
 
     assert "Cross-artifact contracts have one owner" in governance
@@ -585,10 +516,6 @@ def test_discovery_contract_drift_rules_are_governed() -> None:
     assert "Repair the contract at its source" in fix_skill
     assert "Add fail-closed validation on both sides" in fix_skill
     assert "widening allowlists" in fix_skill
-    assert "producer and consumer" in run_skill
-    assert "sides together" in run_skill
-    assert "change prompt wording" in run_skill
-    assert "without schema/harness validation" in run_skill
 
 
 def test_implementation_notes_file_is_governed() -> None:

@@ -29,6 +29,41 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-29 - Deep Agents live LLM smoke repair</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the failed live candidate
+            smoke as contract drift because the harness rejected its own prompt
+            before model generation, then treated the subsequent provider 404 as
+            a Deep Agents model-route config issue.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated the live candidate-harness smoke
+            prompt to include the current candidate workspace contract tokens,
+            changed Deep Agents model profile URLs to the provider base
+            <code>/v1</code> endpoint, and added validation rejecting
+            <code>/chat/completions</code> route URLs in Deep Agents profiles.
+            The candidate runner now passes Deep Agents state files in the
+            current <code>FileData</code> shape, hides non-filesystem Deep
+            Agents tools from candidate coding, accepts routed workspace output
+            paths returned by the state backend, and uses prefix-stripped
+            workspace allowlist paths.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Researcher UI copilot endpoint handling
+            was left unchanged because it uses a separate request path and is
+            not part of the Deep Agents LangChain provider profile contract.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted tests and live smoke
+            commands were run after the repair; see the task closeout for exact
+            command results.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-29 - Single-command discovery workflows</h2>
         <ul>
           <li>

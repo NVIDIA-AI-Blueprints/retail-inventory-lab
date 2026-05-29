@@ -155,7 +155,7 @@ _TS1_NEURAL_IMPLEMENTATION_CONTRACT = (
     "src/inventory_lab/discovery/prompts.py ts1_neural_implementation_contract"
 )
 _TS2_PASS_THROUGH_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} TS2_PASS_THROUGH_*"
-_REPAIR_SKILL_CONTRACT = ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md"
+_REPAIR_SKILL_CONTRACT = ".cursor/skills/run-single-loop/SKILL.md"
 _RUN_DIR_OPTION_CONTRACT = (
     "docs/algorithmic-discovery/discovery-subsystem.md Contract Diagnostic Preflight"
 )

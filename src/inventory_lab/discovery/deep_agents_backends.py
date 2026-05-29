@@ -189,12 +189,11 @@ class PolicyWrappedBackend:
     def write(self, file_path: str, content: str) -> WriteResult:
         error = self._validate_access("write", file_path) or self._validate_text(content)
         if error:
-            return WriteResult(error=error, path=None, files_update=None)
+            return WriteResult(error=error, path=None)
         if len(content.encode("utf-8")) > self.route.max_bytes:
             return WriteResult(
                 error="backend write exceeds route max_bytes",
                 path=None,
-                files_update=None,
             )
         self._audit("write", file_path)
         return self.backend.write(file_path, content)
@@ -212,7 +211,7 @@ class PolicyWrappedBackend:
             or self._validate_text(new_string)
         )
         if error:
-            return EditResult(error=error, path=None, files_update=None, occurrences=None)
+            return EditResult(error=error, path=None, occurrences=None)
         self._audit("edit", file_path)
         return self.backend.edit(file_path, old_string, new_string, replace_all)
 
@@ -311,9 +310,9 @@ def candidate_virtual_workspace_backends_config(
                 mode="write_once",
                 max_bytes=max_bytes,
                 allowed_write_paths=[
-                    "workspace/candidate.py",
-                    "workspace/candidate_metadata.json",
-                    "workspace/notes.md",
+                    "candidate.py",
+                    "candidate_metadata.json",
+                    "notes.md",
                 ],
             ),
             DeepAgentsBackendRouteConfig(

@@ -265,6 +265,10 @@ Write exactly these candidate-local outputs and do not edit any other files:
 2. `candidate_metadata.json`
 3. optional `notes.md`
 
+Use the controlled workspace contract files `task_packet.json` and
+`candidate_metadata_template.json` as the source of task and metadata field
+requirements.
+
 `candidate.py` must be a static-scan-clean direct policy:
 
 ```python
@@ -274,7 +278,7 @@ CANDIDATE_METADATA = {metadata_python}
 {_GENERATION_MARKER} = True
 
 
-class CandidatePolicy:
+class CandidatePolicy(torch.nn.Module):
     family = "direct_policy"
 
     def reset(self, *, batch_size, device):
@@ -290,7 +294,12 @@ class CandidatePolicy:
         )
 ```
 
-`candidate_metadata.json` must contain this JSON object:
+`candidate_metadata.json` must contain exactly this JSON object at the top
+level. Do not wrap it in `candidate_metadata`, `CANDIDATE_METADATA`, `metadata`,
+or any other outer object. The top-level keys must include `family`,
+`representation`, `policy_search_representation`, `hypothesis`,
+`mdp_declaration`, `allowed_imports`, `mutation_scope`, `device`, `budgets`,
+`task_packet_id`, `idea_ids`, and `selector_decision_id`.
 
 ```json
 {metadata_json}
@@ -298,6 +307,10 @@ class CandidatePolicy:
 
 Populate every field listed by `expected_outputs.required_metadata_fields` in
 `candidate_metadata_template.json`.
+
+Neural implementations must be torch.nn.Module-backed. This smoke policy is a
+zero-order direct policy, but the prompt still preserves the shared
+module-backed workspace contract for candidate-local implementations.
 
 Inside `act(observation, context)`, the observation is a flat 2-D torch.Tensor;
 use observation values and `context.action_dim` to return output shape (B, |F|).

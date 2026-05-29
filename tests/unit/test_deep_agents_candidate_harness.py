@@ -6,6 +6,9 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+
+from deepagents.backends.protocol import WriteResult
 
 from inventory_lab.discovery.candidate_workspace_contract import (
     CANDIDATE_METADATA_PATH,
@@ -17,6 +20,10 @@ from inventory_lab.discovery.candidate_workspace_contract import (
     task_packet_expected_outputs,
 )
 from inventory_lab.discovery.constants import RUNTIME_NEUTRAL_CODING_PROFILE
+from inventory_lab.discovery.deep_agents_backends import (
+    PolicyWrappedBackend,
+    candidate_virtual_workspace_backends_config,
+)
 from inventory_lab.discovery.deep_agents_candidate_harness import (
     run_deep_agents_candidate_harness,
 )
@@ -24,6 +31,9 @@ from inventory_lab.discovery.deep_agents_runner import (
     DeepAgentsCandidateRunner,
     DeepAgentsCandidateRunRequest,
     DeepAgentsCandidateRunResult,
+    _deep_agents_state_files,
+    _extract_workspace_files,
+    _register_candidate_harness_profile,
 )
 from inventory_lab.discovery.models import CodingTaskPacket
 from inventory_lab.discovery.prompts import stable_hash
@@ -67,6 +77,67 @@ def _successful_runner() -> FakeDeepAgentsCandidateRunner:
             CANDIDATE_NOTES_PATH: "candidate-local notes\n",
         }
     )
+
+
+def test_candidate_harness_profile_disables_non_filesystem_tools(monkeypatch) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_register_harness_profile(key: str, profile: object) -> None:
+        captured["key"] = key
+        captured["profile"] = profile
+
+    monkeypatch.setattr("deepagents.register_harness_profile", fake_register_harness_profile)
+
+    _register_candidate_harness_profile("openai/openai/gpt-5.5")
+
+    profile = captured["profile"]
+    assert captured["key"] == "openai:openai/openai/gpt-5.5"
+    assert profile.excluded_tools == frozenset({"execute", "task", "write_todos"})
+    general_purpose = profile.general_purpose_subagent
+    assert general_purpose is not None
+    assert general_purpose.enabled is False
+
+
+def test_deep_agents_state_files_use_backend_file_data_shape() -> None:
+    files = _deep_agents_state_files({"/task/prompt.md": "hello\n"})
+
+    assert files["/task/prompt.md"]["content"] == "hello\n"
+    assert files["/task/prompt.md"]["encoding"] == "utf-8"
+    assert files["/task/prompt.md"]["created_at"]
+    assert files["/task/prompt.md"]["modified_at"]
+
+
+def test_extract_workspace_files_accepts_deep_agents_routed_output_shape() -> None:
+    extracted = _extract_workspace_files(
+        {
+            "/candidate.py": {"content": "candidate source\n"},
+            "/candidate_metadata.json": {"content": "{}\n"},
+            "/task/prompt.md": {"content": "prompt\n"},
+        }
+    )
+
+    assert extracted == {
+        CANDIDATE_MODULE_PATH: "candidate source\n",
+        CANDIDATE_METADATA_PATH: "{}\n",
+    }
+
+
+def test_candidate_virtual_workspace_allows_workspace_output_writes() -> None:
+    config = candidate_virtual_workspace_backends_config()
+    route = next(route for route in config.routes if route.route_id == "candidate_workspace")
+    backend = PolicyWrappedBackend(route=route, backend=_FakeBackend())
+
+    accepted = backend.write("/candidate.py", "import torch\n")
+    rejected = backend.write("/other.py", "import torch\n")
+
+    assert accepted.error is None
+    assert accepted.path == "/candidate.py"
+    assert rejected.error == "backend write path is not allowlisted"
+
+
+class _FakeBackend:
+    def write(self, file_path: str, content: str) -> WriteResult:
+        return WriteResult(error=None, path=file_path)
 
 
 def test_deep_agents_harness_exports_only_after_virtual_validation(tmp_path: Path) -> None:

@@ -7,7 +7,7 @@ llms:
   candidate_implementation_agent:
     model_name: openai/openai/gpt-5.5
     endpoint_class: openai_compatible
-    endpoint_url: https://inference-api.nvidia.com/v1/chat/completions
+    endpoint_url: https://inference-api.nvidia.com/v1
     credential_env: inf_key
     timeout_sec: 120
     retries: 1

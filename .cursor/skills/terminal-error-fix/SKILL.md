@@ -22,7 +22,7 @@ discovery, GPU, seed, artifact, or wrapper rules to make an error go away.
 This skill supports two authoritative failure inputs:
 
 1. A structured `CommandFailureContext` supplied by a parent workflow such as
-   `run-discovery-workflow-and-repair-errors`.
+   `run-single-loop`.
 2. A Cursor terminal failure discovered from the terminals folder.
 
 Prefer `CommandFailureContext` when present. It is the ground truth for command,
@@ -167,6 +167,15 @@ as a delegated repair worker for a long-running parent workflow:
 - Keep the fix scoped to one root cause for the one failing command. If the
   evidence reveals a second independent failure, report it as a follow-up or a
   new parent failure rather than broadening the repair.
+- Honor `prior_repairs` to keep a long (up to 10-pass) parent loop converging.
+  Before editing, compare your hypothesized root cause against every
+  `prior_repairs[].root_cause`. If a prior pass already attempted the same root
+  cause and the failure recurred, do not reapply or lightly reword the same
+  change. Either (a) advance to a different underlying defect supported by new
+  cited evidence, or (b) stop and report `ENVIRONMENT_BLOCKED: yes` (or a
+  one-line `ROOT_CAUSE` naming the unresolved contract) so the parent can stop
+  early instead of consuming more repair budget on a known dead end. Repeating a
+  rejected or already-failed fix is itself a blocker, not a repair.
 - Use `validation_budget` to avoid duplicate long-running work. Rerun the exact
   failing command and targeted regression checks; do not rerun the parent
   workflow sequence.
