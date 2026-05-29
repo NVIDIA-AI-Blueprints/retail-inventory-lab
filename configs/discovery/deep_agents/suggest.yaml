@@ -58,7 +58,7 @@ subagents:
     backend_routes: [context, evidence, scratch]
     system_prompt: >
       Author proposal fields only; repo code computes IDs, paths, hashes, and
-      trace metadata.
+      source provenance and trace metadata.
 workflow:
   kind: sequential
   graph_id: discovery_deep_agents_suggest

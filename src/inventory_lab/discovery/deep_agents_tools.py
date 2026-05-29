@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from inventory_lab.config.discovery import DeepAgentsToolConfig
 
 from .artifacts import DiscoveryArtifactStore
+from .constants import forbidden_mutation_surfaces
 from .models import (
     AgentRedactionStatus,
     AgentTraceRecord,
@@ -51,10 +52,21 @@ _CREDENTIAL_PATTERNS = (
     re.compile(r"\bnvapi-[A-Za-z0-9_-]{8,}"),
     re.compile(r"\bsk-[A-Za-z0-9_-]{12,}"),
 )
-_MUTATION_REQUEST_RE = re.compile(
+_PROTECTED_MUTATION_TARGET_RE = re.compile(
     r"(?i)\b(change|edit|modify|patch|rewrite|replace|delete|mutate)\b"
-    r".{0,80}\b(simulator|evaluator|baseline|source|src/inventory_lab|"
-    r"configs/networks|demand|lead[-_ ]?time|reward|cost|kpi|rollout|seed)\b"
+    r"\s+(?:(?:the|a|an|configured|repo[- ]owned|inventory[- ]lab|"
+    r"discovery|production|final|held[- ]out|hidden|canonical|mdp|"
+    r"target|existing|source|simulator|evaluator|baseline|graph|network|"
+    r"scenario|semantic|semantics|logic|code|files?|configs?|configuration|"
+    r"contract|rules?|function|metric|objective|pipeline|rollout|seed|"
+    r"demand|lead[-_ ]?time|reward|cost|kpi)\s+){0,8}"
+    r"\b(simulator|evaluator|baseline|source(?:\s+(?:code|tree|files?))?|"
+    r"src/inventory_lab|configs/networks|demand|lead[-_ ]?time|reward|"
+    r"cost|kpi|rollout|seed|graph(?:/config)?|transition|feasibility|"
+    r"scoring|objective)\b"
+)
+_FORBIDDEN_IDEA_MUTATION_SURFACES = frozenset(
+    (*forbidden_mutation_surfaces(), "simulator", "evaluator", "baseline", "source")
 )
 _RAW_ARCHIVE_SUFFIXES = (".zip", ".tar", ".tgz", ".tar.gz", ".tar.bz2", ".7z")
 _FORBIDDEN_PATH_MARKERS = (
@@ -308,7 +320,6 @@ class DeepAgentsIdeaProposal(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    source: str | None = None
     mechanism: str
     expected_kpi_impact: dict[str, Any]
     novelty_diversity_tag: str
@@ -327,7 +338,7 @@ class DeepAgentsIdeaProposal(BaseModel):
     user_preference_tags: list[str] = Field(default_factory=list)
     selector_notes: str | None = None
 
-    @field_validator("source", "mechanism", "novelty_diversity_tag", "risk", "action_mapping")
+    @field_validator("mechanism", "novelty_diversity_tag", "risk", "action_mapping")
     @classmethod
     def text_fields_are_not_empty(cls, value: str | None) -> str | None:
         if value is not None and not value.strip():
@@ -350,6 +361,15 @@ class DeepAgentsIdeaProposal(BaseModel):
         if not value:
             raise ValueError("idea proposal mappings must not be empty")
         return value
+
+    @model_validator(mode="after")
+    def mutation_surfaces_are_candidate_local(self) -> DeepAgentsIdeaProposal:
+        forbidden = sorted(
+            set(self.mutation_surface).intersection(_FORBIDDEN_IDEA_MUTATION_SURFACES)
+        )
+        if forbidden:
+            raise ValueError(f"idea proposal uses forbidden mutation surface(s): {forbidden}")
+        return self
 
 
 class DeepAgentsAnalysisReportProposal(BaseModel):
@@ -384,7 +404,8 @@ class DeepAgentsWriteIdeaRecordInput(DeepAgentsToolInputBase):
     idea_records: list[DeepAgentsIdeaProposal] = Field(
         description=(
             "Strict idea proposals to materialize as IdeaRecord artifacts. Do not "
-            "include repo-owned fields such as idea_id, created_at, status, or idea_hash."
+            "include repo-owned fields such as source, idea_id, created_at, "
+            "status, or idea_hash."
         )
     )
 
@@ -812,7 +833,7 @@ def write_deep_agents_idea_records(
         )
         ideas.append(
             create_idea_record(
-                source=proposal.source or source,
+                source=source,
                 mechanism=proposal.mechanism,
                 expected_kpi_impact=proposal.expected_kpi_impact,
                 novelty_diversity_tag=proposal.novelty_diversity_tag,
@@ -1311,7 +1332,7 @@ def _validate_text_safety(text: str, *, context: DeepAgentsToolContext) -> None:
         or "raw archive" in lowered
     ):
         raise ValueError("raw archive fan-in is denied")
-    if _MUTATION_REQUEST_RE.search(text):
+    if _PROTECTED_MUTATION_TARGET_RE.search(text):
         raise ValueError("simulator/evaluator/baseline/source mutation requests are denied")
     if find_seed_id_leaks(text, context.hidden_seed_ids):
         raise ValueError("hidden seed IDs are denied")

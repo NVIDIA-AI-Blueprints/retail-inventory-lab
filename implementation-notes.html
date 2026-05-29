@@ -29,6 +29,90 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-29 - Deep Agents plan artifact materialization</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the repeated
+            <code>plan_candidates</code> blocker as a producer contract bug:
+            after the configured Deep Agents graph successfully runs, the
+            plan workflow must still persist the repo-owned selector decision,
+            prompt, and task packet artifacts. The model runtime is required
+            to be available; missing credentials or provider failures still
+            fail closed before materialization.
+          </li>
+          <li>
+            <strong>Changes:</strong> The live model execution path now
+            materializes <code>plan_candidates</code> outputs through the same
+            strict typed tools used by fixture workflows, using the validated
+            context-pack references and workflow input already passed to the
+            agent. The trace records distinguish this path with
+            <code>model_materialized</code> telemetry. The default
+            <code>prompt_markdown</code> budget is now 16k so the required TS1
+            neural and hot-path contract
+            plus four modest selected ideas fit under the persisted prompt
+            artifact contract. The default <code>task_packet</code> budget is
+            now 20k so the task packet can carry the same contract references,
+            metadata template, and expected-output schema without exceeding its
+            own persisted artifact budget. Static-scan forbidden candidate
+            calls are now owned by a shared constant and rendered into the
+            candidate-visible prompt contract, closing the gap that let a live
+            generated candidate use <code>eval()</code> before static scan
+            rejected it.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This avoids trusting opaque graph side
+            effects for required planning artifacts without creating native
+            candidates, bypassing Deep Agents runtime invocation, relaxing
+            validators, broadening permissions, or changing simulator, seed,
+            reward, cost, KPI, graph, transition, or evaluator semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added a regression where a fake live
+            graph returns successfully with no tool side effects; the plan
+            workflow must still write selector, prompt, and task-packet
+            artifacts through repo-owned tools. Added a neural prompt budget
+            regression for the four-idea TS1 planning case and prompt-token
+            coverage for forbidden candidate calls.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-29 - Deep Agents suggest mutation text contract</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the live
+            <code>suggest_ideas</code> mutation rejection as a producer-side
+            idea materialization contract bug: candidate-local policy proposal
+            wording can mention baseline, cost, or KPI evaluation context
+            without requesting protected simulator or source mutation.
+          </li>
+          <li>
+            <strong>Changes:</strong> The idea proposal schema no longer lets
+            the model author <code>source</code> provenance; the repo derives
+            it from input artifacts. The materializer now rejects forbidden
+            mutation surfaces structurally and only flags direct protected
+            mutation targets in free text.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The fix keeps the mutation validator
+            fail-closed for direct simulator, evaluator, baseline, source,
+            graph, demand, lead-time, reward, cost, KPI, rollout, and seed
+            mutation requests. It does not widen candidate permissions,
+            source access, or seed visibility.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added targeted regressions for
+            candidate-local policy changes near baseline cost wording, model
+            authored source rejection, and forbidden mutation-surface
+            rejection.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-29 - Code review Deep Agents contract fixes</h2>
         <ul>
           <li>

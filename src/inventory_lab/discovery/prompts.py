@@ -32,6 +32,7 @@ from .constants import (
     TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
     TS1_NEURAL_IMPLEMENTATION_CONTRACT_SOURCE,
     TS1_NEURAL_POLICY_REPRESENTATIONS,
+    candidate_forbidden_calls,
     forbidden_mutation_surfaces,
 )
 from .models import (
@@ -66,7 +67,7 @@ class CodingPromptArtifact:
 _DEFAULT_PROMPT_MARKDOWN_BUDGET = DiscoveryContextBudgetConfig(
     max_items=16,
     max_chars_per_item=1500,
-    max_total_chars=12000,
+    max_total_chars=16000,
     max_bytes=48 * 1024,
 )
 _DEFAULT_PROMPT_METADATA_BUDGET = DiscoveryContextBudgetConfig(
@@ -309,6 +310,10 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
             ),
             f"- Expected device: {api['expected_device']}",
             f"- Hot-path constraints: {'; '.join(api['hot_path_constraints'])}",
+            (
+                "- Forbidden calls anywhere in candidate source: "
+                f"{', '.join(name + '()' for name in api['forbidden_calls'])}."
+            ),
             "",
             *ts1_neural_contract_lines,
             *runtime_hot_path_lines,
@@ -574,6 +579,7 @@ def candidate_api_contract(discovery_config: DiscoveryConfig) -> dict[str, Any]:
             "no per-environment Python loops in rollout-facing act()",
             "no filesystem, network, subprocess, or agent calls in act()",
         ],
+        "forbidden_calls": candidate_forbidden_calls(),
     }
     if _discovery_config_supports_ts1_neural(discovery_config):
         contract[TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD] = ts1_neural_implementation_contract(

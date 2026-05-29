@@ -282,6 +282,44 @@ def test_deep_agents_tools_reject_unsafe_inputs(tmp_path: Path) -> None:
         )
 
 
+def test_write_idea_record_allows_candidate_local_policy_change_near_baseline_cost(
+    tmp_path: Path,
+) -> None:
+    evidence_hash = _write_baseline_evidence(tmp_path)
+    context = _tool_context(tmp_path)
+    payload = _valid_idea_payload(evidence_hash)
+    proposal = payload["idea_records"][0]
+    proposal["mechanism"] = (
+        "Modify candidate policy thresholds to reduce mean_total_cost versus baseline."
+    )
+    proposal["evaluation_plan"] = [
+        "Compare the candidate-local policy update against the configured baseline on search seeds."
+    ]
+
+    output = deep_agents_tools.write_deep_agents_idea_records(payload, context=context)
+
+    assert output.idea_ids
+    assert (tmp_path / "ideas" / "index.jsonl").exists()
+
+
+def test_write_idea_record_derives_source_and_rejects_forbidden_surfaces(
+    tmp_path: Path,
+) -> None:
+    evidence_hash = _write_baseline_evidence(tmp_path)
+    context = _tool_context(tmp_path)
+    payload = _valid_idea_payload(evidence_hash)
+    payload["idea_records"][0]["source"] = "model-authored provenance"
+
+    with pytest.raises(ValidationError, match="source"):
+        deep_agents_tools.write_deep_agents_idea_records(payload, context=context)
+
+    payload = _valid_idea_payload(evidence_hash)
+    payload["idea_records"][0]["mutation_surface"] = ["simulator_transition"]
+
+    with pytest.raises(ValidationError, match="forbidden mutation surface"):
+        deep_agents_tools.write_deep_agents_idea_records(payload, context=context)
+
+
 def test_fixture_executor_writes_native_agent_trace(tmp_path: Path) -> None:
     executor = DeepAgentsWorkflowExecutor()
     evidence_hash = _write_baseline_evidence(tmp_path)
@@ -541,23 +579,11 @@ def test_model_plan_executor_invokes_deep_agents_graph_for_planning_tools(
 
     def _fake_build_deep_agent_graph(**kwargs: object) -> object:
         observed["built"] = True
-        context = kwargs["tool_context"]
 
         class _FakeGraph:
             def invoke(self, payload: dict[str, object]) -> dict[str, object]:
                 observed["invoked"] = True
-                packet = _workflow_packet(payload)
-                workflow_input = dict(packet["workflow_input"])
-                for call in _planning_fixture_tool_calls(
-                    packet["input_artifacts"][0],
-                    workflow_input,
-                    leak_hidden_seed=False,
-                ):
-                    deep_agents_runner._execute_fixture_tool(
-                        call["tool_name"],
-                        call["payload"],
-                        context,
-                    )
+                observed["packet"] = _workflow_packet(payload)
                 return {
                     "messages": [],
                     "thread_id": "plan-thread",
@@ -582,9 +608,22 @@ def test_model_plan_executor_invokes_deep_agents_graph_for_planning_tools(
         baseline_pack=baseline_path,
     )
 
-    assert observed == {"built": True, "invoked": True}
-    assert [trace.tool_name for trace in result.agent_result.traces] == ["create_deep_agent"]
+    assert observed["built"] is True
+    assert observed["invoked"] is True
+    packet_text = json.dumps(observed["packet"], sort_keys=True)
+    assert "select_hypotheses" in packet_text
+    assert "selector/latest" in packet_text
+    assert [trace.tool_name for trace in result.agent_result.traces] == [
+        "create_deep_agent",
+        "read_redacted_artifacts",
+        "select_hypotheses",
+        "write_prompt_artifact",
+        "write_task_packet",
+    ]
     assert result.agent_result.traces[0].telemetry["execution_mode"] == "model"
+    assert {
+        trace.telemetry["execution_mode"] for trace in result.agent_result.traces[1:]
+    } == {"model_materialized"}
     assert result.selector_decision_path.exists()
     assert result.task_packet_bundle is not None
     assert result.task_packet_bundle.prompt_path.exists()
@@ -695,7 +734,12 @@ def _tool_context(tmp_path: Path) -> DeepAgentsToolContext:
         run_dir=tmp_path,
         known_artifact_ids=frozenset({"baseline_evidence_pack"}),
         allowed_output_artifact_ids=frozenset(
-            {"idea_record", "redacted_artifact_summary", "agent_trace"}
+            {
+                "idea_record",
+                "ideas/index.jsonl",
+                "redacted_artifact_summary",
+                "agent_trace",
+            }
         ),
         hidden_seed_ids=(999991,),
         workflow_config_path="configs/discovery/deep_agents/suggest.yaml",

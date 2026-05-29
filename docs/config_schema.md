@@ -832,6 +832,21 @@ context_budgets:
     max_chars_per_item: 1000
     max_total_chars: 8000
     max_bytes: 49152
+  prompt_markdown:
+    max_items: 16
+    max_chars_per_item: 1500
+    max_total_chars: 16000
+    max_bytes: 49152
+  prompt_metadata:
+    max_items: 16
+    max_chars_per_item: 1200
+    max_total_chars: 8000
+    max_bytes: 49152
+  task_packet:
+    max_items: 16
+    max_chars_per_item: 1500
+    max_total_chars: 20000
+    max_bytes: 65536
 
 gates:
   - name: static_scan

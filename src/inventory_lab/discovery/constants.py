@@ -30,6 +30,14 @@ FORBIDDEN_MUTATION_SURFACES = (
     "rollout",
     "evaluator_scoring",
 )
+CANDIDATE_FORBIDDEN_CALLS = (
+    "open",
+    "exec",
+    "eval",
+    "compile",
+    "__import__",
+    "breakpoint",
+)
 
 TASK_PACKET_REQUIRED_METADATA_FIELDS = CANDIDATE_WORKSPACE_REQUIRED_METADATA_FIELDS
 
@@ -117,6 +125,11 @@ def forbidden_mutation_surfaces() -> list[str]:
     return list(FORBIDDEN_MUTATION_SURFACES)
 
 
+def candidate_forbidden_calls() -> list[str]:
+    """Return forbidden candidate source calls enforced by static scan."""
+    return list(CANDIDATE_FORBIDDEN_CALLS)
+
+
 def candidate_artifact_output_dir(task_packet_id: str) -> str:
     """Return the run-dir-relative directory where accepted outputs are copied."""
     return _candidate_workspace_artifact_output_dir(task_packet_id)
@@ -143,6 +156,7 @@ def ts2_pass_through_candidate_result_relative_path(node_id: str) -> str:
 
 
 __all__ = [
+    "CANDIDATE_FORBIDDEN_CALLS",
     "DEFAULT_AGENT_MODEL_PROFILE",
     "FINAL_FINDINGS_REPORT_JSON",
     "FINAL_FINDINGS_REPORT_MD",
@@ -173,6 +187,7 @@ __all__ = [
     "TS2_PASS_THROUGH_SCENARIO",
     "TS2_PASS_THROUGH_SUMMARY_KEY",
     "candidate_artifact_output_dir",
+    "candidate_forbidden_calls",
     "forbidden_mutation_surfaces",
     "task_packet_expected_outputs",
     "task_packet_required_metadata_fields",

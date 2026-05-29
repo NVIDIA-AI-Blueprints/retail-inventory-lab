@@ -292,6 +292,18 @@ class TestDiscoveryConfig:
         assert budget.max_total_chars == 12000
         assert budget.max_bytes == 64 * 1024
 
+        prompt_budget = cfg.context_budgets["prompt_markdown"]
+        assert prompt_budget.max_items == 16
+        assert prompt_budget.max_chars_per_item == 1500
+        assert prompt_budget.max_total_chars == 16000
+        assert prompt_budget.max_bytes == 48 * 1024
+
+        task_packet_budget = cfg.context_budgets["task_packet"]
+        assert task_packet_budget.max_items == 16
+        assert task_packet_budget.max_chars_per_item == 1500
+        assert task_packet_budget.max_total_chars == 20000
+        assert task_packet_budget.max_bytes == 64 * 1024
+
     def test_discovery_context_budgets_accept_explicit_optional_max_bytes(self) -> None:
         raw = self._baseline_raw()
         raw["context_budgets"] = {

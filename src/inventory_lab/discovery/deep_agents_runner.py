@@ -363,6 +363,15 @@ class DeepAgentsWorkflowExecutor:
             raise DeepAgentsWorkflowExecutionError(
                 "Deep Agents graph returned a non-mapping result"
             )
+        materialized_traces = _materialize_model_workflow_outputs(
+            workflow_path=workflow_path,
+            run_dir=run_dir,
+            workflow=workflow,
+            context=context,
+            proposed_command_or_task=proposed_command_or_task,
+            input_artifact_ids=input_artifact_ids,
+            workflow_input=workflow_input,
+        )
         profile_key = workflow.supervisor.llm
         profile = workflow.llms[profile_key]
         trace = create_agent_trace_record(
@@ -394,7 +403,7 @@ class DeepAgentsWorkflowExecutor:
                 **_workflow_input_telemetry(workflow_input),
             },
         )
-        return [trace]
+        return [trace, *materialized_traces]
 
 
 def _validate_workflow_declarations(workflow, permissions) -> None:
@@ -435,6 +444,179 @@ def _execute_fixture_tool(
         )
     output = write_workflow_artifact(payload, context=context, tool_name=tool_name)
     return list(output.output_artifact_ids)
+
+
+def _materialize_model_workflow_outputs(
+    *,
+    workflow_path: Path,
+    run_dir: Path,
+    workflow,
+    context: DeepAgentsToolContext,
+    proposed_command_or_task: str,
+    input_artifact_ids: list[str],
+    workflow_input: Mapping[str, Any],
+) -> list[AgentTraceRecord]:
+    if workflow.purpose != "plan_candidates":
+        return []
+    artifact_refs = _model_input_artifact_refs(
+        run_dir,
+        input_artifact_ids=input_artifact_ids,
+        workflow_input_artifacts=workflow.input_artifacts,
+    )
+    context_ref = _plan_context_artifact_ref(artifact_refs, workflow_input)
+    common_payload = {
+        "input_artifacts": [context_ref],
+        "hidden_seed_ids_redacted": True,
+        "discovery_config_path": _required_workflow_text(
+            workflow_input,
+            "discovery_config_path",
+        ),
+        "context_pack_artifact_id": _required_workflow_text(
+            workflow_input,
+            "context_pack_artifact_id",
+        ),
+        "context_pack_hash": _required_workflow_text(workflow_input, "context_pack_hash"),
+    }
+    tool_calls = [
+        (
+            "read_redacted_artifacts",
+            {
+                "input_artifacts": [context_ref],
+                "output_artifact_ids": ["redacted_artifact_summary"],
+                "hidden_seed_ids_redacted": True,
+                "preview_bytes": 4096,
+            },
+        ),
+        (
+            "select_hypotheses",
+            {
+                **common_payload,
+                "output_artifact_ids": ["selector/latest"],
+                "idea_ids": _workflow_text_list(workflow_input.get("idea_ids")),
+                "idea_budget": _workflow_positive_int(workflow_input, "idea_budget"),
+                "candidate_budget": _workflow_positive_int(
+                    workflow_input,
+                    "candidate_budget",
+                ),
+                "combine": bool(workflow_input.get("combine", True)),
+                "interactive": bool(workflow_input.get("interactive", False)),
+                "user_preference_tags": _workflow_text_list(
+                    workflow_input.get("user_preference_tags"),
+                ),
+            },
+        ),
+        (
+            "write_prompt_artifact",
+            {
+                **common_payload,
+                "output_artifact_ids": ["prompts/latest"],
+                "baseline_pack": _optional_workflow_text(workflow_input.get("baseline_pack")),
+            },
+        ),
+        (
+            "write_task_packet",
+            {
+                **common_payload,
+                "output_artifact_ids": ["task_packets/latest"],
+                "baseline_pack": _optional_workflow_text(workflow_input.get("baseline_pack")),
+            },
+        ),
+    ]
+    traces: list[AgentTraceRecord] = []
+    for index, (tool_name, payload) in enumerate(tool_calls):
+        step = _step_for_tool(workflow, tool_name)
+        output_ids = _execute_fixture_tool(tool_name, payload, context)
+        llm_key = step.llm or workflow.supervisor.llm
+        profile = workflow.llms[llm_key]
+        traces.append(
+            create_agent_trace_record(
+                trace_id=(
+                    f"deep_agents_trace_model_materialized_{index:04d}_"
+                    f"{_stable_hash({'tool': tool_name, 'payload': payload})[:12]}"
+                ),
+                agent_role=step.agent_role,
+                model_profile=llm_key,
+                model_name=profile.model_name,
+                endpoint_class=profile.endpoint_class,
+                workflow_config_path=workflow_path.as_posix(),
+                graph_id=workflow.workflow.graph_id,
+                thread_id=None,
+                run_id=None,
+                tool_name=tool_name,
+                input_artifact_ids=[
+                    artifact.artifact_id for artifact in _input_artifacts(payload)
+                ],
+                output_artifact_ids=output_ids,
+                permissions=_permissions_for_tool(workflow, tool_name),
+                backend_routes_hash=context.backend_routes_hash,
+                status="succeeded",
+                prompt_hash=_stable_hash(
+                    {"task": proposed_command_or_task, "tool": tool_name}
+                ),
+                response_hash=_stable_hash(
+                    {"model_materialized_output_ids": output_ids}
+                ),
+                tool_payload=payload,
+                telemetry={
+                    "execution_mode": "model_materialized",
+                    "workflow": workflow.name,
+                    "backend_routes_hash": context.backend_routes_hash,
+                    **_workflow_input_telemetry(workflow_input),
+                },
+            )
+        )
+    return traces
+
+
+def _plan_context_artifact_ref(
+    artifact_refs: list[dict[str, Any]],
+    workflow_input: Mapping[str, Any],
+) -> dict[str, Any]:
+    expected_id = _required_workflow_text(workflow_input, "context_pack_artifact_id")
+    for ref in artifact_refs:
+        if ref.get("artifact_id") == expected_id:
+            return ref
+    raise DeepAgentsWorkflowExecutionError(
+        f"Deep Agents plan workflow missing context pack artifact ref: {expected_id}"
+    )
+
+
+def _required_workflow_text(workflow_input: Mapping[str, Any], key: str) -> str:
+    value = workflow_input.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise DeepAgentsWorkflowExecutionError(
+            f"Deep Agents plan workflow missing workflow_input.{key}"
+        )
+    return value
+
+
+def _optional_workflow_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise DeepAgentsWorkflowExecutionError(
+            "Deep Agents plan workflow optional path inputs must be strings"
+        )
+    return value
+
+
+def _workflow_text_list(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise DeepAgentsWorkflowExecutionError(
+            "Deep Agents plan workflow list inputs must contain only strings"
+        )
+    return list(value)
+
+
+def _workflow_positive_int(workflow_input: Mapping[str, Any], key: str) -> int:
+    value = workflow_input.get(key)
+    if not isinstance(value, int) or value <= 0:
+        raise DeepAgentsWorkflowExecutionError(
+            f"Deep Agents plan workflow_input.{key} must be a positive integer"
+        )
+    return value
 
 
 def _input_artifacts(payload: Mapping[str, Any]):

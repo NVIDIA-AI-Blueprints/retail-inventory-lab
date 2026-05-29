@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from inventory_lab.config.discovery import DiscoveryCandidateConfig
+from inventory_lab.discovery.constants import CANDIDATE_FORBIDDEN_CALLS
 from inventory_lab.discovery.models import FailureCategory
 from inventory_lab.discovery.representations import (
     NEURAL_IMPLEMENTATION_MECHANISMS,
@@ -101,16 +102,7 @@ _TENSOR_FACTORY_NAMES = frozenset(
         "zeros_like",
     }
 )
-_FORBIDDEN_CALL_NAMES = frozenset(
-    {
-        "open",
-        "exec",
-        "eval",
-        "compile",
-        "__import__",
-        "breakpoint",
-    }
-)
+_FORBIDDEN_CALL_NAMES = frozenset(CANDIDATE_FORBIDDEN_CALLS)
 _TENSOR_TO_PYTHON_NAMES = frozenset({"bool", "int", "float", "list", "tuple"})
 _MAPPING_GUARD_TYPE_NAMES = frozenset(
     {

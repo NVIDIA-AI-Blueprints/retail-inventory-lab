@@ -157,6 +157,8 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     assert "do not call static torch tensor factories inside `act()`" in prompt_markdown
     assert "`torch.arange`" in prompt_markdown
     assert "`torch.zeros`" in prompt_markdown
+    assert "eval()" in prompt_markdown
+    assert "exec()" in prompt_markdown
     assert "reusable masks, offsets, and shape buffers in `reset()`" in prompt_markdown
     assert "per-environment Python loops" in prompt_markdown
     assert "runtime_gpu_hot_path" in prompt_markdown
@@ -343,6 +345,66 @@ def test_plan_candidates_writes_prompt_and_task_packet(tmp_path: Path) -> None:
             "governance_constraints",
             "evaluation_plan",
         }
+
+
+def test_neural_prompt_budget_covers_required_contract_and_four_ideas(
+    tmp_path: Path,
+) -> None:
+    config = _mixed_neural_discovery_config(tmp_path)
+    run_dir = tmp_path / "neural_prompt_budget_run"
+    baseline_path = _write_baseline_pack(run_dir)
+    store = DiscoveryArtifactStore(run_dir)
+    ideas = [
+        _idea(
+            f"idea_neural_{index}",
+            tag="neural_policy",
+            mechanism=(
+                "Candidate-local neural policy representation that preserves simulator, "
+                "evaluator, baseline, reward, cost, KPI, rollout, graph, source, and "
+                "seed semantics while changing only the policy module and config. "
+                "The mechanism uses observation values, derives action width from "
+                "context.action_dim, and compares TS1 search outcomes against the "
+                "configured baseline evidence. "
+                f"Variant index {index} keeps the proposal distinct."
+            ),
+            state_features=["on-hand inventory I[n,k]", "pipeline inventory P[e,k,l]"],
+        )
+        for index in range(4)
+    ]
+    write_idea_records(store, ideas, hidden_seed_ids=[999_991])
+    decision = EvidenceBackedSelector(idea_budget=4).select(
+        ideas=ideas,
+        input_artifact_ids=["baseline_pack_001", "ideas/index.jsonl"],
+        created_at=NOW,
+    )
+    write_selector_decision(store, decision, hidden_seed_ids=[999_991])
+
+    bundle = write_task_packet_for_selector_decision(
+        config,
+        run_dir=run_dir,
+        ideas=ideas,
+        selector_decision=decision,
+        baseline_pack_path=baseline_path,
+        created_at=NOW,
+    )
+
+    loaded_config = load_discovery_config(config)
+    prompt_metadata = json.loads(bundle.prompt_metadata_path.read_text(encoding="utf-8"))
+    prompt_markdown = bundle.prompt_path.read_text(encoding="utf-8")
+    task_packet_json = json.loads(bundle.task_packet_path.read_text(encoding="utf-8"))
+    prompt_budget = prompt_metadata["budget_report"]["prompt_markdown"]
+    task_packet_budget = task_packet_json["budget_report"]["task_packet"]
+    assert prompt_budget["max_total_chars"] == (
+        loaded_config.context_budgets["prompt_markdown"].max_total_chars
+    )
+    assert task_packet_budget["max_total_chars"] == (
+        loaded_config.context_budgets["task_packet"].max_total_chars
+    )
+    assert prompt_budget["emitted_chars"] <= prompt_budget["max_total_chars"]
+    assert task_packet_budget["emitted_chars"] <= task_packet_budget["max_total_chars"]
+    assert len(prompt_markdown) <= prompt_budget["max_total_chars"]
+    assert TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD in prompt_markdown
+    assert missing_candidate_workspace_prompt_contract_tokens(prompt_markdown) == []
 
 
 def test_task_packet_seed_scan_rejects_hidden_seed_in_prompt_context(
