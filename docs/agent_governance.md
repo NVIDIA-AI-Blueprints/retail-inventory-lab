@@ -52,8 +52,7 @@ Before implementation work:
    orchestrate experiments, propose candidates, critique results, and draft
    promotion artifacts; it must not redefine simulator semantics or replace
    validation. Deep Agents is the production runtime for discovery agent
-   orchestration. NAT and OpenCode remain legacy compatibility paths for
-   historical replay and tests only.
+   orchestration and candidate-harness execution.
 5. **Configuration and manifests define runs.** Topology, demand, lead times,
    costs, baseline params, search spaces, seeds, budgets, model profiles, and
    execution settings come from validated config or artifacts, not hidden logic.
@@ -193,8 +192,6 @@ Forbidden without an explicit simulator-modeling phase:
   `uv run python scripts/smoke_deep_agents.py --env-file .env` and
   `uv run python scripts/run_live_deep_agents_candidate_harness_smoke.py --env-file .env`.
   They must report only boolean `inf_key` presence and non-secret metadata.
-  Treat legacy NAT/OpenCode live checks as compatibility-path diagnostics only,
-  not production architecture evidence.
 - If a live LLM smoke fails due to sandbox or network restrictions, request the
   required approval and rerun the same command before concluding that `inf_key`
   or the remote profiles are unavailable.
@@ -309,8 +306,7 @@ Read the relevant doc before working in that area:
 - `docs/simulator_tests.md` - simulator test layers
 - `docs/training_rules.md` - RL/training boundaries
 - `docs/agent_roles_and_routing.md` - configured agent-runtime routing,
-  optional NIM, Deep Agents production boundaries, and historical compatibility
-  notes
+  optional NIM, and Deep Agents production boundaries
 - `docs/multi_node.md` - multi-node/DDP runbook
 - `configs/networks/COMPILED_GRAPH_SPEC.md` - compiled graph schema
 

@@ -62,7 +62,6 @@ REQUIRED_TOKENS = {
         "Shell and MCP tools are not production discovery tools",
         "scripts/smoke_deep_agents.py",
         "scripts/run_live_deep_agents_candidate_harness_smoke.py",
-        "compatibility-path diagnostics",
     ],
     "README.md": [
         "configs/discovery/",
@@ -107,26 +106,25 @@ REQUIRED_TOKENS = {
         "candidate_workspace_summary",
         "configured-agent-runtime policy discovery",
         "Deep Agents is the production runtime",
-        "legacy compatibility paths",
+        "discover-workflow-once",
+        "discover-until-winner",
         "scripts/smoke_deep_agents.py",
         "scripts/run_live_deep_agents_candidate_harness_smoke.py",
     ],
     "docs/README.md": [
         "Deep Agents production boundaries",
-        "historical compatibility notes",
         "Deep Agents architecture",
     ],
     "docs/agent_roles_and_routing.md": [
         "configured agent runtime",
         "Deep Agents is the production runtime",
-        "historical compatibility",
         "AgentTraceRecord",
         "web tools are not production discovery",
         "DeepAgentsCandidateHarness",
     ],
     "docs/multi-agent-architecture.md": [
         "Deep Agents is the production agent runtime",
-        "Legacy Compatibility Appendix",
+        "Deep Agents Validation Appendix",
         "deny-by-default",
         "Shell, MCP, web, and network tools are not production discovery",
         "candidate_harness_manifest",
@@ -280,6 +278,8 @@ REQUIRED_TOKENS = {
     ],
     "src/inventory_lab/cli.py": [
         '@app.command("discover-contract-check")',
+        '@app.command("discover-workflow-once")',
+        '@app.command("discover-until-winner")',
         "ContractCheckRunDirOpt",
         "ContractCheckOutputOpt",
         "ContractCheckFormatOpt",
@@ -368,43 +368,28 @@ FORBIDDEN_WORKFLOW_DRIFT = {
 
 FORBIDDEN_AGENT_RUNTIME_AUTHORITY = {
     "docs/agent_governance.md": [
-        "to probe the configured NAT model profiles",
-        "For OpenCode path checks",
-        "NeMo Agent Toolkit may orchestrate",
-        "legacy production paths",
+        "planned agent runtime",
         "forthcoming",
     ],
     "docs/agent_roles_and_routing.md": [
-        "Agent workflows must run through NeMo Agent Toolkit",
-        "Use NeMo Agent Toolkit as the required orchestration layer",
-        "OpenCode is the configured coding boundary",
-        "NAT may plan candidates",
-        "legacy compatibility runtime",
+        "external candidate CLI is the configured coding boundary",
+        "agent workflows may use a retired runtime",
     ],
     "docs/multi-agent-architecture.md": [
-        "## Target NAT Architecture",
-        "NAT is the mandatory offline orchestration layer",
-        "NAT dependency is required for discovery agent commands",
-        "NAT/OpenCode boundaries, and fail-closed rules",
-        "legacy production path remains NAT",
+        "retired runtime dependency is required for discovery agent commands",
+        "external candidate CLI remains the production path",
     ],
     "docs/discovery_operations.md": [
-        "NAT/OpenCode-backed cards fail closed before spawn",
-        "before launching any live NAT/OpenCode generation",
-        "For NAT/OpenCode-backed evidence",
-        "does not invoke NAT/OpenCode",
+        "retired runtime cards fail closed before spawn",
+        "before launching any retired runtime generation",
     ],
     "README.md": [
-        "Run NAT-orchestrated multi-agent policy discovery",
-        "NeMo Agent Toolkit (NAT) is the required orchestration layer",
-        "NAT technical architecture appendix",
         "used by the planned candidate harness",
-        "NAT remains the legacy compatibility runtime",
-        "OpenCode-authored code",
+        "external candidate CLI is required",
     ],
     "docs/README.md": [
-        "and NAT/OpenCode boundaries",
-        "NAT technical architecture appendix",
+        "retired runtime boundaries",
+        "external candidate CLI appendix",
     ],
 }
 
@@ -435,20 +420,8 @@ CONTRACT_DIAGNOSTIC_FIELD_TOKENS = [
 ]
 
 PREFLIGHT_REPORT_PATH = "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
-PREFLIGHT_COMMAND_TOKEN = "uv run inventory-lab discover-contract-check"
-LONG_DISCOVERY_COMMAND_TOKENS = [
-    "uv run inventory-lab discover-review",
-    "uv run inventory-lab discover-evaluate",
-    "uv run inventory-lab discover-baseline",
-    "uv run inventory-lab discover-suggest",
-    "uv run inventory-lab discover-plan-candidates",
-    "uv run inventory-lab discover-implement-candidate",
-    "uv run inventory-lab discover-trainable-checkpoint",
-    "uv run inventory-lab discover-run",
-    "uv run inventory-lab discover-ts2-pass-through",
-    "uv run inventory-lab discover-promote",
-    "uv run inventory-lab discover-final-report",
-]
+WORKFLOW_ONCE_COMMAND_TOKEN = "uv run inventory-lab discover-workflow-once"
+UNTIL_WINNER_COMMAND_TOKEN = "uv run inventory-lab discover-until-winner"
 
 
 def _read_text(path: Path) -> str:
@@ -582,24 +555,22 @@ def main() -> int:
     except (IndexError, ValueError) as exc:
         failures.append(f"README runnable workflow could not be parsed: {type(exc).__name__}")
     else:
-        preflight_indexes = [
-            index for index, command in enumerate(commands) if PREFLIGHT_COMMAND_TOKEN in command
+        workflow_once_commands = [
+            command for command in commands if WORKFLOW_ONCE_COMMAND_TOKEN in command
         ]
-        if not preflight_indexes:
-            failures.append("README runnable workflow is missing discover-contract-check")
-        else:
-            preflight_index = preflight_indexes[0]
-            preflight_command = commands[preflight_index]
-            if "configs/discovery/baseline.yaml" not in preflight_command:
-                failures.append("README discover-contract-check does not use baseline config")
-            if PREFLIGHT_REPORT_PATH not in preflight_command:
-                failures.append(
-                    "README discover-contract-check is missing canonical JSON report path"
-                )
-            for token in LONG_DISCOVERY_COMMAND_TOKENS:
-                long_indexes = [index for index, command in enumerate(commands) if token in command]
-                if long_indexes and preflight_index > min(long_indexes):
-                    failures.append(f"README discover-contract-check must appear before {token}")
+        until_winner_commands = [
+            command for command in commands if UNTIL_WINNER_COMMAND_TOKEN in command
+        ]
+        if not workflow_once_commands:
+            failures.append("README runnable workflow is missing discover-workflow-once")
+        elif "configs/discovery/baseline.yaml" not in workflow_once_commands[0]:
+            failures.append("README discover-workflow-once does not use baseline config")
+        if not until_winner_commands:
+            failures.append("README runnable workflow is missing discover-until-winner")
+        elif "configs/discovery/baseline.yaml" not in until_winner_commands[0]:
+            failures.append("README discover-until-winner does not use baseline config")
+        if PREFLIGHT_REPORT_PATH not in _read_text(ROOT / "README.md"):
+            failures.append("README workflow text is missing canonical JSON report path")
 
     if failures:
         print("Discovery doc checks failed:")

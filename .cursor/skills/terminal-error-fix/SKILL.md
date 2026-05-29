@@ -201,9 +201,9 @@ the one-command repair scope:
   boundary. Do not patch generated artifacts in place.
 
 These checklist references are maintainer guidance. Do not pass repo-local
-`.cursor/skills` file bodies, paths, or generated dumps to OpenCode, NAT,
-candidate prompts, task packets, evidence packs, journals, or repair prompts
-except this maintainer-only repair prompt.
+`.cursor/skills` file bodies, paths, or generated dumps to candidate prompts,
+task packets, evidence packs, journals, or repair prompts except this
+maintainer-only repair prompt.
 
 ## Step 2. Load governing context
 
@@ -219,7 +219,7 @@ the failing command touches:
   `docs/data_contract.md`, `configs/networks/COMPILED_GRAPH_SPEC.md`.
 - Training, PPO, rollout buffers, trainable candidates, rewards, curricula:
   `docs/training_rules.md`.
-- Agent orchestration, prompt context, LLM routing, NIM, NeMo Agent Toolkit,
+- Agent orchestration, prompt context, LLM routing, NIM, Deep Agents runtime,
   held-out seeds: `docs/agent_roles_and_routing.md`.
 
 If `PLAN.md` calls out a Current Phase, note it but do not gate the fix on it;

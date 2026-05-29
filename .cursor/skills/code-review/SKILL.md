@@ -189,7 +189,7 @@ locally.
   JSON keys, test fixture names, or explanatory labels. Flag stale names such as
   `Phase3ArtifactBundle`, `phase3_artifacts`, `phase5_artifacts`,
   `phase8_artifacts`, `phase8_controls`, `has_phase3_lineage`,
-  `_run_nat_phase3_artifacts`, and `_phase8_controls` with actionable
+  `_run_agent_phase3_artifacts`, and `_phase8_controls` with actionable
   replacements such as `planning_artifacts`, `task_packet_artifacts`,
   `analysis_artifacts`, `automation_controls`, `has_planning_lineage`,
   `_run_agent_planning_artifacts`, and `_automation_controls`. Treat runtime

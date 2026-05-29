@@ -21,7 +21,7 @@
   trace ordering, timeout attribution, and failure classification should be
   proven under concurrent supervisor/subagent workflows before increasing
   orchestration parallelism.
-- Design richer non-OpenCode candidate sandboxing for generated code beyond the
+- Design richer candidate sandboxing for generated code beyond the
   current runtime-neutral harness checks. Candidate isolation should preserve
   GPU rollout semantics while strengthening process, filesystem, memory, and
   artifact-output boundaries without changing evaluator acceptance semantics.

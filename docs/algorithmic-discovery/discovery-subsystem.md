@@ -148,7 +148,7 @@ one-off translation paths.
 | Discovery config target and 10-NN count | `configs/discovery/baseline.yaml` `target`, `candidate.action_shape`, and `workflow.target_nn_candidates` | `load_discovery_config`, evaluator gates, `build_nn_study_progress`, runner manifests, and final report summaries | `src/inventory_lab/config/discovery.py` `DiscoveryConfig` and `DiscoveryWorkflowConfig` | discovery config validators, runner regressions, and docs drift checks |
 | Prompt and task-packet expected outputs | `src/inventory_lab/discovery/prompts.py` and `src/inventory_lab/discovery/task_packets.py` | configured agent workflow, candidate workspace, review, and evaluator handoff | `src/inventory_lab/discovery/candidate_workspace_contract.py` `task_packet_expected_outputs()` and prompt contract token helpers | `tests/regression/test_discovery_task_packets.py`, `tests/regression/test_discovery_candidate_harness.py`, and docs drift checks |
 | TS1 neural implementation contract | `src/inventory_lab/discovery/prompts.py` `ts1_neural_implementation_contract()` rendered inside `candidate_api_contract` when a neural policy-search representation is configured | Deep Agents candidate-harness prompt/task-packet inputs, runtime-neutral preflight, static scan, and candidate metadata validation | `src/inventory_lab/discovery/models.py` `Ts1NeuralImplementationContract` plus `src/inventory_lab/discovery/constants.py` TS1 neural prompt tokens | `tests/regression/test_discovery_task_packets.py`, `tests/regression/test_discovery_candidate_harness.py`, `tests/regression/test_discovery_contract_check.py`, and `tests/regression/test_discovery_implement_candidate.py` |
-| Runtime-neutral candidate workspace outputs | candidate-harness manifest preparation, prompt artifacts, and controlled workspace setup | Deep Agents candidate harness prelaunch, boundary, output, metadata, redaction, and source-tree validators | `src/inventory_lab/discovery/candidate_workspace_contract.py` required/allowed output helpers and `CANDIDATE_WORKSPACE_PROMPT_REQUIRED_TOKENS` | `tests/regression/test_discovery_candidate_harness.py`, legacy compatibility harness regressions, and prompt-contract checks |
+| Runtime-neutral candidate workspace outputs | candidate-harness manifest preparation, prompt artifacts, and controlled workspace setup | Deep Agents candidate harness prelaunch, boundary, output, metadata, redaction, and source-tree validators | `src/inventory_lab/discovery/candidate_workspace_contract.py` required/allowed output helpers and `CANDIDATE_WORKSPACE_PROMPT_REQUIRED_TOKENS` | `tests/regression/test_discovery_candidate_harness.py`, candidate-harness regressions, and prompt-contract checks |
 | Targeted generated-candidate workflow slice | fixture-backed Deep Agents candidate harness plus one generated TS1 neural candidate | pre-handoff static validation, deterministic review, `runtime_gpu_hot_path`, and contract-check diagnostics | implementation handoff contract, `candidate_harness_manifest`, `candidate_harness_run_record`, `candidate_workspace_summary`, `ts1_neural_implementation_contract`, and evaluator `repair_context` schema | `tests/regression/test_discovery_candidate_harness.py`, `tests/regression/test_discovery_evaluator.py`, `tests/regression/test_discovery_contract_check.py`, and docs drift checks |
 | TS2 pass-through artifacts | `src/inventory_lab/discovery/selector.py` candidate resolver and `src/inventory_lab/discovery/runner.py` `run_ts2_pass_through()` | final report generation, promotion package status, repair workflow closeout, and operator runbook | `src/inventory_lab/discovery/models.py` `TS2PassThroughResolution`, `TS2PassThroughCandidateResult`, and `TS2PassThroughManifest` | TS2 runner/selector regressions, final-report regressions, and docs drift checks |
 | Final report blocked inputs | `candidate_store.json`, NN study progress, TS2 pass-through manifest/results, candidate score/record artifacts, analysis refs, promotion refs, and redaction audit | `inventory-lab discover-final-report`, unattended repair closeout, and operator interpretation | `src/inventory_lab/discovery/analysis.py` `generate_final_findings_report()` and `src/inventory_lab/discovery/models.py` `FinalFindingsReport` | `tests/regression/test_discovery_analysis.py`, `tests/regression/test_agent_governance_docs.py`, and docs drift checks |
@@ -180,9 +180,9 @@ names `candidate_to_baseline_ratio`, `max_act_time_ratio`, `device`,
 `timing_source`, `gpu_synchronization_evidence`, `candidate_source_path`, and
 `owning_contract`, and it keeps hidden seeds, hidden stress details,
 credentials, repo-local skill bodies, and generated artifact dumps absent.
-The no-direct-skill-access boundary applies to the validation slice: OpenCode
-legacy paths and the production Deep Agents harness consume only owned prompt,
-task-packet, schema, and evidence-pack artifacts. Forbidden non-fixes are widening allowlists, weakening validators,
+The no-direct-skill-access boundary applies to the validation slice: the
+production Deep Agents harness consumes only owned prompt, task-packet, schema,
+and evidence-pack artifacts. Forbidden non-fixes are widening allowlists, weakening validators,
 hard-coding runtime budgets, patching generated artifacts in place, changing
 simulator or seed semantics, adding CPU rollout fallbacks, or treating CPU
 timing diagnostics as CUDA synchronization evidence.
@@ -301,8 +301,6 @@ The production candidate-harness posture is:
   `candidate_workspace_summary`, task-packet hashes, prompt hashes, and local
   `AgentTraceRecord` references so downstream artifacts can prove provenance
   without chat history.
-- Legacy NAT/OpenCode compatibility paths may still exercise old wrappers for
-  historical tests, but they are not the production discovery boundary.
 
 The evaluator posture is unchanged by the agent runtime:
 
@@ -330,8 +328,7 @@ The candidate workspace contract is owned by
 `src/inventory_lab/discovery/candidate_workspace_contract.py`. It replaces
 runtime-specific wording with a stable handoff between discovery planning,
 candidate implementation, review, and evaluator gates. The production harness is
-`DeepAgentsCandidateHarness`; OpenCode and NAT references are historical
-compatibility notes unless explicitly labeled otherwise.
+`DeepAgentsCandidateHarness`.
 
 The configured agent runtime is an artifact producer. It may consume bounded
 planning context, prepare a `CodingTaskPacket`, write a candidate-harness

@@ -15,8 +15,7 @@ The repository supports three research loops:
   metrics.
 - Run configured-agent-runtime policy discovery, where agents produce
   schema-valid artifacts and the evaluator promotes only simulator-backed
-  evidence. Deep Agents is the production runtime; NAT/OpenCode remain legacy
-  compatibility paths for historical replay and tests.
+  evidence. Deep Agents is the production runtime and candidate harness.
 
 ## Quick Setup
 
@@ -53,12 +52,6 @@ uv sync --extra dev
 uv run python scripts/smoke_deep_agents.py --metadata-only
 uv run python scripts/smoke_deep_agents.py --env-file .env --role nano
 ```
-
-Legacy compatibility note: OpenCode is an external CLI used only by historical
-OpenCode-backed candidate harness paths. It is not a production requirement for
-Deep Agents discovery commands. Install or authenticate OpenCode separately only
-when intentionally replaying legacy compatibility paths; never use
-`--dangerously-skip-permissions`.
 
 Fast validation commands:
 
@@ -272,10 +265,9 @@ uv run inventory-lab artifact-browser artifacts --port 8051
 ## Discovery Agent Roster
 
 Agent model routing is config-first. Production profiles come from
-`configs/discovery/deep_agents/*.yaml`; legacy NAT/OpenCode compatibility
-profiles remain available only for historical replay. The default profiles use
-the NVIDIA Inference API with credentials from `inf_key`; traces record model
-metadata, not credential values.
+`configs/discovery/deep_agents/*.yaml`. The default profiles use the NVIDIA
+Inference API with credentials from `inf_key`; traces record model metadata,
+not credential values.
 
 | Agent | Default model | Role |
 | --- | --- | --- |
@@ -299,13 +291,11 @@ prompt or mutation -> candidate -> evaluator -> artifacts -> selector -> next pr
 ```
 
 Discovery-agent workflows run through the configured agent runtime. Deep Agents
-is the production runtime; NAT/OpenCode references are historical compatibility
-surfaces unless explicitly labeled legacy. Agents may propose ideas, select
-hypotheses, write prompts, create `CodingTaskPacket` artifacts, request local
-review/evaluation, write analysis reports, and draft promotion material.
-Discovery commands that require agent-authored outputs fail closed when runtime
-execution, succeeded traces, redaction checks, or schema-valid artifacts are
-missing.
+is the production runtime. Agents may propose ideas, select hypotheses, write
+prompts, create `CodingTaskPacket` artifacts, request local review/evaluation,
+write analysis reports, and draft promotion material. Discovery commands that
+require agent-authored outputs fail closed when runtime execution, succeeded
+traces, redaction checks, or schema-valid artifacts are missing.
 
 `discover-run` combines Deep Agents-authored planning and analysis artifacts
 with a deterministic search controller. Evaluator and runner executions write
@@ -360,11 +350,12 @@ produces and which claims it can back:
 | TS2 pass-through | Scaled stress evidence for every TS1-passing NN candidate, or a typed artifact-backed exclusion. | TS2 runs are explicitly requested and may require single-GPU smoke or multi-GPU budgets. | Candidate set is resolved from TS1 score and candidate-record artifacts by `discover-ts2-pass-through`; one-candidate selector output is compatibility-only. | Hidden promotion seeds remain redacted; TS2 stress details stay out of candidate prompts. |
 | Final report and promotion review | Durable findings report first; optional deterministic held-out package for human review after enough evidence exists. | Report generation is artifact-bound; promotion is long-running and GPU-visible. | Winner, no-winner, no-TS1-passer, and no-TS2-passer outcomes are valid when evidence is complete. | Hidden held-out and champion gates remain redacted and human-reviewed. |
 
-The fenced bash block consumed by
-`.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md` lives under
+The runnable entrypoint lives under
 [Runnable discovery workflow](#runnable-discovery-workflow) inside
 [Discovery Workflow](#discovery-workflow). It is kept literal for unattended
-repair runs: no placeholders, no pipes, and no shell chaining.
+repair runs: no placeholders, no pipes, and no shell chaining; the expanded
+step sequence lives in
+[`docs/discovery_operations.md`](docs/discovery_operations.md#expanded-workflow-sequence).
 
 For discovery details, see
 [`docs/algorithmic-discovery/discovery-subsystem.md`](docs/algorithmic-discovery/discovery-subsystem.md),
@@ -372,17 +363,17 @@ For discovery details, see
 [`docs/agent_roles_and_routing.md`](docs/agent_roles_and_routing.md) for
 canonical agent policy/routing, and
 [`docs/multi-agent-architecture.md`](docs/multi-agent-architecture.md) for the
-Deep Agents architecture and legacy compatibility appendix.
+Deep Agents architecture and validation appendix.
 
 ## Discovery Workflow
 
-The workflow trains and evaluates 10 completed NN candidates on TS1, evaluates
-every TS1-passing NN candidate on TS2 or records an artifact-backed exclusion,
-and writes a final findings report from persisted artifacts. The report must
-state whether any candidate outperformed the configured `(s, S)` baseline, but
-`(s,S)` outperformance is a reported research metric rather than the binary
-skill success condition. A no-winner, no-TS1-passer, or no-TS2-passer result is
-a completed workflow outcome when the report cites complete artifact evidence.
+Use the workflow commands for live discovery. They run the preflight, smoke
+checks, TS1 baseline evidence, Deep Agents planning, candidate implementation,
+ranking training/evaluation, TS2 pass-through, optional promotion evidence, and
+the final findings report from persisted artifacts. The report must state
+whether any candidate outperformed the configured `(s, S)` baseline;
+`(s,S)` outperformance is a reported research metric, and no-winner/no-passer
+classifications are valid completed outcomes when evidence is complete.
 
 ### Contract diagnostic preflight
 
@@ -457,155 +448,37 @@ credentials, or treating CPU timing diagnostics as CUDA evidence.
 
 ### Runnable discovery workflow
 
-The fenced bash block below is the authoritative command sequence consumed by
-[`.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md`](.cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md).
-It is kept literal for unattended repair runs: no placeholders, no pipes, and
-no shell chaining.
+Run one complete workflow attempt and generate
+`final_report/final_findings_report.json`:
 
 ```bash
-# Discovery smoke tier - validate docs, review, and baseline wiring
-# before any expensive run.
-
-# Check discovery documentation and retired namespace guardrails.
-uv run python scripts/check_discovery_docs.py
-
-# Run the offline contract preflight before any command creates or evaluates
-# candidates. Hard diagnostics stop the workflow before long discovery work.
-uv run inventory-lab discover-contract-check \
+uv run inventory-lab discover-workflow-once \
   configs/discovery/baseline.yaml \
-  --output artifacts/discovery/contract_checks/ts1_contract_preflight.json
+  --output artifacts/discovery/ts1_run
 
-# Review a trusted built-in candidate before a cheap simulator smoke gate.
-uv run inventory-lab discover-review \
+uv run inventory-lab discover-until-winner \
   configs/discovery/baseline.yaml \
-  --candidate builtin:no_order \
-  --task-packet-id legacy_direct_evaluate \
-  --output artifacts/discovery/smoke/reviews/builtin_no_order_review.json
-
-# Run only the cheap baseline smoke gate, not the full cascade.
-uv run inventory-lab discover-evaluate \
-  configs/discovery/baseline.yaml \
-  --candidate builtin:no_order \
-  --gate baseline_smoke \
-  --single-gate \
-  --output artifacts/discovery/smoke/evaluations/builtin_no_order
-
-# Establish an agent-runtime-free baseline evidence pack for discovery prompts and gates.
-uv run inventory-lab discover-baseline \
-  configs/discovery/baseline.yaml \
-  --output artifacts/discovery/ts1_run \
-  --gate ts1_search_ranking
-
-# Ask the configured Deep Agents runtime to produce seed-redacted ideas.
-uv run inventory-lab discover-suggest \
-  configs/discovery/baseline.yaml \
-  --output artifacts/discovery/ts1_run \
-  --baseline-pack artifacts/discovery/ts1_run/baseline/baseline_evidence_pack.json \
-  --agent-workflow-config configs/discovery/deep_agents/suggest.yaml
-
-# Ask Deep Agents to select ideas and write prompt/task-packet artifacts.
-# --interactive is terminal-only; repair automation adapts this to one explicit
-# --idea-id.
-uv run inventory-lab discover-plan-candidates \
-  configs/discovery/baseline.yaml \
-  --run-dir artifacts/discovery/ts1_run \
-  --baseline-pack artifacts/discovery/ts1_run/baseline/baseline_evidence_pack.json \
-  --interactive \
-  --agent-workflow-config configs/discovery/deep_agents/plan_candidates.yaml
-
-# Capture the single task packet written by the selected idea.
-DISCOVERY_TASK_PACKET=$(uv run python -c "import sys; from pathlib import Path; packets=sorted(Path('artifacts/discovery/ts1_run/task_packets').glob('task_*.json')); len(packets) == 1 or sys.exit(f'expected exactly one task packet, found {len(packets)}'); print(packets[0].name)")
-
-# Convert one selected task packet into reviewed candidate-local code.
-uv run inventory-lab discover-implement-candidate \
-  configs/discovery/baseline.yaml \
-  --run-dir artifacts/discovery/ts1_run \
-  --task-packet "$DISCOVERY_TASK_PACKET" \
-  --gate ts1_search_ranking
-
-# Train one checkpoint-backed centralized MLP candidate at the ranking-eligible
-# TS1 stage and register its evaluator-owned checkpoint evidence.
-uv run inventory-lab discover-trainable-checkpoint \
-  configs/discovery/baseline.yaml \
-  --run-dir artifacts/discovery/ts1_run \
-  --training-experiment configs/experiments/ts1_multigpu_fast_experiment.yaml \
-  --stage ts1_ranking_training
-
-# Inspect the bounded planning context consumed by the agent runtime.
-uv run python -c "import json; from pathlib import Path; p=Path('artifacts/discovery/ts1_run/context/context_pack.json'); d=json.loads(p.read_text()); print(d['context_pack_hash']); print(d['budget_report'])"
-
-# Run the configured Deep Agents discovery loop.
-uv run inventory-lab discover-run configs/discovery/baseline.yaml \
-  --output artifacts/discovery/ts1_run \
-  --max-candidates 10 \
-  --max-workers 1 \
-  --resume
-
-# Analyze retained candidates and append solution memory.
-uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
-  --all-evaluated \
-  --agent-workflow-config configs/discovery/deep_agents/analyze.yaml
-
-# TS2 pass-through - collect scaled-stress evidence for every TS1
-# passing NN candidate, or record artifact-backed exclusions.
-uv run inventory-lab discover-ts2-pass-through \
-  configs/discovery/baseline.yaml \
-  artifacts/discovery/ts1_run \
-  --output artifacts/discovery/ts1_run/ts2_stress
-
-# Final findings report contract and optional promotion status evidence.
-# The final report is generated from persisted artifacts and records winner,
-# no-winner, no-passer, or blocked classifications without requiring baseline
-# outperformance as a generation precondition.
-
-# Compatibility selector for downstream one-candidate review surfaces only.
-# TS2 pass-through evidence is produced by discover-ts2-pass-through above.
-DISCOVERY_FINALIST_CANDIDATE_REF=$(uv run inventory-lab discover-select-candidate \
-  artifacts/discovery/ts1_run \
-  --eligibility ts2-finalist \
-  --format candidate-ref)
-
-# Run explicit held-out promotion evidence only as optional promotion-status
-# input for the final report; promotion remains human-reviewed.
-uv run inventory-lab discover-run configs/discovery/baseline.yaml \
-  --output artifacts/discovery/ts1_run \
-  --max-candidates 10 \
-  --max-workers 1 \
-  --gate held_out_promotion \
-  --single-gate \
-  --resume
-
-# Refresh analysis and solution memory after the promotion-split evidence.
-uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
-  --all-evaluated \
-  --agent-workflow-config configs/discovery/deep_agents/analyze.yaml
-
-# Inspect the bounded analysis context consumed by the agent runtime.
-uv run python -c "import json; from pathlib import Path; p=Path('artifacts/discovery/ts1_run/analysis_evidence/analysis_evidence_pack.json'); d=json.loads(p.read_text()); print(d['evidence_pack_hash']); print(d['budget_report'])"
-
-# Select the single candidate with typed promotion-review eligibility.
-DISCOVERY_CANDIDATE_NODE_ID=$(uv run inventory-lab discover-select-candidate \
-  artifacts/discovery/ts1_run \
-  --eligibility promotion-reviewed \
-  --format id)
-
-# Build a human-review package for a promotion-evaluated candidate.
-uv run inventory-lab discover-promote \
-  artifacts/discovery/ts1_run \
-  "$DISCOVERY_CANDIDATE_NODE_ID" \
-  --agent-workflow-config configs/discovery/deep_agents/promote.yaml \
-  --allow-blocked
-
-# Generate the durable artifact-backed final report.
-uv run inventory-lab discover-final-report \
-  configs/discovery/baseline.yaml \
-  artifacts/discovery/ts1_run \
-  --output artifacts/discovery/ts1_run/final_report
+  --output-root artifacts/discovery/winner_search
 ```
+
+`discover-workflow-once` is the single-command replacement for the detailed
+README sequence. It writes the canonical preflight report before any candidate generation or evaluator work at
+`artifacts/discovery/contract_checks/ts1_contract_preflight.json`, uses the first
+active idea non-interactively unless `--idea-id` is supplied, and stops with a final
+findings report. `discover-until-winner` repeats complete attempts until one
+candidate both beats the configured TS1 `(s, S)` baseline and passes TS2
+pass-through. Use `--max-attempts` to bound the repeated search.
+
+The expanded step-by-step runbook remains in
+[`docs/discovery_operations.md`](docs/discovery_operations.md#expanded-workflow-sequence)
+for debugging, manual intervention, and repair automation. The contract
+preflight remains available as a standalone diagnostic aid only; it does not
+replace evaluator evidence, TS2 pass-through, promotion review, or final report
+evidence.
 
 ### Trainable checkpoint tier
 
-The runnable workflow includes the ranking-eligible trainable checkpoint command
+The workflow command includes the ranking-eligible trainable checkpoint stage
 because unattended discovery must be able to train and register a
 checkpoint-backed neural candidate. Use this tier description when operating the
 trainable stage directly or triaging its artifacts. The cheap `trainable_smoke`
@@ -730,10 +603,6 @@ uv run python scripts/smoke_deep_agents.py --env-file .env
 uv run python scripts/run_live_deep_agents_candidate_harness_smoke.py --env-file .env
 ```
 
-Historical NAT/OpenCode artifacts remain readable only through explicit legacy
-artifact-reader tests and `legacy_agent_artifacts.py`; the production validation
-suite no longer includes live legacy runtime smoke scripts or CLI preflights.
-
 `configs/runtime/compute.yaml` is the device contract. With `device: cuda` or
 `cuda:N`, GPU-sensitive claims require visible CUDA execution evidence. The
 normal TS1 10-NN study and ranking trainable checkpoint tier are GPU-visible
@@ -807,10 +676,9 @@ not rendered as the display command.
 Manual UI smoke evidence should be recorded only by an operator who can verify
 the actual environment: visible GPU hardware for GPU-sensitive claims plus
 `inf_key`, Deep Agents workflow configs, run traces, model telemetry, candidate
-workspace summaries, and required reviews for generated-candidate steps. Legacy
-NAT/OpenCode evidence belongs only to historical compatibility checks. When any
-external contract is missing, record the missing contract rather than simulated
-evidence.
+workspace summaries, and required reviews for generated-candidate steps. When
+any external contract is missing, record the missing contract rather than
+simulated evidence.
 
 ## Repository Map
 
@@ -878,8 +746,8 @@ For the full MLflow guide, see
 | [`docs/agent_governance.md`](docs/agent_governance.md) | Canonical repo rules for agents, simulator boundaries, validation, and discovery |
 | [`docs/math_appendix.md`](docs/math_appendix.md) | Formal MDP, tensor shapes, transition order, and cost equations |
 | [`docs/training_rules.md`](docs/training_rules.md) | RL integration, PPO scope, observations/actions, GPU rollout rules |
-| [`docs/agent_roles_and_routing.md`](docs/agent_roles_and_routing.md) | Canonical agent policy, remote model routing, Deep Agents production boundaries, and historical compatibility notes |
-| [`docs/multi-agent-architecture.md`](docs/multi-agent-architecture.md) | Deep Agents architecture, legacy compatibility appendix, diagrams, artifact schemas, and CLI/config integration |
+| [`docs/agent_roles_and_routing.md`](docs/agent_roles_and_routing.md) | Canonical agent policy, remote model routing, and Deep Agents production boundaries |
+| [`docs/multi-agent-architecture.md`](docs/multi-agent-architecture.md) | Deep Agents architecture, validation appendix, diagrams, artifact schemas, and CLI/config integration |
 | [`docs/algorithmic-discovery/discovery-subsystem.md`](docs/algorithmic-discovery/discovery-subsystem.md) | Discovery candidate APIs, evaluator artifacts, seed policy, TS1/TS2 gates, promotion |
 | [`docs/discovery_operations.md`](docs/discovery_operations.md) | Unattended discovery runs, resumes, failure triage, and promotion handoff |
 | [`docs/researcher_ui_contract.md`](docs/researcher_ui_contract.md) | Researcher cockpit contract, artifact inventory, seed redaction, UI boundaries |

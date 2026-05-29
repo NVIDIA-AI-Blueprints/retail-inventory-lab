@@ -176,7 +176,6 @@ agent_runtime:
   permissions:
     - read_artifacts
     - write_trace
-  legacy_compatibility_adapter: null
 
 ts1_readiness:
   claim_mode: representation_ranking

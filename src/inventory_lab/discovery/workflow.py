@@ -1,0 +1,590 @@
+"""High-level discovery workflow orchestration.
+
+This module sequences existing discovery commands. It does not define
+simulator, evaluator, cost, reward, KPI, seed, or promotion semantics.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal
+
+from inventory_lab.discovery.models import FinalFindingsReport
+
+DEFAULT_DISCOVERY_RUN_DIR = Path("artifacts/discovery/ts1_run")
+DEFAULT_WINNER_SEARCH_DIR = Path("artifacts/discovery/winner_search")
+DEFAULT_CONTRACT_CHECK_OUTPUT = Path(
+    "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
+)
+DEFAULT_TRAINING_EXPERIMENT = Path("configs/experiments/ts1_multigpu_fast_experiment.yaml")
+DEFAULT_SUGGEST_WORKFLOW_CONFIG = Path("configs/discovery/deep_agents/suggest.yaml")
+DEFAULT_PLAN_WORKFLOW_CONFIG = Path("configs/discovery/deep_agents/plan_candidates.yaml")
+DEFAULT_ANALYZE_WORKFLOW_CONFIG = Path("configs/discovery/deep_agents/analyze.yaml")
+DEFAULT_PROMOTE_WORKFLOW_CONFIG = Path("configs/discovery/deep_agents/promote.yaml")
+
+WorkflowStepStatus = Literal["passed", "skipped"]
+UntilWinnerStatus = Literal["winner_found", "max_attempts_exhausted"]
+
+
+@dataclass(frozen=True)
+class DiscoveryWorkflowStepResult:
+    """One executed or intentionally skipped workflow step."""
+
+    name: str
+    status: WorkflowStepStatus
+    elapsed_seconds: float
+    artifact_paths: dict[str, str] = field(default_factory=dict)
+    details: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class DiscoveryWorkflowOnceResult:
+    """Result from one full discovery workflow pass."""
+
+    run_dir: Path
+    final_report_path: Path
+    markdown_report_path: Path
+    classification: str
+    winner_candidate_ids: list[str]
+    steps: list[DiscoveryWorkflowStepResult]
+    report: FinalFindingsReport
+
+    @property
+    def winner_found(self) -> bool:
+        """Whether one candidate beat TS1 baseline and passed TS2."""
+
+        return bool(self.winner_candidate_ids)
+
+
+@dataclass(frozen=True)
+class DiscoveryUntilWinnerResult:
+    """Result from repeated workflow passes."""
+
+    status: UntilWinnerStatus
+    attempts: list[DiscoveryWorkflowOnceResult]
+    winner_candidate_ids: list[str]
+
+    @property
+    def final_attempt(self) -> DiscoveryWorkflowOnceResult:
+        """Most recent completed attempt."""
+
+        if not self.attempts:
+            raise ValueError("until-winner result has no attempts")
+        return self.attempts[-1]
+
+
+class DiscoveryWorkflowError(RuntimeError):
+    """Raised when a required workflow step fails."""
+
+    def __init__(self, step_name: str, cause: BaseException) -> None:
+        self.step_name = step_name
+        self.cause = cause
+        super().__init__(f"{step_name} failed: {cause}")
+
+
+def run_discovery_workflow_once(
+    discovery_yaml: Path,
+    *,
+    output: Path = DEFAULT_DISCOVERY_RUN_DIR,
+    contract_check_output: Path = DEFAULT_CONTRACT_CHECK_OUTPUT,
+    max_candidates: int = 10,
+    max_workers: int = 1,
+    resume: bool = True,
+    idea_budget: int = 4,
+    candidate_budget: int = 4,
+    idea_ids: Sequence[str] | None = None,
+    training_experiment: Path | None = DEFAULT_TRAINING_EXPERIMENT,
+    run_docs_check: bool = True,
+    repo_root: Path | None = None,
+    suggest_agent_workflow_config: Path | None = DEFAULT_SUGGEST_WORKFLOW_CONFIG,
+    plan_agent_workflow_config: Path | None = DEFAULT_PLAN_WORKFLOW_CONFIG,
+    analyze_agent_workflow_config: Path | None = DEFAULT_ANALYZE_WORKFLOW_CONFIG,
+    promote_agent_workflow_config: Path | None = DEFAULT_PROMOTE_WORKFLOW_CONFIG,
+) -> DiscoveryWorkflowOnceResult:
+    """Run the full documented discovery workflow once."""
+
+    run_dir = Path(output)
+    steps: list[DiscoveryWorkflowStepResult] = []
+    root = Path.cwd() if repo_root is None else Path(repo_root)
+
+    if run_docs_check:
+        _run_required_step(
+            steps,
+            "docs_check",
+            lambda: _run_discovery_docs_check(root),
+        )
+
+    _run_required_step(
+        steps,
+        "contract_preflight",
+        lambda: _run_contract_preflight(discovery_yaml, contract_check_output),
+    )
+
+    from inventory_lab.discovery.runner import run_ts2_pass_through
+    from inventory_lab.run import (
+        run_discover_analyze,
+        run_discover_baseline,
+        run_discover_evaluate,
+        run_discover_implement_candidate,
+        run_discover_plan_candidates,
+        run_discover_review,
+        run_discover_suggest,
+        run_discover_trainable_checkpoint,
+        run_discovery_promote,
+        run_discovery_runner,
+    )
+
+    _run_required_step(
+        steps,
+        "smoke_review_builtin_no_order",
+        lambda: run_discover_review(
+            discovery_yaml,
+            candidate="builtin:no_order",
+            task_packet_id="legacy_direct_evaluate",
+            output=Path("artifacts/discovery/smoke/reviews/builtin_no_order_review.json"),
+        ),
+    )
+    _run_required_step(
+        steps,
+        "smoke_evaluate_builtin_no_order",
+        lambda: run_discover_evaluate(
+            discovery_yaml,
+            candidate="builtin:no_order",
+            gate="baseline_smoke",
+            gate_execution_mode="single_gate",
+            output=Path("artifacts/discovery/smoke/evaluations/builtin_no_order"),
+        ),
+    )
+    baseline_result = _run_required_step(
+        steps,
+        "ts1_baseline",
+        lambda: run_discover_baseline(
+            discovery_yaml,
+            output=run_dir,
+            gate="ts1_search_ranking",
+            command_argv=[
+                "inventory-lab",
+                "discover-baseline",
+                str(discovery_yaml),
+                "--output",
+                str(run_dir),
+                "--gate",
+                "ts1_search_ranking",
+            ],
+        ),
+    )
+    _run_required_step(
+        steps,
+        "suggest_ideas",
+        lambda: run_discover_suggest(
+            discovery_yaml,
+            output=run_dir,
+            baseline_pack=baseline_result.baseline_pack_path,
+            idea_budget=idea_budget,
+            agent_workflow_config=suggest_agent_workflow_config,
+        ),
+    )
+    selected_idea_ids = list(idea_ids or _first_active_idea_id(run_dir))
+    plan_result = _run_required_step(
+        steps,
+        "plan_candidates",
+        lambda: run_discover_plan_candidates(
+            discovery_yaml,
+            run_dir=run_dir,
+            idea_ids=selected_idea_ids,
+            idea_budget=idea_budget,
+            candidate_budget=candidate_budget,
+            combine=True,
+            baseline_pack=baseline_result.baseline_pack_path,
+            interactive=False,
+            agent_workflow_config=plan_agent_workflow_config,
+        ),
+    )
+    if plan_result.task_packet_bundle is None:
+        raise DiscoveryWorkflowError(
+            "plan_candidates",
+            ValueError("candidate planning did not produce a task packet"),
+        )
+    _run_required_step(
+        steps,
+        "implement_candidate",
+        lambda: run_discover_implement_candidate(
+            discovery_yaml,
+            run_dir=run_dir,
+            task_packet=plan_result.task_packet_bundle.task_packet_path.name,
+            gate="ts1_search_ranking",
+        ),
+    )
+    _run_required_step(
+        steps,
+        "trainable_checkpoint",
+        lambda: run_discover_trainable_checkpoint(
+            discovery_yaml,
+            run_dir=run_dir,
+            training_experiment=training_experiment,
+            stage="ts1_ranking_training",
+        ),
+    )
+    _run_required_step(
+        steps,
+        "run_ts1_discovery",
+        lambda: run_discovery_runner(
+            discovery_yaml,
+            output=run_dir,
+            max_candidates=max_candidates,
+            max_workers=max_workers,
+            resume=resume,
+        ),
+    )
+    _run_required_step(
+        steps,
+        "analyze_ts1",
+        lambda: run_discover_analyze(
+            run_dir,
+            all_evaluated=True,
+            agent_workflow_config=analyze_agent_workflow_config,
+        ),
+    )
+    _run_required_step(
+        steps,
+        "ts2_pass_through",
+        lambda: run_ts2_pass_through(
+            discovery_yaml,
+            run_dir=run_dir,
+            output=run_dir / "ts2_stress",
+        ),
+    )
+
+    ts2_finalist_id = _run_optional_selection_step(steps, "select_ts2_finalist", run_dir)
+    if ts2_finalist_id is not None:
+        _run_required_step(
+            steps,
+            "held_out_promotion_evidence",
+            lambda: run_discovery_runner(
+                discovery_yaml,
+                output=run_dir,
+                max_candidates=max_candidates,
+                max_workers=max_workers,
+                gate="held_out_promotion",
+                gate_execution_mode="single_gate",
+                resume=True,
+            ),
+        )
+        _run_required_step(
+            steps,
+            "analyze_promotion_evidence",
+            lambda: run_discover_analyze(
+                run_dir,
+                all_evaluated=True,
+                agent_workflow_config=analyze_agent_workflow_config,
+            ),
+        )
+        promotion_candidate_id = _run_optional_selection_step(
+            steps,
+            "select_promotion_reviewed_candidate",
+            run_dir,
+            promotion_reviewed=True,
+        )
+        if promotion_candidate_id is not None:
+            _run_required_step(
+                steps,
+                "promotion_package",
+                lambda: run_discovery_promote(
+                    run_dir,
+                    candidate_node_id=promotion_candidate_id,
+                    agent_workflow_config=promote_agent_workflow_config,
+                ),
+            )
+
+    from inventory_lab.run import run_discover_final_report
+
+    final_report_result = _run_required_step(
+        steps,
+        "final_report",
+        lambda: run_discover_final_report(
+            discovery_yaml,
+            run_dir,
+            output=run_dir / "final_report",
+        ),
+    )
+    winner_candidate_ids = ts1_ts2_winner_candidate_ids(final_report_result.report)
+    return DiscoveryWorkflowOnceResult(
+        run_dir=run_dir,
+        final_report_path=final_report_result.report_path,
+        markdown_report_path=final_report_result.markdown_path,
+        classification=final_report_result.report.classification,
+        winner_candidate_ids=winner_candidate_ids,
+        steps=steps,
+        report=final_report_result.report,
+    )
+
+
+def run_discovery_until_winner(
+    discovery_yaml: Path,
+    *,
+    output_root: Path = DEFAULT_WINNER_SEARCH_DIR,
+    max_attempts: int | None = None,
+    **workflow_kwargs: Any,
+) -> DiscoveryUntilWinnerResult:
+    """Run full workflow attempts until a TS1+TS2 baseline winner is found."""
+
+    if max_attempts is not None and max_attempts <= 0:
+        raise ValueError("max_attempts must be positive when provided")
+    attempts: list[DiscoveryWorkflowOnceResult] = []
+    attempt_index = 1
+    while max_attempts is None or attempt_index <= max_attempts:
+        attempt_output = Path(output_root) / f"attempt_{attempt_index:03d}"
+        result = run_discovery_workflow_once(
+            discovery_yaml,
+            output=attempt_output,
+            **workflow_kwargs,
+        )
+        attempts.append(result)
+        if result.winner_found:
+            return DiscoveryUntilWinnerResult(
+                status="winner_found",
+                attempts=attempts,
+                winner_candidate_ids=result.winner_candidate_ids,
+            )
+        if result.classification in {"blocked_environment", "blocked_artifact_contract"}:
+            raise DiscoveryWorkflowError(
+                f"attempt_{attempt_index:03d}",
+                RuntimeError(
+                    "workflow produced blocked final report classification "
+                    f"{result.classification}"
+                ),
+            )
+        attempt_index += 1
+    return DiscoveryUntilWinnerResult(
+        status="max_attempts_exhausted",
+        attempts=attempts,
+        winner_candidate_ids=[],
+    )
+
+
+def ts1_ts2_winner_candidate_ids(report: FinalFindingsReport) -> list[str]:
+    """Return candidates that beat configured TS1 baseline and passed TS2."""
+
+    winners: list[str] = []
+    for candidate in report.candidates:
+        if (
+            candidate.ts1_status.get("status") == "passed"
+            and candidate.ts1_status.get("scenario") == "test_structure_1"
+            and candidate.beat_configured_ss
+            and candidate.ts2_status.get("status") == "passed"
+        ):
+            winners.append(candidate.node_id)
+    return winners
+
+
+def _run_required_step(
+    steps: list[DiscoveryWorkflowStepResult],
+    name: str,
+    fn: Any,
+) -> Any:
+    start = time.perf_counter()
+    try:
+        result = fn()
+    except Exception as exc:
+        raise DiscoveryWorkflowError(name, exc) from exc
+    _assert_required_result_succeeded(name, result)
+    steps.append(
+        DiscoveryWorkflowStepResult(
+            name=name,
+            status="passed",
+            elapsed_seconds=time.perf_counter() - start,
+            artifact_paths=_artifact_paths_for_result(result),
+            details=_details_for_result(result),
+        )
+    )
+    return result
+
+
+def _assert_required_result_succeeded(name: str, result: Any) -> None:
+    score = getattr(result, "score", None)
+    if score is not None and getattr(score, "status", None) != "passed":
+        raise RuntimeError(
+            f"{name} score status was {getattr(score, 'status', None)}: "
+            f"{getattr(score, 'failure_category', None)} {getattr(score, 'failure_reason', None)}"
+        )
+    review_record = getattr(result, "review_record", None)
+    if review_record is not None and getattr(review_record, "review_status", None) != "accepted":
+        raise RuntimeError(
+            f"{name} review status was {getattr(review_record, 'review_status', None)}"
+        )
+    harness_result = getattr(result, "candidate_harness_result", None)
+    if (
+        harness_result is not None
+        and getattr(harness_result.run_record, "status", None) != "succeeded"
+    ):
+        raise RuntimeError(
+            f"{name} candidate harness status was "
+            f"{getattr(harness_result.run_record, 'status', None)}: "
+            f"{getattr(harness_result.run_record, 'failure_category', None)} "
+            f"{getattr(harness_result.run_record, 'failure_reason', None)}"
+        )
+    nested_review = getattr(result, "review_result", None)
+    if nested_review is not None:
+        nested_record = getattr(nested_review, "review_record", None)
+        if (
+            nested_record is not None
+            and getattr(nested_record, "review_status", None) != "accepted"
+        ):
+            raise RuntimeError(
+                f"{name} review status was {getattr(nested_record, 'review_status', None)}"
+            )
+    nested_evaluation = getattr(result, "evaluation_result", None)
+    if nested_evaluation is not None:
+        nested_score = getattr(nested_evaluation, "score", None)
+        if nested_score is not None and getattr(nested_score, "status", None) != "passed":
+            raise RuntimeError(
+                f"{name} evaluation status was {getattr(nested_score, 'status', None)}: "
+                f"{getattr(nested_score, 'failure_category', None)} "
+                f"{getattr(nested_score, 'failure_reason', None)}"
+            )
+
+
+def _run_optional_selection_step(
+    steps: list[DiscoveryWorkflowStepResult],
+    name: str,
+    run_dir: Path,
+    *,
+    promotion_reviewed: bool = False,
+) -> str | None:
+    from inventory_lab.discovery.selector import (
+        PromotionEligibilitySelectionError,
+        select_promotion_review_candidate,
+        select_ts2_finalist_candidate,
+    )
+
+    start = time.perf_counter()
+    try:
+        result = (
+            select_promotion_review_candidate(run_dir)
+            if promotion_reviewed
+            else select_ts2_finalist_candidate(run_dir)
+        )
+    except PromotionEligibilitySelectionError as exc:
+        steps.append(
+            DiscoveryWorkflowStepResult(
+                name=name,
+                status="skipped",
+                elapsed_seconds=time.perf_counter() - start,
+                details={"reason": str(exc)},
+            )
+        )
+        return None
+    selected_candidate_id = result.selected_candidate_id
+    steps.append(
+        DiscoveryWorkflowStepResult(
+            name=name,
+            status="passed",
+            elapsed_seconds=time.perf_counter() - start,
+            details={"selected_candidate_id": selected_candidate_id},
+        )
+    )
+    return selected_candidate_id
+
+
+def _run_discovery_docs_check(repo_root: Path) -> dict[str, str]:
+    script = repo_root / "scripts" / "check_discovery_docs.py"
+    if not script.exists():
+        raise FileNotFoundError(f"discovery docs check script not found: {script}")
+    completed = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=repo_root,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode != 0:
+        output = (completed.stdout + "\n" + completed.stderr).strip()
+        raise RuntimeError(output or f"{script} exited {completed.returncode}")
+    return {"stdout": completed.stdout.strip()}
+
+
+def _run_contract_preflight(discovery_yaml: Path, output: Path) -> Any:
+    from inventory_lab.discovery.contract_check import (
+        report_exit_code,
+        report_to_human,
+        report_to_json,
+        run_discovery_contract_check,
+    )
+
+    report = run_discovery_contract_check(discovery_yaml)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(report_to_json(report) + "\n", encoding="utf-8")
+    exit_code = report_exit_code(report)
+    if exit_code != 0:
+        raise RuntimeError(report_to_human(report))
+    return report
+
+
+def _first_active_idea_id(run_dir: Path) -> list[str]:
+    from inventory_lab.discovery.ideas import IdeaCatalog
+
+    ideas = IdeaCatalog(run_dir).active_selection(max_items=1).ideas
+    if not ideas:
+        raise ValueError(f"no active ideas found in live index under {run_dir / 'ideas'}")
+    return [ideas[0].idea_id]
+
+
+def _artifact_paths_for_result(result: Any) -> dict[str, str]:
+    paths: dict[str, str] = {}
+    for name in (
+        "baseline_pack_path",
+        "score_path",
+        "review_path",
+        "index_path",
+        "selector_decision_path",
+        "context_pack_path",
+        "handoff_path",
+        "workflow_record_path",
+        "summary_path",
+        "manifest_path",
+        "analysis_evidence_pack_path",
+        "review_artifact_path",
+        "pr_body_path",
+        "report_path",
+        "markdown_path",
+    ):
+        value = getattr(result, name, None)
+        if value is not None:
+            paths[name] = str(value)
+    return paths
+
+
+def _details_for_result(result: Any) -> dict[str, Any]:
+    details: dict[str, Any] = {}
+    if hasattr(result, "status"):
+        details["status"] = str(result.status)
+    if hasattr(result, "classification"):
+        details["classification"] = str(result.classification)
+    score = getattr(result, "score", None)
+    if score is not None and hasattr(score, "status"):
+        details["score_status"] = str(score.status)
+    review_record = getattr(result, "review_record", None)
+    if review_record is not None and hasattr(review_record, "review_status"):
+        details["review_status"] = str(review_record.review_status)
+    if hasattr(result, "report"):
+        details["classification"] = str(result.report.classification)
+    return details
+
+
+__all__ = [
+    "DEFAULT_CONTRACT_CHECK_OUTPUT",
+    "DEFAULT_DISCOVERY_RUN_DIR",
+    "DEFAULT_WINNER_SEARCH_DIR",
+    "DiscoveryUntilWinnerResult",
+    "DiscoveryWorkflowError",
+    "DiscoveryWorkflowOnceResult",
+    "DiscoveryWorkflowStepResult",
+    "run_discovery_until_winner",
+    "run_discovery_workflow_once",
+    "ts1_ts2_winner_candidate_ids",
+]

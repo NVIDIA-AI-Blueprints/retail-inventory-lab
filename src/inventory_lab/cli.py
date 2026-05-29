@@ -23,6 +23,8 @@ Commands
 - ``inventory-lab discover-select-candidate <run-dir>``
 - ``inventory-lab discover-promote <run-dir> <candidate-node-id>``
 - ``inventory-lab discover-final-report <discovery.yaml> <run-dir>``
+- ``inventory-lab discover-workflow-once <discovery.yaml>``
+- ``inventory-lab discover-until-winner <discovery.yaml>``
 - ``inventory-lab artifact-browser [artifact-root] [--port PORT]``
 - ``inventory-lab dashboard <results-dir> [--port PORT]``
 - ``inventory-lab sweep <sweep.yaml>`` (stub)
@@ -162,6 +164,80 @@ FinalReportOutputOpt = Annotated[
         "-o",
         help="Output directory for final_findings_report.json and final_findings_report.md.",
         file_okay=False,
+    ),
+]
+WorkflowOutputOpt = Annotated[
+    Path,
+    typer.Option(
+        "--output",
+        "-o",
+        help="Discovery run directory for the full workflow attempt.",
+        file_okay=False,
+    ),
+]
+WorkflowOutputRootOpt = Annotated[
+    Path,
+    typer.Option(
+        "--output-root",
+        "-o",
+        help="Root directory for repeated full-workflow attempts.",
+        file_okay=False,
+    ),
+]
+WorkflowContractCheckOutputOpt = Annotated[
+    Path,
+    typer.Option(
+        "--contract-check-output",
+        help="Path for the workflow contract preflight JSON report.",
+        dir_okay=False,
+    ),
+]
+WorkflowMaxCandidatesOpt = Annotated[
+    int,
+    typer.Option(
+        "--max-candidates",
+        help="Completed TS1 neural-network candidate target for each full workflow attempt.",
+    ),
+]
+WorkflowMaxWorkersOpt = Annotated[
+    int,
+    typer.Option("--max-workers", help="Local evaluator workers for workflow runner steps."),
+]
+WorkflowIdeaIdOpt = Annotated[
+    list[str] | None,
+    typer.Option(
+        "--idea-id",
+        help=(
+            "Specific idea ID to plan; repeatable. Defaults to the first active idea "
+            "from the generated idea catalog."
+        ),
+    ),
+]
+WorkflowTrainingExperimentOpt = Annotated[
+    Path | None,
+    typer.Option(
+        "--training-experiment",
+        help="Training experiment YAML for the ranking trainable-checkpoint stage.",
+        exists=True,
+        readable=True,
+    ),
+]
+WorkflowDocsCheckOpt = Annotated[
+    bool,
+    typer.Option(
+        "--docs-check/--skip-docs-check",
+        help="Run scripts/check_discovery_docs.py before live workflow work.",
+    ),
+]
+WorkflowResumeOpt = Annotated[
+    bool,
+    typer.Option("--resume/--no-resume", help="Resume runner state in the workflow run dir."),
+]
+WorkflowMaxAttemptsOpt = Annotated[
+    int | None,
+    typer.Option(
+        "--max-attempts",
+        help="Optional cap for discover-until-winner attempts; omit to run until a winner.",
     ),
 ]
 ContractCheckRunDirOpt = Annotated[
@@ -1446,6 +1522,127 @@ def discover_final_report(
             )
     except Exception as exc:
         _exit_with_error("[red]Final findings report failed:[/red]", exc, verbose=verbose)
+
+
+@app.command("discover-workflow-once")
+def discover_workflow_once(
+    discovery_yaml: DiscoveryArg,
+    output: WorkflowOutputOpt = Path("artifacts/discovery/ts1_run"),
+    contract_check_output: WorkflowContractCheckOutputOpt = Path(
+        "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
+    ),
+    max_candidates: WorkflowMaxCandidatesOpt = 10,
+    max_workers: WorkflowMaxWorkersOpt = 1,
+    idea_id: WorkflowIdeaIdOpt = None,
+    training_experiment: WorkflowTrainingExperimentOpt = Path(
+        "configs/experiments/ts1_multigpu_fast_experiment.yaml"
+    ),
+    run_docs_check: WorkflowDocsCheckOpt = True,
+    resume: WorkflowResumeOpt = True,
+    verbose: VerboseOpt = False,
+) -> None:
+    """Run the full discovery workflow once and generate the final report."""
+    _setup_logging(verbose)
+    from inventory_lab.discovery.workflow import DiscoveryWorkflowError
+    from inventory_lab.run import run_discovery_workflow_once
+
+    try:
+        result = run_discovery_workflow_once(
+            discovery_yaml,
+            output=output,
+            contract_check_output=contract_check_output,
+            max_candidates=max_candidates,
+            max_workers=max_workers,
+            idea_ids=idea_id,
+            training_experiment=training_experiment,
+            run_docs_check=run_docs_check,
+            resume=resume,
+        )
+        _print_workflow_once_result(result)
+    except DiscoveryWorkflowError as exc:
+        _exit_with_error(
+            f"[red]Discovery workflow failed at {exc.step_name}:[/red]",
+            exc.cause if isinstance(exc.cause, Exception) else exc,
+            verbose=verbose,
+        )
+    except Exception as exc:
+        _exit_with_error("[red]Discovery workflow failed:[/red]", exc, verbose=verbose)
+
+
+@app.command("discover-until-winner")
+def discover_until_winner(
+    discovery_yaml: DiscoveryArg,
+    output_root: WorkflowOutputRootOpt = Path("artifacts/discovery/winner_search"),
+    contract_check_output: WorkflowContractCheckOutputOpt = Path(
+        "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
+    ),
+    max_attempts: WorkflowMaxAttemptsOpt = None,
+    max_candidates: WorkflowMaxCandidatesOpt = 10,
+    max_workers: WorkflowMaxWorkersOpt = 1,
+    idea_id: WorkflowIdeaIdOpt = None,
+    training_experiment: WorkflowTrainingExperimentOpt = Path(
+        "configs/experiments/ts1_multigpu_fast_experiment.yaml"
+    ),
+    run_docs_check: WorkflowDocsCheckOpt = True,
+    resume: WorkflowResumeOpt = True,
+    verbose: VerboseOpt = False,
+) -> None:
+    """Run full discovery workflow attempts until a TS1+TS2 baseline winner exists."""
+    _setup_logging(verbose)
+    from inventory_lab.discovery.workflow import DiscoveryWorkflowError
+    from inventory_lab.run import run_discovery_until_winner
+
+    try:
+        result = run_discovery_until_winner(
+            discovery_yaml,
+            output_root=output_root,
+            max_attempts=max_attempts,
+            contract_check_output=contract_check_output,
+            max_candidates=max_candidates,
+            max_workers=max_workers,
+            idea_ids=idea_id,
+            training_experiment=training_experiment,
+            run_docs_check=run_docs_check,
+            resume=resume,
+        )
+        final_attempt = result.final_attempt
+        _print_workflow_once_result(final_attempt)
+        if result.status == "winner_found":
+            console.print(
+                "[green]TS1+TS2 baseline winner found:[/green] "
+                f"{', '.join(result.winner_candidate_ids)}"
+            )
+            console.print(f"Attempts: {len(result.attempts)}")
+            return
+        console.print(
+            "[yellow]No TS1+TS2 baseline winner found before max attempts.[/yellow]"
+        )
+        console.print(f"Attempts: {len(result.attempts)}")
+        raise typer.Exit(code=1)
+    except typer.Exit:
+        raise
+    except DiscoveryWorkflowError as exc:
+        _exit_with_error(
+            f"[red]Discovery winner loop failed at {exc.step_name}:[/red]",
+            exc.cause if isinstance(exc.cause, Exception) else exc,
+            verbose=verbose,
+        )
+    except Exception as exc:
+        _exit_with_error("[red]Discovery winner loop failed:[/red]", exc, verbose=verbose)
+
+
+def _print_workflow_once_result(result: object) -> None:
+    console.print(f"[green]Final findings report written:[/green] {result.final_report_path}")
+    console.print(f"Markdown report: {result.markdown_report_path}")
+    console.print(f"Classification: {result.classification}")
+    if result.winner_found:
+        console.print(
+            "[green]TS1+TS2 baseline winner candidates:[/green] "
+            f"{', '.join(result.winner_candidate_ids)}"
+        )
+    else:
+        console.print("[yellow]No candidate beat the TS1 baseline and passed TS2.[/yellow]")
+    console.print(f"Workflow steps: {len(result.steps)}")
 
 
 # ---------------------------------------------------------------------------

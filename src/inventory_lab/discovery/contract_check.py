@@ -44,7 +44,6 @@ from .candidate_workspace_contract import (
     task_packet_expected_outputs,
 )
 from .constants import (
-    FINAL_REPORT_DIR,
     RUNTIME_HOT_PATH_BUDGET_SOURCE,
     RUNTIME_HOT_PATH_CONTRACT_FIELD,
     RUNTIME_HOT_PATH_CONTRACT_NAME,
@@ -174,90 +173,14 @@ _PLANNING_ARTIFACT_FORBIDDEN_MARKERS = (
 
 _REQUIRED_README_COMMANDS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
-        "README_WORKFLOW_DOC_CHECK_MISSING",
-        "uv run python scripts/check_discovery_docs.py",
-        ("uv run python scripts/check_discovery_docs.py",),
+        "README_WORKFLOW_ONCE_MISSING",
+        "discover-workflow-once command",
+        ("uv run inventory-lab discover-workflow-once", "configs/discovery/baseline.yaml"),
     ),
     (
-        "README_WORKFLOW_REVIEW_MISSING",
-        "discover-review smoke command",
-        ("uv run inventory-lab discover-review", "builtin:no_order"),
-    ),
-    (
-        "README_WORKFLOW_SMOKE_EVALUATE_MISSING",
-        "discover-evaluate baseline_smoke command",
-        ("uv run inventory-lab discover-evaluate", "--gate baseline_smoke", "--single-gate"),
-    ),
-    (
-        "README_WORKFLOW_TS1_BASELINE_MISSING",
-        "discover-baseline ts1_search_ranking command",
-        ("uv run inventory-lab discover-baseline", "--gate ts1_search_ranking"),
-    ),
-    (
-        "README_WORKFLOW_SUGGEST_MISSING",
-        "discover-suggest command",
-        ("uv run inventory-lab discover-suggest",),
-    ),
-    (
-        "README_WORKFLOW_PLAN_MISSING",
-        "discover-plan-candidates command",
-        ("uv run inventory-lab discover-plan-candidates", "--interactive"),
-    ),
-    (
-        "README_WORKFLOW_IMPLEMENT_MISSING",
-        "discover-implement-candidate command",
-        ("uv run inventory-lab discover-implement-candidate", "--task-packet"),
-    ),
-    (
-        "README_WORKFLOW_TRAINABLE_MISSING",
-        "discover-trainable-checkpoint ranking command",
-        ("uv run inventory-lab discover-trainable-checkpoint", "--stage ts1_ranking_training"),
-    ),
-    (
-        "README_WORKFLOW_CONTEXT_INSPECTION_MISSING",
-        "context pack inspection command",
-        ("uv run python -c", "context/context_pack.json", "context_pack_hash"),
-    ),
-    (
-        "README_WORKFLOW_DISCOVER_RUN_MISSING",
-        "discover-run 10-NN command",
-        ("uv run inventory-lab discover-run", "--max-candidates 10", "--resume"),
-    ),
-    (
-        "README_WORKFLOW_ANALYZE_MISSING",
-        "discover-analyze command",
-        ("uv run inventory-lab discover-analyze", "--all-evaluated"),
-    ),
-    (
-        "README_WORKFLOW_TS2_PASS_THROUGH_MISSING",
-        "discover-ts2-pass-through command",
-        (
-            "uv run inventory-lab discover-ts2-pass-through",
-            f"--output artifacts/discovery/ts1_run/{TS2_PASS_THROUGH_OUTPUT_DIR}",
-        ),
-    ),
-    (
-        "README_WORKFLOW_PROMOTION_RUN_MISSING",
-        "held_out_promotion discover-run command",
-        ("uv run inventory-lab discover-run", "--gate held_out_promotion", "--single-gate"),
-    ),
-    (
-        "README_WORKFLOW_ANALYSIS_CONTEXT_INSPECTION_MISSING",
-        "analysis evidence inspection command",
-        ("uv run python -c", "analysis_evidence/analysis_evidence_pack.json"),
-    ),
-    (
-        "README_WORKFLOW_PROMOTE_MISSING",
-        "discover-promote command",
-        ("uv run inventory-lab discover-promote", "--allow-blocked"),
-    ),
-    (
-        "README_WORKFLOW_FINAL_REPORT_MISSING",
-        "discover-final-report command",
-        (
-            "uv run inventory-lab discover-final-report",
-            f"--output artifacts/discovery/ts1_run/{FINAL_REPORT_DIR}",
-        ),
+        "README_WORKFLOW_UNTIL_WINNER_MISSING",
+        "discover-until-winner command",
+        ("uv run inventory-lab discover-until-winner", "configs/discovery/baseline.yaml"),
     ),
 )
 
@@ -637,10 +560,6 @@ def _check_raw_agent_runtime_config(
             "agent_runtime.workflow.trace_dir": (
                 workflow.get("trace_dir"),
                 "deep_agents/traces",
-            ),
-            "agent_runtime.legacy_compatibility_adapter": (
-                agent_runtime.get("legacy_compatibility_adapter"),
-                None,
             ),
         }
         for field, (actual, expected) in expected_pairs.items():
@@ -1422,11 +1341,7 @@ def _check_readme_workflow(
         for command in commands
         if (match := _ALLOWED_ASSIGNMENT_RE.fullmatch(command)) is not None
     }
-    if assignments != {
-        "DISCOVERY_TASK_PACKET",
-        "DISCOVERY_FINALIST_CANDIDATE_REF",
-        "DISCOVERY_CANDIDATE_NODE_ID",
-    }:
+    if assignments:
         diagnostics.append(
             _diagnostic(
                 code="README_WORKFLOW_ASSIGNMENT_DRIFT",
@@ -1438,8 +1353,8 @@ def _check_readme_workflow(
                 owning_contract="README.md ### Runnable discovery workflow",
                 path_or_command="README.md durable assignments",
                 hint=(
-                    "Keep exactly the approved durable assignment commands for "
-                    "task packet, TS2 finalist ref, and promotion node id."
+                    "The README runnable workflow should use the single workflow "
+                    "commands rather than shell assignments."
                 ),
             )
         )
@@ -1551,6 +1466,8 @@ def _check_static_source_contracts(
             "discover-contract-check",
             "discover-ts2-pass-through",
             "discover-final-report",
+            "discover-workflow-once",
+            "discover-until-winner",
         ):
             if f'@app.command("{command_name}")' not in cli_text:
                 diagnostics.append(

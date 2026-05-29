@@ -47,6 +47,52 @@ Use the smallest tier that answers the operational question.
 | TS2 pass-through | Explicit TS2 stress runs after TS1. | Every TS1-passing NN candidate receives TS2 evidence or a typed artifact-backed exclusion. | `discover-ts2-pass-through` requests TS2 explicitly and must not leak hidden promotion seeds or hidden stress details. |
 | Final report and promotion review | Artifact-bound report generation first; optional long-running held-out evaluation for promotion review. | Winner, no-winner, no-TS1-passer, and no-TS2-passer report outcomes; one selected promotion-reviewed candidate only when promotion packaging is attempted. | Hidden held-out summaries only, deterministic package, explicit human review. |
 
+## Expanded Workflow Sequence
+
+`discover-workflow-once` is the operator entry point for one full live attempt:
+
+```bash
+uv run inventory-lab discover-workflow-once \
+  configs/discovery/baseline.yaml \
+  --output artifacts/discovery/ts1_run
+```
+
+It executes the same sequence that used to be hand-driven from the README:
+
+1. `scripts/check_discovery_docs.py`
+2. `discover-contract-check` writing
+   `artifacts/discovery/contract_checks/ts1_contract_preflight.json`
+3. `discover-review` and `discover-evaluate --gate baseline_smoke --single-gate`
+   for `builtin:no_order`
+4. `discover-baseline --gate ts1_search_ranking`
+5. `discover-suggest`
+6. non-interactive `discover-plan-candidates` using the first active idea unless
+   explicit `--idea-id` values are supplied
+7. `discover-implement-candidate --gate ts1_search_ranking`
+8. `discover-trainable-checkpoint --stage ts1_ranking_training`
+9. `discover-run --max-candidates 10 --max-workers 1 --resume`
+10. `discover-analyze --all-evaluated`
+11. `discover-ts2-pass-through`
+12. optional `discover-run --gate held_out_promotion --single-gate --resume`,
+    analysis refresh, `discover-select-candidate`, and
+    `discover-promote --allow-blocked` when the resolver finds an eligible
+    promotion-reviewed candidate
+13. `discover-final-report --output <run-dir>/final_report`
+
+`discover-until-winner` repeats full attempts under numbered attempt
+directories until a candidate both beats the configured TS1 `(s, S)` baseline
+and passes TS2 pass-through:
+
+```bash
+uv run inventory-lab discover-until-winner \
+  configs/discovery/baseline.yaml \
+  --output-root artifacts/discovery/winner_search
+```
+
+Use `--max-attempts` when the repeated live search needs an explicit operator
+budget. A blocked final report classification stops the repeated search instead
+of masking an artifact-contract or environment problem.
+
 ## Discovery Loop Console Operations
 
 Open the launch-capable console through the artifact browser:
@@ -96,8 +142,7 @@ The resolver checks the current run directory before launch:
   by the UI.
 - Candidate implementation requires a selected task packet plus configured Deep
   Agents runtime, model credentials, local trace contract, and candidate-harness
-  workspace-summary prerequisites. Historical NAT/OpenCode prerequisites are
-  compatibility-only replay checks.
+  workspace-summary prerequisites.
 - TS2 and final-report cards require candidate-store, score, experiment-tree,
   analysis, solution-memory, TS2 result or exclusion evidence, and promotion
   evidence only when promotion packaging is attempted.
@@ -110,8 +155,7 @@ Agent-runtime and candidate-harness cards fail closed before spawn when required
 credentials, `inf_key`, Deep Agents runtime packages, workflow configs, trace
 expectations, output summaries, or required review artifacts are missing.
 LangGraph config and Agent Protocol metadata are recorded when applicable but do
-not hard-block the local synchronous Deep Agents launches. NAT/OpenCode-backed
-cards are legacy compatibility instances of the same rule. The console does not
+not hard-block the local synchronous Deep Agents launches. The console does not
 replace missing runtime or harness execution with native fallback artifacts.
 
 Optional CLI controls preserve config defaults. Leave controls blank to omit
@@ -301,10 +345,9 @@ Manual UI smoke evidence may be recorded only with the actual environment
 labels and contracts present. For configured-agent-runtime evidence, verify
 credentials, `inf_key`, Deep Agents workflow configs, succeeded local
 `AgentTraceRecord` artifacts, model telemetry, candidate-harness summaries, and
-required reviews. Legacy NAT/OpenCode evidence also requires OpenCode and the
-legacy trace/output contracts. For GPU-sensitive evidence, verify visible GPU
-hardware. If any required external contract is unavailable, record the missing
-contract and do not synthesize evidence.
+required reviews. For GPU-sensitive evidence, verify visible GPU hardware. If
+any required external contract is unavailable, record the missing contract and
+do not synthesize evidence.
 
 ### Discovery Smoke
 
@@ -450,16 +493,11 @@ uv run python scripts/smoke_deep_agents.py --env-file .env
 uv run python scripts/run_live_deep_agents_candidate_harness_smoke.py --env-file .env
 ```
 
-Historical NAT/OpenCode artifacts remain readable only through explicit legacy
-artifact-reader tests and `legacy_agent_artifacts.py`; production operator
-validation no longer includes live legacy runtime smoke scripts or CLI
-preflights.
-
 Do not print `.env`, `inf_key`, bearer tokens, or provider responses that may
 contain secrets. The Deep Agents model smoke command reports model availability
 without exposing credential values. If the configured Deep Agents runtime is
 missing, a model credential is absent, the candidate harness is blocked, auth is incomplete, CUDA is hidden
-while `compute.yaml` requests CUDA, legacy model probes fail, or the operator
+while `compute.yaml` requests CUDA, model probes fail, or the operator
 cannot reserve the expected multi-hour runtime, record `blocked_environment`
 with the missing contract name instead of fabricating native fallback artifacts.
 

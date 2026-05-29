@@ -1,6 +1,6 @@
 ---
 name: candidate-mechanism-reviewer
-description: Review a discovery candidate for semantic equivalence between the selected idea, task packet, metadata, source code, review record, and evaluator handoff. Use before evaluating or promoting OpenCode-authored candidates.
+description: Review a discovery candidate for semantic equivalence between the selected idea, task packet, metadata, source code, review record, and evaluator handoff. Use before evaluating or promoting Deep Agents-authored candidates.
 ---
 
 # Candidate Mechanism Reviewer
@@ -23,7 +23,7 @@ Read the smallest artifact set that proves the chain:
 - task packet from `task_packets/`
 - prompt from `prompts/`
 - candidate source and `candidate_metadata.json`
-- OpenCode run/output summary when present
+- Candidate-harness run/output summary when present
 - review record when present
 - score/candidate record when present
 
@@ -35,7 +35,7 @@ Read the smallest artifact set that proves the chain:
 
 2. Verify implementation mechanism:
    - smoke labels use only smoke mechanisms
-   - neural labels use `opencode_candidate`, `trainable_module`, or
+   - neural labels use `candidate_harness`, `trainable_module`, or
      `trained_checkpoint`
    - trainable/checkpoint candidates cite the required training/checkpoint
      evidence

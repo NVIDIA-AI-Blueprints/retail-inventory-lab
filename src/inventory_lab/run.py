@@ -1253,6 +1253,26 @@ def run_discover_final_report(
     )
 
 
+def run_discovery_workflow_once(
+    discovery_yaml: Path,
+    **kwargs: Any,
+) -> Any:
+    """Run the full discovery workflow once, ending in the final findings report."""
+    from inventory_lab.discovery.workflow import run_discovery_workflow_once as _run
+
+    return _run(Path(discovery_yaml), **kwargs)
+
+
+def run_discovery_until_winner(
+    discovery_yaml: Path,
+    **kwargs: Any,
+) -> Any:
+    """Run full discovery workflow attempts until a TS1+TS2 winner is found."""
+    from inventory_lab.discovery.workflow import run_discovery_until_winner as _run
+
+    return _run(Path(discovery_yaml), **kwargs)
+
+
 def run_discover_human_decision(
     run_dir: Path,
     *,

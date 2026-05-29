@@ -61,6 +61,8 @@ class TestCLIHelp:
             "discover-human-decision",
             "discover-select-candidate",
             "discover-promote",
+            "discover-workflow-once",
+            "discover-until-winner",
             "artifact-browser",
             "dashboard",
             "sweep",
@@ -282,6 +284,109 @@ class TestCLIHelp:
         assert result.exit_code != 0
         assert "accepted" in result.output
         assert "rejected" in result.output
+
+    def test_discover_workflow_once_help(self) -> None:
+        result = runner.invoke(app, ["discover-workflow-once", "--help"])
+        assert result.exit_code == 0
+        assert "max-candidates" in result.stdout.lower()
+        assert "contract-check-output" in result.stdout.lower()
+        assert "skip-docs-check" in result.stdout.lower()
+
+    def test_discover_until_winner_help(self) -> None:
+        result = runner.invoke(app, ["discover-until-winner", "--help"])
+        assert result.exit_code == 0
+        assert "output-root" in result.stdout.lower()
+        assert "max-attempts" in result.stdout.lower()
+
+    def test_discover_workflow_once_calls_runner(self, tmp_path: Path) -> None:
+        workflow_result = SimpleNamespace(
+            final_report_path=tmp_path / "run" / "final_report" / "final_findings_report.json",
+            markdown_report_path=tmp_path / "run" / "final_report" / "final_findings_report.md",
+            classification="completed_no_winner",
+            winner_found=False,
+            winner_candidate_ids=[],
+            steps=[],
+        )
+        with patch(
+            "inventory_lab.run.run_discovery_workflow_once",
+            return_value=workflow_result,
+        ) as mock_run:
+            result = runner.invoke(
+                app,
+                [
+                    "discover-workflow-once",
+                    str(DISCOVERY_YAML),
+                    "--output",
+                    str(tmp_path / "run"),
+                    "--max-candidates",
+                    "3",
+                    "--max-workers",
+                    "2",
+                    "--idea-id",
+                    "idea_001",
+                    "--skip-docs-check",
+                    "--no-resume",
+                ],
+            )
+
+        assert result.exit_code == 0
+        assert mock_run.called
+        assert Path(mock_run.call_args.args[0]) == DISCOVERY_YAML
+        assert mock_run.call_args.kwargs["output"] == tmp_path / "run"
+        assert mock_run.call_args.kwargs["max_candidates"] == 3
+        assert mock_run.call_args.kwargs["max_workers"] == 2
+        assert mock_run.call_args.kwargs["idea_ids"] == ["idea_001"]
+        assert mock_run.call_args.kwargs["run_docs_check"] is False
+        assert mock_run.call_args.kwargs["resume"] is False
+        assert "No candidate beat" in result.stdout
+
+    def test_discover_until_winner_returns_nonzero_when_bounded_without_winner(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        workflow_result = SimpleNamespace(
+            status="max_attempts_exhausted",
+            attempts=[
+                SimpleNamespace(
+                    final_report_path=tmp_path
+                    / "attempt_001"
+                    / "final_report"
+                    / "final_findings_report.json",
+                    markdown_report_path=tmp_path
+                    / "attempt_001"
+                    / "final_report"
+                    / "final_findings_report.md",
+                    classification="completed_no_winner",
+                    winner_found=False,
+                    winner_candidate_ids=[],
+                    steps=[],
+                )
+            ],
+            winner_candidate_ids=[],
+        )
+        workflow_result.final_attempt = workflow_result.attempts[-1]
+        with patch(
+            "inventory_lab.run.run_discovery_until_winner",
+            return_value=workflow_result,
+        ) as mock_run:
+            result = runner.invoke(
+                app,
+                [
+                    "discover-until-winner",
+                    str(DISCOVERY_YAML),
+                    "--output-root",
+                    str(tmp_path),
+                    "--max-attempts",
+                    "1",
+                    "--skip-docs-check",
+                ],
+            )
+
+        assert result.exit_code == 1
+        assert mock_run.called
+        assert mock_run.call_args.kwargs["output_root"] == tmp_path
+        assert mock_run.call_args.kwargs["max_attempts"] == 1
+        assert "No TS1+TS2 baseline winner" in result.stdout
 
     def test_artifact_browser_help(self) -> None:
         result = runner.invoke(app, ["artifact-browser", "--help"])

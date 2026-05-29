@@ -928,7 +928,6 @@ class AgentRuntimeConfig(BaseModel):
     runtime: AgentRuntimeName = "deep_agents"
     workflow: AgentWorkflowConfig = Field(default_factory=AgentWorkflowConfig)
     permissions: list[str] = Field(default_factory=lambda: ["read_artifacts", "write_trace"])
-    legacy_compatibility_adapter: None = None
 
     @field_validator("permissions")
     @classmethod
@@ -938,12 +937,6 @@ class AgentRuntimeConfig(BaseModel):
             field_label="agent_runtime.permissions",
             forbidden_label="agent runtime",
         )
-
-    @model_validator(mode="after")
-    def adapter_matches_runtime(self) -> AgentRuntimeConfig:
-        if self.runtime == "deep_agents" and self.legacy_compatibility_adapter is not None:
-            raise ValueError("deep_agents agent runtime must not use a compatibility adapter")
-        return self
 
 
 class DeepAgentsModelProfileConfig(BaseModel):
@@ -1430,12 +1423,6 @@ class DiscoveryConfig(BaseModel):
                     "artifact_root must stay under artifacts/discovery/ unless "
                     "trusted_external_artifact_store is true"
                 )
-        if (
-            self.agent_runtime is not None
-            and self.agent_runtime.legacy_compatibility_adapter is not None
-        ):
-            raise ValueError("deep_agents agent_runtime must not use legacy_compatibility_adapter")
-
         actual_dim = _action_shape_num_actions(self.candidate.action_shape)
         expected_dim = _KNOWN_ACTION_DIMS.get(self.target.scenario)
         if actual_dim is None:

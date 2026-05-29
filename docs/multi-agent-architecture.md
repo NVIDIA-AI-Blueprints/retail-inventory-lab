@@ -12,10 +12,6 @@ Normative agent policy, model routing, and fail-closed rules live in
 discovery command sequence lives in `README.md` under "Discovery Workflow".
 `PLAN.md` tracks development status.
 
-Historical compatibility note: NAT workflow configs and OpenCode artifacts may
-still appear in old runs and compatibility tests. They are legacy surfaces, not
-the production architecture for new candidate generation.
-
 Repo anchors:
 
 - `README.md` "Discovery Workflow" is the operator-facing runnable command
@@ -346,10 +342,9 @@ citations.
 - `discover-final-report`: artifact-bound and agent-free. It classifies the run
   from persisted evidence and redaction audits.
 
-## Legacy Compatibility Appendix
+## Deep Agents Validation Appendix
 
-Historical NAT/OpenCode record readers remain compatibility surfaces for old
-artifacts and targeted legacy regressions. They are not production discovery
-authority. Documentation may mention them only in clearly labeled historical or
-legacy contexts, and new operator guidance must name the Deep Agents runtime,
-`AgentTraceRecord`, and the runtime-neutral candidate harness instead.
+Deep Agents runtime traces, candidate-harness manifests, run records, workspace
+summaries, and model telemetry are the production evidence surfaces for
+agent-authored discovery work. Operator guidance must name the Deep Agents
+runtime, `AgentTraceRecord`, and the runtime-neutral candidate harness.

@@ -122,7 +122,6 @@ def test_deep_agents_target_runtime_governance_is_explicit() -> None:
 
     for content in (governance, routing, architecture, readme):
         assert "Deep Agents is the production" in content
-        assert "legacy" in content
 
     assert "configured agent runtime" in governance
     assert "deny-by-default" in governance
@@ -131,12 +130,11 @@ def test_deep_agents_target_runtime_governance_is_explicit() -> None:
     assert "Shell and MCP tools are not production discovery tools" in governance
     assert "scripts/smoke_deep_agents.py" in governance
     assert "scripts/run_live_deep_agents_candidate_harness_smoke.py" in governance
-    assert "compatibility-path diagnostics" in governance
 
     assert "runtime-neutral candidate-harness contracts" in routing
     assert "AgentTraceRecord" in routing
     assert "web tools are not production discovery" in routing
-    assert "Legacy Compatibility Appendix" in architecture
+    assert "Deep Agents Validation Appendix" in architecture
     assert "repo-owned custom tool" in architecture
     assert "configured-agent-runtime evidence" in operations
     assert "configured-agent-runtime policy discovery" in readme
@@ -148,8 +146,8 @@ def test_deep_agents_migration_guardrails_reject_stale_authority_wording() -> No
     assert isinstance(forbidden, dict)
 
     expected = {
-        "docs/agent_governance.md": "legacy production paths",
-        "docs/agent_roles_and_routing.md": "legacy compatibility runtime",
+        "docs/agent_governance.md": "planned agent runtime",
+        "docs/agent_roles_and_routing.md": "agent workflows may use a retired runtime",
         "README.md": "used by the planned candidate harness",
     }
 
@@ -205,46 +203,24 @@ def test_readme_runnable_discovery_commands_avoid_placeholders() -> None:
     assert "<candidate_id>" not in block
     assert "$(ls" not in _text(README)
     assert "| head" not in _text(README)
-    assert "builtin:no_order" in block
-    assert "discover-contract-check" in block
-    assert PREFLIGHT_REPORT_PATH in block
-    assert "DISCOVERY_TASK_PACKET" in block
-    assert "print(packets[0].name)" in block
-    assert "DISCOVERY_FINALIST_CANDIDATE_REF" in block
-    assert "--eligibility ts2-finalist" in block
-    assert "--format candidate-ref" in block
-    assert "DISCOVERY_CANDIDATE_NODE_ID" in block
-    assert "--max-candidates 10" in block
+    assert "discover-workflow-once" in block
+    assert "discover-until-winner" in block
+    assert "configs/discovery/baseline.yaml" in block
+    assert PREFLIGHT_REPORT_PATH in _text(README)
+    assert "DISCOVERY_TASK_PACKET" not in block
+    assert "DISCOVERY_FINALIST_CANDIDATE_REF" not in block
+    assert "DISCOVERY_CANDIDATE_NODE_ID" not in block
     assert "--max-candidates 100" not in block
     assert "--max-candidates 101" not in block
 
 
 def test_readme_contract_preflight_precedes_candidate_and_evaluator_work() -> None:
     commands = _logical_bash_commands(_automated_repair_block())
-    preflight_index = next(
-        index
-        for index, command in enumerate(commands)
-        if "uv run inventory-lab discover-contract-check" in command
-    )
-    preflight_command = commands[preflight_index]
-
-    assert "configs/discovery/baseline.yaml" in preflight_command
-    assert PREFLIGHT_REPORT_PATH in preflight_command
-
-    for token in (
-        "uv run inventory-lab discover-review",
-        "uv run inventory-lab discover-evaluate",
-        "uv run inventory-lab discover-baseline",
-        "uv run inventory-lab discover-suggest",
-        "uv run inventory-lab discover-plan-candidates",
-        "uv run inventory-lab discover-implement-candidate",
-        "uv run inventory-lab discover-trainable-checkpoint",
-        "uv run inventory-lab discover-run",
-        "uv run inventory-lab discover-ts2-pass-through",
-        "uv run inventory-lab discover-final-report",
-    ):
-        first_index = next(index for index, command in enumerate(commands) if token in command)
-        assert preflight_index < first_index
+    assert any("uv run inventory-lab discover-workflow-once" in command for command in commands)
+    assert any("uv run inventory-lab discover-until-winner" in command for command in commands)
+    readme = _text(README)
+    assert PREFLIGHT_REPORT_PATH in readme
+    assert "before any candidate generation or evaluator work" in readme
 
 
 def test_readme_automated_repair_block_is_shell_safe() -> None:
@@ -256,13 +232,9 @@ def test_readme_automated_repair_block_is_shell_safe() -> None:
         if _allowed_assignment(command) is not None
     }
 
-    assert "artifacts/discovery/ts1_run/context/context_pack.json" in joined
-    assert "artifacts/discovery/ts1_run/analysis_evidence/analysis_evidence_pack.json" in joined
-    assert assignment_commands == {
-        "DISCOVERY_TASK_PACKET",
-        "DISCOVERY_FINALIST_CANDIDATE_REF",
-        "DISCOVERY_CANDIDATE_NODE_ID",
-    }
+    assert "discover-workflow-once" in joined
+    assert "discover-until-winner" in joined
+    assert assignment_commands == set()
 
     forbidden_tokens = {"|", "||", "&&", ";", "<", ">", ">>"}
     for command in commands:
@@ -279,14 +251,12 @@ def test_run_discovery_repair_skill_resolves_all_executable_readme_steps() -> No
     assert "### Runnable discovery workflow" in skill
     assert "EVERY executable statement" in skill
     assert "Do not filter by command prefix" in skill
-    assert "DISCOVERY_TASK_PACKET" in skill
-    assert "context/context_pack.json" in skill
-    assert "analysis_evidence/analysis_evidence_pack.json" in skill
     assert "Run one resolved step per Shell call" in skill
     assert "Do not chain README steps" in skill
+    assert "discover-workflow-once" in _text(README)
+    assert "discover-until-winner" in _text(README)
     assert "discover-contract-check" in skill
     assert PREFLIGHT_REPORT_PATH in skill
-    assert "substitute the literal captured value" in skill
     assert "discover-trainable-checkpoint" in skill
     assert "discover-ts2-pass-through" in skill
     assert "discover-final-report" in skill

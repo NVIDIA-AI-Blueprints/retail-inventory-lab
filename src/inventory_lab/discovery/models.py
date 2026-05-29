@@ -133,7 +133,7 @@ AgentRuntimeName = Literal["deep_agents"]
 AgentTraceStatus = Literal["disabled", "fallback", "planned", "succeeded", "failed"]
 AgentRedactionStatus = Literal["passed", "failed", "not_scanned"]
 AgentTraceCompatibility = Literal["native_deep_agents"]
-CandidateHarnessRuntime = Literal["legacy_agent", "deep_agents"]
+CandidateHarnessRuntime = Literal["deep_agents"]
 CodingAgentProfile = Literal[
     "candidate_implementation_agent",
     "openai/openai/gpt-5.5",
@@ -2213,19 +2213,12 @@ def _candidate_harness_profile(
             f"{record_name} require coding_agent_profile="
             f"{RUNTIME_NEUTRAL_CODING_PROFILE!r} for Deep Agents candidate harness runs"
         )
-    if runtime == "legacy_agent":
-        if value in SUPPORTED_CODING_AGENT_PROFILES:
-            return value
-        raise ValueError(f"{record_name} require a supported runtime-neutral coding profile")
     raise ValueError(
         f"{record_name} require coding_agent_profile={RUNTIME_NEUTRAL_CODING_PROFILE!r}"
     )
 
 
 def _validate_candidate_harness_runtime_fields(value: Any) -> None:
-    runtime = getattr(value, "candidate_harness_runtime", "deep_agents")
-    if runtime == "legacy_agent":
-        return
     if getattr(value, "agent_runtime", None) != "deep_agents":
         raise ValueError(
             "Deep Agents candidate harness artifacts require agent_runtime='deep_agents'"

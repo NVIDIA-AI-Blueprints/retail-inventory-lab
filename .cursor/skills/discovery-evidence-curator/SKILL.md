@@ -1,6 +1,6 @@
 ---
 name: discovery-evidence-curator
-description: Refresh and inspect discovery candidate evidence after a batch so subsequent NAT planning sees elites, near misses, repeated failures, diversity gaps, and KPI decomposition instead of stale or empty context.
+description: Refresh and inspect discovery candidate evidence after a batch so subsequent Deep Agents planning sees elites, near misses, repeated failures, diversity gaps, and KPI decomposition instead of stale or empty context.
 ---
 
 # Discovery Evidence Curator
@@ -8,7 +8,7 @@ description: Refresh and inspect discovery candidate evidence after a batch so s
 ## Purpose
 
 Make the next planning turn evidence-backed. Use after `discover-run`,
-`discover-evaluate`, or `discover-analyze`, and before asking NAT to select or
+`discover-evaluate`, or `discover-analyze`, and before asking Deep Agents to select or
 implement more candidates.
 
 ## Read First
@@ -45,7 +45,7 @@ Before the next planning call, verify:
 - promotion seed IDs, hidden stress paths, and per-seed promotion traces are
   absent
 - budget reports explain included and omitted counts
-- NAT traces cite the current context/evidence pack hash
+- Agent traces cite the current context/evidence pack hash
 
 ## Stop Conditions
 

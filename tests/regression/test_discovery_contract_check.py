@@ -66,7 +66,6 @@ def test_contract_check_human_output_stays_static_for_targeted_validation() -> N
     assert report.status == "passed"
     assert "discover-contract-check: passed" in human
     assert "Diagnostics: 0 errors, 0 warnings, 0 info" in human
-    assert "does not invoke NAT/OpenCode" not in human
     assert "999991" not in payload
     assert "999992" not in payload
     assert "inf_key" not in payload
@@ -74,26 +73,11 @@ def test_contract_check_human_output_stays_static_for_targeted_validation() -> N
 
 def test_readme_preflight_runs_before_candidate_and_evaluator_work() -> None:
     commands = _logical_readme_commands(README.read_text(encoding="utf-8"))
-    preflight_index = next(
-        index
-        for index, command in enumerate(commands)
-        if "uv run inventory-lab discover-contract-check" in command
-    )
-    assert (
-        "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
-        in commands[preflight_index]
-    )
-
-    for token in (
-        "uv run inventory-lab discover-review",
-        "uv run inventory-lab discover-evaluate",
-        "uv run inventory-lab discover-baseline",
-        "uv run inventory-lab discover-run",
-        "uv run inventory-lab discover-ts2-pass-through",
-        "uv run inventory-lab discover-final-report",
-    ):
-        command_index = next(index for index, command in enumerate(commands) if token in command)
-        assert preflight_index < command_index
+    assert any("uv run inventory-lab discover-workflow-once" in command for command in commands)
+    assert any("uv run inventory-lab discover-until-winner" in command for command in commands)
+    readme = README.read_text(encoding="utf-8")
+    assert "artifacts/discovery/contract_checks/ts1_contract_preflight.json" in readme
+    assert "before any candidate generation or evaluator work" in readme
 
 
 def test_json_report_has_stable_repair_fields_for_config_drift(tmp_path: Path) -> None:
@@ -213,44 +197,6 @@ def test_missing_deep_agents_model_credentials_classifies_blocked_environment(
     assert exc_info.value.category == "model_credentials"
 
 
-def test_historical_legacy_nat_trace_reader_is_explicit_boundary(tmp_path: Path) -> None:
-    from inventory_lab.discovery.legacy_agent_artifacts import read_legacy_nat_trace_records
-
-    trace_path = tmp_path / "nat_trace.jsonl"
-    trace_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "trace_id": "nat_trace_task_001",
-                "agent_role": "implementation_planner",
-                "model_profile": "openai/openai/gpt-5.5",
-                "endpoint_class": "nat",
-                "workflow_config_path": "configs/discovery/nat/implement_candidate.yaml",
-                "function_name": "prepare_opencode_job_manifest",
-                "input_artifact_ids": ["task_packets/task_001.json"],
-                "output_artifact_ids": ["opencode/jobs/opencode_job_task_001.json"],
-                "proposed_command_or_task": "discover-implement-candidate",
-                "permissions": ["read_artifacts", "write_opencode_manifests"],
-                "status": "succeeded",
-                "timestamp": "2026-05-20T00:00:00+00:00",
-                "prompt_hash": "prompt-hash",
-                "response_hash": "response-hash",
-                "redaction_status": "passed",
-                "telemetry": {"tokens": 128},
-            }
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-
-    records = read_legacy_nat_trace_records(trace_path)
-
-    assert len(records) == 1
-    assert records[0].trace_id == "nat_trace_task_001"
-    assert records[0].function_name == "prepare_opencode_job_manifest"
-    assert records[0].status == "succeeded"
-
-
 def test_planning_artifact_context_hash_missing_produces_diagnostic(tmp_path: Path) -> None:
     run_dir, task_packet_path = _deep_agents_planning_run(tmp_path)
     payload = json.loads(task_packet_path.read_text(encoding="utf-8"))
@@ -325,8 +271,8 @@ def test_readme_shell_shape_drift_produces_diagnostic(tmp_path: Path) -> None:
     readme_path = tmp_path / "README.md"
     readme_path.write_text(
         README.read_text(encoding="utf-8").replace(
-            "uv run python scripts/check_discovery_docs.py",
-            "uv run python scripts/check_discovery_docs.py | cat",
+            "uv run inventory-lab discover-workflow-once",
+            "uv run inventory-lab discover-workflow-once | cat",
             1,
         ),
         encoding="utf-8",

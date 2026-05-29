@@ -83,7 +83,7 @@ final-report generation. When the preflight writes JSON, the parent must record
 the durable journal. A hard preflight diagnostic is not workflow success:
 
 - If the diagnostic identifies source, config, README, CLI, prompt,
-  task-packet, OpenCode, TS2 gate, or final-report contract drift with an
+  task-packet, candidate harness, TS2 gate, or final-report contract drift with an
   owning source contract, set `next_action=delegate_repair`, emit a
   `CommandFailureContext` with the preflight diagnostic summary, and delegate
   one concrete root-cause defect to `terminal-error-fix`.
@@ -93,7 +93,7 @@ the durable journal. A hard preflight diagnostic is not workflow success:
   `next_action=blocked_artifact_contract` and stop before long discovery work.
 - If the diagnostic is `blocked_environment`, set `next_action=blocked_environment`
   and stop with the missing external contract named. Do not delegate missing
-  credentials, GPU visibility, OpenCode installation, or runtime budget as code
+  credentials, GPU visibility, model-runtime installation, or runtime budget as code
   repairs unless the diagnostic names a repo-owned source defect.
 
 ## Sub-Agent and Skill Boundary
@@ -182,7 +182,7 @@ Append concise JSONL events for:
 - `parent_gate`: accepted/rejected, reason, git diff summary.
 - `workflow_restarted`, `workflow_succeeded`, or `workflow_stopped`.
 
-Do not paste full command logs, NAT traces, or repair transcripts into the
+Do not paste full command logs, agent traces, or repair transcripts into the
 parent context. Store command output under `workflow_logs` when the platform can
 capture it without changing the command being tested; otherwise record the tool
 output tail and the terminal/session identifier. Never wrap README commands in
@@ -379,7 +379,7 @@ prompts on stdin for explicit idea selection (`_interactive_idea_ids` in
    the CLI option is repeatable.
 3. If `index.jsonl` does not exist yet (e.g., `discover-suggest` has not
    produced it), run `discover-plan-candidates` without `--interactive` and
-   without `--idea-id`. NAT will select ideas. If that downstream step then
+   without `--idea-id`. Deep Agents will select ideas. If that downstream step then
    fails, the repair loop in Step 4 handles it.
 
 No other commands in the README are rewritten except the optional promotion-path
@@ -442,7 +442,7 @@ directory wipe or repair delegation.
 ### Step 3a. Wipe the run directory before every attempt
 
 The user's intent is that each attempt starts from a clean slate so prior
-ideas, candidate evaluations, NAT failure diagnostics, prompts, task packets,
+ideas, candidate evaluations, agent failure diagnostics, prompts, task packets,
 and traces never bias the rerun (a stale ideas pool bloated the live
 `select_hypotheses` prompt to ~51 KB / 13 K tokens in one observed run, with
 99 leftover input artifacts dwarfing the schema).
@@ -554,7 +554,7 @@ For each attempt, run the resolved sequence in order from the repo root:
      promotion, or final-report commands after this hard preflight error in the
      same attempt.
   5. If the hard diagnostics name source, config, README, CLI, prompt,
-     task-packet, OpenCode, TS2 gate, or final-report source-contract drift,
+     task-packet, candidate harness, TS2 gate, or final-report source-contract drift,
      set `next_action=delegate_repair` and go to Step 4 with the preflight
      summary included in `CommandFailureContext`.
   6. If the hard diagnostics name missing persisted artifacts, malformed run
@@ -716,7 +716,7 @@ When a step fails:
      `unreproducible_artifact`, say that the category is repo-maintainer
      guidance for `terminal-error-fix`; do not ask the sub-agent to run a
      second top-level skill or to route repo-local skill paths, file bodies, or
-     generated dumps to OpenCode or NAT.
+     generated dumps to candidate prompts or agent runtimes.
    - Require it to rerun the failing command from `CommandFailureContext.command`
      after any fix, not a compound shell group or an earlier README step.
    - Forbid `git commit`, `git push`, PR creation, stash, reset, checkout, run
@@ -801,7 +801,7 @@ When a step fails:
      and the git diff summary.
 
 If the sub-agent reports `ENVIRONMENT_BLOCKED: yes` and no code change was made
-(for example no GPU access, missing dependency outside repo scope, missing NAT
+(for example no GPU access, missing dependency outside repo scope, missing model
 credential, or sandbox/network restriction), jump to Step 7 after recording the
 blocker in the journal.
 

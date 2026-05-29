@@ -45,7 +45,7 @@ for ranking or promotion.
 | `run_summary.json` | Discovery runner | Run-level status, evaluated counts, best candidates, artifact paths, and redaction summaries. |
 | `throughput_summary.json` | Discovery runner | Valid rate, timeout rate, failure mix, candidates/hour, GPU runtime, memory, GPU visibility. |
 | `scheduler_summary.json` / `queue_summary.json` | Discovery scheduler or runner | Queue status counts, worker health, scheduler failures, launch bottlenecks, and scheduler artifact paths. |
-| `agent_telemetry*.json` / `model_telemetry*.json` / `nat_telemetry*.json` | Agent-runtime orchestration; `nat_telemetry` is legacy compatibility | Agent workflow latency, retries, token use, tool calls, failures, and model endpoint metadata. |
+| `agent_telemetry*.json` / `model_telemetry*.json` | Agent-runtime orchestration | Agent workflow latency, retries, token use, tool calls, failures, and model endpoint metadata. |
 | `champion_review.json` | Promotion package | Human review evidence bundle, MDP declaration, held-out summary, KPI decomposition, risks. |
 | `champion_pr.md` | Promotion package | Draft PR material derived from artifacts. |
 | PR drafts | Promotion package or agent action artifact | Draft text only; never approval authority. |
@@ -94,15 +94,13 @@ must not add UI-only CLI flags such as `--launched-by-ui`.
 ### Launch Command Metadata
 
 The table below documents the production launch metadata. Agent workflows use
-Deep Agents and runtime-neutral candidate-harness terms. The legacy
-NAT/OpenCode fields are no longer production preflight requirements; they may
-appear only in historical audit readers. Runtime-neutral metadata preserves
-fail-closed behavior through `requires_agent_runtime`, `requires_deep_agents`,
-`agent_runtime`, `agent_graph_id`, `requires_agent_model_credentials`,
-`requires_langgraph_config`, `requires_agent_protocol_server`, `agent_trace`,
-and `candidate_workspace_summary`. The production output-check field is
-`candidate_workspace_summary`; older audit readers may translate legacy names
-only inside explicitly historical artifact views.
+Deep Agents and runtime-neutral candidate-harness terms. Runtime-neutral
+metadata preserves fail-closed behavior through `requires_agent_runtime`,
+`requires_deep_agents`, `agent_runtime`, `agent_graph_id`,
+`requires_agent_model_credentials`, `requires_langgraph_config`,
+`requires_agent_protocol_server`, `agent_trace`, and
+`candidate_workspace_summary`. The production output-check field is
+`candidate_workspace_summary`.
 For the local synchronous Deep Agents target, LangGraph registration metadata
 and Agent Protocol metadata may be present without hard-blocking the launch.
 

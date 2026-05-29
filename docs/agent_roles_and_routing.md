@@ -11,13 +11,11 @@ and reporting. The simulator remains the authority on inventory dynamics, costs,
 rewards, feasibility, and KPIs. For governing rules, always read
 `docs/agent_governance.md` first.
 
-Historical compatibility note: NAT workflow configs and OpenCode harness
-artifacts can still appear in old runs, legacy tests, and compatibility shims.
-They are not production authority for new discovery runs. Production discovery
-agent workflows use the configured `agent_runtime` with Deep Agents configs and
-runtime-neutral candidate-harness contracts.
+Production discovery agent workflows use the configured `agent_runtime` with
+Deep Agents configs and runtime-neutral candidate-harness contracts.
 Deep Agents is the production runtime for discovery agent orchestration, while
-historical compatibility paths remain limited to replay and regression checks.
+the simulator, evaluator, redaction gates, and artifact validators remain
+repo-owned authority.
 
 ---
 
@@ -332,12 +330,6 @@ harness manifest, candidate harness run record, candidate workspace summary,
 copied candidate outputs, and deterministic review record are present and
 hash-consistent. Missing or rejected provenance is a hard evaluator failure, not
 a fallback to native template generation.
-
-Historical compatibility note: legacy NAT/OpenCode records remain readable only
-through explicit historical artifact readers and tests. New production docs,
-runbooks, and guardrails must describe the runtime-neutral candidate harness and
-Deep Agents runtime unless explicitly discussing that legacy compatibility
-surface.
 
 Preserve NIM or other self-hosted serving as an optional alternative for
 environments that need private model serving, access control, or deployment

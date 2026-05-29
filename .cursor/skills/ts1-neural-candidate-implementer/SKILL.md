@@ -1,6 +1,6 @@
 ---
 name: ts1-neural-candidate-implementer
-description: Implement TS1 centralized_mlp, decentralized_mlp, or gnn_policy discovery candidates without downgrading them to smoke/action_scale_probe templates. Use when writing OpenCode or human-authored candidate-local policy code for a selected neural TS1 idea.
+description: Implement TS1 centralized_mlp, decentralized_mlp, or gnn_policy discovery candidates without downgrading them to smoke/action_scale_probe templates. Use when writing Deep Agents or human-authored candidate-local policy code for a selected neural TS1 idea.
 ---
 
 # TS1 Neural Candidate Implementer
@@ -51,7 +51,7 @@ That is a discovery-config or task-packet mismatch, not an implementation task.
 
 ## Required Source Shape
 
-Write only candidate-local outputs allowed by the OpenCode manifest.
+Write only candidate-local outputs allowed by the candidate-harness manifest.
 
 `candidate.py` must define:
 

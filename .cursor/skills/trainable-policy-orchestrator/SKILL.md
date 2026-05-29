@@ -3,7 +3,7 @@
 Read and follow `docs/agent_governance.md` before using this skill.
 
 Use this skill when a TS1 discovery claim depends on a trained neural policy or
-checkpoint-backed candidate rather than direct OpenCode policy code.
+checkpoint-backed candidate rather than direct candidate-local policy code.
 
 ## Required Inputs
 

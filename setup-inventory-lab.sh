@@ -26,22 +26,13 @@ npm install -g @openai/codex
 sudo apt install -y bubblewrap
 codex login --device-auth
 
-# Install OpenCode CLI for live NAT/OpenCode candidate implementation smokes.
-# Official alternatives are:
-#   curl -fsSL https://opencode.ai/install | bash
-#   brew install anomalyco/tap/opencode
-# This setup path uses npm because Node has already been installed through nvm.
-if ! command -v opencode >/dev/null 2>&1; then
-  npm install -g opencode-ai
-fi
-opencode --version
 cat <<'EOF'
 
-OpenCode installed. Configure provider credentials with OpenCode's normal auth flow:
-  opencode auth login
+Deep Agents runtime packages are installed through uv.
 
-After authentication, verify the inventory-lab live OpenCode smoke with:
-  INVENTORY_LAB_RUN_LIVE_OPENCODE_HELLO_WORLD=1 uv run python -m pytest tests/regression/test_discovery_live_opencode_smoke.py::test_live_opencode_hello_world_smoke_writes_program_at_workspace_root -q
+After adding provider credentials to .env, verify the live agent runtime with:
+  uv run python scripts/smoke_deep_agents.py --env-file .env
+  uv run python scripts/run_live_deep_agents_candidate_harness_smoke.py --env-file .env
 
 EOF
 
