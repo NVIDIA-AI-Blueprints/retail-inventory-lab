@@ -15,8 +15,9 @@ import urllib.request
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 from inventory_lab.researcher_ui.artifact_browser import (
     ArtifactPreview,
@@ -36,7 +37,6 @@ EndpointClass = Literal[
     "nvidia_inference_api",
     "nim",
     "openai_compatible",
-    "nat",
 ]
 MdpImpact = Literal["none", "modeling_proposal"]
 IssueSeverity = Literal["info", "warning", "error"]
@@ -560,7 +560,7 @@ def build_agent_telemetry_record(
     failures: Sequence[Mapping[str, Any]] = (),
     created_at: str | None = None,
 ) -> dict[str, Any]:
-    """Build a serializable NAT/model telemetry audit record.
+    """Build a serializable agent/model telemetry audit record.
 
     The record carries operational metadata only. It intentionally omits prompt
     text and model responses so hidden promotion seeds cannot be reintroduced
@@ -597,81 +597,54 @@ def build_agent_telemetry_record(
     }
 
 
-def build_agent_nat_trace_record(
+def build_agent_trace_record(
     *,
     context: AgentCopilotContext,
     workflow_config_path: str | Path,
     agent_role: str,
     proposed_command_or_task: str,
     output_artifact_ids: Sequence[str] = (),
-    status: str = "planned",
+    status: str = "succeeded",
     created_at: str | None = None,
 ) -> Any:
-    """Build a discovery NAT trace record from UI copilot context.
+    """Build a discovery agent trace record from UI copilot context.
 
     The trace stores operational provenance only. Prompt and response bodies are
     intentionally excluded so UI audit paths cannot reintroduce hidden seeds.
     """
-    from inventory_lab.discovery.models import NatEndpointClass, NatTraceStatus
-    from inventory_lab.discovery.nat_tools import NatWorkflowConfig, create_nat_trace_record
+    from inventory_lab.discovery.deep_agents_tools import create_agent_trace_record
 
-    trace_status = cast(
-        NatTraceStatus,
-        status
-        if status in {"disabled", "fallback", "planned", "succeeded", "failed"}
-        else "failed",
-    )
-    trace_endpoint = cast(
-        NatEndpointClass,
-        context.endpoint_class
-        if context.endpoint_class
-        in {"disabled", "nvidia_inference_api", "nim", "openai_compatible", "nat"}
-        else "nat",
-    )
-
-    workflow_config = NatWorkflowConfig(
-        name="ui_agent_copilot",
-        phase=8,
-        purpose="analyze",
-        required_agents=[agent_role],
-        llms={},
-        functions={
-            "write_nat_trace": {
-                "description": "Write UI copilot NAT trace metadata.",
-                "permissions": ["read_artifacts", "write_trace"],
-                "input_model": "NatTraceWriteInput",
-                "output_model": "NatTraceWriteOutput",
-            }
-        },
-        workflow={
-            "kind": "sequential",
-            "steps": [
-                {
-                    "name": "write_ui_trace",
-                    "agent_role": agent_role,
-                    "function": "write_nat_trace",
-                }
-            ],
-        },
-        input_artifacts=list(context.scope.artifact_ids),
-        output_artifacts=["nat_trace", *list(output_artifact_ids)],
-    )
-    return create_nat_trace_record(
-        workflow_config,
-        workflow_config_path=Path(workflow_config_path),
+    trace_status = "succeeded" if status == "succeeded" else "failed"
+    timestamp = created_at or datetime.now(UTC).isoformat()
+    tool_payload = {
+        "scope": context.scope.to_record(),
+        "created_at": timestamp,
+        "proposed_command_or_task_hash": _stable_hash(proposed_command_or_task),
+    }
+    return create_agent_trace_record(
+        trace_id=f"ui_agent_trace_{_stable_hash(tool_payload)[:12]}",
         agent_role=agent_role,
-        function_name="write_nat_trace",
+        model_profile=context.model_profile,
+        model_name=context.model_profile,
+        endpoint_class=context.endpoint_class,
+        workflow_config_path=Path(workflow_config_path).as_posix(),
+        graph_id="ui_agent_copilot",
+        thread_id=None,
+        run_id=None,
+        tool_name="write_agent_trace",
         input_artifact_ids=list(context.scope.artifact_ids),
         output_artifact_ids=output_artifact_ids,
-        proposed_command_or_task=proposed_command_or_task,
         status=trace_status,
-        timestamp=created_at,
-        model_profile=context.model_profile,
-        endpoint_class=trace_endpoint,
         permissions=[context.permissions, "write_trace"],
+        backend_routes_hash="ui-local-artifact-context",
+        prompt_hash=_stable_hash(proposed_command_or_task),
+        response_hash=_stable_hash(tool_payload),
+        tool_payload=tool_payload,
         telemetry={
             "scope": context.scope.to_record(),
             "endpoint_class": context.endpoint_class,
+            "created_at": timestamp,
+            "ui_trace_builder": "agent_trace",
         },
     )
 
@@ -681,7 +654,7 @@ def write_agent_telemetry_record(
     *,
     audit_root: str | Path,
 ) -> Path:
-    """Persist one NAT/model telemetry audit record."""
+    """Persist one agent/model telemetry audit record."""
     telemetry_id = str(record.get("telemetry_id") or "agent_telemetry")
     root = Path(audit_root)
     root.mkdir(parents=True, exist_ok=True)
@@ -696,7 +669,7 @@ def write_agent_telemetry_record(
 def _endpoint_class(value: str | None, enabled: bool) -> EndpointClass:
     if not enabled:
         return "disabled"
-    allowed = {"nvidia_inference_api", "nim", "openai_compatible", "nat"}
+    allowed = {"nvidia_inference_api", "nim", "openai_compatible"}
     return value if value in allowed else "disabled"  # type: ignore[return-value]
 
 
@@ -1001,6 +974,11 @@ def _redacted_text(value: str) -> str:
     return redacted if isinstance(redacted, str) else value
 
 
+def _stable_hash(value: object) -> str:
+    payload = json.dumps(value, sort_keys=True, default=str, separators=(",", ":"))
+    return sha256(payload.encode("utf-8")).hexdigest()
+
+
 def _compact_timestamp(value: str) -> str:
     return (
         value.replace("-", "").replace(":", "").replace(".", "").replace("+", "Z").replace("T", "_")
@@ -1021,8 +999,8 @@ __all__ = [
     "MdpImpact",
     "agent_settings_from_env",
     "build_agent_action_card",
-    "build_agent_nat_trace_record",
     "build_agent_telemetry_record",
+    "build_agent_trace_record",
     "build_copilot_context",
     "build_mock_agent_action_cards",
     "build_requested_agent_action_card",

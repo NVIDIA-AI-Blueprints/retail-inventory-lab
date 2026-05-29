@@ -2169,7 +2169,7 @@ def _render_ops_model_telemetry(view: OpsThroughputView) -> Any:
     rows = [_render_ops_telemetry_row(record) for record in view.telemetry]
     return html.Div(
         [
-            html.H6("NAT And Model Telemetry", className="mt-3"),
+            html.H6("Agent And Model Telemetry", className="mt-3"),
             dbc.Table(
                 [
                     html.Thead(
@@ -2267,7 +2267,7 @@ def _failure_domain_label(category: str, domains: Mapping[str, int]) -> str:
     normalized = category.lower()
     if any(token in normalized for token in ("scheduler", "queue", "worker", "dispatch")):
         return "scheduler"
-    if any(token in normalized for token in ("agent", "nat", "model", "llm", "tool")):
+    if any(token in normalized for token in ("agent", "model", "llm", "tool")):
         return "agent workflow"
     if "artifact" in normalized or "write" in normalized:
         return "artifact I/O"

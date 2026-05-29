@@ -31,14 +31,14 @@ from .artifacts import read_json_artifact, write_json_artifact
 from .candidates import build_candidate_context, load_candidate_from_ref
 from .constants import REQUIRED_REVIEW_AGENT_PROFILE
 from .models import (
+    CandidateHarnessManifest,
+    CandidateHarnessRunRecord,
     CandidateImplementationProvenance,
     CandidateMetadata,
     CandidateWorkspaceOutputSummary,
     CodingTaskPacket,
     FailureCategory,
     GateResult,
-    OpenCodeJobManifest,
-    OpenCodeRunRecord,
     ReviewRecord,
     ReviewRecordStatus,
 )
@@ -526,8 +526,8 @@ def load_task_packet_provenance_artifact(
                 "task packet artifact ID does not match candidate metadata",
             )
         metadata = _literal_candidate_metadata(candidate)
-        if _requires_opencode_handoff(metadata):
-            _validate_task_packet_opencode_artifacts(
+        if _requires_candidate_harness_handoff(metadata):
+            _validate_task_packet_candidate_harness_artifacts(
                 task_packet,
                 task_packet_path=path,
                 run_dir=run_dir,
@@ -632,27 +632,27 @@ def validate_task_packet_provenance_artifact(
             "semantic_drift",
             f"candidate metadata requests mutation scope outside task packet: {extra_scope}",
         )
-    if _requires_candidate_metadata_opencode_handoff(candidate_metadata):
+    if _requires_candidate_metadata_harness_handoff(candidate_metadata):
         _validate_implementation_provenance_hashes(task_packet, candidate_metadata)
 
 
-def _requires_opencode_handoff(metadata: dict[str, Any]) -> bool:
+def _requires_candidate_harness_handoff(metadata: dict[str, Any]) -> bool:
     return (
-        metadata.get("implementation_mechanism") == "opencode_candidate"
+        metadata.get("implementation_mechanism") == "agent_candidate"
         or metadata.get("implementation_provenance") is not None
     )
 
 
-def _requires_candidate_metadata_opencode_handoff(
+def _requires_candidate_metadata_harness_handoff(
     candidate_metadata: CandidateMetadata,
 ) -> bool:
     return (
-        candidate_metadata.implementation_mechanism == "opencode_candidate"
+        candidate_metadata.implementation_mechanism == "agent_candidate"
         or candidate_metadata.implementation_provenance is not None
     )
 
 
-def _validate_task_packet_opencode_artifacts(
+def _validate_task_packet_candidate_harness_artifacts(
     task_packet: CodingTaskPacket,
     *,
     task_packet_path: Path,
@@ -660,34 +660,29 @@ def _validate_task_packet_opencode_artifacts(
     candidate: str,
     require_accepted_review: bool,
 ) -> None:
-    root = _opencode_artifact_root(
+    metadata = _literal_candidate_metadata(candidate)
+    provenance = _candidate_implementation_provenance(metadata)
+    if metadata.get("implementation_mechanism") == "agent_candidate" and provenance is None:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            "agent-candidate metadata is missing candidate_harness implementation_provenance",
+        )
+    root = _candidate_harness_artifact_root(
         task_packet.task_packet_id,
         task_packet_path=task_packet_path,
         run_dir=run_dir,
         candidate=candidate,
+        metadata=metadata,
     )
-    manifest_path = _required_opencode_artifact_path(
+    manifest_path, run_record_path, output_summary_path = _implementation_artifact_paths(
         root,
-        "opencode/jobs",
-        f"*{task_packet.task_packet_id}*.json",
-        "OpenCodeJobManifest",
-    )
-    run_record_path = _required_opencode_artifact_path(
-        root,
-        "opencode/runs",
-        f"*{task_packet.task_packet_id}*_run.json",
-        "OpenCodeRunRecord",
-    )
-    output_summary_path = _required_opencode_artifact_path(
-        root,
-        "opencode/runs",
-        f"*{task_packet.task_packet_id}*_outputs.json",
-        "CandidateWorkspaceOutputSummary",
+        task_packet=task_packet,
+        metadata=metadata,
     )
 
     try:
-        manifest = read_json_artifact(manifest_path, OpenCodeJobManifest)
-        run_record = read_json_artifact(run_record_path, OpenCodeRunRecord)
+        manifest = read_json_artifact(manifest_path, CandidateHarnessManifest)
+        run_record = read_json_artifact(run_record_path, CandidateHarnessRunRecord)
         output_summary = read_json_artifact(
             output_summary_path,
             CandidateWorkspaceOutputSummary,
@@ -695,48 +690,48 @@ def _validate_task_packet_opencode_artifacts(
     except Exception as exc:
         raise CandidateExecutionError(
             "unreproducible_artifact",
-            f"OpenCode implementation artifact is invalid: {type(exc).__name__}: {exc}",
+            f"candidate harness implementation artifact is invalid: {type(exc).__name__}: {exc}",
         ) from exc
 
     if manifest.task_packet_id != task_packet.task_packet_id:
         raise CandidateExecutionError(
             "unreproducible_artifact",
-            "OpenCode job manifest task_packet_id does not match task packet",
+            "candidate harness job manifest task_packet_id does not match task packet",
         )
     if manifest.prompt_hash != task_packet.prompt_hash:
         raise CandidateExecutionError(
             "unreproducible_artifact",
-            "OpenCode job manifest prompt_hash does not match task packet",
+            "candidate harness job manifest prompt_hash does not match task packet",
         )
     if manifest.redaction_status != "passed" or not manifest.output_hashes:
         raise CandidateExecutionError(
             "unreproducible_artifact",
-            "OpenCode job manifest must be finalized with passed redaction and output hashes",
+            "candidate harness manifest must be finalized with passed redaction and output hashes",
         )
     if run_record.status != "succeeded" or run_record.redaction_status != "passed":
         raise CandidateExecutionError(
             "unreproducible_artifact",
-            "OpenCode run record must be succeeded with passed redaction",
+            "candidate harness run record must be succeeded with passed redaction",
         )
     if run_record.task_packet_id != task_packet.task_packet_id:
         raise CandidateExecutionError(
             "unreproducible_artifact",
-            "OpenCode run record task_packet_id does not match task packet",
+            "candidate harness run record task_packet_id does not match task packet",
         )
     if output_summary.task_packet_id != task_packet.task_packet_id:
         raise CandidateExecutionError(
             "unreproducible_artifact",
-            "OpenCode output summary task_packet_id does not match task packet",
+            "candidate harness output summary task_packet_id does not match task packet",
         )
     if output_summary.prompt_hash != task_packet.prompt_hash:
         raise CandidateExecutionError(
             "unreproducible_artifact",
-            "OpenCode output summary prompt_hash does not match task packet",
+            "candidate harness output summary prompt_hash does not match task packet",
         )
     if manifest.output_hashes != output_summary.output_hashes:
         raise CandidateExecutionError(
             "unreproducible_artifact",
-            "OpenCode manifest output hashes do not match the accepted output summary",
+            "candidate harness manifest output hashes do not match the accepted output summary",
         )
     candidate_path = Path(candidate)
     if candidate_path.exists():
@@ -745,7 +740,7 @@ def _validate_task_packet_opencode_artifacts(
         except ValueError as exc:
             raise CandidateExecutionError(
                 "unreproducible_artifact",
-                "OpenCode candidate path is not under the implementation run directory",
+                "candidate path is not under the implementation run directory",
             ) from exc
         expected_candidate = Path(task_packet.artifact_output_dir) / Path(
             output_summary.candidate_module_path
@@ -753,7 +748,7 @@ def _validate_task_packet_opencode_artifacts(
         if relative_candidate.as_posix() != expected_candidate.as_posix():
             raise CandidateExecutionError(
                 "unreproducible_artifact",
-                "candidate path does not match the accepted OpenCode output summary",
+                "candidate path does not match the accepted candidate harness output summary",
             )
     missing_outputs = [
         path
@@ -763,7 +758,7 @@ def _validate_task_packet_opencode_artifacts(
     if missing_outputs:
         raise CandidateExecutionError(
             "unreproducible_artifact",
-            "accepted OpenCode output(s) are missing from candidate artifact dir: "
+            "accepted candidate harness output(s) are missing from candidate artifact dir: "
             f"{missing_outputs}",
         )
     mismatched_hashes = [
@@ -775,7 +770,7 @@ def _validate_task_packet_opencode_artifacts(
     if mismatched_hashes:
         raise CandidateExecutionError(
             "unreproducible_artifact",
-            f"accepted OpenCode output hash mismatch: {mismatched_hashes}",
+            f"accepted candidate harness output hash mismatch: {mismatched_hashes}",
         )
     if require_accepted_review:
         _validate_required_review_artifact(
@@ -785,26 +780,122 @@ def _validate_task_packet_opencode_artifacts(
         )
 
 
-def _opencode_artifact_root(
+def _candidate_harness_artifact_root(
     task_packet_id: str,
     *,
     task_packet_path: Path,
     run_dir: Path,
     candidate: str,
+    metadata: dict[str, Any],
 ) -> Path:
     roots = [run_dir, *_candidate_workbench_roots(Path(candidate)), task_packet_path.parents[1]]
+    runtime_dirs = _candidate_harness_runtime_dirs(metadata)
     for root in _unique_paths(roots):
-        if (root / "task_packets" / f"{task_packet_id}.json").exists() and (
-            root / "opencode"
-        ).exists():
+        if (root / "task_packets" / f"{task_packet_id}.json").exists() and any(
+            (root / runtime_dir).exists() for runtime_dir in runtime_dirs
+        ):
             return root
     raise CandidateExecutionError(
         "unreproducible_artifact",
-        "candidate task packet has no matching OpenCode implementation artifacts",
+        "candidate task packet has no matching candidate harness implementation artifacts",
     )
 
 
-def _required_opencode_artifact_path(
+def _candidate_harness_runtime_dirs(metadata: dict[str, Any]) -> tuple[str, ...]:
+    provenance = _candidate_implementation_provenance(metadata)
+    if provenance is None:
+        return ("deep_agents",)
+    dirs = []
+    for relative in (
+        provenance.candidate_harness_manifest_path,
+        provenance.candidate_harness_run_record_path,
+        provenance.candidate_workspace_output_summary_path,
+    ):
+        if not relative:
+            continue
+        parts = Path(relative).parts
+        if parts:
+            dirs.append(parts[0])
+    return tuple(sorted(set(dirs))) or ("deep_agents",)
+
+
+def _implementation_artifact_paths(
+    root: Path,
+    *,
+    task_packet: CodingTaskPacket,
+    metadata: dict[str, Any],
+) -> tuple[Path, Path, Path]:
+    provenance = _candidate_implementation_provenance(metadata)
+    if provenance is not None and (
+        provenance.candidate_harness_manifest_path
+        and provenance.candidate_harness_run_record_path
+        and provenance.candidate_workspace_output_summary_path
+    ):
+        return (
+            _required_relative_artifact_path(
+                root,
+                provenance.candidate_harness_manifest_path,
+                "CandidateHarnessManifest",
+            ),
+            _required_relative_artifact_path(
+                root,
+                provenance.candidate_harness_run_record_path,
+                "CandidateHarnessRunRecord",
+            ),
+            _required_relative_artifact_path(
+                root,
+                provenance.candidate_workspace_output_summary_path,
+                "CandidateWorkspaceOutputSummary",
+            ),
+        )
+    return (
+        _required_candidate_harness_artifact_path(
+            root,
+            "deep_agents/jobs",
+            f"*{task_packet.task_packet_id}*.json",
+            "CandidateHarnessManifest",
+        ),
+        _required_candidate_harness_artifact_path(
+            root,
+            "deep_agents/runs",
+            f"*{task_packet.task_packet_id}*_run.json",
+            "CandidateHarnessRunRecord",
+        ),
+        _required_candidate_harness_artifact_path(
+            root,
+            "deep_agents/runs",
+            f"*{task_packet.task_packet_id}*_outputs.json",
+            "CandidateWorkspaceOutputSummary",
+        ),
+    )
+
+
+def _candidate_implementation_provenance(
+    metadata: dict[str, Any],
+) -> CandidateImplementationProvenance | None:
+    provenance_payload = metadata.get("implementation_provenance")
+    if not isinstance(provenance_payload, dict):
+        return None
+    try:
+        return CandidateImplementationProvenance.model_validate(provenance_payload)
+    except Exception as exc:
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            f"candidate implementation provenance is invalid: {type(exc).__name__}: {exc}",
+        ) from exc
+
+
+def _required_relative_artifact_path(root: Path, relative: str, artifact_name: str) -> Path:
+    path = root / relative
+    if not path.exists():
+        raise CandidateExecutionError(
+            "unreproducible_artifact",
+            f"expected exactly one {artifact_name} under {path.parent}, found 0",
+        )
+    return path
+
+
+def _required_candidate_harness_artifact_path(
     root: Path,
     relative_dir: str,
     pattern: str,
@@ -843,7 +934,7 @@ def _validate_implementation_provenance_hashes(
     if provenance is None:
         raise CandidateExecutionError(
             "unreproducible_artifact",
-            "OpenCode-implemented candidate metadata is missing implementation_provenance",
+            "candidate-harness metadata is missing implementation_provenance",
         )
     if provenance.task_packet_hash != task_packet.task_packet_hash:
         raise CandidateExecutionError(
@@ -856,9 +947,9 @@ def _validate_implementation_provenance_hashes(
             "candidate implementation provenance prompt_hash does not match task packet",
         )
     for artifact_field in (
-        "opencode_job_manifest_path",
-        "opencode_run_record_path",
-        "output_summary_path",
+        "candidate_harness_manifest_path",
+        "candidate_harness_run_record_path",
+        "candidate_workspace_output_summary_path",
     ):
         if getattr(provenance, artifact_field) is None:
             raise CandidateExecutionError(
@@ -878,7 +969,7 @@ def _validate_required_review_artifact(
     if not isinstance(provenance_payload, dict):
         raise CandidateExecutionError(
             "unreproducible_artifact",
-            "planned OpenCode candidate metadata is missing implementation_provenance",
+            "planned candidate-harness metadata is missing implementation_provenance",
         )
     try:
         provenance = CandidateImplementationProvenance.model_validate(provenance_payload)
@@ -890,12 +981,13 @@ def _validate_required_review_artifact(
     if provenance.review_status != "accepted":
         raise CandidateExecutionError(
             "unreproducible_artifact",
-            "planned OpenCode candidate must have accepted deterministic review before evaluation",
+            "planned candidate-harness candidate must have accepted deterministic review "
+            "before evaluation",
         )
     if provenance.review_record_path is None:
         raise CandidateExecutionError(
             "unreproducible_artifact",
-            "accepted OpenCode candidate metadata is missing review_record_path",
+            "accepted candidate-harness metadata is missing review_record_path",
         )
     review_path = root / provenance.review_record_path
     try:
@@ -941,12 +1033,13 @@ def _literal_candidate_metadata(candidate: str) -> dict[str, Any]:
         except Exception as exc:
             raise CandidateExecutionError(
                 "static_check_failed",
-                "CANDIDATE_METADATA must be a literal mapping for planned OpenCode provenance",
+                "CANDIDATE_METADATA must be a literal mapping for planned candidate-harness "
+                "provenance",
             ) from exc
         if not isinstance(value, dict):
             raise CandidateExecutionError(
                 "static_check_failed",
-                "CANDIDATE_METADATA must be a mapping for planned OpenCode provenance",
+                "CANDIDATE_METADATA must be a mapping for planned candidate-harness provenance",
             )
         return value
     return {}
@@ -1037,37 +1130,27 @@ def _refresh_review_metadata_output_hashes(
     task_packet_id: str,
     metadata: dict[str, Any],
 ) -> None:
-    """Refresh OpenCode output hashes after review annotates candidate metadata."""
-    if task_packet_id == "legacy_direct_evaluate" or not _requires_opencode_handoff(metadata):
+    """Refresh candidate harness output hashes after review annotates metadata."""
+    if task_packet_id == "legacy_direct_evaluate" or not _requires_candidate_harness_handoff(
+        metadata
+    ):
         return
-    root = _candidate_opencode_root(Path(candidate), task_packet_id)
+    root = _candidate_harness_root_for_review_refresh(Path(candidate), task_packet_id, metadata)
     if root is None:
         return
     try:
-        manifest_path = _required_opencode_artifact_path(
+        task_packet = read_json_artifact(
+            root / "task_packets" / f"{task_packet_id}.json",
+            CodingTaskPacket,
+        )
+        manifest_path, run_record_path, output_summary_path = _implementation_artifact_paths(
             root,
-            "opencode/jobs",
-            f"*{task_packet_id}*.json",
-            "OpenCodeJobManifest",
+            task_packet=task_packet,
+            metadata=metadata,
         )
-        run_record_path = _required_opencode_artifact_path(
-            root,
-            "opencode/runs",
-            f"*{task_packet_id}*_run.json",
-            "OpenCodeRunRecord",
-        )
-        output_summary_path = _required_opencode_artifact_path(
-            root,
-            "opencode/runs",
-            f"*{task_packet_id}*_outputs.json",
-            "CandidateWorkspaceOutputSummary",
-        )
-        manifest = read_json_artifact(manifest_path, OpenCodeJobManifest)
-        run_record = read_json_artifact(run_record_path, OpenCodeRunRecord)
-        output_summary = read_json_artifact(
-            output_summary_path,
-            CandidateWorkspaceOutputSummary,
-        )
+        manifest = read_json_artifact(manifest_path, CandidateHarnessManifest)
+        run_record = read_json_artifact(run_record_path, CandidateHarnessRunRecord)
+        output_summary = read_json_artifact(output_summary_path, CandidateWorkspaceOutputSummary)
     except Exception:
         return
     artifact_output_dir = Path(
@@ -1090,11 +1173,16 @@ def _refresh_review_metadata_output_hashes(
     write_json_artifact(manifest_path, manifest)
 
 
-def _candidate_opencode_root(candidate_path: Path, task_packet_id: str) -> Path | None:
+def _candidate_harness_root_for_review_refresh(
+    candidate_path: Path,
+    task_packet_id: str,
+    metadata: dict[str, Any],
+) -> Path | None:
+    runtime_dirs = _candidate_harness_runtime_dirs(metadata)
     for root in _unique_paths(_candidate_workbench_roots(candidate_path)):
         if (root / "task_packets" / f"{task_packet_id}.json").exists() and (
-            root / "opencode"
-        ).exists():
+            any((root / runtime_dir).exists() for runtime_dir in runtime_dirs)
+        ):
             return root
     return None
 

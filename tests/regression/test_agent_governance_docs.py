@@ -11,10 +11,8 @@ ROOT_STUBS = [REPO_ROOT / "CLAUDE.md", REPO_ROOT / "AGENTS.md"]
 PREFLIGHT_REPORT_PATH = "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
 TARGETED_WORKFLOW_VALIDATION_COMMAND = (
     "uv run python -m pytest "
-    "tests/regression/test_discovery_implement_candidate.py::"
-    "test_fixture_opencode_neural_candidate_reaches_runtime_hot_path_gate "
-    "tests/regression/test_discovery_implement_candidate.py::"
-    "test_fixture_opencode_runtime_ratio_failure_writes_repair_context -q"
+    "tests/regression/test_discovery_candidate_harness.py::"
+    "test_deep_agents_neural_candidate_reaches_runtime_hot_path_gate -q"
 )
 
 
@@ -113,6 +111,51 @@ def test_root_agent_files_are_short_stubs() -> None:
         assert "## What Must Always Be True" not in content
         assert "## Canonical Architecture" not in content
         assert "## Environment Verification" not in content
+
+
+def test_deep_agents_target_runtime_governance_is_explicit() -> None:
+    governance = _text(GOVERNANCE_DOC)
+    routing = _text(REPO_ROOT / "docs" / "agent_roles_and_routing.md")
+    architecture = _text(REPO_ROOT / "docs" / "multi-agent-architecture.md")
+    operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
+    readme = _text(README)
+
+    for content in (governance, routing, architecture, readme):
+        assert "Deep Agents is the production" in content
+        assert "legacy" in content
+
+    assert "configured agent runtime" in governance
+    assert "deny-by-default" in governance
+    assert "permissions cover only built-in filesystem tools" in governance
+    assert "custom tool must enforce" in governance
+    assert "Shell and MCP tools are not production discovery tools" in governance
+    assert "scripts/smoke_deep_agents.py" in governance
+    assert "scripts/run_live_deep_agents_candidate_harness_smoke.py" in governance
+    assert "compatibility-path diagnostics" in governance
+
+    assert "runtime-neutral candidate-harness contracts" in routing
+    assert "AgentTraceRecord" in routing
+    assert "web tools are not production discovery" in routing
+    assert "Legacy Compatibility Appendix" in architecture
+    assert "repo-owned custom tool" in architecture
+    assert "configured-agent-runtime evidence" in operations
+    assert "configured-agent-runtime policy discovery" in readme
+
+
+def test_deep_agents_migration_guardrails_reject_stale_authority_wording() -> None:
+    namespace = runpy.run_path(str(REPO_ROOT / "scripts" / "check_discovery_docs.py"))
+    forbidden = namespace["FORBIDDEN_AGENT_RUNTIME_AUTHORITY"]
+    assert isinstance(forbidden, dict)
+
+    expected = {
+        "docs/agent_governance.md": "legacy production paths",
+        "docs/agent_roles_and_routing.md": "legacy compatibility runtime",
+        "README.md": "used by the planned candidate harness",
+    }
+
+    for relative, token in expected.items():
+        assert token in forbidden[relative]
+        assert token not in _text(REPO_ROOT / relative)
 
 
 def test_claude_commands_delegate_to_shared_skills() -> None:
@@ -274,7 +317,7 @@ def test_discovery_workflow_docs_define_revised_10_nn_success_contract() -> None
     assert "repair automation continues to" in readme
     assert "`discover-final-report`" in readme
     assert "### Live 10-NN Operator Expectations" in readme
-    assert "OpenCode" in readme
+    assert "Deep Agents" in readme
     assert "final_report/final_findings_report.json" in readme
     assert "unavailable one-candidate promotion-review selection is not a repairable" in operations
     assert "### Live 10-NN Operator Expectations" in operations
@@ -282,7 +325,7 @@ def test_discovery_workflow_docs_define_revised_10_nn_success_contract() -> None
     assert "Do not lower production TS1, TS2, or promotion gates" in operations
     assert "One-candidate selector failures on optional promotion" in subsystem
     assert "### Operator Runbook Expectations" in subsystem
-    assert "missing OpenCode" in subsystem
+    assert "failed candidate-harness initialization" in subsystem
 
     forbidden = [
         "Configured default is 100 candidates",
@@ -362,14 +405,14 @@ def test_discovery_contract_diagnostic_schema_and_owner_map_are_documented() -> 
         "README runnable workflow command parsing",
         "Discovery config target and 10-NN count",
         "Prompt and task-packet expected outputs",
-        "OpenCode required prompt and workspace outputs",
+        "Runtime-neutral candidate workspace outputs",
         "TS2 pass-through artifacts",
         "Final report blocked inputs",
         "Blocked classification diagnostics",
     ):
         assert surface in subsystem
 
-    assert "src/inventory_lab/discovery/opencode_contract.py" in subsystem
+    assert "src/inventory_lab/discovery/candidate_workspace_contract.py" in subsystem
     assert "src/inventory_lab/discovery/contract_check.py" in subsystem
     assert "src/inventory_lab/config/discovery.py" in subsystem
     assert "src/inventory_lab/discovery/analysis.py" in subsystem
@@ -400,11 +443,11 @@ def test_phase6_operator_runbook_documents_targeted_workflow_validation() -> Non
         assert "owning_contract" in text
         assert "ts1_neural_implementation_contract" in text
         assert "candidate_metadata_template" in text
-        assert "OpenCodeRunRecord" in text
-        assert "CandidateWorkspaceOutputSummary" in text
+        assert "candidate_harness_run_record" in text
+        assert "candidate_workspace_summary" in text
         assert "no-direct-skill-access boundary" in text
         assert "Forbidden non-fixes" in text or "forbidden non-fixes" in text
-        assert "live nat/opencode generation" in normalized
+        assert "live model generation" in normalized or "Deep Agents" in text
         assert "TS2 stress" in text
         assert "promotion review" in text
 
@@ -463,9 +506,9 @@ def test_discovery_repair_context_exposes_redacted_phase4_evidence() -> None:
     assert "terminal-error-fix` is the only top-level skill for the repair" in run_skill
     assert "second top-level skill" in run_skill
     assert "repo-local skill paths" in run_skill
-    assert "OpenCode and NAT" in operations
-    assert "receive only owned prompt" in operations
-    assert "not route `.cursor/skills` paths" in operations
+    assert "Deep Agents\nreceives only owned prompt" in operations
+    assert "receives only owned prompt" in operations
+    assert "not\nroute `.cursor/skills` paths" in operations
 
 
 def test_discovery_repair_skills_have_long_running_journal_contract() -> None:

@@ -25,7 +25,7 @@ candidate:
     - action_scale_probe
   implementation_mechanisms:
     - builtin_policy
-    - opencode_candidate
+    - agent_candidate
     - trainable_module
     - trained_checkpoint
     - action_scale_probe
@@ -168,12 +168,15 @@ automation:
 workflow:
   target_nn_candidates: 10
 
-nat:
-  workflow_config: configs/discovery/nat/discovery_loop.yaml
-  trace_dir: nat/traces
+agent_runtime:
+  runtime: deep_agents
+  workflow:
+    workflow_config: configs/discovery/deep_agents/discovery_loop.yaml
+    trace_dir: deep_agents/traces
   permissions:
     - read_artifacts
     - write_trace
+  legacy_compatibility_adapter: null
 
 ts1_readiness:
   claim_mode: representation_ranking
@@ -295,6 +298,6 @@ notes:
     controls, TS1 ranking budgets, runtime hot-path timing gate, and hidden
     promotion/champion gates for discover-evaluate runs. Selected TS1 neural
     ideas preserve centralized_mlp, decentralized_mlp, or gnn_policy through
-    task-packet and OpenCode handoff contracts. Runner-generated constant
+    task-packet and runtime-neutral candidate harness contracts. Runner-generated constant
     raw-action candidates are limited to the explicit action_scale_probe smoke
     representation and cannot be labeled as MLP/GNN policy-search candidates.

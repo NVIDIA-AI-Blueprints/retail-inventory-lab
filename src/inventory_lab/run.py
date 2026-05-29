@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import warnings
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
@@ -66,6 +67,32 @@ def _write_train_metrics(checkpoint_dir: Path, metrics: Any) -> Path:
         encoding="utf-8",
     )
     return path
+
+
+def _resolve_agent_workflow_config_arg(
+    agent_workflow_config: str | Path | None,
+) -> Path | None:
+    from inventory_lab.discovery.agent_runtime import resolve_agent_workflow_config_path
+
+    return resolve_agent_workflow_config_path(agent_workflow_config)
+
+
+def _resolve_preferred_alias_arg(
+    preferred: Any | None,
+    legacy: Any | None,
+    *,
+    preferred_name: str,
+    legacy_name: str,
+) -> Any | None:
+    if preferred is not None and legacy is not None and preferred is not legacy:
+        raise ValueError(f"{preferred_name} and {legacy_name} must refer to the same object")
+    if legacy is not None:
+        warnings.warn(
+            f"{legacy_name} is deprecated; use {preferred_name}.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+    return preferred or legacy
 
 
 # ---------------------------------------------------------------------------
@@ -1028,7 +1055,7 @@ def run_discovery_runner(
     resume: bool = True,
     max_workers: int = 1,
     automation_overrides: dict[str, Any] | None = None,
-    nat_executor: Any | None = None,
+    agent_executor: Any | None = None,
 ) -> Any:
     """Run the discovery candidate loop and experiment-tree artifacts."""
     from inventory_lab.discovery.runner import run_discovery_runner as _run
@@ -1043,7 +1070,7 @@ def run_discovery_runner(
         resume=resume,
         max_workers=max_workers,
         automation_overrides=automation_overrides,
-        nat_executor=nat_executor,
+        agent_executor=agent_executor,
     )
 
 
@@ -1054,20 +1081,24 @@ def run_discover_suggest(
     baseline_pack: str | Path | None = None,
     idea_budget: int = 4,
     user_preference_tags: list[str] | None = None,
-    nat_workflow_config: str | Path | None = None,
-    nat_executor: Any | None = None,
+    agent_workflow_config: str | Path | None = None,
+    agent_executor: Any | None = None,
 ) -> Any:
-    """Run mandatory NAT idea discovery and read generated artifacts."""
+    """Run mandatory agent idea discovery and read generated artifacts.
+
+    The production default resolves to the configured Deep Agents workflow.
+    """
     from inventory_lab.discovery.ideas import run_discover_suggest as _run
 
+    workflow_config = _resolve_agent_workflow_config_arg(agent_workflow_config)
     return _run(
         discovery_yaml,
         output=Path(output),
         baseline_pack=Path(baseline_pack) if baseline_pack is not None else None,
         idea_budget=idea_budget,
         user_preference_tags=user_preference_tags or [],
-        nat_workflow_config=Path(nat_workflow_config) if nat_workflow_config is not None else None,
-        nat_executor=nat_executor,
+        agent_workflow_config=workflow_config,
+        agent_executor=agent_executor,
     )
 
 
@@ -1082,12 +1113,13 @@ def run_discover_plan_candidates(
     user_preference_tags: list[str] | None = None,
     baseline_pack: str | Path | None = None,
     interactive: bool = False,
-    nat_workflow_config: str | Path | None = None,
-    nat_executor: Any | None = None,
+    agent_workflow_config: str | Path | None = None,
+    agent_executor: Any | None = None,
 ) -> Any:
-    """Run mandatory NAT candidate planning and read generated artifacts."""
+    """Run mandatory agent candidate planning and read generated artifacts."""
     from inventory_lab.discovery.planning import run_discover_plan_candidates as _run
 
+    workflow_config = _resolve_agent_workflow_config_arg(agent_workflow_config)
     return _run(
         discovery_yaml,
         run_dir=Path(run_dir),
@@ -1098,8 +1130,8 @@ def run_discover_plan_candidates(
         user_preference_tags=user_preference_tags,
         baseline_pack=Path(baseline_pack) if baseline_pack is not None else None,
         interactive=interactive,
-        nat_workflow_config=Path(nat_workflow_config) if nat_workflow_config is not None else None,
-        nat_executor=nat_executor,
+        agent_workflow_config=workflow_config,
+        agent_executor=agent_executor,
     )
 
 
@@ -1112,17 +1144,31 @@ def run_discover_implement_candidate(
     legacy_review_compatibility: bool = False,
     gate_execution_mode: GateExecutionMode | None = None,
     cascade: bool | None = None,
-    nat_workflow_config: str | Path | None = None,
-    nat_executor: Any | None = None,
-    opencode_runtime_config: Any | None = None,
-    opencode_runner: Any | None = None,
+    agent_workflow_config: str | Path | None = None,
+    candidate_harness_runtime_config: Any | None = None,
+    candidate_harness_runner: Any | None = None,
+    deep_agents_runtime_config: Any | None = None,
+    deep_agents_runner: Any | None = None,
     repo_root: str | Path | None = None,
 ) -> Any:
-    """Run NAT/OpenCode implementation and hand the candidate to review/evaluation."""
+    """Run candidate-harness implementation and hand off to review/evaluation."""
     from inventory_lab.discovery.implementation import (
         run_discover_implement_candidate as _run,
     )
 
+    workflow_config = _resolve_agent_workflow_config_arg(agent_workflow_config)
+    runtime_config = _resolve_preferred_alias_arg(
+        candidate_harness_runtime_config,
+        deep_agents_runtime_config,
+        preferred_name="candidate_harness_runtime_config",
+        legacy_name="deep_agents_runtime_config",
+    )
+    runner = _resolve_preferred_alias_arg(
+        candidate_harness_runner,
+        deep_agents_runner,
+        preferred_name="candidate_harness_runner",
+        legacy_name="deep_agents_runner",
+    )
     return _run(
         discovery_yaml,
         run_dir=Path(run_dir),
@@ -1131,10 +1177,9 @@ def run_discover_implement_candidate(
         legacy_review_compatibility=legacy_review_compatibility,
         gate_execution_mode=gate_execution_mode,
         cascade=cascade,
-        nat_workflow_config=Path(nat_workflow_config) if nat_workflow_config else None,
-        nat_executor=nat_executor,
-        opencode_runtime_config=opencode_runtime_config,
-        opencode_runner=opencode_runner,
+        agent_workflow_config=workflow_config,
+        deep_agents_runtime_config=runtime_config,
+        deep_agents_runner=runner,
         repo_root=Path(repo_root) if repo_root is not None else None,
     )
 
@@ -1175,19 +1220,20 @@ def run_discover_analyze(
     candidate_ids: list[str] | None = None,
     all_evaluated: bool = False,
     human_notes: str | None = None,
-    nat_workflow_config: str | Path | None = None,
-    nat_executor: Any | None = None,
+    agent_workflow_config: str | Path | None = None,
+    agent_executor: Any | None = None,
 ) -> Any:
-    """Run mandatory NAT analysis and read solution-memory records."""
+    """Run mandatory agent analysis and read solution-memory records."""
     from inventory_lab.discovery.analysis import run_discover_analyze as _run
 
+    workflow_config = _resolve_agent_workflow_config_arg(agent_workflow_config)
     return _run(
         Path(run_dir),
         candidate_ids=candidate_ids,
         all_evaluated=all_evaluated,
         human_notes=human_notes,
-        nat_workflow_config=Path(nat_workflow_config) if nat_workflow_config is not None else None,
-        nat_executor=nat_executor,
+        agent_workflow_config=workflow_config,
+        agent_executor=agent_executor,
     )
 
 
@@ -1239,10 +1285,10 @@ def run_discovery_promote(
     output: str | Path | None = None,
     validation_commands: list[str] | None = None,
     risks: list[str] | None = None,
-    nat_workflow_config: str | Path | None = None,
-    nat_executor: Any | None = None,
+    agent_workflow_config: str | Path | None = None,
+    agent_executor: Any | None = None,
 ) -> Any:
-    """Run mandatory NAT champion promotion drafting."""
+    """Run mandatory agent champion promotion drafting."""
     from inventory_lab.discovery.promotion import build_champion_promotion_package
     from inventory_lab.discovery.selector import select_promotion_review_candidate
 
@@ -1252,14 +1298,15 @@ def run_discovery_promote(
         else candidate_node_id
     )
 
+    workflow_config = _resolve_agent_workflow_config_arg(agent_workflow_config)
     return build_champion_promotion_package(
         Path(run_dir),
         candidate_node_id=resolved_candidate_node_id,
         output=Path(output) if output is not None else None,
         validation_commands=validation_commands,
         risks=risks,
-        nat_workflow_config=Path(nat_workflow_config) if nat_workflow_config is not None else None,
-        nat_executor=nat_executor,
+        agent_workflow_config=workflow_config,
+        agent_executor=agent_executor,
     )
 
 

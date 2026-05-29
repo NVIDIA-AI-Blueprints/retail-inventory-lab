@@ -5,15 +5,17 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 
+from inventory_lab.discovery.agent_runtime import AgentWorkflowExecutionResult
 from inventory_lab.discovery.analysis import (
     generate_final_findings_report,
     run_discover_analyze,
+    write_agent_analysis_report_artifacts,
 )
-from inventory_lab.discovery.artifacts import DiscoveryArtifactStore
 from inventory_lab.discovery.constants import (
     REQUIRED_REVIEW_AGENT_PROFILE,
     TS2_PASS_THROUGH_ACTION_SHAPE,
@@ -26,11 +28,16 @@ from inventory_lab.discovery.constants import (
     TS2_PASS_THROUGH_SCENARIO,
     ts2_pass_through_manifest_relative_path,
 )
+from inventory_lab.discovery.deep_agents_runner import (
+    DeepAgentsWorkflowExecutionError,
+    DeepAgentsWorkflowExecutor,
+)
 from inventory_lab.discovery.experiment_tree import ExperimentTreeNode, ExperimentTreeStore
 from inventory_lab.discovery.models import (
     BaselineComparison,
     CandidateBudgets,
     CandidateHashes,
+    CandidateImplementationProvenance,
     CandidateRecord,
     DiscoveryEvidencePack,
     DiscoveryScore,
@@ -43,25 +50,15 @@ from inventory_lab.discovery.models import (
     TS2PassThroughResolution,
     TS2PassThroughResolvedCandidate,
 )
-from inventory_lab.discovery.nat_register import _write_nat_analysis_report_artifacts
-from inventory_lab.discovery.nat_runner import (
-    NatWorkflowExecutionResult,
-    collect_validated_nat_result,
-)
-from inventory_lab.discovery.nat_tools import (
-    NatAnalysisReportInput,
-    NatArtifactRef,
-    load_nat_workflow_config,
-    nat_trace_log_path,
-)
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
 from inventory_lab.discovery.solution_db import (
     append_solution_database_records,
     load_solution_database,
     stable_record_hash,
 )
-from tests.regression.test_discovery_nat_config import (
-    MockNatExecutor,
+from tests.regression.deep_agents_fixtures import (
+    MockAgentExecutor,
+    _trace_path,
     _write_succeeded_traces,
 )
 
@@ -81,7 +78,7 @@ def test_discover_analyze_distinguishes_better_score_from_credible_improvement(
         review_status="accepted",
     )
 
-    result = run_discover_analyze(run_dir, nat_executor=MockNatExecutor())
+    result = run_discover_analyze(run_dir, agent_executor=MockAgentExecutor())
 
     assert len(result.candidate_results) == 1
     report = result.candidate_results[0].report
@@ -105,13 +102,13 @@ def test_discover_analyze_distinguishes_better_score_from_credible_improvement(
     assert result.analysis_evidence_pack_hash
     trace_inputs = {
         artifact_id
-        for trace in result.nat_result.traces
+        for trace in result.agent_result.traces
         for artifact_id in trace.input_artifact_ids
     }
     assert trace_inputs == {"analysis_evidence/analysis_evidence_pack.json"}
     assert all(
         trace.telemetry["analysis_evidence_pack_hash"] == result.analysis_evidence_pack_hash
-        for trace in result.nat_result.traces
+        for trace in result.agent_result.traces
     )
 
 
@@ -132,7 +129,7 @@ def test_discover_analyze_records_every_candidate_attempt(tmp_path: Path) -> Non
         candidate_record_path=None,
     )
 
-    result = run_discover_analyze(run_dir, nat_executor=MockNatExecutor())
+    result = run_discover_analyze(run_dir, agent_executor=MockAgentExecutor())
 
     assert {item.candidate_id for item in result.candidate_results} == {
         "candidate_evaluated",
@@ -165,7 +162,7 @@ def test_discover_analyze_live_single_report_executor_records_each_candidate(
         review_status="accepted",
     )
 
-    result = run_discover_analyze(run_dir, nat_executor=SingleReportNatExecutor())
+    result = run_discover_analyze(run_dir, agent_executor=SingleReportAgentExecutor())
 
     assert {item.candidate_id for item in result.candidate_results} == {
         "candidate_one",
@@ -178,7 +175,7 @@ def test_discover_analyze_live_single_report_executor_records_each_candidate(
     assert summary["analyzed_candidate_ids"] == ["candidate_one", "candidate_two"]
 
 
-def test_discover_analyze_overrides_contradictory_nat_prose_with_score_status(
+def test_discover_analyze_overrides_contradictory_agent_prose_with_score_status(
     tmp_path: Path,
 ) -> None:
     run_dir = _analysis_run(tmp_path)
@@ -190,7 +187,7 @@ def test_discover_analyze_overrides_contradictory_nat_prose_with_score_status(
         review_status="accepted",
     )
 
-    result = run_discover_analyze(run_dir, nat_executor=SingleReportNatExecutor())
+    result = run_discover_analyze(run_dir, agent_executor=SingleReportAgentExecutor())
 
     report = result.candidate_results[0].report
     assert report.candidate_status == "valid_but_worse"
@@ -216,7 +213,7 @@ def test_discover_analyze_marks_credible_promotion_candidate_only_with_full_evid
     result = run_discover_analyze(
         run_dir,
         candidate_ids=["candidate_promotion"],
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     report = result.candidate_results[0].report
@@ -227,7 +224,7 @@ def test_discover_analyze_marks_credible_promotion_candidate_only_with_full_evid
     assert report.failure_modes == []
 
 
-class SingleReportNatExecutor:
+class SingleReportAgentExecutor:
     """Live-style executor that writes only the requested candidate report."""
 
     def run(
@@ -240,55 +237,230 @@ class SingleReportNatExecutor:
         proposed_command_or_task: str,
         hidden_seed_ids: list[int] | None = None,
         workflow_input: dict[str, object] | None = None,
-    ) -> NatWorkflowExecutionResult:
+    ) -> AgentWorkflowExecutionResult:
         del hidden_seed_ids
-        config = load_nat_workflow_config(workflow_config_path)
-        store = DiscoveryArtifactStore(run_dir)
-        trace_path = store.path_for(nat_trace_log_path(config))
-        trace_start_index = (
-            sum(1 for line in trace_path.read_text(encoding="utf-8").splitlines() if line.strip())
-            if trace_path.exists()
-            else 0
-        )
         candidate_ids = list((workflow_input or {}).get("candidate_ids", []))
         assert len(candidate_ids) == 1
         candidate_id = str(candidate_ids[0])
-        evidence_artifact_id = str((workflow_input or {})["analysis_evidence_pack_artifact_id"])
-        payload = NatAnalysisReportInput(
-            run_dir=str(run_dir),
-            input_artifacts=[
-                NatArtifactRef(
-                    artifact_id=evidence_artifact_id,
-                    artifact_kind="analysis_evidence_pack",
-                    path=evidence_artifact_id,
-                )
-            ],
-            output_artifact_ids=output_artifact_ids,
-            analysis_report={
-                "candidate_id": candidate_id,
-                "prose_summary": (f"NAT prose claims {candidate_id} is a promotion-ready winner."),
-                "mechanism_interpretation": "NAT-authored mechanism interpretation.",
-                "risk_wording": ["search split only"],
-            },
+        write_agent_analysis_report_artifacts(
+            run_dir,
+            candidate_id=candidate_id,
+            prose_summary=f"Agent prose claims {candidate_id} is a promotion-ready winner.",
+            mechanism_interpretation="Agent-authored mechanism interpretation.",
+            risk_wording=["search split only"],
+            hidden_seed_ids=[],
+            analysis_evidence_pack_ref=(workflow_input or {}).get("analysis_evidence_pack_ref"),
         )
-        _write_nat_analysis_report_artifacts(payload)
-        _write_succeeded_traces(
+        traces = _write_succeeded_traces(
             workflow_config_path,
             run_dir=run_dir,
             input_artifact_ids=input_artifact_ids,
             output_artifact_ids=output_artifact_ids,
             proposed_command_or_task=proposed_command_or_task,
-            hidden_seed_ids=[],
             workflow_input=workflow_input or {},
         )
-        return collect_validated_nat_result(
-            config,
+        return AgentWorkflowExecutionResult(
             workflow_config_path=workflow_config_path,
             run_dir=run_dir,
             output_artifact_ids=output_artifact_ids,
-            hidden_seed_ids=[],
-            trace_start_index=trace_start_index,
+            traces=traces,
+            trace_path=_trace_path(run_dir, workflow_config_path),
+            agent_runtime="deep_agents",
         )
+
+
+def test_discover_analyze_deep_agents_fixture_writes_reports_solution_memory_and_trace(
+    tmp_path: Path,
+) -> None:
+    run_dir = _analysis_run(tmp_path)
+    _write_candidate_attempt(
+        run_dir,
+        "candidate_deep_agents",
+        seed_split="search",
+        delta_mean_total_cost=2.0,
+        review_status="accepted",
+    )
+
+    result = run_discover_analyze(
+        run_dir,
+        candidate_ids=["candidate_deep_agents"],
+        agent_executor=DeepAgentsAnalysisFixtureExecutor(),
+    )
+
+    assert result.agent_result is not None
+    assert result.agent_result.agent_runtime == "deep_agents"
+    assert len(result.candidate_results) == 1
+    report = result.candidate_results[0].report
+    assert report.candidate_status == "valid_but_worse"
+    assert report.agent_analysis_notes is not None
+    assert report.agent_analysis_notes["source"] == "deep_agents_analysis_prose"
+    assert result.analysis_evidence_pack_artifact_id in report.input_score_hashes
+    assert result.solution_database.index_path.exists()
+    trace_inputs = {
+        artifact_id
+        for trace in result.agent_result.traces
+        for artifact_id in trace.input_artifact_ids
+    }
+    assert trace_inputs == {"analysis_evidence/analysis_evidence_pack.json"}
+    assert all(
+        trace.telemetry["analysis_evidence_pack_hash"] == result.analysis_evidence_pack_hash
+        for trace in result.agent_result.traces
+    )
+
+
+def test_deep_agents_analysis_fixture_matches_agent_fixture_contract(
+    tmp_path: Path,
+) -> None:
+    agent_base = tmp_path / "agent"
+    deep_base = tmp_path / "deep"
+    agent_base.mkdir()
+    deep_base.mkdir()
+    agent_dir = _analysis_run(agent_base)
+    deep_dir = _analysis_run(deep_base)
+    for run_dir in (agent_dir, deep_dir):
+        _write_candidate_attempt(
+            run_dir,
+            "candidate_parity",
+            seed_split="search",
+            delta_mean_total_cost=4.0,
+            review_status="accepted",
+        )
+
+    agent = run_discover_analyze(
+        agent_dir,
+        candidate_ids=["candidate_parity"],
+        agent_executor=MockAgentExecutor(),
+    )
+    deep = run_discover_analyze(
+        deep_dir,
+        candidate_ids=["candidate_parity"],
+        agent_executor=DeepAgentsAnalysisFixtureExecutor(),
+    )
+
+    agent_report = agent.candidate_results[0].report
+    deep_report = deep.candidate_results[0].report
+    for field in (
+        "candidate_status",
+        "baseline_comparison",
+        "kpi_movement",
+        "credible_scientific_improvement",
+    ):
+        assert getattr(agent_report, field) == getattr(deep_report, field)
+    assert agent_report.input_review_hash
+    assert deep_report.input_review_hash
+    assert agent_report.candidate_record_hash
+    assert deep_report.candidate_record_hash
+    assert agent.solution_database.index_path.exists()
+    assert deep.solution_database.index_path.exists()
+
+
+@pytest.mark.parametrize(
+    ("mode", "match"),
+    [
+        ("missing_analysis_report", "analysis_report|Field required"),
+        ("hidden_seed", "hidden seed IDs|hidden promotion seed"),
+        ("credential", "credential-like content"),
+        ("missing_write_trace", "skipped required step trace|did not declare required output"),
+        ("undeclared_tool", "workflow has no step for tool"),
+    ],
+)
+def test_deep_agents_analysis_fixture_fail_closed_cases(
+    tmp_path: Path,
+    mode: str,
+    match: str,
+) -> None:
+    run_dir = _analysis_run(tmp_path)
+    _write_candidate_attempt(
+        run_dir,
+        "candidate_deep_agents_fail",
+        seed_split="search",
+        delta_mean_total_cost=1.0,
+        review_status="accepted",
+    )
+
+    with pytest.raises((ValueError, DeepAgentsWorkflowExecutionError), match=match):
+        run_discover_analyze(
+            run_dir,
+            candidate_ids=["candidate_deep_agents_fail"],
+            agent_executor=DeepAgentsAnalysisFixtureExecutor(mode=mode),
+        )
+
+
+class DeepAgentsAnalysisFixtureExecutor:
+    """Fixture executor for analysis that still uses the Deep Agents executor."""
+
+    agent_runtime = "deep_agents"
+
+    def __init__(self, *, mode: str = "normal") -> None:
+        self.mode = mode
+
+    def run(
+        self,
+        workflow_config_path: Path,
+        *,
+        run_dir: Path,
+        input_artifact_ids: list[str],
+        output_artifact_ids: list[str],
+        proposed_command_or_task: str,
+        hidden_seed_ids: list[int] | None = None,
+        workflow_input: dict[str, Any] | None = None,
+    ):
+        workflow_input = dict(workflow_input or {})
+        artifact = _analysis_evidence_artifact(run_dir, workflow_input)
+        candidate_id = str(workflow_input["candidate_ids"][0])
+        read_payload = {
+            "input_artifacts": [artifact],
+            "output_artifact_ids": ["redacted_artifact_summary"],
+            "hidden_seed_ids_redacted": True,
+            "preview_bytes": 2048,
+        }
+        analysis_report = {
+            "candidate_id": candidate_id,
+            "prose_summary": f"Deep Agents prose summary for {candidate_id}.",
+            "mechanism_interpretation": "Inventory-control mechanism interpretation.",
+            "risk_wording": ["search split only"],
+        }
+        if self.mode == "hidden_seed":
+            analysis_report["prose_summary"] = "Deep Agents prose mentions hidden seed 999991."
+        if self.mode == "credential":
+            analysis_report["prose_summary"] = "Deep Agents prose api_key=sk-abcdefghijklmnop"
+        write_payload = {
+            "input_artifacts": [artifact],
+            "output_artifact_ids": [item for item in output_artifact_ids if item != "agent_trace"],
+            "hidden_seed_ids_redacted": True,
+            "analysis_report": analysis_report,
+        }
+        if self.mode == "missing_analysis_report":
+            write_payload.pop("analysis_report")
+        if self.mode == "missing_write_trace":
+            fixture_tool_calls = [{"tool_name": "read_redacted_artifacts", "payload": read_payload}]
+        elif self.mode == "undeclared_tool":
+            fixture_tool_calls = [{"tool_name": "shell", "payload": write_payload}]
+        else:
+            fixture_tool_calls = [
+                {"tool_name": "read_redacted_artifacts", "payload": read_payload},
+                {"tool_name": "write_analysis_report", "payload": write_payload},
+            ]
+        return DeepAgentsWorkflowExecutor().run(
+            workflow_config_path,
+            run_dir=run_dir,
+            input_artifact_ids=input_artifact_ids,
+            output_artifact_ids=output_artifact_ids,
+            proposed_command_or_task=proposed_command_or_task,
+            hidden_seed_ids=hidden_seed_ids,
+            workflow_input={**workflow_input, "fixture_tool_calls": fixture_tool_calls},
+        )
+
+
+def _analysis_evidence_artifact(run_dir: Path, workflow_input: dict[str, Any]) -> dict[str, Any]:
+    artifact_id = str(workflow_input["analysis_evidence_pack_artifact_id"])
+    artifact_path = run_dir / artifact_id
+    return {
+        "artifact_id": artifact_id,
+        "artifact_kind": "analysis_evidence_pack",
+        "path": artifact_id,
+        "hash": hashlib.sha256(artifact_path.read_bytes()).hexdigest(),
+    }
 
 
 def test_discover_analyze_requires_trivial_anchor_for_credible_improvement(
@@ -308,7 +480,7 @@ def test_discover_analyze_requires_trivial_anchor_for_credible_improvement(
     result = run_discover_analyze(
         run_dir,
         candidate_ids=["candidate_missing_trivial"],
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     report = result.candidate_results[0].report
@@ -336,7 +508,7 @@ def test_discover_analyze_fails_closed_when_source_artifact_leaks_hidden_seed(
     )
 
     with pytest.raises(ValueError, match="source artifact leaked hidden promotion seed IDs"):
-        run_discover_analyze(run_dir, nat_executor=MockNatExecutor())
+        run_discover_analyze(run_dir, agent_executor=MockAgentExecutor())
 
 
 def test_discover_analyze_large_archives_use_bounded_analysis_evidence_pack(
@@ -366,7 +538,7 @@ def test_discover_analyze_large_archives_use_bounded_analysis_evidence_pack(
     result = run_discover_analyze(
         run_dir,
         all_evaluated=True,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     assert result.analysis_evidence_pack_path is not None
@@ -384,10 +556,10 @@ def test_discover_analyze_large_archives_use_bounded_analysis_evidence_pack(
     assert pack.budget_report["recent_attempts"].omitted_count > 0
     assert all(
         trace.input_artifact_ids == ["analysis_evidence/analysis_evidence_pack.json"]
-        for trace in result.nat_result.traces
+        for trace in result.agent_result.traces
     )
     trace_payload = json.dumps(
-        [trace.model_dump(mode="json") for trace in result.nat_result.traces],
+        [trace.model_dump(mode="json") for trace in result.agent_result.traces],
         sort_keys=True,
     )
     assert pack.evidence_pack_hash in trace_payload
@@ -408,7 +580,7 @@ def test_analysis_evidence_legacy_artifact_paths_normalize_to_run_relative_refs(
     )
     _rewrite_candidate_paths_as_legacy(run_dir, "candidate_legacy")
 
-    result = run_discover_analyze(run_dir, nat_executor=MockNatExecutor())
+    result = run_discover_analyze(run_dir, agent_executor=MockAgentExecutor())
 
     assert result.analysis_evidence_pack_path is not None
     pack = DiscoveryEvidencePack.model_validate(
@@ -443,7 +615,7 @@ def test_analysis_evidence_missing_baseline_anchor_fails_closed(tmp_path: Path) 
     score_path.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
 
     with pytest.raises(ValueError, match="missing required score/KPI/source anchors"):
-        run_discover_analyze(run_dir, nat_executor=MockNatExecutor())
+        run_discover_analyze(run_dir, agent_executor=MockAgentExecutor())
 
 
 def test_solution_database_index_supersedes_stale_win_status_from_latest_score(
@@ -514,6 +686,35 @@ def test_final_findings_report_classifies_completed_no_winner_from_artifacts(
         path = run_dir / ref.path
         if path.exists() and path.is_file():
             assert ref.hash and len(ref.hash) == 64
+
+
+def test_final_findings_report_cites_agent_trace_and_candidate_harness_artifacts(
+    tmp_path: Path,
+) -> None:
+    run_dir, config_path = _final_report_run(
+        tmp_path,
+        ts1_status="passed",
+        ts2_status="passed",
+        configured_delta=4.0,
+    )
+    _write_final_report_agent_trace(run_dir)
+    _attach_candidate_harness_provenance(run_dir, "candidate_nn_00")
+
+    result = generate_final_findings_report(config_path, run_dir)
+
+    source_kinds = {ref.kind for ref in result.report.source_artifact_refs}
+    assert "agent_trace" in source_kinds
+    candidate = next(item for item in result.report.candidates if item.node_id == "candidate_nn_00")
+    artifact_kinds = {ref.kind for ref in candidate.artifact_refs}
+    assert {
+        "candidate_harness_manifest",
+        "candidate_harness_run_record",
+        "candidate_workspace_output_summary",
+        "candidate_harness_review_record",
+    }.issubset(artifact_kinds)
+    cited_json = result.report_path.read_text(encoding="utf-8")
+    assert "deep_agents/traces/discovery_loop.jsonl" in cited_json
+    assert "deep_agents/jobs/candidate_nn_00_manifest.json" in cited_json
 
 
 def test_final_findings_report_fails_closed_on_external_source_ref(
@@ -687,7 +888,7 @@ def _final_report_discovery_config(tmp_path: Path) -> Path:
                 "family": "trainable_policy",
                 "representations": ["centralized_mlp"],
                 "policy_search_representations": ["centralized_mlp"],
-                "implementation_mechanisms": ["trained_checkpoint"],
+                "implementation_mechanisms": ["agent_candidate", "trained_checkpoint"],
                 "action_formats": ["raw_representation"],
                 "action_shape": "(B, 375)",
                 "allowed_imports": ["torch"],
@@ -836,6 +1037,84 @@ def _write_final_report_candidate(
             peak_memory_bytes=2048,
             expected_device="cpu",
         )
+    )
+
+
+def _write_final_report_agent_trace(run_dir: Path) -> None:
+    trace_dir = run_dir / "deep_agents" / "traces"
+    trace_dir.mkdir(parents=True, exist_ok=True)
+    trace_path = trace_dir / "discovery_loop.jsonl"
+    trace_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "trace_id": "agent_trace_candidate_harness_001",
+                "agent_runtime": "deep_agents",
+                "runtime_compatibility": "native_deep_agents",
+                "agent_role": "analysis_agent",
+                "model_profile": "analysis_agent",
+                "model_name": "nvidia/nvidia/nemotron-3-super-v3",
+                "endpoint_class": "nvidia_inference_api",
+                "workflow_config_path": "configs/discovery/deep_agents/discovery_loop.yaml",
+                "graph_id": "discovery_deep_agents_loop",
+                "tool_name": "write_analysis_report",
+                "tool_calls": ["write_analysis_report"],
+                "input_artifact_ids": ["analysis_evidence/analysis_evidence_pack.json"],
+                "output_artifact_ids": ["analysis_report"],
+                "permissions": ["write_artifacts", "write_analysis", "write_trace"],
+                "status": "succeeded",
+                "timestamp": NOW,
+                "prompt_hash": "prompt-hash",
+                "response_hash": "response-hash",
+                "redaction_status": "passed",
+                "telemetry": {"execution_mode": "fixture"},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def _attach_candidate_harness_provenance(run_dir: Path, node_id: str) -> None:
+    manifest_path = run_dir / "deep_agents" / "jobs" / f"{node_id}_manifest.json"
+    run_record_path = run_dir / "deep_agents" / "runs" / f"{node_id}_run.json"
+    output_summary_path = run_dir / "deep_agents" / "runs" / f"{node_id}_outputs.json"
+    review_path = run_dir / "reviews" / f"review_{node_id}.json"
+    for path in (manifest_path, run_record_path, output_summary_path, review_path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"schema_version": 1, "artifact_id": path.stem}, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+    record_path = run_dir / "evaluations" / node_id / "candidate_record.json"
+    payload = json.loads(record_path.read_text(encoding="utf-8"))
+    payload["implementation_mechanism"] = "agent_candidate"
+    payload["implementation_provenance"] = CandidateImplementationProvenance(
+        task_packet_hash="task-hash",
+        prompt_hash="prompt-hash",
+        source_diff_hash="source-diff-hash",
+        output_summary_hash=hashlib.sha256(output_summary_path.read_bytes()).hexdigest(),
+        review_status="accepted",
+        accepted_rejected_reason="accepted",
+        candidate_harness_manifest_path=_rel(run_dir, manifest_path),
+        candidate_harness_run_record_path=_rel(run_dir, run_record_path),
+        candidate_workspace_output_summary_path=_rel(run_dir, output_summary_path),
+        review_record_path=_rel(run_dir, review_path),
+    ).model_dump(mode="json")
+    record_path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    store_path = run_dir / "candidate_store.json"
+    store_payload = json.loads(store_path.read_text(encoding="utf-8"))
+    for node in store_payload:
+        if node.get("node_id") == node_id:
+            node["source_kind"] = "agent_candidate"
+            node["implementation_mechanism"] = "agent_candidate"
+            break
+    store_path.write_text(
+        json.dumps(store_payload, indent=2, sort_keys=True),
+        encoding="utf-8",
     )
 
 

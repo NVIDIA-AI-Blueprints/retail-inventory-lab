@@ -94,8 +94,10 @@ The resolver checks the current run directory before launch:
 - Idea planning requires the live, hash-validated `ideas/index.jsonl` and an
   explicit UI idea-selection event; terminal `--interactive` mode is not used
   by the UI.
-- Candidate implementation requires a selected task packet plus NAT/OpenCode
-  prerequisites.
+- Candidate implementation requires a selected task packet plus configured Deep
+  Agents runtime, model credentials, local trace contract, and candidate-harness
+  workspace-summary prerequisites. Historical NAT/OpenCode prerequisites are
+  compatibility-only replay checks.
 - TS2 and final-report cards require candidate-store, score, experiment-tree,
   analysis, solution-memory, TS2 result or exclusion evidence, and promotion
   evidence only when promotion packaging is attempted.
@@ -104,10 +106,13 @@ The resolver checks the current run directory before launch:
 
 ### Preflight And Config Defaults
 
-NAT/OpenCode-backed cards fail closed before spawn when required credentials,
-`inf_key`, workflow configs, OpenCode, trace expectations, output summaries, or
-required review artifacts are missing. The console does not replace missing
-NAT/OpenCode execution with native fallback artifacts.
+Agent-runtime and candidate-harness cards fail closed before spawn when required
+credentials, `inf_key`, Deep Agents runtime packages, workflow configs, trace
+expectations, output summaries, or required review artifacts are missing.
+LangGraph config and Agent Protocol metadata are recorded when applicable but do
+not hard-block the local synchronous Deep Agents launches. NAT/OpenCode-backed
+cards are legacy compatibility instances of the same rule. The console does not
+replace missing runtime or harness execution with native fallback artifacts.
 
 Optional CLI controls preserve config defaults. Leave controls blank to omit
 the corresponding flags. The UI adds a flag only when the operator explicitly
@@ -128,8 +133,8 @@ uv run inventory-lab discover-contract-check \
 The command requires `<discovery-yaml>` and accepts optional `--run-dir <path>`,
 `--output <path>`, and `--format human|json`. With no `--run-dir`, the command
 stays static and offline: parse the README runnable workflow contract, load the
-validated discovery config, compare shared prompt/task-packet/OpenCode
-constants, and dry-run the TS2 and final-report contract surfaces. With
+validated discovery config, compare shared prompt/task-packet/candidate
+workspace constants, and dry-run the TS2 and final-report contract surfaces. With
 `--run-dir`, it may inspect existing artifacts for missing or invalid
 producer/consumer fields. `--output` writes a JSON report; the runnable README
 workflow uses
@@ -139,9 +144,9 @@ summary unless `--format json` is selected.
 
 This command is not a success substitute. It does not replace evaluator
 evidence, TS2 pass-through, promotion review, or final findings report
-generation, and it does not invoke NAT/OpenCode, generate candidates, run
-evaluators, run TS1 or TS2, select candidates, build promotion packages, or
-generate the final findings report. It names contract drift early so the
+generation, and it does not invoke agent runtimes or candidate harnesses,
+generate candidates, run evaluators, run TS1 or TS2, select candidates, build
+promotion packages, or generate the final findings report. It names contract drift early so the
 existing fail-closed validators can remain strict.
 
 Exit codes are: `0` for no `error` or `fatal` diagnostics, `1` for contract
@@ -190,39 +195,36 @@ replace final report evidence.
 The owner map for diagnostic surfaces lives in
 [`docs/algorithmic-discovery/discovery-subsystem.md`](algorithmic-discovery/discovery-subsystem.md#contract-ownership-map).
 It covers README workflow parsing, discovery config target count,
-prompt/task-packet expected outputs, OpenCode required prompt/workspace
+prompt/task-packet expected outputs, runtime-neutral candidate workspace
 contracts, TS2 pass-through artifacts, final report blocked inputs, and blocked
 classification diagnostics.
 
 ### Targeted Generated-Candidate Workflow Validation
 
 When repeated failures are concentrated in the producer handoff, run the
-smallest deterministic generated-candidate slice before launching any live
-NAT/OpenCode generation or long discovery run:
+smallest deterministic generated-candidate slice before launching any long
+discovery run. The slice validates the Deep Agents candidate-harness workspace
+boundary and runtime-neutral handoff contract:
 
 ```bash
-uv run python -m pytest tests/regression/test_discovery_implement_candidate.py::test_fixture_opencode_neural_candidate_reaches_runtime_hot_path_gate tests/regression/test_discovery_implement_candidate.py::test_fixture_opencode_runtime_ratio_failure_writes_repair_context -q
+uv run python -m pytest tests/regression/test_discovery_candidate_harness.py::test_deep_agents_neural_candidate_reaches_runtime_hot_path_gate -q
 ```
 
-The slice uses fixture-backed NAT/OpenCode runners to load one TS1 neural
-candidate, validate `ts1_neural_implementation_contract` and
-`candidate_metadata_template` metadata, check the `OpenCodeRunRecord` and
-`CandidateWorkspaceOutputSummary`, run pre-handoff static validation, review
-the generated candidate, and evaluate only the targeted
-`runtime_gpu_hot_path` gate. Passing evidence is artifact-backed by
-`runtime_hot_path_gate.json`, `evaluation_diagnosis.json`, score JSON, candidate
-record, and implementation handoff JSON. Rejection evidence must include a
-single repair-ready `repair_context` with `candidate_to_baseline_ratio`,
-`max_act_time_ratio`, `device`, `timing_source`,
-`gpu_synchronization_evidence`, `candidate_source_path`, and
-`owning_contract`.
+The slice uses fixture-backed Deep Agents candidate-harness execution to load
+one TS1 neural candidate, validate `ts1_neural_implementation_contract` and
+`candidate_metadata_template` metadata, check `candidate_harness_run_record`
+and `candidate_workspace_summary`, run pre-handoff static validation, review
+the generated candidate, and evaluate only the targeted `runtime_gpu_hot_path`
+gate. Passing evidence is artifact-backed by `runtime_hot_path_gate.json`,
+`evaluation_diagnosis.json`, score JSON, candidate record, and implementation
+handoff JSON.
 
-Operator triage order is: `discover-contract-check`; OpenCode manifest,
-`OpenCodeRunRecord`, and `CandidateWorkspaceOutputSummary`; pre-handoff static
-validation; then evaluator artifacts. The no-direct-skill-access boundary
-means NAT and OpenCode receive only owned prompt, task-packet, schema, and
-evidence-pack artifacts, not repo-maintainer runbook paths or bodies. Forbidden non-fixes
-include widening allowlists, weakening validators, changing simulator
+Operator triage order is: `discover-contract-check`; candidate-harness
+manifest, run record, and workspace summary; pre-handoff static validation;
+then evaluator artifacts. The no-direct-skill-access boundary means Deep Agents
+receives only owned prompt, task-packet, schema, and evidence-pack artifacts,
+not repo-maintainer runbook paths or bodies. Forbidden non-fixes include
+widening allowlists, weakening validators, changing simulator
 or seed semantics, patching generated artifacts in place, hard-coding runtime
 budgets, adding CPU rollout fallbacks, hiding `.cpu()` or `.item()` calls, and
 treating CPU timing diagnostics as CUDA synchronization evidence.
@@ -296,11 +298,13 @@ Treat failed console launches as triage pointers, not policy evidence. Inspect:
    blockers before any accepted decision.
 
 Manual UI smoke evidence may be recorded only with the actual environment
-labels and contracts present. For NAT/OpenCode-backed evidence, verify
-credentials, `inf_key`, workflow configs, OpenCode, succeeded traces, model
-telemetry, output summaries, and required reviews. For GPU-sensitive evidence,
-verify visible GPU hardware. If any required external contract is unavailable,
-record the missing contract and do not synthesize evidence.
+labels and contracts present. For configured-agent-runtime evidence, verify
+credentials, `inf_key`, Deep Agents workflow configs, succeeded local
+`AgentTraceRecord` artifacts, model telemetry, candidate-harness summaries, and
+required reviews. Legacy NAT/OpenCode evidence also requires OpenCode and the
+legacy trace/output contracts. For GPU-sensitive evidence, verify visible GPU
+hardware. If any required external contract is unavailable, record the missing
+contract and do not synthesize evidence.
 
 ### Discovery Smoke
 
@@ -330,8 +334,8 @@ uv run inventory-lab discover-evaluate configs/discovery/baseline.yaml \
 ### TS1 10-NN Study
 
 The TS1 10-NN study workflow is the normal unattended discovery workflow. It
-writes ranking-eligible baseline evidence, NAT planning artifacts, reviewed
-implementation handoff artifacts, full TS1 training/evaluation evidence for 10
+writes ranking-eligible baseline evidence, Deep Agents planning artifacts,
+reviewed implementation handoff artifacts, full TS1 training/evaluation evidence for 10
 completed neural-network candidates, analysis reports, run manifests, and
 append-only search-controller state. It may produce candidates worth promotion
 review, but it does not run hidden promotion gates or record human acceptance.
@@ -339,7 +343,7 @@ Do not feed `baseline_smoke` packs into TS1 planning; generate the baseline
 pack with `--gate ts1_search_ranking`.
 
 The artifact resolver distinguishes the 10 completed NN candidates from smoke
-probes, built-ins, failed OpenCode attempts, failed manifest preparations, and
+probes, built-ins, failed candidate-harness attempts, failed manifest preparations, and
 untrained placeholders. `--max-candidates 10` is only a runner budget knob; it
 is not itself proof that the 10-NN study contract was satisfied.
 
@@ -349,10 +353,10 @@ When a selected idea targets `centralized_mlp`, `decentralized_mlp`, or
 `.cursor/skills/candidate-mechanism-reviewer/` runbooks before evaluation.
 After each batch, use `.cursor/skills/discovery-evidence-curator/` so the next
 planning turn sees real candidate outcomes rather than stale or empty context.
-Those repo-local runbooks are maintainer-only references. OpenCode and NAT
-receive only owned prompt, task-packet, schema, and evidence-pack artifacts; do
-not route `.cursor/skills` paths, file bodies, or generated dumps into
-candidate-visible or NAT-visible context.
+Those repo-local runbooks are maintainer-only references. Deep Agents receives
+only owned prompt, task-packet, schema, and evidence-pack artifacts; do not
+route `.cursor/skills` paths, file bodies, or generated dumps into
+candidate-visible or agent-visible context.
 
 ```bash
 uv run inventory-lab discover-baseline configs/discovery/baseline.yaml \
@@ -362,7 +366,7 @@ uv run inventory-lab discover-baseline configs/discovery/baseline.yaml \
 uv run inventory-lab discover-suggest configs/discovery/baseline.yaml \
   --output artifacts/discovery/<run_id> \
   --baseline-pack artifacts/discovery/<run_id>/baseline/baseline_evidence_pack.json \
-  --nat-workflow-config configs/discovery/nat/suggest.yaml
+  --agent-workflow-config configs/discovery/deep_agents/suggest.yaml
 
 # --interactive is terminal-only. UI launch previews use explicit --idea-id
 # selections and must reject terminal interactive mode.
@@ -370,7 +374,7 @@ uv run inventory-lab discover-plan-candidates configs/discovery/baseline.yaml \
   --run-dir artifacts/discovery/<run_id> \
   --baseline-pack artifacts/discovery/<run_id>/baseline/baseline_evidence_pack.json \
   --interactive \
-  --nat-workflow-config configs/discovery/nat/plan_candidates.yaml
+  --agent-workflow-config configs/discovery/deep_agents/plan_candidates.yaml
 
 uv run inventory-lab discover-implement-candidate configs/discovery/baseline.yaml \
   --run-dir artifacts/discovery/<run_id> \
@@ -385,7 +389,7 @@ uv run inventory-lab discover-run configs/discovery/baseline.yaml \
 
 uv run inventory-lab discover-analyze artifacts/discovery/<run_id> \
   --all-evaluated \
-  --nat-workflow-config configs/discovery/nat/analyze.yaml
+  --agent-workflow-config configs/discovery/deep_agents/analyze.yaml
 ```
 
 Request TS2 pass-through stress evidence explicitly for every TS1-passing NN
@@ -429,7 +433,12 @@ evidence. Promotion still requires hidden held-out evaluation and human review.
 
 ### Live 10-NN Operator Expectations
 
-Run live studies only after the local environment proves the external contracts:
+Run live studies only after the local environment proves the external contracts.
+The production Deep Agents smoke commands verify runtime packages, model
+credentials, structured-output behavior, and the candidate-harness workspace
+boundary. They report only non-secret metadata and fail closed when credentials,
+runtime packages, model responses, traces, or candidate workspace outputs are
+invalid:
 
 ```bash
 uv sync --extra dev
@@ -437,18 +446,22 @@ uv run python -c "import inventory_lab; print(inventory_lab.__version__)"
 uv run python -c "import yaml; print(yaml.safe_load(open('configs/runtime/compute.yaml'))['device'])"
 nvidia-smi -L
 uv run python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.device_count())"
-uv run python scripts/smoke_llm.py --env-file .env
-command -v opencode
-opencode --version
+uv run python scripts/smoke_deep_agents.py --env-file .env
+uv run python scripts/run_live_deep_agents_candidate_harness_smoke.py --env-file .env
 ```
 
+Historical NAT/OpenCode artifacts remain readable only through explicit legacy
+artifact-reader tests and `legacy_agent_artifacts.py`; production operator
+validation no longer includes live legacy runtime smoke scripts or CLI
+preflights.
+
 Do not print `.env`, `inf_key`, bearer tokens, or provider responses that may
-contain secrets. The LLM smoke command reports model availability without
-exposing the credential value. If OpenCode is missing, auth is incomplete,
-CUDA is hidden while `compute.yaml` requests CUDA, NAT model probes fail, or the
-operator cannot reserve the expected multi-hour runtime, record
-`blocked_environment` with the missing contract name instead of fabricating
-native fallback artifacts.
+contain secrets. The Deep Agents model smoke command reports model availability
+without exposing credential values. If the configured Deep Agents runtime is
+missing, a model credential is absent, the candidate harness is blocked, auth is incomplete, CUDA is hidden
+while `compute.yaml` requests CUDA, legacy model probes fail, or the operator
+cannot reserve the expected multi-hour runtime, record `blocked_environment`
+with the missing contract name instead of fabricating native fallback artifacts.
 
 Expected live runtime depends on the tier. The smoke tier is minutes. A TS1
 10-NN study is GPU-visible and commonly hours because each counted candidate
@@ -532,7 +545,7 @@ uv run inventory-lab discover-run configs/discovery/baseline.yaml \
 
 uv run inventory-lab discover-analyze artifacts/discovery/<run_id> \
   --all-evaluated \
-  --nat-workflow-config configs/discovery/nat/analyze.yaml
+  --agent-workflow-config configs/discovery/deep_agents/analyze.yaml
 
 # Terminal shell capture only; UI promotion selection must come from the
 # resolver-backed selection event, not captured stdout.
@@ -543,7 +556,7 @@ DISCOVERY_CANDIDATE_NODE_ID=$(uv run inventory-lab discover-select-candidate \
 
 uv run inventory-lab discover-promote artifacts/discovery/<run_id> \
   "$DISCOVERY_CANDIDATE_NODE_ID" \
-  --nat-workflow-config configs/discovery/nat/promote.yaml \
+  --agent-workflow-config configs/discovery/deep_agents/promote.yaml \
   --allow-blocked
 
 uv run inventory-lab discover-final-report \
@@ -604,13 +617,14 @@ Before resuming, inspect:
 - `ideas/index.jsonl` for the live idea catalog; planning uses active,
   hash-verified index entries and ignores stale `ideas/idea_*.json` archives;
 - `candidate_evidence/candidate_evidence_pack.json` for bounded candidate
-  memory; planning NAT traces should cite this pack rather than every
+  memory; planning agent traces should cite this pack rather than every
   per-candidate score or record path;
-- `context/context_pack.json` for the bounded planning context consumed by NAT;
+- `context/context_pack.json` for the bounded planning context consumed by the
+  configured agent runtime;
   planning traces, `run_summary.json`, and `manifest.json` cite its
   `context_pack_hash`;
 - `analysis_evidence/analysis_evidence_pack.json` for the bounded analysis
-  context consumed by `discover-analyze`; analysis NAT traces cite its
+  context consumed by `discover-analyze`; analysis agent traces cite its
   `evidence_pack_hash` rather than raw full-history score, review,
   candidate-record, or solution-database artifacts;
 - `search_controller.json` for stop conditions, batch decisions, and gate
@@ -632,7 +646,7 @@ When reading `budget_report`, verify `included_count`, `omitted_count`,
 `inclusion_reason` field explains why a section entered working context, while
 section-level `omitted_count` values explain which history was deliberately
 left in append-only provenance. A healthy pack has a non-empty hash, a passed
-redaction audit, and NAT traces whose telemetry cites the same hash.
+redaction audit, and agent traces whose telemetry cites the same hash.
 
 ## Failure Triage
 
@@ -656,7 +670,7 @@ Use file artifacts as the source of truth:
    pack's `budget_report`, `inclusion_reason`, and `omitted_count` fields
    before increasing budgets. Omitted history should stay recoverable through
    source artifact refs and full append-only archives.
-7. If NAT analysis traces list raw `score.json`, review, candidate-record, or
+7. If analysis agent traces list raw `score.json`, review, candidate-record, or
    solution-database artifacts as input IDs, treat the run as invalid for
    promotion review and rerun `discover-analyze` after fixing the analysis
    evidence-pack wiring.
@@ -704,4 +718,4 @@ Promotion remains human-reviewed and held-out-gate dependent. Runner automation
 permissions for hidden promotion gates, PR creation, champion status, and human
 decision synthesis must stay false in Discovery Mode. An accepted decision is a
 manual action against a package whose deterministic status permits review, not a
-runner, NAT, or shell-script outcome.
+runner, agent-runtime, or shell-script outcome.

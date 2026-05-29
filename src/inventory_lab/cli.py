@@ -196,11 +196,13 @@ ArtifactRootArg = Annotated[
         dir_okay=True,
     ),
 ]
-NatWorkflowConfigOpt = Annotated[
+AgentWorkflowConfigOpt = Annotated[
     Path | None,
     typer.Option(
-        "--nat-workflow-config",
-        help="Optional NAT workflow YAML override.",
+        "--agent-workflow-config",
+        help=(
+            "Optional agent-runtime workflow YAML override. Suggest/analyze default to Deep Agents."
+        ),
         exists=True,
         readable=True,
     ),
@@ -217,6 +219,12 @@ def _setup_logging(verbose: bool = False) -> None:
         handlers=[RichHandler(console=console, rich_tracebacks=True)],
         force=True,
     )
+
+
+def _resolve_cli_agent_workflow_config(
+    agent_workflow_config: Path | None,
+) -> Path | None:
+    return agent_workflow_config
 
 
 def _exit_with_error(
@@ -496,7 +504,7 @@ def discover_baseline(
     ] = None,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Create a NAT-free discovery baseline evidence pack."""
+    """Create a discovery baseline evidence pack."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discover_baseline
 
@@ -674,16 +682,16 @@ def discover_suggest(
     ] = None,
     idea_budget: Annotated[
         int,
-        typer.Option("--idea-budget", help="Maximum number of NAT-generated ideas to accept."),
+        typer.Option("--idea-budget", help="Maximum number of agent-generated ideas to accept."),
     ] = 4,
     user_preference_tag: Annotated[
         list[str] | None,
         typer.Option("--user-preference-tag", help="Preference tag to copy into idea records."),
     ] = None,
-    nat_workflow_config: NatWorkflowConfigOpt = None,
+    agent_workflow_config: AgentWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Run mandatory NAT idea discovery and write idea artifacts."""
+    """Run mandatory agent idea discovery and write idea artifacts."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discover_suggest
 
@@ -694,14 +702,14 @@ def discover_suggest(
             baseline_pack=baseline_pack,
             idea_budget=idea_budget,
             user_preference_tags=user_preference_tag,
-            nat_workflow_config=nat_workflow_config,
+            agent_workflow_config=_resolve_cli_agent_workflow_config(agent_workflow_config),
         )
         console.print(
             "[green]Discovery ideas written:[/green] "
             f"{len(result.ideas)} ideas, index {result.index_path}"
         )
     except Exception as exc:
-        _exit_with_error("[red]Discovery suggest failed:[/red]", exc, verbose=verbose)
+        _exit_with_error("[red]TS2 pass-through failed:[/red]", exc, verbose=verbose)
 
 
 @app.command("discover-plan-candidates")
@@ -753,10 +761,10 @@ def discover_plan_candidates(
             readable=True,
         ),
     ] = None,
-    nat_workflow_config: NatWorkflowConfigOpt = None,
+    agent_workflow_config: AgentWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Run mandatory NAT selector, prompt, and task-packet planning."""
+    """Run mandatory agent selector, prompt, and task-packet planning."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discover_plan_candidates
 
@@ -772,7 +780,7 @@ def discover_plan_candidates(
             user_preference_tags=user_preference_tag,
             baseline_pack=baseline_pack,
             interactive=interactive,
-            nat_workflow_config=nat_workflow_config,
+            agent_workflow_config=_resolve_cli_agent_workflow_config(agent_workflow_config),
         )
         console.print(
             f"[green]Discovery candidate plan written:[/green] {result.selector_decision_path}"
@@ -851,10 +859,10 @@ def discover_implement_candidate(
             help="Run only the selected evaluator gate instead of the configured cascade.",
         ),
     ] = False,
-    nat_workflow_config: NatWorkflowConfigOpt = None,
+    agent_workflow_config: AgentWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Implement one planned candidate through NAT, OpenCode, review, and evaluation."""
+    """Implement one planned candidate through agent workflow, harness, and evaluation."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discover_implement_candidate
 
@@ -866,13 +874,19 @@ def discover_implement_candidate(
             gate=gate,
             legacy_review_compatibility=legacy_review_compatibility,
             gate_execution_mode="single_gate" if single_gate else "cascade",
-            nat_workflow_config=nat_workflow_config,
+            agent_workflow_config=_resolve_cli_agent_workflow_config(agent_workflow_config),
         )
-        if result.opencode_result.run_record.status != "succeeded":
+        harness_result = result.candidate_harness_result
+        if harness_result.run_record.status != "succeeded":
+            runtime = getattr(
+                harness_result.run_record,
+                "candidate_harness_runtime",
+                "candidate_harness",
+            )
             console.print(
-                "[red]OpenCode implementation failed:[/red] "
-                f"{result.opencode_result.run_record.failure_category}: "
-                f"{result.opencode_result.run_record.failure_reason}"
+                f"[red]Candidate implementation failed ({runtime}):[/red] "
+                f"{harness_result.run_record.failure_category}: "
+                f"{harness_result.run_record.failure_reason}"
             )
             console.print(f"Handoff written to {result.handoff_path}")
             raise typer.Exit(code=1)
@@ -1202,7 +1216,7 @@ def discover_ts2_pass_through(
                 detail_path=manifest.artifact_paths["manifest"],
             )
     except Exception as exc:
-        _exit_with_error("[red]TS2 pass-through failed:[/red]", exc, verbose=verbose)
+        _exit_with_error("[red]Discovery suggest failed:[/red]", exc, verbose=verbose)
 
 
 @app.command("discover-analyze")
@@ -1223,10 +1237,10 @@ def discover_analyze(
         str | None,
         typer.Option("--human-note", help="Optional human note copied into analysis reports."),
     ] = None,
-    nat_workflow_config: NatWorkflowConfigOpt = None,
+    agent_workflow_config: AgentWorkflowConfigOpt = None,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Run mandatory NAT analysis and append solution-memory records."""
+    """Run mandatory agent analysis and append solution-memory records."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discover_analyze
 
@@ -1236,7 +1250,7 @@ def discover_analyze(
             candidate_ids=candidate_id,
             all_evaluated=all_evaluated,
             human_notes=human_note,
-            nat_workflow_config=nat_workflow_config,
+            agent_workflow_config=_resolve_cli_agent_workflow_config(agent_workflow_config),
         )
         console.print(
             "[green]Discovery analysis written:[/green] "
@@ -1360,7 +1374,7 @@ def discover_promote(
     output: PromotionOutputOpt = None,
     validation_command: ValidationCommandOpt = None,
     risk: PromotionRiskOpt = None,
-    nat_workflow_config: NatWorkflowConfigOpt = None,
+    agent_workflow_config: AgentWorkflowConfigOpt = None,
     allow_blocked: Annotated[
         bool,
         typer.Option(
@@ -1373,7 +1387,7 @@ def discover_promote(
     ] = False,
     verbose: VerboseOpt = False,
 ) -> None:
-    """Run mandatory NAT champion promotion drafting."""
+    """Run mandatory agent champion promotion drafting."""
     _setup_logging(verbose)
     from inventory_lab.run import run_discovery_promote
 
@@ -1384,7 +1398,7 @@ def discover_promote(
             output=output,
             validation_commands=validation_command,
             risks=risk,
-            nat_workflow_config=nat_workflow_config,
+            agent_workflow_config=_resolve_cli_agent_workflow_config(agent_workflow_config),
         )
         if result.artifact.status == "needs_human_review":
             console.print(
@@ -1455,9 +1469,7 @@ def artifact_browser(
         str,
         typer.Option(
             "--agent-endpoint-class",
-            help=(
-                "Agent endpoint class: mock, nvidia_inference_api, nim, openai_compatible, or nat."
-            ),
+            help=("Agent endpoint class: mock, nvidia_inference_api, nim, or openai_compatible."),
         ),
     ] = "mock",
     agent_model_profile: Annotated[
@@ -1482,8 +1494,7 @@ def artifact_browser(
     if agent_copilot:
         endpoint_class = (
             agent_endpoint_class
-            if agent_endpoint_class
-            in {"mock", "nvidia_inference_api", "nim", "openai_compatible", "nat"}
+            if agent_endpoint_class in {"mock", "nvidia_inference_api", "nim", "openai_compatible"}
             else "mock"
         )
         agent_settings = AgentCopilotSettings(

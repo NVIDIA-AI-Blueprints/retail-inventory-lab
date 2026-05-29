@@ -1,7 +1,7 @@
-"""Bounded context-pack builder for NAT planning.
+"""Bounded context-pack builder for agent planning.
 
 Context packs are the planning boundary between append-only discovery archives
-and agent working context. They cite full artifacts by hash for audit, but NAT
+and agent working context. They cite full artifacts by hash for audit, but agent
 planning reads the compact pack rather than raw idea or candidate archives.
 """
 
@@ -55,7 +55,7 @@ def build_and_write_context_pack(
     hidden_seed_ids: Iterable[int] = (),
     created_at: str | None = None,
 ) -> DiscoveryContextPackBuildResult:
-    """Build and persist the single NAT planning context pack."""
+    """Build and persist the single agent planning context pack."""
     hidden = tuple(hidden_seed_ids)
     store = DiscoveryArtifactStore(run_dir)
     idea_entries = _idea_catalog_entries(idea_selection)

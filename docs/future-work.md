@@ -15,6 +15,21 @@
 - Add smoke coverage around the existing browser/app factory paths before and
   after the split so the UI contract remains traceable.
 
+### Discovery agents: Production hardening after Deep Agents migration
+- Harden asynchronous Deep Agents subagent execution for production discovery
+  runs: deterministic cancellation, partial-result cleanup, retry accounting,
+  trace ordering, timeout attribution, and failure classification should be
+  proven under concurrent supervisor/subagent workflows before increasing
+  orchestration parallelism.
+- Design richer non-OpenCode candidate sandboxing for generated code beyond the
+  current runtime-neutral harness checks. Candidate isolation should preserve
+  GPU rollout semantics while strengthening process, filesystem, memory, and
+  artifact-output boundaries without changing evaluator acceptance semantics.
+- Decide whether LangSmith deployment is needed for hosted agent-trace
+  observability. If adopted, it must remain separate from simulator KPI and
+  MLflow tracking, and local `AgentTraceRecord` artifacts remain the source of
+  truth for discovery evidence.
+
 ### Distributed validation: Real 2-node acceptance
 - Run the distributed acceptance job on real two-node hardware:
   `uv run torchrun --nnodes=2 --nproc_per_node=<G> --rdzv-backend=c10d

@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "purpose": "inventory-lab local Deep Agents graph topology registry",
+  "execution_mode": "local_synchronous_create_deep_agent",
+  "not_a_deployment_server_manifest": true,
+  "graphs": {
+    "discovery_deep_agents_suggest": {
+      "config": "configs/discovery/deep_agents/suggest.yaml",
+      "factory": "src/inventory_lab/discovery/deep_agents_graphs.py:build_deep_agent_graph"
+    },
+    "discovery_deep_agents_plan_candidates": {
+      "config": "configs/discovery/deep_agents/plan_candidates.yaml",
+      "factory": "src/inventory_lab/discovery/deep_agents_graphs.py:build_deep_agent_graph"
+    },
+    "discovery_deep_agents_implement_candidate": {
+      "config": "configs/discovery/deep_agents/implement_candidate.yaml",
+      "factory": "src/inventory_lab/discovery/deep_agents_graphs.py:build_deep_agent_graph"
+    },
+    "discovery_deep_agents_analyze": {
+      "config": "configs/discovery/deep_agents/analyze.yaml",
+      "factory": "src/inventory_lab/discovery/deep_agents_graphs.py:build_deep_agent_graph"
+    },
+    "discovery_deep_agents_promote": {
+      "config": "configs/discovery/deep_agents/promote.yaml",
+      "factory": "src/inventory_lab/discovery/deep_agents_graphs.py:build_deep_agent_graph"
+    },
+    "discovery_deep_agents_loop": {
+      "config": "configs/discovery/deep_agents/discovery_loop.yaml",
+      "factory": "src/inventory_lab/discovery/deep_agents_graphs.py:build_deep_agent_graph"
+    }
+  },
+  "runtime_contract": {
+    "shell_tools": "denied",
+    "mcp_tools": "denied",
+    "web_tools": "denied",
+    "subagents": "synchronous",
+    "trace_source_of_truth": "local AgentTraceRecord artifacts"
+  }
+}

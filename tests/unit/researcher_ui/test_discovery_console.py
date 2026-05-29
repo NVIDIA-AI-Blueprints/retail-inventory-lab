@@ -548,7 +548,7 @@ def test_smoke_ts1_implement_candidate_requires_explicit_task_packet_selection(
     assert any("task_packet" in issue.message for issue in spec.preview.issues)
 
 
-def test_nat_opencode_preflight_blocks_missing_local_prerequisites(tmp_path: Path) -> None:
+def test_deep_agents_preflight_blocks_missing_local_prerequisites(tmp_path: Path) -> None:
     config_path = _write_discovery_config(tmp_path)
     run_dir = tmp_path / "discovery" / "preflight"
     run_dir.mkdir(parents=True)
@@ -571,9 +571,9 @@ def test_nat_opencode_preflight_blocks_missing_local_prerequisites(tmp_path: Pat
 
     assert readiness.launch_ready is False
     assert "required_credentials_missing" in failed_preflights["required_credentials"]
-    assert "inf_key_missing" in failed_preflights["required_inf_key"]
-    assert "nat_runtime_missing" in failed_preflights["nat_runtime_available"]
-    assert "opencode_binary_missing" in failed_preflights["opencode_binary_available"]
+    assert (
+        "agent_model_credentials_missing" in failed_preflights["required_agent_model_credentials"]
+    )
 
 
 def test_promotion_selection_is_resolver_backed_and_never_auto(tmp_path: Path) -> None:

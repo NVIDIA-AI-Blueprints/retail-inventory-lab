@@ -15,14 +15,16 @@ from inventory_lab.discovery.artifacts import (
     DiscoveryArtifactStore,
 )
 from inventory_lab.discovery.constants import (
-    OPENCODE_REQUIRED_CODING_PROFILE,
     REQUIRED_REVIEW_AGENT_PROFILE,
+    RUNTIME_NEUTRAL_CODING_PROFILE,
 )
 from inventory_lab.discovery.models import (
     AnalysisReport,
     BaselineComparison,
     BaselineEvidencePack,
     CandidateBudgets,
+    CandidateHarnessManifest,
+    CandidateHarnessRunRecord,
     CandidateHashes,
     CandidateRecord,
     CandidateWorkspaceOutputSummary,
@@ -40,8 +42,6 @@ from inventory_lab.discovery.models import (
     EvaluationGateResult,
     GateResult,
     IdeaRecord,
-    OpenCodeJobManifest,
-    OpenCodeRunRecord,
     ReviewRecord,
     SelectorDecision,
     SolutionDatabaseRecord,
@@ -235,17 +235,17 @@ def test_coding_task_packet_requires_context_pack_hash_citation() -> None:
         CodingTaskPacket.model_validate(payload)
 
 
-def _opencode_required_output_paths() -> dict[str, str]:
+def _candidate_harness_required_output_paths() -> dict[str, str]:
     return {
         "candidate_module": "candidate.py",
         "candidate_metadata": "candidate_metadata.json",
-        "run_log": "run/opencode.log",
+        "run_log": "run/candidate_harness.log",
         "file_hash_manifest": "run/file_hashes.json",
     }
 
 
-def _opencode_output_summary() -> CandidateWorkspaceOutputSummary:
-    required_paths = _opencode_required_output_paths()
+def _candidate_harness_output_summary() -> CandidateWorkspaceOutputSummary:
+    required_paths = _candidate_harness_required_output_paths()
     accepted_paths = [
         required_paths["candidate_module"],
         required_paths["candidate_metadata"],
@@ -258,7 +258,7 @@ def _opencode_output_summary() -> CandidateWorkspaceOutputSummary:
         task_packet_id="task_001",
         prompt_hash="hash-prompt",
         input_artifact_hashes={"task_packets/task_001.json": "hash-task"},
-        coding_agent_profile=OPENCODE_REQUIRED_CODING_PROFILE,
+        coding_agent_profile=RUNTIME_NEUTRAL_CODING_PROFILE,
         run_dir="artifacts/discovery/run_001",
         workspace_path="artifacts/discovery/run_001/workspaces/task_001",
         timeout_sec=300,
@@ -268,8 +268,8 @@ def _opencode_output_summary() -> CandidateWorkspaceOutputSummary:
         candidate_metadata_path=required_paths["candidate_metadata"],
         run_log_path=required_paths["run_log"],
         file_hash_manifest_path=required_paths["file_hash_manifest"],
-        opencode_session_output_reference="opencode/session_001.json",
-        opencode_session_output_hash="hash-session-output",
+        candidate_session_output_reference="candidate_harness/session_001.json",
+        candidate_session_output_hash="hash-session-output",
         validation_intent={
             "review": "inventory-lab discover-review",
             "evaluation": "inventory-lab discover-evaluate",
@@ -282,18 +282,24 @@ def _opencode_output_summary() -> CandidateWorkspaceOutputSummary:
             required_paths["file_hash_manifest"]: "hash-file-manifest",
             "notes.md": "hash-notes",
         },
+        agent_runtime="deep_agents",
+        graph_id="candidate_graph_001",
+        backend_routes_hash="hash-backend-routes",
+        permission_profile_hash="hash-permission-profile",
+        virtual_workspace=True,
+        filesystem_tool_access="built_in_filesystem_only",
     )
 
 
-def _opencode_job_manifest() -> OpenCodeJobManifest:
-    required_paths = _opencode_required_output_paths()
-    return OpenCodeJobManifest(
-        manifest_id="opencode_job_001",
+def _candidate_harness_manifest() -> CandidateHarnessManifest:
+    required_paths = _candidate_harness_required_output_paths()
+    return CandidateHarnessManifest(
+        manifest_id="candidate_harness_job_001",
         created_at=NOW,
         task_packet_id="task_001",
         prompt_hash="hash-prompt",
         input_artifact_hashes={"task_packets/task_001.json": "hash-task"},
-        coding_agent_profile=OPENCODE_REQUIRED_CODING_PROFILE,
+        coding_agent_profile=RUNTIME_NEUTRAL_CODING_PROFILE,
         run_dir="artifacts/discovery/run_001",
         workspace_path="artifacts/discovery/run_001/workspaces/task_001",
         timeout_sec=300,
@@ -306,14 +312,20 @@ def _opencode_job_manifest() -> OpenCodeJobManifest:
             "review": "inventory-lab discover-review",
             "evaluation": "inventory-lab discover-evaluate",
         },
+        agent_runtime="deep_agents",
+        graph_id="candidate_graph_001",
+        backend_routes_hash="hash-backend-routes",
+        permission_profile_hash="hash-permission-profile",
+        virtual_workspace=True,
+        filesystem_tool_access="built_in_filesystem_only",
     )
 
 
-def _opencode_run_record() -> OpenCodeRunRecord:
-    summary = _opencode_output_summary()
-    return OpenCodeRunRecord(
-        run_record_id="opencode_run_001",
-        manifest_id="opencode_job_001",
+def _candidate_harness_run_record() -> CandidateHarnessRunRecord:
+    summary = _candidate_harness_output_summary()
+    return CandidateHarnessRunRecord(
+        run_record_id="candidate_harness_run_001",
+        manifest_id="candidate_harness_job_001",
         task_packet_id=summary.task_packet_id,
         prompt_hash=summary.prompt_hash,
         input_artifact_hashes=summary.input_artifact_hashes,
@@ -329,12 +341,18 @@ def _opencode_run_record() -> OpenCodeRunRecord:
         exit_code=0,
         run_log_path=summary.run_log_path,
         file_hash_manifest_path=summary.file_hash_manifest_path,
-        opencode_session_output_reference=summary.opencode_session_output_reference,
-        opencode_session_output_hash=summary.opencode_session_output_hash,
+        candidate_session_output_reference=summary.candidate_session_output_reference,
+        candidate_session_output_hash=summary.candidate_session_output_hash,
         validation_intent=summary.validation_intent,
         accepted_output_paths=summary.accepted_output_paths,
         output_hashes=summary.output_hashes,
         output_summary=summary,
+        agent_runtime=summary.agent_runtime,
+        graph_id=summary.graph_id,
+        backend_routes_hash=summary.backend_routes_hash,
+        permission_profile_hash=summary.permission_profile_hash,
+        virtual_workspace=summary.virtual_workspace,
+        filesystem_tool_access=summary.filesystem_tool_access,
     )
 
 
@@ -464,15 +482,19 @@ def test_phase1_records_round_trip_through_json_store(tmp_path: Path) -> None:
         ("baseline/baseline_evidence_pack.json", _baseline_pack(), BaselineEvidencePack),
         ("ideas/idea_001.json", _idea_record(), IdeaRecord),
         ("task_packets/task_001.json", _task_packet(), CodingTaskPacket),
-        ("opencode/jobs/opencode_job_001.json", _opencode_job_manifest(), OpenCodeJobManifest),
         (
-            "opencode/runs/opencode_run_001.json",
-            _opencode_run_record(),
-            OpenCodeRunRecord,
+            "candidate_harness/jobs/candidate_harness_job_001.json",
+            _candidate_harness_manifest(),
+            CandidateHarnessManifest,
         ),
         (
-            "opencode/runs/opencode_run_001_outputs.json",
-            _opencode_output_summary(),
+            "candidate_harness/runs/candidate_harness_run_001.json",
+            _candidate_harness_run_record(),
+            CandidateHarnessRunRecord,
+        ),
+        (
+            "candidate_harness/runs/candidate_harness_run_001_outputs.json",
+            _candidate_harness_output_summary(),
             CandidateWorkspaceOutputSummary,
         ),
         ("reviews/review_001.json", _review_record(), ReviewRecord),
@@ -705,43 +727,43 @@ def test_discovery_context_pack_fails_closed_on_redaction_or_citation_gaps() -> 
         DiscoveryContextPack.model_validate(failed_redaction)
 
 
-def test_opencode_manifest_requires_redacted_allowlisted_outputs() -> None:
-    failed_redaction = _opencode_job_manifest().model_dump(mode="json")
+def test_candidate_harness_manifest_requires_redacted_allowlisted_outputs() -> None:
+    failed_redaction = _candidate_harness_manifest().model_dump(mode="json")
     failed_redaction["redaction_status"] = "failed"
     with pytest.raises(ValidationError, match="redaction_status='failed'"):
-        OpenCodeJobManifest.model_validate(failed_redaction)
+        CandidateHarnessManifest.model_validate(failed_redaction)
 
-    missing_output = _opencode_job_manifest().model_dump(mode="json")
+    missing_output = _candidate_harness_manifest().model_dump(mode="json")
     del missing_output["required_outputs"]["candidate_metadata"]
     with pytest.raises(ValidationError, match="required_outputs missing keys"):
-        OpenCodeJobManifest.model_validate(missing_output)
+        CandidateHarnessManifest.model_validate(missing_output)
 
-    pre_run_manifest = _opencode_job_manifest().model_dump(mode="json")
+    pre_run_manifest = _candidate_harness_manifest().model_dump(mode="json")
     pre_run_manifest["redaction_status"] = "not_scanned"
     pre_run_manifest["output_hashes"] = {}
-    validated_pre_run = OpenCodeJobManifest.model_validate(pre_run_manifest)
+    validated_pre_run = CandidateHarnessManifest.model_validate(pre_run_manifest)
     assert validated_pre_run.redaction_status == "not_scanned"
     assert validated_pre_run.output_hashes == {}
 
-    pre_run_claiming_passed = _opencode_job_manifest().model_dump(mode="json")
+    pre_run_claiming_passed = _candidate_harness_manifest().model_dump(mode="json")
     pre_run_claiming_passed["output_hashes"] = {}
-    with pytest.raises(ValidationError, match="pre-run OpenCode job manifests"):
-        OpenCodeJobManifest.model_validate(pre_run_claiming_passed)
+    with pytest.raises(ValidationError, match="pre-run candidate harness manifests"):
+        CandidateHarnessManifest.model_validate(pre_run_claiming_passed)
 
-    unscanned_finalized_manifest = _opencode_job_manifest().model_dump(mode="json")
+    unscanned_finalized_manifest = _candidate_harness_manifest().model_dump(mode="json")
     unscanned_finalized_manifest["redaction_status"] = "not_scanned"
-    with pytest.raises(ValidationError, match="finalized OpenCode job manifests"):
-        OpenCodeJobManifest.model_validate(unscanned_finalized_manifest)
+    with pytest.raises(ValidationError, match="finalized candidate harness manifests"):
+        CandidateHarnessManifest.model_validate(unscanned_finalized_manifest)
 
-    escape_path = _opencode_job_manifest().model_dump(mode="json")
+    escape_path = _candidate_harness_manifest().model_dump(mode="json")
     escape_path["allowed_output_paths"].append("../escape.py")
     with pytest.raises(ValidationError, match="relative artifact path"):
-        OpenCodeJobManifest.model_validate(escape_path)
+        CandidateHarnessManifest.model_validate(escape_path)
 
-    bad_profile = _opencode_job_manifest().model_dump(mode="json")
+    bad_profile = _candidate_harness_manifest().model_dump(mode="json")
     bad_profile["coding_agent_profile"] = "gpt-5.5"
     with pytest.raises(ValidationError, match="coding_agent_profile"):
-        OpenCodeJobManifest.model_validate(bad_profile)
+        CandidateHarnessManifest.model_validate(bad_profile)
 
 
 def test_review_record_requires_required_review_agent_profile() -> None:
@@ -753,35 +775,35 @@ def test_review_record_requires_required_review_agent_profile() -> None:
         ReviewRecord.model_validate(payload)
 
 
-def test_opencode_output_summary_requires_hashes_for_required_outputs() -> None:
-    payload = _opencode_output_summary().model_dump(mode="json")
+def test_candidate_harness_output_summary_requires_hashes_for_required_outputs() -> None:
+    payload = _candidate_harness_output_summary().model_dump(mode="json")
     del payload["output_hashes"][payload["candidate_module_path"]]
 
     with pytest.raises(ValidationError, match="missing hash"):
         CandidateWorkspaceOutputSummary.model_validate(payload)
 
 
-def test_opencode_run_record_success_requires_matching_output_summary() -> None:
-    missing_summary = _opencode_run_record().model_dump(mode="json")
+def test_candidate_harness_run_record_success_requires_matching_output_summary() -> None:
+    missing_summary = _candidate_harness_run_record().model_dump(mode="json")
     missing_summary["output_summary"] = None
     with pytest.raises(ValidationError, match="require output_summary"):
-        OpenCodeRunRecord.model_validate(missing_summary)
+        CandidateHarnessRunRecord.model_validate(missing_summary)
 
-    mismatched_summary = _opencode_run_record().model_dump(mode="json")
+    mismatched_summary = _candidate_harness_run_record().model_dump(mode="json")
     mismatched_summary["output_summary"]["task_packet_id"] = "task_other"
     with pytest.raises(ValidationError, match="output_summary does not match"):
-        OpenCodeRunRecord.model_validate(mismatched_summary)
+        CandidateHarnessRunRecord.model_validate(mismatched_summary)
 
 
-def test_opencode_artifacts_scan_for_hidden_seed_leaks(tmp_path: Path) -> None:
+def test_candidate_harness_artifacts_scan_for_hidden_seed_leaks(tmp_path: Path) -> None:
     store = DiscoveryArtifactStore(tmp_path)
-    leaking = _opencode_job_manifest().model_copy(
+    leaking = _candidate_harness_manifest().model_copy(
         update={"validation_intent": {"summary": "do not expose hidden seed 999991"}}
     )
 
     with pytest.raises(DiscoveryArtifactSeedLeakError, match="999991"):
         store.write_json(
-            "opencode/jobs/opencode_job_001.json",
+            "candidate_harness/jobs/candidate_harness_job_001.json",
             leaking,
             scan_for_seed_leaks=True,
             hidden_seed_ids=[999991],

@@ -17,14 +17,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .agent_runtime import (
+    AgentWorkflowExecutionResult,
+    AgentWorkflowExecutorProtocol,
+    resolve_agent_workflow_config_path,
+)
 from .artifacts import DiscoveryArtifactStore, assert_no_hidden_seed_leaks, json_ready
+from .deep_agents_runner import DeepAgentsWorkflowExecutor
 from .evaluator import load_discovery_config, load_seed_bundle
 from .models import CatalogVisibility, IdeaRecord, IdeaStatus
-from .nat_runner import (
-    NatWorkflowExecutionResult,
-    NatWorkflowExecutor,
-    NatWorkflowExecutorProtocol,
-)
 
 _SLUG_RE = re.compile(r"[^a-zA-Z0-9_]+")
 _ACTIVE_IDEA_STATUSES = {"proposed", "selected", "combined", "implemented"}
@@ -56,13 +57,13 @@ _COMPACT_SUMMARY_HASH_FIELD = "compact_summary_hash"
 
 @dataclass(frozen=True)
 class DiscoverySuggestResult:
-    """Returned by ``discover-suggest`` after mandatory NAT idea generation."""
+    """Returned by ``discover-suggest`` after mandatory agent idea generation."""
 
     run_dir: Path
     ideas: list[IdeaRecord]
     idea_paths: list[Path]
     index_path: Path
-    nat_result: NatWorkflowExecutionResult
+    agent_result: AgentWorkflowExecutionResult
 
 
 @dataclass(frozen=True)
@@ -172,60 +173,65 @@ def run_discover_suggest(
     baseline_pack: Path | None = None,
     idea_budget: int = 4,
     user_preference_tags: Sequence[str] = (),
-    nat_workflow_config: Path | None = None,
-    nat_executor: NatWorkflowExecutorProtocol | None = None,
+    agent_workflow_config: Path | None = None,
+    agent_executor: AgentWorkflowExecutorProtocol | None = None,
 ) -> DiscoverySuggestResult:
-    """Run the configured NAT workflow and read schema-valid idea artifacts."""
+    """Run the configured agent workflow and read schema-valid idea artifacts."""
     if idea_budget <= 0:
         raise ValueError("idea_budget must be positive")
 
     discovery_config = load_discovery_config(discovery_config_path)
     hidden_seed_ids = load_seed_bundle(discovery_config.seeds.promotion).seed_ids
-    nat_result = _run_nat_for_suggest(
+    executor = agent_executor or DeepAgentsWorkflowExecutor()
+    workflow_config = resolve_agent_workflow_config_path(agent_workflow_config) or Path(
+        "configs/discovery/deep_agents/suggest.yaml"
+    )
+    agent_result = _run_agent_for_suggest(
         discovery_config_path=discovery_config_path,
         output=output,
         baseline_pack=baseline_pack,
         idea_budget=idea_budget,
         user_preference_tags=user_preference_tags,
         hidden_seed_ids=hidden_seed_ids,
-        nat_workflow_config=nat_workflow_config,
-        nat_executor=nat_executor,
+        workflow_config=workflow_config,
+        executor=executor,
+        trace_output_artifact_id="agent_trace",
     )
-    return collect_nat_suggest_result(
+    return collect_agent_suggest_result(
         output=output,
-        nat_result=nat_result,
+        agent_result=agent_result,
         idea_budget=idea_budget,
     )
 
 
-def collect_nat_suggest_result(
+def collect_agent_suggest_result(
     *,
     output: Path,
-    nat_result: NatWorkflowExecutionResult,
+    agent_result: AgentWorkflowExecutionResult,
     idea_budget: int,
 ) -> DiscoverySuggestResult:
-    """Load and validate schema-bound ideas after a mocked or live NAT run."""
+    """Load and validate schema-bound ideas after a mocked or live agent run."""
     store = DiscoveryArtifactStore(output)
     index_path = store.path_for("ideas/index.jsonl")
     if not index_path.exists():
-        raise ValueError("NAT suggest workflow did not produce ideas/index.jsonl")
+        raise ValueError("agent suggest workflow did not produce ideas/index.jsonl")
     ideas, idea_paths = _load_indexed_idea_records(output, index_path)
     if not ideas:
-        raise ValueError("NAT suggest workflow did not produce idea artifacts")
+        raise ValueError("agent suggest workflow did not produce idea artifacts")
     if len(ideas) > idea_budget:
         raise ValueError(
-            f"NAT suggest workflow wrote {len(ideas)} ideas, exceeding budget {idea_budget}"
+            f"agent suggest workflow wrote {len(ideas)} ideas, exceeding budget {idea_budget}"
         )
     return DiscoverySuggestResult(
         run_dir=output,
         ideas=ideas,
         idea_paths=idea_paths,
         index_path=index_path,
-        nat_result=nat_result,
+        agent_result=agent_result,
     )
 
 
-def _build_nat_suggest_input_artifacts(
+def _build_agent_suggest_input_artifacts(
     *,
     discovery_config_path: Path,
     output: Path,
@@ -267,7 +273,7 @@ def _artifact_id_for_run_dir(path: Path, run_dir: Path) -> str:
         return str(path)
 
 
-def _run_nat_for_suggest(
+def _run_agent_for_suggest(
     *,
     discovery_config_path: Path,
     output: Path,
@@ -275,20 +281,19 @@ def _run_nat_for_suggest(
     idea_budget: int,
     user_preference_tags: Sequence[str],
     hidden_seed_ids: list[int],
-    nat_workflow_config: Path | None,
-    nat_executor: NatWorkflowExecutorProtocol | None,
-) -> NatWorkflowExecutionResult:
-    workflow_config = nat_workflow_config or Path("configs/discovery/nat/suggest.yaml")
-    executor = nat_executor or NatWorkflowExecutor()
+    workflow_config: Path,
+    executor: AgentWorkflowExecutorProtocol,
+    trace_output_artifact_id: str,
+) -> AgentWorkflowExecutionResult:
     return executor.run(
         workflow_config,
         run_dir=output,
-        input_artifact_ids=_build_nat_suggest_input_artifacts(
+        input_artifact_ids=_build_agent_suggest_input_artifacts(
             discovery_config_path=discovery_config_path,
             output=output,
             baseline_pack=baseline_pack,
         ),
-        output_artifact_ids=["ideas/index.jsonl", "nat_trace"],
+        output_artifact_ids=["ideas/index.jsonl", trace_output_artifact_id],
         proposed_command_or_task="discover-suggest",
         hidden_seed_ids=hidden_seed_ids,
         workflow_input={

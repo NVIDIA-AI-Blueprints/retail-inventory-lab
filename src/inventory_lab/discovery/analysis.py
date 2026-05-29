@@ -21,6 +21,11 @@ import yaml
 from pydantic import ValidationError
 
 from inventory_lab.config.discovery import DiscoveryContextBudgetConfig
+from inventory_lab.discovery.agent_runtime import (
+    AgentWorkflowExecutionResult,
+    AgentWorkflowExecutorProtocol,
+    resolve_agent_workflow_config_path,
+)
 from inventory_lab.discovery.analysis_evidence import (
     AnalysisEvidenceMemory,
     AnalysisEvidencePackBuildResult,
@@ -32,6 +37,7 @@ from inventory_lab.discovery.constants import (
     FINAL_REPORT_DIR,
     ts2_pass_through_manifest_relative_path,
 )
+from inventory_lab.discovery.deep_agents_runner import DeepAgentsWorkflowExecutor
 from inventory_lab.discovery.evaluator import load_discovery_config, load_seed_bundle
 from inventory_lab.discovery.experiment_tree import ExperimentTreeNode, ExperimentTreeStore
 from inventory_lab.discovery.models import (
@@ -53,11 +59,6 @@ from inventory_lab.discovery.models import (
     TS2PassThroughCandidateResult,
     TS2PassThroughManifest,
     contract_diagnostic,
-)
-from inventory_lab.discovery.nat_runner import (
-    NatWorkflowExecutionResult,
-    NatWorkflowExecutor,
-    NatWorkflowExecutorProtocol,
 )
 from inventory_lab.discovery.runner import CandidateStore, RunnerNode
 from inventory_lab.discovery.seed_visibility import find_seed_id_leaks
@@ -93,9 +94,10 @@ _ENVIRONMENT_BLOCKER_MARKERS = (
     "inf_key missing",
     "missing credential",
     "credential missing",
-    "opencode not found",
-    "opencode unavailable",
-    "nat unavailable",
+    "deep agents runtime missing",
+    "deep agents unavailable",
+    "deepagents unavailable",
+    "required model credential environment variable is unset",
     "nvidia inference api",
 )
 _STATIC_FAILURE_CATEGORIES = {
@@ -150,7 +152,7 @@ class DiscoveryAnalysisResult:
     analysis_evidence_pack_id: str | None = None
     analysis_evidence_pack_hash: str | None = None
     analysis_evidence_budget_report: dict[str, Any] | None = None
-    nat_result: NatWorkflowExecutionResult | None = None
+    agent_result: AgentWorkflowExecutionResult | None = None
 
     @property
     def analysis_report_paths(self) -> list[Path]:
@@ -203,10 +205,10 @@ def run_discover_analyze(
     candidate_ids: Iterable[str] | None = None,
     all_evaluated: bool = False,
     human_notes: str | None = None,
-    nat_workflow_config: Path | None = None,
-    nat_executor: NatWorkflowExecutorProtocol | None = None,
+    agent_workflow_config: Path | None = None,
+    agent_executor: AgentWorkflowExecutorProtocol | None = None,
 ) -> DiscoveryAnalysisResult:
-    """Run mandatory NAT analysis and load schema-valid output artifacts.
+    """Run mandatory agent analysis and load schema-valid output artifacts.
 
     If ``candidate_ids`` is omitted, all candidates in the candidate store are
     included so every attempt receives a solution-memory record. ``all_evaluated``
@@ -224,18 +226,22 @@ def run_discover_analyze(
         selected_nodes=selected_nodes,
         hidden_seed_ids=hidden_seed_ids,
     )
-    executor = nat_executor or NatWorkflowExecutor()
+    executor = agent_executor or DeepAgentsWorkflowExecutor()
+    workflow_config = resolve_agent_workflow_config_path(agent_workflow_config) or Path(
+        "configs/discovery/deep_agents/analyze.yaml"
+    )
+    trace_output_artifact_id = "agent_trace"
     output_artifact_ids = [
         "analysis/latest",
         "analysis_summary.json",
         "solution_database.jsonl",
         "solution_database_index.json",
-        "nat_trace",
+        trace_output_artifact_id,
     ]
-    nat_results: list[NatWorkflowExecutionResult] = []
+    agent_results: list[AgentWorkflowExecutionResult] = []
     for node in selected_nodes:
-        nat_result = executor.run(
-            nat_workflow_config or Path("configs/discovery/nat/analyze.yaml"),
+        agent_result = executor.run(
+            workflow_config,
             run_dir=run_dir,
             input_artifact_ids=_analysis_input_artifact_ids(analysis_evidence),
             output_artifact_ids=output_artifact_ids,
@@ -252,13 +258,13 @@ def run_discover_analyze(
                 "analysis_evidence_pack_budget_report": analysis_evidence.budget_report,
             },
         )
-        _validate_nat_analysis_evidence_citations(nat_result, analysis_evidence)
-        nat_results.append(nat_result)
-    nat_result = _merge_nat_analysis_results(nat_results)
-    return collect_nat_analysis_result(
+        _validate_agent_analysis_evidence_citations(agent_result, analysis_evidence)
+        agent_results.append(agent_result)
+    agent_result = _merge_agent_analysis_results(agent_results)
+    return collect_agent_analysis_result(
         run_dir,
         selected_nodes=selected_nodes,
-        nat_result=nat_result,
+        agent_result=agent_result,
         analysis_evidence=analysis_evidence,
     )
 
@@ -272,7 +278,7 @@ def generate_final_findings_report(
     """Generate the durable final 10-NN study report from persisted artifacts.
 
     The report is a reader over existing discovery artifacts. It does not run
-    evaluators, select candidates, invoke NAT, or change simulator semantics.
+    evaluators, select candidates, invoke agent workflows, or change simulator semantics.
     Missing evidence is represented as a typed blocked classification.
     """
     run_dir = Path(run_dir)
@@ -1180,6 +1186,14 @@ def _base_source_refs(run_dir: Path) -> list[FinalReportArtifactRef]:
         path = run_dir / relative
         if path.exists():
             refs.append(_artifact_ref(run_dir, relative, kind=kind))
+    refs.extend(_agent_trace_source_refs(run_dir))
+    return refs
+
+
+def _agent_trace_source_refs(run_dir: Path) -> list[FinalReportArtifactRef]:
+    refs: list[FinalReportArtifactRef] = []
+    for path in sorted((run_dir / "deep_agents" / "traces").glob("*.jsonl")):
+        refs.append(_artifact_ref(run_dir, path, kind="agent_trace"))
     return refs
 
 
@@ -1225,6 +1239,19 @@ def _candidate_record_artifact_refs(
     ):
         if value:
             refs.append(_artifact_ref(run_dir, value, kind=kind))
+    provenance = record.implementation_provenance
+    if provenance is not None:
+        for kind, value in (
+            ("candidate_harness_manifest", provenance.candidate_harness_manifest_path),
+            ("candidate_harness_run_record", provenance.candidate_harness_run_record_path),
+            (
+                "candidate_workspace_output_summary",
+                provenance.candidate_workspace_output_summary_path,
+            ),
+            ("candidate_harness_review_record", provenance.review_record_path),
+        ):
+            if value:
+                refs.append(_artifact_ref(run_dir, value, kind=kind))
     return refs
 
 
@@ -1457,7 +1484,7 @@ def _report_blocker_producer(category: str) -> str:
 
 def _report_blocker_owner(category: str, kind: str) -> str:
     if kind == "environment":
-        return "External discovery runtime contract"
+        return "Deep Agents runtime and model credential contract"
     if "candidate_store" in category or category == "invalid_nn_study_progress":
         return "Final report candidate store contract"
     if "ts2_pass_through" in category:
@@ -1469,7 +1496,9 @@ def _report_blocker_owner(category: str, kind: str) -> str:
 
 def _report_blocker_hint(category: str, kind: str) -> str:
     if kind == "environment":
-        return "Provide the missing external runtime contract without printing credential values."
+        return (
+            "Provide the missing Deep Agents runtime or model credential without printing values."
+        )
     hints = {
         "invalid_discovery_config": "Repair the discovery config schema before reporting.",
         "missing_candidate_store": "Run or restore discover-run candidate_store.json.",
@@ -1811,8 +1840,8 @@ def _write_analysis_artifacts_for_mock(
     """Write analysis artifacts from explicit inputs.
 
     This helper is intended for regression executor mocks. Public discovery
-    commands must use :func:`run_discover_analyze`, which fails closed unless a
-    NAT workflow succeeds first.
+    commands must use :func:`run_discover_analyze`, which fails closed unless an
+    agent workflow succeeds first.
     """
     run_dir = Path(run_dir)
     selected_nodes = _analysis_selection(
@@ -1892,14 +1921,122 @@ def _write_analysis_artifacts_for_mock(
     )
 
 
-def collect_nat_analysis_result(
+def write_agent_analysis_report_artifacts(
+    run_dir: Path,
+    *,
+    candidate_id: str,
+    prose_summary: str,
+    mechanism_interpretation: str,
+    risk_wording: Sequence[str],
+    hidden_seed_ids: Iterable[int],
+    analysis_evidence_pack_ref: Mapping[str, Any] | None = None,
+) -> AnalysisReport:
+    """Write deterministic analysis artifacts from Deep Agents prose-only notes."""
+    run_dir = Path(run_dir)
+    hidden = list(hidden_seed_ids)
+    node = CandidateStore(run_dir).get(candidate_id)
+    if node is None:
+        raise ValueError(f"agent analysis referenced unknown candidate: {candidate_id}")
+    tree_store = (
+        ExperimentTreeStore(run_dir) if (run_dir / "experiment_tree.json").exists() else None
+    )
+    loaded = _load_candidate_artifacts(node, run_dir=run_dir, tree_store=tree_store)
+    created_at = datetime.now(UTC).isoformat()
+    report = _build_analysis_report(
+        loaded,
+        created_at=created_at,
+        hidden_seed_ids=hidden,
+        human_notes=None,
+        analysis_evidence_pack_ref=analysis_evidence_pack_ref,
+        agent_analysis_notes={
+            "source": "deep_agents_analysis_prose",
+            "prose_summary": prose_summary,
+            "mechanism_interpretation": mechanism_interpretation,
+            "risk_wording": list(risk_wording),
+        },
+    )
+    store = DiscoveryArtifactStore(run_dir)
+    relative_dir = Path("analysis") / _safe_path_id(report.candidate_id)
+    analysis_report_path = store.write_json(
+        relative_dir / "analysis_report.json",
+        report,
+        hidden_seed_ids=hidden,
+        scan_for_seed_leaks=True,
+    )
+    markdown = _redact_hidden_details(_render_markdown_report(report), hidden)
+    _assert_no_hidden_detail_leaks(markdown, hidden, artifact_name=f"{relative_dir}/report.md")
+    _assert_no_credential_leaks(markdown, artifact_name=f"{relative_dir}/report.md")
+    markdown_report_path = store.path_for(relative_dir / "report.md")
+    markdown_report_path.parent.mkdir(parents=True, exist_ok=True)
+    markdown_report_path.write_text(markdown, encoding="utf-8")
+
+    solution_record = _build_solution_record(
+        loaded,
+        report=report,
+        created_at=report.created_at,
+        analysis_report_path=analysis_report_path,
+        markdown_report_path=markdown_report_path,
+        hidden_seed_ids=hidden,
+        analysis_evidence_pack_ref=analysis_evidence_pack_ref,
+    )
+    solution_database = append_solution_database_records(
+        run_dir,
+        [solution_record],
+        hidden_seed_ids=hidden,
+    )
+    candidate_results = _analysis_candidate_results_from_reports(
+        run_dir,
+        solution_records=solution_database.all_records,
+    )
+    _write_analysis_summary(
+        run_dir,
+        candidate_results,
+        solution_database,
+        hidden_seed_ids=hidden,
+        analysis_evidence_pack_ref=analysis_evidence_pack_ref,
+    )
+    return report
+
+
+def _analysis_candidate_results_from_reports(
+    run_dir: Path,
+    *,
+    solution_records: Sequence[SolutionDatabaseRecord],
+) -> list[DiscoveryAnalysisCandidateResult]:
+    by_report: dict[tuple[str, str], SolutionDatabaseRecord] = {}
+    for record in solution_records:
+        for report_id in record.analysis_report_ids:
+            by_report[(record.candidate_id, report_id)] = record
+
+    results: list[DiscoveryAnalysisCandidateResult] = []
+    for report_path in sorted((run_dir / "analysis").glob("*/analysis_report.json")):
+        report = read_json_artifact(report_path, AnalysisReport)
+        record = by_report.get((report.candidate_id, report.analysis_report_id))
+        if record is None:
+            continue
+        markdown_report_path = report_path.parent / "report.md"
+        if not markdown_report_path.exists():
+            continue
+        results.append(
+            DiscoveryAnalysisCandidateResult(
+                candidate_id=report.candidate_id,
+                report=report,
+                analysis_report_path=report_path,
+                markdown_report_path=markdown_report_path,
+                solution_record=record,
+            )
+        )
+    return results
+
+
+def collect_agent_analysis_result(
     run_dir: Path,
     *,
     selected_nodes: list[RunnerNode],
-    nat_result: NatWorkflowExecutionResult,
+    agent_result: AgentWorkflowExecutionResult,
     analysis_evidence: AnalysisEvidencePackBuildResult | None = None,
 ) -> DiscoveryAnalysisResult:
-    """Load NAT-produced analysis artifacts into the public result shape."""
+    """Load agent-produced analysis artifacts into the public result shape."""
     run_dir = Path(run_dir)
     candidate_results: list[DiscoveryAnalysisCandidateResult] = []
     tree_store = (
@@ -1914,9 +2051,9 @@ def collect_nat_analysis_result(
         analysis_report_path = run_dir / relative_dir / "analysis_report.json"
         markdown_report_path = run_dir / relative_dir / "report.md"
         if not analysis_report_path.exists():
-            raise ValueError(f"NAT analysis omitted report artifact: {analysis_report_path}")
+            raise ValueError(f"agent analysis omitted report artifact: {analysis_report_path}")
         if not markdown_report_path.exists():
-            raise ValueError(f"NAT analysis omitted markdown artifact: {markdown_report_path}")
+            raise ValueError(f"agent analysis omitted markdown artifact: {markdown_report_path}")
         report = read_json_artifact(analysis_report_path, AnalysisReport)
         loaded = _load_candidate_artifacts(node, run_dir=run_dir, tree_store=tree_store)
         _assert_report_authority_matches_artifacts(
@@ -1932,7 +2069,7 @@ def collect_nat_analysis_result(
             and report.analysis_report_id in record.analysis_report_ids
         ]
         if not records:
-            raise ValueError(f"NAT analysis omitted solution record for {node.node_id}")
+            raise ValueError(f"agent analysis omitted solution record for {node.node_id}")
         candidate_results.append(
             DiscoveryAnalysisCandidateResult(
                 candidate_id=node.node_id,
@@ -1945,7 +2082,7 @@ def collect_nat_analysis_result(
 
     summary_path = run_dir / "analysis_summary.json"
     if not summary_path.exists():
-        raise ValueError("NAT analysis omitted analysis_summary.json")
+        raise ValueError("agent analysis omitted analysis_summary.json")
     database_path = run_dir / "solution_database.jsonl"
     index_path = run_dir / "solution_database_index.json"
     all_records = load_solution_database(run_dir)
@@ -1979,7 +2116,7 @@ def collect_nat_analysis_result(
         analysis_evidence_budget_report=(
             analysis_evidence.budget_report if analysis_evidence is not None else None
         ),
-        nat_result=nat_result,
+        agent_result=agent_result,
     )
 
 
@@ -2069,41 +2206,42 @@ def _analysis_evidence_pack_ref(
     }
 
 
-def _validate_nat_analysis_evidence_citations(
-    nat_result: NatWorkflowExecutionResult,
+def _validate_agent_analysis_evidence_citations(
+    agent_result: AgentWorkflowExecutionResult,
     analysis_evidence: AnalysisEvidencePackBuildResult,
 ) -> None:
     expected_artifact_id = analysis_evidence.evidence_pack_artifact_id
     expected_id = analysis_evidence.evidence_pack.evidence_pack_id
     expected_hash = analysis_evidence.evidence_pack.evidence_pack_hash
-    for trace in nat_result.traces:
+    for trace in agent_result.traces:
         if expected_artifact_id not in trace.input_artifact_ids:
             raise ValueError(
-                f"NAT analysis trace did not cite analysis evidence pack: {trace.trace_id}"
+                f"agent analysis trace did not cite analysis evidence pack: {trace.trace_id}"
             )
         if trace.telemetry.get("analysis_evidence_pack_id") != expected_id:
             raise ValueError(
-                f"NAT analysis trace did not cite analysis_evidence_pack_id: {trace.trace_id}"
+                f"agent analysis trace did not cite analysis_evidence_pack_id: {trace.trace_id}"
             )
         if trace.telemetry.get("analysis_evidence_pack_hash") != expected_hash:
             raise ValueError(
-                f"NAT analysis trace did not cite analysis_evidence_pack_hash: {trace.trace_id}"
+                f"agent analysis trace did not cite analysis_evidence_pack_hash: {trace.trace_id}"
             )
 
 
-def _merge_nat_analysis_results(
-    nat_results: list[NatWorkflowExecutionResult],
-) -> NatWorkflowExecutionResult:
-    if not nat_results:
-        raise ValueError("NAT analysis produced no workflow results")
-    first = nat_results[0]
-    traces = [trace for result in nat_results for trace in result.traces]
-    return NatWorkflowExecutionResult(
+def _merge_agent_analysis_results(
+    agent_results: list[AgentWorkflowExecutionResult],
+) -> AgentWorkflowExecutionResult:
+    if not agent_results:
+        raise ValueError("agent analysis produced no workflow results")
+    first = agent_results[0]
+    traces = [trace for result in agent_results for trace in result.traces]
+    return AgentWorkflowExecutionResult(
         workflow_config_path=first.workflow_config_path,
         run_dir=first.run_dir,
         output_artifact_ids=list(first.output_artifact_ids),
         traces=traces,
-        trace_path=nat_results[-1].trace_path,
+        trace_path=agent_results[-1].trace_path,
+        agent_runtime=first.agent_runtime,
     )
 
 
@@ -3404,7 +3542,6 @@ def _iter_string_values(value: Any) -> Iterable[str]:
 __all__ = [
     "DiscoveryAnalysisCandidateResult",
     "DiscoveryAnalysisResult",
-    "collect_nat_analysis_result",
     "generate_final_findings_report",
     "run_discover_analyze",
 ]

@@ -1,13 +1,14 @@
 """Offline discovery contract preflight.
 
 The checker is a static producer/consumer diagnostic aid. It reads repository
-files and validated config models, but it does not invoke NAT, OpenCode,
+files and validated config models, but it does not invoke agent runtimes,
 candidate generation, evaluator rollouts, TS2 stress, promotion, or final
 report generation.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import shlex
@@ -26,15 +27,24 @@ from inventory_lab.config.compute import (
 )
 from inventory_lab.config.discovery import DiscoveryConfig
 
+from .candidate_workspace_contract import (
+    CANDIDATE_FILE_HASH_MANIFEST_PATH,
+    CANDIDATE_METADATA_PATH,
+    CANDIDATE_MODULE_PATH,
+    CANDIDATE_NOTES_PATH,
+    CANDIDATE_RUN_LOG_PATH,
+    CANDIDATE_WORKSPACE_CONTRACT_OWNER,
+    CANDIDATE_WORKSPACE_PROMPT_REQUIRED_TOKENS,
+    CANDIDATE_WORKSPACE_REQUIRED_OUTPUT_KEYS,
+    candidate_artifact_output_dir,
+    candidate_workspace_allowed_output_paths,
+    candidate_workspace_required_outputs,
+    forbidden_candidate_workspace_prompt_path_references,
+    missing_candidate_workspace_prompt_contract_tokens,
+    task_packet_expected_outputs,
+)
 from .constants import (
     FINAL_REPORT_DIR,
-    OPENCODE_CANDIDATE_METADATA_PATH,
-    OPENCODE_CANDIDATE_MODULE_PATH,
-    OPENCODE_FILE_HASH_MANIFEST_PATH,
-    OPENCODE_NOTES_PATH,
-    OPENCODE_PROMPT_REQUIRED_TOKENS,
-    OPENCODE_REQUIRED_OUTPUT_KEYS,
-    OPENCODE_RUN_LOG_PATH,
     RUNTIME_HOT_PATH_BUDGET_SOURCE,
     RUNTIME_HOT_PATH_CONTRACT_FIELD,
     RUNTIME_HOT_PATH_CONTRACT_NAME,
@@ -51,26 +61,32 @@ from .constants import (
     TS2_PASS_THROUGH_RESOLUTION_PATH,
     TS2_PASS_THROUGH_RESULT_PATH,
     TS2_PASS_THROUGH_SCENARIO,
-    candidate_artifact_output_dir,
-    opencode_allowed_output_paths,
-    opencode_required_outputs,
-    task_packet_expected_outputs,
     ts2_pass_through_manifest_relative_path,
 )
+from .context_pack import assert_context_pack_redacted, validate_context_pack_hash
+from .deep_agents_backends import load_deep_agents_backends_config
+from .deep_agents_graphs import load_deep_agents_workflow_config
+from .deep_agents_permissions import (
+    compile_permission_profile,
+    load_deep_agents_permissions_config,
+)
+from .deep_agents_tools import REGISTERED_DEEP_AGENTS_TOOLS, validate_deep_agents_tool_declaration
 from .models import (
+    AgentTraceRecord,
+    CodingTaskPacket,
     ContractCheckDiagnostic,
     ContractCheckRedaction,
     ContractCheckReport,
     ContractCheckSummary,
     ContractDiagnosticClassificationImpact,
     ContractDiagnosticSeverity,
+    DiscoveryContextPack,
     RuntimeHotPathContract,
     Ts1NeuralImplementationContract,
     contract_diagnostic,
     redact_contract_diagnostic,
     redact_contract_diagnostic_text,
 )
-from .opencode_contract import missing_opencode_prompt_contract_tokens
 from .prompts import (
     candidate_api_contract,
     governance_constraints,
@@ -78,9 +94,11 @@ from .prompts import (
     prompt_evaluation_plan,
     render_coding_prompt,
     runtime_hot_path_contract,
+    stable_hash,
     ts1_neural_implementation_contract,
 )
 from .reproducibility import gate_action_shape, gate_kind, gate_target
+from .seed_visibility import find_seed_id_leaks
 
 _README_WORKFLOW_HEADING = "### Runnable discovery workflow"
 _README_WORKFLOW_END_HEADING = "### Trainable checkpoint tier"
@@ -93,14 +111,46 @@ _DISCOVERY_CONFIG_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryCon
 _DISCOVERY_TARGET_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryTargetConfig"
 _DISCOVERY_WORKFLOW_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryWorkflowConfig"
 _DISCOVERY_CANDIDATE_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryCandidateConfig"
-_DISCOVERY_CONSTANTS_PATH = "src/inventory_lab/discovery/constants.py"
-_OPENCODE_REQUIRED_OUTPUTS_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} opencode_required_outputs"
-_OPENCODE_ALLOWED_OUTPUTS_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} opencode_allowed_output_paths"
-_OPENCODE_TASK_PACKET_OUTPUTS_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} task_packet_expected_outputs"
-_OPENCODE_ARTIFACT_OUTPUT_DIR_CONTRACT = (
-    f"{_DISCOVERY_CONSTANTS_PATH} candidate_artifact_output_dir"
+_DISCOVERY_AGENT_RUNTIME_CONTRACT = "src/inventory_lab/config/discovery.py AgentRuntimeConfig"
+_DEEP_AGENTS_CONFIG_CONTRACT = "configs/discovery/deep_agents/*.yaml"
+_DEEP_AGENTS_PERMISSION_CONTRACT = "configs/discovery/deep_agents/permissions.yaml"
+_DEEP_AGENTS_BACKEND_CONTRACT = "configs/discovery/deep_agents/backends.yaml"
+_DEEP_AGENTS_TRACE_CONTRACT = "src/inventory_lab/discovery/models.py AgentTraceRecord"
+_PLANNING_ARTIFACT_CONTRACT = (
+    "DiscoveryContextPack -> prompt metadata -> CodingTaskPacket planning artifact contract"
 )
-_OPENCODE_PROMPT_TOKENS_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} OPENCODE_PROMPT_REQUIRED_TOKENS"
+_LANGGRAPH_TOPOLOGY_CONTRACT = "langgraph.json"
+_DEEP_AGENTS_CONFIG_DIR = Path("configs/discovery/deep_agents")
+_DEEP_AGENTS_PERMISSIONS_CONFIG = _DEEP_AGENTS_CONFIG_DIR / "permissions.yaml"
+_DEEP_AGENTS_BACKENDS_CONFIG = _DEEP_AGENTS_CONFIG_DIR / "backends.yaml"
+_DEEP_AGENTS_EXPECTED_CONFIG_PATHS: tuple[Path, ...] = (
+    _DEEP_AGENTS_CONFIG_DIR / "base_models.yaml",
+    _DEEP_AGENTS_CONFIG_DIR / "suggest.yaml",
+    _DEEP_AGENTS_CONFIG_DIR / "plan_candidates.yaml",
+    _DEEP_AGENTS_CONFIG_DIR / "implement_candidate.yaml",
+    _DEEP_AGENTS_CONFIG_DIR / "analyze.yaml",
+    _DEEP_AGENTS_CONFIG_DIR / "promote.yaml",
+    _DEEP_AGENTS_CONFIG_DIR / "discovery_loop.yaml",
+    _DEEP_AGENTS_PERMISSIONS_CONFIG,
+    _DEEP_AGENTS_BACKENDS_CONFIG,
+)
+_DISCOVERY_CONSTANTS_PATH = "src/inventory_lab/discovery/constants.py"
+_CANDIDATE_WORKSPACE_PATH = CANDIDATE_WORKSPACE_CONTRACT_OWNER
+_CANDIDATE_REQUIRED_OUTPUTS_CONTRACT = (
+    f"{_CANDIDATE_WORKSPACE_PATH} candidate_workspace_required_outputs"
+)
+_CANDIDATE_ALLOWED_OUTPUTS_CONTRACT = (
+    f"{_CANDIDATE_WORKSPACE_PATH} candidate_workspace_allowed_output_paths"
+)
+_CANDIDATE_TASK_PACKET_OUTPUTS_CONTRACT = (
+    f"{_CANDIDATE_WORKSPACE_PATH} task_packet_expected_outputs"
+)
+_CANDIDATE_ARTIFACT_OUTPUT_DIR_CONTRACT = (
+    f"{_CANDIDATE_WORKSPACE_PATH} candidate_artifact_output_dir"
+)
+_CANDIDATE_PROMPT_TOKENS_CONTRACT = (
+    f"{_CANDIDATE_WORKSPACE_PATH} CANDIDATE_WORKSPACE_PROMPT_REQUIRED_TOKENS"
+)
 _RUNTIME_HOT_PATH_CONTRACT = RUNTIME_HOT_PATH_BUDGET_SOURCE
 _TS1_NEURAL_IMPLEMENTATION_CONTRACT = (
     "src/inventory_lab/discovery/prompts.py ts1_neural_implementation_contract"
@@ -109,6 +159,17 @@ _TS2_PASS_THROUGH_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} TS2_PASS_THROUGH_*"
 _REPAIR_SKILL_CONTRACT = ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md"
 _RUN_DIR_OPTION_CONTRACT = (
     "docs/algorithmic-discovery/discovery-subsystem.md Contract Diagnostic Preflight"
+)
+
+_PLANNING_ARTIFACT_FORBIDDEN_MARKERS = (
+    ".env",
+    ".cursor/skills",
+    "configs/discovery/seeds",
+    "hidden_promotion",
+    "hidden_stress",
+    "src/inventory_lab",
+    "tests/",
+    "docs/",
 )
 
 _REQUIRED_README_COMMANDS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
@@ -234,7 +295,10 @@ def run_discovery_contract_check(
             config_path=config_path,
             diagnostics=diagnostics,
         )
-        _check_opencode_task_packet_contract(discovery_config, diagnostics=diagnostics)
+        _check_candidate_workspace_task_packet_contract(
+            discovery_config,
+            diagnostics=diagnostics,
+        )
         _check_prompt_contract_tokens(
             discovery_config,
             config_path=config_path,
@@ -252,9 +316,15 @@ def run_discovery_contract_check(
         analysis_path=analysis_path or root / "src" / "inventory_lab" / "discovery" / "analysis.py",
         diagnostics=diagnostics,
     )
-    _check_optional_run_dir(run_dir, diagnostics=diagnostics)
-
+    _check_deep_agents_foundation(root, diagnostics=diagnostics)
     hidden_seed_ids = _hidden_seed_ids_from_raw_config(config_path, raw_config)
+    _check_optional_run_dir(run_dir, diagnostics=diagnostics)
+    _check_deep_agents_traces(run_dir, diagnostics=diagnostics)
+    _check_planning_artifact_contracts(
+        run_dir,
+        hidden_seed_ids=hidden_seed_ids,
+        diagnostics=diagnostics,
+    )
     diagnostics = _redact_contract_check_diagnostics(
         diagnostics,
         hidden_seed_ids=hidden_seed_ids,
@@ -522,7 +592,76 @@ def _check_raw_discovery_config(
                 hint="Add the discovery target section before running discovery.",
             )
         )
+    _check_raw_agent_runtime_config(raw, config_path=config_path, diagnostics=diagnostics)
     _check_raw_runtime_hot_path_budget(raw, config_path=config_path, diagnostics=diagnostics)
+
+
+def _check_raw_agent_runtime_config(
+    raw: Mapping[str, Any],
+    *,
+    config_path: Path,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    agent_runtime = raw.get("agent_runtime")
+    if not isinstance(agent_runtime, Mapping):
+        diagnostics.append(
+            _agent_runtime_diag(
+                "CONFIG_AGENT_RUNTIME_MISSING",
+                "agent_runtime",
+                config_path,
+                (
+                    "Add agent_runtime.runtime: deep_agents with the validated "
+                    "Deep Agents discovery loop workflow."
+                ),
+            )
+        )
+        return
+    workflow = agent_runtime.get("workflow")
+    if not isinstance(workflow, Mapping):
+        diagnostics.append(
+            _agent_runtime_diag(
+                "CONFIG_AGENT_RUNTIME_WORKFLOW_MISSING",
+                "agent_runtime.workflow",
+                config_path,
+                "Add agent_runtime.workflow with workflow and trace paths.",
+            )
+        )
+        return
+    runtime = agent_runtime.get("runtime")
+    if runtime == "deep_agents":
+        expected_pairs = {
+            "agent_runtime.workflow.workflow_config": (
+                workflow.get("workflow_config"),
+                "configs/discovery/deep_agents/discovery_loop.yaml",
+            ),
+            "agent_runtime.workflow.trace_dir": (
+                workflow.get("trace_dir"),
+                "deep_agents/traces",
+            ),
+            "agent_runtime.legacy_compatibility_adapter": (
+                agent_runtime.get("legacy_compatibility_adapter"),
+                None,
+            ),
+        }
+        for field, (actual, expected) in expected_pairs.items():
+            if actual != expected:
+                diagnostics.append(
+                    _agent_runtime_diag(
+                        "CONFIG_AGENT_RUNTIME_DEEP_AGENTS_MISMATCH",
+                        field,
+                        config_path,
+                        "Route discovery planning through Deep Agents workflow config.",
+                    )
+                )
+        return
+    diagnostics.append(
+        _agent_runtime_diag(
+            "CONFIG_AGENT_RUNTIME_UNKNOWN",
+            "agent_runtime.runtime",
+            config_path,
+            "Use runtime: deep_agents.",
+        )
+    )
 
 
 def _check_raw_runtime_hot_path_budget(
@@ -548,7 +687,9 @@ def _check_raw_runtime_hot_path_budget(
                 severity="error",
                 field="gates.runtime_gpu_hot_path",
                 producer=_safe_path(config_path),
-                consumer="prompt/task-packet/NAT/OpenCode runtime hot-path contract",
+                consumer=(
+                    "prompt/task-packet/Deep Agents runtime-neutral candidate hot-path contract"
+                ),
                 owner="Runtime hot-path discovery config",
                 owning_contract=_RUNTIME_HOT_PATH_CONTRACT,
                 path_or_command=_safe_path(config_path),
@@ -719,7 +860,7 @@ def _check_validated_ts1_neural_implementation_contract(
                 severity="error",
                 field=TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD,
                 producer=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
-                consumer="OpenCode prompt/task-packet candidate implementation contract",
+                consumer="Candidate workspace prompt/task-packet implementation contract",
                 owner="TS1 neural implementation contract",
                 owning_contract=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
                 path_or_command=_safe_path(config_path),
@@ -740,13 +881,13 @@ def _check_validated_ts1_neural_implementation_contract(
                 severity="error",
                 field=f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
                 producer="src/inventory_lab/discovery/prompts.py candidate_api_contract",
-                consumer="CodingTaskPacket and OpenCode harness preflight",
+                consumer="CodingTaskPacket and candidate harness preflight",
                 owner="TS1 neural implementation contract",
                 owning_contract=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
                 path_or_command="candidate_api_contract",
                 hint=(
                     "Render ts1_neural_implementation_contract inside "
-                    "candidate_api_contract before launching OpenCode."
+                    "candidate_api_contract before launching the candidate harness."
                 ),
             )
         )
@@ -760,7 +901,7 @@ def _check_validated_ts1_neural_implementation_contract(
                 severity="error",
                 field=f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
                 producer="src/inventory_lab/discovery/prompts.py candidate_api_contract",
-                consumer="CodingTaskPacket and OpenCode harness preflight",
+                consumer="CodingTaskPacket and candidate harness preflight",
                 owner="TS1 neural implementation contract",
                 owning_contract=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
                 path_or_command="candidate_api_contract",
@@ -780,7 +921,7 @@ def _check_validated_ts1_neural_implementation_contract(
                 severity="error",
                 field=f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
                 producer="src/inventory_lab/discovery/prompts.py candidate_api_contract",
-                consumer="CodingTaskPacket and OpenCode harness preflight",
+                consumer="CodingTaskPacket and candidate harness preflight",
                 owner="TS1 neural implementation contract",
                 owning_contract=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
                 path_or_command="candidate_api_contract",
@@ -797,7 +938,7 @@ def _check_validated_ts1_neural_implementation_contract(
                 severity="error",
                 field=f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
                 producer="src/inventory_lab/discovery/prompts.py candidate_api_contract",
-                consumer="CodingTaskPacket and OpenCode harness preflight",
+                consumer="CodingTaskPacket and candidate harness preflight",
                 owner="TS1 neural implementation contract",
                 owning_contract=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
                 path_or_command="candidate_api_contract",
@@ -815,62 +956,65 @@ def _check_validated_ts1_neural_implementation_contract(
                 severity="error",
                 field=f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
                 producer="src/inventory_lab/discovery/prompts.py candidate_api_contract",
-                consumer="OpenCode prompt/task-packet candidate implementation contract",
+                consumer="Candidate workspace prompt/task-packet implementation contract",
                 owner="TS1 neural implementation contract",
                 owning_contract=_TS1_NEURAL_IMPLEMENTATION_CONTRACT,
                 path_or_command="candidate_api_contract",
-                hint="Do not expose repo-local skill paths or file bodies to OpenCode.",
+                hint=(
+                    "Do not expose repo-local skill paths or file bodies to candidate "
+                    "implementation agents."
+                ),
             )
         )
 
 
-def _check_opencode_task_packet_contract(
+def _check_candidate_workspace_task_packet_contract(
     config: DiscoveryConfig,
     *,
     diagnostics: list[ContractCheckDiagnostic],
 ) -> None:
     del config
     task_packet_id = "task_contract_check"
-    required_outputs = opencode_required_outputs()
-    allowed_outputs = opencode_allowed_output_paths()
+    required_outputs = candidate_workspace_required_outputs()
+    allowed_outputs = candidate_workspace_allowed_output_paths()
     expected_outputs = task_packet_expected_outputs(task_packet_id)
     artifact_dir = candidate_artifact_output_dir(task_packet_id)
 
     expected_required_outputs = {
-        "candidate_module": OPENCODE_CANDIDATE_MODULE_PATH,
-        "candidate_metadata": OPENCODE_CANDIDATE_METADATA_PATH,
-        "run_log": OPENCODE_RUN_LOG_PATH,
-        "file_hash_manifest": OPENCODE_FILE_HASH_MANIFEST_PATH,
+        "candidate_module": CANDIDATE_MODULE_PATH,
+        "candidate_metadata": CANDIDATE_METADATA_PATH,
+        "run_log": CANDIDATE_RUN_LOG_PATH,
+        "file_hash_manifest": CANDIDATE_FILE_HASH_MANIFEST_PATH,
     }
-    expected_required_keys = set(OPENCODE_REQUIRED_OUTPUT_KEYS)
+    expected_required_keys = set(CANDIDATE_WORKSPACE_REQUIRED_OUTPUT_KEYS)
     if set(required_outputs) != expected_required_keys:
         diagnostics.append(
             _diagnostic(
-                code="OPENCODE_REQUIRED_OUTPUT_KEYS_DRIFT",
+                code="CANDIDATE_WORKSPACE_REQUIRED_OUTPUT_KEYS_DRIFT",
                 severity="error",
-                field="opencode_required_outputs",
-                producer=_DISCOVERY_CONSTANTS_PATH,
-                consumer="src/inventory_lab/discovery/models.py OpenCodeJobManifest",
-                owner="OpenCode output contract",
-                owning_contract=_OPENCODE_REQUIRED_OUTPUTS_CONTRACT,
-                path_or_command=_DISCOVERY_CONSTANTS_PATH,
-                hint="Keep OpenCode required output keys aligned with OpenCodeJobManifest.",
+                field="candidate_workspace_required_outputs",
+                producer=_CANDIDATE_WORKSPACE_PATH,
+                consumer="src/inventory_lab/discovery/models.py candidate harness manifest",
+                owner="Candidate workspace output contract",
+                owning_contract=_CANDIDATE_REQUIRED_OUTPUTS_CONTRACT,
+                path_or_command=_CANDIDATE_WORKSPACE_PATH,
+                hint="Keep candidate workspace output keys aligned with the harness manifest.",
             )
         )
     if required_outputs != expected_required_outputs:
         diagnostics.append(
             _diagnostic(
-                code="OPENCODE_REQUIRED_OUTPUTS_DRIFT",
+                code="CANDIDATE_WORKSPACE_REQUIRED_OUTPUTS_DRIFT",
                 severity="error",
-                field="opencode_required_outputs",
-                producer=_DISCOVERY_CONSTANTS_PATH,
-                consumer="src/inventory_lab/discovery/opencode_harness.py OpenCodeJobManifest",
-                owner="OpenCode output contract",
-                owning_contract=_OPENCODE_REQUIRED_OUTPUTS_CONTRACT,
-                path_or_command=_DISCOVERY_CONSTANTS_PATH,
+                field="candidate_workspace_required_outputs",
+                producer=_CANDIDATE_WORKSPACE_PATH,
+                consumer="candidate harness manifest writer",
+                owner="Candidate workspace output contract",
+                owning_contract=_CANDIDATE_REQUIRED_OUTPUTS_CONTRACT,
+                path_or_command=_CANDIDATE_WORKSPACE_PATH,
                 hint=(
-                    "Restore the canonical OpenCode workspace output names "
-                    "before launching OpenCode."
+                    "Restore the canonical candidate workspace output names before "
+                    "launching the candidate harness."
                 ),
             )
         )
@@ -878,30 +1022,28 @@ def _check_opencode_task_packet_contract(
         if output_path not in allowed_outputs:
             diagnostics.append(
                 _diagnostic(
-                    code="OPENCODE_REQUIRED_OUTPUT_NOT_ALLOWLISTED",
+                    code="CANDIDATE_WORKSPACE_REQUIRED_OUTPUT_NOT_ALLOWLISTED",
                     severity="error",
-                    field="opencode_allowed_output_paths",
-                    producer=_DISCOVERY_CONSTANTS_PATH,
-                    consumer=(
-                        "src/inventory_lab/discovery/opencode_harness.py workspace allowlist"
-                    ),
-                    owner="OpenCode output contract",
-                    owning_contract=_OPENCODE_ALLOWED_OUTPUTS_CONTRACT,
+                    field="candidate_workspace_allowed_output_paths",
+                    producer=_CANDIDATE_WORKSPACE_PATH,
+                    consumer="runtime-neutral candidate harness workspace allowlist",
+                    owner="Candidate workspace output contract",
+                    owning_contract=_CANDIDATE_ALLOWED_OUTPUTS_CONTRACT,
                     path_or_command=output_path,
-                    hint="Every required OpenCode output must be present in the allowlist.",
+                    hint="Every required candidate workspace output must be allowlisted.",
                 )
             )
-    if OPENCODE_NOTES_PATH not in allowed_outputs:
+    if CANDIDATE_NOTES_PATH not in allowed_outputs:
         diagnostics.append(
             _diagnostic(
-                code="OPENCODE_OPTIONAL_NOTES_NOT_ALLOWLISTED",
+                code="CANDIDATE_WORKSPACE_OPTIONAL_NOTES_NOT_ALLOWLISTED",
                 severity="warning",
-                field="opencode_allowed_output_paths",
-                producer=_DISCOVERY_CONSTANTS_PATH,
+                field="candidate_workspace_allowed_output_paths",
+                producer=_CANDIDATE_WORKSPACE_PATH,
                 consumer="prompt expected-output guidance",
-                owner="OpenCode output contract",
-                owning_contract=_OPENCODE_ALLOWED_OUTPUTS_CONTRACT,
-                path_or_command=OPENCODE_NOTES_PATH,
+                owner="Candidate workspace output contract",
+                owning_contract=_CANDIDATE_ALLOWED_OUTPUTS_CONTRACT,
+                path_or_command=CANDIDATE_NOTES_PATH,
                 hint=(
                     "Keep notes.md allowlisted so optional candidate-local notes remain bounded."
                 ),
@@ -916,12 +1058,12 @@ def _check_opencode_task_packet_contract(
                 severity="error",
                 field="expected_outputs.candidate_file",
                 producer="src/inventory_lab/discovery/task_packets.py",
-                consumer="src/inventory_lab/discovery/opencode_harness.py",
+                consumer="runtime-neutral candidate harness",
                 owner="Prompt/task-packet output contract",
-                owning_contract=_OPENCODE_TASK_PACKET_OUTPUTS_CONTRACT,
+                owning_contract=_CANDIDATE_TASK_PACKET_OUTPUTS_CONTRACT,
                 path_or_command="task_packet.expected_outputs.candidate_file",
                 hint=(
-                    "Make task-packet candidate_file match the OpenCode "
+                    "Make task-packet candidate_file match the candidate "
                     "workspace-root candidate module path."
                 ),
             )
@@ -935,9 +1077,9 @@ def _check_opencode_task_packet_contract(
                 severity="error",
                 field="expected_outputs.candidate_metadata_file",
                 producer="src/inventory_lab/discovery/task_packets.py",
-                consumer="src/inventory_lab/discovery/opencode_harness.py",
+                consumer="runtime-neutral candidate harness",
                 owner="Prompt/task-packet output contract",
-                owning_contract=_OPENCODE_TASK_PACKET_OUTPUTS_CONTRACT,
+                owning_contract=_CANDIDATE_TASK_PACKET_OUTPUTS_CONTRACT,
                 path_or_command="task_packet.expected_outputs.candidate_metadata_file",
                 hint=(
                     "Make task-packet candidate_metadata_file match the canonical "
@@ -952,9 +1094,9 @@ def _check_opencode_task_packet_contract(
                 severity="error",
                 field="expected_outputs.accepted_artifact_output_dir",
                 producer="src/inventory_lab/discovery/task_packets.py",
-                consumer="src/inventory_lab/discovery/opencode_harness.py accepted output copy",
+                consumer="runtime-neutral candidate harness accepted output copy",
                 owner="Prompt/task-packet output contract",
-                owning_contract=_OPENCODE_ARTIFACT_OUTPUT_DIR_CONTRACT,
+                owning_contract=_CANDIDATE_ARTIFACT_OUTPUT_DIR_CONTRACT,
                 path_or_command="task_packet.expected_outputs.accepted_artifact_output_dir",
                 hint=(
                     "Keep accepted artifact output directories under candidates/<task_packet_id>."
@@ -973,9 +1115,9 @@ def _check_opencode_task_packet_contract(
                 severity="error",
                 field="expected_outputs.required_metadata_fields",
                 producer="src/inventory_lab/discovery/task_packets.py",
-                consumer="OpenCode prompt and candidate metadata validator",
+                consumer="candidate workspace prompt and candidate metadata validator",
                 owner="Prompt/task-packet metadata contract",
-                owning_contract=_OPENCODE_TASK_PACKET_OUTPUTS_CONTRACT,
+                owning_contract=_CANDIDATE_TASK_PACKET_OUTPUTS_CONTRACT,
                 path_or_command="task_packet.expected_outputs.required_metadata_fields",
                 hint="Restore required task-packet metadata fields: "
                 + ", ".join(missing_metadata)
@@ -1019,7 +1161,7 @@ def _check_prompt_contract_tokens(
                 severity="error",
                 field="contract_refs",
                 producer="src/inventory_lab/discovery/prompts.py",
-                consumer="CodingTaskPacket and OpenCode harness",
+                consumer="CodingTaskPacket and candidate harness",
                 owner="Prompt contract references",
                 owning_contract="src/inventory_lab/discovery/prompts.py prompt_contract_refs",
                 path_or_command="prompt.contract_refs",
@@ -1068,7 +1210,7 @@ def _check_prompt_contract_tokens(
             "allowed_mutation_surface": list(config.candidate.mutation_scope),
         }
     )
-    missing_tokens = missing_opencode_prompt_contract_tokens(
+    missing_tokens = missing_candidate_workspace_prompt_contract_tokens(
         markdown,
         require_ts1_neural_contract=(TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD in api_contract),
     )
@@ -1077,31 +1219,29 @@ def _check_prompt_contract_tokens(
             _diagnostic(
                 code="PROMPT_REQUIRED_TOKEN_DRIFT",
                 severity="error",
-                field="OPENCODE_PROMPT_REQUIRED_TOKENS",
+                field="CANDIDATE_WORKSPACE_PROMPT_REQUIRED_TOKENS",
                 producer="src/inventory_lab/discovery/prompts.py render_coding_prompt",
-                consumer=(
-                    "src/inventory_lab/discovery/opencode_harness.py prelaunch prompt validator"
-                ),
-                owner="OpenCode prompt token contract",
-                owning_contract=_OPENCODE_PROMPT_TOKENS_CONTRACT,
+                consumer=("runtime-neutral candidate harness prelaunch prompt validator"),
+                owner="Candidate workspace prompt token contract",
+                owning_contract=_CANDIDATE_PROMPT_TOKENS_CONTRACT,
                 path_or_command="render_coding_prompt",
                 hint=(
                     "Restore required prompt tokens or update the shared token "
-                    "owner before OpenCode launches."
+                    "owner before the candidate harness launches."
                 ),
             )
         )
-    if not OPENCODE_PROMPT_REQUIRED_TOKENS:
+    if not CANDIDATE_WORKSPACE_PROMPT_REQUIRED_TOKENS:
         diagnostics.append(
             _diagnostic(
                 code="PROMPT_REQUIRED_TOKENS_EMPTY",
                 severity="error",
-                field="OPENCODE_PROMPT_REQUIRED_TOKENS",
-                producer=_DISCOVERY_CONSTANTS_PATH,
-                consumer="OpenCode prompt validator",
-                owner="OpenCode prompt token contract",
-                owning_contract=_OPENCODE_PROMPT_TOKENS_CONTRACT,
-                path_or_command=_DISCOVERY_CONSTANTS_PATH,
+                field="CANDIDATE_WORKSPACE_PROMPT_REQUIRED_TOKENS",
+                producer=_CANDIDATE_WORKSPACE_PATH,
+                consumer="candidate workspace prompt validator",
+                owner="Candidate workspace prompt token contract",
+                owning_contract=_CANDIDATE_PROMPT_TOKENS_CONTRACT,
+                path_or_command=_CANDIDATE_WORKSPACE_PATH,
                 hint="Keep the required prompt-token tuple populated.",
             )
         )
@@ -1485,6 +1625,284 @@ def _check_static_source_contracts(
                 )
 
 
+def _check_deep_agents_foundation(
+    repo_root: Path,
+    *,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    missing_runtime = _missing_deep_agents_runtime_packages()
+    if missing_runtime:
+        diagnostics.append(
+            _deep_agents_diag(
+                "DEEP_AGENTS_RUNTIME_MISSING",
+                "python_packages",
+                "deepagents",
+                (
+                    "Install the Deep Agents runtime packages before running live "
+                    f"agent workflows; missing: {', '.join(missing_runtime)}."
+                ),
+                impact="blocked_environment",
+            )
+        )
+    config_paths = [repo_root / path for path in _DEEP_AGENTS_EXPECTED_CONFIG_PATHS]
+    for path in config_paths:
+        if not path.exists():
+            diagnostics.append(
+                _deep_agents_diag(
+                    "DEEP_AGENTS_CONFIG_MISSING",
+                    path.relative_to(repo_root).as_posix(),
+                    path.relative_to(repo_root).as_posix(),
+                    "Add the required Deep Agents foundation config file.",
+                )
+            )
+            return
+    permissions_path = repo_root / _DEEP_AGENTS_PERMISSIONS_CONFIG
+    backends_path = repo_root / _DEEP_AGENTS_BACKENDS_CONFIG
+    permissions = None
+    backends = None
+    try:
+        permissions = load_deep_agents_permissions_config(permissions_path)
+    except Exception as exc:
+        diagnostics.append(
+            _deep_agents_diag(
+                "DEEP_AGENTS_PERMISSIONS_INVALID",
+                "permissions",
+                _DEEP_AGENTS_PERMISSIONS_CONFIG.as_posix(),
+                f"Repair permissions.yaml; validation error type: {type(exc).__name__}.",
+            )
+        )
+    try:
+        backends = load_deep_agents_backends_config(backends_path)
+    except Exception as exc:
+        diagnostics.append(
+            _deep_agents_diag(
+                "DEEP_AGENTS_BACKENDS_INVALID",
+                "backends",
+                _DEEP_AGENTS_BACKENDS_CONFIG.as_posix(),
+                f"Repair backends.yaml; validation error type: {type(exc).__name__}.",
+            )
+        )
+    if permissions is not None:
+        for profile_name in permissions.profiles:
+            try:
+                compile_permission_profile(permissions, profile_name)
+            except Exception as exc:
+                diagnostics.append(
+                    _deep_agents_diag(
+                        "DEEP_AGENTS_PERMISSION_PROFILE_UNSAFE",
+                        f"permissions.profiles.{profile_name}",
+                        _DEEP_AGENTS_PERMISSIONS_CONFIG.as_posix(),
+                        (
+                            "Every Deep Agents permission profile must be explicit and "
+                            f"end in deny-all behavior; error type: {type(exc).__name__}."
+                        ),
+                    )
+                )
+    if backends is not None:
+        for route in backends.routes:
+            if any(
+                marker in route.virtual_prefix.lower()
+                for marker in ("hidden", ".env", ".cursor", "src", "tests", "docs")
+            ):
+                diagnostics.append(
+                    _deep_agents_diag(
+                        "DEEP_AGENTS_BACKEND_ROUTE_UNSAFE",
+                        f"backends.routes.{route.route_id}",
+                        _DEEP_AGENTS_BACKENDS_CONFIG.as_posix(),
+                        "Backend routes must expose only bounded virtual paths.",
+                    )
+                )
+    workflow_config_paths = [
+        path for path in config_paths if path.name not in {"permissions.yaml", "backends.yaml"}
+    ]
+    for path in workflow_config_paths:
+        try:
+            workflow = load_deep_agents_workflow_config(path)
+        except Exception as exc:
+            diagnostics.append(
+                _deep_agents_diag(
+                    "DEEP_AGENTS_WORKFLOW_CONFIG_INVALID",
+                    path.relative_to(repo_root).as_posix(),
+                    path.relative_to(repo_root).as_posix(),
+                    (
+                        "Repair Deep Agents workflow config; validation error type: "
+                        f"{type(exc).__name__}."
+                    ),
+                )
+            )
+            continue
+        if workflow.purpose != "base_models":
+            if workflow.supervisor is None:
+                diagnostics.append(
+                    _deep_agents_diag(
+                        "DEEP_AGENTS_SUPERVISOR_MISSING",
+                        "supervisor",
+                        path.relative_to(repo_root).as_posix(),
+                        "Declare an explicit supervisor permission and backend spec.",
+                    )
+                )
+            elif (
+                permissions is not None
+                and workflow.supervisor.permission_profile not in permissions.profiles
+            ):
+                diagnostics.append(
+                    _deep_agents_diag(
+                        "DEEP_AGENTS_PERMISSION_PROFILE_MISSING",
+                        f"supervisor.permission_profile={workflow.supervisor.permission_profile}",
+                        path.relative_to(repo_root).as_posix(),
+                        "Supervisor permission profile must be declared in permissions.yaml.",
+                    )
+                )
+            if permissions is not None:
+                for subagent in workflow.subagents:
+                    if subagent.permission_profile not in permissions.profiles:
+                        diagnostics.append(
+                            _deep_agents_diag(
+                                "DEEP_AGENTS_SUBAGENT_PERMISSION_MISSING",
+                                f"subagents.{subagent.name}.permission_profile",
+                                path.relative_to(repo_root).as_posix(),
+                                "Every subagent permission profile must be explicit.",
+                            )
+                        )
+            for name, tool_config in workflow.tools.items():
+                try:
+                    validate_deep_agents_tool_declaration(name, tool_config)
+                except Exception as exc:
+                    diagnostics.append(
+                        _deep_agents_diag(
+                            "DEEP_AGENTS_TOOL_UNDECLARED",
+                            f"tools.{name}",
+                            path.relative_to(repo_root).as_posix(),
+                            (
+                                "Workflow tools must match the repo-owned typed tool "
+                                f"registry; error type: {type(exc).__name__}."
+                            ),
+                        )
+                    )
+            for step in workflow.workflow.steps:
+                if step.tool not in REGISTERED_DEEP_AGENTS_TOOLS:
+                    diagnostics.append(
+                        _deep_agents_diag(
+                            "DEEP_AGENTS_STEP_TOOL_UNDECLARED",
+                            f"workflow.steps.{step.name}.tool",
+                            path.relative_to(repo_root).as_posix(),
+                            "Workflow steps may reference only declared repo-owned tools.",
+                        )
+                    )
+    _check_langgraph_topology(repo_root, diagnostics=diagnostics)
+
+
+def _missing_deep_agents_runtime_packages() -> list[str]:
+    packages = ("deepagents", "langchain_core")
+    return [package for package in packages if importlib.util.find_spec(package) is None]
+
+
+def _check_langgraph_topology(
+    repo_root: Path,
+    *,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    path = repo_root / "langgraph.json"
+    if not path.exists():
+        diagnostics.append(
+            _deep_agents_diag(
+                "DEEP_AGENTS_LANGGRAPH_TOPOLOGY_MISSING",
+                "langgraph.json",
+                "langgraph.json",
+                "Add local synchronous create_deep_agent graph topology registration.",
+            )
+        )
+        return
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        diagnostics.append(
+            _deep_agents_diag(
+                "DEEP_AGENTS_LANGGRAPH_TOPOLOGY_INVALID",
+                "langgraph.json",
+                "langgraph.json",
+                f"Repair langgraph.json; parse error type: {type(exc).__name__}.",
+            )
+        )
+        return
+    if payload.get("execution_mode") != "local_synchronous_create_deep_agent":
+        diagnostics.append(
+            _deep_agents_diag(
+                "DEEP_AGENTS_LANGGRAPH_TOPOLOGY_INVALID",
+                "execution_mode",
+                "langgraph.json",
+                "langgraph.json must record local synchronous create_deep_agent execution.",
+            )
+        )
+    if payload.get("not_a_deployment_server_manifest") is not True:
+        diagnostics.append(
+            _deep_agents_diag(
+                "DEEP_AGENTS_LANGGRAPH_TOPOLOGY_INVALID",
+                "not_a_deployment_server_manifest",
+                "langgraph.json",
+                "langgraph.json must not be treated as a deployment-server manifest.",
+            )
+        )
+    graphs = payload.get("graphs")
+    if not isinstance(graphs, dict) or not graphs:
+        diagnostics.append(
+            _deep_agents_diag(
+                "DEEP_AGENTS_LANGGRAPH_TOPOLOGY_INVALID",
+                "graphs",
+                "langgraph.json",
+                "langgraph.json must list local graph topology registrations.",
+            )
+        )
+
+
+def _check_deep_agents_traces(
+    run_dir: Path | None,
+    *,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    if run_dir is None or not run_dir.exists() or not run_dir.is_dir():
+        return
+    trace_dir = run_dir / "deep_agents" / "traces"
+    if not trace_dir.exists():
+        return
+    for trace_path in sorted(trace_dir.glob("*.json*")):
+        try:
+            lines = trace_path.read_text(encoding="utf-8").splitlines()
+        except OSError as exc:
+            diagnostics.append(
+                _deep_agents_trace_diag(
+                    "DEEP_AGENTS_TRACE_UNREADABLE",
+                    trace_path,
+                    f"Make trace artifact readable; error type: {type(exc).__name__}.",
+                )
+            )
+            continue
+        if not lines:
+            diagnostics.append(
+                _deep_agents_trace_diag(
+                    "DEEP_AGENTS_TRACE_MALFORMED",
+                    trace_path,
+                    "Deep Agents trace files must contain at least one AgentTraceRecord.",
+                )
+            )
+            continue
+        for index, line in enumerate(lines, start=1):
+            try:
+                payload = json.loads(line)
+                AgentTraceRecord.model_validate(payload)
+            except Exception as exc:
+                diagnostics.append(
+                    _deep_agents_trace_diag(
+                        "DEEP_AGENTS_TRACE_MALFORMED",
+                        trace_path,
+                        (
+                            "Repair malformed AgentTraceRecord line "
+                            f"{index}; validation error type: {type(exc).__name__}."
+                        ),
+                    )
+                )
+
+
 def _check_optional_run_dir(
     run_dir: Path | None,
     *,
@@ -1525,6 +1943,468 @@ def _check_optional_run_dir(
                 hint="Provide a discovery run directory, not a file.",
             )
         )
+
+
+def _check_planning_artifact_contracts(
+    run_dir: Path | None,
+    *,
+    hidden_seed_ids: Sequence[int],
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    if run_dir is None or not run_dir.exists() or not run_dir.is_dir():
+        return
+    planning_paths = [
+        *(run_dir / "selector").glob("selector_*.json"),
+        *(run_dir / "prompts").glob("prompt_*.*"),
+        *(run_dir / "task_packets").glob("task_*.json"),
+    ]
+    context_pack_path = run_dir / "context" / "context_pack.json"
+    if context_pack_path.exists():
+        planning_paths.append(context_pack_path)
+    if not planning_paths:
+        return
+    for path in sorted(planning_paths):
+        _scan_planning_artifact_text(
+            path,
+            hidden_seed_ids=hidden_seed_ids,
+            diagnostics=diagnostics,
+        )
+    context_pack = _load_context_pack_for_artifact_check(
+        context_pack_path,
+        hidden_seed_ids=hidden_seed_ids,
+        diagnostics=diagnostics,
+    )
+    prompt_hashes = _check_prompt_artifact_hashes(
+        run_dir,
+        context_pack=context_pack,
+        diagnostics=diagnostics,
+    )
+    for task_packet_path in sorted((run_dir / "task_packets").glob("task_*.json")):
+        _check_task_packet_artifact(
+            task_packet_path,
+            run_dir=run_dir,
+            context_pack=context_pack,
+            prompt_hashes=prompt_hashes,
+            diagnostics=diagnostics,
+        )
+
+
+def _load_context_pack_for_artifact_check(
+    context_pack_path: Path,
+    *,
+    hidden_seed_ids: Sequence[int],
+    diagnostics: list[ContractCheckDiagnostic],
+) -> DiscoveryContextPack | None:
+    if not context_pack_path.exists():
+        return None
+    try:
+        payload = json.loads(context_pack_path.read_text(encoding="utf-8"))
+        pack = DiscoveryContextPack.model_validate(payload)
+        validate_context_pack_hash(pack)
+        assert_context_pack_redacted(pack, hidden_seed_ids=hidden_seed_ids)
+    except Exception as exc:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "CONTEXT_PACK_ARTIFACT_INVALID",
+                "context/context_pack.json",
+                context_pack_path,
+                (
+                    "Repair the DiscoveryContextPack before planning artifacts are "
+                    f"consumed; validation error type: {type(exc).__name__}."
+                ),
+            )
+        )
+        return None
+    return pack
+
+
+def _check_prompt_artifact_hashes(
+    run_dir: Path,
+    *,
+    context_pack: DiscoveryContextPack | None,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> dict[str, str]:
+    prompt_hashes: dict[str, str] = {}
+    for metadata_path in sorted((run_dir / "prompts").glob("prompt_*.json")):
+        try:
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            diagnostics.append(
+                _planning_artifact_diag(
+                    "PROMPT_METADATA_INVALID",
+                    "prompt_metadata",
+                    metadata_path,
+                    f"Repair prompt metadata JSON; parse error type: {type(exc).__name__}.",
+                )
+            )
+            continue
+        prompt_id = metadata.get("prompt_id")
+        prompt_hash = metadata.get("prompt_hash")
+        if not isinstance(prompt_id, str) or not prompt_id.strip():
+            diagnostics.append(
+                _planning_artifact_diag(
+                    "PROMPT_METADATA_FIELD_MISSING",
+                    "prompt_id",
+                    metadata_path,
+                    "Prompt metadata must retain the prompt_id written by the prompt builder.",
+                )
+            )
+            continue
+        if not isinstance(prompt_hash, str) or not prompt_hash.strip():
+            diagnostics.append(
+                _planning_artifact_diag(
+                    "PROMPT_METADATA_FIELD_MISSING",
+                    "prompt_hash",
+                    metadata_path,
+                    "Prompt metadata must retain the prompt_hash written by the prompt builder.",
+                )
+            )
+            continue
+        markdown_path = run_dir / "prompts" / f"{prompt_id}.md"
+        if not markdown_path.exists():
+            diagnostics.append(
+                _planning_artifact_diag(
+                    "PROMPT_MARKDOWN_MISSING",
+                    "prompt_markdown",
+                    markdown_path,
+                    "Keep prompt markdown beside prompt metadata.",
+                )
+            )
+            continue
+        prompt_body = markdown_path.read_text(encoding="utf-8", errors="replace")
+        if prompt_body.endswith("\n"):
+            prompt_body = prompt_body[:-1]
+        expected_hash = stable_hash({"markdown": prompt_body})
+        if prompt_hash != expected_hash:
+            diagnostics.append(
+                _planning_artifact_diag(
+                    "PROMPT_HASH_DRIFT",
+                    "prompt_hash",
+                    metadata_path,
+                    "Regenerate prompt artifacts through the repo-owned prompt builder.",
+                )
+            )
+        prompt_hashes[prompt_id] = prompt_hash
+        _check_prompt_context_pack_hash(
+            metadata,
+            metadata_path=metadata_path,
+            context_pack=context_pack,
+            diagnostics=diagnostics,
+        )
+    return prompt_hashes
+
+
+def _check_prompt_context_pack_hash(
+    metadata: Mapping[str, Any],
+    *,
+    metadata_path: Path,
+    context_pack: DiscoveryContextPack | None,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    context_ref = metadata.get("context_pack_ref")
+    context_hash = (
+        context_ref.get("context_pack_hash") if isinstance(context_ref, Mapping) else None
+    )
+    if not isinstance(context_hash, str) or not context_hash.strip():
+        diagnostics.append(
+            _planning_artifact_diag(
+                "PROMPT_CONTEXT_PACK_HASH_MISSING",
+                "context_pack_ref.context_pack_hash",
+                metadata_path,
+                "Prompt metadata must cite the context_pack_hash it was built from.",
+            )
+        )
+        return
+    if context_pack is not None and context_hash != context_pack.context_pack_hash:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "PROMPT_CONTEXT_PACK_HASH_DRIFT",
+                "context_pack_ref.context_pack_hash",
+                metadata_path,
+                "Regenerate prompt metadata from the current DiscoveryContextPack.",
+            )
+        )
+
+
+def _check_task_packet_artifact(
+    task_packet_path: Path,
+    *,
+    run_dir: Path,
+    context_pack: DiscoveryContextPack | None,
+    prompt_hashes: Mapping[str, str],
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    try:
+        payload = json.loads(task_packet_path.read_text(encoding="utf-8"))
+        task_packet = CodingTaskPacket.model_validate(payload)
+    except Exception as exc:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_ARTIFACT_INVALID",
+                "CodingTaskPacket",
+                task_packet_path,
+                f"Repair task packet JSON; validation error type: {type(exc).__name__}.",
+            )
+        )
+        return
+    _check_task_packet_hash(task_packet, task_packet_path, diagnostics=diagnostics)
+    _check_task_packet_context_pack_hash(
+        task_packet,
+        task_packet_path=task_packet_path,
+        context_pack=context_pack,
+        diagnostics=diagnostics,
+    )
+    _check_task_packet_prompt_hash(
+        task_packet,
+        task_packet_path=task_packet_path,
+        run_dir=run_dir,
+        prompt_hashes=prompt_hashes,
+        diagnostics=diagnostics,
+    )
+    _check_task_packet_runtime_hot_path(
+        task_packet,
+        task_packet_path=task_packet_path,
+        diagnostics=diagnostics,
+    )
+    _check_task_packet_ts1_contract(
+        task_packet,
+        task_packet_path=task_packet_path,
+        diagnostics=diagnostics,
+    )
+
+
+def _check_task_packet_hash(
+    task_packet: CodingTaskPacket,
+    task_packet_path: Path,
+    *,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    hash_payload = task_packet.model_dump(mode="json")
+    hash_payload["task_packet_hash"] = "pending"
+    expected_hash = stable_hash(hash_payload)
+    if task_packet.task_packet_hash != expected_hash:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_HASH_DRIFT",
+                "task_packet_hash",
+                task_packet_path,
+                "Regenerate task packets through the repo-owned task-packet builder.",
+            )
+        )
+
+
+def _check_task_packet_context_pack_hash(
+    task_packet: CodingTaskPacket,
+    *,
+    task_packet_path: Path,
+    context_pack: DiscoveryContextPack | None,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    context_ref = task_packet.context_pack_ref
+    context_artifact_id = context_ref.get("context_pack_artifact_id")
+    context_hash = context_ref.get("context_pack_hash")
+    if not isinstance(context_artifact_id, str) or not isinstance(context_hash, str):
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_CONTEXT_PACK_HASH_MISSING",
+                "context_pack_ref.context_pack_hash",
+                task_packet_path,
+                "Task packets must cite the context pack artifact ID and hash.",
+            )
+        )
+        return
+    if task_packet.input_artifact_hashes.get(context_artifact_id) != context_hash:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_CONTEXT_PACK_HASH_DRIFT",
+                "input_artifact_hashes.context_pack",
+                task_packet_path,
+                "Keep task-packet input_artifact_hashes aligned to context_pack_ref.",
+            )
+        )
+    if context_pack is not None and context_hash != context_pack.context_pack_hash:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_CONTEXT_PACK_HASH_DRIFT",
+                "context_pack_ref.context_pack_hash",
+                task_packet_path,
+                "Regenerate task packets from the current DiscoveryContextPack.",
+            )
+        )
+
+
+def _check_task_packet_prompt_hash(
+    task_packet: CodingTaskPacket,
+    *,
+    task_packet_path: Path,
+    run_dir: Path,
+    prompt_hashes: Mapping[str, str],
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    prompt_metadata_path = run_dir / "prompts" / f"{task_packet.prompt_id}.json"
+    prompt_markdown_path = run_dir / "prompts" / f"{task_packet.prompt_id}.md"
+    if not prompt_metadata_path.exists() or not prompt_markdown_path.exists():
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_PROMPT_ARTIFACT_MISSING",
+                "prompt_id",
+                task_packet_path,
+                "Keep prompt markdown and metadata artifacts cited by each task packet.",
+            )
+        )
+        return
+    if prompt_hashes.get(task_packet.prompt_id) != task_packet.prompt_hash:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "PROMPT_TASK_PACKET_HASH_DRIFT",
+                "prompt_hash",
+                task_packet_path,
+                "Regenerate prompt and task-packet artifacts in one planning workflow.",
+            )
+        )
+
+
+def _check_task_packet_runtime_hot_path(
+    task_packet: CodingTaskPacket,
+    *,
+    task_packet_path: Path,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    hot_path = task_packet.evaluation_plan.get(RUNTIME_HOT_PATH_CONTRACT_FIELD)
+    if not isinstance(hot_path, Mapping):
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_RUNTIME_HOT_PATH_MISSING",
+                f"evaluation_plan.{RUNTIME_HOT_PATH_CONTRACT_FIELD}",
+                task_packet_path,
+                "Task packets must render the runtime hot-path contract.",
+            )
+        )
+        return
+    missing_fields = sorted(set(RUNTIME_HOT_PATH_REQUIRED_FIELDS) - set(hot_path))
+    if missing_fields:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_RUNTIME_HOT_PATH_FIELD_MISSING",
+                f"evaluation_plan.{RUNTIME_HOT_PATH_CONTRACT_FIELD}",
+                task_packet_path,
+                "Restore runtime hot-path field(s): " + ", ".join(missing_fields) + ".",
+            )
+        )
+    if hot_path.get("budget_source") != RUNTIME_HOT_PATH_BUDGET_SOURCE:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_RUNTIME_HOT_PATH_STALE_BUDGET",
+                f"evaluation_plan.{RUNTIME_HOT_PATH_CONTRACT_FIELD}.budget_source",
+                task_packet_path,
+                "Render runtime hot-path budgets from the validated DiscoveryConfig source.",
+            )
+        )
+    try:
+        RuntimeHotPathContract.model_validate(hot_path)
+    except ValidationError as exc:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_RUNTIME_HOT_PATH_INVALID",
+                f"evaluation_plan.{RUNTIME_HOT_PATH_CONTRACT_FIELD}",
+                task_packet_path,
+                (
+                    "Repair runtime hot-path contract shape; validation error type: "
+                    f"{type(exc).__name__}."
+                ),
+            )
+        )
+
+
+def _check_task_packet_ts1_contract(
+    task_packet: CodingTaskPacket,
+    *,
+    task_packet_path: Path,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    contract = task_packet.candidate_api_contract.get(TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD)
+    if contract is None:
+        return
+    rendered = json.dumps(contract, sort_keys=True, default=str)
+    if ".cursor/skills" in rendered:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_TS1_SKILL_PATH_EXPOSURE",
+                f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
+                task_packet_path,
+                "Do not expose repo-local skill paths in candidate-visible contracts.",
+            )
+        )
+    try:
+        Ts1NeuralImplementationContract.model_validate(contract)
+    except ValidationError as exc:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "TASK_PACKET_TS1_CONTRACT_INVALID",
+                f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
+                task_packet_path,
+                (
+                    "Repair TS1 neural implementation contract shape; validation "
+                    f"error type: {type(exc).__name__}."
+                ),
+            )
+        )
+
+
+def _scan_planning_artifact_text(
+    path: Path,
+    *,
+    hidden_seed_ids: Sequence[int],
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    if not path.exists() or not path.is_file():
+        return
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "PLANNING_ARTIFACT_UNREADABLE",
+                path.name,
+                path,
+                f"Make planning artifact readable; error type: {type(exc).__name__}.",
+            )
+        )
+        return
+    leaked = find_seed_id_leaks(text, hidden_seed_ids)
+    if leaked:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "PLANNING_ARTIFACT_HIDDEN_SEED_LEAK",
+                path.name,
+                path,
+                "Regenerate planning artifacts from seed-redacted typed tools.",
+            )
+        )
+    lowered = text.lower()
+    forbidden_markers = [
+        marker for marker in _PLANNING_ARTIFACT_FORBIDDEN_MARKERS if marker in lowered
+    ]
+    if forbidden_markers:
+        diagnostics.append(
+            _planning_artifact_diag(
+                "PLANNING_ARTIFACT_FORBIDDEN_MARKER_EXPOSURE",
+                path.name,
+                path,
+                "Remove hidden seed, skill, docs, tests, source, or credential path markers.",
+            )
+        )
+    if path.suffix == ".md":
+        forbidden_prompt_paths = forbidden_candidate_workspace_prompt_path_references(text)
+        if forbidden_prompt_paths:
+            diagnostics.append(
+                _planning_artifact_diag(
+                    "PLANNING_ARTIFACT_CANDIDATE_INVISIBLE_PATH_EXPOSURE",
+                    path.name,
+                    path,
+                    "Prompt markdown must not expose candidate-invisible run artifacts.",
+                )
+            )
 
 
 def _extract_readme_bash_block(readme_text: str) -> str:
@@ -1752,10 +2632,91 @@ def _runtime_hot_path_diag(
         severity="error",
         field=field,
         producer=_safe_path(config_path),
-        consumer="prompt markdown, task packet JSON, NAT schema, and OpenCode preflight",
+        consumer=(
+            "prompt markdown, task packet JSON, agent-runtime schema, "
+            "and runtime-neutral candidate harness preflight"
+        ),
         owner="Runtime hot-path candidate-visible contract",
         owning_contract=_RUNTIME_HOT_PATH_CONTRACT,
         path_or_command=RUNTIME_HOT_PATH_CONTRACT_NAME,
+        hint=hint,
+    )
+
+
+def _agent_runtime_diag(
+    code: str,
+    field: str,
+    config_path: Path,
+    hint: str,
+) -> ContractCheckDiagnostic:
+    return _diagnostic(
+        code=code,
+        severity="error",
+        field=field,
+        producer=_safe_path(config_path),
+        consumer="public discovery CLI/API agent workflow config",
+        owner="Deep Agents agent runtime config",
+        owning_contract=_DISCOVERY_AGENT_RUNTIME_CONTRACT,
+        path_or_command="agent_runtime",
+        hint=hint,
+    )
+
+
+def _deep_agents_diag(
+    code: str,
+    field: str,
+    path_or_command: str,
+    hint: str,
+    *,
+    impact: ContractDiagnosticClassificationImpact | None = None,
+) -> ContractCheckDiagnostic:
+    return _diagnostic(
+        code=code,
+        severity="error",
+        field=field,
+        producer=path_or_command,
+        consumer="Deep Agents workflow executor and contract preflight",
+        owner="Deep Agents runtime foundation",
+        owning_contract=_DEEP_AGENTS_CONFIG_CONTRACT,
+        path_or_command=path_or_command,
+        hint=hint,
+        impact=impact,
+    )
+
+
+def _deep_agents_trace_diag(
+    code: str,
+    path: Path,
+    hint: str,
+) -> ContractCheckDiagnostic:
+    return _diagnostic(
+        code=code,
+        severity="error",
+        field=_safe_path(path),
+        producer=_safe_path(path),
+        consumer="Deep Agents trace validators and final reports",
+        owner="Deep Agents local trace artifacts",
+        owning_contract=_DEEP_AGENTS_TRACE_CONTRACT,
+        path_or_command=_safe_path(path),
+        hint=hint,
+    )
+
+
+def _planning_artifact_diag(
+    code: str,
+    field: str,
+    path: Path,
+    hint: str,
+) -> ContractCheckDiagnostic:
+    return _diagnostic(
+        code=code,
+        severity="error",
+        field=field,
+        producer=_safe_path(path),
+        consumer="Deep Agents planning validator, candidate harness, and contract preflight",
+        owner="Deep Agents planning artifacts",
+        owning_contract=_PLANNING_ARTIFACT_CONTRACT,
+        path_or_command=_safe_path(path),
         hint=hint,
     )
 

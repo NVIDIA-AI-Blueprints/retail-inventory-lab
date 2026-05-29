@@ -694,7 +694,7 @@ reward, KPI, graph, demand, or lead-time semantics.
 The Pydantic anchor is `src/inventory_lab/config/discovery.py`:
 `DiscoveryConfig` validates the top-level discovery run, target experiment,
 candidate family/import/mutation bounds, seed-split references, gate budgets,
-automation run controls, bounded LLM/NAT working-context budgets, and artifact
+automation run controls, bounded agent-runtime working-context budgets, and artifact
 root. Score JSON and candidate-record serializers must remain compatible with
 `docs/algorithmic-discovery/discovery-subsystem.md`.
 The same module defines `DiscoverySeedBundleConfig` for named seed bundles,
@@ -720,7 +720,8 @@ support, deterministic replay support, env count, and horizon.
 - gate cascade and per-gate budgets
 - automation enablement, level, budgets, batch size, planning cadence, and stop
   conditions
-- bounded LLM/NAT working-context budgets by section, with explicit item,
+- configured `agent_runtime` and Deep Agents workflow/profile references
+- bounded agent-runtime working-context budgets by section, with explicit item,
   character, and optional byte units
 - deterministic search-controller artifact for batches, acquisition decisions,
   gate requests, stop decisions, and promotion blocking
@@ -747,7 +748,7 @@ candidate:
      decentralized_mlp, gnn_policy, action_scale_probe]
   policy_search_representations:
     [centralized_mlp, decentralized_mlp, gnn_policy, action_scale_probe]
-  implementation_mechanisms: [builtin_policy, opencode_candidate, action_scale_probe]
+  implementation_mechanisms: [builtin_policy, agent_candidate, trainable_module, action_scale_probe]
   action_formats: [simulator_action, raw_representation]
   action_shape: "(B, 375)"
   allowed_imports: [torch]
@@ -776,6 +777,19 @@ automation:
   allow_pr_creation: false
   allow_champion_status: false
   allow_human_decision_synthesis: false
+
+agent_runtime:
+  runtime: deep_agents
+  workflow_configs:
+    suggest: configs/discovery/deep_agents/suggest.yaml
+    plan_candidates: configs/discovery/deep_agents/plan_candidates.yaml
+    implement_candidate: configs/discovery/deep_agents/implement_candidate.yaml
+    discovery_loop: configs/discovery/deep_agents/discovery_loop.yaml
+    analyze: configs/discovery/deep_agents/analyze.yaml
+    promote: configs/discovery/deep_agents/promote.yaml
+  model_profiles: configs/discovery/deep_agents/base_models.yaml
+  candidate_harness_runtime: deep_agents
+  trace_dir: deep_agents/traces
 
 baseline_evidence:
   baseline_smoke:

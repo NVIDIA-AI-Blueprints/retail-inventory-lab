@@ -18,12 +18,14 @@ from typing import Any
 from inventory_lab.config.discovery import DiscoveryConfig, DiscoveryContextBudgetConfig
 
 from .artifacts import DiscoveryArtifactSeedLeakError, DiscoveryArtifactStore
+from .candidate_workspace_contract import (
+    CANDIDATE_METADATA_PATH,
+    CANDIDATE_METADATA_TEMPLATE_PATH,
+    CANDIDATE_MODULE_PATH,
+    CANDIDATE_NOTES_PATH,
+    CANDIDATE_TASK_PACKET_PATH,
+)
 from .constants import (
-    OPENCODE_CANDIDATE_METADATA_PATH,
-    OPENCODE_CANDIDATE_MODULE_PATH,
-    OPENCODE_METADATA_TEMPLATE_PATH,
-    OPENCODE_NOTES_PATH,
-    OPENCODE_TASK_PACKET_PATH,
     RUNTIME_HOT_PATH_BUDGET_SOURCE,
     RUNTIME_HOT_PATH_CONTRACT_FIELD,
     RUNTIME_HOT_PATH_GATE_KIND,
@@ -345,32 +347,32 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
             "## Expected Output",
             "",
             (
-                f"- Write `{OPENCODE_CANDIDATE_MODULE_PATH}` at the OpenCode "
+                f"- Write `{CANDIDATE_MODULE_PATH}` at the candidate "
                 "workspace root. It must contain `CANDIDATE_METADATA` and "
                 "`CandidatePolicy`."
             ),
             (
-                f"- Write `{OPENCODE_CANDIDATE_METADATA_PATH}` at the OpenCode "
+                f"- Write `{CANDIDATE_METADATA_PATH}` at the candidate "
                 "workspace root with JSON matching `CANDIDATE_METADATA`."
             ),
             (
-                f"- Read `{OPENCODE_TASK_PACKET_PATH}` and "
-                f"`{OPENCODE_METADATA_TEMPLATE_PATH}` from the workspace before "
+                f"- Read `{CANDIDATE_TASK_PACKET_PATH}` and "
+                f"`{CANDIDATE_METADATA_TEMPLATE_PATH}` from the workspace before "
                 "editing outputs; they are the source of truth for representation, "
                 "action format, allowed imports, mutation scope, budgets, and "
                 "metadata fields."
             ),
             (
                 "- Start `candidate_metadata.json` from "
-                f"`{OPENCODE_METADATA_TEMPLATE_PATH}` and preserve every "
-                f"`{OPENCODE_TASK_PACKET_PATH}` "
+                f"`{CANDIDATE_METADATA_TEMPLATE_PATH}` and preserve every "
+                f"`{CANDIDATE_TASK_PACKET_PATH}` "
                 "`expected_outputs.required_metadata_fields` entry, including "
                 "lineage, representation, MDP declaration, imports, mutation scope, "
                 "device, and budgets."
             ),
             (
                 "- Preserve representation-specific static-scan requirements from "
-                f"`{OPENCODE_METADATA_TEMPLATE_PATH}`; neural policy-search "
+                f"`{CANDIDATE_METADATA_TEMPLATE_PATH}`; neural policy-search "
                 "representations must be torch.nn.Module-backed and no "
                 "action-scale probes may stand in for centralized_mlp, "
                 "decentralized_mlp, or gnn_policy."
@@ -405,7 +407,7 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
                 "the rollout-facing act path must be a vectorized device-native act."
             ),
             (
-                f"- Optional notes may be written only to `{OPENCODE_NOTES_PATH}`; "
+                f"- Optional notes may be written only to `{CANDIDATE_NOTES_PATH}`; "
                 "do not write nested candidate artifact paths."
             ),
             (
@@ -574,7 +576,7 @@ def _discovery_config_supports_ts1_neural(discovery_config: DiscoveryConfig) -> 
 
 
 def ts1_neural_implementation_contract(discovery_config: DiscoveryConfig) -> dict[str, Any]:
-    """Return the structured TS1 neural implementation contract for OpenCode."""
+    """Return the structured TS1 neural implementation contract for the candidate harness."""
     del discovery_config
     contract = Ts1NeuralImplementationContract(
         policy_search_representations=list(TS1_NEURAL_POLICY_REPRESENTATIONS),
@@ -597,7 +599,7 @@ def ts1_neural_implementation_contract(discovery_config: DiscoveryConfig) -> dic
             "decentralized_mlp": ("role/local Module; vectorized (B, |F|); no per-env loops"),
             "gnn_policy": ("message_passing Module; static graph outside act; flat (B, |F|)"),
         },
-        open_code_visibility={
+        candidate_harness_visibility={
             "direct_skill_file_read_allowed": False,
             "workspace_artifact_required": False,
         },
@@ -905,7 +907,7 @@ def _context_pack_prompt_lines(context_pack_ref: Mapping[str, Any]) -> list[str]
         return ["- Context pack: not available for this legacy direct task."]
     return [
         "- Context pack artifact: hash-addressed provenance only; do not read "
-        "run-dir context or idea artifacts from OpenCode.",
+        "run-dir context or idea artifacts from the candidate harness.",
         f"- Context pack ID: {context_pack_ref.get('context_pack_id')}",
         f"- Context pack hash: {context_pack_ref.get('context_pack_hash')}",
         (
@@ -1122,7 +1124,7 @@ def _preferred_implementation_mechanism(
             if mechanism in NEURAL_IMPLEMENTATION_MECHANISMS:
                 return mechanism
         raise ValueError(
-            f"{representation} requires opencode_candidate, trainable_module, "
+            f"{representation} requires agent_candidate, trainable_module, "
             "or trained_checkpoint implementation mechanism"
         )
     for mechanism in discovery_config.candidate.implementation_mechanisms:

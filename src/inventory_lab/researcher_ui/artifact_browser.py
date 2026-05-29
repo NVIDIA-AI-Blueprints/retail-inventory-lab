@@ -203,7 +203,7 @@ class OpsAlert:
 
 @dataclass(frozen=True)
 class OpsTelemetryRecord:
-    """Model, NAT, or agent workflow telemetry from explicit audit artifacts."""
+    """Agent-runtime and model telemetry from explicit audit artifacts."""
 
     source_name: str
     source_path: str
@@ -980,7 +980,7 @@ def _telemetry_record_from_payload(
 ) -> OpsTelemetryRecord:
     telemetry = _first_mapping(
         payload.get("telemetry"),
-        payload.get("nat_telemetry"),
+        payload.get("legacy_agent_telemetry"),
         payload.get("model_telemetry"),
         payload.get("usage"),
     )
@@ -1311,7 +1311,7 @@ def _failure_domain(category: str) -> str:
     normalized = category.lower()
     if any(token in normalized for token in ("scheduler", "queue", "worker", "dispatch")):
         return "scheduler"
-    if any(token in normalized for token in ("agent", "nat", "model", "llm", "tool")):
+    if any(token in normalized for token in ("agent", "model", "llm", "tool")):
         return "agent_workflow"
     if "artifact" in normalized or "write" in normalized:
         return "artifact_io"
@@ -1726,7 +1726,7 @@ def _iter_ops_artifact_paths(run_dir: Path) -> list[Path]:
         "agent_action_*.json",
         "agent_telemetry*.json",
         "model_telemetry*.json",
-        "nat_telemetry*.json",
+        "legacy_agent_telemetry*.json",
         "ui_launch_*.json",
     )
     paths: list[Path] = []
@@ -1751,7 +1751,7 @@ def _is_ops_telemetry_artifact_name(name: str) -> bool:
         "agent_action_",
         "agent_telemetry",
         "model_telemetry",
-        "nat_telemetry",
+        "legacy_agent_telemetry",
     )
     return filename.endswith(".json") and filename.startswith(prefixes)
 

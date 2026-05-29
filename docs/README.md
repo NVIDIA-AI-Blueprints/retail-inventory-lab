@@ -12,9 +12,10 @@
 - `simulator_tests.md` - testing layers and simulator acceptance guidance.
 - `training_rules.md` - RL integration, PPO scope, observation/action rules.
 - `agent_roles_and_routing.md` - canonical agent policy, remote model routing,
-  and NAT/OpenCode boundaries.
-- `multi-agent-architecture.md` - NAT technical architecture appendix,
-  diagrams, artifact schemas, and CLI/config integration notes.
+  Deep Agents production boundaries, and historical compatibility notes.
+- `multi-agent-architecture.md` - Deep Agents architecture, legacy
+  compatibility appendix, diagrams, artifact schemas, and CLI/config
+  integration notes.
 - `researcher_ui_contract.md` - UI Phase 0 contract for the researcher cockpit,
   artifact inventory, seed redaction, audit records, and dashboard reuse.
 
@@ -35,8 +36,9 @@ workflows live in `algorithmic-discovery/`:
 - `algorithmic-discovery/alphaevolve.md`
 - `algorithmic-discovery/barbarians-gate.md`
 - `algorithmic-discovery/ai-research-automation.md`
-- `algorithmic-discovery/discovery-subsystem.md` - Phase 0 canonical discovery
-  subsystem contract, including candidate metadata, evaluator artifacts, seed
+- `algorithmic-discovery/discovery-subsystem.md` - canonical discovery
+  subsystem contract, including the runtime-neutral candidate workspace,
+  Deep Agents candidate harness, candidate metadata, evaluator artifacts, seed
   policy, TS1/TS2 targets, and promotion rules.
 
 ## Researcher UI

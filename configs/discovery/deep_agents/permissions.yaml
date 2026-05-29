@@ -1,0 +1,170 @@
+schema_version: 1
+profiles:
+  supervisor_discovery:
+    description: Supervisor can read bounded context/evidence/task routes and write only scratch notes through built-in filesystem tools.
+    rules:
+      - operations: [read]
+        paths: [/context/**, /evidence/**, /task/**, /memories/**]
+        mode: allow
+        reason: Bounded redacted discovery inputs only.
+      - operations: [write]
+        paths: [/scratch/**]
+        mode: allow
+        reason: Ephemeral planning notes only.
+      - operations: [read, write]
+        paths: [/**]
+        mode: deny
+        reason: Deny all unmatched filesystem access.
+  baseline_steward:
+    description: Baseline steward reads only redacted context and evidence routes.
+    rules:
+      - operations: [read]
+        paths: [/context/**, /evidence/**]
+        mode: allow
+        reason: Baseline summaries come from bounded artifact packs.
+      - operations: [write]
+        paths: [/scratch/**]
+        mode: allow
+        reason: Ephemeral notes only.
+      - operations: [read, write]
+        paths: [/**]
+        mode: deny
+        reason: Deny all unmatched filesystem access.
+  hypothesis_agent:
+    description: Hypothesis agent reads bounded search context and writes final ideas only through typed tools.
+    rules:
+      - operations: [read]
+        paths: [/context/**, /evidence/**]
+        mode: allow
+        reason: Candidate-visible search and baseline evidence only.
+      - operations: [write]
+        paths: [/scratch/**]
+        mode: allow
+        reason: Ephemeral notes only.
+      - operations: [read, write]
+        paths: [/**]
+        mode: deny
+        reason: Deny all unmatched filesystem access.
+  selector_agent:
+    description: Selector reads bounded candidate context and writes decisions only through typed tools.
+    rules:
+      - operations: [read]
+        paths: [/context/**, /evidence/**]
+        mode: allow
+        reason: Candidate-visible pool context only.
+      - operations: [write]
+        paths: [/scratch/**]
+        mode: allow
+        reason: Ephemeral notes only.
+      - operations: [read, write]
+        paths: [/**]
+        mode: deny
+        reason: Deny all unmatched filesystem access.
+  prompt_agent:
+    description: Prompt agent reads selected context and writes prompt artifacts only through typed tools.
+    rules:
+      - operations: [read]
+        paths: [/context/**, /evidence/**, /task/**]
+        mode: allow
+        reason: Bounded planning and prompt inputs only.
+      - operations: [write]
+        paths: [/scratch/**]
+        mode: allow
+        reason: Ephemeral notes only.
+      - operations: [read, write]
+        paths: [/**]
+        mode: deny
+        reason: Deny all unmatched filesystem access.
+  coding_task_packet_agent:
+    description: Task-packet agent reads selected context and writes packets only through typed tools.
+    rules:
+      - operations: [read]
+        paths: [/context/**, /task/**]
+        mode: allow
+        reason: Bounded prompt and task-packet inputs only.
+      - operations: [write]
+        paths: [/scratch/**]
+        mode: allow
+        reason: Ephemeral notes only.
+      - operations: [read, write]
+        paths: [/**]
+        mode: deny
+        reason: Deny all unmatched filesystem access.
+  candidate_implementation_agent:
+    description: Candidate coding agent reads task inputs and writes only allowlisted workspace files.
+    rules:
+      - operations: [read]
+        paths: [/task/**]
+        mode: allow
+        reason: Candidate task packet and prompt only.
+      - operations: [write]
+        paths:
+          - /workspace/candidate.py
+          - /workspace/candidate_metadata.json
+          - /workspace/notes.md
+        mode: allow
+        reason: Explicit candidate workspace outputs only.
+      - operations: [read, write]
+        paths: [/**]
+        mode: deny
+        reason: Deny all unmatched filesystem access.
+  code_review_agent:
+    description: Code review agent reads task and accepted workspace snapshots only.
+    rules:
+      - operations: [read]
+        paths: [/task/**, /workspace/**, /evidence/**]
+        mode: allow
+        reason: Review bounded accepted candidate outputs and evidence.
+      - operations: [write]
+        paths: [/scratch/**]
+        mode: allow
+        reason: Ephemeral notes only.
+      - operations: [read, write]
+        paths: [/**]
+        mode: deny
+        reason: Deny all unmatched filesystem access.
+  evaluation_orchestrator:
+    description: Evaluation orchestrator records command intent through typed tools and cannot run shell commands.
+    rules:
+      - operations: [read]
+        paths: [/context/**, /evidence/**, /task/**]
+        mode: allow
+        reason: Bounded evaluation intent inputs only.
+      - operations: [write]
+        paths: [/scratch/**]
+        mode: allow
+        reason: Ephemeral notes only.
+      - operations: [read, write]
+        paths: [/**]
+        mode: deny
+        reason: Deny all unmatched filesystem access.
+  analysis_agent:
+    description: Analysis agent reads redacted analysis evidence and writes reports through typed tools.
+    rules:
+      - operations: [read]
+        paths: [/evidence/**, /context/**]
+        mode: allow
+        reason: Redacted analysis evidence only.
+      - operations: [write]
+        paths: [/scratch/**]
+        mode: allow
+        reason: Ephemeral notes only.
+      - operations: [read, write]
+        paths: [/**]
+        mode: deny
+        reason: Deny all unmatched filesystem access.
+  promotion_drafter:
+    description: Promotion drafter reads only redacted promotion package inputs and writes draft prose through typed tools.
+    rules:
+      - operations: [read]
+        paths: [/evidence/**, /memories/**]
+        mode: allow
+        reason: Redacted promotion summaries only.
+      - operations: [write]
+        paths: [/scratch/**]
+        mode: allow
+        reason: Ephemeral notes only.
+      - operations: [read, write]
+        paths: [/**]
+        mode: deny
+        reason: Deny all unmatched filesystem access.

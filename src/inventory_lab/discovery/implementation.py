@@ -1,9 +1,8 @@
-"""OpenCode/NAT candidate implementation orchestration.
+"""Candidate implementation orchestration.
 
-This module coordinates existing discovery boundaries only. NAT prepares the
-OpenCode manifest, the local harness validates candidate-local outputs, and the
-existing review/evaluator paths retain authority over candidate acceptance,
-rollout, scoring, baselines, and promotion evidence.
+This module coordinates existing discovery boundaries only. Deep Agents owns
+candidate implementation; the existing review/evaluator paths retain authority
+over candidate acceptance, rollout, scoring, baselines, and promotion evidence.
 """
 
 from __future__ import annotations
@@ -16,31 +15,25 @@ from typing import Any
 from inventory_lab.config.discovery import GateExecutionMode
 
 from .artifacts import DiscoveryArtifactStore, read_json_artifact
+from .candidate_workspace_contract import (
+    evaluation_plan_requires_runtime_hot_path_contract,
+    missing_candidate_workspace_prompt_contract_tokens,
+)
+from .deep_agents_candidate_harness import (
+    DEFAULT_DEEP_AGENTS_CANDIDATE_WORKFLOW_CONFIG,
+    CandidateHarnessResult,
+    DeepAgentsCandidateHarnessConfig,
+    run_deep_agents_candidate_harness,
+)
+from .deep_agents_runner import DeepAgentsCandidateRunner
 from .evaluator import (
     load_discovery_config,
     load_seed_bundle,
     run_discover_evaluate,
     run_pre_handoff_static_validation,
 )
-from .models import CodingTaskPacket, OpenCodeJobManifest, PreHandoffValidationReport
-from .nat_runner import (
-    NatWorkflowExecutionResult,
-    NatWorkflowExecutor,
-    NatWorkflowExecutorProtocol,
-)
-from .opencode_contract import (
-    evaluation_plan_requires_runtime_hot_path_contract,
-    missing_opencode_prompt_contract_tokens,
-)
-from .opencode_harness import (
-    OpenCodeHarnessConfig,
-    OpenCodeHarnessResult,
-    OpenCodeProcessRunner,
-    run_opencode_harness,
-)
+from .models import CodingTaskPacket, PreHandoffValidationReport
 from .review import DiscoveryReviewResult, run_discover_review
-
-_DEFAULT_IMPLEMENT_WORKFLOW = Path("configs/discovery/nat/implement_candidate.yaml")
 
 
 @dataclass(frozen=True)
@@ -51,14 +44,14 @@ class DiscoveryImplementCandidateResult:
     task_packet: CodingTaskPacket
     task_packet_path: Path
     prompt_path: Path
-    nat_result: NatWorkflowExecutionResult
     manifest_path: Path
-    opencode_result: OpenCodeHarnessResult
+    candidate_harness_result: CandidateHarnessResult
     candidate_path: Path | None
     pre_handoff_validation: PreHandoffValidationReport | None
     review_result: DiscoveryReviewResult | None
     evaluation_result: Any | None
     handoff_path: Path
+    agent_result: Any | None = None
 
 
 def run_discover_implement_candidate(
@@ -70,13 +63,12 @@ def run_discover_implement_candidate(
     legacy_review_compatibility: bool = False,
     gate_execution_mode: GateExecutionMode | None = None,
     cascade: bool | None = None,
-    nat_workflow_config: Path | None = None,
-    nat_executor: NatWorkflowExecutorProtocol | None = None,
-    opencode_runtime_config: OpenCodeHarnessConfig | None = None,
-    opencode_runner: OpenCodeProcessRunner | None = None,
+    agent_workflow_config: Path | None = None,
+    deep_agents_runtime_config: DeepAgentsCandidateHarnessConfig | None = None,
+    deep_agents_runner: DeepAgentsCandidateRunner | None = None,
     repo_root: Path | None = None,
 ) -> DiscoveryImplementCandidateResult:
-    """Implement one task packet through NAT, OpenCode, review, and evaluation."""
+    """Implement one task packet through a candidate harness, review, and evaluation."""
     discovery_config = load_discovery_config(discovery_config_path)
     hidden_seed_ids = load_seed_bundle(discovery_config.seeds.promotion).seed_ids
     resolved_run_dir = run_dir.resolve()
@@ -87,43 +79,28 @@ def run_discover_implement_candidate(
     prompt_text = prompt_path.read_text(encoding="utf-8")
     _validate_prompt_artifact_contract(prompt_text, prompt_path, task_packet_model)
 
-    workflow_path = nat_workflow_config or _DEFAULT_IMPLEMENT_WORKFLOW
-    manifest_artifact_id = _manifest_artifact_id(task_packet_model)
-    input_artifact_ids = [
-        _artifact_id_for_run_dir(resolved_task_packet_path, resolved_run_dir),
-        _artifact_id_for_run_dir(prompt_path, resolved_run_dir),
-    ]
-    output_artifact_ids = [manifest_artifact_id, "nat_trace"]
-    executor = nat_executor or NatWorkflowExecutor()
-    nat_result = executor.run(
-        workflow_path,
-        run_dir=resolved_run_dir,
-        input_artifact_ids=input_artifact_ids,
-        output_artifact_ids=output_artifact_ids,
-        proposed_command_or_task="discover-implement-candidate",
-        hidden_seed_ids=hidden_seed_ids,
-        workflow_input={
-            "discovery_config_path": str(discovery_config_path),
-            "task_packet_id": task_packet_model.task_packet_id,
-            "task_packet_artifact_id": input_artifact_ids[0],
-            "prompt_artifact_id": input_artifact_ids[1],
-        },
+    workflow_config_path = agent_workflow_config or DEFAULT_DEEP_AGENTS_CANDIDATE_WORKFLOW_CONFIG
+    runtime_config = deep_agents_runtime_config or DeepAgentsCandidateHarnessConfig(
+        workflow_config_path=workflow_config_path
     )
-
-    manifest_path = resolved_run_dir / manifest_artifact_id
-    manifest = read_json_artifact(manifest_path, OpenCodeJobManifest)
-    opencode_result = run_opencode_harness(
-        manifest=manifest,
+    manifest_path = (
+        resolved_run_dir
+        / "deep_agents"
+        / "jobs"
+        / f"deep_agents_job_{task_packet_model.task_packet_id}.json"
+    )
+    candidate_harness_result = run_deep_agents_candidate_harness(
         task_packet=task_packet_model,
         prompt_text=prompt_text,
         hidden_seed_ids=hidden_seed_ids,
+        run_dir=resolved_run_dir,
         repo_root=repo_root,
-        runtime_config=opencode_runtime_config,
-        runner=opencode_runner,
+        runtime_config=runtime_config,
+        runner=deep_agents_runner,
         manifest_path=manifest_path,
     )
 
-    candidate_path = _accepted_candidate_path(opencode_result)
+    candidate_path = _accepted_candidate_path(candidate_harness_result)
     pre_handoff_validation: PreHandoffValidationReport | None = None
     review_result: DiscoveryReviewResult | None = None
     evaluation_result: Any | None = None
@@ -145,7 +122,7 @@ def run_discover_implement_candidate(
     )
     evaluation_skipped_reason: str | None = None
 
-    if opencode_result.run_record.status == "succeeded" and candidate_path is not None:
+    if candidate_harness_result.run_record.status == "succeeded" and candidate_path is not None:
         pre_handoff_validation = run_pre_handoff_static_validation(
             discovery_config_path,
             candidate=candidate_path,
@@ -182,7 +159,7 @@ def run_discover_implement_candidate(
         else:
             evaluation_skipped_reason = "pre_handoff_validation_failed"
     else:
-        evaluation_skipped_reason = "opencode_harness_not_succeeded"
+        evaluation_skipped_reason = _harness_not_succeeded_reason(candidate_harness_result)
 
     handoff_path = _write_handoff_artifact(
         resolved_run_dir,
@@ -190,9 +167,8 @@ def run_discover_implement_candidate(
         task_packet=task_packet_model,
         task_packet_path=resolved_task_packet_path,
         prompt_path=prompt_path,
-        nat_result=nat_result,
         manifest_path=manifest_path,
-        opencode_result=opencode_result,
+        candidate_harness_result=candidate_harness_result,
         candidate_path=candidate_path,
         pre_handoff_validation=pre_handoff_validation,
         review_result=review_result,
@@ -208,15 +184,18 @@ def run_discover_implement_candidate(
         task_packet=task_packet_model,
         task_packet_path=resolved_task_packet_path,
         prompt_path=prompt_path,
-        nat_result=nat_result,
         manifest_path=manifest_path,
-        opencode_result=opencode_result,
+        candidate_harness_result=candidate_harness_result,
         candidate_path=candidate_path,
         pre_handoff_validation=pre_handoff_validation,
         review_result=review_result,
         evaluation_result=evaluation_result,
         handoff_path=handoff_path,
     )
+
+
+def _harness_not_succeeded_reason(result: CandidateHarnessResult) -> str:
+    return "candidate_harness_not_succeeded"
 
 
 def _resolve_task_packet_path(run_dir: Path, task_packet: str | Path) -> Path:
@@ -255,7 +234,7 @@ def _validate_prompt_artifact_contract(
     prompt_path: Path,
     task_packet: CodingTaskPacket,
 ) -> None:
-    missing = missing_opencode_prompt_contract_tokens(
+    missing = missing_candidate_workspace_prompt_contract_tokens(
         prompt_text,
         require_runtime_hot_path=evaluation_plan_requires_runtime_hot_path_contract(
             task_packet.evaluation_plan
@@ -263,20 +242,12 @@ def _validate_prompt_artifact_contract(
     )
     if missing:
         raise ValueError(
-            "OpenCode prompt artifact missing required implementation contract "
-            f"token(s) before NAT/OpenCode launch: {prompt_path}: {missing}"
+            "Candidate workspace prompt artifact missing required implementation "
+            f"contract token(s) before candidate implementation launch: {prompt_path}: {missing}"
         )
 
 
-def _manifest_artifact_id(task_packet: CodingTaskPacket) -> str:
-    return f"opencode/jobs/opencode_job_{task_packet.task_packet_id}.json"
-
-
-def _artifact_id_for_run_dir(path: Path, run_dir: Path) -> str:
-    return path.resolve().relative_to(run_dir.resolve()).as_posix()
-
-
-def _accepted_candidate_path(result: OpenCodeHarnessResult) -> Path | None:
+def _accepted_candidate_path(result: CandidateHarnessResult) -> Path | None:
     if result.accepted_artifact_dir is None or result.output_summary is None:
         return None
     return result.accepted_artifact_dir / result.output_summary.candidate_module_path
@@ -345,9 +316,8 @@ def _write_handoff_artifact(
     task_packet: CodingTaskPacket,
     task_packet_path: Path,
     prompt_path: Path,
-    nat_result: NatWorkflowExecutionResult,
     manifest_path: Path,
-    opencode_result: OpenCodeHarnessResult,
+    candidate_harness_result: CandidateHarnessResult,
     candidate_path: Path | None,
     pre_handoff_validation: PreHandoffValidationReport | None,
     review_result: DiscoveryReviewResult | None,
@@ -358,6 +328,38 @@ def _write_handoff_artifact(
     hidden_seed_ids: list[int],
 ) -> Path:
     store = DiscoveryArtifactStore(run_dir)
+    runtime = candidate_harness_result.run_record.candidate_harness_runtime
+    candidate_harness_payload = {
+        "runtime": runtime,
+        "agent_runtime": candidate_harness_result.run_record.agent_runtime,
+        "coding_agent_profile": candidate_harness_result.run_record.coding_agent_profile,
+        "graph_id": candidate_harness_result.run_record.graph_id,
+        "thread_id": candidate_harness_result.run_record.thread_id,
+        "run_id": candidate_harness_result.run_record.run_id,
+        "backend_routes_hash": candidate_harness_result.run_record.backend_routes_hash,
+        "permission_profile_hash": candidate_harness_result.run_record.permission_profile_hash,
+        "virtual_workspace": candidate_harness_result.run_record.virtual_workspace,
+        "filesystem_tool_access": candidate_harness_result.run_record.filesystem_tool_access,
+        "manifest_path": str(manifest_path),
+        "run_record_path": (
+            None
+            if candidate_harness_result.run_record_path is None
+            else str(candidate_harness_result.run_record_path)
+        ),
+        "output_summary_path": (
+            None
+            if candidate_harness_result.output_summary_path is None
+            else str(candidate_harness_result.output_summary_path)
+        ),
+        "candidate_artifact_dir": (
+            None
+            if candidate_harness_result.accepted_artifact_dir is None
+            else str(candidate_harness_result.accepted_artifact_dir)
+        ),
+        "status": candidate_harness_result.run_record.status,
+        "failure_category": candidate_harness_result.run_record.failure_category,
+        "failure_reason": candidate_harness_result.run_record.failure_reason,
+    }
     payload: dict[str, Any] = {
         "schema_version": 1,
         "implementation_id": f"implement_{task_packet.task_packet_id}",
@@ -367,32 +369,7 @@ def _write_handoff_artifact(
         "task_packet_id": task_packet.task_packet_id,
         "task_packet_path": str(task_packet_path),
         "prompt_path": str(prompt_path),
-        "nat": {
-            "workflow_config_path": str(nat_result.workflow_config_path),
-            "trace_path": str(nat_result.trace_path),
-            "output_artifact_ids": list(nat_result.output_artifact_ids),
-        },
-        "opencode": {
-            "manifest_path": str(manifest_path),
-            "run_record_path": (
-                None
-                if opencode_result.run_record_path is None
-                else str(opencode_result.run_record_path)
-            ),
-            "output_summary_path": (
-                None
-                if opencode_result.output_summary_path is None
-                else str(opencode_result.output_summary_path)
-            ),
-            "candidate_artifact_dir": (
-                None
-                if opencode_result.accepted_artifact_dir is None
-                else str(opencode_result.accepted_artifact_dir)
-            ),
-            "status": opencode_result.run_record.status,
-            "failure_category": opencode_result.run_record.failure_category,
-            "failure_reason": opencode_result.run_record.failure_reason,
-        },
+        "candidate_harness": candidate_harness_payload,
         "pre_handoff_validation": _pre_handoff_payload(pre_handoff_validation),
         "review": _review_payload(review_result, review_command),
         "evaluation": _evaluation_payload(

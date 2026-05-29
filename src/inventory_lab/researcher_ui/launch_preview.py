@@ -60,7 +60,7 @@ OutputCheck = Literal[
     "selector_decision",
     "context_pack",
     "task_packet",
-    "opencode_run_record",
+    "candidate_workspace_summary",
     "implementation_handoff",
     "trainable_checkpoint_workflow",
     "checkpoint_candidate",
@@ -78,7 +78,7 @@ OutputCheck = Literal[
     "resolver_selection_event",
     "champion_review",
     "champion_pr",
-    "nat_trace",
+    "agent_trace",
 ]
 DryRunStatus = Literal["not_run", "passed", "failed"]
 ExecutionStatus = Literal["not_started", "running", "passed", "failed", "cancelled"]
@@ -102,11 +102,14 @@ class CommandMeta:
     """Typed UI launch metadata for one command kind."""
 
     command_kind: CommandKind
-    requires_nat_credentials: bool
-    requires_opencode_binary: bool
-    requires_inf_key: bool
-    requires_workflow_config: bool
+    requires_deep_agents: bool
+    requires_langgraph_config: bool
+    requires_agent_protocol_server: bool
+    requires_agent_model_credentials: bool
+    requires_candidate_harness: bool
     requires_promotion_redaction: bool
+    agent_runtime: str | None
+    agent_graph_id: str | None
     interactive_allowed: bool
     launch_kind: LaunchKind
     persistent_output_required: bool
@@ -115,12 +118,25 @@ class CommandMeta:
 
     def audit_payload(self) -> dict[str, Any]:
         """Return stable command metadata for audit records."""
+        requires_agent_runtime = self.requires_deep_agents or self.requires_candidate_harness
         return {
-            "requires_nat_credentials": self.requires_nat_credentials,
-            "requires_opencode_binary": self.requires_opencode_binary,
-            "requires_inf_key": self.requires_inf_key,
-            "requires_workflow_config": self.requires_workflow_config,
+            "requires_agent_runtime": requires_agent_runtime,
+            "requires_deep_agents": self.requires_deep_agents,
+            "requires_langgraph_config": self.requires_langgraph_config,
+            "requires_agent_protocol_server": self.requires_agent_protocol_server,
+            "requires_agent_model_credentials": self.requires_agent_model_credentials,
+            "requires_candidate_harness": self.requires_candidate_harness,
             "requires_promotion_redaction": self.requires_promotion_redaction,
+            "agent_runtime": self.agent_runtime,
+            "agent_graph_id": self.agent_graph_id,
+            "agent_trace": (
+                "deep_agents/traces/*.jsonl" if "agent_trace" in self.output_checks else None
+            ),
+            "candidate_workspace_summary": (
+                "deep_agents/runs/*_outputs.json"
+                if "candidate_workspace_summary" in self.output_checks
+                else None
+            ),
             "interactive_allowed": self.interactive_allowed,
             "launch_kind": self.launch_kind,
             "persistent_output_required": self.persistent_output_required,
@@ -144,11 +160,14 @@ _HIDDEN_SEED_LOOKUP_ERROR = "Cannot verify hidden promotion seed redaction"
 COMMAND_META: dict[CommandKind, CommandMeta] = {
     "evaluate": CommandMeta(
         command_kind="evaluate",
-        requires_nat_credentials=False,
-        requires_opencode_binary=False,
-        requires_inf_key=False,
-        requires_workflow_config=False,
+        requires_deep_agents=False,
+        requires_langgraph_config=False,
+        requires_agent_protocol_server=False,
+        requires_agent_model_credentials=False,
+        requires_candidate_harness=False,
         requires_promotion_redaction=False,
+        agent_runtime=None,
+        agent_graph_id=None,
         interactive_allowed=False,
         launch_kind="batch",
         persistent_output_required=True,
@@ -162,11 +181,14 @@ COMMAND_META: dict[CommandKind, CommandMeta] = {
     ),
     "dashboard": CommandMeta(
         command_kind="dashboard",
-        requires_nat_credentials=False,
-        requires_opencode_binary=False,
-        requires_inf_key=False,
-        requires_workflow_config=False,
+        requires_deep_agents=False,
+        requires_langgraph_config=False,
+        requires_agent_protocol_server=False,
+        requires_agent_model_credentials=False,
+        requires_candidate_harness=False,
         requires_promotion_redaction=False,
+        agent_runtime=None,
+        agent_graph_id=None,
         interactive_allowed=False,
         launch_kind="service",
         persistent_output_required=False,
@@ -175,11 +197,14 @@ COMMAND_META: dict[CommandKind, CommandMeta] = {
     ),
     "discover-baseline": CommandMeta(
         command_kind="discover-baseline",
-        requires_nat_credentials=False,
-        requires_opencode_binary=False,
-        requires_inf_key=False,
-        requires_workflow_config=False,
+        requires_deep_agents=False,
+        requires_langgraph_config=False,
+        requires_agent_protocol_server=False,
+        requires_agent_model_credentials=False,
+        requires_candidate_harness=False,
         requires_promotion_redaction=False,
+        agent_runtime=None,
+        agent_graph_id=None,
         interactive_allowed=False,
         launch_kind="batch",
         persistent_output_required=True,
@@ -192,11 +217,14 @@ COMMAND_META: dict[CommandKind, CommandMeta] = {
     ),
     "discover-evaluate": CommandMeta(
         command_kind="discover-evaluate",
-        requires_nat_credentials=False,
-        requires_opencode_binary=False,
-        requires_inf_key=False,
-        requires_workflow_config=False,
+        requires_deep_agents=False,
+        requires_langgraph_config=False,
+        requires_agent_protocol_server=False,
+        requires_agent_model_credentials=False,
+        requires_candidate_harness=False,
         requires_promotion_redaction=False,
+        agent_runtime=None,
+        agent_graph_id=None,
         interactive_allowed=False,
         launch_kind="batch",
         persistent_output_required=True,
@@ -205,11 +233,14 @@ COMMAND_META: dict[CommandKind, CommandMeta] = {
     ),
     "discover-review": CommandMeta(
         command_kind="discover-review",
-        requires_nat_credentials=False,
-        requires_opencode_binary=False,
-        requires_inf_key=False,
-        requires_workflow_config=False,
+        requires_deep_agents=False,
+        requires_langgraph_config=False,
+        requires_agent_protocol_server=False,
+        requires_agent_model_credentials=False,
+        requires_candidate_harness=False,
         requires_promotion_redaction=False,
+        agent_runtime=None,
+        agent_graph_id=None,
         interactive_allowed=False,
         launch_kind="batch",
         persistent_output_required=True,
@@ -218,56 +249,68 @@ COMMAND_META: dict[CommandKind, CommandMeta] = {
     ),
     "discover-suggest": CommandMeta(
         command_kind="discover-suggest",
-        requires_nat_credentials=True,
-        requires_opencode_binary=False,
-        requires_inf_key=True,
-        requires_workflow_config=True,
+        requires_deep_agents=True,
+        requires_langgraph_config=True,
+        requires_agent_protocol_server=False,
+        requires_agent_model_credentials=True,
+        requires_candidate_harness=False,
         requires_promotion_redaction=False,
+        agent_runtime="deep_agents",
+        agent_graph_id="discovery_deep_agents_suggest",
         interactive_allowed=False,
         launch_kind="batch",
         persistent_output_required=True,
         allow_blocked_supported=False,
-        output_checks=("idea_index", "nat_trace"),
+        output_checks=("idea_index", "agent_trace"),
     ),
     "discover-plan-candidates": CommandMeta(
         command_kind="discover-plan-candidates",
-        requires_nat_credentials=True,
-        requires_opencode_binary=False,
-        requires_inf_key=True,
-        requires_workflow_config=True,
+        requires_deep_agents=True,
+        requires_langgraph_config=True,
+        requires_agent_protocol_server=False,
+        requires_agent_model_credentials=True,
+        requires_candidate_harness=False,
         requires_promotion_redaction=False,
+        agent_runtime="deep_agents",
+        agent_graph_id="discovery_deep_agents_plan_candidates",
         interactive_allowed=False,
         launch_kind="batch",
         persistent_output_required=True,
         allow_blocked_supported=False,
-        output_checks=("selector_decision", "context_pack", "task_packet", "nat_trace"),
+        output_checks=("selector_decision", "context_pack", "task_packet", "agent_trace"),
     ),
     "discover-implement-candidate": CommandMeta(
         command_kind="discover-implement-candidate",
-        requires_nat_credentials=True,
-        requires_opencode_binary=True,
-        requires_inf_key=True,
-        requires_workflow_config=True,
+        requires_deep_agents=True,
+        requires_langgraph_config=True,
+        requires_agent_protocol_server=False,
+        requires_agent_model_credentials=True,
+        requires_candidate_harness=True,
         requires_promotion_redaction=False,
+        agent_runtime="deep_agents",
+        agent_graph_id="discovery_deep_agents_implement_candidate",
         interactive_allowed=False,
         launch_kind="batch",
         persistent_output_required=True,
         allow_blocked_supported=False,
         output_checks=(
-            "opencode_run_record",
+            "candidate_workspace_summary",
             "implementation_handoff",
             "review_record",
             "discovery_score",
-            "nat_trace",
+            "agent_trace",
         ),
     ),
     "discover-trainable-checkpoint": CommandMeta(
         command_kind="discover-trainable-checkpoint",
-        requires_nat_credentials=False,
-        requires_opencode_binary=False,
-        requires_inf_key=False,
-        requires_workflow_config=False,
+        requires_deep_agents=False,
+        requires_langgraph_config=False,
+        requires_agent_protocol_server=False,
+        requires_agent_model_credentials=False,
+        requires_candidate_harness=False,
         requires_promotion_redaction=False,
+        agent_runtime=None,
+        agent_graph_id=None,
         interactive_allowed=False,
         launch_kind="batch",
         persistent_output_required=True,
@@ -284,11 +327,14 @@ COMMAND_META: dict[CommandKind, CommandMeta] = {
     ),
     "discover-run": CommandMeta(
         command_kind="discover-run",
-        requires_nat_credentials=True,
-        requires_opencode_binary=True,
-        requires_inf_key=True,
-        requires_workflow_config=True,
+        requires_deep_agents=True,
+        requires_langgraph_config=True,
+        requires_agent_protocol_server=False,
+        requires_agent_model_credentials=True,
+        requires_candidate_harness=True,
         requires_promotion_redaction=False,
+        agent_runtime="deep_agents",
+        agent_graph_id="discovery_deep_agents_loop",
         interactive_allowed=False,
         launch_kind="batch",
         persistent_output_required=True,
@@ -303,11 +349,14 @@ COMMAND_META: dict[CommandKind, CommandMeta] = {
     ),
     "discover-analyze": CommandMeta(
         command_kind="discover-analyze",
-        requires_nat_credentials=True,
-        requires_opencode_binary=False,
-        requires_inf_key=True,
-        requires_workflow_config=True,
+        requires_deep_agents=True,
+        requires_langgraph_config=True,
+        requires_agent_protocol_server=False,
+        requires_agent_model_credentials=True,
+        requires_candidate_harness=False,
         requires_promotion_redaction=False,
+        agent_runtime="deep_agents",
+        agent_graph_id="discovery_deep_agents_analyze",
         interactive_allowed=False,
         launch_kind="batch",
         persistent_output_required=True,
@@ -317,16 +366,19 @@ COMMAND_META: dict[CommandKind, CommandMeta] = {
             "analysis_reports",
             "analysis_evidence_pack",
             "solution_database",
-            "nat_trace",
+            "agent_trace",
         ),
     ),
     "discover-human-decision": CommandMeta(
         command_kind="discover-human-decision",
-        requires_nat_credentials=False,
-        requires_opencode_binary=False,
-        requires_inf_key=False,
-        requires_workflow_config=False,
+        requires_deep_agents=False,
+        requires_langgraph_config=False,
+        requires_agent_protocol_server=False,
+        requires_agent_model_credentials=False,
+        requires_candidate_harness=False,
         requires_promotion_redaction=True,
+        agent_runtime=None,
+        agent_graph_id=None,
         interactive_allowed=False,
         launch_kind="batch",
         persistent_output_required=True,
@@ -335,11 +387,14 @@ COMMAND_META: dict[CommandKind, CommandMeta] = {
     ),
     "discover-select-candidate": CommandMeta(
         command_kind="discover-select-candidate",
-        requires_nat_credentials=False,
-        requires_opencode_binary=False,
-        requires_inf_key=False,
-        requires_workflow_config=False,
+        requires_deep_agents=False,
+        requires_langgraph_config=False,
+        requires_agent_protocol_server=False,
+        requires_agent_model_credentials=False,
+        requires_candidate_harness=False,
         requires_promotion_redaction=False,
+        agent_runtime=None,
+        agent_graph_id=None,
         interactive_allowed=False,
         launch_kind="resolver_only",
         persistent_output_required=False,
@@ -348,16 +403,19 @@ COMMAND_META: dict[CommandKind, CommandMeta] = {
     ),
     "discover-promote": CommandMeta(
         command_kind="discover-promote",
-        requires_nat_credentials=True,
-        requires_opencode_binary=False,
-        requires_inf_key=True,
-        requires_workflow_config=True,
+        requires_deep_agents=True,
+        requires_langgraph_config=True,
+        requires_agent_protocol_server=False,
+        requires_agent_model_credentials=True,
+        requires_candidate_harness=False,
         requires_promotion_redaction=True,
+        agent_runtime="deep_agents",
+        agent_graph_id="discovery_deep_agents_promote",
         interactive_allowed=False,
         launch_kind="batch",
         persistent_output_required=True,
         allow_blocked_supported=True,
-        output_checks=("champion_review", "champion_pr", "nat_trace"),
+        output_checks=("champion_review", "champion_pr", "agent_trace"),
     ),
 }
 
@@ -692,9 +750,9 @@ def build_discover_suggest_preview(
     baseline_pack: str | Path | None = None,
     idea_budget: int | None = None,
     user_preference_tags: Sequence[str] | None = None,
-    nat_workflow_config: str | Path | None = None,
+    agent_workflow_config: str | Path | None = None,
 ) -> LaunchPreview:
-    """Preview ``inventory-lab discover-suggest`` without invoking NAT."""
+    """Preview ``inventory-lab discover-suggest`` without invoking the agent runtime."""
     validation = validate_discovery_config(discovery_config_path)
     command = [
         "uv",
@@ -711,12 +769,12 @@ def build_discover_suggest_preview(
         command.extend(["--idea-budget", str(idea_budget)])
     for tag in user_preference_tags or ():
         command.extend(["--user-preference-tag", tag])
-    if nat_workflow_config is not None:
-        command.extend(["--nat-workflow-config", str(nat_workflow_config)])
+    if agent_workflow_config is not None:
+        command.extend(["--agent-workflow-config", str(agent_workflow_config)])
 
     issues = list(validation.issues)
     _validate_optional_existing_file(baseline_pack, "baseline_pack", issues)
-    _validate_optional_existing_file(nat_workflow_config, "nat_workflow_config", issues)
+    _validate_optional_existing_file(agent_workflow_config, "agent_workflow_config", issues)
     if idea_budget is not None and idea_budget <= 0:
         issues.append(LaunchPreviewIssue("error", "idea_budget must be positive."))
     _validate_discovery_output_path(validation, output, issues)
@@ -729,10 +787,10 @@ def build_discover_suggest_preview(
         input_artifact_ids=_input_ids(
             str(discovery_config_path),
             str(baseline_pack) if baseline_pack is not None else None,
-            str(nat_workflow_config) if nat_workflow_config is not None else None,
+            str(agent_workflow_config) if agent_workflow_config is not None else None,
         ),
         output_root=str(output),
-        expected_outputs=("ideas/index.jsonl", "ideas/*.json", "nat/traces/*.jsonl"),
+        expected_outputs=("ideas/index.jsonl", "ideas/*.json", "deep_agents/traces/*.jsonl"),
     )
 
 
@@ -747,9 +805,9 @@ def build_discover_plan_candidates_preview(
     interactive: bool = False,
     user_preference_tags: Sequence[str] | None = None,
     baseline_pack: str | Path | None = None,
-    nat_workflow_config: str | Path | None = None,
+    agent_workflow_config: str | Path | None = None,
 ) -> LaunchPreview:
-    """Preview ``inventory-lab discover-plan-candidates`` without invoking NAT."""
+    """Preview ``inventory-lab discover-plan-candidates`` without invoking agents."""
     validation = validate_discovery_config(discovery_config_path)
     command = [
         "uv",
@@ -774,13 +832,13 @@ def build_discover_plan_candidates_preview(
         command.extend(["--user-preference-tag", tag])
     if baseline_pack is not None:
         command.extend(["--baseline-pack", str(baseline_pack)])
-    if nat_workflow_config is not None:
-        command.extend(["--nat-workflow-config", str(nat_workflow_config)])
+    if agent_workflow_config is not None:
+        command.extend(["--agent-workflow-config", str(agent_workflow_config)])
 
     issues = list(validation.issues)
     _validate_existing_dir(run_dir, "run_dir", issues)
     _validate_optional_existing_file(baseline_pack, "baseline_pack", issues)
-    _validate_optional_existing_file(nat_workflow_config, "nat_workflow_config", issues)
+    _validate_optional_existing_file(agent_workflow_config, "agent_workflow_config", issues)
     _validate_nonempty_strings(idea_ids or (), "idea_id", issues)
     _validate_positive_optional_int(idea_budget, "idea_budget", issues)
     _validate_positive_optional_int(candidate_budget, "candidate_budget", issues)
@@ -796,7 +854,7 @@ def build_discover_plan_candidates_preview(
                 str(discovery_config_path),
                 str(run_dir),
                 str(baseline_pack) if baseline_pack is not None else None,
-                str(nat_workflow_config) if nat_workflow_config is not None else None,
+                str(agent_workflow_config) if agent_workflow_config is not None else None,
                 *(idea_ids or ()),
             )
         ),
@@ -805,7 +863,7 @@ def build_discover_plan_candidates_preview(
             "selector/*.json",
             "context/context_pack.json",
             "task_packets/*.json",
-            "nat/traces/*.jsonl",
+            "deep_agents/traces/*.jsonl",
         ),
     )
 
@@ -857,7 +915,7 @@ def build_discover_plan_candidates_preview_from_selection(
     combine: bool | None = None,
     user_preference_tags: Sequence[str] | None = None,
     baseline_pack: str | Path | None = None,
-    nat_workflow_config: str | Path | None = None,
+    agent_workflow_config: str | Path | None = None,
 ) -> LaunchPreview:
     """Preview plan-candidates from an explicit non-interactive UI selection."""
     return build_discover_plan_candidates_preview(
@@ -870,7 +928,7 @@ def build_discover_plan_candidates_preview_from_selection(
         interactive=False,
         user_preference_tags=user_preference_tags,
         baseline_pack=baseline_pack,
-        nat_workflow_config=nat_workflow_config,
+        agent_workflow_config=agent_workflow_config,
     )
 
 
@@ -882,9 +940,9 @@ def build_discover_implement_candidate_preview(
     gate: str | None = None,
     legacy_review_compatibility: bool = False,
     single_gate: bool = False,
-    nat_workflow_config: str | Path | None = None,
+    agent_workflow_config: str | Path | None = None,
 ) -> LaunchPreview:
-    """Preview ``inventory-lab discover-implement-candidate`` without OpenCode."""
+    """Preview ``inventory-lab discover-implement-candidate`` without running the harness."""
     validation = validate_discovery_config(discovery_config_path)
     command = [
         "uv",
@@ -903,13 +961,13 @@ def build_discover_implement_candidate_preview(
         command.append("--legacy-review-compatibility")
     if single_gate:
         command.append("--single-gate")
-    if nat_workflow_config is not None:
-        command.extend(["--nat-workflow-config", str(nat_workflow_config)])
+    if agent_workflow_config is not None:
+        command.extend(["--agent-workflow-config", str(agent_workflow_config)])
 
     issues = list(validation.issues)
     _validate_existing_dir(run_dir, "run_dir", issues)
     _validate_task_packet_ref(run_dir, task_packet, issues)
-    _validate_optional_existing_file(nat_workflow_config, "nat_workflow_config", issues)
+    _validate_optional_existing_file(agent_workflow_config, "agent_workflow_config", issues)
     _validate_discovery_output_path(validation, run_dir, issues)
     return _launch_preview(
         command_kind="discover-implement-candidate",
@@ -921,12 +979,12 @@ def build_discover_implement_candidate_preview(
             str(discovery_config_path),
             str(run_dir),
             str(task_packet),
-            str(nat_workflow_config) if nat_workflow_config is not None else None,
+            str(agent_workflow_config) if agent_workflow_config is not None else None,
         ),
         output_root=str(run_dir),
         expected_outputs=(
             "implementation/*.json",
-            "opencode/runs/*.json",
+            "deep_agents/runs/*_outputs.json",
             "reviews/*.json",
             "evaluations/*/score.json",
         ),
@@ -1121,9 +1179,9 @@ def build_discover_analyze_preview(
     candidate_ids: Sequence[str] | None = None,
     all_evaluated: bool = False,
     human_notes: str | None = None,
-    nat_workflow_config: str | Path | None = None,
+    agent_workflow_config: str | Path | None = None,
 ) -> LaunchPreview:
-    """Preview ``inventory-lab discover-analyze`` without invoking NAT."""
+    """Preview ``inventory-lab discover-analyze`` without invoking agents."""
     run_path = Path(run_dir)
     command = ["uv", "run", "inventory-lab", "discover-analyze", str(run_path)]
     for candidate_id in candidate_ids or ():
@@ -1132,13 +1190,13 @@ def build_discover_analyze_preview(
         command.append("--all-evaluated")
     if human_notes is not None:
         command.extend(["--human-note", human_notes])
-    if nat_workflow_config is not None:
-        command.extend(["--nat-workflow-config", str(nat_workflow_config)])
+    if agent_workflow_config is not None:
+        command.extend(["--agent-workflow-config", str(agent_workflow_config)])
 
     issues: list[LaunchPreviewIssue] = []
     _validate_existing_dir(run_path, "run_dir", issues)
     _validate_nonempty_strings(candidate_ids or (), "candidate_id", issues)
-    _validate_optional_existing_file(nat_workflow_config, "nat_workflow_config", issues)
+    _validate_optional_existing_file(agent_workflow_config, "agent_workflow_config", issues)
     if human_notes is not None and not human_notes.strip():
         issues.append(LaunchPreviewIssue("error", "human_note must not be empty."))
     return _launch_preview(
@@ -1149,7 +1207,7 @@ def build_discover_analyze_preview(
         issues=issues,
         input_artifact_ids=_input_ids(
             str(run_path),
-            str(nat_workflow_config) if nat_workflow_config is not None else None,
+            str(agent_workflow_config) if agent_workflow_config is not None else None,
             *(candidate_ids or ()),
         ),
         output_root=str(run_path),
@@ -1267,7 +1325,7 @@ def build_discover_promote_preview(
     output: str | Path | None = None,
     validation_commands: Sequence[str] | None = None,
     risks: Sequence[str] | None = None,
-    nat_workflow_config: str | Path | None = None,
+    agent_workflow_config: str | Path | None = None,
     allow_blocked: bool = False,
 ) -> LaunchPreview:
     """Preview ``inventory-lab discover-promote`` without writing review artifacts."""
@@ -1288,8 +1346,8 @@ def build_discover_promote_preview(
         command.extend(["--validation-command", validation_command])
     for risk in risks or ():
         command.extend(["--risk", risk])
-    if nat_workflow_config is not None:
-        command.extend(["--nat-workflow-config", str(nat_workflow_config)])
+    if agent_workflow_config is not None:
+        command.extend(["--agent-workflow-config", str(agent_workflow_config)])
     if allow_blocked:
         command.append("--allow-blocked")
 
@@ -1321,7 +1379,7 @@ def build_discover_promote_preview(
                 str(run_path / "candidate_store.json"),
             )
         )
-    _validate_optional_existing_file(nat_workflow_config, "nat_workflow_config", issues)
+    _validate_optional_existing_file(agent_workflow_config, "agent_workflow_config", issues)
     _validate_run_output_path(run_path, output_root, issues)
     _validate_nonempty_strings(validation_commands or (), "validation_command", issues)
     _validate_nonempty_strings(risks or (), "risk", issues)
@@ -1335,7 +1393,7 @@ def build_discover_promote_preview(
         input_artifact_ids=_input_ids(
             str(run_path),
             None if candidate_node_id == "auto" else candidate_node_id,
-            str(nat_workflow_config) if nat_workflow_config is not None else None,
+            str(agent_workflow_config) if agent_workflow_config is not None else None,
         ),
         output_root=str(output_root),
         expected_outputs=("champion_review.json", "champion_pr.md"),

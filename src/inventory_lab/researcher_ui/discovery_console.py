@@ -15,6 +15,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 
@@ -22,26 +23,26 @@ import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from inventory_lab.discovery.artifacts import read_json_artifact, read_jsonl_artifacts
+from inventory_lab.discovery.deep_agents_graphs import load_deep_agents_workflow_config
 from inventory_lab.discovery.evaluator import load_discovery_config, load_seed_bundle
 from inventory_lab.discovery.experiment_tree import ExperimentTreeArtifact
 from inventory_lab.discovery.ideas import IdeaCatalog
 from inventory_lab.discovery.models import (
+    AgentTraceRecord,
     AnalysisReport,
     BaselineEvidencePack,
     CandidateRecord,
+    CandidateWorkspaceOutputSummary,
     ChampionPromotionArtifact,
     CodingTaskPacket,
     DiscoveryContextPack,
     DiscoveryEvidencePack,
     DiscoveryScore,
     HumanDecisionRecord,
-    NatTraceRecord,
-    OpenCodeRunRecord,
     ReviewRecord,
     SelectorDecision,
     SolutionDatabaseRecord,
 )
-from inventory_lab.discovery.nat_tools import load_nat_workflow_config
 from inventory_lab.discovery.seed_visibility import find_seed_id_leaks
 from inventory_lab.discovery.selector import (
     PromotionEligibilitySelection,
@@ -87,12 +88,13 @@ BlueprintWorkflow = Literal[
 ]
 PreflightCheckId = Literal[
     "required_credentials",
-    "required_inf_key",
-    "nat_runtime_available",
-    "opencode_binary_available",
-    "workflow_config_path",
-    "trace_expectations",
-    "output_summary_contract",
+    "required_agent_model_credentials",
+    "deep_agents_runtime_available",
+    "langgraph_config_available",
+    "agent_protocol_server_available",
+    "agent_workflow_config",
+    "agent_trace_contract",
+    "candidate_workspace_summary_contract",
     "required_review_artifacts",
 ]
 InputCheckId = Literal[
@@ -153,12 +155,12 @@ class TrainableCheckpointWorkflowArtifact(BaseModel):
 
 
 _DEFAULT_WORKFLOW_CONFIGS: dict[CommandKind, Path] = {
-    "discover-suggest": Path("configs/discovery/nat/suggest.yaml"),
-    "discover-plan-candidates": Path("configs/discovery/nat/plan_candidates.yaml"),
-    "discover-implement-candidate": Path("configs/discovery/nat/implement_candidate.yaml"),
-    "discover-run": Path("configs/discovery/nat/discovery_loop.yaml"),
-    "discover-analyze": Path("configs/discovery/nat/analyze.yaml"),
-    "discover-promote": Path("configs/discovery/nat/promote.yaml"),
+    "discover-suggest": Path("configs/discovery/deep_agents/suggest.yaml"),
+    "discover-plan-candidates": Path("configs/discovery/deep_agents/plan_candidates.yaml"),
+    "discover-implement-candidate": Path("configs/discovery/deep_agents/implement_candidate.yaml"),
+    "discover-run": Path("configs/discovery/deep_agents/discovery_loop.yaml"),
+    "discover-analyze": Path("configs/discovery/deep_agents/analyze.yaml"),
+    "discover-promote": Path("configs/discovery/deep_agents/promote.yaml"),
 }
 _PROMOTION_READY_STATUSES = {"needs_human_review"}
 _PROMOTION_BLOCKED_STATUSES = {"blocked"}
@@ -304,7 +306,7 @@ class StepBlueprint:
 
 @dataclass(frozen=True)
 class PreflightCheck:
-    """Deterministic local prerequisite check for NAT/OpenCode-backed cards."""
+    """Deterministic local prerequisite check for agent-runtime cards."""
 
     check_id: PreflightCheckId
     label: str
@@ -392,9 +394,9 @@ DISCOVERY_CONSOLE_BLUEPRINTS: tuple[StepBlueprint, ...] = (
         workflow="ts1_step_through",
         title="Suggest Candidate Ideas",
         command_kind="discover-suggest",
-        description="Use NAT to write seed-redacted IdeaRecord artifacts.",
+        description="Use Deep Agents to write seed-redacted IdeaRecord artifacts.",
         input_checks=("discovery_config", "ts1_baseline_pack"),
-        output_checks=("idea_index", "nat_trace"),
+        output_checks=("idea_index", "agent_trace"),
     ),
     StepBlueprint(
         step_id="ts1-plan-candidates",
@@ -408,7 +410,7 @@ DISCOVERY_CONSOLE_BLUEPRINTS: tuple[StepBlueprint, ...] = (
             "idea_catalog",
             "explicit_idea_selection",
         ),
-        output_checks=("selector_decision", "context_pack", "task_packet", "nat_trace"),
+        output_checks=("selector_decision", "context_pack", "task_packet", "agent_trace"),
         explicit_idea_selection_required=True,
     ),
     StepBlueprint(
@@ -416,14 +418,14 @@ DISCOVERY_CONSOLE_BLUEPRINTS: tuple[StepBlueprint, ...] = (
         workflow="ts1_step_through",
         title="Implement Candidate",
         command_kind="discover-implement-candidate",
-        description="Prepare OpenCode-backed candidate implementation and evaluator handoff.",
+        description="Prepare candidate-harness implementation and evaluator handoff.",
         input_checks=("discovery_config", "task_packet"),
         output_checks=(
-            "opencode_run_record",
+            "candidate_workspace_summary",
             "implementation_handoff",
             "review_record",
             "discovery_score",
-            "nat_trace",
+            "agent_trace",
         ),
     ),
     StepBlueprint(
@@ -475,7 +477,7 @@ DISCOVERY_CONSOLE_BLUEPRINTS: tuple[StepBlueprint, ...] = (
             "analysis_reports",
             "analysis_evidence_pack",
             "solution_database",
-            "nat_trace",
+            "agent_trace",
         ),
     ),
     StepBlueprint(
@@ -518,7 +520,7 @@ DISCOVERY_CONSOLE_BLUEPRINTS: tuple[StepBlueprint, ...] = (
             "analysis_reports",
             "analysis_evidence_pack",
             "solution_database",
-            "nat_trace",
+            "agent_trace",
         ),
     ),
     StepBlueprint(
@@ -537,7 +539,7 @@ DISCOVERY_CONSOLE_BLUEPRINTS: tuple[StepBlueprint, ...] = (
         command_kind="discover-promote",
         description="Build a human-review package for the resolver-selected candidate.",
         input_checks=("promotion_candidate_selection",),
-        output_checks=("champion_review", "champion_pr", "nat_trace"),
+        output_checks=("champion_review", "champion_pr", "agent_trace"),
         candidate_node_id_required=True,
     ),
     StepBlueprint(
@@ -842,7 +844,7 @@ def _smoke_ts1_step_preview(
             config_path,
             output=run_dir,
             baseline_pack=run_dir / "baseline" / "baseline_evidence_pack.json",
-            nat_workflow_config=workflow_config,
+            agent_workflow_config=workflow_config,
         )
     if step.step_id == "ts1-plan-candidates":
         if context.idea_selection_event is None:
@@ -854,13 +856,13 @@ def _smoke_ts1_step_preview(
                     source_artifact_ids=(str(run_dir / "ideas" / "index.jsonl"),),
                 ),
                 baseline_pack=run_dir / "baseline" / "baseline_evidence_pack.json",
-                nat_workflow_config=workflow_config,
+                agent_workflow_config=workflow_config,
             )
         return build_discover_plan_candidates_preview_from_selection(
             config_path,
             selection_event=context.idea_selection_event,
             baseline_pack=run_dir / "baseline" / "baseline_evidence_pack.json",
-            nat_workflow_config=workflow_config,
+            agent_workflow_config=workflow_config,
         )
     if step.step_id == "ts1-implement-candidate":
         selected_packet = task_packet or context.task_packet_path or ""
@@ -870,13 +872,13 @@ def _smoke_ts1_step_preview(
             task_packet=selected_packet,
             gate="ts1_search_ranking",
             single_gate=True,
-            nat_workflow_config=workflow_config,
+            agent_workflow_config=workflow_config,
         )
     if step.step_id == "ts1-analyze":
         return build_discover_analyze_preview(
             run_dir,
             all_evaluated=True,
-            nat_workflow_config=workflow_config,
+            agent_workflow_config=workflow_config,
         )
     return _missing_launch_preview(step, f"{step.step_id} is not launchable in smoke/TS1 scope.")
 
@@ -958,7 +960,7 @@ def _discovery_console_step_preview(
         return build_discover_analyze_preview(
             run_dir,
             all_evaluated=True,
-            nat_workflow_config=workflow_config,
+            agent_workflow_config=workflow_config,
         )
     if step.step_id == "promotion-select-candidate":
         return build_discover_select_candidate_preview(run_dir)
@@ -972,7 +974,7 @@ def _discovery_console_step_preview(
         return build_discover_promote_preview(
             run_dir,
             candidate_node_id=candidate,
-            nat_workflow_config=workflow_config,
+            agent_workflow_config=workflow_config,
             allow_blocked=True,
         )
     if step.step_id == "promotion-human-decision":
@@ -1188,21 +1190,24 @@ def resolve_preflight_checks(
     blueprint: StepBlueprint,
     context: StepContext,
 ) -> tuple[PreflightCheck, ...]:
-    """Return deterministic NAT/OpenCode preflight checks for a blueprint."""
+    """Return deterministic agent-runtime preflight checks for a blueprint."""
     meta = blueprint.command_meta
     checks: list[PreflightCheck] = []
     workflow_config = _workflow_config_path(context, meta.command_kind)
-    if meta.requires_workflow_config:
-        checks.append(_preflight_workflow_config(meta, context, workflow_config))
-        checks.append(_preflight_trace_expectations(meta, workflow_config))
-    if meta.requires_nat_credentials:
+    if meta.requires_deep_agents:
+        checks.append(_preflight_agent_workflow_config(meta, workflow_config))
+        checks.append(_preflight_deep_agents_runtime(meta))
+    if meta.requires_langgraph_config:
+        checks.append(_preflight_langgraph_config(meta))
+    if meta.requires_agent_protocol_server:
+        checks.append(_preflight_agent_protocol_server(meta))
+    if meta.requires_agent_model_credentials:
         checks.append(_preflight_required_credentials(meta, context, workflow_config))
-        checks.append(_preflight_nat_runtime(meta, context))
-    if meta.requires_inf_key:
-        checks.append(_preflight_inf_key(meta, context))
-    if meta.requires_opencode_binary:
-        checks.append(_preflight_opencode_binary(meta, context))
-        checks.append(_preflight_output_summary_contract(meta, workflow_config))
+        checks.append(_preflight_agent_model_credentials(meta, context))
+    if "agent_trace" in meta.output_checks:
+        checks.append(_preflight_agent_trace_contract(meta, workflow_config))
+    if "candidate_workspace_summary" in meta.output_checks or meta.requires_candidate_harness:
+        checks.append(_preflight_candidate_workspace_summary_contract(meta))
     if meta.command_kind in {"discover-promote", "discover-human-decision"}:
         checks.append(_preflight_required_review_artifacts(meta, context))
     return tuple(checks)
@@ -2065,33 +2070,64 @@ def _validate_task_packet(context: StepContext, command_kind: CommandKind) -> Ou
     )
 
 
-def _validate_opencode_run_record(context: StepContext, command_kind: CommandKind) -> OutputCheck:
-    path = _latest_glob(_require_run_dir(context) / "opencode" / "runs", "*_run.json")
-    record, findings = _read_model(path, OpenCodeRunRecord, "opencode_run_record")
+def _validate_candidate_workspace_summary(
+    context: StepContext, command_kind: CommandKind
+) -> OutputCheck:
+    path = _latest_glob(_require_run_dir(context) / "deep_agents" / "runs", "*_outputs.json")
+    summary, findings = _read_model(
+        path,
+        CandidateWorkspaceOutputSummary,
+        "candidate_workspace_summary",
+    )
     metadata: dict[str, Any] = {}
-    if record is not None:
+    if summary is not None:
         metadata.update(
             {
-                "run_record_id": record.run_record_id,
-                "status": record.status,
-                "task_packet_id": record.task_packet_id,
+                "output_summary_id": summary.output_summary_id,
+                "task_packet_id": summary.task_packet_id,
+                "candidate_harness_runtime": summary.candidate_harness_runtime,
+                "agent_runtime": summary.agent_runtime,
+                "graph_id": summary.graph_id,
+                "virtual_workspace": summary.virtual_workspace,
             }
         )
-        if record.status != "succeeded":
+        if summary.candidate_harness_runtime != "deep_agents":
             findings.append(
                 _finding(
                     "error",
-                    "opencode_run_not_succeeded",
-                    "OpenCode run record must have status='succeeded'",
+                    "candidate_workspace_summary_wrong_runtime",
+                    "candidate workspace summary must come from the Deep Agents harness",
                     path=str(path),
-                    expected="succeeded",
-                    actual=record.status,
+                    expected="deep_agents",
+                    actual=summary.candidate_harness_runtime,
+                )
+            )
+        if summary.agent_runtime != "deep_agents":
+            findings.append(
+                _finding(
+                    "error",
+                    "candidate_workspace_summary_missing_agent_runtime",
+                    "candidate workspace summary must record agent_runtime='deep_agents'",
+                    path=str(path),
+                    expected="deep_agents",
+                    actual=summary.agent_runtime,
+                )
+            )
+        if not summary.virtual_workspace:
+            findings.append(
+                _finding(
+                    "error",
+                    "candidate_workspace_summary_not_virtual_workspace",
+                    "candidate workspace summary must describe the virtual workspace boundary",
+                    path=str(path),
+                    expected=True,
+                    actual=summary.virtual_workspace,
                 )
             )
     return _output_from_path(
-        "opencode_run_record",
+        "candidate_workspace_summary",
         command_kind,
-        "OpenCode run record",
+        "Candidate workspace summary",
         path,
         findings,
         metadata=metadata,
@@ -2105,20 +2141,22 @@ def _validate_implementation_handoff(
     payload, findings = _load_json_object(path, "implementation_handoff")
     metadata: dict[str, Any] = {}
     if payload is not None:
-        opencode = _mapping(payload.get("opencode"))
+        candidate_harness = _mapping(payload.get("candidate_harness"))
         review = _mapping(payload.get("review"))
         evaluation = _mapping(payload.get("evaluation"))
         metadata.update(
             {
                 "implementation_id": payload.get("implementation_id"),
                 "task_packet_id": payload.get("task_packet_id"),
-                "opencode_status": opencode.get("status"),
+                "candidate_harness_status": candidate_harness.get("status"),
+                "candidate_harness_runtime": candidate_harness.get("runtime"),
+                "agent_runtime": candidate_harness.get("agent_runtime"),
                 "review_status": review.get("status"),
                 "evaluation_status": evaluation.get("status"),
             }
         )
         expected_statuses = {
-            "opencode": (opencode.get("status"), "succeeded"),
+            "candidate_harness": (candidate_harness.get("status"), "succeeded"),
             "review": (review.get("status"), "accepted"),
             "evaluation": (evaluation.get("status"), "passed"),
         }
@@ -2864,29 +2902,29 @@ def _validate_champion_pr(context: StepContext, command_kind: CommandKind) -> Ou
     return _output_from_path("champion_pr", command_kind, "Champion PR draft", path, findings)
 
 
-def _validate_nat_trace(context: StepContext, command_kind: CommandKind) -> OutputCheck:
+def _validate_agent_trace(context: StepContext, command_kind: CommandKind) -> OutputCheck:
     root = _require_run_dir(context)
-    trace_paths = sorted((root / "nat" / "traces").glob("*.jsonl"))
+    trace_paths = sorted((root / "deep_agents" / "traces").glob("*.jsonl"))
     findings: list[CheckFinding] = []
     evidence: list[ArtifactEvidence] = []
     trace_count = 0
     if not trace_paths:
         findings.append(
             _missing(
-                root / "nat" / "traces" / "*.jsonl",
-                "nat_trace",
-                "No NAT trace JSONL artifacts were found.",
+                root / "deep_agents" / "traces" / "*.jsonl",
+                "agent_trace",
+                "No Deep Agents trace JSONL artifacts were found.",
             )
         )
     for path in trace_paths:
         try:
-            traces = read_jsonl_artifacts(path, NatTraceRecord)
+            traces = read_jsonl_artifacts(path, AgentTraceRecord)
         except Exception as exc:
             findings.append(
                 _finding(
                     "error",
-                    "nat_trace_invalid",
-                    f"NAT trace file is invalid: {exc}",
+                    "agent_trace_invalid",
+                    f"Deep Agents trace file is invalid: {exc}",
                     path=str(path),
                 )
             )
@@ -2894,7 +2932,10 @@ def _validate_nat_trace(context: StepContext, command_kind: CommandKind) -> Outp
         if not traces:
             findings.append(
                 _finding(
-                    "error", "nat_trace_empty", "NAT trace file has no records", path=str(path)
+                    "error",
+                    "agent_trace_empty",
+                    "Deep Agents trace file has no records",
+                    path=str(path),
                 )
             )
             continue
@@ -2902,25 +2943,28 @@ def _validate_nat_trace(context: StepContext, command_kind: CommandKind) -> Outp
         bad = [
             trace.trace_id
             for trace in traces
-            if trace.status != "succeeded" or trace.redaction_status != "passed"
+            if trace.agent_runtime != "deep_agents"
+            or trace.status != "succeeded"
+            or trace.redaction_status != "passed"
         ]
         if bad:
             findings.append(
                 _finding(
                     "error",
-                    "nat_trace_not_succeeded",
-                    "NAT trace contains non-succeeded or redaction-failed records",
+                    "agent_trace_not_succeeded",
+                    "Agent trace contains non-Deep-Agents, non-succeeded, "
+                    "or redaction-failed records",
                     path=str(path),
                     actual=bad,
                 )
             )
         evidence.append(
-            _artifact_evidence(path, "nat_trace", metadata={"trace_count": len(traces)})
+            _artifact_evidence(path, "agent_trace", metadata={"trace_count": len(traces)})
         )
     return _output(
-        "nat_trace",
+        "agent_trace",
         command_kind,
-        "NAT trace",
+        "Agent trace",
         findings,
         evidence=tuple(evidence),
         metadata={"trace_count": trace_count},
@@ -2947,7 +2991,7 @@ _OUTPUT_VALIDATORS: dict[
     "selector_decision": _validate_selector_decision,
     "context_pack": _validate_context_pack,
     "task_packet": _validate_task_packet,
-    "opencode_run_record": _validate_opencode_run_record,
+    "candidate_workspace_summary": _validate_candidate_workspace_summary,
     "implementation_handoff": _validate_implementation_handoff,
     "trainable_checkpoint_workflow": _validate_trainable_checkpoint_workflow,
     "checkpoint_candidate": _validate_checkpoint_candidate,
@@ -2965,13 +3009,12 @@ _OUTPUT_VALIDATORS: dict[
     "resolver_selection_event": _validate_resolver_selection_event,
     "champion_review": _validate_champion_review,
     "champion_pr": _validate_champion_pr,
-    "nat_trace": _validate_nat_trace,
+    "agent_trace": _validate_agent_trace,
 }
 
 
-def _preflight_workflow_config(
+def _preflight_agent_workflow_config(
     meta: CommandMeta,
-    context: StepContext,
     workflow_config: Path | None,
 ) -> PreflightCheck:
     findings: list[CheckFinding] = []
@@ -2980,40 +3023,42 @@ def _preflight_workflow_config(
         findings.append(
             _finding(
                 "error",
-                "workflow_config_missing",
-                f"{meta.command_kind} requires a NAT workflow config path.",
+                "agent_workflow_config_missing",
+                f"{meta.command_kind} requires an agent workflow config path.",
             )
         )
     elif not workflow_config.exists():
         findings.append(
             _finding(
                 "error",
-                "workflow_config_not_found",
-                "NAT workflow config does not exist.",
+                "agent_workflow_config_not_found",
+                "Agent workflow config does not exist.",
                 path=str(workflow_config),
             )
         )
     else:
         try:
-            config = load_nat_workflow_config(workflow_config)
+            config = load_deep_agents_workflow_config(workflow_config)
             metadata = {
                 "workflow_name": config.name,
                 "purpose": config.purpose,
                 "required_agents": list(config.required_agents),
+                "agent_runtime": meta.agent_runtime,
+                "agent_graph_id": config.workflow.graph_id,
                 "step_count": len(config.workflow.steps),
             }
         except Exception as exc:
             findings.append(
                 _finding(
                     "error",
-                    "workflow_config_invalid",
-                    f"NAT workflow config is invalid: {exc}",
+                    "agent_workflow_config_invalid",
+                    f"Agent workflow config is invalid: {exc}",
                     path=str(workflow_config),
                 )
             )
     return PreflightCheck(
-        check_id="workflow_config_path",
-        label="Workflow config path",
+        check_id="agent_workflow_config",
+        label="Agent workflow config",
         status=_status_from_findings(findings),
         findings=tuple(findings),
         metadata=metadata,
@@ -3034,7 +3079,7 @@ def _preflight_required_credentials(
             _finding(
                 "error",
                 "required_credentials_missing",
-                "NAT-backed launch is missing required credential environment variables.",
+                "Agent-runtime launch is missing required credential environment variables.",
                 path=str(workflow_config) if workflow_config is not None else None,
                 expected=required,
                 actual=missing,
@@ -3042,79 +3087,112 @@ def _preflight_required_credentials(
         )
     return PreflightCheck(
         check_id="required_credentials",
-        label="Required NAT credentials",
+        label="Required agent credentials",
         status=_status_from_findings(findings),
         findings=tuple(findings),
         metadata={"required_credentials": required, "command_kind": meta.command_kind},
     )
 
 
-def _preflight_inf_key(meta: CommandMeta, context: StepContext) -> PreflightCheck:
+def _preflight_agent_model_credentials(meta: CommandMeta, context: StepContext) -> PreflightCheck:
     findings: list[CheckFinding] = []
     if not context.environment.get("inf_key"):
         findings.append(
             _finding(
                 "error",
-                "inf_key_missing",
+                "agent_model_credentials_missing",
                 "NVIDIA Inference API credential variable 'inf_key' is required.",
                 expected="inf_key",
                 actual=None,
             )
         )
     return PreflightCheck(
-        check_id="required_inf_key",
-        label="inf_key credential",
+        check_id="required_agent_model_credentials",
+        label="Agent model credentials",
         status=_status_from_findings(findings),
         findings=tuple(findings),
         metadata={"command_kind": meta.command_kind},
     )
 
 
-def _preflight_nat_runtime(meta: CommandMeta, context: StepContext) -> PreflightCheck:
+def _preflight_deep_agents_runtime(meta: CommandMeta) -> PreflightCheck:
     findings: list[CheckFinding] = []
-    nat_path = context.executable_resolver("nat")
-    if nat_path is None:
+    packages = ("deepagents", "langgraph")
+    missing = [package for package in packages if find_spec(package) is None]
+    if missing:
         findings.append(
             _finding(
                 "error",
-                "nat_runtime_missing",
-                "NAT CLI executable is not available on PATH.",
-                expected="nat",
-                actual=None,
+                "deep_agents_runtime_missing",
+                "Deep Agents runtime packages are not importable.",
+                expected=list(packages),
+                actual=missing,
             )
         )
     return PreflightCheck(
-        check_id="nat_runtime_available",
-        label="NAT runtime availability",
+        check_id="deep_agents_runtime_available",
+        label="Deep Agents runtime availability",
         status=_status_from_findings(findings),
         findings=tuple(findings),
-        metadata={"command_kind": meta.command_kind, "executable": nat_path},
+        metadata={"command_kind": meta.command_kind, "packages": list(packages)},
     )
 
 
-def _preflight_opencode_binary(meta: CommandMeta, context: StepContext) -> PreflightCheck:
+def _preflight_langgraph_config(meta: CommandMeta) -> PreflightCheck:
     findings: list[CheckFinding] = []
-    opencode_path = context.executable_resolver("opencode")
-    if opencode_path is None:
+    metadata: dict[str, Any] = {"command_kind": meta.command_kind, "required_hard_gate": False}
+    path = Path("langgraph.json")
+    if not path.exists():
         findings.append(
             _finding(
-                "error",
-                "opencode_binary_missing",
-                "OpenCode-backed launch requires an opencode executable on PATH.",
-                expected="opencode",
-                actual=None,
+                "warning",
+                "langgraph_config_missing",
+                "langgraph.json is absent; local synchronous launches do not require "
+                "an Agent Protocol server.",
+                path=str(path),
             )
         )
+    else:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            metadata["topology_file"] = str(path)
+            metadata["local_synchronous_execution"] = payload.get("local_synchronous_execution")
+            metadata["agent_protocol_server_required"] = payload.get(
+                "agent_protocol_server_required"
+            )
+            metadata["agent_graph_id"] = meta.agent_graph_id
+        except (OSError, json.JSONDecodeError) as exc:
+            findings.append(
+                _finding(
+                    "warning",
+                    "langgraph_config_unreadable",
+                    f"langgraph.json could not be parsed: {exc}",
+                    path=str(path),
+                )
+            )
     return PreflightCheck(
-        check_id="opencode_binary_available",
-        label="OpenCode executable",
+        check_id="langgraph_config_available",
+        label="LangGraph topology config",
         status=_status_from_findings(findings),
         findings=tuple(findings),
-        metadata={"command_kind": meta.command_kind, "executable": opencode_path},
+        metadata=metadata,
     )
 
 
-def _preflight_trace_expectations(
+def _preflight_agent_protocol_server(meta: CommandMeta) -> PreflightCheck:
+    return PreflightCheck(
+        check_id="agent_protocol_server_available",
+        label="Agent Protocol server",
+        status="not_applicable",
+        metadata={
+            "command_kind": meta.command_kind,
+            "required": False,
+            "reason": "local synchronous Deep Agents launches do not use Agent Protocol HTTP",
+        },
+    )
+
+
+def _preflight_agent_trace_contract(
     meta: CommandMeta, workflow_config: Path | None
 ) -> PreflightCheck:
     findings: list[CheckFinding] = []
@@ -3123,33 +3201,36 @@ def _preflight_trace_expectations(
         findings.append(
             _finding(
                 "error",
-                "trace_expectations_no_workflow_config",
+                "agent_trace_contract_no_workflow_config",
                 "Trace expectations cannot be checked without a valid workflow config.",
                 path=str(workflow_config) if workflow_config is not None else None,
             )
         )
     else:
         try:
-            config = load_nat_workflow_config(workflow_config)
-            required = [f"{step.agent_role}:{step.function}" for step in config.workflow.steps]
+            config = load_deep_agents_workflow_config(workflow_config)
+            required = [f"{step.agent_role}:{step.tool}" for step in config.workflow.steps]
             metadata["required_trace_records"] = required
+            metadata["trace_dir"] = config.trace_dir.as_posix()
+            metadata["agent_graph_id"] = config.workflow.graph_id
             if not required:
                 findings.append(
                     _finding(
-                        "error",
-                        "trace_expectations_missing",
-                        "NAT workflow config has no required workflow steps to trace.",
+                        "warning",
+                        "agent_trace_contract_no_steps",
+                        "Agent workflow has no step-level trace records; "
+                        "model-level trace is still required.",
                         path=str(workflow_config),
                     )
                 )
             output_artifacts = getattr(config, "output_artifacts", [])
             metadata["declared_output_artifacts"] = list(output_artifacts)
-            if "nat_trace" not in output_artifacts:
+            if "agent_trace" not in output_artifacts:
                 findings.append(
                     _finding(
                         "error",
-                        "trace_output_missing",
-                        "NAT workflow config must declare nat_trace as an output artifact.",
+                        "agent_trace_output_missing",
+                        "Agent workflow config must declare agent_trace as an output artifact.",
                         path=str(workflow_config),
                     )
                 )
@@ -3157,62 +3238,89 @@ def _preflight_trace_expectations(
             findings.append(
                 _finding(
                     "error",
-                    "trace_expectations_invalid_config",
+                    "agent_trace_contract_invalid_config",
                     f"Trace expectations could not be loaded: {exc}",
                     path=str(workflow_config),
                 )
             )
     return PreflightCheck(
-        check_id="trace_expectations",
-        label="Workflow trace expectations",
+        check_id="agent_trace_contract",
+        label="Agent trace contract",
         status=_status_from_findings(findings),
         findings=tuple(findings),
         metadata=metadata,
     )
 
 
-def _preflight_output_summary_contract(
-    meta: CommandMeta,
-    workflow_config: Path | None,
-) -> PreflightCheck:
+def _preflight_candidate_workspace_summary_contract(meta: CommandMeta) -> PreflightCheck:
     findings: list[CheckFinding] = []
     metadata: dict[str, Any] = {}
-    if meta.command_kind != "discover-implement-candidate":
-        return PreflightCheck(
-            check_id="output_summary_contract",
-            label="Output summary contract",
-            status="not_applicable",
-            metadata={"command_kind": meta.command_kind},
-        )
+    workflow_config = _DEFAULT_WORKFLOW_CONFIGS["discover-implement-candidate"]
     if workflow_config is None or not workflow_config.exists():
         findings.append(
             _finding(
                 "error",
-                "output_summary_contract_no_workflow_config",
-                "OpenCode output summary contract cannot be checked without workflow config.",
+                "candidate_workspace_summary_no_workflow_config",
+                "Candidate workspace summary contract cannot be checked without workflow config.",
                 path=str(workflow_config) if workflow_config is not None else None,
             )
         )
     else:
-        raw = yaml.safe_load(workflow_config.read_text(encoding="utf-8"))
-        general = raw.get("general") if isinstance(raw, dict) else None
-        fail_closed = general.get("fail_closed_conditions") if isinstance(general, Mapping) else []
-        metadata["fail_closed_conditions"] = (
-            list(fail_closed) if isinstance(fail_closed, list) else []
-        )
-        if "missing_candidate_workspace_output_summary" not in metadata["fail_closed_conditions"]:
+        try:
+            config = load_deep_agents_workflow_config(workflow_config)
+            general = config.general if isinstance(config.general, Mapping) else {}
+            denies = general.get("denies")
+            metadata = {
+                "workflow_config": str(workflow_config),
+                "candidate_workspace_boundary": general.get("candidate_workspace_boundary"),
+                "candidate_coding_tools": general.get("candidate_coding_tools"),
+                "declared_output_artifacts": list(config.output_artifacts),
+                "denies": list(denies) if isinstance(denies, list) else [],
+            }
+        except Exception as exc:
             findings.append(
                 _finding(
                     "error",
-                    "output_summary_contract_missing",
-                    "implement_candidate workflow must fail closed on missing "
-                    "candidate workspace output summary.",
+                    "candidate_workspace_summary_contract_invalid_config",
+                    f"Candidate workspace summary contract could not be loaded: {exc}",
                     path=str(workflow_config),
                 )
             )
+        else:
+            if "candidate_workspace_output" not in metadata["declared_output_artifacts"]:
+                findings.append(
+                    _finding(
+                        "error",
+                        "candidate_workspace_output_missing",
+                        "implement_candidate workflow must declare candidate_workspace_output.",
+                        path=str(workflow_config),
+                    )
+                )
+            if metadata["candidate_workspace_boundary"] != "controlled_deep_agents_workspace":
+                findings.append(
+                    _finding(
+                        "error",
+                        "candidate_workspace_boundary_invalid",
+                        "candidate workspace boundary must be controlled_deep_agents_workspace.",
+                        path=str(workflow_config),
+                        expected="controlled_deep_agents_workspace",
+                        actual=metadata["candidate_workspace_boundary"],
+                    )
+                )
+            if metadata["candidate_coding_tools"] != "built_in_filesystem_only":
+                findings.append(
+                    _finding(
+                        "error",
+                        "candidate_workspace_tools_invalid",
+                        "candidate coding tools must be built_in_filesystem_only.",
+                        path=str(workflow_config),
+                        expected="built_in_filesystem_only",
+                        actual=metadata["candidate_coding_tools"],
+                    )
+                )
     return PreflightCheck(
-        check_id="output_summary_contract",
-        label="Candidate output summary contract",
+        check_id="candidate_workspace_summary_contract",
+        label="Candidate workspace summary contract",
         status=_status_from_findings(findings),
         findings=tuple(findings),
         metadata=metadata,
@@ -3732,7 +3840,7 @@ def _workflow_credential_names(workflow_config: Path | None) -> list[str]:
     if workflow_config is None or not workflow_config.exists():
         return ["inf_key"]
     try:
-        config = load_nat_workflow_config(workflow_config)
+        config = load_deep_agents_workflow_config(workflow_config)
     except Exception:
         return ["inf_key"]
     names = {

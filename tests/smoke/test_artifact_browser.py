@@ -980,7 +980,7 @@ def test_ops_throughput_view_links_runtime_hardware_and_model_telemetry(
             "action_id": "agent_action_latency",
             "status": "draft",
             "model_profile": "nvidia/nemotron-test",
-            "endpoint_class": "nat",
+            "endpoint_class": "nvidia_inference_api",
             "telemetry": {
                 "latency_ms": 250.0,
                 "retry_count": 1,
@@ -1036,7 +1036,7 @@ def test_ops_throughput_view_links_runtime_hardware_and_model_telemetry(
     assert view.queue_counts == {"failed": 1, "passed": 2}
     assert any(row["candidate_id"] == "candidate_repair" for row in view.gate_timings)
     assert view.hardware[0]["hardware"]["device"] == "cpu"
-    assert view.telemetry[0].endpoint_class == "nat"
+    assert view.telemetry[0].endpoint_class == "nvidia_inference_api"
     assert view.telemetry[0].latency_ms == 250.0
     assert view.telemetry[0].retry_count == 1
     assert view.telemetry[0].total_tokens == 150
@@ -1061,7 +1061,7 @@ def test_ops_throughput_view_links_runtime_hardware_and_model_telemetry(
     rendered = str(app.layout)
     assert "Ops And Throughput View" in rendered
     assert "not ranking evidence" in rendered
-    assert "NAT And Model Telemetry" in rendered
+    assert "Agent And Model Telemetry" in rendered
     assert "Launch Audits" in rendered
     assert "Scheduler State" in rendered
 
@@ -1174,7 +1174,7 @@ def test_ops_throughput_view_alerts_degraded_and_failed_run(tmp_path: Path) -> N
             "schema_version": 1,
             "action_id": "agent_action_failed",
             "status": "failed",
-            "endpoint_class": "nat",
+            "endpoint_class": "nvidia_inference_api",
             "validation_issues": [
                 {"severity": "error", "message": "model timeout", "artifact_id": None}
             ],

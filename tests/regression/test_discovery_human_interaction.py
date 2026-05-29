@@ -18,7 +18,7 @@ from inventory_lab.discovery.solution_db import (
     load_solution_database,
     stable_record_hash,
 )
-from tests.regression.test_discovery_nat_config import MockNatExecutor
+from tests.regression.deep_agents_fixtures import MockAgentExecutor
 
 NOW = "2026-05-07T00:00:00+00:00"
 HIDDEN_SEEDS = [999_991, 999_992]
@@ -33,7 +33,7 @@ def test_interactive_idea_selection_records_explicit_human_choice(tmp_path: Path
         _idea("idea_other", tag="centralized_mlp"),
     ]
     write_idea_records(store, ideas, hidden_seed_ids=HIDDEN_SEEDS)
-    nat_executor = MockNatExecutor()
+    agent_executor = MockAgentExecutor()
 
     result = run_discover_plan_candidates(
         config,
@@ -43,7 +43,7 @@ def test_interactive_idea_selection_records_explicit_human_choice(tmp_path: Path
         candidate_budget=1,
         combine=False,
         interactive=True,
-        nat_executor=nat_executor,
+        agent_executor=agent_executor,
     )
 
     assert result.selector_decision.selected_idea_ids == ["idea_keep"]
@@ -141,7 +141,7 @@ def test_selector_stop_conditions_and_budgets_are_explicit(tmp_path: Path) -> No
         [_idea("idea_budget", tag="gnn_policy")],
         hidden_seed_ids=HIDDEN_SEEDS,
     )
-    nat_executor = MockNatExecutor()
+    agent_executor = MockAgentExecutor()
 
     result = run_discover_plan_candidates(
         config,
@@ -149,7 +149,7 @@ def test_selector_stop_conditions_and_budgets_are_explicit(tmp_path: Path) -> No
         idea_budget=1,
         candidate_budget=1,
         combine=False,
-        nat_executor=nat_executor,
+        agent_executor=agent_executor,
     )
 
     assert result.selector_decision.stop_condition_status == "continue"
@@ -244,7 +244,7 @@ def _discovery_config(tmp_path: Path) -> Path:
                     "decentralized_mlp",
                     "gnn_policy",
                 ],
-                "implementation_mechanisms": ["opencode_candidate"],
+                "implementation_mechanisms": ["agent_candidate"],
                 "action_formats": ["raw_representation"],
                 "action_shape": "(B, 37)",
                 "allowed_imports": ["torch"],

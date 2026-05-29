@@ -153,17 +153,49 @@ class TestCLIHelp:
         result = runner.invoke(app, ["discover-suggest", "--help"])
         assert result.exit_code == 0
         assert "idea-budget" in result.stdout.lower()
+        assert "agent-workflow-config" in result.stdout.lower()
+        assert "deep agents" in result.stdout.lower()
+
+    def test_discover_suggest_agent_workflow_config_is_passed_through(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        workflow_config = CONFIGS_DIR / "discovery" / "deep_agents" / "suggest.yaml"
+        suggest_result = SimpleNamespace(
+            ideas=[SimpleNamespace(idea_id="idea_001")],
+            index_path=tmp_path / "run" / "ideas" / "index.jsonl",
+        )
+        with patch("inventory_lab.run.run_discover_suggest", return_value=suggest_result) as run:
+            result = runner.invoke(
+                app,
+                [
+                    "discover-suggest",
+                    str(DISCOVERY_YAML),
+                    "--output",
+                    str(tmp_path / "run"),
+                    "--agent-workflow-config",
+                    str(workflow_config),
+                ],
+            )
+
+        assert result.exit_code == 0
+        kwargs = run.call_args.kwargs
+        assert kwargs["agent_workflow_config"] == workflow_config
 
     def test_discover_plan_candidates_help(self) -> None:
         result = runner.invoke(app, ["discover-plan-candidates", "--help"])
         assert result.exit_code == 0
         assert "candidate-budget" in result.stdout.lower()
+        assert "agent-workflow-config" in result.stdout.lower()
+        assert "agent-runtime workflow" in result.stdout.lower()
 
     def test_discover_implement_candidate_help(self) -> None:
         result = runner.invoke(app, ["discover-implement-candidate", "--help"])
         assert result.exit_code == 0
         assert "task-packet" in result.stdout.lower()
         assert "run-dir" in result.stdout.lower()
+        assert "agent-workflow-config" in result.stdout.lower()
+        assert "agent-runtime workflow" in result.stdout.lower()
 
     def test_discover_trainable_checkpoint_help(self) -> None:
         result = runner.invoke(app, ["discover-trainable-checkpoint", "--help"])
@@ -177,6 +209,8 @@ class TestCLIHelp:
         assert result.exit_code == 0
         assert "candidate" in result.stdout.lower()
         assert "allow-blocked" in result.stdout.lower()
+        assert "agent-workflow-config" in result.stdout.lower()
+        assert "agent-runtime workflow" in result.stdout.lower()
 
     def test_discover_select_candidate_help(self) -> None:
         result = runner.invoke(app, ["discover-select-candidate", "--help"])
@@ -220,6 +254,9 @@ class TestCLIHelp:
         result = runner.invoke(app, ["discover-analyze", "--help"])
         assert result.exit_code == 0
         assert "all-evaluated" in result.stdout.lower()
+        assert "agent-workflow-config" in result.stdout.lower()
+        assert "agent-runtime workflow" in result.stdout.lower()
+        assert "deep agents" in result.stdout.lower()
 
     def test_discover_human_decision_help(self) -> None:
         result = runner.invoke(app, ["discover-human-decision", "--help"])
@@ -285,7 +322,7 @@ class TestDiscoverRunCommand:
         assert {"centralized_mlp", "decentralized_mlp", "gnn_policy"}.issubset(
             set(config.candidate.representations)
         )
-        assert "opencode_candidate" in config.candidate.implementation_mechanisms
+        assert "agent_candidate" in config.candidate.implementation_mechanisms
         assert "action_scale_probe" in config.candidate.representations
         assert "action_scale_probe" in config.candidate.implementation_mechanisms
         assert "raw_representation" in config.candidate.action_formats
@@ -631,7 +668,9 @@ class TestDiscoverImplementCandidateCLI:
         handoff_path = run_dir / "implementation" / "implement_task_001.json"
         with patch("inventory_lab.run.run_discover_implement_candidate") as mock_run:
             mock_run.return_value = SimpleNamespace(
-                opencode_result=SimpleNamespace(run_record=SimpleNamespace(status="succeeded")),
+                candidate_harness_result=SimpleNamespace(
+                    run_record=SimpleNamespace(status="succeeded")
+                ),
                 review_result=SimpleNamespace(
                     review_record=SimpleNamespace(review_status="accepted")
                 ),

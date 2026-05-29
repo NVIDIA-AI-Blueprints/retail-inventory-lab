@@ -14,7 +14,7 @@ feasibility, costs, rewards, KPIs, policy ranking, or champion approval.
 | --- | --- | --- |
 | Researcher | Browse discovery runs, compare candidates against baselines, inspect failed candidates, review gates, open KPI dashboards, plan next experiments. | Research views may read immutable artifacts and create draft notes or previews only. They must not mutate simulator configs, candidate code, or artifact history. |
 | Reviewer | Inspect promotion packages, trace claims to artifacts, check MDP declarations, baseline comparisons, held-out evidence summaries, KPI decomposition, validation commands, and risks. | Review views cannot approve, merge, hide missing evidence, or expose hidden promotion seed IDs to candidate-visible or agent-visible context. |
-| Operator | Monitor queues, throughput, memory, GPU visibility, artifact-write status, model/NAT telemetry, and failed launches. | Operational telemetry must stay separate from simulator KPI ranking and cannot turn orchestration health into policy evidence. |
+| Operator | Monitor queues, throughput, memory, GPU visibility, artifact-write status, model/agent-runtime telemetry, and failed launches. | Operational telemetry must stay separate from simulator KPI ranking and cannot turn orchestration health into policy evidence. |
 
 ## Trusted Artifact Inputs
 
@@ -36,8 +36,8 @@ for ranking or promotion.
 | `candidate_store.json` | Discovery runner | Candidate inventory, node status, score path, record path, lineage and run directory links. |
 | `ideas/index.jsonl` | Discovery idea catalog | Live idea eligibility, lifecycle status, catalog visibility, full-record hashes, compact-summary hashes, inclusion reasons. |
 | `candidate_evidence/candidate_evidence_pack.json` | Discovery planning memory | Bounded candidate-evidence sections, source refs, budget reports, redaction audit, omitted-count summaries for planning. |
-| `context/context_pack.json` | Discovery planning context | Bounded NAT planning context, live-index idea summaries, candidate-evidence refs, context-pack hash, budget reports, redaction audit. |
-| `analysis_evidence/analysis_evidence_pack.json` | Discovery analysis memory | Bounded NAT analysis context, analysis findings, recent attempts, evidence-pack hash, inclusion reasons, omitted-count summaries, redaction audit. |
+| `context/context_pack.json` | Discovery planning context | Bounded Deep Agents planning context, live-index idea summaries, candidate-evidence refs, context-pack hash, budget reports, redaction audit. |
+| `analysis_evidence/analysis_evidence_pack.json` | Discovery analysis memory | Bounded Deep Agents analysis context, analysis findings, recent attempts, evidence-pack hash, inclusion reasons, omitted-count summaries, redaction audit. |
 | `journal.jsonl` | Discovery runner | Append-only run decisions, evaluator outcomes, repairs, resumes, and orchestration events. |
 | `discovery_gate_catalog.json` | Discovery evaluator/runner | TS1/TS2 gate order, gate-level targets, budgets, seed split visibility, and decision role. |
 | `experiment_tree.json` | Discovery experiment tree | Viability, tuning, main-run, ablation, replication, and aggregation evidence nodes. |
@@ -45,7 +45,7 @@ for ranking or promotion.
 | `run_summary.json` | Discovery runner | Run-level status, evaluated counts, best candidates, artifact paths, and redaction summaries. |
 | `throughput_summary.json` | Discovery runner | Valid rate, timeout rate, failure mix, candidates/hour, GPU runtime, memory, GPU visibility. |
 | `scheduler_summary.json` / `queue_summary.json` | Discovery scheduler or runner | Queue status counts, worker health, scheduler failures, launch bottlenecks, and scheduler artifact paths. |
-| `agent_telemetry*.json` / `model_telemetry*.json` / `nat_telemetry*.json` | Agent/NAT orchestration | Agent workflow latency, retries, token use, tool calls, failures, and model endpoint metadata. |
+| `agent_telemetry*.json` / `model_telemetry*.json` / `nat_telemetry*.json` | Agent-runtime orchestration; `nat_telemetry` is legacy compatibility | Agent workflow latency, retries, token use, tool calls, failures, and model endpoint metadata. |
 | `champion_review.json` | Promotion package | Human review evidence bundle, MDP declaration, held-out summary, KPI decomposition, risks. |
 | `champion_pr.md` | Promotion package | Draft PR material derived from artifacts. |
 | PR drafts | Promotion package or agent action artifact | Draft text only; never approval authority. |
@@ -91,7 +91,20 @@ rationing, or KPI semantics around those commands.
 The UI must render commands as argv lists through the documented CLI surface. It
 must not add UI-only CLI flags such as `--launched-by-ui`.
 
-### Phase 4 Launch Command Metadata
+### Launch Command Metadata
+
+The table below documents the production launch metadata. Agent workflows use
+Deep Agents and runtime-neutral candidate-harness terms. The legacy
+NAT/OpenCode fields are no longer production preflight requirements; they may
+appear only in historical audit readers. Runtime-neutral metadata preserves
+fail-closed behavior through `requires_agent_runtime`, `requires_deep_agents`,
+`agent_runtime`, `agent_graph_id`, `requires_agent_model_credentials`,
+`requires_langgraph_config`, `requires_agent_protocol_server`, `agent_trace`,
+and `candidate_workspace_summary`. The production output-check field is
+`candidate_workspace_summary`; older audit readers may translate legacy names
+only inside explicitly historical artifact views.
+For the local synchronous Deep Agents target, LangGraph registration metadata
+and Agent Protocol metadata may be present without hard-blocking the launch.
 
 Every preview is backed by typed `command_meta` and exactly one preview builder.
 `launch_kind=batch` previews require a durable `output_root`; service previews
@@ -99,22 +112,22 @@ require `service_endpoint`; resolver-only previews must not declare an artifact
 output root. `interactive_allowed=false` means the preview builder must reject
 any rendered `--interactive` flag.
 
-| command_kind | launch_kind | NAT | OpenCode | INF key | workflow config | promotion redaction | interactive_allowed | persistent output | allow_blocked | OutputCheck identifiers |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `evaluate` | `batch` | no | no | no | no | no | false | yes | no | `evaluation_summary`, `evaluation_episodes`, `evaluation_node_sku_kpis`, `evaluation_manifest` |
-| `dashboard` | `service` | no | no | no | no | no | false | no | no | `dashboard_ready_artifacts` |
-| `discover-baseline` | `batch` | no | no | no | no | no | false | yes | no | `baseline_evidence_pack`, `baseline_score`, `baseline_resolved_configs` |
-| `discover-evaluate` | `batch` | no | no | no | no | no | false | yes | no | `discovery_score`, `candidate_record`, `resolved_config` |
-| `discover-review` | `batch` | no | no | no | no | no | false | yes | no | `review_record` |
-| `discover-suggest` | `batch` | yes | no | yes | yes | no | false | yes | no | `idea_index`, `nat_trace` |
-| `discover-plan-candidates` | `batch` | yes | no | yes | yes | no | false | yes | no | `selector_decision`, `context_pack`, `task_packet`, `nat_trace` |
-| `discover-implement-candidate` | `batch` | yes | yes | yes | yes | no | false | yes | no | `opencode_run_record`, `implementation_handoff`, `review_record`, `discovery_score`, `nat_trace` |
-| `discover-trainable-checkpoint` | `batch` | no | no | no | no | no | false | yes | no | `trainable_checkpoint_workflow`, `checkpoint_candidate`, `discovery_score`, `candidate_record`, `candidate_store`, `candidate_evidence_pack`, `experiment_tree` |
-| `discover-run` | `batch` | yes | yes | yes | yes | no | false | yes | no | `candidate_store`, `journal`, `experiment_tree`, `run_summary`, `throughput_summary` |
-| `discover-analyze` | `batch` | yes | no | yes | yes | no | false | yes | no | `analysis_summary`, `analysis_reports`, `analysis_evidence_pack`, `solution_database`, `nat_trace` |
-| `discover-human-decision` | `batch` | no | no | no | no | yes | false | yes | no | `human_decision_record`, `solution_database` |
-| `discover-select-candidate` | `resolver_only` | no | no | no | no | no | false | no | no | `resolver_selection_event` |
-| `discover-promote` | `batch` | yes | no | yes | yes | yes | false | yes | yes | `champion_review`, `champion_pr`, `nat_trace` |
+| command_kind | launch_kind | requires_deep_agents | requires_agent_model_credentials | requires_langgraph_config | requires_agent_protocol_server | agent_runtime | agent_graph_id | promotion redaction | interactive_allowed | persistent output | allow_blocked | OutputCheck identifiers |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `evaluate` | `batch` | no | no | no | no | none | none | no | false | yes | no | `evaluation_summary`, `evaluation_episodes`, `evaluation_node_sku_kpis`, `evaluation_manifest` |
+| `dashboard` | `service` | no | no | no | no | none | none | no | false | no | no | `dashboard_ready_artifacts` |
+| `discover-baseline` | `batch` | no | no | no | no | none | none | no | false | yes | no | `baseline_evidence_pack`, `baseline_score`, `baseline_resolved_configs` |
+| `discover-evaluate` | `batch` | no | no | no | no | none | none | no | false | yes | no | `discovery_score`, `candidate_record`, `resolved_config` |
+| `discover-review` | `batch` | no | no | no | no | none | none | no | false | yes | no | `review_record` |
+| `discover-suggest` | `batch` | yes | yes | warning-only | not_applicable | `deep_agents` | `discovery_deep_agents_suggest` | no | false | yes | no | `idea_index`, `agent_trace` |
+| `discover-plan-candidates` | `batch` | yes | yes | warning-only | not_applicable | `deep_agents` | `discovery_deep_agents_plan_candidates` | no | false | yes | no | `selector_decision`, `context_pack`, `task_packet`, `agent_trace` |
+| `discover-implement-candidate` | `batch` | yes | yes | warning-only | not_applicable | `deep_agents` | `discovery_deep_agents_implement_candidate` | no | false | yes | no | `candidate_workspace_summary`, `implementation_handoff`, `review_record`, `discovery_score`, `agent_trace` |
+| `discover-trainable-checkpoint` | `batch` | no | no | no | no | none | none | no | false | yes | no | `trainable_checkpoint_workflow`, `checkpoint_candidate`, `discovery_score`, `candidate_record`, `candidate_store`, `candidate_evidence_pack`, `experiment_tree` |
+| `discover-run` | `batch` | yes | yes | warning-only | not_applicable | `deep_agents` | `discovery_deep_agents_loop` | no | false | yes | no | `candidate_store`, `journal`, `experiment_tree`, `run_summary`, `throughput_summary` |
+| `discover-analyze` | `batch` | yes | yes | warning-only | not_applicable | `deep_agents` | `discovery_deep_agents_analyze` | no | false | yes | no | `analysis_summary`, `analysis_reports`, `analysis_evidence_pack`, `solution_database`, `agent_trace` |
+| `discover-human-decision` | `batch` | no | no | no | no | none | none | yes | false | yes | no | `human_decision_record`, `solution_database` |
+| `discover-select-candidate` | `resolver_only` | no | no | no | no | none | none | no | false | no | no | `resolver_selection_event` |
+| `discover-promote` | `batch` | yes | yes | warning-only | not_applicable | `deep_agents` | `discovery_deep_agents_promote` | yes | false | yes | yes | `champion_review`, `champion_pr`, `agent_trace` |
 
 The terminal `discover-plan-candidates --interactive` workflow remains valid for
 operator shells only. UI previews must not render `--interactive`; they must use
@@ -194,7 +207,7 @@ candidate-visible prompts.
 | Config composer and launch preview | Preview first; launch only after explicit approval | Discovery configs, seed bundle configs, resolved configs, candidate records, command previews, dry-run results, launch audit records. |
 | Artifact-grounded agent copilot | Draft/action-card only | Selected artifact IDs, bounded context/evidence packs, redacted summaries, candidate records, score JSON, manifests, experiment-tree nodes, promotion packages, audit records. |
 | Promotion review room | Read-only review | `champion_review.json`, `champion_pr.md`, `candidate_record.json`, `score.json`, `manifest.json`, `resolved_config.json`, `experiment_tree.json`, validation commands. |
-| Ops and throughput view | Read-only plus launch-state inspection | `throughput_summary.json`, `run_summary.json`, optional `scheduler_summary.json` / `queue_summary.json`, gate timings from `score.json`, hardware metadata, legacy launch audits, `ui_launches/<launch_id>/latest_state.json`, NAT/model telemetry audit artifacts. |
+| Ops and throughput view | Read-only plus launch-state inspection | `throughput_summary.json`, `run_summary.json`, optional `scheduler_summary.json` / `queue_summary.json`, gate timings from `score.json`, hardware metadata, launch audits, `ui_launches/<launch_id>/latest_state.json`, agent/model telemetry audit artifacts. |
 | Discovery Loop Console | Launch after explicit approval | Step readiness from artifact prerequisites, local preflight checks, command previews, durable runner reservations, typed output validators, and service state. |
 
 The implemented Discovery Loop Console exposes these workflows:
@@ -212,9 +225,11 @@ Step readiness is artifact-grounded. Input checks validate configs, baseline
 evidence packs, idea catalogs, explicit idea-selection events, selector
 decisions, task packets, candidate stores, TS1/TS2 scores, promotion evidence,
 analysis readiness, resolver-backed promotion selection, and champion review
-readiness. Preflight checks validate required credentials, `inf_key`, NAT
-runtime availability, OpenCode availability, workflow config paths, trace
-expectations, output-summary contracts, and required review artifacts. Output
+readiness. Preflight checks validate required credentials, `inf_key`, Deep
+Agents runtime availability, model credential presence, local trace contracts,
+candidate workspace summary contracts, workflow config paths, and required review
+artifacts. `requires_langgraph_config` and `requires_agent_protocol_server` are
+metadata or warnings for local synchronous launches, not hard blockers. Output
 checks validate the typed artifacts listed in `command_meta.output_checks`.
 
 ## Audit Records
@@ -236,10 +251,14 @@ Minimum `ui_launch_request` fields:
   "command_preview": ["inventory-lab", "discover-run", "..."],
   "replay_command": ["inventory-lab", "discover-run", "..."],
   "command_meta": {
-    "requires_nat_credentials": false,
-    "requires_opencode_binary": false,
-    "requires_inf_key": false,
-    "requires_workflow_config": false,
+    "requires_agent_runtime": false,
+    "requires_deep_agents": false,
+    "requires_langgraph_config": false,
+    "requires_agent_protocol_server": false,
+    "requires_agent_model_credentials": false,
+    "requires_candidate_harness": false,
+    "agent_runtime": null,
+    "agent_graph_id": null,
     "requires_promotion_redaction": false,
     "interactive_allowed": false,
     "launch_kind": "batch|service|resolver_only",
@@ -403,7 +422,7 @@ Minimum `agent_telemetry` fields:
   "action_id": null,
   "scope": {"run_id": null, "candidate_id": null, "artifact_ids": []},
   "model_profile": null,
-  "endpoint_class": "nat|nvidia_inference_api|nim|openai_compatible|mock",
+  "endpoint_class": "nvidia_inference_api|nim|openai_compatible|mock",
   "permissions": "read_only|propose_only|launch_preview",
   "status": "passed|failed|cancelled",
   "created_at": "ISO-8601 UTC",

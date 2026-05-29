@@ -48,7 +48,7 @@ from inventory_lab.discovery.selector import (
     write_selector_decision,
 )
 from inventory_lab.run import run_discover_suggest
-from tests.regression.test_discovery_nat_config import MockNatExecutor
+from tests.regression.deep_agents_fixtures import MockAgentExecutor
 
 NOW = "2026-05-06T00:00:00+00:00"
 
@@ -263,14 +263,14 @@ def test_combination_rejects_disallowed_or_conflicting_mutation_surface() -> Non
 def test_discover_suggest_and_plan_candidates_write_planning_artifacts(tmp_path: Path) -> None:
     config = _discovery_config(tmp_path)
     run_dir = tmp_path / "planning_cli_run"
-    nat_executor = MockNatExecutor()
+    agent_executor = MockAgentExecutor()
 
     suggest = run_discover_suggest(
         config,
         output=run_dir,
         idea_budget=3,
         user_preference_tags=["gnn_policy"],
-        nat_executor=nat_executor,
+        agent_executor=agent_executor,
     )
 
     assert len(suggest.ideas) == 3
@@ -287,7 +287,7 @@ def test_discover_suggest_and_plan_candidates_write_planning_artifacts(tmp_path:
         candidate_budget=2,
         combine=True,
         user_preference_tags=["gnn_policy"],
-        nat_executor=nat_executor,
+        agent_executor=agent_executor,
     )
 
     assert plan.selector_decision_path.exists()
@@ -309,14 +309,16 @@ def test_discover_suggest_and_plan_candidates_write_planning_artifacts(tmp_path:
         "idea_mock_2",
     ]
     trace_inputs = {
-        artifact_id for trace in plan.nat_result.traces for artifact_id in trace.input_artifact_ids
+        artifact_id
+        for trace in plan.agent_result.traces
+        for artifact_id in trace.input_artifact_ids
     }
     assert trace_inputs == {"context/context_pack.json"}
     assert all(
         trace.telemetry.get("context_pack_id") == context_pack.context_pack_id
         and trace.telemetry.get("context_pack_hash") == context_pack.context_pack_hash
         and trace.telemetry.get("input_hash") == context_pack.context_pack_hash
-        for trace in plan.nat_result.traces
+        for trace in plan.agent_result.traces
     )
 
 
@@ -424,14 +426,14 @@ def test_planning_uses_live_catalog_not_stale_archive_records(tmp_path: Path) ->
         idea_budget=10,
         candidate_budget=1,
         combine=False,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     assert [idea.idea_id for idea in selection.ideas] == ["idea_active"]
     assert plan.selector_decision.selected_idea_ids == ["idea_active"]
     assert all(
         "idea_stale_archive_only" not in artifact_id
-        for trace in plan.nat_result.traces
+        for trace in plan.agent_result.traces
         for artifact_id in trace.input_artifact_ids
     )
 
@@ -536,7 +538,7 @@ def test_large_idea_catalog_planning_input_is_bounded(tmp_path: Path) -> None:
         idea_budget=40,
         candidate_budget=1,
         combine=False,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     report = plan.idea_catalog_budget_report
@@ -548,7 +550,7 @@ def test_large_idea_catalog_planning_input_is_bounded(tmp_path: Path) -> None:
     assert report["emitted_bytes"] <= report["max_bytes"]
     trace_idea_artifacts = [
         artifact_id
-        for trace in plan.nat_result.traces
+        for trace in plan.agent_result.traces
         for artifact_id in trace.input_artifact_ids
         if artifact_id.startswith("ideas/idea_bulk_")
     ]
@@ -602,7 +604,7 @@ def test_large_candidate_evidence_pack_planning_input_is_bounded(tmp_path: Path)
         idea_budget=1,
         candidate_budget=2,
         combine=False,
-        nat_executor=MockNatExecutor(),
+        agent_executor=MockAgentExecutor(),
     )
 
     assert plan.candidate_evidence_pack_path is not None
@@ -633,7 +635,9 @@ def test_large_candidate_evidence_pack_planning_input_is_bounded(tmp_path: Path)
     assert "999991" not in rendered
     assert "hidden_promotion" not in rendered
     trace_inputs = [
-        artifact_id for trace in plan.nat_result.traces for artifact_id in trace.input_artifact_ids
+        artifact_id
+        for trace in plan.agent_result.traces
+        for artifact_id in trace.input_artifact_ids
     ]
     assert "context/context_pack.json" in trace_inputs
     assert "candidate_evidence/candidate_evidence_pack.json" not in trace_inputs
@@ -899,7 +903,7 @@ def _discovery_config(tmp_path: Path) -> Path:
                     "decentralized_mlp",
                     "gnn_policy",
                 ],
-                "implementation_mechanisms": ["opencode_candidate"],
+                "implementation_mechanisms": ["agent_candidate"],
                 "action_formats": ["raw_representation"],
                 "action_shape": "(B, 37)",
                 "allowed_imports": ["torch"],

@@ -48,10 +48,12 @@ Before implementation work:
 3. **GPU-first means GPU-native.** Rollout hot paths stay on CUDA tensors. No
    per-env Python loops, hidden host-device transfers, `.cpu()`, `.numpy()`, or
    `.item()` during rollout generation.
-4. **Agents are downstream of simulation.** Remote model profiles, optional NIM
-   serving, and NeMo Agent Toolkit may orchestrate experiments, propose
-   candidates, critique results, and draft promotion artifacts; they must not
-   redefine simulator semantics or replace validation.
+4. **Agents are downstream of simulation.** The configured agent runtime may
+   orchestrate experiments, propose candidates, critique results, and draft
+   promotion artifacts; it must not redefine simulator semantics or replace
+   validation. Deep Agents is the production runtime for discovery agent
+   orchestration. NAT and OpenCode remain legacy compatibility paths for
+   historical replay and tests only.
 5. **Configuration and manifests define runs.** Topology, demand, lead times,
    costs, baseline params, search spaces, seeds, budgets, model profiles, and
    execution settings come from validated config or artifacts, not hidden logic.
@@ -177,18 +179,28 @@ Forbidden without an explicit simulator-modeling phase:
   paste, log, commit, or include the secret value in prompts, manifests,
   artifacts, examples, shell history, or review comments. Do not inspect `.env`
   with commands that echo matching lines.
-- To verify access safely, report only boolean presence and non-secret metadata
-  such as value length, then run `uv run python scripts/smoke_llm.py --env-file
-  .env` to probe the configured NAT model profiles. For OpenCode path checks,
-  run `INVENTORY_LAB_RUN_LIVE_OPENCODE_HELLO_WORLD=1 uv run python -m pytest
-  tests/regression/test_discovery_live_opencode_smoke.py::test_live_opencode_hello_world_smoke_writes_program_at_workspace_root
-  -q`; use the NAT+OpenCode live smoke only when the task requires that full
-  path.
+- Deep Agents permission profiles must be deny-by-default. Filesystem
+  permissions cover only built-in filesystem tools (`ls`, `read_file`, `glob`,
+  `grep`, `write_file`, and `edit_file`); they do not cover custom tools, MCP
+  tools, shell execution, or sandbox command execution. Every custom tool must enforce
+  artifact, redaction, path, permission, mutation, and seed visibility policy internally.
+- Shell and MCP tools are not production discovery tools. Production discovery
+  agents and candidate-coding agents must not receive shell execution, MCP
+  tools, web tools, repo source, `.env`, `.cursor/skills`, docs, tests, hidden
+  artifacts, or unbounded artifact archives.
+- Deep Agents smoke commands are the production checks for runtime packages,
+  model-profile probes, and candidate workspace boundaries:
+  `uv run python scripts/smoke_deep_agents.py --env-file .env` and
+  `uv run python scripts/run_live_deep_agents_candidate_harness_smoke.py --env-file .env`.
+  They must report only boolean `inf_key` presence and non-secret metadata.
+  Treat legacy NAT/OpenCode live checks as compatibility-path diagnostics only,
+  not production architecture evidence.
 - If a live LLM smoke fails due to sandbox or network restrictions, request the
   required approval and rerun the same command before concluding that `inf_key`
   or the remote profiles are unavailable.
-- NVIDIA Inference API is the default documented remote path; optional NIM or
-  other self-hosted serving remains an environment-specific deployment choice.
+- NVIDIA Inference API is the default documented remote path for model profiles;
+  optional NIM or other self-hosted serving remains an environment-specific
+  deployment choice selected by validated runtime config.
 - Agent workflows must be disableable without breaking simulator, training, or
   evaluation code.
 - Agent outputs must be traceable to explicit configs, manifests, candidates,
@@ -296,7 +308,9 @@ Read the relevant doc before working in that area:
 - `docs/data_contract.md` - node/SKU mappings and broadcasting
 - `docs/simulator_tests.md` - simulator test layers
 - `docs/training_rules.md` - RL/training boundaries
-- `docs/agent_roles_and_routing.md` - agent model-routing, optional NIM, and NAT boundaries
+- `docs/agent_roles_and_routing.md` - configured agent-runtime routing,
+  optional NIM, Deep Agents production boundaries, and historical compatibility
+  notes
 - `docs/multi_node.md` - multi-node/DDP runbook
 - `configs/networks/COMPILED_GRAPH_SPEC.md` - compiled graph schema
 

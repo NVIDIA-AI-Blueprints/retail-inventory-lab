@@ -1,6 +1,6 @@
 """Bounded candidate-evidence memory for discovery planning.
 
-This module summarizes evaluator-owned artifacts for NAT planning. It reads
+This module summarizes evaluator-owned artifacts for agent planning. It reads
 scores and records as immutable evidence, but it does not score candidates,
 run rollouts, select seeds, or alter simulator semantics.
 """

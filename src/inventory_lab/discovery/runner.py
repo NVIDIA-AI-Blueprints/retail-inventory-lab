@@ -37,6 +37,7 @@ from inventory_lab.config.discovery import (
     GateExecutionMode,
 )
 
+from .agent_runtime import AgentWorkflowExecutorProtocol
 from .artifacts import normalize_artifact_path_for_storage
 from .combination import (
     IdeaCombinationPlan,
@@ -85,7 +86,6 @@ from .models import (
     TS2PassThroughResolvedCandidate,
     contract_diagnostic,
 )
-from .nat_runner import NatWorkflowExecutorProtocol
 from .prompts import candidate_execution_budget, candidate_preflight_budget
 from .representations import SMOKE_ONLY_REPRESENTATIONS
 from .reproducibility import (
@@ -104,7 +104,13 @@ from .static_scan import scan_candidate_file
 from .task_packets import TaskPacketArtifactBundle
 
 RunnerNodeStatus = Literal["generated", "passed", "failed"]
-RunnerSourceKind = Literal["builtin", "template", "mutation", "opencode", "trainable"]
+RunnerSourceKind = Literal[
+    "builtin",
+    "template",
+    "mutation",
+    "agent_candidate",
+    "trainable",
+]
 
 
 class RunnerNode(BaseModel):
@@ -377,10 +383,10 @@ _NN_POLICY_SEARCH_REPRESENTATIONS = frozenset(
     {"centralized_mlp", "decentralized_mlp", "gnn_policy"}
 )
 _NN_IMPLEMENTATION_MECHANISMS = frozenset(
-    {"opencode_candidate", "trainable_module", "trained_checkpoint"}
+    {"agent_candidate", "trainable_module", "trained_checkpoint"}
 )
 _TRAINED_NN_IMPLEMENTATION_MECHANISMS = frozenset({"trainable_module", "trained_checkpoint"})
-_NN_SOURCE_KINDS = frozenset({"opencode", "trainable"})
+_NN_SOURCE_KINDS = frozenset({"agent_candidate", "trainable"})
 _TS1_RANKING_GATE_KINDS = frozenset({"ts1_search_ranking", "ts1_validation_ranking"})
 _TS1_SCENARIO = "test_structure_1"
 
@@ -1061,7 +1067,7 @@ class StubMutationEngine:
         if not smoke_representations:
             raise ValueError(
                 "default discovery runner cannot generate non-smoke TS1 candidates; "
-                "provide accepted OpenCode/trained candidate artifacts or use an "
+                "provide accepted agent-candidate/trained candidate artifacts or use an "
                 "explicit smoke representation such as action_scale_probe"
             )
         if template_idx < len(smoke_representations):
@@ -1317,7 +1323,7 @@ def run_discovery_runner(
     selector: DiversitySelector | None = None,
     mutation_engine: CandidateMutationEngine | None = None,
     evaluate_fn: EvaluateCandidateFn = run_discover_evaluate,
-    nat_executor: NatWorkflowExecutorProtocol | None = None,
+    agent_executor: AgentWorkflowExecutorProtocol | None = None,
 ) -> DiscoveryRunnerResult:
     """Run a resumable candidate loop with optional local concurrency.
 
@@ -1332,7 +1338,6 @@ def run_discovery_runner(
     """
     if max_workers <= 0:
         raise ValueError("max_workers must be positive")
-
     start = time.perf_counter()
     discovery_config = load_discovery_config(discovery_config_path)
     automation_policy = _resolve_automation_policy(
@@ -1421,7 +1426,7 @@ def run_discovery_runner(
         run_dir=output,
         selected=selected,
         journal=journal,
-        nat_executor=nat_executor,
+        agent_executor=agent_executor,
     )
     prompt_context = build_prompt_context(discovery_config, store.nodes, selected)
     runtime_sec = time.perf_counter() - start
@@ -1552,7 +1557,10 @@ def run_discovery_runner(
     _write_run_summary(summary_path, summary_payload, discovery_config=discovery_config)
     from inventory_lab.discovery.analysis import run_discover_analyze
 
-    analysis_result = run_discover_analyze(output, nat_executor=nat_executor)
+    analysis_result = run_discover_analyze(
+        output,
+        agent_executor=agent_executor,
+    )
     analysis_artifacts = {
         "analysis_summary_path": str(analysis_result.summary_path),
         "solution_database_path": str(analysis_result.solution_database.database_path),
@@ -2406,7 +2414,7 @@ def _run_agent_planning_artifacts(
     run_dir: Path,
     selected: list[RunnerNode],
     journal: DiscoveryJournal,
-    nat_executor: NatWorkflowExecutorProtocol | None,
+    agent_executor: AgentWorkflowExecutorProtocol | None,
 ) -> PlanningArtifactBundle:
     from .ideas import run_discover_suggest
     from .planning import run_discover_plan_candidates
@@ -2417,14 +2425,15 @@ def _run_agent_planning_artifacts(
         discovery_config_path,
         output=run_dir,
         idea_budget=idea_budget,
-        nat_executor=nat_executor,
+        agent_executor=agent_executor,
     )
     journal.append(
-        "nat_ideas_written",
+        "agent_ideas_written",
         {
             "idea_count": len(suggest_result.ideas),
-            "trace_path": str(suggest_result.nat_result.trace_path),
+            "trace_path": str(suggest_result.agent_result.trace_path),
             "idea_paths": [str(path) for path in suggest_result.idea_paths],
+            "agent_runtime": suggest_result.agent_result.agent_runtime,
         },
     )
     plan_result = run_discover_plan_candidates(
@@ -2433,16 +2442,16 @@ def _run_agent_planning_artifacts(
         idea_budget=idea_budget,
         candidate_budget=candidate_budget,
         combine=True,
-        nat_executor=nat_executor,
+        agent_executor=agent_executor,
     )
     journal.append(
-        "nat_selector_decision_written",
+        "agent_selector_decision_written",
         {
             "selector_decision_id": plan_result.selector_decision.selector_decision_id,
             "selected_idea_ids": plan_result.selector_decision.selected_idea_ids,
             "selected_candidate_ids": plan_result.selector_decision.selected_candidate_ids,
             "path": str(plan_result.selector_decision_path),
-            "trace_path": str(plan_result.nat_result.trace_path),
+            "trace_path": str(plan_result.agent_result.trace_path),
             "candidate_evidence_pack_path": (
                 str(plan_result.candidate_evidence_pack_path)
                 if plan_result.candidate_evidence_pack_path is not None
@@ -2457,11 +2466,12 @@ def _run_agent_planning_artifacts(
             "context_pack_artifact_id": plan_result.context_pack_artifact_id,
             "context_pack_id": plan_result.context_pack_id,
             "context_pack_hash": plan_result.context_pack_hash,
+            "agent_runtime": plan_result.agent_result.agent_runtime,
         },
     )
     if plan_result.combination_plan is not None:
         journal.append(
-            "nat_combination_plan_written",
+            "agent_combination_plan_written",
             {
                 "combination_plan_id": plan_result.combination_plan.combination_plan_id,
                 "idea_ids": plan_result.combination_plan.idea_ids,
@@ -2470,7 +2480,7 @@ def _run_agent_planning_artifacts(
         )
     if plan_result.task_packet_bundle is not None:
         journal.append(
-            "nat_task_packet_written",
+            "agent_task_packet_written",
             {
                 "task_packet_id": plan_result.task_packet_bundle.task_packet.task_packet_id,
                 "task_packet_path": str(plan_result.task_packet_bundle.task_packet_path),
@@ -3309,7 +3319,7 @@ def _next_node_for_evaluation(
         return node
 
     sequence = store.next_sequence()
-    handoff_plan = _next_accepted_opencode_handoff_plan(
+    handoff_plan = _next_accepted_agent_candidate_handoff_plan(
         discovery_config=discovery_config,
         store=store,
         sequence=sequence,
@@ -3321,7 +3331,7 @@ def _next_node_for_evaluation(
             node=node,
             batch_index=batch_plan.batch_index,
             acquisition_score=10.0,
-            reason="accepted_opencode_implementation_handoff",
+            reason="accepted_agent_candidate_implementation_handoff",
             gate_decision=batch_plan.gate_decision,
             pending_candidate=False,
             operator_plan=None,
@@ -3451,7 +3461,7 @@ def _next_node_for_evaluation(
     return node
 
 
-def _next_accepted_opencode_handoff_plan(
+def _next_accepted_agent_candidate_handoff_plan(
     *,
     discovery_config: DiscoveryConfig,
     store: CandidateStore,
@@ -3467,13 +3477,13 @@ def _next_accepted_opencode_handoff_plan(
             handoff = json.loads(handoff_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             continue
-        if not _handoff_is_accepted_opencode(handoff):
+        if not _handoff_is_accepted_agent_candidate(handoff):
             continue
         candidate_path = Path(str(handoff.get("candidate_path", "")))
         if not candidate_path.exists() or candidate_path.resolve() in consumed:
             continue
         metadata = _candidate_metadata_from_source(candidate_path)
-        if not _metadata_is_evaluable_opencode_candidate(metadata):
+        if not _metadata_is_evaluable_agent_candidate(metadata):
             continue
         if metadata.get("implementation_mechanism") not in (
             discovery_config.candidate.implementation_mechanisms
@@ -3491,7 +3501,7 @@ def _next_accepted_opencode_handoff_plan(
             sequence=sequence,
             generation=1,
             candidate_ref=str(candidate_path),
-            source_kind="opencode",
+            source_kind="agent_candidate",
             family=str(metadata.get("family", discovery_config.candidate.family)),
             representation=representation,
             policy_search_representation=policy_representation,
@@ -3502,7 +3512,7 @@ def _next_accepted_opencode_handoff_plan(
                 str(parent) for parent in lineage.get("parent_ids", []) if isinstance(parent, str)
             ],
             diversity_key=policy_representation,
-            hypothesis=str(metadata.get("hypothesis", "accepted OpenCode candidate handoff")),
+            hypothesis=str(metadata.get("hypothesis", "accepted agent candidate handoff")),
             idea_ids=tuple(
                 str(idea_id) for idea_id in metadata.get("idea_ids", []) if isinstance(idea_id, str)
             ),
@@ -3598,15 +3608,15 @@ def _next_trainable_checkpoint_handoff_plan(
     return None
 
 
-def _handoff_is_accepted_opencode(handoff: dict[str, Any]) -> bool:
-    opencode = handoff.get("opencode")
+def _handoff_is_accepted_agent_candidate(handoff: dict[str, Any]) -> bool:
+    candidate_harness = handoff.get("candidate_harness")
     review = handoff.get("review")
-    if not isinstance(opencode, dict) or not isinstance(review, dict):
+    if not isinstance(candidate_harness, dict) or not isinstance(review, dict):
         return False
-    if opencode.get("status") != "succeeded" or review.get("status") != "accepted":
+    if candidate_harness.get("status") != "succeeded" or review.get("status") != "accepted":
         return False
     for key in ("manifest_path", "run_record_path", "output_summary_path"):
-        if not _handoff_artifact_path(opencode.get(key)).exists():
+        if not _handoff_artifact_path(candidate_harness.get(key)).exists():
             return False
     return _handoff_artifact_path(review.get("review_path")).exists()
 
@@ -3615,10 +3625,10 @@ def _handoff_artifact_path(value: Any) -> Path:
     return Path(str(value)) if isinstance(value, str) and value.strip() else Path("__missing__")
 
 
-def _metadata_is_evaluable_opencode_candidate(metadata: dict[str, Any]) -> bool:
+def _metadata_is_evaluable_agent_candidate(metadata: dict[str, Any]) -> bool:
     provenance = metadata.get("implementation_provenance")
     return (
-        metadata.get("implementation_mechanism") == "opencode_candidate"
+        metadata.get("implementation_mechanism") == "agent_candidate"
         and isinstance(provenance, dict)
         and provenance.get("review_status") == "accepted"
         and bool(provenance.get("task_packet_hash"))
@@ -3827,9 +3837,9 @@ def _nn_candidate_artifact_evidence(
     )
     real_nn_source = node.source_kind in _NN_SOURCE_KINDS
     training_complete = _training_artifacts_complete(record, run_dir=run_dir)
-    opencode_complete = (
-        record.implementation_mechanism != "opencode_candidate"
-        or record.implementation_provenance is not None
+    agent_candidate_complete = _agent_candidate_provenance_artifacts_complete(
+        record,
+        run_dir=run_dir,
     )
     counts_toward_target = (
         node.status == "passed"
@@ -3842,7 +3852,7 @@ def _nn_candidate_artifact_evidence(
         and has_configured
         and has_trivial
         and training_complete
-        and opencode_complete
+        and agent_candidate_complete
     )
     if counts_toward_target:
         return _nn_artifact_evidence(
@@ -3895,7 +3905,7 @@ def _nn_candidate_artifact_evidence(
         has_configured=has_configured,
         has_trivial=has_trivial,
         training_complete=training_complete,
-        opencode_complete=opencode_complete,
+        agent_candidate_complete=agent_candidate_complete,
     )
     return _nn_artifact_evidence(
         node,
@@ -4031,7 +4041,7 @@ def _nn_progress_diagnostics(
         "score_is_not_terminal_ts1_ranking_evidence",
         "score_missing_configured_or_trivial_baseline_comparison",
         "trainable_candidate_missing_ranking_training_checkpoint_artifacts",
-        "opencode_candidate_missing_accepted_implementation_provenance",
+        "agent_candidate_missing_accepted_implementation_provenance",
     }:
         return [
             contract_diagnostic(
@@ -4078,8 +4088,8 @@ def _nn_progress_missing_field(reason: str) -> str:
         "trainable_candidate_missing_ranking_training_checkpoint_artifacts": (
             "CandidateRecord.training_artifacts"
         ),
-        "opencode_candidate_missing_accepted_implementation_provenance": (
-            "CandidateRecord.implementation_provenance"
+        "agent_candidate_missing_accepted_implementation_provenance": (
+            "CandidateRecord.implementation_provenance.candidate_harness_*"
         ),
     }
     return fields.get(reason, "NNStudyProgress.candidates[]")
@@ -4099,8 +4109,8 @@ def _nn_progress_hint(reason: str) -> str:
         "trainable_candidate_missing_ranking_training_checkpoint_artifacts": (
             "Restore training config, checkpoint, hashes, and ranking eligibility evidence."
         ),
-        "opencode_candidate_missing_accepted_implementation_provenance": (
-            "Restore accepted OpenCode implementation provenance."
+        "agent_candidate_missing_accepted_implementation_provenance": (
+            "Restore accepted agent-candidate candidate harness provenance and artifacts."
         ),
     }
     return hints.get(reason, "Repair the artifact contract before counting NN progress.")
@@ -4162,6 +4172,43 @@ def _training_artifacts_complete(record: CandidateRecord, *, run_dir: Path) -> b
     )
 
 
+def _agent_candidate_provenance_artifacts_complete(
+    record: CandidateRecord,
+    *,
+    run_dir: Path,
+) -> bool:
+    if record.implementation_mechanism != "agent_candidate":
+        return True
+    provenance = record.implementation_provenance
+    if provenance is None or provenance.review_status != "accepted":
+        return False
+    required_text = (
+        provenance.task_packet_hash,
+        provenance.prompt_hash,
+        provenance.source_diff_hash,
+        provenance.output_summary_hash,
+        provenance.accepted_rejected_reason,
+    )
+    if any(value in {None, ""} for value in required_text):
+        return False
+    required_paths = (
+        provenance.candidate_harness_manifest_path,
+        provenance.candidate_harness_run_record_path,
+        provenance.candidate_workspace_output_summary_path,
+        provenance.review_record_path,
+    )
+    resolved_paths = [_runner_artifact_path(run_dir, value) for value in required_paths]
+    if any(path is None or not path.is_file() for path in resolved_paths):
+        return False
+    output_summary_path = _runner_artifact_path(
+        run_dir,
+        provenance.candidate_workspace_output_summary_path,
+    )
+    return output_summary_path is not None and provenance.output_summary_hash == _hash_text_or_file(
+        str(output_summary_path)
+    )
+
+
 def _training_artifact_paths(record: CandidateRecord, *, run_dir: Path) -> dict[str, str]:
     keys = (
         "training_config_snapshot",
@@ -4198,7 +4245,7 @@ def _nn_non_counting_reason(
     has_configured: bool,
     has_trivial: bool,
     training_complete: bool,
-    opencode_complete: bool,
+    agent_candidate_complete: bool,
 ) -> str:
     if node.source_kind in {"builtin", "template", "mutation"}:
         return "smoke_builtin_or_runner_generated_candidate"
@@ -4218,8 +4265,8 @@ def _nn_non_counting_reason(
         return "score_missing_configured_or_trivial_baseline_comparison"
     if not training_complete:
         return "trainable_candidate_missing_ranking_training_checkpoint_artifacts"
-    if not opencode_complete:
-        return "opencode_candidate_missing_accepted_implementation_provenance"
+    if not agent_candidate_complete:
+        return "agent_candidate_missing_accepted_implementation_provenance"
     if record.family not in {"direct_policy", "trainable_policy"}:
         return "candidate_family_is_not_policy_candidate"
     return "does_not_satisfy_completed_nn_candidate_contract"

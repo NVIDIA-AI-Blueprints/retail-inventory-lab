@@ -2,14 +2,13 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 0 - Deep Agents Governance And Design Freeze
+**Current Phase:** None - all phases complete
 
-**Status:** pending
+**Status:** complete
 
-**Next Phase:** Phase 1 - Runtime-Neutral Agent Contracts
+**Next Phase:** None
 
-**Approval Gate:** Execute phases in order. Do not start a later phase until the
-current phase passes its validation commands and acceptance checks.
+**Approval Gate:** No further roadmap phase.
 
 This roadmap supersedes the completed NAT/OpenCode hot-path contract roadmap.
 Completed work from the previous plan is intentionally not retained as active
@@ -400,7 +399,7 @@ evidence for GPU-sensitive claims.
 **Goal:** Make Deep Agents the approved planned agent runtime and remove
 governance blockers before runtime behavior changes.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 
@@ -486,7 +485,7 @@ git diff --check -- docs/agent_governance.md docs/agent_roles_and_routing.md doc
 **Goal:** Introduce generic agent runtime contracts and public compatibility
 names while preserving existing NAT/OpenCode behavior.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 
@@ -573,7 +572,7 @@ git diff --check -- src/inventory_lab/config/discovery.py src/inventory_lab/disc
 deny-by-default permissions, backend routes, typed tools, and local trace
 artifacts.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 
@@ -691,7 +690,7 @@ git diff --check -- pyproject.toml uv.lock langgraph.json configs/discovery/deep
 **Goal:** Replace low-risk NAT suggest and analyze workflows with Deep Agents
 while producing the same typed artifacts and preserving fail-closed validation.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 
@@ -721,9 +720,11 @@ while producing the same typed artifacts and preserving fail-closed validation.
 - `configs/discovery/baseline.yaml`
 - `configs/discovery/deep_agents/suggest.yaml`
 - `configs/discovery/deep_agents/analyze.yaml`
+- `configs/discovery/deep_agents/discovery_loop.yaml`
 - `src/inventory_lab/discovery/agent_runtime.py`
 - `src/inventory_lab/discovery/deep_agents_runner.py`
 - `src/inventory_lab/discovery/deep_agents_tools.py`
+- `src/inventory_lab/discovery/ideas.py`
 - `src/inventory_lab/discovery/planning.py`
 - `src/inventory_lab/discovery/analysis.py`
 - `src/inventory_lab/discovery/runner.py`
@@ -762,8 +763,8 @@ while producing the same typed artifacts and preserving fail-closed validation.
 ```bash
 uv run python scripts/check_discovery_docs.py
 uv run python -m pytest tests/regression/test_discovery_deep_agents_config.py tests/regression/test_discovery_agent_suggest.py tests/regression/test_discovery_ideas_selector.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_contract_check.py tests/smoke/test_cli.py -q
-uv run python -m ruff check src/inventory_lab/discovery/agent_runtime.py src/inventory_lab/discovery/deep_agents_runner.py src/inventory_lab/discovery/deep_agents_tools.py src/inventory_lab/discovery/planning.py src/inventory_lab/discovery/analysis.py src/inventory_lab/discovery/runner.py src/inventory_lab/discovery/contract_check.py src/inventory_lab/run.py src/inventory_lab/cli.py tests/regression/test_discovery_deep_agents_config.py tests/regression/test_discovery_agent_suggest.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_contract_check.py tests/smoke/test_cli.py
-git diff --check -- configs/discovery/baseline.yaml configs/discovery/deep_agents/suggest.yaml configs/discovery/deep_agents/analyze.yaml src/inventory_lab/discovery/agent_runtime.py src/inventory_lab/discovery/deep_agents_runner.py src/inventory_lab/discovery/deep_agents_tools.py src/inventory_lab/discovery/planning.py src/inventory_lab/discovery/analysis.py src/inventory_lab/discovery/runner.py src/inventory_lab/discovery/contract_check.py src/inventory_lab/run.py src/inventory_lab/cli.py tests/regression/test_discovery_deep_agents_config.py tests/regression/test_discovery_agent_suggest.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_contract_check.py tests/smoke/test_cli.py implementation-notes.html PLAN.md
+uv run python -m ruff check src/inventory_lab/discovery/agent_runtime.py src/inventory_lab/discovery/deep_agents_runner.py src/inventory_lab/discovery/deep_agents_tools.py src/inventory_lab/discovery/ideas.py src/inventory_lab/discovery/planning.py src/inventory_lab/discovery/analysis.py src/inventory_lab/discovery/runner.py src/inventory_lab/discovery/contract_check.py src/inventory_lab/run.py src/inventory_lab/cli.py tests/regression/test_discovery_deep_agents_config.py tests/regression/test_discovery_agent_suggest.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_contract_check.py tests/smoke/test_cli.py
+git diff --check -- configs/discovery/baseline.yaml configs/discovery/deep_agents/suggest.yaml configs/discovery/deep_agents/analyze.yaml configs/discovery/deep_agents/discovery_loop.yaml src/inventory_lab/discovery/agent_runtime.py src/inventory_lab/discovery/deep_agents_runner.py src/inventory_lab/discovery/deep_agents_tools.py src/inventory_lab/discovery/ideas.py src/inventory_lab/discovery/planning.py src/inventory_lab/discovery/analysis.py src/inventory_lab/discovery/runner.py src/inventory_lab/discovery/contract_check.py src/inventory_lab/run.py src/inventory_lab/cli.py tests/regression/test_discovery_deep_agents_config.py tests/regression/test_discovery_agent_suggest.py tests/regression/test_discovery_analysis.py tests/regression/test_discovery_contract_check.py tests/smoke/test_cli.py implementation-notes.html PLAN.md
 ```
 
 **Acceptance checks:**
@@ -782,7 +783,7 @@ git diff --check -- configs/discovery/baseline.yaml configs/discovery/deep_agent
 **Goal:** Replace NAT selector, prompt, and task-packet workflows with Deep
 Agents while preserving candidate-visible contracts and artifact hashes.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 
@@ -875,7 +876,7 @@ git diff --check -- configs/discovery/baseline.yaml configs/discovery/deep_agent
 **Goal:** Move live candidate workspace ownership from OpenCode-named helpers
 to a runtime-neutral contract while preserving legacy OpenCode behavior.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 
@@ -984,7 +985,7 @@ git diff --check -- src/inventory_lab/discovery/candidate_workspace_contract.py 
 **Goal:** Replace OpenCode candidate coding with a Deep Agents candidate harness
 that matches or exceeds the current isolation and validation behavior.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 
@@ -1086,7 +1087,7 @@ git diff --check -- src/inventory_lab/discovery/deep_agents_candidate_harness.py
 runtime-neutral candidate harness artifacts without NAT/OpenCode production
 semantics.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 
@@ -1186,7 +1187,7 @@ git diff --check -- configs/discovery/baseline.yaml configs/discovery/deep_agent
 **Goal:** Remove NAT/OpenCode production requirements from user-facing
 commands, Researcher UI preflights, operator runbooks, and live smoke scripts.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 
@@ -1306,7 +1307,7 @@ and smoke surfaces are migrated (Phase 8) so docs describe the final command and
 runtime surfaces, and before legacy removal (Phase 10) so closeout checks run
 against finalized docs.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 
@@ -1425,7 +1426,7 @@ git diff --check -- README.md docs/agent_governance.md docs/agent_roles_and_rout
 **Goal:** Delete NAT and OpenCode production dependencies, isolate historical
 readers, and prove the active environment is Deep Agents-backed.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 

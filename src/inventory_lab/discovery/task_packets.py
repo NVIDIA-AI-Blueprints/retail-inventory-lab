@@ -19,11 +19,13 @@ from typing import Any
 from inventory_lab.config.discovery import DiscoveryConfig, DiscoveryContextBudgetConfig
 
 from .artifacts import DiscoveryArtifactStore, read_json_artifact
-from .constants import (
-    OPENCODE_REQUIRED_CODING_PROFILE,
+from .candidate_workspace_contract import (
     candidate_artifact_output_dir,
-    forbidden_mutation_surfaces,
     task_packet_expected_outputs,
+)
+from .constants import (
+    RUNTIME_NEUTRAL_CODING_PROFILE,
+    forbidden_mutation_surfaces,
 )
 from .context_pack import assert_context_pack_redacted, validate_context_pack_hash
 from .evaluator import load_discovery_config, load_seed_bundle
@@ -63,6 +65,30 @@ class TaskPacketArtifactBundle:
     prompt_metadata_path: Path
 
 
+@dataclass(frozen=True)
+class PromptArtifactBundle:
+    """Paths and model written for one coding prompt artifact."""
+
+    prompt_id: str
+    prompt_hash: str
+    prompt_path: Path
+    prompt_metadata_path: Path
+
+
+@dataclass(frozen=True)
+class _TaskPacketBuildContext:
+    discovery_config: DiscoveryConfig
+    hidden_seed_ids: list[int]
+    store: DiscoveryArtifactStore
+    decision: SelectorDecision
+    selected_ideas: list[IdeaRecord]
+    baseline_pack: BaselineEvidencePack | None
+    baseline_pack_path: Path | None
+    input_artifact_hashes: dict[str, str]
+    context_pack_ref: dict[str, Any]
+    context_pack_budget_report: dict[str, Any]
+
+
 _CONTEXT_PACK_ARTIFACT_ID = Path("context") / "context_pack.json"
 _DEFAULT_TASK_PACKET_BUDGET = DiscoveryContextBudgetConfig(
     max_items=16,
@@ -80,83 +106,49 @@ def write_task_packet_for_selector_decision(
     ideas: Sequence[IdeaRecord] | None = None,
     baseline_pack_path: Path | None = None,
     created_at: str | None = None,
-    coding_agent_profile: str | None = OPENCODE_REQUIRED_CODING_PROFILE,
+    coding_agent_profile: str | None = RUNTIME_NEUTRAL_CODING_PROFILE,
 ) -> TaskPacketArtifactBundle:
     """Write one prompt and ``CodingTaskPacket`` for a selector decision."""
-    discovery_config = load_discovery_config(discovery_config_path)
-    hidden_seed_ids = load_seed_bundle(discovery_config.seeds.promotion).seed_ids
-    store = DiscoveryArtifactStore(run_dir)
-    decision = selector_decision or _require_latest_selector_decision(run_dir)
-    if ideas is not None:
-        available_ideas = list(ideas)
-    else:
-        available_ideas = (
-            IdeaCatalog(run_dir)
-            .records_for_ids(
-                decision.selected_idea_ids,
-                max_items=max(1, len(decision.selected_idea_ids)),
-                budget=discovery_config.context_budgets.get("idea_catalog"),
-            )
-            .ideas
-        )
-    selected_ideas = _selected_ideas_for_decision(available_ideas, decision)
-    _validate_candidate_local_boundary(
-        selected_ideas,
-        allowed_mutation_surface=discovery_config.candidate.mutation_scope,
-    )
-
-    resolved_baseline_path = _resolve_baseline_pack_path(run_dir, baseline_pack_path)
-    baseline_pack = (
-        read_json_artifact(resolved_baseline_path, BaselineEvidencePack)
-        if resolved_baseline_path is not None and resolved_baseline_path.exists()
-        else None
-    )
-    context_pack_ref, context_pack_budget_report = _context_pack_reference_for_task(
-        run_dir,
-        selected_ideas=selected_ideas,
-        selector_decision=decision,
-        hidden_seed_ids=hidden_seed_ids,
-    )
-    input_artifact_hashes = _input_artifact_hashes(
+    context = _task_packet_build_context(
+        discovery_config_path,
         run_dir=run_dir,
-        selected_ideas=selected_ideas,
-        selector_decision=decision,
-        baseline_pack_path=resolved_baseline_path,
-        context_pack_ref=context_pack_ref,
+        selector_decision=selector_decision,
+        ideas=ideas,
+        baseline_pack_path=baseline_pack_path,
     )
     prompt = build_coding_prompt_artifact(
-        discovery_config,
-        ideas=selected_ideas,
-        selector_decision=decision,
-        baseline_pack=baseline_pack,
-        baseline_pack_path=resolved_baseline_path,
-        input_artifact_hashes=input_artifact_hashes,
-        context_pack_ref=context_pack_ref,
-        context_pack_budget_report=context_pack_budget_report,
+        context.discovery_config,
+        ideas=context.selected_ideas,
+        selector_decision=context.decision,
+        baseline_pack=context.baseline_pack,
+        baseline_pack_path=context.baseline_pack_path,
+        input_artifact_hashes=context.input_artifact_hashes,
+        context_pack_ref=context.context_pack_ref,
+        context_pack_budget_report=context.context_pack_budget_report,
     )
     prompt_path, prompt_metadata_path = write_prompt_artifacts(
-        store,
+        context.store,
         prompt,
-        hidden_seed_ids=hidden_seed_ids,
+        hidden_seed_ids=context.hidden_seed_ids,
     )
 
     task_packet = build_coding_task_packet(
-        discovery_config,
-        ideas=selected_ideas,
-        selector_decision=decision,
-        baseline_pack=baseline_pack,
+        context.discovery_config,
+        ideas=context.selected_ideas,
+        selector_decision=context.decision,
+        baseline_pack=context.baseline_pack,
         prompt_id=prompt.prompt_id,
         prompt_hash=prompt.prompt_hash,
-        input_artifact_hashes=input_artifact_hashes,
-        context_pack_ref=context_pack_ref,
-        context_pack_budget_report=context_pack_budget_report,
+        input_artifact_hashes=context.input_artifact_hashes,
+        context_pack_ref=context.context_pack_ref,
+        context_pack_budget_report=context.context_pack_budget_report,
         created_at=created_at,
         coding_agent_profile=coding_agent_profile,
     )
-    task_packet_path = store.write_json(
+    task_packet_path = context.store.write_json(
         Path("task_packets") / f"{task_packet.task_packet_id}.json",
         task_packet,
-        hidden_seed_ids=hidden_seed_ids,
+        hidden_seed_ids=context.hidden_seed_ids,
         scan_for_seed_leaks=True,
     )
     return TaskPacketArtifactBundle(
@@ -165,6 +157,95 @@ def write_task_packet_for_selector_decision(
         prompt_path=prompt_path,
         prompt_metadata_path=prompt_metadata_path,
     )
+
+
+def write_prompt_for_selector_decision(
+    discovery_config_path: Path,
+    *,
+    run_dir: Path,
+    selector_decision: SelectorDecision | None = None,
+    ideas: Sequence[IdeaRecord] | None = None,
+    baseline_pack_path: Path | None = None,
+) -> PromptArtifactBundle:
+    """Write one prompt artifact without writing the downstream task packet."""
+    context = _task_packet_build_context(
+        discovery_config_path,
+        run_dir=run_dir,
+        selector_decision=selector_decision,
+        ideas=ideas,
+        baseline_pack_path=baseline_pack_path,
+    )
+    prompt = build_coding_prompt_artifact(
+        context.discovery_config,
+        ideas=context.selected_ideas,
+        selector_decision=context.decision,
+        baseline_pack=context.baseline_pack,
+        baseline_pack_path=context.baseline_pack_path,
+        input_artifact_hashes=context.input_artifact_hashes,
+        context_pack_ref=context.context_pack_ref,
+        context_pack_budget_report=context.context_pack_budget_report,
+    )
+    prompt_path, prompt_metadata_path = write_prompt_artifacts(
+        context.store,
+        prompt,
+        hidden_seed_ids=context.hidden_seed_ids,
+    )
+    return PromptArtifactBundle(
+        prompt_id=prompt.prompt_id,
+        prompt_hash=prompt.prompt_hash,
+        prompt_path=prompt_path,
+        prompt_metadata_path=prompt_metadata_path,
+    )
+
+
+def write_task_packet_for_existing_prompt(
+    discovery_config_path: Path,
+    *,
+    run_dir: Path,
+    prompt_id: str,
+    prompt_hash: str,
+    selector_decision: SelectorDecision | None = None,
+    ideas: Sequence[IdeaRecord] | None = None,
+    baseline_pack_path: Path | None = None,
+    created_at: str | None = None,
+    coding_agent_profile: str | None = RUNTIME_NEUTRAL_CODING_PROFILE,
+) -> tuple[CodingTaskPacket, Path]:
+    """Write one task packet after the prompt artifact has been materialized."""
+    if not prompt_id.strip() or not prompt_hash.strip():
+        raise ValueError("prompt_id and prompt_hash must be provided")
+    context = _task_packet_build_context(
+        discovery_config_path,
+        run_dir=run_dir,
+        selector_decision=selector_decision,
+        ideas=ideas,
+        baseline_pack_path=baseline_pack_path,
+    )
+    prompt_metadata_path = run_dir / "prompts" / f"{prompt_id}.json"
+    if not prompt_metadata_path.exists():
+        raise ValueError(f"prompt metadata artifact is missing: {prompt_metadata_path}")
+    prompt_metadata = json.loads(prompt_metadata_path.read_text(encoding="utf-8"))
+    if prompt_metadata.get("prompt_hash") != prompt_hash:
+        raise ValueError("prompt metadata hash does not match task-packet input")
+    task_packet = build_coding_task_packet(
+        context.discovery_config,
+        ideas=context.selected_ideas,
+        selector_decision=context.decision,
+        baseline_pack=context.baseline_pack,
+        prompt_id=prompt_id,
+        prompt_hash=prompt_hash,
+        input_artifact_hashes=context.input_artifact_hashes,
+        context_pack_ref=context.context_pack_ref,
+        context_pack_budget_report=context.context_pack_budget_report,
+        created_at=created_at,
+        coding_agent_profile=coding_agent_profile,
+    )
+    task_packet_path = context.store.write_json(
+        Path("task_packets") / f"{task_packet.task_packet_id}.json",
+        task_packet,
+        hidden_seed_ids=context.hidden_seed_ids,
+        scan_for_seed_leaks=True,
+    )
+    return task_packet, task_packet_path
 
 
 def build_coding_task_packet(
@@ -179,7 +260,7 @@ def build_coding_task_packet(
     context_pack_ref: Mapping[str, Any] | None = None,
     context_pack_budget_report: Mapping[str, Any] | None = None,
     created_at: str | None = None,
-    coding_agent_profile: str | None = OPENCODE_REQUIRED_CODING_PROFILE,
+    coding_agent_profile: str | None = RUNTIME_NEUTRAL_CODING_PROFILE,
 ) -> CodingTaskPacket:
     """Build one validated ``CodingTaskPacket`` from seed-redacted inputs."""
     if not ideas:
@@ -237,7 +318,7 @@ def build_coding_task_packet(
         "contract_refs": contract_refs,
         "budget_report": {},
         "human_approval_id": None,
-        "coding_agent_profile": coding_agent_profile,
+        "coding_agent_profile": coding_agent_profile or RUNTIME_NEUTRAL_CODING_PROFILE,
         "repair_context": _repair_context(selector_decision),
         "ablation_plan_id": _ablation_plan_id(selector_decision),
         "combination_parent_ids": _combination_parent_ids(selector_decision),
@@ -247,6 +328,68 @@ def build_coding_task_packet(
         budget=discovery_config.context_budgets.get("task_packet", _DEFAULT_TASK_PACKET_BUDGET),
     )
     return CodingTaskPacket.model_validate(payload)
+
+
+def _task_packet_build_context(
+    discovery_config_path: Path,
+    *,
+    run_dir: Path,
+    selector_decision: SelectorDecision | None,
+    ideas: Sequence[IdeaRecord] | None,
+    baseline_pack_path: Path | None,
+) -> _TaskPacketBuildContext:
+    discovery_config = load_discovery_config(discovery_config_path)
+    hidden_seed_ids = load_seed_bundle(discovery_config.seeds.promotion).seed_ids
+    store = DiscoveryArtifactStore(run_dir)
+    decision = selector_decision or _require_latest_selector_decision(run_dir)
+    if ideas is not None:
+        available_ideas = list(ideas)
+    else:
+        available_ideas = (
+            IdeaCatalog(run_dir)
+            .records_for_ids(
+                decision.selected_idea_ids,
+                max_items=max(1, len(decision.selected_idea_ids)),
+                budget=discovery_config.context_budgets.get("idea_catalog"),
+            )
+            .ideas
+        )
+    selected_ideas = _selected_ideas_for_decision(available_ideas, decision)
+    _validate_candidate_local_boundary(
+        selected_ideas,
+        allowed_mutation_surface=discovery_config.candidate.mutation_scope,
+    )
+    resolved_baseline_path = _resolve_baseline_pack_path(run_dir, baseline_pack_path)
+    baseline_pack = (
+        read_json_artifact(resolved_baseline_path, BaselineEvidencePack)
+        if resolved_baseline_path is not None and resolved_baseline_path.exists()
+        else None
+    )
+    context_pack_ref, context_pack_budget_report = _context_pack_reference_for_task(
+        run_dir,
+        selected_ideas=selected_ideas,
+        selector_decision=decision,
+        hidden_seed_ids=hidden_seed_ids,
+    )
+    input_artifact_hashes = _input_artifact_hashes(
+        run_dir=run_dir,
+        selected_ideas=selected_ideas,
+        selector_decision=decision,
+        baseline_pack_path=resolved_baseline_path,
+        context_pack_ref=context_pack_ref,
+    )
+    return _TaskPacketBuildContext(
+        discovery_config=discovery_config,
+        hidden_seed_ids=hidden_seed_ids,
+        store=store,
+        decision=decision,
+        selected_ideas=selected_ideas,
+        baseline_pack=baseline_pack,
+        baseline_pack_path=resolved_baseline_path,
+        input_artifact_hashes=input_artifact_hashes,
+        context_pack_ref=context_pack_ref,
+        context_pack_budget_report=context_pack_budget_report,
+    )
 
 
 def _require_latest_selector_decision(run_dir: Path) -> SelectorDecision:
@@ -511,7 +654,7 @@ def _review_gate_requirements() -> dict[str, Any]:
         "no_evaluator_loopholes": True,
         "no_hidden_seed_access": True,
         "no_hidden_cpu_sync": True,
-        "side_effect_boundary": "opencode_workspace_allowlist_then_harness_copy",
+        "side_effect_boundary": "candidate_workspace_allowlist_then_harness_copy",
         "simulation_requires_accepted_review": True,
     }
 
@@ -557,8 +700,11 @@ def _combination_parent_ids(selector_decision: SelectorDecision) -> list[str]:
 
 
 __all__ = [
+    "PromptArtifactBundle",
     "TaskPacketArtifactBundle",
     "TaskPacketBoundaryError",
     "build_coding_task_packet",
+    "write_prompt_for_selector_decision",
+    "write_task_packet_for_existing_prompt",
     "write_task_packet_for_selector_decision",
 ]
