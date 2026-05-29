@@ -9,7 +9,7 @@ llms:
     endpoint_class: openai_compatible
     endpoint_url: https://inference-api.nvidia.com/v1
     credential_env: inf_key
-    timeout_sec: 120
+    timeout_sec: 240
     retries: 1
     structured_output: json_schema
     provider_package: langchain-openai
@@ -55,6 +55,7 @@ fail_closed: true
 general:
   candidate_workspace_boundary: controlled_deep_agents_workspace
   candidate_coding_tools: built_in_filesystem_only
+  candidate_coding_timeout_sec: 480
   custom_tools_exposed_to_candidate: []
   virtual_workspace_backend: state
   export_after_validation_only: true

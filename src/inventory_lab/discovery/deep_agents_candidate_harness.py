@@ -9,14 +9,19 @@ promotion evidence.
 from __future__ import annotations
 
 import ast
+import contextlib
 import hashlib
 import json
+import math
 import os
 import pprint
-from collections.abc import Iterable, Mapping, Sequence
+import signal
+import threading
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from types import FrameType
 from typing import Any, get_args
 
 from pydantic import ValidationError
@@ -257,19 +262,17 @@ def run_deep_agents_candidate_harness(
             credential_values=credential_values,
         )
         before_tree = _snapshot_source_tree(root, excluded_roots=(resolved_run_dir,))
-        run_result = candidate_runner.run(
-            DeepAgentsCandidateRunRequest(
-                workflow_config_path=config.workflow_config_path,
-                virtual_input_files=virtual_inputs,
-                user_message=DEEP_AGENTS_CANDIDATE_RUN_MESSAGE,
-                hidden_seed_ids=hidden,
-                timeout_sec=task_packet.candidate_metadata_template.get("budgets", {}).get(
-                    "timeout_sec",
-                    manifest.timeout_sec,
-                ),
-                max_file_bytes=config.output_limits.max_file_bytes,
+        with _candidate_harness_time_limit(manifest.timeout_sec):
+            run_result = candidate_runner.run(
+                DeepAgentsCandidateRunRequest(
+                    workflow_config_path=config.workflow_config_path,
+                    virtual_input_files=virtual_inputs,
+                    user_message=DEEP_AGENTS_CANDIDATE_RUN_MESSAGE,
+                    hidden_seed_ids=hidden,
+                    timeout_sec=manifest.timeout_sec,
+                    max_file_bytes=config.output_limits.max_file_bytes,
+                )
             )
-        )
         after_tree = _snapshot_source_tree(root, excluded_roots=(resolved_run_dir,))
         _assert_source_tree_unchanged(before_tree, after_tree)
         _validate_runner_boundary(run_result)
@@ -393,22 +396,23 @@ def run_deep_agents_candidate_harness(
             session_text="",
         )
     except Exception as exc:
-        reason = f"Deep Agents candidate runner failed: {type(exc).__name__}: {exc}"
+        status, category, reason, timeout_exceeded = _candidate_runner_failure_fields(exc)
         run_record = _run_record(
             manifest=manifest,
             started_at=started_at,
-            status="failed",
+            status=status,
             redaction_status="passed",
             output_summary=None,
-            failure_category="import_failed",
+            failure_category=category,
             failure_reason=reason,
             contract_diagnostics=_candidate_harness_failure_diagnostics(
-                category="import_failed",
+                category=category,
                 reason=reason,
                 manifest=manifest,
             ),
             run_result=run_result,
             session_text="",
+            timeout_exceeded=timeout_exceeded,
         )
 
     run_record_path = _write_run_record(
@@ -443,10 +447,14 @@ def deep_agents_candidate_command_template_hash(
 ) -> str:
     """Hash the Deep Agents candidate-coding runtime template."""
     resolved = config or DeepAgentsCandidateHarnessConfig()
+    from .deep_agents_graphs import load_deep_agents_workflow_config
+
+    workflow = load_deep_agents_workflow_config(resolved.workflow_config_path)
     payload = {
         "runtime": "deep_agents",
         "workflow_config_path": resolved.workflow_config_path.as_posix(),
         "coding_agent_profile": resolved.coding_agent_profile,
+        "candidate_coding_timeout_sec": _candidate_coding_timeout_sec(workflow),
         "workspace_backend": "state",
         "filesystem_tool_access": "built_in_filesystem_only",
         "custom_tools": [],
@@ -505,9 +513,7 @@ def _manifest(
         workspace_path=str(
             run_dir / "deep_agents" / "virtual_workspaces" / task_packet.task_packet_id
         ),
-        timeout_sec=int(
-            task_packet.candidate_metadata_template.get("budgets", {}).get("timeout_sec", 120)
-        ),
+        timeout_sec=_candidate_coding_timeout_sec(workflow),
         command_template_hash=deep_agents_candidate_command_template_hash(config),
         redaction_status="not_scanned",
         required_outputs=candidate_workspace_required_outputs(),
@@ -525,6 +531,81 @@ def _manifest(
         virtual_workspace=True,
         filesystem_tool_access="built_in_filesystem_only",
     )
+
+
+def _candidate_coding_timeout_sec(workflow: Any) -> int:
+    """Return the workflow-owned wall-clock timeout for candidate coding."""
+    if RUNTIME_NEUTRAL_CODING_PROFILE not in workflow.llms:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=(
+                "Deep Agents candidate workflow must declare "
+                f"{RUNTIME_NEUTRAL_CODING_PROFILE} model profile"
+            ),
+        )
+    profile = workflow.llms[RUNTIME_NEUTRAL_CODING_PROFILE]
+    per_request_timeout_sec = max(1, math.ceil(float(profile.timeout_sec)))
+    attempt_count = int(profile.retries) + 1
+    minimum_total_sec = per_request_timeout_sec * attempt_count
+    configured = workflow.general.get("candidate_coding_timeout_sec")
+    if configured is None:
+        return minimum_total_sec
+    if isinstance(configured, bool):
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason="candidate_coding_timeout_sec must be a positive integer",
+        )
+    try:
+        value = int(configured)
+    except (TypeError, ValueError) as exc:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason="candidate_coding_timeout_sec must be a positive integer",
+        ) from exc
+    if value <= 0:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason="candidate_coding_timeout_sec must be positive",
+        )
+    if value < minimum_total_sec:
+        raise DeepAgentsCandidateHarnessError(
+            category="static_check_failed",
+            reason=(
+                "candidate_coding_timeout_sec must cover the configured model "
+                "timeout and retry budget: "
+                f"{value}s < {minimum_total_sec}s"
+            ),
+        )
+    return value
+
+
+@contextlib.contextmanager
+def _candidate_harness_time_limit(timeout_sec: int) -> Iterator[None]:
+    """Bound the live candidate-coding runner by the manifest timeout."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def _handle_timeout(_signum: int, _frame: FrameType | None) -> None:
+        raise DeepAgentsCandidateHarnessError(
+            category="timeout",
+            reason=(
+                "Deep Agents candidate coding exceeded configured "
+                f"candidate_coding_timeout_sec={timeout_sec}s"
+            ),
+            status="timeout",
+            timeout_exceeded=True,
+        )
+
+    previous_handler = signal.signal(signal.SIGALRM, _handle_timeout)
+    previous_timer = signal.setitimer(signal.ITIMER_REAL, timeout_sec)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous_handler)
+        if previous_timer[0] > 0:
+            signal.setitimer(signal.ITIMER_REAL, previous_timer[0], previous_timer[1])
 
 
 def _validate_task_contracts(
@@ -1313,17 +1394,45 @@ def _run_record(
     )
 
 
+def _candidate_runner_failure_fields(
+    exc: Exception,
+) -> tuple[CandidateHarnessRunStatus, FailureCategory, str, bool]:
+    if _is_candidate_runner_timeout(exc):
+        return (
+            "timeout",
+            "timeout",
+            f"Deep Agents candidate runner timed out: {type(exc).__name__}: {exc}",
+            True,
+        )
+    return (
+        "failed",
+        "import_failed",
+        f"Deep Agents candidate runner failed: {type(exc).__name__}: {exc}",
+        False,
+    )
+
+
+def _is_candidate_runner_timeout(exc: Exception) -> bool:
+    text = f"{type(exc).__name__}: {exc}".lower()
+    return any(
+        marker in text
+        for marker in (
+            "timeout",
+            "timed out",
+            "readtimeouterror",
+            "connecttimeouterror",
+            "apitimesouterror",
+        )
+    )
+
+
 def _candidate_harness_failure_diagnostics(
     *,
     category: FailureCategory,
     reason: str,
     manifest: CandidateHarnessManifest,
 ) -> list[ContractDiagnostic]:
-    impact = (
-        "blocked_environment"
-        if _is_deep_agents_environment_reason(reason)
-        else "blocked_artifact_contract"
-    )
+    impact = _candidate_harness_failure_impact(category, reason)
     return [
         contract_diagnostic(
             code=f"CANDIDATE_HARNESS_{str(category).upper()}",
@@ -1338,6 +1447,14 @@ def _candidate_harness_failure_diagnostics(
             redacted_remediation_hint=_candidate_harness_failure_hint(reason, impact),
         )
     ]
+
+
+def _candidate_harness_failure_impact(category: FailureCategory, reason: str) -> str:
+    if category == "timeout":
+        return "blocked_environment"
+    if _is_deep_agents_environment_reason(reason):
+        return "blocked_environment"
+    return "blocked_artifact_contract"
 
 
 def _is_deep_agents_environment_reason(reason: str) -> bool:
@@ -1355,6 +1472,14 @@ def _is_deep_agents_environment_reason(reason: str) -> bool:
             "deep agents runtime",
             "modulenotfounderror",
             "importerror",
+            "apitimesouterror",
+            "request timed out",
+            "readtimeout",
+            "connecttimeout",
+            "connection error",
+            "service unavailable",
+            "rate limit",
+            "too many requests",
         )
     )
 
@@ -1365,12 +1490,19 @@ def _candidate_harness_failure_field(reason: str) -> str:
         return "candidate_workspace_required_outputs"
     if "metadata is not valid json" in normalized or "candidate metadata" in normalized:
         return CANDIDATE_METADATA_PATH
+    if "timeout" in normalized or "timed out" in normalized:
+        return "candidate_harness_runtime.timeout_sec"
     if "credential" in normalized:
         return "deep_agents.llms[].credential_env"
     return "candidate_harness_run_record.failure_reason"
 
 
 def _candidate_harness_failure_hint(reason: str, impact: str) -> str:
+    if "timeout" in reason.lower() or "timed out" in reason.lower():
+        return (
+            "Retry when the configured model provider is available, or adjust the "
+            "Deep Agents candidate_coding_timeout_sec and model timeout profile together."
+        )
     if impact == "blocked_environment":
         return (
             "Provide the missing Deep Agents runtime or model credential without printing values."

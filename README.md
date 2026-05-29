@@ -271,8 +271,8 @@ not credential values.
 
 | Agent | Default model | Role |
 | --- | --- | --- |
-| Baseline Steward | `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` in the full loop; standalone suggestion uses `nvidia/nvidia/nemotron-3-super-v3` | Reads baseline and discovery artifacts, produces seed-redacted context, and keeps hidden promotion details out of prompts. |
-| Hypothesis Agent | `nvidia/nvidia/nemotron-3-super-v3` | Proposes seed-redacted `IdeaRecord` artifacts; it does not patch code or change simulator semantics. |
+| Baseline Steward | `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` in the full loop; standalone suggestion uses `openai/openai/gpt-5.5` through JSON schema | Reads baseline and discovery artifacts, produces seed-redacted context, and keeps hidden promotion details out of prompts. |
+| Hypothesis Agent | `openai/openai/gpt-5.5` for standalone suggestion; `nvidia/nvidia/nemotron-3-super-v3` in the full loop | Proposes seed-redacted `IdeaRecord` artifacts; it does not patch code or change simulator semantics. |
 | Selector Agent | `nvidia/nvidia/nemotron-3-super-v3` | Chooses candidate plans from ideas, score summaries, diversity, near misses, and failure context. |
 | Prompt Agent | `nvidia/nvidia/nemotron-3-super-v3` | Writes versioned, seed-redacted prompt artifacts from approved artifact IDs. |
 | Coding Task Packet Agent | `nvidia/nvidia/nemotron-3-super-v3` | Converts selected ideas and prompts into `CodingTaskPacket` artifacts for candidate-local implementation. |

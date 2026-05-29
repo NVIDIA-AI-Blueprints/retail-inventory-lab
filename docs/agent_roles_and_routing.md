@@ -130,7 +130,9 @@ score policies, or merge promotion packages.
 - **Outputs.** `idea_record` JSON under `ideas/`, a live-index entry in
   `ideas/index.jsonl`, and `AgentTraceRecord`.
 - **Tools.** `write_idea_record`.
-- **Model.** `super`.
+- **Model.** Standalone `discover-suggest` uses `openai/openai/gpt-5.5`
+  through the `openai_compatible` JSON-schema profile; `discover-run` planning
+  continues to bind the role through the `super` profile.
 - **Triggered by.** `discover-suggest`
   (`configs/discovery/deep_agents/suggest.yaml`) and the planning step of
   `discover-run` (`configs/discovery/deep_agents/discovery_loop.yaml`).
@@ -191,7 +193,11 @@ score policies, or merge promotion packages.
   commands, edits source outside the controlled workspace, or writes native
   fallback candidates.
 - **Model.** `candidate_implementation_agent`, currently routed to
-  `openai/openai/gpt-5.5` by `configs/discovery/deep_agents/base_models.yaml`.
+  `openai/openai/gpt-5.5` by
+  `configs/discovery/deep_agents/implement_candidate.yaml`. The candidate
+  coding wall-clock budget is workflow-owned via
+  `general.candidate_coding_timeout_sec`; evaluator candidate execution
+  budgets remain separate and continue to govern review/evaluation work only.
 - **Triggered by.** `discover-implement-candidate`
   (`configs/discovery/deep_agents/implement_candidate.yaml`).
 
@@ -291,7 +297,8 @@ Default production profiles:
 
 | Profile name | Current model | Endpoint class | Used by |
 | --- | --- | --- | --- |
-| `super` | `nvidia/nvidia/nemotron-3-super-v3` | `nvidia_inference_api` | Hypothesis Agent, Selector Agent, Prompt Agent, Coding Task Packet Agent, Analysis Agent, Promotion Drafter, suggest-workflow Baseline Steward |
+| `super` | `nvidia/nvidia/nemotron-3-super-v3` | `nvidia_inference_api` | Hypothesis Agent in `discover-run`, Selector Agent, Prompt Agent, Coding Task Packet Agent, Analysis Agent, Promotion Drafter |
+| `suggest:hypothesis_agent` | `openai/openai/gpt-5.5` | `openai_compatible` | Standalone `discover-suggest` Baseline Steward and Hypothesis Agent JSON idea generation |
 | `nano` | `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` | `nvidia_inference_api` | Baseline Steward for loop/analyze/promote, Evaluation Orchestrator |
 | `candidate_implementation_agent` | `openai/openai/gpt-5.5` | `openai_compatible` | Candidate Implementation Agent through `DeepAgentsCandidateHarness` |
 | `review_agent` | `openai/openai/gpt-5.5` | `openai_compatible` | Code Review Agent |

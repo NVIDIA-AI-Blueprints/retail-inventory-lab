@@ -19,12 +19,18 @@ from .candidate_workspace_contract import (
     evaluation_plan_requires_runtime_hot_path_contract,
     missing_candidate_workspace_prompt_contract_tokens,
 )
+from .credentials import (
+    DEFAULT_MODEL_CREDENTIAL_ENV_FILE,
+    model_credential_env_names_from_workflow,
+    scoped_model_credentials_from_env_file,
+)
 from .deep_agents_candidate_harness import (
     DEFAULT_DEEP_AGENTS_CANDIDATE_WORKFLOW_CONFIG,
     CandidateHarnessResult,
     DeepAgentsCandidateHarnessConfig,
     run_deep_agents_candidate_harness,
 )
+from .deep_agents_graphs import load_deep_agents_workflow_config
 from .deep_agents_runner import DeepAgentsCandidateRunner
 from .evaluator import (
     load_discovery_config,
@@ -89,16 +95,21 @@ def run_discover_implement_candidate(
         / "jobs"
         / f"deep_agents_job_{task_packet_model.task_packet_id}.json"
     )
-    candidate_harness_result = run_deep_agents_candidate_harness(
-        task_packet=task_packet_model,
-        prompt_text=prompt_text,
-        hidden_seed_ids=hidden_seed_ids,
-        run_dir=resolved_run_dir,
-        repo_root=repo_root,
-        runtime_config=runtime_config,
-        runner=deep_agents_runner,
-        manifest_path=manifest_path,
-    )
+    candidate_workflow = load_deep_agents_workflow_config(runtime_config.workflow_config_path)
+    with scoped_model_credentials_from_env_file(
+        model_credential_env_names_from_workflow(candidate_workflow),
+        env_file=DEFAULT_MODEL_CREDENTIAL_ENV_FILE,
+    ):
+        candidate_harness_result = run_deep_agents_candidate_harness(
+            task_packet=task_packet_model,
+            prompt_text=prompt_text,
+            hidden_seed_ids=hidden_seed_ids,
+            run_dir=resolved_run_dir,
+            repo_root=repo_root,
+            runtime_config=runtime_config,
+            runner=deep_agents_runner,
+            manifest_path=manifest_path,
+        )
 
     candidate_path = _accepted_candidate_path(candidate_harness_result)
     pre_handoff_validation: PreHandoffValidationReport | None = None

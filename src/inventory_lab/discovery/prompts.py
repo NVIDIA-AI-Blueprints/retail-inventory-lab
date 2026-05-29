@@ -385,6 +385,16 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
                 "filesystem, network, subprocess, or agent calls in act()."
             ),
             (
+                "- For neural representations, do not call static torch tensor "
+                "factories inside `act()`: no `torch.tensor`, `torch.as_tensor`, "
+                "`torch.arange`, `torch.linspace`, `torch.zeros`, `torch.ones`, "
+                "`torch.full`, `torch.empty`, `torch.rand`, `torch.randn`, or "
+                "`torch.Tensor` there. Allocate reusable masks, offsets, and "
+                "shape buffers in `reset()`; use existing buffers or same-shape "
+                "`*_like`/observation-derived operations in `act()` only when "
+                "needed."
+            ),
+            (
                 "- The observation is a flat 2-D torch.Tensor, not a dict, Mapping, "
                 "struct, or object with named state fields. It must use "
                 "observation values, not only shape, device, or dtype. Use tensor slicing and "
@@ -551,6 +561,11 @@ def candidate_api_contract(discovery_config: DiscoveryConfig) -> dict[str, Any]:
             (
                 "no .cpu(), .numpy(), .item(), tolist(), tensor truthiness, "
                 "or tensor-to-Python conversion"
+            ),
+            (
+                "for neural representations, no static torch tensor factories "
+                "inside act(); allocate reusable masks, offsets, and shape buffers "
+                "in reset()"
             ),
             (
                 "derive action output width and action-shaped parameters or buffers "

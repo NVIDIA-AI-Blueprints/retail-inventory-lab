@@ -355,8 +355,7 @@ def run_discovery_until_winner(
             raise DiscoveryWorkflowError(
                 f"attempt_{attempt_index:03d}",
                 RuntimeError(
-                    "workflow produced blocked final report classification "
-                    f"{result.classification}"
+                    f"workflow produced blocked final report classification {result.classification}"
                 ),
             )
         attempt_index += 1

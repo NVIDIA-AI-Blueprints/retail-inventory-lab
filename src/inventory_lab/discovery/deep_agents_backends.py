@@ -12,13 +12,17 @@ import yaml
 from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
 from deepagents.backends.protocol import (
     EditResult,
+    FileInfo,
     GlobResult,
+    GrepMatch,
     GrepResult,
     LsResult,
     ReadResult,
     WriteResult,
 )
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from .seed_visibility import find_seed_id_leaks
 
 BackendMode = Literal["read_only", "write_once", "read_write", "scratch"]
 BackendKind = Literal["state", "filesystem"]
@@ -155,7 +159,7 @@ class PolicyWrappedBackend:
     ) -> None:
         self.route = route
         self.backend = backend
-        self.hidden_seed_ids = [str(seed_id) for seed_id in hidden_seed_ids or []]
+        self.hidden_seed_ids = [int(seed_id) for seed_id in hidden_seed_ids or []]
         self.audit_log: list[dict[str, str]] = []
 
     def ls(self, path: str) -> LsResult:
@@ -163,28 +167,46 @@ class PolicyWrappedBackend:
         if error:
             return LsResult(error=error, entries=None)
         self._audit("ls", path)
-        return self.backend.ls(path)
+        result = self.backend.ls(self._backend_path(path))
+        if self.route.backend != "state" or result.entries is None:
+            return result
+        return LsResult(
+            error=result.error,
+            entries=[self._route_local_file_info(entry) for entry in result.entries],
+        )
 
     def read(self, file_path: str, offset: int = 0, limit: int = 2000) -> ReadResult:
         error = self._validate_access("read", file_path)
         if error:
             return ReadResult(error=error, file_data=None)
         self._audit("read", file_path)
-        return self.backend.read(file_path, offset, limit)
+        return self.backend.read(self._backend_path(file_path), offset, limit)
 
     def grep(self, pattern: str, path: str | None = None, glob: str | None = None) -> GrepResult:
         error = self._validate_text(pattern) or self._validate_access("read", path or "/")
         if error:
             return GrepResult(error=error, matches=None)
         self._audit("grep", path or "/")
-        return self.backend.grep(pattern, path, glob)
+        result = self.backend.grep(pattern, self._backend_path(path or "/"), glob)
+        if self.route.backend != "state" or result.matches is None:
+            return result
+        return GrepResult(
+            error=result.error,
+            matches=[self._route_local_grep_match(match) for match in result.matches],
+        )
 
     def glob(self, pattern: str, path: str = "/") -> GlobResult:
         error = self._validate_text(pattern) or self._validate_access("read", path)
         if error:
             return GlobResult(error=error, matches=None)
         self._audit("glob", path)
-        return self.backend.glob(pattern, path)
+        result = self.backend.glob(pattern, self._backend_path(path))
+        if self.route.backend != "state" or result.matches is None:
+            return result
+        return GlobResult(
+            error=result.error,
+            matches=[self._route_local_file_info(match) for match in result.matches],
+        )
 
     def write(self, file_path: str, content: str) -> WriteResult:
         error = self._validate_access("write", file_path) or self._validate_text(content)
@@ -196,7 +218,7 @@ class PolicyWrappedBackend:
                 path=None,
             )
         self._audit("write", file_path)
-        return self.backend.write(file_path, content)
+        return self.backend.write(self._backend_path(file_path), content)
 
     def edit(
         self,
@@ -213,7 +235,46 @@ class PolicyWrappedBackend:
         if error:
             return EditResult(error=error, path=None, occurrences=None)
         self._audit("edit", file_path)
-        return self.backend.edit(file_path, old_string, new_string, replace_all)
+        return self.backend.edit(
+            self._backend_path(file_path),
+            old_string,
+            new_string,
+            replace_all,
+        )
+
+    def _backend_path(self, path: str) -> str:
+        if self.route.backend != "state":
+            return path
+        if path.startswith(self.route.virtual_prefix):
+            return path
+        return f"{self.route.virtual_prefix.rstrip('/')}/{path.lstrip('/')}"
+
+    def _route_local_path(self, path: str) -> str:
+        if self.route.backend != "state":
+            return path
+        prefix = self.route.virtual_prefix
+        if path.startswith(prefix):
+            suffix = path[len(prefix) :]
+            return f"/{suffix}" if suffix else "/"
+        route_root = prefix.rstrip("/")
+        if path == route_root:
+            return "/"
+        return path
+
+    def _route_local_file_info(self, info: FileInfo) -> FileInfo:
+        return FileInfo(
+            path=self._route_local_path(info.get("path", "")),
+            is_dir=info.get("is_dir", False),
+            size=info.get("size", 0),
+            modified_at=info.get("modified_at", ""),
+        )
+
+    def _route_local_grep_match(self, match: GrepMatch) -> GrepMatch:
+        return GrepMatch(
+            path=self._route_local_path(match.get("path", "")),
+            line=match.get("line", 0),
+            text=match.get("text", ""),
+        )
 
     def _validate_access(self, operation: Literal["read", "write"], path: str) -> str | None:
         if not path.startswith("/"):
@@ -224,7 +285,7 @@ class PolicyWrappedBackend:
         text = path.lower()
         if "hidden_promotion" in text or "hidden_stress" in text:
             return "hidden seed and hidden stress paths are denied"
-        if any(seed_id and seed_id in path for seed_id in self.hidden_seed_ids):
+        if find_seed_id_leaks(path, self.hidden_seed_ids):
             return "hidden seed IDs are denied"
         if operation == "write":
             if self.route.mode == "read_only":
@@ -239,7 +300,7 @@ class PolicyWrappedBackend:
         lowered = text.lower()
         if "hidden_promotion" in lowered or "hidden_stress" in lowered:
             return "hidden seed and hidden stress content is denied"
-        if any(seed_id and seed_id in text for seed_id in self.hidden_seed_ids):
+        if find_seed_id_leaks(text, self.hidden_seed_ids):
             return "hidden seed IDs are denied"
         return None
 

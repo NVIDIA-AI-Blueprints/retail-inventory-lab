@@ -38,6 +38,9 @@ def _complete_prompt() -> str:
         "module-backed, use evaluator-owned action decoding, vectorized "
         "device-native act, setup outside rollout-facing act, and no action-scale "
         "probes for centralized_mlp, decentralized_mlp, or gnn_policy. "
+        "Use no static torch tensor factories inside act: avoid torch.arange and "
+        "torch.zeros there; create reusable masks, offsets, and shape buffers in "
+        "reset. "
         "The runtime_gpu_hot_path contract uses validated "
         "DiscoveryConfig.runtime_gpu_hot_path.budget, max_act_time_ratio, "
         "act_timing_warmup, act_timing_repeats, runtime_sync_policy, cuda_event, "
@@ -80,12 +83,21 @@ def test_candidate_workspace_prompt_rejects_forbidden_legacy_cases() -> None:
     assert CANDIDATE_TASK_PACKET_PATH in missing_candidate_workspace_prompt_contract_tokens(
         prompt.replace(f"`{CANDIDATE_TASK_PACKET_PATH}`", "`task.json`")
     )
-    permissive = prompt.replace(
-        "Do not use .cpu(), .numpy(), .item(), tolist(),",
-        "You may use .cpu(), .numpy(), .item(), tolist(),",
-    ).replace(
-        "and no action-scale probes for centralized_mlp, decentralized_mlp, or gnn_policy",
-        "for centralized_mlp, decentralized_mlp, or gnn_policy",
+    permissive = (
+        prompt.replace(
+            "Do not use .cpu(), .numpy(), .item(), tolist(),",
+            "You may use .cpu(), .numpy(), .item(), tolist(),",
+        )
+        .replace(
+            "Use no static torch tensor factories inside act: avoid torch.arange and "
+            "torch.zeros there; create reusable masks, offsets, and shape buffers in "
+            "reset. ",
+            "",
+        )
+        .replace(
+            "and no action-scale probes for centralized_mlp, decentralized_mlp, or gnn_policy",
+            "for centralized_mlp, decentralized_mlp, or gnn_policy",
+        )
     )
     missing = missing_candidate_workspace_prompt_contract_tokens(permissive)
     assert ".cpu()" in missing

@@ -5,16 +5,16 @@ purpose: suggest
 required_agents: [baseline_steward, hypothesis_agent]
 llms:
   hypothesis_agent:
-    model_name: nvidia/nvidia/nemotron-3-super-v3
-    endpoint_class: nvidia_inference_api
+    model_name: openai/openai/gpt-5.5
+    endpoint_class: openai_compatible
     endpoint_url: https://inference-api.nvidia.com/v1
     credential_env: inf_key
     timeout_sec: 240
     retries: 1
-    structured_output: guided_json
-    provider_package: langchain-nvidia-ai-endpoints
-    provider_class: ChatNVIDIA
-    structured_output_strategy: nvidia_guided_json
+    structured_output: json_schema
+    provider_package: langchain-openai
+    provider_class: ChatOpenAI
+    structured_output_strategy: json_schema
 tools:
   read_redacted_artifacts:
     description: Read search-visible aggregate artifacts and redact hidden promotion details.
@@ -51,7 +51,7 @@ subagents:
       Read only configured redacted artifact summaries and report context
       through typed tool output.
   - name: hypothesis_agent
-    description: Propose candidate-local policy ideas without changing simulator semantics.
+    description: Propose candidate-local policy ideas while preserving simulator semantics.
     llm: hypothesis_agent
     permission_profile: hypothesis_agent
     tools: [write_idea_record]

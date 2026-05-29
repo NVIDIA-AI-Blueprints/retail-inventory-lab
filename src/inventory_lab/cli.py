@@ -1614,9 +1614,7 @@ def discover_until_winner(
             )
             console.print(f"Attempts: {len(result.attempts)}")
             return
-        console.print(
-            "[yellow]No TS1+TS2 baseline winner found before max attempts.[/yellow]"
-        )
+        console.print("[yellow]No TS1+TS2 baseline winner found before max attempts.[/yellow]")
         console.print(f"Attempts: {len(result.attempts)}")
         raise typer.Exit(code=1)
     except typer.Exit:

@@ -22,7 +22,12 @@ from .agent_runtime import (
     AgentWorkflowExecutorProtocol,
     resolve_agent_workflow_config_path,
 )
-from .artifacts import DiscoveryArtifactStore, assert_no_hidden_seed_leaks, json_ready
+from .artifacts import (
+    DiscoveryArtifactStore,
+    assert_no_hidden_seed_leaks,
+    json_ready,
+    write_json_artifact,
+)
 from .deep_agents_runner import DeepAgentsWorkflowExecutor
 from .evaluator import load_discovery_config, load_seed_bundle
 from .models import CatalogVisibility, IdeaRecord, IdeaStatus
@@ -187,6 +192,7 @@ def run_discover_suggest(
         "configs/discovery/deep_agents/suggest.yaml"
     )
     agent_result = _run_agent_for_suggest(
+        discovery_config=discovery_config,
         discovery_config_path=discovery_config_path,
         output=output,
         baseline_pack=baseline_pack,
@@ -233,6 +239,7 @@ def collect_agent_suggest_result(
 
 def _build_agent_suggest_input_artifacts(
     *,
+    discovery_config: Any,
     discovery_config_path: Path,
     output: Path,
     baseline_pack: Path | None,
@@ -242,6 +249,7 @@ def _build_agent_suggest_input_artifacts(
         artifacts.append(baseline_pack)
     artifacts.append(
         _discovery_config_artifact_for_suggest(
+            discovery_config=discovery_config,
             discovery_config_path=discovery_config_path,
             output=output,
             baseline_pack=baseline_pack,
@@ -252,6 +260,7 @@ def _build_agent_suggest_input_artifacts(
 
 def _discovery_config_artifact_for_suggest(
     *,
+    discovery_config: Any,
     discovery_config_path: Path,
     output: Path,
     baseline_pack: Path | None,
@@ -263,7 +272,9 @@ def _discovery_config_artifact_for_suggest(
     for candidate in candidates:
         if candidate.exists():
             return candidate
-    return discovery_config_path
+    del discovery_config_path
+    snapshot_path = output / "baseline" / "resolved_discovery_config.json"
+    return write_json_artifact(snapshot_path, discovery_config)
 
 
 def _artifact_id_for_run_dir(path: Path, run_dir: Path) -> str:
@@ -275,6 +286,7 @@ def _artifact_id_for_run_dir(path: Path, run_dir: Path) -> str:
 
 def _run_agent_for_suggest(
     *,
+    discovery_config: Any,
     discovery_config_path: Path,
     output: Path,
     baseline_pack: Path | None,
@@ -289,6 +301,7 @@ def _run_agent_for_suggest(
         workflow_config,
         run_dir=output,
         input_artifact_ids=_build_agent_suggest_input_artifacts(
+            discovery_config=discovery_config,
             discovery_config_path=discovery_config_path,
             output=output,
             baseline_pack=baseline_pack,

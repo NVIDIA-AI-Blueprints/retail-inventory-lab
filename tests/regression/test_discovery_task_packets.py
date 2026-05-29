@@ -154,6 +154,10 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     assert "observation is a flat 2-D torch.Tensor" in prompt_markdown
     assert "context.action_dim" in prompt_markdown
     assert "torch.nn.Module-backed" in prompt_markdown
+    assert "do not call static torch tensor factories inside `act()`" in prompt_markdown
+    assert "`torch.arange`" in prompt_markdown
+    assert "`torch.zeros`" in prompt_markdown
+    assert "reusable masks, offsets, and shape buffers in `reset()`" in prompt_markdown
     assert "per-environment Python loops" in prompt_markdown
     assert "runtime_gpu_hot_path" in prompt_markdown
     assert "validated DiscoveryConfig.runtime_gpu_hot_path.budget" in prompt_markdown

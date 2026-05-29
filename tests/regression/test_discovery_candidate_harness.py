@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -11,6 +12,9 @@ from typing import Any
 import yaml
 
 from inventory_lab.discovery.artifacts import DiscoveryArtifactStore
+from inventory_lab.discovery.deep_agents_candidate_harness import (
+    DeepAgentsCandidateHarnessConfig,
+)
 from inventory_lab.discovery.deep_agents_runner import (
     DeepAgentsCandidateRunner,
     DeepAgentsCandidateRunRequest,
@@ -68,6 +72,51 @@ class FakeDeepAgentsImplementRunner(DeepAgentsCandidateRunner):
         )
 
 
+class APITimeoutError(RuntimeError):
+    """Local stand-in matching provider timeout exception naming."""
+
+
+@dataclass
+class TimeoutDeepAgentsImplementRunner(DeepAgentsCandidateRunner):
+    request: DeepAgentsCandidateRunRequest | None = None
+
+    def run(self, request: DeepAgentsCandidateRunRequest) -> DeepAgentsCandidateRunResult:
+        self.request = request
+        raise APITimeoutError("Request timed out.")
+
+
+@dataclass
+class SlowDeepAgentsImplementRunner(FakeDeepAgentsImplementRunner):
+    sleep_sec: float = 2.0
+
+    def run(self, request: DeepAgentsCandidateRunRequest) -> DeepAgentsCandidateRunResult:
+        self.request = request
+        self.calls.append(request)
+        time.sleep(self.sleep_sec)
+        output_files = (
+            dict(self.custom_output_files)
+            if self.custom_output_files is not None
+            else {
+                "candidate.py": self.candidate_source,
+                "candidate_metadata.json": (
+                    json.dumps(self.candidate_metadata, indent=2, sort_keys=True) + "\n"
+                ),
+                "notes.md": "fake Deep Agents implementation\n",
+            }
+        )
+        return DeepAgentsCandidateRunResult(
+            output_files=output_files,
+            session_events=self.session_events,
+            graph_id="discovery_deep_agents_implement_candidate",
+            thread_id="thread-regression",
+            run_id="run-regression",
+            backend_routes_hash="routes-hash",
+            permission_profile_hash="permissions-hash",
+            response_hash=stable_hash({"outputs": sorted(output_files)}),
+            tool_calls=self.tool_calls,
+        )
+
+
 def test_deep_agents_candidate_harness_default_handoff_end_to_end(
     tmp_path: Path,
 ) -> None:
@@ -99,6 +148,8 @@ def test_deep_agents_candidate_harness_default_handoff_end_to_end(
     assert result.review_result.review_record.review_status == "accepted"
     assert result.evaluation_result is not None
     assert result.evaluation_result.score.status == "passed"
+    assert bundle.task_packet.candidate_metadata_template["budgets"]["timeout_sec"] == 20
+    assert result.candidate_harness_result.manifest.timeout_sec == 480
 
     metadata_payload = json.loads(
         result.candidate_path.with_name("candidate_metadata.json").read_text()
@@ -120,6 +171,7 @@ def test_deep_agents_candidate_harness_default_handoff_end_to_end(
         "/task/prompt.md",
         "/task/task_packet.json",
     ]
+    assert runner.request.timeout_sec == 480
 
 
 def test_deep_agents_neural_candidate_reaches_runtime_hot_path_gate(
@@ -209,6 +261,98 @@ def test_deep_agents_candidate_harness_malformed_outputs_are_artifact_blockers(
     assert diagnostic.missing_or_invalid_field == "candidate_metadata.json"
     assert diagnostic.owner == "Runtime-neutral candidate harness artifact contract"
     assert result.candidate_path is None
+
+
+def test_deep_agents_candidate_harness_provider_timeouts_are_environment_blockers(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir, bundle = _task_packet_bundle(tmp_path, config)
+    runner = TimeoutDeepAgentsImplementRunner()
+
+    result = run_discover_implement_candidate(
+        config,
+        run_dir=run_dir,
+        task_packet=bundle.task_packet.task_packet_id,
+        gate_name="tiny_invariant_rollout",
+        cascade=False,
+        deep_agents_runner=runner,
+        repo_root=tmp_path,
+    )
+
+    run_record = result.candidate_harness_result.run_record
+    assert run_record.status == "timeout"
+    assert run_record.failure_category == "timeout"
+    assert run_record.timeout_exceeded is True
+    assert run_record.failure_reason == (
+        "Deep Agents candidate runner timed out: APITimeoutError: Request timed out."
+    )
+    assert run_record.contract_diagnostics
+    diagnostic = run_record.contract_diagnostics[0]
+    assert diagnostic.classification_impact == "blocked_environment"
+    assert diagnostic.missing_or_invalid_field == "candidate_harness_runtime.timeout_sec"
+    assert result.candidate_path is None
+    assert runner.request is not None
+    assert runner.request.timeout_sec == 480
+
+
+def test_deep_agents_candidate_harness_enforces_workflow_coding_timeout(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir, bundle = _task_packet_bundle(tmp_path, config)
+    metadata = _candidate_metadata(bundle.task_packet)
+    workflow_config = _candidate_workflow_config(
+        tmp_path,
+        model_timeout_sec=1,
+        retries=0,
+        candidate_coding_timeout_sec=1,
+    )
+    runner = SlowDeepAgentsImplementRunner(
+        candidate_source=_candidate_source(metadata),
+        candidate_metadata=metadata,
+    )
+
+    result = run_discover_implement_candidate(
+        config,
+        run_dir=run_dir,
+        task_packet=bundle.task_packet.task_packet_id,
+        gate_name="tiny_invariant_rollout",
+        cascade=False,
+        deep_agents_runtime_config=DeepAgentsCandidateHarnessConfig(
+            workflow_config_path=workflow_config
+        ),
+        deep_agents_runner=runner,
+        repo_root=tmp_path,
+    )
+
+    run_record = result.candidate_harness_result.run_record
+    assert run_record.status == "timeout"
+    assert run_record.failure_category == "timeout"
+    assert run_record.timeout_exceeded is True
+    assert run_record.failure_reason == (
+        "Deep Agents candidate coding exceeded configured candidate_coding_timeout_sec=1s"
+    )
+    assert result.candidate_harness_result.manifest.timeout_sec == 1
+    assert runner.request is not None
+    assert runner.request.timeout_sec == 1
+
+
+def _candidate_workflow_config(
+    tmp_path: Path,
+    *,
+    model_timeout_sec: int,
+    retries: int,
+    candidate_coding_timeout_sec: int,
+) -> Path:
+    source = Path("configs/discovery/deep_agents/implement_candidate.yaml")
+    payload = yaml.safe_load(source.read_text(encoding="utf-8"))
+    payload["llms"]["candidate_implementation_agent"]["timeout_sec"] = model_timeout_sec
+    payload["llms"]["candidate_implementation_agent"]["retries"] = retries
+    payload.setdefault("general", {})["candidate_coding_timeout_sec"] = candidate_coding_timeout_sec
+    target = tmp_path / "implement_candidate_timeout.yaml"
+    target.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    return target
 
 
 def _task_packet_bundle(tmp_path: Path, config: Path):

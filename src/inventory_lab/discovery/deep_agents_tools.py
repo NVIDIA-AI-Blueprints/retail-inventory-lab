@@ -23,6 +23,7 @@ from .models import (
     DiscoveryContextPack,
     DiscoveryEvidencePack,
 )
+from .seed_visibility import find_seed_id_leaks
 
 DeepAgentsToolPermission = Literal[
     "read_artifacts",
@@ -568,18 +569,16 @@ def read_redacted_artifacts(
     for artifact in request.input_artifacts:
         path_text = artifact.path or artifact.artifact_id
         path = _resolve_artifact_path(context.run_dir, path_text)
-        content = ""
         actual_hash = artifact.hash
-        if path.exists():
-            if not path.is_file():
-                raise ValueError(f"Deep Agents artifact is not a readable file: {path_text}")
-            data = path.read_bytes()
-            actual_hash = hashlib.sha256(data).hexdigest()
-            if actual_hash != artifact.hash:
-                raise ValueError(
-                    f"Deep Agents input artifact hash mismatch for {artifact.artifact_id}"
-                )
-            content = data.decode("utf-8", errors="replace")
+        if not path.exists():
+            raise ValueError(f"Deep Agents input artifact is missing: {path_text}")
+        if not path.is_file():
+            raise ValueError(f"Deep Agents artifact is not a readable file: {path_text}")
+        data = path.read_bytes()
+        actual_hash = hashlib.sha256(data).hexdigest()
+        if actual_hash != artifact.hash:
+            raise ValueError(f"Deep Agents input artifact hash mismatch for {artifact.artifact_id}")
+        content = data.decode("utf-8", errors="replace")
         preview = _redact_hidden_text(
             content[: request.preview_bytes],
             hidden_seed_ids=context.hidden_seed_ids,
@@ -1246,7 +1245,16 @@ def _optional_run_path(value: str | None, run_dir: Path) -> Path | None:
     if value is None:
         return None
     path = Path(value)
-    return path if path.is_absolute() else run_dir / path
+    if path.is_absolute():
+        return path
+    run_parts = run_dir.parts
+    if run_parts and path.parts[: len(run_parts)] == run_parts:
+        return path
+    try:
+        path.resolve().relative_to(run_dir.resolve())
+    except (OSError, ValueError):
+        return run_dir / path
+    return path
 
 
 def _safe_output_fragment(value: str) -> str:
@@ -1305,9 +1313,8 @@ def _validate_text_safety(text: str, *, context: DeepAgentsToolContext) -> None:
         raise ValueError("raw archive fan-in is denied")
     if _MUTATION_REQUEST_RE.search(text):
         raise ValueError("simulator/evaluator/baseline/source mutation requests are denied")
-    for seed_id in context.hidden_seed_ids:
-        if str(seed_id) in text:
-            raise ValueError("hidden seed IDs are denied")
+    if find_seed_id_leaks(text, context.hidden_seed_ids):
+        raise ValueError("hidden seed IDs are denied")
     parts = PurePosixPath(text.replace("\\", "/")).parts
     if ".." in parts or "~" in parts:
         raise ValueError("path traversal is denied")

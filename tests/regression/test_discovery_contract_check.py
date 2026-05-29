@@ -182,6 +182,9 @@ def test_missing_deep_agents_model_credentials_classifies_blocked_environment(
         raise RuntimeError("required model credential environment variable is unset: inf_key")
 
     monkeypatch.setattr(deep_agents_runner, "build_deep_agent_graph", _missing_credential)
+    evidence_path = tmp_path / "analysis_evidence" / "analysis_evidence_pack.json"
+    evidence_path.parent.mkdir(parents=True)
+    evidence_path.write_text('{"analysis_evidence_pack_id": "pack"}\n', encoding="utf-8")
 
     with pytest.raises(DeepAgentsWorkflowExecutionError) as exc_info:
         DeepAgentsWorkflowExecutor().run(

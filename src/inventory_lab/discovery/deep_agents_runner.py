@@ -15,6 +15,11 @@ from .candidate_workspace_contract import (
     CANDIDATE_MODULE_PATH,
     CANDIDATE_NOTES_PATH,
 )
+from .credentials import (
+    DEFAULT_MODEL_CREDENTIAL_ENV_FILE,
+    model_credential_env_names_from_workflow,
+    scoped_model_credentials_from_env_file,
+)
 from .deep_agents_backends import (
     backend_routes_hash,
     build_candidate_virtual_workspace_backend,
@@ -332,15 +337,28 @@ class DeepAgentsWorkflowExecutor:
         hidden_seed_ids: list[int],
         workflow_input: Mapping[str, Any],
     ) -> list[AgentTraceRecord]:
-        graph = build_deep_agent_graph(
-            workflow=workflow,
-            permissions=permissions,
-            backends=backends,
-            tool_context=context,
-            run_dir=run_dir,
-            hidden_seed_ids=hidden_seed_ids,
-        )
-        result = graph.invoke({"messages": [{"role": "user", "content": proposed_command_or_task}]})
+        credential_names = model_credential_env_names_from_workflow(workflow)
+        with scoped_model_credentials_from_env_file(
+            credential_names,
+            env_file=DEFAULT_MODEL_CREDENTIAL_ENV_FILE,
+        ):
+            user_message = _model_workflow_user_message(
+                workflow,
+                run_dir=run_dir,
+                input_artifact_ids=input_artifact_ids,
+                output_artifact_ids=output_artifact_ids,
+                proposed_command_or_task=proposed_command_or_task,
+                workflow_input=workflow_input,
+            )
+            graph = build_deep_agent_graph(
+                workflow=workflow,
+                permissions=permissions,
+                backends=backends,
+                tool_context=context,
+                run_dir=run_dir,
+                hidden_seed_ids=hidden_seed_ids,
+            )
+            result = graph.invoke({"messages": [{"role": "user", "content": user_message}]})
         if not isinstance(result, Mapping):
             raise DeepAgentsWorkflowExecutionError(
                 "Deep Agents graph returned a non-mapping result"
@@ -445,6 +463,164 @@ def _workflow_permissions(tool_configs) -> set[str]:
     for config in tool_configs.values():
         permissions.update(config.permissions)
     return permissions
+
+
+def _model_workflow_user_message(
+    workflow,
+    *,
+    run_dir: Path,
+    input_artifact_ids: list[str],
+    output_artifact_ids: list[str],
+    proposed_command_or_task: str,
+    workflow_input: Mapping[str, Any],
+) -> str:
+    artifact_refs = _model_input_artifact_refs(
+        run_dir,
+        input_artifact_ids=input_artifact_ids,
+        workflow_input_artifacts=workflow.input_artifacts,
+    )
+    packet = {
+        "command": proposed_command_or_task,
+        "workflow_name": workflow.name,
+        "purpose": workflow.purpose,
+        "graph_id": workflow.workflow.graph_id,
+        "fail_closed": workflow.fail_closed,
+        "required_steps": [
+            {
+                "name": step.name,
+                "agent_role": step.agent_role,
+                "tool": step.tool,
+                "input_artifacts": list(step.input_artifacts),
+                "output_artifacts": list(step.output_artifacts),
+            }
+            for step in workflow.workflow.steps
+        ],
+        "input_artifacts": artifact_refs,
+        "required_output_artifact_ids": list(output_artifact_ids),
+        "workflow_input": _prompt_visible_workflow_input(workflow_input),
+    }
+    guidance = [
+        "Execute this inventory-lab Deep Agents workflow through the declared typed tools.",
+        "Follow required_steps in order. Do not answer with prose instead of tool calls.",
+        "Use only the provided input_artifacts as tool input_artifacts.",
+        "Set hidden_seed_ids_redacted to true on every tool call.",
+        "Do not request shell, MCP, web, repo source, docs, tests, .env files, "
+        "hidden seeds, or raw archives.",
+        "After all required output artifacts are materialized, return a concise status.",
+    ]
+    if workflow.purpose == "suggest":
+        guidance.extend(
+            [
+                "For the suggest workflow, first call read_redacted_artifacts "
+                "with all input_artifacts and output_artifact_ids "
+                "['redacted_artifact_summary'].",
+                "Then call write_idea_record once with output_artifact_ids "
+                "['ideas/index.jsonl'] and exactly workflow_input.idea_budget "
+                "idea_records.",
+                "Each idea_record must describe a candidate-local inventory-control "
+                "policy idea limited to candidate policy/config choices.",
+                "Use preservation wording for authority boundaries: preserve "
+                "simulator, evaluator, baseline, graph/config, reward, cost, KPI, "
+                "rollout, source, and seed semantics.",
+            ]
+        )
+    return "\n".join(
+        [
+            *guidance,
+            "Workflow execution packet:",
+            json.dumps(packet, sort_keys=True, indent=2),
+        ]
+    )
+
+
+def _model_input_artifact_refs(
+    run_dir: Path,
+    *,
+    input_artifact_ids: list[str],
+    workflow_input_artifacts: list[str],
+) -> list[dict[str, Any]]:
+    refs: list[dict[str, Any]] = []
+    for index, artifact_id in enumerate(input_artifact_ids):
+        artifact_text = str(artifact_id).strip()
+        if not artifact_text:
+            raise DeepAgentsWorkflowExecutionError(
+                "Deep Agents input artifact ID must not be empty"
+            )
+        candidate, relative_path = _resolve_model_input_artifact_path(
+            run_dir,
+            artifact_text,
+        )
+        hash_basis = "persisted_bytes"
+        digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+        refs.append(
+            {
+                "artifact_id": artifact_text,
+                "artifact_kind": _model_artifact_kind(
+                    artifact_text,
+                    workflow_input_artifacts=workflow_input_artifacts,
+                    index=index,
+                ),
+                "path": relative_path,
+                "hash": digest,
+                "hash_basis": hash_basis,
+                "candidate_visible": True,
+            }
+        )
+    return refs
+
+
+def _resolve_model_input_artifact_path(run_dir: Path, artifact_id: str) -> tuple[Path, str]:
+    root = run_dir.resolve()
+    raw_path = Path(artifact_id)
+    candidates = [raw_path] if raw_path.is_absolute() else [run_dir / raw_path, raw_path]
+    seen: set[Path] = set()
+    for candidate in candidates:
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        if not candidate.exists():
+            continue
+        if not candidate.is_file():
+            raise DeepAgentsWorkflowExecutionError(
+                f"Deep Agents input artifact must be a file: {artifact_id}"
+            )
+        resolved = candidate.resolve()
+        try:
+            relative_path = resolved.relative_to(root).as_posix()
+        except ValueError as exc:
+            raise DeepAgentsWorkflowExecutionError(
+                f"Deep Agents input artifact must be an existing run-relative file: {artifact_id}"
+            ) from exc
+        return resolved, relative_path
+    raise DeepAgentsWorkflowExecutionError(
+        f"Deep Agents input artifact must be an existing run-relative file: {artifact_id}"
+    )
+
+
+def _model_artifact_kind(
+    artifact_id: str,
+    *,
+    workflow_input_artifacts: list[str],
+    index: int,
+) -> str:
+    lowered = artifact_id.lower()
+    if "baseline_evidence_pack" in lowered:
+        return "baseline_evidence_pack"
+    if "analysis_evidence_pack" in lowered:
+        return "analysis_evidence_pack"
+    if "context_pack" in lowered:
+        return "context_pack"
+    if "resolved_discovery_config" in lowered or lowered.endswith((".yaml", ".yml")):
+        return "discovery_config"
+    if "promotion_state" in lowered:
+        return "promotion_state"
+    if index < len(workflow_input_artifacts):
+        return str(workflow_input_artifacts[index])
+    return "workflow_artifact"
+
+
+def _prompt_visible_workflow_input(workflow_input: Mapping[str, Any]) -> dict[str, Any]:
+    return json.loads(json.dumps(dict(workflow_input), sort_keys=True, default=str))
 
 
 def _write_trace_log(
@@ -552,7 +728,7 @@ def _validate_deep_agents_result(
 def _classified_deep_agents_execution_error(exc: Exception) -> DeepAgentsWorkflowExecutionError:
     message = f"Deep Agents workflow execution failed: {type(exc).__name__}: {exc}"
     category = _deep_agents_exception_category(exc)
-    if category in {"deep_agents_runtime", "model_credentials"}:
+    if category in {"deep_agents_runtime", "model_credentials", "model_provider"}:
         return DeepAgentsWorkflowExecutionError(
             message,
             classification_impact="blocked_environment",
@@ -574,9 +750,28 @@ def _deep_agents_exception_category(exc: Exception) -> str:
         or "api key is missing" in text
     ):
         return "model_credentials"
+    if _is_model_provider_environment_text(text):
+        return "model_provider"
     if "deepagents" in text or "deep agents runtime" in text:
         return "deep_agents_runtime"
     return "artifact_contract"
+
+
+def _is_model_provider_environment_text(text: str) -> bool:
+    return any(
+        marker in text
+        for marker in (
+            "timeout",
+            "timed out",
+            "apitimesouterror",
+            "readtimeouterror",
+            "connecttimeouterror",
+            "connection error",
+            "service unavailable",
+            "rate limit",
+            "too many requests",
+        )
+    )
 
 
 def _model_only_trace(traces: list[AgentTraceRecord]) -> bool:

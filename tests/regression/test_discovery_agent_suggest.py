@@ -40,6 +40,7 @@ def test_deep_agents_suggest_fixture_writes_schema_valid_ideas_and_trace(
     assert result.agent_result.agent_runtime == "deep_agents"
     assert result.agent_result.workflow_config_path == DEEP_AGENTS_SUGGEST
     assert result.index_path == run_dir / "ideas" / "index.jsonl"
+    assert (run_dir / "baseline" / "resolved_discovery_config.json").exists()
     assert len(result.ideas) == 2
     assert all(isinstance(idea, IdeaRecord) for idea in result.ideas)
     assert all(idea.mdp_grounding is not None for idea in result.ideas)

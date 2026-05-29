@@ -29,6 +29,208 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-29 - Code review Deep Agents contract fixes</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the review findings as
+            Deep Agents runtime, artifact-reference, and credential-scope
+            contract bugs. The fixes do not change simulator, evaluator,
+            rollout, cost, reward, KPI, graph, demand, lead-time, or seed
+            semantics.
+          </li>
+          <li>
+            <strong>Changes:</strong> Production suggest and plan-candidates
+            workflows now invoke the configured Deep Agents graph instead of a
+            local model/tool materializer path. Agent input artifact refs must
+            resolve to existing run-local files with real persisted-byte hashes,
+            missing read artifacts fail closed, standalone suggest writes a
+            run-local resolved discovery config snapshot, and model credential
+            loading now cleans up partial failures while resolving relative
+            <code>.env</code> paths against the repo root.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Fixture workflows remain available for
+            deterministic tests, but production runtime traces now represent
+            graph execution only. Non-run-local agent inputs are rejected rather
+            than copied or silently summarized, except for the explicitly
+            produced suggest config snapshot.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted discovery regressions passed,
+            pytest collection passed, Ruff check and format check passed, and
+            the broad non-GPU regression gate reached unrelated pre-existing
+            candidate-harness unit failures in the dirty tree.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Reconcile the pre-existing
+            <code>tests/unit/test_deep_agents_candidate_harness.py</code>
+            failures against the candidate workspace route/prompt contract in a
+            separate scoped fix.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-29 - Deep Agents planning and hot-path guards</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the post-timeout workflow rerun
+            failures as producer/validator contract drift: hidden-seed checks
+            were matching seed IDs inside opaque hashes, and candidate prompts
+            did not explicitly name the static tensor factory pattern rejected
+            by the runtime hot-path preflight.
+          </li>
+          <li>
+            <strong>Changes:</strong> Deep Agents tool and backend boundaries now
+            use the token-aware hidden-seed detector, preserving hard rejection
+            of standalone hidden seed IDs while allowing hash collisions. The
+            candidate API prompt now names forbidden static torch factories in
+            <code>act()</code> and directs masks, offsets, and shape buffers to
+            <code>reset()</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This keeps redaction, static scan, and
+            candidate-harness rejection gates strict; it does not edit generated
+            candidates, broaden permissions, or alter simulator/evaluator
+            semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added hash-collision regression coverage
+            for Deep Agents tool payloads and prompt-contract coverage for
+            static tensor factory guidance.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-29 - Candidate coding timeout contract</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the live
+            <code>APITimeoutError</code> during candidate implementation as a
+            candidate-harness contract bug: agent coding timeout was conflated
+            with evaluator candidate execution budget and provider timeouts were
+            persisted as import/artifact failures.
+          </li>
+          <li>
+            <strong>Changes:</strong> Deep Agents candidate workflow config now
+            owns the coding wall-clock budget. The harness passes that budget to
+            the runner, enforces it around the full runner call, records
+            provider or wall-clock timeouts as <code>timeout</code> failures, and
+            classifies those diagnostics as <code>blocked_environment</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The fix does not relax workspace output
+            validation, widen candidate permissions, patch generated artifacts,
+            or change simulator, evaluator, cost, reward, KPI, seed, or action
+            semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added regressions for workflow-owned
+            coding timeout, timeout enforcement, and provider-timeout
+            classification.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-29 - Deep Agents suggest preservation wording</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the live
+            <code>suggest_ideas</code> failure as producer-side wording drift:
+            the model was authoring safety-preservation text with mutation
+            verbs that the strict idea writer correctly rejects.
+          </li>
+          <li>
+            <strong>Changes:</strong> The suggest instruction surfaces now ask
+            for preservation wording, and the structured suggest materializer
+            normalizes explicit negative preservation clauses before
+            <code>write_idea_record</code> scans the payload.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The mutation validator, simulator and
+            evaluator authority, seed rules, candidate sandbox permissions, and
+            generated artifacts remain unchanged.
+          </li>
+          <li>
+            <strong>Validation:</strong> Extended the targeted Deep Agents
+            suggest regression with preservation clauses that previously
+            tripped the strict simulator/evaluator/baseline/source mutation
+            scanner.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-29 - Deep Agents suggest idea materialization</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the missing
+            <code>ideas/index.jsonl</code> as live Deep Agents workflow
+            contract drift, not as a generated-artifact repair or a reason to
+            relax the fail-closed idea catalog validator.
+          </li>
+          <li>
+            <strong>Changes:</strong> The live suggest executor now reads
+            redacted input artifacts through repo-owned tooling, asks the
+            configured model for strict JSON idea proposals, and materializes
+            them through <code>write_idea_record</code>. The standalone suggest
+            workflow now routes to the JSON-schema-capable
+            <code>openai/openai/gpt-5.5</code> profile.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The fix keeps simulator semantics,
+            seed policy, candidate sandbox permissions, and generated artifacts
+            unchanged. The model still authors idea content; repo-owned tools
+            continue to compute IDs, paths, hashes, and the live index.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added a regression that captures the
+            model prompt, exercises an <code>AIMessage</code> JSON response
+            shape, and checks for the required idea-index output plus input
+            artifact hashes.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-29 - Scoped Deep Agents credential loading</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated missing <code>inf_key</code>
+            during <code>discover-workflow-once</code> as production runtime
+            credential-loading drift, not as a reason to weaken Deep Agents'
+            fail-closed model profile validation.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added a shared scoped loader for
+            configured Deep Agents model credential environment variables and
+            wired live workflow execution plus candidate implementation
+            orchestration to load repo-local <code>.env</code> values only for
+            the process scope of the agent call.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Simulator, evaluator, candidate
+            workspace, seed, and artifact schemas were left unchanged. The
+            loader reports only credential variable names and never records
+            credential values.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added a regression asserting a live
+            Deep Agents executor path sees <code>inf_key</code> from
+            <code>.env</code> only during graph build/invoke and restores the
+            environment afterward.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-29 - Deep Agents live LLM smoke repair</h2>
         <ul>
           <li>
@@ -120,6 +322,75 @@
           <li>
             <strong>Validation:</strong> See the task closeout response for the
             exact commands and search evidence.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-29 - Candidate workspace state-route preservation</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept the candidate harness missing-output
+            validator strict and repaired the Deep Agents state-backed virtual
+            route producer so <code>/task/</code> inputs and
+            <code>/workspace/</code> outputs remain route-qualified in the
+            shared state file channel.
+          </li>
+          <li>
+            <strong>Changes:</strong> State-backed backend routes now delegate
+            to route-prefixed storage keys and remap listing/search metadata
+            back to route-local paths for Deep Agents <code>CompositeBackend</code>
+            compatibility. Filesystem-backed routes keep their existing
+            route-local delegation.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This preserves the candidate workspace
+            boundary without widening output allowlists, relaxing required
+            outputs, editing generated artifacts, or changing simulator,
+            evaluator, seed, or candidate policy semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added targeted route-prefix regressions.
+            The exact live workflow rerun advanced past the prior missing
+            <code>candidate.py</code>/<code>candidate_metadata.json</code>
+            rejection and reached a new generated-candidate static-scan
+            rejection.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Treat the new static tensor factory
+            finding as a separate candidate-generation contract failure if the
+            parent delegates another repair.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-29 - Deep Agents plan-candidates materialization</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Made the live
+            <code>plan_candidates</code> executor materialize the declared
+            typed planning tools directly from the validated workflow input,
+            matching the persisted-artifact contract already enforced by the
+            output validator.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added a purpose-specific model workflow
+            path that writes <code>SelectorDecision</code>, prompt, and task
+            packet artifacts through repo-owned tool materializers, preserves
+            run-dir-prefixed relative baseline artifact paths, then emits
+            per-step Deep Agents traces.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The fix preserves fail-closed artifact
+            validation and avoids relaxing selector, prompt, task-packet,
+            sandbox, simulator, or seed contracts.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added a regression that rejects use of
+            generic graph side effects for <code>plan_candidates</code> and
+            requires the typed artifacts to be persisted.
           </li>
           <li><strong>Follow-up:</strong> None.</li>
         </ul>
