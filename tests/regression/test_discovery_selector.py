@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -28,7 +29,7 @@ def test_ts2_pass_through_resolver_selects_artifact_backed_ts1_passing_nn(
     record_path = tmp_path / "evaluations" / "candidate_a" / "candidate_record.json"
     score_path.parent.mkdir(parents=True)
     _write_score(score_path, candidate_id="eval_candidate_a", status="passed")
-    _write_record(record_path, candidate_id="eval_candidate_a")
+    _write_record(record_path, run_dir=tmp_path, candidate_id="eval_candidate_a")
     _write_candidate_store(
         tmp_path,
         [
@@ -85,7 +86,7 @@ def test_ts2_pass_through_resolver_excludes_non_terminal_ts1_score(tmp_path: Pat
         status="passed",
         scenario="baseline_structure",
     )
-    _write_record(record_path, candidate_id="eval_candidate_a")
+    _write_record(record_path, run_dir=tmp_path, candidate_id="eval_candidate_a")
     _write_candidate_store(
         tmp_path,
         [
@@ -118,7 +119,7 @@ def test_ts2_pass_through_resolver_distinguishes_candidate_ineligibility(
     record_path = tmp_path / "evaluations" / "candidate_a" / "candidate_record.json"
     score_path.parent.mkdir(parents=True)
     _write_score(score_path, candidate_id="eval_candidate_a", status="failed")
-    _write_record(record_path, candidate_id="eval_candidate_a")
+    _write_record(record_path, run_dir=tmp_path, candidate_id="eval_candidate_a")
     _write_candidate_store(
         tmp_path,
         [
@@ -152,12 +153,12 @@ def _candidate_node(
         "sequence": 0,
         "generation": 0,
         "candidate_ref": candidate_ref,
-        "source_kind": "opencode",
+        "source_kind": "agent_candidate",
         "family": "direct_policy",
         "representation": "centralized_mlp",
         "policy_search_representation": "centralized_mlp",
         "action_format": "raw_representation",
-        "implementation_mechanism": "opencode_candidate",
+        "implementation_mechanism": "agent_candidate",
         "mutation_kind": "seed",
         "diversity_key": "centralized_mlp",
         "hypothesis": "artifact-backed neural candidate",
@@ -217,14 +218,15 @@ def _write_score(
     path.write_text(json.dumps(score.model_dump(mode="json"), sort_keys=True), encoding="utf-8")
 
 
-def _write_record(path: Path, *, candidate_id: str) -> None:
+def _write_record(path: Path, *, run_dir: Path, candidate_id: str) -> None:
+    implementation_provenance = _write_agent_candidate_harness_fixture(run_dir, path.parent.name)
     record = CandidateRecord(
         candidate_id=candidate_id,
         family="direct_policy",
         representation="centralized_mlp",
         policy_search_representation="centralized_mlp",
         action_format="raw_representation",
-        implementation_mechanism="opencode_candidate",
+        implementation_mechanism="agent_candidate",
         hypothesis="artifact-backed neural candidate",
         lineage=CandidateLineage(),
         hashes=CandidateHashes(
@@ -236,15 +238,38 @@ def _write_record(path: Path, *, candidate_id: str) -> None:
         allowed_imports=["torch"],
         mutation_scope=["candidate_policy"],
         budgets=CandidateBudgets(timeout_sec=5, memory_bytes=-1, device="cpu"),
-        implementation_provenance=CandidateImplementationProvenance(
-            task_packet_hash="task_hash",
-            prompt_hash="prompt_hash",
-            source_diff_hash="diff_hash",
-            output_summary_hash="summary_hash",
-            review_status="accepted",
-            accepted_rejected_reason="review accepted",
-            review_record_path="reviews/review_candidate_a.json",
-        ),
+        implementation_provenance=implementation_provenance,
         prompt_summary="Scenario test_structure_1; promotion seed IDs withheld.",
     )
     path.write_text(json.dumps(record.model_dump(mode="json"), sort_keys=True), encoding="utf-8")
+
+
+def _write_agent_candidate_harness_fixture(
+    run_dir: Path,
+    node_id: str,
+) -> CandidateImplementationProvenance:
+    manifest_path = run_dir / "deep_agents" / "jobs" / f"{node_id}_manifest.json"
+    run_record_path = run_dir / "deep_agents" / "runs" / f"{node_id}_run.json"
+    output_summary_path = run_dir / "deep_agents" / "runs" / f"{node_id}_outputs.json"
+    review_path = run_dir / "reviews" / f"review_{node_id}.json"
+    for artifact_path in (manifest_path, run_record_path, output_summary_path, review_path):
+        artifact_path.parent.mkdir(parents=True, exist_ok=True)
+        artifact_path.write_text(
+            json.dumps({"artifact_id": artifact_path.stem, "schema_version": 1}, sort_keys=True)
+            + "\n",
+            encoding="utf-8",
+        )
+    return CandidateImplementationProvenance(
+        task_packet_hash="task_hash",
+        prompt_hash="prompt_hash",
+        source_diff_hash="diff_hash",
+        output_summary_hash=hashlib.sha256(output_summary_path.read_bytes()).hexdigest(),
+        review_status="accepted",
+        accepted_rejected_reason="review accepted",
+        candidate_harness_manifest_path=manifest_path.relative_to(run_dir).as_posix(),
+        candidate_harness_run_record_path=run_record_path.relative_to(run_dir).as_posix(),
+        candidate_workspace_output_summary_path=(
+            output_summary_path.relative_to(run_dir).as_posix()
+        ),
+        review_record_path=review_path.relative_to(run_dir).as_posix(),
+    )
