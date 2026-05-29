@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 9 - Coordinated Documentation And Guardrail Migration
+**Current Phase:** Phase 10 - Legacy NAT/OpenCode Removal And Closeout
 
 **Status:** pending
 
-**Next Phase:** Phase 10 - Legacy NAT/OpenCode Removal And Closeout
+**Next Phase:** None
 
 **Approval Gate:** Pending parent coordinator checkpoint and assignment. Do not
-start Phase 9 without parent coordinator assignment.
+start Phase 10 without parent coordinator assignment.
 
 This roadmap supersedes the completed NAT/OpenCode hot-path contract roadmap.
 Completed work from the previous plan is intentionally not retained as active
@@ -1308,7 +1308,7 @@ and smoke surfaces are migrated (Phase 8) so docs describe the final command and
 runtime surfaces, and before legacy removal (Phase 10) so closeout checks run
 against finalized docs.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 

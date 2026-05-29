@@ -100,9 +100,9 @@ appear only in historical audit readers. Runtime-neutral metadata preserves
 fail-closed behavior through `requires_agent_runtime`, `requires_deep_agents`,
 `agent_runtime`, `agent_graph_id`, `requires_agent_model_credentials`,
 `requires_langgraph_config`, `requires_agent_protocol_server`, `agent_trace`,
-and `candidate_workspace_summary`. Legacy docs-token alias:
-`candidate_harness_summary` refers to the production `candidate_workspace_summary`
-output-check field until Phase 9 migrates the documentation guardrail tokens.
+and `candidate_workspace_summary`. The production output-check field is
+`candidate_workspace_summary`; older audit readers may translate legacy names
+only inside explicitly historical artifact views.
 For the local synchronous Deep Agents target, LangGraph registration metadata
 and Agent Protocol metadata may be present without hard-blocking the launch.
 
@@ -227,7 +227,7 @@ decisions, task packets, candidate stores, TS1/TS2 scores, promotion evidence,
 analysis readiness, resolver-backed promotion selection, and champion review
 readiness. Preflight checks validate required credentials, `inf_key`, Deep
 Agents runtime availability, model credential presence, local trace contracts,
-candidate-harness summary contracts, workflow config paths, and required review
+candidate workspace summary contracts, workflow config paths, and required review
 artifacts. `requires_langgraph_config` and `requires_agent_protocol_server` are
 metadata or warnings for local synchronous launches, not hard blockers. Output
 checks validate the typed artifacts listed in `command_meta.output_checks`.

@@ -29,6 +29,44 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-29 - Phase 9 documentation and guardrail migration</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated Deep Agents and the
+            runtime-neutral candidate harness as the production documentation
+            authority. NAT/OpenCode wording remains only in explicitly labeled
+            historical or legacy compatibility notes.
+          </li>
+          <li>
+            <strong>Changes:</strong> Rewrote the discovery subsystem handoff,
+            execution-isolation, score-provenance, context-pack, operator, and
+            docs-index language around <code>DeepAgentsCandidateHarness</code>,
+            <code>AgentTraceRecord</code>, <code>candidate_harness_run_record</code>,
+            and <code>candidate_workspace_summary</code>. Migrated the docs
+            guardrail and governance regression tokens away from production
+            OpenCode record names.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Preserved legacy terms only where they
+            describe historical replay, compatibility checks, or future removal
+            work. No simulator, evaluator, seed, GPU, baseline, runtime hot-path,
+            candidate acceptance, graph/config, demand, lead-time, reward, cost,
+            KPI, rollout, or action semantics changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Phase 9 validation covered the
+            discovery docs guardrail, governance docs regression test, ruff on
+            the touched guardrail/test files, pytest collection, and final diff
+            whitespace checks.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Phase 10 owns deletion of legacy
+            NAT/OpenCode production dependencies and closeout reference checks.
+          </li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-29 - Phase 8 public CLI UI and smoke migration</h2>
         <ul>
           <li>

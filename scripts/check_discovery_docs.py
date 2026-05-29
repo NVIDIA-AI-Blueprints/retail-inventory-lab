@@ -18,10 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 TARGETED_WORKFLOW_VALIDATION_COMMAND = (
     "uv run python -m pytest "
-    "tests/regression/test_discovery_implement_candidate.py::"
-    "test_fixture_opencode_neural_candidate_reaches_runtime_hot_path_gate "
-    "tests/regression/test_discovery_implement_candidate.py::"
-    "test_fixture_opencode_runtime_ratio_failure_writes_repair_context -q"
+    "tests/regression/test_discovery_candidate_harness.py::"
+    "test_deep_agents_neural_candidate_reaches_runtime_hot_path_gate -q"
 )
 # Docs drift checks should use TARGETED_WORKFLOW_VALIDATION_COMMAND above as
 # the single source for the expanded targeted workflow command.
@@ -57,15 +55,14 @@ REQUIRED_TOKENS = {
     ],
     "docs/agent_governance.md": [
         "configured agent runtime",
-        "Deep Agents is the approved migration target",
+        "Deep Agents is the production runtime",
         "deny-by-default",
         "permissions cover only built-in filesystem tools",
         "custom tool must enforce",
         "Shell and MCP tools are not production discovery tools",
         "scripts/smoke_deep_agents.py",
-        "Deep Agents candidate-harness smoke",
-        "forthcoming",
-        "legacy model-profile probe",
+        "scripts/run_live_deep_agents_candidate_harness_smoke.py",
+        "compatibility-path diagnostics",
     ],
     "README.md": [
         "configs/discovery/",
@@ -106,35 +103,38 @@ REQUIRED_TOKENS = {
         "gpu_synchronization_evidence",
         "ts1_neural_implementation_contract",
         "candidate_metadata_template",
-        "OpenCodeRunRecord",
-        "CandidateWorkspaceOutputSummary",
+        "candidate_harness_run_record",
+        "candidate_workspace_summary",
         "configured-agent-runtime policy discovery",
-        "Deep Agents is the approved migration target",
+        "Deep Agents is the production runtime",
         "legacy compatibility paths",
         "scripts/smoke_deep_agents.py",
-        "Deep Agents candidate-harness smoke",
+        "scripts/run_live_deep_agents_candidate_harness_smoke.py",
     ],
     "docs/README.md": [
-        "Deep Agents target boundaries",
-        "legacy NAT/OpenCode compatibility",
-        "Deep Agents target architecture",
+        "Deep Agents production boundaries",
+        "historical compatibility notes",
+        "Deep Agents architecture",
     ],
     "docs/agent_roles_and_routing.md": [
         "configured agent runtime",
-        "Deep Agents is the approved migration target",
-        "legacy compatibility runtime",
+        "Deep Agents is the production runtime",
+        "historical compatibility",
         "AgentTraceRecord",
         "web tools are not production discovery",
+        "DeepAgentsCandidateHarness",
     ],
     "docs/multi-agent-architecture.md": [
-        "Deep Agents is the approved migration target",
-        "Legacy NAT Compatibility Architecture",
+        "Deep Agents is the production agent runtime",
+        "Legacy Compatibility Appendix",
         "deny-by-default",
-        "Shell, MCP, and web tools are not production discovery",
+        "Shell, MCP, web, and network tools are not production discovery",
+        "candidate_harness_manifest",
     ],
     "docs/config_schema.md": [
         "DiscoveryConfig",
-        "BaselineEvidencePack",
+        "agent_runtime",
+        "deep_agents",
         "candidate_context_role",
         "configs/discovery/seeds/search_v1.yaml",
         "Gate budgets must define timeout and memory behavior",
@@ -165,7 +165,7 @@ REQUIRED_TOKENS = {
         "Warning preflight example",
         "Hard-error preflight example",
         "--format human|json",
-        "does not invoke NAT/OpenCode",
+        "does not invoke agent runtimes or candidate harnesses",
         "replace final report evidence",
         "redacted_remediation_hint",
         "Targeted Generated-Candidate Workflow Validation",
@@ -179,11 +179,11 @@ REQUIRED_TOKENS = {
         "gpu_synchronization_evidence",
         "ts1_neural_implementation_contract",
         "candidate_metadata_template",
-        "OpenCodeRunRecord",
-        "CandidateWorkspaceOutputSummary",
+        "candidate_harness_run_record",
+        "candidate_workspace_summary",
         "configured-agent-runtime",
         "scripts/smoke_deep_agents.py",
-        "Deep Agents candidate-harness smoke",
+        "scripts/run_live_deep_agents_candidate_harness_smoke.py",
     ],
     "docs/researcher_ui_contract.md": [
         "baseline/baseline_evidence_pack.json",
@@ -196,7 +196,7 @@ REQUIRED_TOKENS = {
         "candidate_context_role",
         "requires_agent_runtime",
         "agent_runtime",
-        "candidate_harness_summary",
+        "candidate_workspace_summary",
     ],
     "docs/algorithmic-discovery/discovery-subsystem.md": [
         "## Execution Isolation",
@@ -224,7 +224,7 @@ REQUIRED_TOKENS = {
         "README runnable workflow command parsing",
         "Discovery config target and 10-NN count",
         "Prompt and task-packet expected outputs",
-        "OpenCode required prompt and workspace outputs",
+        "Runtime-neutral candidate workspace outputs",
         "TS2 pass-through artifacts",
         "Final report blocked inputs",
         "Blocked classification diagnostics",
@@ -240,8 +240,8 @@ REQUIRED_TOKENS = {
         "gpu_synchronization_evidence",
         "ts1_neural_implementation_contract",
         "candidate_metadata_template",
-        "OpenCodeRunRecord",
-        "CandidateWorkspaceOutputSummary",
+        "candidate_harness_run_record",
+        "candidate_workspace_summary",
     ],
     ".cursor/skills/run-discovery-workflow-and-repair-errors/SKILL.md": [
         "## Workflow Outcome Contract",
@@ -371,29 +371,36 @@ FORBIDDEN_AGENT_RUNTIME_AUTHORITY = {
         "to probe the configured NAT model profiles",
         "For OpenCode path checks",
         "NeMo Agent Toolkit may orchestrate",
+        "legacy production paths",
+        "forthcoming",
     ],
     "docs/agent_roles_and_routing.md": [
         "Agent workflows must run through NeMo Agent Toolkit",
         "Use NeMo Agent Toolkit as the required orchestration layer",
         "OpenCode is the configured coding boundary",
         "NAT may plan candidates",
+        "legacy compatibility runtime",
     ],
     "docs/multi-agent-architecture.md": [
         "## Target NAT Architecture",
         "NAT is the mandatory offline orchestration layer",
         "NAT dependency is required for discovery agent commands",
         "NAT/OpenCode boundaries, and fail-closed rules",
+        "legacy production path remains NAT",
     ],
     "docs/discovery_operations.md": [
         "NAT/OpenCode-backed cards fail closed before spawn",
         "before launching any live NAT/OpenCode generation",
         "For NAT/OpenCode-backed evidence",
+        "does not invoke NAT/OpenCode",
     ],
     "README.md": [
         "Run NAT-orchestrated multi-agent policy discovery",
         "NeMo Agent Toolkit (NAT) is the required orchestration layer",
         "NAT technical architecture appendix",
         "used by the planned candidate harness",
+        "NAT remains the legacy compatibility runtime",
+        "OpenCode-authored code",
     ],
     "docs/README.md": [
         "and NAT/OpenCode boundaries",

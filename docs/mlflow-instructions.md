@@ -25,6 +25,24 @@ Both backends run side-by-side via `CompositeTracker`. A failure in one
 `mlflow` is already a hard dependency (`pyproject.toml`,
 `mlflow>=2.10`) — no extra install step is required.
 
+## Agent Trace Telemetry
+
+MLflow tracks simulator, training, evaluation, and KPI evidence. Do not mix
+agent workflow traces into MLflow metric series that rank policies or validate
+simulator behavior.
+
+Deep Agents workflow telemetry is recorded locally as `AgentTraceRecord`
+artifacts under the configured trace directory, usually `deep_agents/traces`.
+Those local records are the source of truth for agent role, model profile,
+tool calls, prompt/response hashes, permissions, redaction status, latency, and
+candidate-harness provenance.
+
+Optional LangSmith telemetry may be enabled later for hosted agent-trace
+inspection, but only as a separate observability channel for Deep Agents traces.
+If enabled, LangSmith run IDs should be cited from `AgentTraceRecord` metadata;
+MLflow remains reserved for simulator/training/evaluation tracking and policy
+KPI evidence.
+
 ## Viewing a training run
 
 Train as usual:

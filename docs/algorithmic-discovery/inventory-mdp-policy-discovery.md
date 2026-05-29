@@ -82,8 +82,8 @@ Multi-agent / "agent" wording is allowed when it describes the *training or
 evaluation procedure* (e.g. "fine-tune with multi-agent PPO", "independent PPO
 agents", "actor-critic agent"). The simulator MDP remains single-policy: every
 step the candidate must still emit one joint nonnegative shipment tensor of
-shape `(B, |F|)`. NAT roles such as `hypothesis_agent` are workflow labels
-only; they are not inventory entities.
+shape `(B, |F|)`. Deep Agents roles such as `hypothesis_agent` are workflow
+labels only; they are not inventory entities.
 
 The narrow lexical guardrail that remains is on inventory-control semantics
 the simulator does not implement. The simulator is **lost-sales only**, so do
