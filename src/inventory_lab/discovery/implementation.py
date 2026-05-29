@@ -60,12 +60,17 @@ class DiscoveryImplementCandidateResult:
     prompt_path: Path
     nat_result: NatWorkflowExecutionResult | None
     manifest_path: Path
-    opencode_result: OpenCodeHarnessResult
+    candidate_harness_result: OpenCodeHarnessResult
     candidate_path: Path | None
     pre_handoff_validation: PreHandoffValidationReport | None
     review_result: DiscoveryReviewResult | None
     evaluation_result: Any | None
     handoff_path: Path
+
+    @property
+    def opencode_result(self) -> OpenCodeHarnessResult:
+        """Historical alias for legacy callers reading old result objects."""
+        return self.candidate_harness_result
 
 
 def run_discover_implement_candidate(
@@ -229,7 +234,7 @@ def run_discover_implement_candidate(
         prompt_path=prompt_path,
         nat_result=nat_result,
         manifest_path=manifest_path,
-        opencode_result=opencode_result,
+        candidate_harness_result=opencode_result,
         candidate_path=candidate_path,
         pre_handoff_validation=pre_handoff_validation,
         review_result=review_result,

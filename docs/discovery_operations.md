@@ -94,9 +94,10 @@ The resolver checks the current run directory before launch:
 - Idea planning requires the live, hash-validated `ideas/index.jsonl` and an
   explicit UI idea-selection event; terminal `--interactive` mode is not used
   by the UI.
-- Candidate implementation requires a selected task packet plus configured
-  agent-runtime and candidate-harness prerequisites. During migration, those are
-  the legacy NAT/OpenCode prerequisites.
+- Candidate implementation requires a selected task packet plus configured Deep
+  Agents runtime, model credentials, local trace contract, and candidate-harness
+  summary prerequisites. Historical NAT/OpenCode prerequisites are
+  compatibility-only replay checks.
 - TS2 and final-report cards require candidate-store, score, experiment-tree,
   analysis, solution-memory, TS2 result or exclusion evidence, and promotion
   evidence only when promotion packaging is attempted.
@@ -106,11 +107,12 @@ The resolver checks the current run directory before launch:
 ### Preflight And Config Defaults
 
 Agent-runtime and candidate-harness cards fail closed before spawn when required
-credentials, `inf_key`, workflow configs, harness executables, trace
-expectations, output summaries, or required review artifacts are missing. During
-migration, NAT/OpenCode-backed cards are the legacy compatibility instance of
-that rule. The console does not replace missing runtime or harness execution
-with native fallback artifacts.
+credentials, `inf_key`, Deep Agents runtime packages, workflow configs, trace
+expectations, output summaries, or required review artifacts are missing.
+LangGraph config and Agent Protocol metadata are recorded when applicable but do
+not hard-block the local synchronous Deep Agents launches. NAT/OpenCode-backed
+cards are legacy compatibility instances of the same rule. The console does not
+replace missing runtime or harness execution with native fallback artifacts.
 
 Optional CLI controls preserve config defaults. Leave controls blank to omit
 the corresponding flags. The UI adds a flag only when the operator explicitly
@@ -200,11 +202,10 @@ classification diagnostics.
 ### Targeted Generated-Candidate Workflow Validation
 
 When repeated failures are concentrated in the producer handoff, run the
-smallest deterministic generated-candidate slice before launching any live
-agent-runtime/candidate-harness generation or long discovery run. Until the
-Deep Agents candidate-harness smoke exists, this slice remains the fixture-backed
-legacy NAT/OpenCode compatibility validation; any live NAT/OpenCode generation
-is the current legacy path, not the target architecture:
+smallest deterministic generated-candidate slice before launching any long
+discovery run. The Deep Agents candidate-harness smoke covers the live
+candidate workspace boundary; the slice below remains the fixture-backed legacy
+NAT/OpenCode compatibility validation for historical artifact contracts:
 
 ```bash
 uv run python -m pytest tests/regression/test_discovery_implement_candidate.py::test_fixture_opencode_neural_candidate_reaches_runtime_hot_path_gate tests/regression/test_discovery_implement_candidate.py::test_fixture_opencode_runtime_ratio_failure_writes_repair_context -q
@@ -303,12 +304,12 @@ Treat failed console launches as triage pointers, not policy evidence. Inspect:
 
 Manual UI smoke evidence may be recorded only with the actual environment
 labels and contracts present. For configured-agent-runtime evidence, verify
-credentials, `inf_key`, workflow configs, succeeded traces, model telemetry,
-output summaries, and required reviews. During migration, legacy NAT/OpenCode
-evidence also requires OpenCode and the legacy trace/output contracts. For
-GPU-sensitive evidence, verify visible GPU hardware. If any required external
-contract is unavailable, record the missing contract and do not synthesize
-evidence.
+credentials, `inf_key`, Deep Agents workflow configs, succeeded local
+`AgentTraceRecord` artifacts, model telemetry, candidate-harness summaries, and
+required reviews. Legacy NAT/OpenCode evidence also requires OpenCode and the
+legacy trace/output contracts. For GPU-sensitive evidence, verify visible GPU
+hardware. If any required external contract is unavailable, record the missing
+contract and do not synthesize evidence.
 
 ### Discovery Smoke
 
@@ -370,7 +371,7 @@ uv run inventory-lab discover-baseline configs/discovery/baseline.yaml \
 uv run inventory-lab discover-suggest configs/discovery/baseline.yaml \
   --output artifacts/discovery/<run_id> \
   --baseline-pack artifacts/discovery/<run_id>/baseline/baseline_evidence_pack.json \
-  --nat-workflow-config configs/discovery/nat/suggest.yaml
+  --agent-workflow-config configs/discovery/deep_agents/suggest.yaml
 
 # --interactive is terminal-only. UI launch previews use explicit --idea-id
 # selections and must reject terminal interactive mode.
@@ -378,7 +379,7 @@ uv run inventory-lab discover-plan-candidates configs/discovery/baseline.yaml \
   --run-dir artifacts/discovery/<run_id> \
   --baseline-pack artifacts/discovery/<run_id>/baseline/baseline_evidence_pack.json \
   --interactive \
-  --nat-workflow-config configs/discovery/nat/plan_candidates.yaml
+  --agent-workflow-config configs/discovery/deep_agents/plan_candidates.yaml
 
 uv run inventory-lab discover-implement-candidate configs/discovery/baseline.yaml \
   --run-dir artifacts/discovery/<run_id> \
@@ -393,7 +394,7 @@ uv run inventory-lab discover-run configs/discovery/baseline.yaml \
 
 uv run inventory-lab discover-analyze artifacts/discovery/<run_id> \
   --all-evaluated \
-  --nat-workflow-config configs/discovery/nat/analyze.yaml
+  --agent-workflow-config configs/discovery/deep_agents/analyze.yaml
 ```
 
 Request TS2 pass-through stress evidence explicitly for every TS1-passing NN
@@ -438,12 +439,11 @@ evidence. Promotion still requires hidden held-out evaluation and human review.
 ### Live 10-NN Operator Expectations
 
 Run live studies only after the local environment proves the external contracts.
-Planned Deep Agents smoke names are forthcoming until their owning migration
-phase creates them: `scripts/smoke_deep_agents.py` for executor and
-model-profile probes, and the Deep Agents candidate-harness smoke for the
-candidate workspace boundary. Do not run those planned names until the files
-exist. The working interim verification path below checks current legacy model
-and candidate contracts:
+The production Deep Agents smoke commands verify runtime packages, model
+credentials, structured-output behavior, and the candidate-harness workspace
+boundary. They report only non-secret metadata and fail closed when credentials,
+runtime packages, model responses, traces, or candidate workspace outputs are
+invalid:
 
 ```bash
 uv sync --extra dev
@@ -451,19 +451,23 @@ uv run python -c "import inventory_lab; print(inventory_lab.__version__)"
 uv run python -c "import yaml; print(yaml.safe_load(open('configs/runtime/compute.yaml'))['device'])"
 nvidia-smi -L
 uv run python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.device_count())"
-uv run python scripts/smoke_llm.py --env-file .env
-command -v opencode
-opencode --version
+uv run python scripts/smoke_deep_agents.py --env-file .env
+uv run python scripts/run_live_deep_agents_candidate_harness_smoke.py --env-file .env
 ```
 
+Legacy compatibility-only checks remain available for historical NAT/OpenCode
+artifact replay, not production operation: `scripts/smoke_llm.py`,
+`scripts/run_live_opencode_smoke.py`, `scripts/run_live_nat_opencode_smoke.py`,
+`command -v opencode`, and `opencode --version`.
+
 Do not print `.env`, `inf_key`, bearer tokens, or provider responses that may
-contain secrets. The interim LLM smoke command reports model availability
-without exposing the credential value. If the configured agent runtime is
-missing, OpenCode is missing for a legacy compatibility path, auth is
-incomplete, CUDA is hidden while `compute.yaml` requests CUDA, legacy model
-probes fail, or the operator cannot reserve the expected multi-hour runtime,
-record `blocked_environment` with the missing contract name instead of
-fabricating native fallback artifacts.
+contain secrets. The Deep Agents model smoke command reports model availability
+without exposing credential values. If the configured Deep Agents runtime is
+missing, a model credential is absent, the candidate harness is blocked, OpenCode
+is missing for a legacy compatibility path, auth is incomplete, CUDA is hidden
+while `compute.yaml` requests CUDA, legacy model probes fail, or the operator
+cannot reserve the expected multi-hour runtime, record `blocked_environment`
+with the missing contract name instead of fabricating native fallback artifacts.
 
 Expected live runtime depends on the tier. The smoke tier is minutes. A TS1
 10-NN study is GPU-visible and commonly hours because each counted candidate
@@ -547,7 +551,7 @@ uv run inventory-lab discover-run configs/discovery/baseline.yaml \
 
 uv run inventory-lab discover-analyze artifacts/discovery/<run_id> \
   --all-evaluated \
-  --nat-workflow-config configs/discovery/nat/analyze.yaml
+  --agent-workflow-config configs/discovery/deep_agents/analyze.yaml
 
 # Terminal shell capture only; UI promotion selection must come from the
 # resolver-backed selection event, not captured stdout.
@@ -558,7 +562,7 @@ DISCOVERY_CANDIDATE_NODE_ID=$(uv run inventory-lab discover-select-candidate \
 
 uv run inventory-lab discover-promote artifacts/discovery/<run_id> \
   "$DISCOVERY_CANDIDATE_NODE_ID" \
-  --nat-workflow-config configs/discovery/nat/promote.yaml \
+  --agent-workflow-config configs/discovery/deep_agents/promote.yaml \
   --allow-blocked
 
 uv run inventory-lab discover-final-report \

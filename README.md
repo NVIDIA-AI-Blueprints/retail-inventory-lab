@@ -43,36 +43,23 @@ uv sync --extra dev --extra jupyter
 uv sync --extra dev --extra analysis
 ```
 
-OpenCode is an external CLI used by the current legacy candidate harness; it is
-not a Python package and is not managed by `uv.lock`. Deep Agents is the target
-agent runtime for the migration, including a future candidate harness. Install
-OpenCode separately only when you need live legacy OpenCode-backed candidate
-implementation:
+Deep Agents is the production agent runtime for discovery commands and the
+candidate harness. Runtime packages are managed by `uv.lock`; model credentials
+come from the configured environment variables, currently `inf_key` for the
+default NVIDIA Inference API profiles. Keep credentials in the environment or a
+local `.env` file and do not print their values:
 
 ```bash
-# Official install script
-curl -fsSL https://opencode.ai/install | bash
-
-# Or with Node.js
-npm install -g opencode-ai
-
-# Or with Homebrew on macOS/Linux
-brew install anomalyco/tap/opencode
-
-command -v opencode
-opencode --version
+uv sync --extra dev
+uv run python scripts/smoke_deep_agents.py --metadata-only
+uv run python scripts/smoke_deep_agents.py --env-file .env --role nano
 ```
 
-Configure provider credentials through OpenCode's normal auth flow, for example:
-
-```bash
-opencode auth login
-```
-
-For `inventory-lab`, live harness runs must use
-`opencode run --model openai/openai/gpt-5.5 ...` through the repo-owned
-harness. Do not use `--dangerously-skip-permissions`; the harness is expected to
-run OpenCode in a controlled candidate workspace with allowlisted outputs.
+Legacy compatibility note: OpenCode is an external CLI used only by historical
+OpenCode-backed candidate harness paths. It is not a production requirement for
+Deep Agents discovery commands. Install or authenticate OpenCode separately only
+when intentionally replaying legacy compatibility paths; never use
+`--dangerously-skip-permissions`.
 
 Fast validation commands:
 
@@ -285,11 +272,11 @@ uv run inventory-lab artifact-browser artifacts --port 8051
 
 ## Discovery Agent Roster
 
-Agent model routing is config-first. The current legacy profiles come from
-`configs/discovery/nat/*.yaml`; future Deep Agents workflow configs preserve
-the same profile strings behind runtime-neutral contracts. The default profiles
-use the NVIDIA Inference API with credentials from `inf_key`; traces record
-model metadata, not credential values.
+Agent model routing is config-first. Production profiles come from
+`configs/discovery/deep_agents/*.yaml`; legacy NAT/OpenCode compatibility
+profiles remain available only for historical replay. The default profiles use
+the NVIDIA Inference API with credentials from `inf_key`; traces record model
+metadata, not credential values.
 
 | Agent | Default model | Role |
 | --- | --- | --- |
@@ -298,7 +285,7 @@ model metadata, not credential values.
 | Selector Agent | `nvidia/nvidia/nemotron-3-super-v3` | Chooses candidate plans from ideas, score summaries, diversity, near misses, and failure context. |
 | Prompt Agent | `nvidia/nvidia/nemotron-3-super-v3` | Writes versioned, seed-redacted prompt artifacts from approved artifact IDs. |
 | Coding Task Packet Agent | `nvidia/nvidia/nemotron-3-super-v3` | Converts selected ideas and prompts into `CodingTaskPacket` artifacts for candidate-local implementation. |
-| Candidate Implementer | `openai/openai/gpt-5.5` through the repo-owned OpenCode harness, or a human-approved manual path | Implements candidate-local code/config under the allowed mutation surface; it cannot edit simulator, evaluator, graph/config, reward, cost, KPI, seed, or promotion logic. |
+| Candidate Implementer | `openai/openai/gpt-5.5` through the repo-owned Deep Agents candidate harness, or a human-approved manual path | Implements candidate-local code/config under the allowed mutation surface; it cannot edit simulator, evaluator, graph/config, reward, cost, KPI, seed, or promotion logic. |
 | Code Review Agent | `openai/openai/gpt-5.5` | Writes review records and surfaces static/API risks before evaluator execution; it cannot waive hard gates. |
 | Evaluation Orchestrator | `nvidia/nvidia/Nemotron-3-Nano-30B-A3B` through the steward profile | Records evaluator command intent and gate requests; the simulator-owned evaluator performs scoring. |
 | Analysis Agent | `nvidia/nvidia/nemotron-3-super-v3` | Drafts analysis reports from bounded analysis evidence packs that cite score, review, selector, experiment-tree, and solution-memory artifacts by hash. |
@@ -321,8 +308,8 @@ Discovery commands that require agent-authored outputs fail closed when runtime
 execution, succeeded traces, redaction checks, or schema-valid artifacts are
 missing.
 
-`discover-run` now combines NAT-authored planning and analysis artifacts with a
-deterministic search controller. Evaluator and runner executions write
+`discover-run` combines Deep Agents-authored planning and analysis artifacts
+with a deterministic search controller. Evaluator and runner executions write
 `manifest.json` plus `discovery_gate_catalog.json` so runs can be resumed,
 triaged, and rerun from artifacts without chat history.
 
@@ -507,22 +494,22 @@ uv run inventory-lab discover-baseline \
   --output artifacts/discovery/ts1_run \
   --gate ts1_search_ranking
 
-# Ask the current legacy NAT runtime to produce seed-redacted ideas.
+# Ask the configured Deep Agents runtime to produce seed-redacted ideas.
 uv run inventory-lab discover-suggest \
   configs/discovery/baseline.yaml \
   --output artifacts/discovery/ts1_run \
   --baseline-pack artifacts/discovery/ts1_run/baseline/baseline_evidence_pack.json \
-  --nat-workflow-config configs/discovery/nat/suggest.yaml
+  --agent-workflow-config configs/discovery/deep_agents/suggest.yaml
 
-# Ask the current legacy NAT runtime to select ideas and write prompt/task-packet
-# artifacts. --interactive is terminal-only; repair automation adapts this to one
-# explicit --idea-id.
+# Ask Deep Agents to select ideas and write prompt/task-packet artifacts.
+# --interactive is terminal-only; repair automation adapts this to one explicit
+# --idea-id.
 uv run inventory-lab discover-plan-candidates \
   configs/discovery/baseline.yaml \
   --run-dir artifacts/discovery/ts1_run \
   --baseline-pack artifacts/discovery/ts1_run/baseline/baseline_evidence_pack.json \
   --interactive \
-  --nat-workflow-config configs/discovery/nat/plan_candidates.yaml
+  --agent-workflow-config configs/discovery/deep_agents/plan_candidates.yaml
 
 # Capture the single task packet written by the selected idea.
 DISCOVERY_TASK_PACKET=$(uv run python -c "import sys; from pathlib import Path; packets=sorted(Path('artifacts/discovery/ts1_run/task_packets').glob('task_*.json')); len(packets) == 1 or sys.exit(f'expected exactly one task packet, found {len(packets)}'); print(packets[0].name)")
@@ -545,8 +532,7 @@ uv run inventory-lab discover-trainable-checkpoint \
 # Inspect the bounded planning context consumed by the agent runtime.
 uv run python -c "import json; from pathlib import Path; p=Path('artifacts/discovery/ts1_run/context/context_pack.json'); d=json.loads(p.read_text()); print(d['context_pack_hash']); print(d['budget_report'])"
 
-# Run the configured discovery loop; today this invokes legacy NAT
-# planning/analysis from config.
+# Run the configured Deep Agents discovery loop.
 uv run inventory-lab discover-run configs/discovery/baseline.yaml \
   --output artifacts/discovery/ts1_run \
   --max-candidates 10 \
@@ -556,7 +542,7 @@ uv run inventory-lab discover-run configs/discovery/baseline.yaml \
 # Analyze retained candidates and append solution memory.
 uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
   --all-evaluated \
-  --nat-workflow-config configs/discovery/nat/analyze.yaml
+  --agent-workflow-config configs/discovery/deep_agents/analyze.yaml
 
 # TS2 pass-through - collect scaled-stress evidence for every TS1
 # passing NN candidate, or record artifact-backed exclusions.
@@ -590,7 +576,7 @@ uv run inventory-lab discover-run configs/discovery/baseline.yaml \
 # Refresh analysis and solution memory after the promotion-split evidence.
 uv run inventory-lab discover-analyze artifacts/discovery/ts1_run \
   --all-evaluated \
-  --nat-workflow-config configs/discovery/nat/analyze.yaml
+  --agent-workflow-config configs/discovery/deep_agents/analyze.yaml
 
 # Inspect the bounded analysis context consumed by the agent runtime.
 uv run python -c "import json; from pathlib import Path; p=Path('artifacts/discovery/ts1_run/analysis_evidence/analysis_evidence_pack.json'); d=json.loads(p.read_text()); print(d['evidence_pack_hash']); print(d['budget_report'])"
@@ -605,7 +591,7 @@ DISCOVERY_CANDIDATE_NODE_ID=$(uv run inventory-lab discover-select-candidate \
 uv run inventory-lab discover-promote \
   artifacts/discovery/ts1_run \
   "$DISCOVERY_CANDIDATE_NODE_ID" \
-  --nat-workflow-config configs/discovery/nat/promote.yaml \
+  --agent-workflow-config configs/discovery/deep_agents/promote.yaml \
   --allow-blocked
 
 # Generate the durable artifact-backed final report.
@@ -725,12 +711,12 @@ not invoke `terminal-error-fix`.
 
 Before starting a live 10-NN run, verify the actual execution contracts:
 
-Planned Deep Agents smoke names are forthcoming until their owning migration
-phase creates them: `scripts/smoke_deep_agents.py` for executor and
-model-profile probes, and the Deep Agents candidate-harness smoke for the
-candidate workspace boundary. Do not run those planned names until the files
-exist. The working interim verification path below checks the current legacy
-model and candidate contracts.
+The production Deep Agents smoke commands verify runtime packages, model
+credentials, structured-output behavior, and the candidate-harness workspace
+boundary. They report only non-secret metadata and fail closed when credentials,
+runtime packages, model responses, traces, or candidate workspace outputs are
+invalid. The Deep Agents candidate-harness smoke is
+`scripts/run_live_deep_agents_candidate_harness_smoke.py`.
 
 ```bash
 uv sync --extra dev
@@ -738,10 +724,14 @@ uv run python -c "import inventory_lab; print(inventory_lab.__version__)"
 uv run python -c "import yaml; print(yaml.safe_load(open('configs/runtime/compute.yaml'))['device'])"
 nvidia-smi -L
 uv run python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.device_count())"
-uv run python scripts/smoke_llm.py --env-file .env
-command -v opencode
-opencode --version
+uv run python scripts/smoke_deep_agents.py --env-file .env
+uv run python scripts/run_live_deep_agents_candidate_harness_smoke.py --env-file .env
 ```
+
+Legacy compatibility-only checks remain available for historical NAT/OpenCode
+artifact replay, not production operation: `scripts/smoke_llm.py`,
+`scripts/run_live_opencode_smoke.py`, `scripts/run_live_nat_opencode_smoke.py`,
+`command -v opencode`, and `opencode --version`.
 
 `configs/runtime/compute.yaml` is the device contract. With `device: cuda` or
 `cuda:N`, GPU-sensitive claims require visible CUDA execution evidence. The
@@ -761,8 +751,9 @@ journal under `artifacts/discovery/repair_workflows/`, inspect
 positive research result; `completed_no_winner`, `completed_no_ts1_passers`,
 and `completed_no_ts2_passers` are valid completed outcomes when citations and
 redaction checks pass. `blocked_environment` means an external contract such as
-GPU visibility, `inf_key`, the configured agent runtime, the legacy NAT/OpenCode
-compatibility path, or runtime budget is missing.
+GPU visibility, `inf_key`, the configured Deep Agents runtime, the Deep Agents
+candidate harness, the legacy NAT/OpenCode compatibility path, or runtime
+budget is missing.
 `blocked_artifact_contract` means a required producer/consumer artifact,
 citation, hash, TS1/TS2 status, or redaction check is invalid and must be fixed
 before claiming workflow success.

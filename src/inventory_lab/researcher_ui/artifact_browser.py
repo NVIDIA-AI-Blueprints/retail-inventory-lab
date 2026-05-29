@@ -203,7 +203,7 @@ class OpsAlert:
 
 @dataclass(frozen=True)
 class OpsTelemetryRecord:
-    """Model, NAT, or agent workflow telemetry from explicit audit artifacts."""
+    """Agent-runtime and model telemetry from explicit audit artifacts."""
 
     source_name: str
     source_path: str

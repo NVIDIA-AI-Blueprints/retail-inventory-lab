@@ -998,20 +998,19 @@ class StepRunner:
                 return _blocked(
                     "launch_readiness",
                     "step_readiness_preflights_missing",
-                    "NAT/OpenCode-backed readiness must include preflight checks",
+                    "Agent-runtime readiness must include preflight checks",
                     launch_id=state.launch_id,
                 )
             return None
         if context is None and (
-            meta.requires_nat_credentials
-            or meta.requires_opencode_binary
-            or meta.requires_inf_key
-            or meta.requires_workflow_config
+            meta.requires_deep_agents
+            or meta.requires_agent_model_credentials
+            or meta.requires_candidate_harness
         ):
             return _blocked(
                 "launch_readiness",
                 "step_context_missing",
-                "NAT/OpenCode-backed launches require a StepContext",
+                "Agent-runtime launches require a StepContext",
                 launch_id=state.launch_id,
             )
         if context is not None:
@@ -1600,10 +1599,11 @@ def _preflight_blueprint_for(command_kind: CommandKind) -> StepBlueprint:
 
 def _meta_requires_preflight(meta: Any) -> bool:
     return bool(
-        meta.requires_nat_credentials
-        or meta.requires_opencode_binary
-        or meta.requires_inf_key
-        or meta.requires_workflow_config
+        meta.requires_deep_agents
+        or meta.requires_agent_model_credentials
+        or meta.requires_candidate_harness
+        or meta.requires_langgraph_config
+        or meta.requires_agent_protocol_server
     )
 
 

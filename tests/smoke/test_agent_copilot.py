@@ -9,8 +9,8 @@ from inventory_lab.researcher_ui.agent_copilot import (
     AgentCopilotSettings,
     agent_settings_from_env,
     build_agent_action_card,
-    build_agent_nat_trace_record,
     build_agent_telemetry_record,
+    build_agent_trace_record,
     build_copilot_context,
     build_mock_agent_action_cards,
     build_requested_agent_action_card,
@@ -290,7 +290,7 @@ def test_agent_telemetry_record_writes_ops_safe_metadata(tmp_path: Path) -> None
         settings=AgentCopilotSettings(
             enabled=True,
             model_profile="nvidia/nemotron-test",
-            endpoint_class="nat",
+            endpoint_class="nvidia_inference_api",
             permissions="propose_only",
             disabled_reason=None,
         ),
@@ -314,7 +314,7 @@ def test_agent_telemetry_record_writes_ops_safe_metadata(tmp_path: Path) -> None
 
     assert path.name == "agent_telemetry_test.json"
     assert payload["model_profile"] == "nvidia/nemotron-test"
-    assert payload["endpoint_class"] == "nat"
+    assert payload["endpoint_class"] == "nvidia_inference_api"
     assert payload["telemetry"]["latency_ms"] == 123.4
     assert payload["telemetry"]["retry_count"] == 2
     assert payload["telemetry"]["token_usage"]["total_tokens"] == 125
@@ -323,7 +323,7 @@ def test_agent_telemetry_record_writes_ops_safe_metadata(tmp_path: Path) -> None
     assert "999991" not in json.dumps(payload, sort_keys=True)
 
 
-def test_agent_copilot_builds_nat_trace_without_seed_leak(tmp_path: Path) -> None:
+def test_agent_copilot_builds_agent_trace_without_seed_leak(tmp_path: Path) -> None:
     run = load_discovery_run(_write_discovery_run(tmp_path))
     context = build_copilot_context(
         run,
@@ -337,17 +337,18 @@ def test_agent_copilot_builds_nat_trace_without_seed_leak(tmp_path: Path) -> Non
         ),
     )
 
-    trace = build_agent_nat_trace_record(
+    trace = build_agent_trace_record(
         context=context,
-        workflow_config_path="configs/discovery/nat/analyze.yaml",
+        workflow_config_path="configs/discovery/deep_agents/analyze.yaml",
         agent_role="triage",
         proposed_command_or_task="summarize selected artifacts",
-        output_artifact_ids=["nat_trace"],
+        output_artifact_ids=["agent_trace"],
         created_at="2026-05-06T00:00:00+00:00",
     )
     rendered = json.dumps(trace.model_dump(mode="json"), sort_keys=True)
 
-    assert trace.endpoint_class == "nat"
+    assert trace.agent_runtime == "deep_agents"
+    assert trace.endpoint_class == "mock"
     assert trace.input_artifact_ids
     assert "999991" not in rendered
 

@@ -29,6 +29,41 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-29 - Phase 8 public CLI UI and smoke migration</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated Deep Agents as the production
+            public runtime while preserving the old NAT/OpenCode strings only as
+            explicit legacy compatibility text for Phase 9 guardrail migration.
+          </li>
+          <li>
+            <strong>Changes:</strong> Migrated CLI help/tests, Researcher UI
+            launch metadata, preflights, trace/output validators, artifact
+            browser headings, and copilot traces to Deep Agents and
+            candidate-harness terms. Added <code>scripts/smoke_deep_agents.py</code>
+            and <code>scripts/run_live_deep_agents_candidate_harness_smoke.py</code>
+            as the operator smoke commands.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Kept deprecated CLI/API aliases and
+            historical artifact readers where earlier phases still require
+            compatibility. Documentation edits preserve existing NAT/OpenCode
+            required tokens until Phase 9 migrates the guardrail in lockstep.
+          </li>
+          <li>
+            <strong>Validation:</strong> Ran the Phase 8 docs check, targeted
+            UI/smoke pytest set, ruff target, and diff whitespace check.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Phase 9 owns the authoritative
+            documentation rewrite and docs-guardrail token migration. No
+            simulator, graph, demand, lead-time, reward, cost, KPI, rollout,
+            action, or seed semantics changed in Phase 8.
+          </li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-29 - Phase 7 Deep Agents full discovery loop</h2>
         <ul>
           <li>

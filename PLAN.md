@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 8 - Public CLI, UI, And Operator Smoke Migration
+**Current Phase:** Phase 9 - Coordinated Documentation And Guardrail Migration
 
 **Status:** pending
 
-**Next Phase:** Phase 9 - Coordinated Documentation And Guardrail Migration
+**Next Phase:** Phase 10 - Legacy NAT/OpenCode Removal And Closeout
 
 **Approval Gate:** Pending parent coordinator checkpoint and assignment. Do not
-start Phase 8 without parent coordinator assignment.
+start Phase 9 without parent coordinator assignment.
 
 This roadmap supersedes the completed NAT/OpenCode hot-path contract roadmap.
 Completed work from the previous plan is intentionally not retained as active
@@ -1188,7 +1188,7 @@ git diff --check -- configs/discovery/baseline.yaml configs/discovery/deep_agent
 **Goal:** Remove NAT/OpenCode production requirements from user-facing
 commands, Researcher UI preflights, operator runbooks, and live smoke scripts.
 
-**Status:** pending
+**Status:** complete
 
 **Phase-specific reads:**
 

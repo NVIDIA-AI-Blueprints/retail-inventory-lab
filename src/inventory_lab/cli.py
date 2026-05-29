@@ -910,16 +910,17 @@ def discover_implement_candidate(
                 nat_workflow_config,
             ),
         )
-        if result.opencode_result.run_record.status != "succeeded":
+        harness_result = result.candidate_harness_result
+        if harness_result.run_record.status != "succeeded":
             runtime = getattr(
-                result.opencode_result.run_record,
+                harness_result.run_record,
                 "candidate_harness_runtime",
                 "candidate_harness",
             )
             console.print(
                 f"[red]Candidate implementation failed ({runtime}):[/red] "
-                f"{result.opencode_result.run_record.failure_category}: "
-                f"{result.opencode_result.run_record.failure_reason}"
+                f"{harness_result.run_record.failure_category}: "
+                f"{harness_result.run_record.failure_reason}"
             )
             console.print(f"Handoff written to {result.handoff_path}")
             raise typer.Exit(code=1)
@@ -1511,7 +1512,7 @@ def artifact_browser(
         typer.Option(
             "--agent-endpoint-class",
             help=(
-                "Agent endpoint class: mock, nvidia_inference_api, nim, openai_compatible, or nat."
+                "Agent endpoint class: mock, nvidia_inference_api, nim, or openai_compatible."
             ),
         ),
     ] = "mock",
@@ -1538,7 +1539,7 @@ def artifact_browser(
         endpoint_class = (
             agent_endpoint_class
             if agent_endpoint_class
-            in {"mock", "nvidia_inference_api", "nim", "openai_compatible", "nat"}
+            in {"mock", "nvidia_inference_api", "nim", "openai_compatible"}
             else "mock"
         )
         agent_settings = AgentCopilotSettings(

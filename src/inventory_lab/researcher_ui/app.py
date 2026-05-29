@@ -2169,7 +2169,7 @@ def _render_ops_model_telemetry(view: OpsThroughputView) -> Any:
     rows = [_render_ops_telemetry_row(record) for record in view.telemetry]
     return html.Div(
         [
-            html.H6("NAT And Model Telemetry", className="mt-3"),
+            html.H6("Agent And Model Telemetry", className="mt-3"),
             dbc.Table(
                 [
                     html.Thead(

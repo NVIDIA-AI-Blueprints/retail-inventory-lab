@@ -154,11 +154,9 @@ class TestCLIHelp:
         assert result.exit_code == 0
         assert "idea-budget" in result.stdout.lower()
         assert "agent-workflow-config" in result.stdout.lower()
-        assert "nat-workflow-config" in result.stdout.lower()
-        assert "deprecated" in result.stdout.lower()
         assert "deep agents" in result.stdout.lower()
 
-    def test_discover_suggest_nat_workflow_config_prints_deprecation_notice(
+    def test_discover_suggest_legacy_workflow_config_prints_deprecation_notice(
         self,
         tmp_path: Path,
     ) -> None:
@@ -191,7 +189,7 @@ class TestCLIHelp:
         assert result.exit_code == 0
         assert "candidate-budget" in result.stdout.lower()
         assert "agent-workflow-config" in result.stdout.lower()
-        assert "nat-workflow-config" in result.stdout.lower()
+        assert "agent-runtime workflow" in result.stdout.lower()
 
     def test_discover_implement_candidate_help(self) -> None:
         result = runner.invoke(app, ["discover-implement-candidate", "--help"])
@@ -199,7 +197,7 @@ class TestCLIHelp:
         assert "task-packet" in result.stdout.lower()
         assert "run-dir" in result.stdout.lower()
         assert "agent-workflow-config" in result.stdout.lower()
-        assert "nat-workflow-config" in result.stdout.lower()
+        assert "agent-runtime workflow" in result.stdout.lower()
 
     def test_discover_trainable_checkpoint_help(self) -> None:
         result = runner.invoke(app, ["discover-trainable-checkpoint", "--help"])
@@ -214,7 +212,7 @@ class TestCLIHelp:
         assert "candidate" in result.stdout.lower()
         assert "allow-blocked" in result.stdout.lower()
         assert "agent-workflow-config" in result.stdout.lower()
-        assert "nat-workflow-config" in result.stdout.lower()
+        assert "agent-runtime workflow" in result.stdout.lower()
 
     def test_discover_select_candidate_help(self) -> None:
         result = runner.invoke(app, ["discover-select-candidate", "--help"])
@@ -259,7 +257,7 @@ class TestCLIHelp:
         assert result.exit_code == 0
         assert "all-evaluated" in result.stdout.lower()
         assert "agent-workflow-config" in result.stdout.lower()
-        assert "nat-workflow-config" in result.stdout.lower()
+        assert "agent-runtime workflow" in result.stdout.lower()
         assert "deep agents" in result.stdout.lower()
 
     def test_discover_human_decision_help(self) -> None:
@@ -672,7 +670,9 @@ class TestDiscoverImplementCandidateCLI:
         handoff_path = run_dir / "implementation" / "implement_task_001.json"
         with patch("inventory_lab.run.run_discover_implement_candidate") as mock_run:
             mock_run.return_value = SimpleNamespace(
-                opencode_result=SimpleNamespace(run_record=SimpleNamespace(status="succeeded")),
+                candidate_harness_result=SimpleNamespace(
+                    run_record=SimpleNamespace(status="succeeded")
+                ),
                 review_result=SimpleNamespace(
                     review_record=SimpleNamespace(review_status="accepted")
                 ),

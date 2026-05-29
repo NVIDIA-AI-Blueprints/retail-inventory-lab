@@ -371,10 +371,10 @@ def test_axis2_blocks_active_cli_pid_sentinel_before_popen(tmp_path: Path) -> No
     assert not marker.exists()
 
 
-def test_nat_or_opencode_backed_launch_blocks_without_launch_context(tmp_path: Path) -> None:
+def test_agent_runtime_launch_blocks_without_launch_context(tmp_path: Path) -> None:
     artifact_root = tmp_path / "artifacts" / "discovery"
-    output_root = artifact_root / "nat-block"
-    marker = tmp_path / "nat_spawned"
+    output_root = artifact_root / "agent-runtime-block"
+    marker = tmp_path / "agent_runtime_spawned"
     script = f"from pathlib import Path; Path({str(marker)!r}).write_text('spawned')"
     runner = StepRunner(artifact_root, journal_staleness_sec=0)
 
