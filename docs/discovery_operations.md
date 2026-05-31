@@ -69,7 +69,7 @@ It executes the same sequence that used to be hand-driven from the README:
 6. non-interactive `discover-plan-candidates` using the first active idea unless
    explicit `--idea-id` values are supplied
 7. `discover-implement-candidate --gate ts1_search_ranking`
-8. `discover-trainable-checkpoint --stage ts1_ranking_training`
+8. `discover-trainable-checkpoint` with the compute-aware trainable stage
 9. `discover-run --max-candidates 10 --max-workers 1 --resume`
 10. `discover-analyze --all-evaluated`
 11. `discover-ts2-pass-through`
@@ -78,6 +78,13 @@ It executes the same sequence that used to be hand-driven from the README:
     `discover-promote --allow-blocked` when the resolver finds an eligible
     promotion-reviewed candidate
 13. `discover-final-report --output <run-dir>/final_report`
+
+The omitted `--training-experiment` default is compute-aware. CUDA runtimes
+keep the 8-GPU TS1 trainable checkpoint profile, while `compute.device: cpu`
+selects the explicit `ts1_trainable_cpu_diagnostic_experiment.yaml` and
+`trainable.ts1_ranking_training_cpu_diagnostic` profile so a CPU diagnostic run
+still invokes the real TS1 PPO trainer and checkpoint loader without using the
+production multi-GPU batch shape.
 
 `discover-until-winner` repeats full attempts under numbered attempt
 directories until a candidate both beats the configured TS1 `(s, S)` baseline
@@ -454,6 +461,10 @@ checkpoint. `trainable_smoke` is a cheap checkpoint-wiring diagnostic and is
 not ranking evidence. Ranking-quality trainable evidence uses
 `trainable.ts1_ranking_training`, records training config and checkpoint hashes,
 and then flows through the evaluator-owned `ts1_search_ranking` score path.
+CPU-configured workflow diagnostics use
+`trainable.ts1_ranking_training_cpu_diagnostic`; this path is resource-bounded
+and should not be cited as a replacement for GPU-throughput or promotion
+readiness evidence.
 
 ```bash
 uv run inventory-lab discover-trainable-checkpoint configs/discovery/baseline.yaml \

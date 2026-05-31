@@ -29,6 +29,311 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-31 - Candidate workspace route-local writes</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept the candidate workspace contract
+            route-local for accepted output paths while still allowing model
+            instructions to address routed files under
+            <code>/workspace/</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Normalized state-backed Deep Agents
+            write/edit result paths back to route-local paths and checked
+            write allowlists against the route-local form.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This preserves the existing candidate
+            output manifest contract without widening the allowlist or changing
+            simulator, evaluator, seed, graph, reward, cost, KPI, rollout, or
+            candidate policy semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added a routed
+            <code>/workspace/candidate_metadata.json</code> write regression,
+            reran the broader candidate harness and discovery boundary
+            regression slice, full ruff, and <code>git diff --check</code>.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-31 - Candidate-local graph feature normalization</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated
+            <code>candidate_config.graph_feature_normalization</code> as an
+            exact candidate-local configuration surface for normalizing
+            candidate-visible graph-derived features, not as permission to
+            mutate graph/config schema or simulator semantics.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added the exact semantic owner token and
+            taught the shared forbidden-surface scanner to ignore only exact
+            candidate-local semantic tokens while continuing to scan the rest
+            of the surface label.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This preserves fail-closed rejection for
+            protected graph/config semantic labels and does not widen simulator,
+            evaluator, reward, cost, KPI, rollout, transition, source, baseline,
+            seed, or graph-schema authority.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added a combination regression for the
+            generated GNN idea surface and protected graph/config rejection.
+            Exact delegated workflow rerun evidence is recorded in the repair
+            report.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-31 - Cascade final gate artifact refs</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated cascade final gate and trainable
+            checkpoint directories as metadata, not file artifact references.
+            The file artifact for the final cascade gate is
+            <code>cascade_final_gate_score</code>; trainable candidates cite the
+            selected <code>checkpoint_path</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed the final gate run directory from
+            cascade candidate-record and manifest artifact maps, kept it only
+            inside <code>cascade_summary.json</code> metadata, and removed
+            <code>checkpoint_dir</code> from trainable candidate artifact maps.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Artifact validation remains
+            fail-closed for directories; the fix does not change simulator,
+            evaluator scoring, seed, reward, cost, KPI, rollout, graph,
+            transition, or candidate policy semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added targeted cascade producer and
+            analysis evidence fail-closed regressions. Exact delegated workflow
+            rerun evidence is recorded in the repair report.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-31 - Deep Agents planning artifact citations</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the live
+            <code>run_ts1_discovery</code> planning failure as a Deep Agents
+            model-facing artifact contract drift: persisted tool
+            <code>input_artifacts</code> must cite
+            <code>context/context_pack.json</code>, while workflow step
+            artifact labels such as <code>redacted_artifact_summary</code>
+            are semantic kinds only.
+          </li>
+          <li>
+            <strong>Changes:</strong> Renamed prompt-visible step artifact
+            fields to <code>input_artifact_kinds</code> and
+            <code>output_artifact_kinds</code>, and kept
+            <code>input_artifacts</code> reserved for persisted
+            <code>DeepAgentsArtifactRef</code> payloads with hashes.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The context-pack validator remains
+            fail-closed; the fix does not relax artifact hash citation,
+            candidate filesystem boundaries, hidden-seed redaction, simulator,
+            evaluator, reward, cost, KPI, rollout, graph, transition, source,
+            or seed authority.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added a targeted planning regression
+            that simulates a live model deriving a typed
+            <code>select_hypotheses</code> tool call from the prompt packet and
+            verifies it cites the persisted context-pack ref.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-31 - Candidate-local mutation surface owner map</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the Deep Agents combination
+            rejection as a shared mutation-surface ownership contract defect:
+            generated ideas may describe candidate-local policy/config
+            architecture details with semantic labels or natural-language
+            root-prefixed labels, but those labels still need a deterministic
+            owner root before downstream validators see them.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added an explicit candidate-local
+            semantic surface owner map for known policy/search-representation,
+            neural-module, and candidate-config labels, recognized
+            root-prefixed natural-language descendants, and kept surfaces that
+            mention forbidden owners fail-closed.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The fix avoids editing generated idea
+            artifacts or relaxing combination/task-packet validators; simulator,
+            evaluator, baseline, graph/config, reward, cost, KPI, rollout,
+            source, and seed mutation surfaces remain forbidden.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added targeted regressions for the
+            live semantic label shape in combination planning and task-packet
+            boundary validation.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-31 - Candidate static-scan eval-mode boundary</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the live
+            <code>implement_candidate</code> rejection as a static-scan
+            contract false positive: unsafe direct Python <code>eval()</code>
+            remains forbidden, while PyTorch <code>torch.nn.Module.eval()</code>
+            setup is compatible with module-backed TS1 neural candidates.
+          </li>
+          <li>
+            <strong>Changes:</strong> Narrowed forbidden-call matching so
+            self-rooted module <code>.eval()</code> calls are allowed only
+            outside rollout-facing <code>act()</code>, added an explicit
+            hot-path rejection for eval-mode switches inside <code>act()</code>,
+            and made the candidate-visible prompt state that direct
+            <code>eval()</code> is forbidden while module eval mode is setup-only.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The static gate stays fail-closed for
+            direct unsafe built-ins and does not widen candidate filesystem,
+            network, subprocess, simulator, evaluator, seed, reward, cost, KPI,
+            graph, rollout, transition, or source mutation authority.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added targeted candidate-harness
+            regressions for direct <code>eval()</code> rejection,
+            <code>.eval()</code> rejection inside <code>act()</code>, and
+            module <code>.eval()</code> acceptance during setup. Exact delegated
+            command rerun evidence is recorded in the repair report.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-31 - Discovery mutation-surface owner matching</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated live Deep Agents
+            <code>CombinationConflictError</code> failures as a discovery
+            artifact-contract mismatch between configured mutation-surface
+            owners and agent-authored candidate-local child labels.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added shared owner matching for mutation
+            surfaces so <code>candidate_policy</code> and
+            <code>candidate_config</code> allow exact roots plus dotted or
+            colon-delimited candidate-local children, while forbidden
+            simulator-semantic owners still fail closed. Reused that helper in
+            combination planning, task-packet boundary checks, review, evaluator
+            metadata validation, and Deep Agents idea-proposal validation.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The fix preserves the generated child
+            labels for provenance instead of rewriting existing artifacts, and
+            it does not widen simulator, graph, evaluator, seed, reward, cost,
+            KPI, rollout, transition, or source mutation authority.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added targeted regressions for dotted
+            and colon-style candidate-local mutation-surface children. The
+            exact delegated workflow rerun advanced past the repaired
+            combination boundary and failed later with a separate
+            <code>artifact_ref_is_directory</code> contract error.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Treat the
+            <code>artifact_ref_is_directory</code> failure as the next delegated
+            repair root cause; it is independent from mutation-surface owner
+            matching.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-29 - Workflow trainable CPU diagnostic profile</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the killed
+            <code>discover-workflow-once</code> run as a trainable checkpoint
+            budget-selection bug. The workflow now chooses its omitted
+            trainable experiment default from the authoritative compute config.
+          </li>
+          <li>
+            <strong>Changes:</strong> CUDA runtimes keep the existing
+            <code>ts1_multigpu_fast_experiment.yaml</code> and
+            <code>ts1_ranking_training</code> stage. CPU runtimes use a new
+            explicit TS1 diagnostic experiment and
+            <code>ts1_ranking_training_cpu_diagnostic</code> stage that invoke
+            the real PPO trainer, checkpoint writer, checkpoint loader, and
+            <code>ts1_search_ranking</code> evaluator path with a bounded batch.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The CPU diagnostic profile is not a
+            GPU-throughput or promotion-readiness substitute. It preserves TS1
+            simulator, demand, lead-time, cost, reward, KPI, graph, seed, and
+            action semantics while changing only training resource budgets.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added regressions for compute-aware
+            workflow profile selection and bounded CPU diagnostic training
+            budget. The exact parent command rerun is required because the
+            original failure happened in the live workflow.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-05-29 - Deep Agents protected-mutation wording</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the
+            <code>suggest_ideas</code> failure as a tool-payload validator bug,
+            not as evidence that candidate ideas should gain broader mutation
+            surfaces. Preservation wording such as "do not change source
+            semantics" is allowed only when the protected-mutation verb is
+            immediately negated.
+          </li>
+          <li>
+            <strong>Changes:</strong> The Deep Agents text-safety guard now
+            keeps denying affirmative protected source, simulator, evaluator,
+            baseline, graph, seed, reward, cost, KPI, rollout, transition, and
+            objective mutation requests while accepting clearly negated
+            preservation clauses in bounded tool payloads.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This keeps the fail-closed mutation
+            boundary and avoids widening allowlists, weakening idea
+            <code>mutation_surface</code> validation, editing generated
+            artifacts, or changing simulator, evaluator, baseline, seed,
+            reward, cost, KPI, graph, transition, or action semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added suggest-workflow regressions for
+            accepted preservation wording and denied affirmative source
+            mutation wording.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-29 - Deep Agents plan artifact materialization</h2>
         <ul>
           <li>

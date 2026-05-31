@@ -249,6 +249,20 @@ def test_combination_rejects_disallowed_or_conflicting_mutation_surface() -> Non
     with pytest.raises(CombinationConflictError, match="disallowed mutation surface"):
         plan_idea_combination(disallowed, allowed_mutation_surface=["candidate_policy"])
 
+    disguised_disallowed = [
+        _idea("idea_a", tag="centralized_mlp"),
+        _idea(
+            "idea_modeling",
+            tag="modeling",
+            mutation_surface=["candidate_config simulator_transition"],
+        ),
+    ]
+    with pytest.raises(CombinationConflictError, match="disallowed mutation surface"):
+        plan_idea_combination(
+            disguised_disallowed,
+            allowed_mutation_surface=["candidate_policy", "candidate_config"],
+        )
+
     conflicting = [
         _idea("idea_a", tag="centralized_mlp", conflicting=["idea_b"]),
         _idea("idea_b", tag="risk_guardrail"),
@@ -258,6 +272,131 @@ def test_combination_rejects_disallowed_or_conflicting_mutation_surface() -> Non
             conflicting,
             allowed_mutation_surface=["candidate_policy", "candidate_config"],
         )
+
+
+def test_combination_accepts_candidate_local_nested_mutation_surfaces() -> None:
+    ideas = [
+        _idea(
+            "idea_policy",
+            tag="decentralized_mlp",
+            mutation_surface=[
+                "action_representation:dynamic_threshold",
+                "candidate_policy.decentralized_mlp",
+                "candidate_visible_adjacency_usage",
+                "implementation_mechanism:action_scale_probe",
+                "candidate_policy representation: action_scale_probe",
+                "candidate_policy representation: decentralized_mlp",
+                "candidate_policy representation: dynamic_threshold",
+                "policy_search_representation:decentralized_mlp",
+                "policy_search_representation:gnn_policy",
+                "representation:base_stock",
+            ],
+        ),
+        _idea(
+            "idea_config",
+            tag="residual_config",
+            mutation_surface=[
+                "action_clipping_config",
+                "aggregation_type",
+                "bias_floor_parameters",
+                "candidate_config action clipping/temperature for candidate outputs",
+                "candidate_config global action multiplier",
+                "candidate_config hidden width/depth",
+                "candidate_config.residual_scale",
+                "feature_normalization_config",
+                "group_scale_parameters",
+                "index_embedding_dim",
+                "message_passing_depth",
+                "order_clamp_config",
+                "output_head_config",
+                "shared_weight_config",
+                "torch_module:activation",
+                "torch_module:hidden_width",
+            ],
+        ),
+    ]
+
+    plan = plan_idea_combination(
+        ideas,
+        allowed_mutation_surface=["candidate_policy", "candidate_config"],
+        created_at=NOW,
+    )
+
+    assert plan.idea_ids == ["idea_config", "idea_policy"]
+    assert plan.conflict_checks["disallowed_mutation_surface"] == []
+    assert plan.mutation_surface == [
+        "action_clipping_config",
+        "action_representation:dynamic_threshold",
+        "aggregation_type",
+        "bias_floor_parameters",
+        "candidate_config action clipping/temperature for candidate outputs",
+        "candidate_config global action multiplier",
+        "candidate_config hidden width/depth",
+        "candidate_config.residual_scale",
+        "candidate_policy representation: action_scale_probe",
+        "candidate_policy representation: decentralized_mlp",
+        "candidate_policy representation: dynamic_threshold",
+        "candidate_policy.decentralized_mlp",
+        "candidate_visible_adjacency_usage",
+        "feature_normalization_config",
+        "group_scale_parameters",
+        "implementation_mechanism:action_scale_probe",
+        "index_embedding_dim",
+        "message_passing_depth",
+        "order_clamp_config",
+        "output_head_config",
+        "policy_search_representation:decentralized_mlp",
+        "policy_search_representation:gnn_policy",
+        "representation:base_stock",
+        "shared_weight_config",
+        "torch_module:activation",
+        "torch_module:hidden_width",
+    ]
+
+
+def test_combination_accepts_graph_feature_normalization_without_graph_semantic_mutation() -> None:
+    ideas = [
+        _idea(
+            "idea_gnn_policy",
+            tag="gnn_policy",
+            mutation_surface=[
+                "candidate_policy.gnn_message_passing_depth",
+                "candidate_policy.node_edge_embedding_size",
+            ],
+        ),
+        _idea(
+            "idea_graph_feature_config",
+            tag="graph_feature_config",
+            mutation_surface=["candidate_config.graph_feature_normalization"],
+        ),
+    ]
+
+    plan = plan_idea_combination(
+        ideas,
+        allowed_mutation_surface=["candidate_policy", "candidate_config"],
+        created_at=NOW,
+    )
+
+    assert plan.conflict_checks["disallowed_mutation_surface"] == []
+    assert "candidate_config.graph_feature_normalization" in plan.mutation_surface
+
+    for forbidden_surface in (
+        "candidate_config graph semantics",
+        "candidate_config.graph_topology_schema",
+    ):
+        protected_graph_mutation = [
+            _idea("idea_policy", tag="centralized_mlp"),
+            _idea(
+                "idea_protected_graph_config",
+                tag="modeling",
+                mutation_surface=[forbidden_surface],
+            ),
+        ]
+        with pytest.raises(CombinationConflictError, match="disallowed mutation surface"):
+            plan_idea_combination(
+                protected_graph_mutation,
+                allowed_mutation_surface=["candidate_policy", "candidate_config"],
+            )
 
 
 def test_discover_suggest_and_plan_candidates_write_planning_artifacts(tmp_path: Path) -> None:

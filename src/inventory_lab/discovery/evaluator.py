@@ -45,6 +45,7 @@ from .candidates import (
     build_candidate_context,
     load_candidate_from_ref,
 )
+from .constants import disallowed_mutation_surfaces, forbidden_requested_mutation_surfaces
 from .models import (
     BaselineComparison,
     CandidateBudgets,
@@ -1023,7 +1024,6 @@ def _run_discover_evaluate_cascade(
             "artifact_paths": {
                 **final_result.candidate_record.artifact_paths,
                 "run_dir": str(run_dir),
-                "cascade_final_gate_run_dir": str(final_result.run_dir),
             }
         }
     )
@@ -1113,6 +1113,12 @@ def _run_discover_evaluate_cascade(
             "status": final_score.status,
             "primary_metric": final_score.primary_metric,
             "final_seed_split": final_score.seed_split,
+            "final_gate": {
+                "gate_name": entries[-1]["gate_name"] if entries else None,
+                "run_dir": str(final_result.run_dir),
+                "score_path": str(final_result.score_path),
+                "candidate_record_path": str(final_result.candidate_record_path),
+            },
             "entries": entries,
             "skipped_entries": skipped_entries,
         },
@@ -1538,8 +1544,16 @@ def _validate_candidate_metadata(
             f"candidate metadata requests imports outside discovery config: {extra_imports}",
         )
 
-    configured_scope = set(discovery_config.candidate.mutation_scope)
-    extra_scope = sorted(set(candidate_metadata.mutation_scope) - configured_scope)
+    configured_scope = tuple(discovery_config.candidate.mutation_scope)
+    extra_scope = sorted(
+        {
+            *disallowed_mutation_surfaces(
+                candidate_metadata.mutation_scope,
+                allowed_mutation_surface=configured_scope,
+            ),
+            *forbidden_requested_mutation_surfaces(candidate_metadata.mutation_scope),
+        }
+    )
     if extra_scope:
         raise CandidateExecutionError(
             "semantic_drift",
@@ -3263,7 +3277,6 @@ def _build_candidate_record(
         paths["training_config_snapshot"] = training_config_snapshot
         paths["training_curve"] = str(trainable_artifacts.training_curve_path)
         paths["training_stage"] = str(trainable_artifacts.training_stage_path)
-        paths["checkpoint_dir"] = str(trainable_artifacts.checkpoint_dir)
         paths["checkpoint_path"] = checkpoint_path
         if training_metrics_path is not None:
             paths["training_metrics"] = training_metrics_path

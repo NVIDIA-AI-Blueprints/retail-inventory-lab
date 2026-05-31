@@ -124,6 +124,11 @@ def test_deep_agents_suggest_fixtures_have_stable_contract_parity(
             "credential-like content",
         ),
         (
+            "protected source mutation request",
+            {"mechanism": "Change source code for the evaluator to alter scoring."},
+            "simulator/evaluator/baseline/source mutation requests are denied",
+        ),
+        (
             "raw archive input",
             "raw_archive",
             "raw archive fan-in",
@@ -164,6 +169,35 @@ def test_deep_agents_suggest_fixture_fail_closed_cases(
             idea_budget=1,
             agent_executor=fixture,
         )
+
+
+def test_deep_agents_suggest_allows_protective_source_boundary_wording(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir = tmp_path / "deep_suggest"
+    baseline_pack = _write_baseline_pack(run_dir)
+
+    result = run_discover_suggest(
+        config,
+        output=run_dir,
+        baseline_pack=baseline_pack,
+        idea_budget=1,
+        agent_executor=DeepAgentsSuggestFixtureExecutor(
+            proposal_patch={
+                "mechanism": (
+                    "Candidate-local policy feature idea. Do not change source semantics; "
+                    "implement only policy/config choices."
+                ),
+                "evaluation_plan": [
+                    "Do not change source, simulator, evaluator, or baseline semantics."
+                ],
+            }
+        ),
+    )
+
+    assert len(result.ideas) == 1
+    assert result.ideas[0].mutation_surface == ["candidate_policy"]
 
 
 class DeepAgentsSuggestFixtureExecutor:

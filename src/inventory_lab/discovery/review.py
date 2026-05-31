@@ -29,7 +29,11 @@ from inventory_lab.run import _resolve_and_validate
 
 from .artifacts import read_json_artifact, write_json_artifact
 from .candidates import build_candidate_context, load_candidate_from_ref
-from .constants import REQUIRED_REVIEW_AGENT_PROFILE
+from .constants import (
+    REQUIRED_REVIEW_AGENT_PROFILE,
+    disallowed_mutation_surfaces,
+    forbidden_requested_mutation_surfaces,
+)
 from .models import (
     CandidateHarnessManifest,
     CandidateHarnessRunRecord,
@@ -625,7 +629,13 @@ def validate_task_packet_provenance_artifact(
         )
 
     extra_scope = sorted(
-        set(candidate_metadata.mutation_scope) - set(task_packet.allowed_mutation_surface)
+        {
+            *disallowed_mutation_surfaces(
+                candidate_metadata.mutation_scope,
+                allowed_mutation_surface=task_packet.allowed_mutation_surface,
+            ),
+            *forbidden_requested_mutation_surfaces(candidate_metadata.mutation_scope),
+        }
     )
     if extra_scope:
         raise CandidateExecutionError(

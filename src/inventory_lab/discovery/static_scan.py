@@ -241,8 +241,8 @@ def scan_candidate_source(
             continue
 
         if isinstance(node, ast.Call):
-            name = _call_name(node.func)
-            if name in _FORBIDDEN_CALL_NAMES:
+            name = _forbidden_call_name(node.func)
+            if name is not None:
                 findings.append(
                     StaticFinding(
                         category="static_check_failed",
@@ -709,6 +709,7 @@ def _check_act_hot_path_contract(
         cpu_factory_names = _cpu_factory_assignments(act, tensor_context)
         for node in ast.walk(act):
             if isinstance(node, ast.Call):
+                _check_module_eval_mode_call_in_act(node, findings)
                 _check_module_construction_in_act(node, module_class_names, findings)
                 _check_tensor_factory_in_act(
                     node,
@@ -766,6 +767,26 @@ def _check_module_construction_in_act(
                 "module or layer construction inside act() violates the "
                 f"{_ACT_HOT_PATH_OWNING_CONTRACT}; keep setup outside "
                 "rollout-facing act()"
+            ),
+                line=getattr(node, "lineno", None),
+            )
+        )
+
+
+def _check_module_eval_mode_call_in_act(
+    node: ast.Call,
+    findings: list[StaticFinding],
+) -> None:
+    if not isinstance(node.func, ast.Attribute):
+        return
+    if not _is_self_rooted_module_eval_call(node.func):
+        return
+    findings.append(
+        StaticFinding(
+            category="static_check_failed",
+            message=(
+                "torch module eval() mode switch inside act() violates the "
+                "setup outside rollout-facing act() contract"
             ),
             line=getattr(node, "lineno", None),
         )
@@ -1648,6 +1669,20 @@ def _check_import(
             line=line,
         )
     )
+
+
+def _forbidden_call_name(func: ast.expr) -> str | None:
+    if isinstance(func, ast.Name):
+        return func.id if func.id in _FORBIDDEN_CALL_NAMES else None
+    if isinstance(func, ast.Attribute):
+        if _is_self_rooted_module_eval_call(func):
+            return None
+        return func.attr if func.attr in _FORBIDDEN_CALL_NAMES else None
+    return None
+
+
+def _is_self_rooted_module_eval_call(func: ast.Attribute) -> bool:
+    return func.attr == "eval" and _root_name(func.value) == "self"
 
 
 def _is_forbidden_inventory_lab_module(module: str) -> bool:

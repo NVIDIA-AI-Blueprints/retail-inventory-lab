@@ -280,10 +280,23 @@ def test_cascade_runs_visible_gates_and_writes_structured_artifacts(tmp_path: Pa
         "ts1_search_ranking",
         "ts1_validation_ranking",
     ]
+    assert summary["final_gate"]["gate_name"] == "ts1_validation_ranking"
+    assert Path(summary["final_gate"]["run_dir"]).is_dir()
+    assert Path(result.score.artifacts["cascade_final_gate_score"]).is_file()
     for entry in summary["entries"]:
         key = f"evaluation_gate_result_{entry['gate_name']}"
         assert Path(result.score.artifacts[key]).exists()
     assert summary["entries"][-1]["escalation_decision"] == "cascade_complete"
+
+    record_payload = json.loads(
+        Path(result.score.artifacts["candidate_record"]).read_text(encoding="utf-8")
+    )
+    manifest_payload = json.loads(
+        Path(result.score.artifacts["manifest"]).read_text(encoding="utf-8")
+    )
+    assert "cascade_final_gate_run_dir" not in record_payload["artifact_paths"]
+    assert "cascade_final_gate_run_dir" not in manifest_payload["candidate"]["artifact_paths"]
+    assert "cascade_final_gate_run_dir" not in manifest_payload["artifacts"]
 
     gate_path = Path(result.score.artifacts["evaluation_gate_result_ts1_validation_ranking"])
     gate_artifact = EvaluationGateResult.model_validate_json(gate_path.read_text(encoding="utf-8"))

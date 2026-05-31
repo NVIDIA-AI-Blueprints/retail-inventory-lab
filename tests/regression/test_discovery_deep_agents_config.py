@@ -633,6 +633,109 @@ def test_model_plan_executor_invokes_deep_agents_graph_for_planning_tools(
     )
 
 
+def test_model_plan_packet_keeps_step_kinds_out_of_tool_input_artifacts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir = tmp_path / "deep_agents_model_plan_contract_run"
+    baseline_path = _write_baseline_pack(run_dir)
+    ideas, _decision = _write_ideas_and_selector(run_dir)
+    for selector_path in (run_dir / "selector").glob("selector_*.json"):
+        selector_path.unlink()
+    monkeypatch.setenv("inf_key", "unit-test-inf-key")
+    observed: dict[str, object] = {}
+
+    def _fake_build_deep_agent_graph(**kwargs: object) -> object:
+        context = kwargs["tool_context"]
+
+        class _FakeGraph:
+            def invoke(self, payload: dict[str, object]) -> dict[str, object]:
+                packet = _workflow_packet(payload)
+                observed["packet"] = packet
+                select_step = next(
+                    step
+                    for step in packet["required_steps"]
+                    if step["tool"] == "select_hypotheses"
+                )
+                if "input_artifacts" in select_step:
+                    first_ref = packet["input_artifacts"][0]
+                    tool_input_artifacts = [
+                        {
+                            "artifact_id": artifact_id,
+                            "artifact_kind": artifact_id,
+                            "hash": first_ref["hash"],
+                            "hash_basis": "persisted_bytes",
+                            "candidate_visible": True,
+                        }
+                        for artifact_id in select_step["input_artifacts"]
+                    ]
+                else:
+                    tool_input_artifacts = packet["input_artifacts"]
+                observed["model_tool_input_artifact_ids"] = [
+                    ref["artifact_id"] for ref in tool_input_artifacts
+                ]
+                workflow_input = packet["workflow_input"]
+                deep_agents_tools.write_deep_agents_selector_decision(
+                    {
+                        "input_artifacts": tool_input_artifacts,
+                        "output_artifact_ids": ["selector/latest"],
+                        "hidden_seed_ids_redacted": True,
+                        "discovery_config_path": workflow_input["discovery_config_path"],
+                        "context_pack_artifact_id": workflow_input[
+                            "context_pack_artifact_id"
+                        ],
+                        "context_pack_hash": workflow_input["context_pack_hash"],
+                        "idea_ids": workflow_input["idea_ids"],
+                        "idea_budget": workflow_input["idea_budget"],
+                        "candidate_budget": workflow_input["candidate_budget"],
+                        "combine": workflow_input["combine"],
+                        "interactive": workflow_input["interactive"],
+                        "user_preference_tags": workflow_input["user_preference_tags"],
+                    },
+                    context=context,
+                )
+                return {
+                    "messages": [],
+                    "thread_id": "plan-thread",
+                    "run_id": "plan-run",
+                }
+
+        return _FakeGraph()
+
+    monkeypatch.setattr(
+        deep_agents_runner,
+        "build_deep_agent_graph",
+        _fake_build_deep_agent_graph,
+    )
+
+    result = run_discover_plan_candidates(
+        config,
+        run_dir=run_dir,
+        idea_ids=[idea.idea_id for idea in ideas],
+        idea_budget=2,
+        candidate_budget=1,
+        combine=True,
+        baseline_pack=baseline_path,
+    )
+
+    packet = observed["packet"]
+    assert [
+        ref["artifact_id"] for ref in packet["input_artifacts"]
+    ] == ["context/context_pack.json"]
+    assert observed["model_tool_input_artifact_ids"] == ["context/context_pack.json"]
+    for step in packet["required_steps"]:
+        assert "input_artifacts" not in step
+        assert "output_artifacts" not in step
+        assert "input_artifact_kinds" in step
+        assert "output_artifact_kinds" in step
+    select_step = next(
+        step for step in packet["required_steps"] if step["tool"] == "select_hypotheses"
+    )
+    assert select_step["input_artifact_kinds"] == ["redacted_artifact_summary"]
+    assert result.selector_decision_path.exists()
+
+
 def test_deep_agents_run_path_resolver_preserves_run_dir_prefixed_relative_paths() -> None:
     run_dir = Path("artifacts/discovery/ts1_run")
     run_dir_prefixed = run_dir / "baseline" / "baseline_evidence_pack.json"

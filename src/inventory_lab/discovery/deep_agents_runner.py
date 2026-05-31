@@ -672,8 +672,8 @@ def _model_workflow_user_message(
                 "name": step.name,
                 "agent_role": step.agent_role,
                 "tool": step.tool,
-                "input_artifacts": list(step.input_artifacts),
-                "output_artifacts": list(step.output_artifacts),
+                "input_artifact_kinds": list(step.input_artifacts),
+                "output_artifact_kinds": list(step.output_artifacts),
             }
             for step in workflow.workflow.steps
         ],
@@ -684,6 +684,7 @@ def _model_workflow_user_message(
     guidance = [
         "Execute this inventory-lab Deep Agents workflow through the declared typed tools.",
         "Follow required_steps in order. Do not answer with prose instead of tool calls.",
+        "The required_steps artifact kind lists are contract labels, not tool payload IDs.",
         "Use only the provided input_artifacts as tool input_artifacts.",
         "Set hidden_seed_ids_redacted to true on every tool call.",
         "Do not request shell, MCP, web, repo source, docs, tests, .env files, "

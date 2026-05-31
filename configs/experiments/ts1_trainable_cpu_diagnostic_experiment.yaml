@@ -1,0 +1,33 @@
+metadata:
+  name: test_structure_1_trainable_cpu_diagnostic
+  description: >
+    CPU-bounded TS1 PPO diagnostic for the discovery trainable-checkpoint
+    workflow. This preserves TS1 simulator semantics while replacing only the
+    training resource budget used when configs/runtime/compute.yaml selects cpu.
+  tags:
+    - test_structure_1
+    - trainable_checkpoint
+    - cpu_diagnostic
+  owner: jeremy
+  seed: 42
+
+network: configs/networks/test_structure_1
+compute: configs/runtime/compute.yaml
+demand: configs/demand/normal_iid_ts1.yaml
+lead_time: configs/lead_times/stochastic_ts1.yaml
+cost: configs/costs/ts1_costs.yaml
+policy: configs/policies/ss_policy_ts1.yaml
+simulator: configs/simulator/gpu_batched_ts1_trainable_cpu_diagnostic.yaml
+training: configs/training/ppo_small_ts1_trainable_cpu_diagnostic.yaml
+evaluation: configs/evaluation/monte_carlo.yaml
+
+tracking:
+  tensorboard:
+    enabled: false
+  mlflow:
+    enabled: false
+
+execution:
+  mode: train
+  enable_training: true
+  enable_evaluation: true

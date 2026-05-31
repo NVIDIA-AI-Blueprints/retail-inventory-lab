@@ -12,6 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .artifacts import DiscoveryArtifactStore
+from .constants import disallowed_mutation_surfaces, forbidden_requested_mutation_surfaces
 from .models import IdeaRecord
 
 
@@ -66,8 +67,15 @@ def plan_idea_combination(
     if len(by_id) != len(ideas):
         raise CombinationConflictError("duplicate idea IDs are not allowed in combinations")
 
+    mutation_surfaces = [surface for idea in ideas for surface in idea.mutation_surface]
     disallowed = sorted(
-        {surface for idea in ideas for surface in idea.mutation_surface if surface not in allowed}
+        {
+            *disallowed_mutation_surfaces(
+                mutation_surfaces,
+                allowed_mutation_surface=allowed,
+            ),
+            *forbidden_requested_mutation_surfaces(mutation_surfaces),
+        }
     )
     if disallowed:
         raise CombinationConflictError(

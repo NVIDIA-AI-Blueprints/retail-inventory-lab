@@ -336,6 +336,7 @@ class TestCLIHelp:
         assert mock_run.call_args.kwargs["max_candidates"] == 3
         assert mock_run.call_args.kwargs["max_workers"] == 2
         assert mock_run.call_args.kwargs["idea_ids"] == ["idea_001"]
+        assert mock_run.call_args.kwargs["training_experiment"] is None
         assert mock_run.call_args.kwargs["run_docs_check"] is False
         assert mock_run.call_args.kwargs["resume"] is False
         assert "No candidate beat" in result.stdout
@@ -386,6 +387,7 @@ class TestCLIHelp:
         assert mock_run.called
         assert mock_run.call_args.kwargs["output_root"] == tmp_path
         assert mock_run.call_args.kwargs["max_attempts"] == 1
+        assert mock_run.call_args.kwargs["training_experiment"] is None
         assert "No TS1+TS2 baseline winner" in result.stdout
 
     def test_artifact_browser_help(self) -> None:

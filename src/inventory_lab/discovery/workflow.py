@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from inventory_lab.config.compute import DEFAULT_COMPUTE_CONFIG_PATH, load_compute_config
 from inventory_lab.discovery.models import FinalFindingsReport
 
 DEFAULT_DISCOVERY_RUN_DIR = Path("artifacts/discovery/ts1_run")
@@ -22,6 +23,11 @@ DEFAULT_CONTRACT_CHECK_OUTPUT = Path(
     "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
 )
 DEFAULT_TRAINING_EXPERIMENT = Path("configs/experiments/ts1_multigpu_fast_experiment.yaml")
+DEFAULT_TRAINING_STAGE = "ts1_ranking_training"
+CPU_DIAGNOSTIC_TRAINING_EXPERIMENT = Path(
+    "configs/experiments/ts1_trainable_cpu_diagnostic_experiment.yaml"
+)
+CPU_DIAGNOSTIC_TRAINING_STAGE = "ts1_ranking_training_cpu_diagnostic"
 DEFAULT_SUGGEST_WORKFLOW_CONFIG = Path("configs/discovery/deep_agents/suggest.yaml")
 DEFAULT_PLAN_WORKFLOW_CONFIG = Path("configs/discovery/deep_agents/plan_candidates.yaml")
 DEFAULT_ANALYZE_WORKFLOW_CONFIG = Path("configs/discovery/deep_agents/analyze.yaml")
@@ -29,6 +35,15 @@ DEFAULT_PROMOTE_WORKFLOW_CONFIG = Path("configs/discovery/deep_agents/promote.ya
 
 WorkflowStepStatus = Literal["passed", "skipped"]
 UntilWinnerStatus = Literal["winner_found", "max_attempts_exhausted"]
+
+
+@dataclass(frozen=True)
+class TrainableCheckpointWorkflowProfile:
+    """Compute-aware default profile for the workflow trainable checkpoint step."""
+
+    training_experiment: Path
+    stage: str
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -98,7 +113,7 @@ def run_discovery_workflow_once(
     idea_budget: int = 4,
     candidate_budget: int = 4,
     idea_ids: Sequence[str] | None = None,
-    training_experiment: Path | None = DEFAULT_TRAINING_EXPERIMENT,
+    training_experiment: Path | None = None,
     run_docs_check: bool = True,
     repo_root: Path | None = None,
     suggest_agent_workflow_config: Path | None = DEFAULT_SUGGEST_WORKFLOW_CONFIG,
@@ -111,6 +126,10 @@ def run_discovery_workflow_once(
     run_dir = Path(output)
     steps: list[DiscoveryWorkflowStepResult] = []
     root = Path.cwd() if repo_root is None else Path(repo_root)
+    trainable_profile = _trainable_checkpoint_profile(
+        root,
+        explicit_training_experiment=training_experiment,
+    )
 
     if run_docs_check:
         _run_required_step(
@@ -226,8 +245,9 @@ def run_discovery_workflow_once(
         lambda: run_discover_trainable_checkpoint(
             discovery_yaml,
             run_dir=run_dir,
-            training_experiment=training_experiment,
-            stage="ts1_ranking_training",
+            training_experiment=trainable_profile.training_experiment,
+            stage=trainable_profile.stage,
+            resume=resume,
         ),
     )
     _run_required_step(
@@ -363,6 +383,42 @@ def run_discovery_until_winner(
         status="max_attempts_exhausted",
         attempts=attempts,
         winner_candidate_ids=[],
+    )
+
+
+def _trainable_checkpoint_profile(
+    repo_root: Path,
+    *,
+    explicit_training_experiment: Path | None,
+    compute_config_path: Path | None = None,
+) -> TrainableCheckpointWorkflowProfile:
+    """Resolve the default trainable checkpoint budget from compute config.
+
+    The production CUDA profile remains the default when a GPU runtime is
+    requested. CPU-configured workflow runs use an explicit TS1 diagnostic
+    training profile so the workflow does not launch an 8-GPU batch shape
+    through the in-process CPU trainer.
+    """
+
+    if explicit_training_experiment is not None:
+        return TrainableCheckpointWorkflowProfile(
+            training_experiment=Path(explicit_training_experiment),
+            stage=DEFAULT_TRAINING_STAGE,
+            reason="explicit_training_experiment",
+        )
+
+    compute_path = compute_config_path or (repo_root / DEFAULT_COMPUTE_CONFIG_PATH)
+    compute = load_compute_config(compute_path)
+    if compute.device == "cpu":
+        return TrainableCheckpointWorkflowProfile(
+            training_experiment=repo_root / CPU_DIAGNOSTIC_TRAINING_EXPERIMENT,
+            stage=CPU_DIAGNOSTIC_TRAINING_STAGE,
+            reason="compute_device_cpu",
+        )
+    return TrainableCheckpointWorkflowProfile(
+        training_experiment=repo_root / DEFAULT_TRAINING_EXPERIMENT,
+        stage=DEFAULT_TRAINING_STAGE,
+        reason=f"compute_device_{compute.device}",
     )
 
 

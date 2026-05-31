@@ -128,10 +128,13 @@ def test_candidate_virtual_workspace_allows_workspace_output_writes() -> None:
     backend = PolicyWrappedBackend(route=route, backend=_FakeBackend())
 
     accepted = backend.write("/candidate.py", "import torch\n")
+    accepted_routed = backend.write("/workspace/candidate_metadata.json", "{}\n")
     rejected = backend.write("/other.py", "import torch\n")
 
     assert accepted.error is None
     assert accepted.path == "/candidate.py"
+    assert accepted_routed.error is None
+    assert accepted_routed.path == "/candidate_metadata.json"
     assert rejected.error == "backend write path is not allowlisted"
 
 
@@ -355,6 +358,24 @@ def test_deep_agents_harness_rejects_invalid_metadata_and_static_scan_cases(
             _candidate_metadata(),
             "host-synchronization",
         ),
+        (
+            "direct_eval",
+            _candidate_source().replace(
+                "return torch.zeros(",
+                "eval('1')\n        return torch.zeros(",
+            ),
+            _candidate_metadata(),
+            "forbidden call 'eval()'",
+        ),
+        (
+            "eval_in_act",
+            _module_eval_candidate_source().replace(
+                "return torch.zeros(",
+                "self.eval()\n        return torch.zeros(",
+            ),
+            _candidate_metadata(),
+            "eval() mode switch inside act()",
+        ),
     ]
 
     for label, source, metadata, reason in cases:
@@ -375,6 +396,25 @@ def test_deep_agents_harness_rejects_invalid_metadata_and_static_scan_cases(
         assert result.run_record.status == "rejected", label
         assert result.run_record.failure_category == "static_check_failed", label
         assert reason in str(result.run_record.failure_reason), label
+
+
+def test_deep_agents_harness_allows_module_eval_setup_outside_act(tmp_path: Path) -> None:
+    result = run_deep_agents_candidate_harness(
+        task_packet=_task_packet(),
+        prompt_text=_prompt_text(),
+        hidden_seed_ids=[],
+        run_dir=tmp_path / "module_eval_setup",
+        repo_root=tmp_path,
+        runner=FakeDeepAgentsCandidateRunner(
+            output_files={
+                CANDIDATE_MODULE_PATH: _module_eval_candidate_source(),
+                CANDIDATE_METADATA_PATH: _candidate_metadata(),
+            }
+        ),
+    )
+
+    assert result.run_record.status == "succeeded"
+    assert result.accepted_artifact_dir is not None
 
 
 def test_deep_agents_harness_rejects_missing_runtime_hot_path_contract(
@@ -519,6 +559,34 @@ class CandidatePolicy:
     """
 
 
+def _module_eval_candidate_source() -> str:
+    return """
+import torch
+
+
+class CandidatePolicy(torch.nn.Module):
+    family = "direct_policy"
+
+    def __init__(self):
+        super().__init__()
+        self.offset = torch.nn.Parameter(torch.zeros(1))
+
+    def reset(self, *, batch_size, device):
+        self.batch_size = batch_size
+        self.device = device
+        self.to(device)
+        self.eval()
+
+    def act(self, observation, context):
+        return torch.zeros(
+            observation.shape[0],
+            context.action_dim,
+            dtype=torch.float32,
+            device=observation.device,
+        ) + self.offset * 0.0
+    """
+
+
 def _prompt_text() -> str:
     return (
         "Implement `candidate.py` and `candidate_metadata.json` using "
@@ -537,7 +605,9 @@ def _prompt_text() -> str:
         "DiscoveryConfig.runtime_gpu_hot_path.budget, max_act_time_ratio, "
         "act_timing_warmup, act_timing_repeats, runtime_sync_policy, cuda_event, "
         "cpu_runtime_diagnostic, gpu_synchronization_evidence, and CPU timing is "
-        "diagnostic only. Do not use .cpu(), .numpy(), .item(), tolist(), "
+        "diagnostic only. Use no static torch tensor factories inside act; "
+        "torch.arange and torch.zeros setup should use reusable masks, offsets, "
+        "and shape buffers in reset. Do not use .cpu(), .numpy(), .item(), tolist(), "
         "per-environment Python loops, filesystem, network, subprocess, or "
         "agent calls in act()."
     )

@@ -291,11 +291,13 @@ def test_trainable_candidate_invokes_real_training_and_evaluates_checkpoint(
     assert checkpoint_path.is_file()
     assert checkpoint_path.name == "checkpoint_000001.pt"
     assert result.candidate_record.checkpoint_hash == _sha256(checkpoint_path)
+    assert "checkpoint_dir" not in result.candidate_record.artifact_paths
 
     stage_path = Path(result.candidate_record.artifact_paths["training_stage"])
     curve_path = Path(result.candidate_record.artifact_paths["training_curve"])
     stage = json.loads(stage_path.read_text(encoding="utf-8"))
     curve = json.loads(curve_path.read_text(encoding="utf-8"))
+    assert Path(stage["checkpoint_dir"]).is_dir()
     assert stage["entrypoint"] == "inventory_lab.run.run_train"
     assert stage["selected_checkpoint_hash"] == result.candidate_record.checkpoint_hash
     assert stage["training_ranking_eligible"] is False

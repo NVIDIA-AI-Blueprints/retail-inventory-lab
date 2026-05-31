@@ -16,6 +16,7 @@ from inventory_lab.discovery.analysis import (
     run_discover_analyze,
     write_agent_analysis_report_artifacts,
 )
+from inventory_lab.discovery.artifacts import DiscoveryArtifactRefError
 from inventory_lab.discovery.constants import (
     REQUIRED_REVIEW_AGENT_PROFILE,
     TS2_PASS_THROUGH_ACTION_SHAPE,
@@ -616,6 +617,27 @@ def test_analysis_evidence_missing_baseline_anchor_fails_closed(tmp_path: Path) 
 
     with pytest.raises(ValueError, match="missing required score/KPI/source anchors"):
         run_discover_analyze(run_dir, agent_executor=MockAgentExecutor())
+
+
+def test_analysis_evidence_directory_artifact_ref_fails_closed(tmp_path: Path) -> None:
+    run_dir = _analysis_run(tmp_path)
+    _write_candidate_attempt(
+        run_dir,
+        "candidate_directory_ref",
+        seed_split="search",
+        delta_mean_total_cost=-2.0,
+        review_status="accepted",
+    )
+    record_path = run_dir / "evaluations" / "candidate_directory_ref" / "candidate_record.json"
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    record["artifact_paths"]["cascade_final_gate_run_dir"] = str(record_path.parent)
+    record_path.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
+
+    with pytest.raises(DiscoveryArtifactRefError) as exc_info:
+        run_discover_analyze(run_dir, agent_executor=MockAgentExecutor())
+
+    assert exc_info.value.finding["code"] == "artifact_ref_is_directory"
+    assert exc_info.value.finding["kind"] == "cascade_final_gate_run_dir"
 
 
 def test_solution_database_index_supersedes_stale_win_status_from_latest_score(

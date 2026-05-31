@@ -218,7 +218,10 @@ class PolicyWrappedBackend:
                 path=None,
             )
         self._audit("write", file_path)
-        return self.backend.write(self._backend_path(file_path), content)
+        result = self.backend.write(self._backend_path(file_path), content)
+        if self.route.backend != "state" or result.path is None:
+            return result
+        return WriteResult(error=result.error, path=self._route_local_path(result.path))
 
     def edit(
         self,
@@ -235,11 +238,18 @@ class PolicyWrappedBackend:
         if error:
             return EditResult(error=error, path=None, occurrences=None)
         self._audit("edit", file_path)
-        return self.backend.edit(
+        result = self.backend.edit(
             self._backend_path(file_path),
             old_string,
             new_string,
             replace_all,
+        )
+        if self.route.backend != "state" or result.path is None:
+            return result
+        return EditResult(
+            error=result.error,
+            path=self._route_local_path(result.path),
+            occurrences=result.occurrences,
         )
 
     def _backend_path(self, path: str) -> str:
@@ -307,7 +317,7 @@ class PolicyWrappedBackend:
     def _path_allowed_for_write(self, path: str) -> bool:
         if not self.route.allowed_write_paths:
             return False
-        normalized = path.lstrip("/")
+        normalized = self._route_local_path(path).lstrip("/")
         return normalized in {item.lstrip("/") for item in self.route.allowed_write_paths}
 
     def _audit(self, operation: str, path: str) -> None:

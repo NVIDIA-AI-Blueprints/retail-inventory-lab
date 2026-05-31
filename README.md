@@ -465,7 +465,10 @@ uv run inventory-lab discover-until-winner \
 README sequence. It writes the canonical preflight report before any candidate generation or evaluator work at
 `artifacts/discovery/contract_checks/ts1_contract_preflight.json`, uses the first
 active idea non-interactively unless `--idea-id` is supplied, and stops with a final
-findings report. `discover-until-winner` repeats complete attempts until one
+findings report. When `configs/runtime/compute.yaml` selects `cpu`, the
+workflow uses the explicit TS1 trainable CPU diagnostic profile instead of the
+8-GPU trainable checkpoint budget; pass `--training-experiment` only when the
+matching runtime budget is available. `discover-until-winner` repeats complete attempts until one
 candidate both beats the configured TS1 `(s, S)` baseline and passes TS2
 pass-through. Use `--max-attempts` to bound the repeated search.
 

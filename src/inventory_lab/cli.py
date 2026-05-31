@@ -217,7 +217,10 @@ WorkflowTrainingExperimentOpt = Annotated[
     Path | None,
     typer.Option(
         "--training-experiment",
-        help="Training experiment YAML for the ranking trainable-checkpoint stage.",
+        help=(
+            "Training experiment YAML for the ranking trainable-checkpoint stage. "
+            "Omit to use the workflow's compute-aware default."
+        ),
         exists=True,
         readable=True,
     ),
@@ -1534,9 +1537,7 @@ def discover_workflow_once(
     max_candidates: WorkflowMaxCandidatesOpt = 10,
     max_workers: WorkflowMaxWorkersOpt = 1,
     idea_id: WorkflowIdeaIdOpt = None,
-    training_experiment: WorkflowTrainingExperimentOpt = Path(
-        "configs/experiments/ts1_multigpu_fast_experiment.yaml"
-    ),
+    training_experiment: WorkflowTrainingExperimentOpt = None,
     run_docs_check: WorkflowDocsCheckOpt = True,
     resume: WorkflowResumeOpt = True,
     verbose: VerboseOpt = False,
@@ -1580,9 +1581,7 @@ def discover_until_winner(
     max_candidates: WorkflowMaxCandidatesOpt = 10,
     max_workers: WorkflowMaxWorkersOpt = 1,
     idea_id: WorkflowIdeaIdOpt = None,
-    training_experiment: WorkflowTrainingExperimentOpt = Path(
-        "configs/experiments/ts1_multigpu_fast_experiment.yaml"
-    ),
+    training_experiment: WorkflowTrainingExperimentOpt = None,
     run_docs_check: WorkflowDocsCheckOpt = True,
     resume: WorkflowResumeOpt = True,
     verbose: VerboseOpt = False,

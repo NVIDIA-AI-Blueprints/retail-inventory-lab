@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from inventory_lab.config.discovery import DeepAgentsToolConfig
 
 from .artifacts import DiscoveryArtifactStore
-from .constants import forbidden_mutation_surfaces
+from .constants import forbidden_mutation_surfaces, mutation_surface_is_within_allowed
 from .models import (
     AgentRedactionStatus,
     AgentTraceRecord,
@@ -64,6 +64,10 @@ _PROTECTED_MUTATION_TARGET_RE = re.compile(
     r"src/inventory_lab|configs/networks|demand|lead[-_ ]?time|reward|"
     r"cost|kpi|rollout|seed|graph(?:/config)?|transition|feasibility|"
     r"scoring|objective)\b"
+)
+_NEGATED_MUTATION_PREFIX_RE = re.compile(
+    r"(?i)(?:\b(?:do\s+not|don't|must\s+not|should\s+not|may\s+not|"
+    r"cannot|can't|never|without|not)\s+)$"
 )
 _FORBIDDEN_IDEA_MUTATION_SURFACES = frozenset(
     (*forbidden_mutation_surfaces(), "simulator", "evaluator", "baseline", "source")
@@ -365,7 +369,14 @@ class DeepAgentsIdeaProposal(BaseModel):
     @model_validator(mode="after")
     def mutation_surfaces_are_candidate_local(self) -> DeepAgentsIdeaProposal:
         forbidden = sorted(
-            set(self.mutation_surface).intersection(_FORBIDDEN_IDEA_MUTATION_SURFACES)
+            {
+                surface
+                for surface in self.mutation_surface
+                if mutation_surface_is_within_allowed(
+                    surface,
+                    _FORBIDDEN_IDEA_MUTATION_SURFACES,
+                )
+            }
         )
         if forbidden:
             raise ValueError(f"idea proposal uses forbidden mutation surface(s): {forbidden}")
@@ -1210,8 +1221,15 @@ def _validated_context_pack(
     from .context_pack import assert_context_pack_redacted, validate_context_pack_hash
 
     input_artifact_ids = {artifact.artifact_id for artifact in request.input_artifacts}
-    if request.context_pack_artifact_id not in input_artifact_ids:
-        raise ValueError("Deep Agents planning tools must cite the context pack input artifact")
+    if request.context_pack_artifact_id not in context.known_artifact_ids:
+        raise ValueError(
+            f"unknown Deep Agents context pack input artifact ID: "
+            f"{request.context_pack_artifact_id}"
+        )
+    if input_artifact_ids and request.context_pack_artifact_id not in input_artifact_ids:
+        raise ValueError(
+            "Deep Agents planning tools must not cite a conflicting input artifact list"
+        )
     pack = DiscoveryArtifactStore(context.run_dir).read_json(
         request.context_pack_artifact_id,
         DiscoveryContextPack,
@@ -1332,13 +1350,19 @@ def _validate_text_safety(text: str, *, context: DeepAgentsToolContext) -> None:
         or "raw archive" in lowered
     ):
         raise ValueError("raw archive fan-in is denied")
-    if _PROTECTED_MUTATION_TARGET_RE.search(text):
-        raise ValueError("simulator/evaluator/baseline/source mutation requests are denied")
+    for match in _PROTECTED_MUTATION_TARGET_RE.finditer(text):
+        if not _is_negated_mutation_reference(text, match):
+            raise ValueError("simulator/evaluator/baseline/source mutation requests are denied")
     if find_seed_id_leaks(text, context.hidden_seed_ids):
         raise ValueError("hidden seed IDs are denied")
     parts = PurePosixPath(text.replace("\\", "/")).parts
     if ".." in parts or "~" in parts:
         raise ValueError("path traversal is denied")
+
+
+def _is_negated_mutation_reference(text: str, match: re.Match[str]) -> bool:
+    prefix = text[max(0, match.start() - 48) : match.start()]
+    return bool(_NEGATED_MUTATION_PREFIX_RE.search(prefix))
 
 
 def _relative_artifact_path(value: str) -> str:

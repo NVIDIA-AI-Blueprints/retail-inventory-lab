@@ -311,9 +311,10 @@ def render_coding_prompt(context: Mapping[str, Any]) -> str:
             f"- Expected device: {api['expected_device']}",
             f"- Hot-path constraints: {'; '.join(api['hot_path_constraints'])}",
             (
-                "- Forbidden calls anywhere in candidate source: "
+                "- Forbidden direct unsafe calls anywhere in candidate source: "
                 f"{', '.join(name + '()' for name in api['forbidden_calls'])}."
             ),
+            f"- Eval-mode scope: {api['eval_mode_scope']}",
             "",
             *ts1_neural_contract_lines,
             *runtime_hot_path_lines,
@@ -580,6 +581,10 @@ def candidate_api_contract(discovery_config: DiscoveryConfig) -> dict[str, Any]:
             "no filesystem, network, subprocess, or agent calls in act()",
         ],
         "forbidden_calls": candidate_forbidden_calls(),
+        "eval_mode_scope": (
+            "direct Python eval() is forbidden; torch.nn.Module.eval() may be used "
+            "only during setup outside rollout-facing act()"
+        ),
     }
     if _discovery_config_supports_ts1_neural(discovery_config):
         contract[TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD] = ts1_neural_implementation_contract(

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from .candidate_workspace_contract import (
     CANDIDATE_WORKSPACE_REQUIRED_METADATA_FIELDS,
     candidate_workspace_required_metadata_fields,
@@ -30,6 +32,25 @@ FORBIDDEN_MUTATION_SURFACES = (
     "rollout",
     "evaluator_scoring",
 )
+CANDIDATE_LOCAL_MUTATION_SURFACE_OWNERS = {
+    "action_clipping_config": "candidate_config",
+    "action_representation": "candidate_policy",
+    "aggregation_type": "candidate_config",
+    "bias_floor_parameters": "candidate_config",
+    "candidate_visible_adjacency_usage": "candidate_policy",
+    "feature_normalization_config": "candidate_config",
+    "graph_feature_normalization": "candidate_config",
+    "group_scale_parameters": "candidate_config",
+    "implementation_mechanism": "candidate_policy",
+    "index_embedding_dim": "candidate_config",
+    "message_passing_depth": "candidate_config",
+    "order_clamp_config": "candidate_config",
+    "output_head_config": "candidate_config",
+    "policy_search_representation": "candidate_policy",
+    "representation": "candidate_policy",
+    "shared_weight_config": "candidate_config",
+    "torch_module": "candidate_config",
+}
 CANDIDATE_FORBIDDEN_CALLS = (
     "open",
     "exec",
@@ -125,6 +146,120 @@ def forbidden_mutation_surfaces() -> list[str]:
     return list(FORBIDDEN_MUTATION_SURFACES)
 
 
+def candidate_local_mutation_surface_owners() -> dict[str, str]:
+    """Return known candidate-local semantic surface owners."""
+    return dict(CANDIDATE_LOCAL_MUTATION_SURFACE_OWNERS)
+
+
+def mutation_surface_is_within_allowed(
+    surface: str,
+    allowed_mutation_surface: Iterable[str],
+) -> bool:
+    """Return whether ``surface`` is an allowed owner or child surface."""
+    candidate = surface.strip()
+    owner = mutation_surface_owner(candidate)
+    if owner is None:
+        return False
+    for allowed in allowed_mutation_surface:
+        allowed_surface = allowed.strip()
+        if mutation_surface_owner(allowed_surface) is None:
+            continue
+        if (
+            candidate == allowed_surface
+            or candidate.startswith(f"{allowed_surface}.")
+            or candidate.startswith(f"{allowed_surface}:")
+            or (_is_mutation_surface_root(allowed_surface) and owner == allowed_surface)
+        ):
+            return True
+    return False
+
+
+def mutation_surface_owner(surface: str) -> str | None:
+    """Return the configured owner root for a mutation surface label."""
+    candidate = surface.strip()
+    if not candidate:
+        return None
+    semantic_owner = _candidate_local_semantic_surface_owner(candidate)
+    if semantic_owner is not None:
+        return semantic_owner
+    owner = _mutation_surface_owner_token(candidate)
+    if not _valid_mutation_surface_text(owner):
+        return None
+    return owner
+
+
+def disallowed_mutation_surfaces(
+    surfaces: Iterable[str],
+    *,
+    allowed_mutation_surface: Iterable[str],
+) -> list[str]:
+    """Return mutation surfaces outside the allowed owner roots."""
+    allowed = tuple(allowed_mutation_surface)
+    return sorted(
+        {
+            surface
+            for surface in surfaces
+            if _surface_mentions_forbidden_owner(surface)
+            or not mutation_surface_is_within_allowed(surface, allowed)
+        }
+    )
+
+
+def forbidden_requested_mutation_surfaces(surfaces: Iterable[str]) -> list[str]:
+    """Return surfaces that target forbidden simulator-semantic owners."""
+    forbidden = tuple(forbidden_mutation_surfaces())
+    return sorted(
+        {
+            surface
+            for surface in surfaces
+            if _surface_mentions_forbidden_owner(surface)
+            or mutation_surface_is_within_allowed(surface, forbidden)
+        }
+    )
+
+
+def _valid_mutation_surface_text(surface: str) -> bool:
+    parts = surface.split(".")
+    return bool(surface) and all(part and part.strip() == part for part in parts)
+
+
+def _candidate_local_semantic_surface_owner(surface: str) -> str | None:
+    key = _mutation_surface_owner_token(surface)
+    return CANDIDATE_LOCAL_MUTATION_SURFACE_OWNERS.get(key)
+
+
+def _mutation_surface_owner_token(surface: str) -> str:
+    before_colon = surface.split(":", 1)[0]
+    before_dot = before_colon.split(".", 1)[0]
+    return before_dot.split(None, 1)[0].strip()
+
+
+def _surface_mentions_forbidden_owner(surface: str) -> bool:
+    tokens = _mutation_surface_text_tokens(surface)
+    searchable_tokens = tuple(
+        token for token in tokens if token not in CANDIDATE_LOCAL_MUTATION_SURFACE_OWNERS
+    )
+    joined = " ".join(searchable_tokens)
+    for forbidden in FORBIDDEN_MUTATION_SURFACES:
+        normalized = forbidden.lower()
+        if normalized in searchable_tokens or normalized.replace("_", " ") in joined:
+            return True
+    return any(
+        token in searchable_tokens
+        for token in ("simulator", "evaluator", "baseline", "source")
+    )
+
+
+def _mutation_surface_text_tokens(surface: str) -> tuple[str, ...]:
+    normalized = surface.lower().replace("-", "_")
+    token_chars = [char if char.isalnum() or char == "_" else " " for char in normalized]
+    return tuple("".join(token_chars).split())
+
+
+def _is_mutation_surface_root(surface: str) -> bool:
+    return "." not in surface and ":" not in surface
+
+
 def candidate_forbidden_calls() -> list[str]:
     """Return forbidden candidate source calls enforced by static scan."""
     return list(CANDIDATE_FORBIDDEN_CALLS)
@@ -188,7 +323,12 @@ __all__ = [
     "TS2_PASS_THROUGH_SUMMARY_KEY",
     "candidate_artifact_output_dir",
     "candidate_forbidden_calls",
+    "candidate_local_mutation_surface_owners",
+    "disallowed_mutation_surfaces",
     "forbidden_mutation_surfaces",
+    "forbidden_requested_mutation_surfaces",
+    "mutation_surface_is_within_allowed",
+    "mutation_surface_owner",
     "task_packet_expected_outputs",
     "task_packet_required_metadata_fields",
     "ts2_pass_through_candidate_result_relative_path",

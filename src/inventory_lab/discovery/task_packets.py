@@ -25,7 +25,9 @@ from .candidate_workspace_contract import (
 )
 from .constants import (
     RUNTIME_NEUTRAL_CODING_PROFILE,
+    disallowed_mutation_surfaces,
     forbidden_mutation_surfaces,
+    forbidden_requested_mutation_surfaces,
 )
 from .context_pack import assert_context_pack_redacted, validate_context_pack_hash
 from .evaluator import load_discovery_config, load_seed_bundle
@@ -418,21 +420,23 @@ def _validate_candidate_local_boundary(
     *,
     allowed_mutation_surface: Iterable[str],
 ) -> None:
-    allowed = set(allowed_mutation_surface)
-    forbidden = set(governance_constraints_stub()["forbidden_mutation_surfaces"])
-    config_forbidden = sorted(allowed.intersection(forbidden))
+    allowed = tuple(allowed_mutation_surface)
+    config_forbidden = forbidden_requested_mutation_surfaces(allowed)
     if config_forbidden:
         raise TaskPacketBoundaryError(
             f"discovery config allows simulator-semantic mutation surface(s): {config_forbidden}"
         )
     for idea in ideas:
-        idea_surfaces = set(idea.mutation_surface)
-        disallowed = sorted(idea_surfaces - allowed)
+        idea_surfaces = tuple(idea.mutation_surface)
+        disallowed = disallowed_mutation_surfaces(
+            idea_surfaces,
+            allowed_mutation_surface=allowed,
+        )
         if disallowed:
             raise TaskPacketBoundaryError(
                 f"idea {idea.idea_id} uses disallowed mutation surface(s): {disallowed}"
             )
-        forbidden_idea_surfaces = sorted(idea_surfaces.intersection(forbidden))
+        forbidden_idea_surfaces = forbidden_requested_mutation_surfaces(idea_surfaces)
         if forbidden_idea_surfaces:
             raise TaskPacketBoundaryError(
                 f"idea {idea.idea_id} requests simulator-semantic mutation surface(s): "

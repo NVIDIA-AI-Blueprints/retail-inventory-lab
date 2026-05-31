@@ -157,8 +157,13 @@ def test_task_packet_artifacts_are_reproducible_and_complete(tmp_path: Path) -> 
     assert "do not call static torch tensor factories inside `act()`" in prompt_markdown
     assert "`torch.arange`" in prompt_markdown
     assert "`torch.zeros`" in prompt_markdown
+    assert "Forbidden direct unsafe calls" in prompt_markdown
     assert "eval()" in prompt_markdown
     assert "exec()" in prompt_markdown
+    assert (
+        "torch.nn.Module.eval() may be used only during setup outside rollout-facing act()"
+        in prompt_markdown
+    )
     assert "reusable masks, offsets, and shape buffers in `reset()`" in prompt_markdown
     assert "per-environment Python loops" in prompt_markdown
     assert "runtime_gpu_hot_path" in prompt_markdown
@@ -452,6 +457,62 @@ def test_task_packet_rejects_simulator_semantic_mutation_surface(tmp_path: Path)
             selector_decision=decision,
             created_at=NOW,
         )
+
+    disguised_forbidden = _idea(
+        "idea_disguised_modeling",
+        mutation_surface=["candidate_config simulator_transition"],
+        mechanism="hide simulator transition change behind a candidate config label",
+    )
+    disguised_decision = EvidenceBackedSelector(idea_budget=1).select(
+        ideas=[disguised_forbidden],
+        input_artifact_ids=["idea_disguised_modeling"],
+        created_at=NOW,
+    )
+
+    with pytest.raises(TaskPacketBoundaryError, match="disallowed mutation surface"):
+        write_task_packet_for_selector_decision(
+            config,
+            run_dir=run_dir,
+            ideas=[disguised_forbidden],
+            selector_decision=disguised_decision,
+            created_at=NOW,
+        )
+
+
+def test_task_packet_accepts_candidate_local_nested_mutation_surfaces(tmp_path: Path) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir = tmp_path / "nested_surface_run"
+    idea = _idea(
+        "idea_nested_policy",
+        mutation_surface=[
+            "candidate_policy: gnn_policy representation",
+            "candidate_config.embedding_dim",
+            "policy_search_representation:gnn_policy",
+            "torch_module:hidden_width",
+            "action_clipping_config",
+            "candidate_policy representation: dynamic_threshold",
+            "candidate_config hidden width/depth",
+        ],
+    )
+    decision = EvidenceBackedSelector(idea_budget=1).select(
+        ideas=[idea],
+        input_artifact_ids=["idea_nested_policy"],
+        created_at=NOW,
+    )
+
+    bundle = write_task_packet_for_selector_decision(
+        config,
+        run_dir=run_dir,
+        ideas=[idea],
+        selector_decision=decision,
+        created_at=NOW,
+    )
+
+    assert bundle.task_packet.idea_ids == ["idea_nested_policy"]
+    assert bundle.task_packet.allowed_mutation_surface == [
+        "candidate_policy",
+        "candidate_config",
+    ]
 
 
 def _idea(

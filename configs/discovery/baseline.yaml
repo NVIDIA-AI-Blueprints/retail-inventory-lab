@@ -148,6 +148,20 @@ trainable:
       max_wall_clock_sec: 7200
       min_total_steps: 1000000000
       checkpoint_selection_metric: min_eval_mean_cost
+    ts1_ranking_training_cpu_diagnostic:
+      evidence_tier: ranking
+      purpose: >
+        CPU-bounded TS1 checkpoint diagnostic for discover-workflow-once when
+        configs/runtime/compute.yaml selects cpu. This uses the real TS1 graph,
+        simulator, PPO trainer, checkpoint loader, and ts1_search_ranking
+        evaluator path, but it is not a GPU-throughput or promotion-readiness
+        substitute for trainable.ts1_ranking_training.
+      gate_name: ts1_search_ranking
+      ranking_eligible: true
+      candidate_context_role: ts1_ranking_training_cpu_diagnostic_evidence
+      max_wall_clock_sec: 600
+      min_total_steps: 360
+      checkpoint_selection_metric: latest_env_steps
 
 automation:
   enabled: false
