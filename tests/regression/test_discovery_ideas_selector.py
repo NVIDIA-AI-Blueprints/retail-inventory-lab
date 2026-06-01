@@ -424,8 +424,7 @@ def test_combination_accepts_graph_smoothed_policy_descriptor() -> None:
 
     assert plan.conflict_checks["disallowed_mutation_surface"] == []
     assert (
-        "candidate_policy: gnn_policy or graph-smoothed threshold adapter"
-        in plan.mutation_surface
+        "candidate_policy: gnn_policy or graph-smoothed threshold adapter" in plan.mutation_surface
     )
     assert "candidate_policy: graph-aware inventory threshold head" in plan.mutation_surface
 

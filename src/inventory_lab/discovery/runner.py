@@ -889,8 +889,7 @@ class DeterministicSearchController:
             "use_existing_promotion_candidate_pool": self.use_existing_promotion_candidate_pool,
             "ignore_existing_promotion_evidence": self.ignore_existing_promotion_evidence,
             "policy": (
-                "existing search-candidate pool retained but prior promotion-split "
-                "scores ignored"
+                "existing search-candidate pool retained but prior promotion-split scores ignored"
                 if self.ignore_existing_promotion_evidence
                 else "default resume semantics"
             ),
@@ -3772,10 +3771,7 @@ def _promotion_gate_reevaluation_candidates(
         for node in nodes
         if node.node_id not in scheduled_ids
         and node.status == "passed"
-        and (
-            ignore_existing_promotion_evidence
-            or _node_score_seed_split(node) != "promotion"
-        )
+        and (ignore_existing_promotion_evidence or _node_score_seed_split(node) != "promotion")
     ]
 
 

@@ -768,9 +768,9 @@ def _check_module_construction_in_act(
                 f"{_ACT_HOT_PATH_OWNING_CONTRACT}; keep setup outside "
                 "rollout-facing act()"
             ),
-                line=getattr(node, "lineno", None),
-            )
+            line=getattr(node, "lineno", None),
         )
+    )
 
 
 def _check_module_eval_mode_call_in_act(

@@ -2268,9 +2268,7 @@ def _merge_agent_analysis_results(
     traces = [trace for result in agent_results for trace in result.traces]
     output_artifact_ids = list(
         dict.fromkeys(
-            artifact_id
-            for result in agent_results
-            for artifact_id in result.output_artifact_ids
+            artifact_id for result in agent_results for artifact_id in result.output_artifact_ids
         )
     )
     return AgentWorkflowExecutionResult(

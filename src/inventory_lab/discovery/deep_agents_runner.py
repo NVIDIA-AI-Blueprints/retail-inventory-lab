@@ -585,19 +585,13 @@ def _materialize_model_workflow_outputs(
                 thread_id=None,
                 run_id=None,
                 tool_name=tool_name,
-                input_artifact_ids=[
-                    artifact.artifact_id for artifact in _input_artifacts(payload)
-                ],
+                input_artifact_ids=[artifact.artifact_id for artifact in _input_artifacts(payload)],
                 output_artifact_ids=output_ids,
                 permissions=_permissions_for_tool(workflow, tool_name),
                 backend_routes_hash=context.backend_routes_hash,
                 status="succeeded",
-                prompt_hash=_stable_hash(
-                    {"task": proposed_command_or_task, "tool": tool_name}
-                ),
-                response_hash=_stable_hash(
-                    {"model_materialized_output_ids": output_ids}
-                ),
+                prompt_hash=_stable_hash({"task": proposed_command_or_task, "tool": tool_name}),
+                response_hash=_stable_hash({"model_materialized_output_ids": output_ids}),
                 tool_payload=payload,
                 telemetry={
                     "execution_mode": "model_materialized",
@@ -674,16 +668,12 @@ def _materialize_model_analyze_outputs(
                 thread_id=_metadata_text(model_result, "thread_id"),
                 run_id=_metadata_text(model_result, "run_id"),
                 tool_name=tool_name,
-                input_artifact_ids=[
-                    artifact.artifact_id for artifact in _input_artifacts(payload)
-                ],
+                input_artifact_ids=[artifact.artifact_id for artifact in _input_artifacts(payload)],
                 output_artifact_ids=output_ids,
                 permissions=_permissions_for_tool(workflow, tool_name),
                 backend_routes_hash=context.backend_routes_hash,
                 status="succeeded",
-                prompt_hash=_stable_hash(
-                    {"task": proposed_command_or_task, "tool": tool_name}
-                ),
+                prompt_hash=_stable_hash({"task": proposed_command_or_task, "tool": tool_name}),
                 response_hash=_stable_hash(
                     {
                         "model_materialized_output_ids": output_ids,
@@ -810,10 +800,7 @@ def _optional_workflow_text(value: Any) -> str | None:
 
 
 def _task_packet_materialization_key(slot_index: int, materialization_count: int) -> str:
-    return (
-        f"task_packet_materialization_{slot_index + 1:04d}_of_"
-        f"{materialization_count:04d}"
-    )
+    return f"task_packet_materialization_{slot_index + 1:04d}_of_{materialization_count:04d}"
 
 
 def _workflow_text_list(value: Any) -> list[str]:

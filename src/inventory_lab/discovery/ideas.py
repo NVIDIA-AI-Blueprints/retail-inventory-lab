@@ -824,8 +824,7 @@ def _validate_idea_mutation_surface_contract(ideas: Sequence[IdeaRecord]) -> Non
         forbidden = forbidden_requested_mutation_surfaces(surfaces)
         if forbidden:
             raise ValueError(
-                f"idea {idea.idea_id} requests simulator-semantic mutation surface(s): "
-                f"{forbidden}"
+                f"idea {idea.idea_id} requests simulator-semantic mutation surface(s): {forbidden}"
             )
 
 

@@ -434,6 +434,10 @@ def _run_nn_candidate_production_loop(
     run_discovery_runner: Any,
 ) -> WorkflowTargetCountSummary:
     target_nn_candidates = _target_nn_candidate_count(discovery_yaml)
+    runner_candidate_budget_limit = _workflow_runner_candidate_budget_limit(
+        discovery_yaml,
+        explicit_max_candidates=runner_max_candidates,
+    )
     iteration_limit = max(target_nn_candidates, 1)
     previous_summary = _load_workflow_target_count_summary(run_dir)
     previous_progress = _target_progress_value(previous_summary)
@@ -490,13 +494,18 @@ def _run_nn_candidate_production_loop(
                 resume=training_resume,
             ),
         )
+        pre_runner_evaluated_count = _runner_evaluated_candidate_count(run_dir)
+        slice_runner_max_candidates = min(
+            runner_candidate_budget_limit,
+            pre_runner_evaluated_count + len(task_packet_bundles),
+        )
         runner_result = _run_required_step(
             steps,
             f"run_ts1_discovery_{iteration_index:02d}",
-            lambda: run_discovery_runner(
+            lambda slice_runner_max_candidates=slice_runner_max_candidates: run_discovery_runner(
                 discovery_yaml,
                 output=run_dir,
-                max_candidates=runner_max_candidates,
+                max_candidates=slice_runner_max_candidates,
                 max_workers=max_workers,
                 resume=training_resume,
             ),
@@ -505,7 +514,10 @@ def _run_nn_candidate_production_loop(
         if current_summary.target_nn_candidates_satisfied:
             return current_summary
         stop_reason = _runner_stop_reason(runner_result, run_dir)
-        if stop_reason in NN_PRODUCTION_TERMINAL_STOP_REASONS:
+        if stop_reason in NN_PRODUCTION_TERMINAL_STOP_REASONS and not (
+            stop_reason == "candidate_budget_reached"
+            and slice_runner_max_candidates < runner_candidate_budget_limit
+        ):
             return current_summary
         current_progress = _target_progress_value(current_summary)
         if current_progress <= previous_progress:
@@ -544,6 +556,38 @@ def _target_nn_candidate_count(discovery_yaml: Path) -> int:
         return int(load_discovery_config(discovery_yaml).workflow.target_nn_candidates)
     except Exception:
         return 10
+
+
+def _workflow_runner_candidate_budget_limit(
+    discovery_yaml: Path,
+    *,
+    explicit_max_candidates: int | None,
+) -> int:
+    if explicit_max_candidates is not None:
+        return explicit_max_candidates
+    try:
+        from inventory_lab.discovery.evaluator import load_discovery_config
+
+        return int(load_discovery_config(discovery_yaml).automation.candidate_budget)
+    except Exception:
+        return max(_target_nn_candidate_count(discovery_yaml), 1)
+
+
+def _runner_evaluated_candidate_count(run_dir: Path) -> int:
+    store_path = run_dir / "candidate_store.json"
+    if not store_path.is_file():
+        return 0
+    try:
+        payload = json.loads(store_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return 0
+    if not isinstance(payload, list):
+        return 0
+    return sum(
+        1
+        for item in payload
+        if isinstance(item, dict) and item.get("status") in {"passed", "failed"}
+    )
 
 
 def _target_progress_value(summary: WorkflowTargetCountSummary) -> int:
@@ -941,8 +985,10 @@ def _report_allows_clean_regenerate(report: Any) -> bool:
 def _parent_safe_preflight_report_path(run_dir: Path, report_output: Path) -> Path:
     safe_run_name = _safe_artifact_name(run_dir.name or "run")
     safe_report_name = _safe_artifact_name(report_output.name or "preflight.json")
-    return run_dir.parent / DEFAULT_PARENT_SAFE_PREFLIGHT_DIRNAME / (
-        f"{safe_run_name}_{safe_report_name}"
+    return (
+        run_dir.parent
+        / DEFAULT_PARENT_SAFE_PREFLIGHT_DIRNAME
+        / (f"{safe_run_name}_{safe_report_name}")
     )
 
 

@@ -788,9 +788,9 @@ def test_model_plan_executor_invokes_deep_agents_graph_for_planning_tools(
         "write_task_packet",
     ]
     assert result.agent_result.traces[0].telemetry["execution_mode"] == "model"
-    assert {
-        trace.telemetry["execution_mode"] for trace in result.agent_result.traces[1:]
-    } == {"model_materialized"}
+    assert {trace.telemetry["execution_mode"] for trace in result.agent_result.traces[1:]} == {
+        "model_materialized"
+    }
     assert result.selector_decision_path.exists()
     assert result.task_packet_bundle is not None
     assert result.task_packet_bundle.prompt_path.exists()
@@ -885,9 +885,7 @@ def test_model_plan_packet_keeps_step_kinds_out_of_tool_input_artifacts(
                 packet = _workflow_packet(payload)
                 observed["packet"] = packet
                 select_step = next(
-                    step
-                    for step in packet["required_steps"]
-                    if step["tool"] == "select_hypotheses"
+                    step for step in packet["required_steps"] if step["tool"] == "select_hypotheses"
                 )
                 if "input_artifacts" in select_step:
                     first_ref = packet["input_artifacts"][0]
@@ -913,9 +911,7 @@ def test_model_plan_packet_keeps_step_kinds_out_of_tool_input_artifacts(
                         "output_artifact_ids": ["selector/latest"],
                         "hidden_seed_ids_redacted": True,
                         "discovery_config_path": workflow_input["discovery_config_path"],
-                        "context_pack_artifact_id": workflow_input[
-                            "context_pack_artifact_id"
-                        ],
+                        "context_pack_artifact_id": workflow_input["context_pack_artifact_id"],
                         "context_pack_hash": workflow_input["context_pack_hash"],
                         "idea_ids": workflow_input["idea_ids"],
                         "idea_budget": workflow_input["idea_budget"],
@@ -951,9 +947,9 @@ def test_model_plan_packet_keeps_step_kinds_out_of_tool_input_artifacts(
     )
 
     packet = observed["packet"]
-    assert [
-        ref["artifact_id"] for ref in packet["input_artifacts"]
-    ] == ["context/context_pack.json"]
+    assert [ref["artifact_id"] for ref in packet["input_artifacts"]] == [
+        "context/context_pack.json"
+    ]
     assert observed["model_tool_input_artifact_ids"] == ["context/context_pack.json"]
     for step in packet["required_steps"]:
         assert "input_artifacts" not in step

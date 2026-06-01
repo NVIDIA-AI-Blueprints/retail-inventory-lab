@@ -1720,8 +1720,7 @@ def _check_final_report_public_contract(
                 consumer="inventory-lab discover-final-report",
                 owner="Final findings report",
                 owning_contract=(
-                    "src/inventory_lab/discovery/analysis.py "
-                    "generate_final_findings_report"
+                    "src/inventory_lab/discovery/analysis.py generate_final_findings_report"
                 ),
                 path_or_command="generate_final_findings_report",
                 hint="Expose generate_final_findings_report for final-report CLI execution.",
@@ -1906,8 +1905,7 @@ def _check_public_contract_mapping(
                     owning_contract=owning_contract,
                     path_or_command=path_or_command,
                     hint=(
-                        f"{hint} Field {field} expected {expected_value!r}, "
-                        f"got {actual_value!r}."
+                        f"{hint} Field {field} expected {expected_value!r}, got {actual_value!r}."
                     ),
                 )
             )
@@ -2727,9 +2725,7 @@ def _scan_planning_artifact_text(
                 repair_action="manual_review",
             )
         )
-    repo_markers = [
-        marker for marker in _PLANNING_ARTIFACT_REPO_PATH_MARKERS if marker in lowered
-    ]
+    repo_markers = [marker for marker in _PLANNING_ARTIFACT_REPO_PATH_MARKERS if marker in lowered]
     if repo_markers:
         diagnostics.append(
             _planning_artifact_marker_diag(

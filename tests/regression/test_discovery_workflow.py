@@ -124,12 +124,15 @@ def test_workflow_success_contract_requires_artifact_backed_target_summary(
 
     assert summary.artifact_backed is False
     assert "run_summary.json missing" in str(summary.error)
-    assert workflow_result_success_blocker(
-        SimpleNamespace(
-            classification="completed_no_winner",
-            target_count_summary=summary,
+    assert (
+        workflow_result_success_blocker(
+            SimpleNamespace(
+                classification="completed_no_winner",
+                target_count_summary=summary,
+            )
         )
-    ) == "workflow NN target count evidence is not artifact-backed: run_summary.json missing"
+        == "workflow NN target count evidence is not artifact-backed: run_summary.json missing"
+    )
 
 
 def test_workflow_iterates_agentic_candidate_production_to_nn_target(
@@ -144,6 +147,7 @@ def test_workflow_iterates_agentic_candidate_production_to_nn_target(
     implemented_packets: list[str] = []
     planned_counts: list[int] = []
     runner_counts: list[int] = []
+    runner_budget_caps: list[int | None] = []
 
     monkeypatch.setattr(
         workflow_module,
@@ -181,9 +185,7 @@ def test_workflow_iterates_agentic_candidate_production_to_nn_target(
             SimpleNamespace(
                 task_packet=SimpleNamespace(task_packet_id=f"task_{len(planned_counts)}_{index}"),
                 task_packet_path=(
-                    run_dir
-                    / "task_packets"
-                    / f"task_{len(planned_counts)}_{index}.json"
+                    run_dir / "task_packets" / f"task_{len(planned_counts)}_{index}.json"
                 ),
             )
             for index in range(materialization_count)
@@ -197,10 +199,24 @@ def test_workflow_iterates_agentic_candidate_production_to_nn_target(
         implemented_packets.append(str(kwargs["task_packet"]))
         return SimpleNamespace(handoff_path=run_dir / "implementation" / "handoff.json")
 
-    def _fake_runner(*_args, **_kwargs):
+    def _fake_runner(*_args, **kwargs):
+        runner_budget_caps.append(kwargs.get("max_candidates"))
         completed = min(10, len(implemented_packets))
         runner_counts.append(completed)
         run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "candidate_store.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "node_id": f"agent_candidate_{index}",
+                        "status": "passed",
+                    }
+                    for index in range(completed)
+                ],
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
         (run_dir / "run_summary.json").write_text(
             json.dumps(
                 {
@@ -225,7 +241,7 @@ def test_workflow_iterates_agentic_candidate_production_to_nn_target(
                             "controller_stop_reason": (
                                 "target_nn_candidates_satisfied"
                                 if completed >= 10
-                                else "continue"
+                                else "candidate_budget_reached"
                             )
                         }
                     },
@@ -241,7 +257,7 @@ def test_workflow_iterates_agentic_candidate_production_to_nn_target(
                         "reason": (
                             "target_nn_candidates_satisfied"
                             if completed >= 10
-                            else "continue"
+                            else "candidate_budget_reached"
                         )
                     }
                 },
@@ -284,6 +300,7 @@ def test_workflow_iterates_agentic_candidate_production_to_nn_target(
     )
 
     assert planned_counts == [4, 4, 2]
+    assert runner_budget_caps == [4, 8, 10]
     assert len(implemented_packets) == 10
     assert runner_counts == [4, 8, 10]
     assert result.target_nn_candidates_satisfied is True
@@ -434,7 +451,7 @@ def test_no_resume_preflights_preserves_report_and_cleans_generated_run_artifact
 
     assert preflight_payload["run_dir"] == str(run_dir)
     assert preflight_payload["next_action"] == "clean_regenerate"
-    assert "PLANNING_ARTIFACT_FORBIDDEN_MARKER_EXPOSURE" in {
+    assert "PLANNING_ARTIFACT_CANDIDATE_PROMPT_MARKER_EXPOSURE" in {
         item["code"] for item in preflight_payload["diagnostics"]
     }
     assert journal_report.exists()

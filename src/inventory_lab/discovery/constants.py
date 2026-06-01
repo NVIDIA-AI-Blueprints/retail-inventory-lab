@@ -276,8 +276,7 @@ def canonical_mutation_surface_entry(surface: object) -> dict[str, object]:
     ]
     if missing:
         raise ValueError(
-            "structured mutation surface entry missing explicit field(s): "
-            + ", ".join(missing)
+            "structured mutation surface entry missing explicit field(s): " + ", ".join(missing)
         )
     if raw["mdp_semantic_change"] is not False:
         raise ValueError("structured mutation surface entries must set mdp_semantic_change=false")
@@ -510,8 +509,7 @@ def _surface_mentions_forbidden_owner(surface: object) -> bool:
         normalized = forbidden.lower()
         forbidden_words = _mutation_surface_text_words(forbidden)
         if normalized in searchable_tokens or (
-            len(forbidden_words) > 1
-            and _contains_word_sequence(searchable_words, forbidden_words)
+            len(forbidden_words) > 1 and _contains_word_sequence(searchable_words, forbidden_words)
         ):
             return True
     for root in FORBIDDEN_MUTATION_SURFACE_BROAD_WORD_ROOTS:
@@ -521,8 +519,7 @@ def _surface_mentions_forbidden_owner(surface: object) -> bool:
         if root in searchable_words and any(word in searchable_words for word in context_words):
             return True
     return any(
-        token in searchable_tokens
-        for token in ("simulator", "evaluator", "baseline", "source")
+        token in searchable_tokens for token in ("simulator", "evaluator", "baseline", "source")
     )
 
 

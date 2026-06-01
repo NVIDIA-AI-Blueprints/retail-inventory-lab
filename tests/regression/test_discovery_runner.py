@@ -998,9 +998,12 @@ def test_runner_no_resume_promotion_gate_ignores_stale_promotion_score(
     summary = json.loads(clean.summary_path.read_text(encoding="utf-8"))
     controller = json.loads(clean.search_controller_path.read_text(encoding="utf-8"))
     assert summary["clean_promotion_gate_resume"] is True
-    assert summary["search_controller"]["promotion_resume_policy"][
-        "ignore_existing_promotion_evidence"
-    ] is True
+    assert (
+        summary["search_controller"]["promotion_resume_policy"][
+            "ignore_existing_promotion_evidence"
+        ]
+        is True
+    )
     assert controller["promotion_resume_policy"]["ignore_existing_promotion_evidence"] is True
 
 

@@ -1219,8 +1219,7 @@ def _declared_or_default_output_ids(
         ]
         if missing_defaults:
             raise ValueError(
-                "Deep Agents tool did not declare output artifact ID: "
-                f"{missing_defaults[0]}"
+                f"Deep Agents tool did not declare output artifact ID: {missing_defaults[0]}"
             )
         output_ids = list(dict.fromkeys(defaults))
     else:
