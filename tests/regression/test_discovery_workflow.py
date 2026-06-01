@@ -17,6 +17,7 @@ from inventory_lab.discovery.evaluator import load_discovery_config
 from inventory_lab.discovery.workflow import (
     CPU_DIAGNOSTIC_TRAINING_EXPERIMENT,
     CPU_DIAGNOSTIC_TRAINING_STAGE,
+    DEFAULT_CONTRACT_CHECK_OUTPUT,
     DEFAULT_TRAINING_EXPERIMENT,
     DEFAULT_TRAINING_STAGE,
     DiscoveryWorkflowError,
@@ -24,6 +25,7 @@ from inventory_lab.discovery.workflow import (
     _trainable_checkpoint_profile,
     run_discovery_workflow_once,
     workflow_result_success_blocker,
+    workflow_success_contract,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -115,6 +117,18 @@ def test_workflow_target_count_summary_reads_persisted_nn_progress(tmp_path: Pat
             )
         )
         == "workflow NN target count is unsatisfied (4/5 completed TS1 neural candidates)"
+    )
+
+
+def test_workflow_success_contract_probe_names_artifact_backed_fields() -> None:
+    contract = workflow_success_contract()
+
+    assert contract["contract_preflight_output"] == DEFAULT_CONTRACT_CHECK_OUTPUT.as_posix()
+    assert contract["artifact_backed_field"] == "artifact_backed"
+    assert contract["target_satisfied_field"] == "target_nn_candidates_satisfied"
+    assert contract["blocked_final_report_classifications"] == (
+        "blocked_artifact_contract",
+        "blocked_environment",
     )
 
 

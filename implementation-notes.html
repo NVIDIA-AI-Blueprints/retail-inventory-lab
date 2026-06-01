@@ -29,6 +29,41 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-01 - README contract surface decoupling</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Discovery contract preflight no longer
+            reads or parses README files. Workflow command availability,
+            canonical preflight output paths, configured-NN target satisfaction,
+            TS2 pass-through, and final-report contracts are now owned by
+            validated config plus public CLI, workflow, runner, TS2, and
+            final-report probes.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed README diagnostic codes and the
+            <code>readme_path</code> preflight parameter, added
+            <code>workflow_success_contract()</code> and
+            <code>nn_study_progress_artifact_contract()</code>, and stopped the
+            docs hygiene script from reading README paths as contract surfaces.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Root README discovery examples remain
+            informal operator documentation. Candidate-visible prompts,
+            agent-visible context, and task-packet marker leaks still hard-fail,
+            while maintainer-only metadata marker drift now routes to
+            <code>delegate_repair</code> without
+            <code>blocked_artifact_contract</code>.
+          </li>
+          <li>
+            <strong>Validation:</strong> Phase validation covered
+            <code>discover-contract-check</code>, targeted discovery workflow
+            regressions, discovery docs hygiene, and ruff checks.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-01 - Contract diagnostic routing defaults</h2>
         <ul>
           <li>

@@ -9,7 +9,16 @@ from pathlib import Path
 import pytest
 import yaml
 
-from inventory_lab.discovery import contract_check, deep_agents_runner
+from inventory_lab.discovery import (
+    contract_check,
+    deep_agents_runner,
+)
+from inventory_lab.discovery import (
+    runner as runner_module,
+)
+from inventory_lab.discovery import (
+    workflow as workflow_module,
+)
 from inventory_lab.discovery.candidate_workspace_contract import (
     CANDIDATE_MODULE_PATH,
     candidate_artifact_output_dir,
@@ -41,7 +50,6 @@ from tests.regression.test_discovery_task_packets import (
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DISCOVERY_CONFIG = REPO_ROOT / "configs" / "discovery" / "baseline.yaml"
-README = REPO_ROOT / "README.md"
 CLI = REPO_ROOT / "src" / "inventory_lab" / "cli.py"
 
 
@@ -73,15 +81,6 @@ def test_contract_check_human_output_stays_static_for_targeted_validation() -> N
     assert "999991" not in payload
     assert "999992" not in payload
     assert "inf_key" not in payload
-
-
-def test_readme_preflight_runs_before_candidate_and_evaluator_work() -> None:
-    commands = _logical_readme_commands(README.read_text(encoding="utf-8"))
-    assert any("uv run inventory-lab discover-workflow-once" in command for command in commands)
-    assert any("uv run inventory-lab discover-until-winner" in command for command in commands)
-    readme = README.read_text(encoding="utf-8")
-    assert "artifacts/discovery/contract_checks/ts1_contract_preflight.json" in readme
-    assert "before any candidate generation or evaluator work" in readme
 
 
 def test_json_report_has_stable_repair_fields_for_config_drift(tmp_path: Path) -> None:
@@ -158,6 +157,14 @@ def test_contract_check_reports_shared_constant_owners() -> None:
     report = run_discovery_contract_check(DISCOVERY_CONFIG)
 
     assert report.status == "passed"
+    assert (
+        workflow_module.workflow_success_contract()["contract_preflight_output"]
+        == "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
+    )
+    assert (
+        runner_module.nn_study_progress_artifact_contract()["target_satisfied_rule"]
+        == "completed_count >= target_nn_candidates"
+    )
     assert candidate_workspace_required_outputs()["candidate_module"] == CANDIDATE_MODULE_PATH
     assert contract_check.candidate_workspace_required_outputs() == (
         candidate_workspace_required_outputs()
@@ -369,12 +376,13 @@ def test_maintainer_metadata_marker_drift_is_precisely_routed(tmp_path: Path) ->
         for item in report.diagnostics
         if item.code == "PLANNING_ARTIFACT_MAINTAINER_METADATA_MARKER_DRIFT"
     )
-    assert diagnostic.severity == "error"
-    assert diagnostic.classification_impact == "blocked_artifact_contract"
+    assert diagnostic.severity == "warning"
+    assert diagnostic.classification_impact == "none"
     assert diagnostic.repair_action == "delegate_repair"
     assert diagnostic.owner == "Maintainer-only planning metadata"
-    assert report.status == "failed"
-    assert report_exit_code(report) == 1
+    assert report.status == "passed"
+    assert report.next_action == "continue"
+    assert report_exit_code(report) == 0
 
 
 def test_planning_artifact_credentials_fail_closed_on_metadata_surface(
@@ -463,22 +471,38 @@ def test_run_dir_file_routes_to_manual_review(tmp_path: Path) -> None:
     assert report_exit_code(report) == 1
 
 
-def test_readme_shell_shape_drift_produces_diagnostic(tmp_path: Path) -> None:
-    readme_path = tmp_path / "README.md"
-    readme_path.write_text(
-        README.read_text(encoding="utf-8").replace(
-            "uv run inventory-lab discover-workflow-once",
-            "uv run inventory-lab discover-workflow-once | cat",
-            1,
-        ),
-        encoding="utf-8",
-    )
+def test_workflow_success_contract_drift_produces_diagnostic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    contract = dict(workflow_module.workflow_success_contract())
+    contract["contract_preflight_output"] = "artifacts/discovery/drifted_preflight.json"
+    monkeypatch.setattr(workflow_module, "workflow_success_contract", lambda: contract)
 
-    report = run_discovery_contract_check(DISCOVERY_CONFIG, readme_path=readme_path)
+    report = run_discovery_contract_check(DISCOVERY_CONFIG)
 
     diagnostic = next(
-        item for item in report.diagnostics if item.code == "README_WORKFLOW_SHELL_SHAPE_DRIFT"
+        item for item in report.diagnostics if item.code == "WORKFLOW_SUCCESS_CONTRACT_DRIFT"
     )
+    assert diagnostic.missing_or_invalid_field == "contract_preflight_output"
+    assert diagnostic.classification_impact == "none"
+    assert diagnostic.repair_action == "delegate_repair"
+    assert report.next_action == "delegate_repair"
+    assert report_exit_code(report) == 1
+
+
+def test_nn_study_progress_contract_drift_produces_diagnostic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    contract = dict(runner_module.nn_study_progress_artifact_contract())
+    contract["target_satisfied_rule"] = "stdout says complete"
+    monkeypatch.setattr(runner_module, "nn_study_progress_artifact_contract", lambda: contract)
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG)
+
+    diagnostic = next(
+        item for item in report.diagnostics if item.code == "NN_STUDY_PROGRESS_CONTRACT_DRIFT"
+    )
+    assert diagnostic.missing_or_invalid_field == "target_satisfied_rule"
     assert diagnostic.classification_impact == "none"
     assert diagnostic.repair_action == "delegate_repair"
     assert report.next_action == "delegate_repair"
@@ -642,7 +666,7 @@ def test_final_report_command_drift_produces_diagnostic(tmp_path: Path) -> None:
     assert diagnostic.classification_impact == "none"
     assert diagnostic.repair_action == "delegate_repair"
     assert diagnostic.producer == "src/inventory_lab/cli.py Typer app"
-    assert diagnostic.consumer == "README workflow and repair automation"
+    assert diagnostic.consumer == "workflow preflight and repair automation"
     assert report.next_action == "delegate_repair"
     assert report_exit_code(report) == 1
 
@@ -709,26 +733,3 @@ def _codes(report: object) -> set[str]:
 
 def _diagnostic(payload: dict, code: str) -> dict:
     return next(item for item in payload["diagnostics"] if item["code"] == code)
-
-
-def _logical_readme_commands(readme: str) -> list[str]:
-    section = readme.split("### Runnable discovery workflow", maxsplit=1)[1]
-    section = section.split("### Trainable checkpoint tier", maxsplit=1)[0]
-    block_start = section.index("```bash") + len("```bash")
-    block_end = section.index("```", block_start)
-    block = section[block_start:block_end].strip()
-    commands: list[str] = []
-    current: list[str] = []
-    for raw_line in block.splitlines():
-        line = raw_line.rstrip()
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if stripped.endswith("\\"):
-            current.append(stripped[:-1].strip())
-            continue
-        current.append(stripped)
-        commands.append(" ".join(current))
-        current = []
-    assert not current
-    return commands

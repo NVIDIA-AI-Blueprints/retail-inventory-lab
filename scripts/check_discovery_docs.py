@@ -27,8 +27,6 @@ REPAIR_ATTEMPT_REPORT_TOKEN = "artifacts/run_single_loop/repair_attempt_<n>.json
 
 REQUIRED_PATHS = [
     "PLAN.md",
-    "README.md",
-    "docs/README.md",
     "docs/agent_governance.md",
     "docs/agent_roles_and_routing.md",
     "docs/multi-agent-architecture.md",
@@ -42,7 +40,6 @@ REQUIRED_PATHS = [
     "configs/discovery/seeds/search_v1.yaml",
     "configs/discovery/seeds/validation_v1.yaml",
     "configs/discovery/seeds/hidden_promotion_v1.yaml",
-    "configs/networks/test_structure_1/README.md",
     "src/inventory_lab/config/discovery.py",
     "src/inventory_lab/discovery/contract_check.py",
 ]
@@ -63,62 +60,6 @@ REQUIRED_TOKENS = {
         "Shell and MCP tools are not production discovery tools",
         "scripts/smoke_deep_agents.py",
         "scripts/run_live_deep_agents_candidate_harness_smoke.py",
-    ],
-    "README.md": [
-        "configs/discovery/",
-        "artifacts/discovery",
-        "discover-evaluate",
-        "Discovery Loop Console",
-        "Manual UI smoke evidence",
-        "ui_launches/<launch_id>",
-        "Discovery smoke",
-        "TS1 search",
-        "Trainable/checkpoint search",
-        "promotion review",
-        "non-ranking",
-        "configured completed NN candidates",
-        "TS2 pass-through",
-        "final findings report",
-        "completed_no_winner",
-        "blocked_artifact_contract",
-        "`(s,S)` outperformance is a reported",
-        "repair automation continues to",
-        REPAIR_ATTEMPT_REPORT_TOKEN,
-        "CLI exit code `0` is not enough",
-        "before long validation starts",
-        "forbidden-case regression",
-        "discover-contract-check",
-        "Contract diagnostic preflight",
-        "offline check of README workflow parsing",
-        "artifacts/discovery/contract_checks/ts1_contract_preflight.json",
-        "candidate generation or evaluator work",
-        "--format human|json",
-        "does not generate candidates",
-        "`missing_or_invalid_field`",
-        "`redacted_remediation_hint`",
-        "Targeted workflow validation",
-        TARGETED_WORKFLOW_VALIDATION_COMMAND,
-        "no-direct-skill-access boundary",
-        "Forbidden non-fixes",
-        "runtime_hot_path_gate.json",
-        "evaluation_diagnosis.json",
-        "repair_context",
-        "candidate_to_baseline_ratio",
-        "gpu_synchronization_evidence",
-        "ts1_neural_implementation_contract",
-        "candidate_metadata_template",
-        "candidate_harness_run_record",
-        "candidate_workspace_summary",
-        "configured-agent-runtime policy discovery",
-        "Deep Agents is the production runtime",
-        "discover-workflow-once",
-        "discover-until-winner",
-        "scripts/smoke_deep_agents.py",
-        "scripts/run_live_deep_agents_candidate_harness_smoke.py",
-    ],
-    "docs/README.md": [
-        "Deep Agents production boundaries",
-        "Deep Agents architecture",
     ],
     "docs/agent_roles_and_routing.md": [
         "configured agent runtime",
@@ -232,8 +173,8 @@ REQUIRED_TOKENS = {
         "hard-error status",
         "next action",
         "replace final report evidence",
-        "README runnable workflow command parsing",
         "Discovery config target and configured NN count",
+        "Workflow success and preflight output path",
         "Prompt and task-packet expected outputs",
         "Runtime-neutral candidate workspace outputs",
         "TS2 pass-through artifacts",
@@ -300,8 +241,6 @@ RETIRED_TOKENS = [
 ]
 
 NO_RETIRED_TOKEN_TARGETS = [
-    "README.md",
-    "docs/README.md",
     "docs/config_schema.md",
     "src",
     "configs",
@@ -318,7 +257,6 @@ ALLOWED_RETIRED_TOKEN_FILES = {
 }
 
 DOC_AUTHORITY_TARGETS = [
-    "README.md",
     "docs/discovery_operations.md",
     "docs/researcher_ui_contract.md",
 ]
@@ -337,15 +275,6 @@ FORBIDDEN_DOC_CLAIMS = [
 ]
 
 FORBIDDEN_WORKFLOW_DRIFT = {
-    "README.md": [
-        "Configured default is 100 candidates",
-        "--max-candidates 100",
-        "--max-candidates 101",
-        "single artifact-backed finalist",
-        "One selected eligible finalist",
-        "TS2 finalist stress",
-        "completes green",
-    ],
     "docs/discovery_operations.md": [
         "Default discovery budget is 100 candidates",
         "--max-candidates 100",
@@ -375,18 +304,9 @@ FORBIDDEN_AGENT_RUNTIME_AUTHORITY = {
         "retired runtime cards fail closed before spawn",
         "before launching any retired runtime generation",
     ],
-    "README.md": [
-        "used by the planned candidate harness",
-        "external candidate CLI is required",
-    ],
-    "docs/README.md": [
-        "retired runtime boundaries",
-        "external candidate CLI appendix",
-    ],
 }
 
 CONTRACT_PREFLIGHT_TARGETS = [
-    "README.md",
     "docs/discovery_operations.md",
     "docs/algorithmic-discovery/discovery-subsystem.md",
 ]
@@ -410,51 +330,22 @@ CONTRACT_DIAGNOSTIC_FIELD_TOKENS = [
     "redacted_remediation_hint",
 ]
 
-PREFLIGHT_REPORT_PATH = "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
-WORKFLOW_ONCE_COMMAND_TOKEN = "uv run inventory-lab discover-workflow-once"
-UNTIL_WINNER_COMMAND_TOKEN = "uv run inventory-lab discover-until-winner"
-
-
 def _read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
 def _iter_text_files(path: Path) -> list[Path]:
     if path.is_file():
+        if path.name == "README.md":
+            return []
         return [path]
     return [
         candidate
         for candidate in path.rglob("*")
-        if candidate.is_file() and candidate.suffix in {".md", ".py", ".yaml", ".yml", ".txt"}
+        if candidate.is_file()
+        and candidate.name != "README.md"
+        and candidate.suffix in {".md", ".py", ".yaml", ".yml", ".txt"}
     ]
-
-
-def _readme_runnable_workflow_block() -> str:
-    readme = _read_text(ROOT / "README.md")
-    section = readme.split("### Runnable discovery workflow", maxsplit=1)[1]
-    section = section.split("### Trainable checkpoint tier", maxsplit=1)[0]
-    block_start = section.index("```bash") + len("```bash")
-    block_end = section.index("```", block_start)
-    return section[block_start:block_end].strip()
-
-
-def _logical_bash_commands(block: str) -> list[str]:
-    commands: list[str] = []
-    current: list[str] = []
-    for raw_line in block.splitlines():
-        line = raw_line.rstrip()
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if stripped.endswith("\\"):
-            current.append(stripped[:-1].strip())
-            continue
-        current.append(stripped)
-        commands.append(" ".join(current))
-        current = []
-    if current:
-        raise ValueError("runnable workflow ended during a line continuation")
-    return commands
 
 
 def main() -> int:
@@ -529,7 +420,6 @@ def main() -> int:
                 )
 
     for relative in (
-        "README.md",
         "docs/discovery_operations.md",
         "docs/algorithmic-discovery/discovery-subsystem.md",
     ):
@@ -540,28 +430,6 @@ def main() -> int:
         for token in CONTRACT_DIAGNOSTIC_FIELD_TOKENS:
             if token not in text:
                 failures.append(f"{relative} is missing diagnostic schema field: {token}")
-
-    try:
-        commands = _logical_bash_commands(_readme_runnable_workflow_block())
-    except (IndexError, ValueError) as exc:
-        failures.append(f"README runnable workflow could not be parsed: {type(exc).__name__}")
-    else:
-        workflow_once_commands = [
-            command for command in commands if WORKFLOW_ONCE_COMMAND_TOKEN in command
-        ]
-        until_winner_commands = [
-            command for command in commands if UNTIL_WINNER_COMMAND_TOKEN in command
-        ]
-        if not workflow_once_commands:
-            failures.append("README runnable workflow is missing discover-workflow-once")
-        elif "configs/discovery/baseline.yaml" not in workflow_once_commands[0]:
-            failures.append("README discover-workflow-once does not use baseline config")
-        if not until_winner_commands:
-            failures.append("README runnable workflow is missing discover-until-winner")
-        elif "configs/discovery/baseline.yaml" not in until_winner_commands[0]:
-            failures.append("README discover-until-winner does not use baseline config")
-        if PREFLIGHT_REPORT_PATH not in _read_text(ROOT / "README.md"):
-            failures.append("README workflow text is missing canonical JSON report path")
 
     if failures:
         print("Discovery doc checks failed:")

@@ -2,11 +2,11 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 2 - Remove README Contract Surfaces And Fix Maintainer Metadata
+**Current Phase:** Phase 3 - Format Validation Parity
 
 **Status:** pending
 
-**Next Phase:** Phase 3 - Format Validation Parity
+**Next Phase:** Phase 4 - Repair Report JSON-First Contract
 
 **Approval Gate:** Approved for the parent `/implement-whole-plan` coordinator;
 phase workers must wait for an explicit assigned phase before implementation.
@@ -21,6 +21,9 @@ phase workers must wait for an explicit assigned phase before implementation.
 - `docs/discovery_operations.md`
 - `docs/agent_roles_and_routing.md`
 - `docs/multi-agent-architecture.md`
+
+Seed bundle paths remain under `configs/discovery/seeds/`; phases must not
+expose hidden promotion seed IDs in candidate-visible or agent-visible context.
 
 ## Phase 0 - Mutation Surface Authority
 
@@ -177,7 +180,7 @@ parsing, skills, and tests; strengthen API/config probes for workflow semantics
 previously enforced through README; and route maintainer-only planning metadata
 drift to repair without hard-blocking the workflow.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

@@ -389,17 +389,17 @@ Its full contract and owner map are defined in
 [`docs/algorithmic-discovery/discovery-subsystem.md`](docs/algorithmic-discovery/discovery-subsystem.md#contract-diagnostic-preflight).
 The command takes one required `<discovery-yaml>` argument, optional
 `--run-dir <path>` and `--output <path>` arguments, and `--format human|json`
-for stdout. Without `--run-dir`, the default is an offline check of README workflow parsing.
-The static pass also covers validated discovery config target fields,
+for stdout. Without `--run-dir`, the default is an offline check of validated
+discovery config, registered CLI commands, public workflow/runner probes,
 prompt/task-packet contracts, runtime-neutral candidate workspace constants, TS2
 pass-through artifact contracts, and final-report blocked inputs. `--output`
-writes the JSON diagnostic report; the runnable workflow writes
+writes the JSON diagnostic report; the workflow default writes
 `artifacts/discovery/contract_checks/ts1_contract_preflight.json` before any
 candidate generation or evaluator work. Stdout defaults to a short human
 summary unless `--format json` is selected.
 
 The command is a preflight and diagnostic aid only. It does not replace the
-README sequence, evaluator evidence, TS2 pass-through, promotion review, or
+workflow sequence, evaluator evidence, TS2 pass-through, promotion review, or
 artifact-backed final findings, and it does not generate candidates, invoke
 agent runtimes or candidate harnesses, run evaluator workloads, run TS1 or TS2,
 select candidates, or generate the final report.
@@ -466,7 +466,7 @@ uv run inventory-lab discover-until-winner \
 ```
 
 `discover-workflow-once` is the single-command replacement for the detailed
-README sequence. It writes the canonical preflight report before any candidate generation or evaluator work at
+manual workflow sequence. It writes the canonical preflight report before any candidate generation or evaluator work at
 `artifacts/discovery/contract_checks/ts1_contract_preflight.json`, uses the first
 active idea non-interactively unless `--idea-id` is supplied, and stops with a final
 findings report. When `configs/runtime/compute.yaml` selects `cpu`, the

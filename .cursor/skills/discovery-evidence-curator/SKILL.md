@@ -54,7 +54,7 @@ Stop and fix the producer contract if:
 - a run with evaluated candidates produces empty candidate evidence
 - context packs cite stale candidate stores or missing hashes
 - hidden promotion material appears in planning or analysis context
-- run summaries expected by the README workflow are missing after a completed
+- run summaries expected by the workflow controller are missing after a completed
   runner invocation
 - evidence says a neural idea was evaluated but the candidate record is smoke
   or observation-independent

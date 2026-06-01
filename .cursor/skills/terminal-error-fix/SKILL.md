@@ -33,11 +33,11 @@ The expected shape is:
 ```yaml
 workflow_run_id: <optional parent workflow id>
 workflow_journal: <optional parent journal path>
-readme_block_hash: <optional parent README block hash>
+workflow_plan_hash: <optional parent workflow plan hash>
 step_index: <optional 1-based parent step index>
 step_count: <optional parent step count>
 command: <exact command as executed>
-original_readme_step: <optional original logical README command>
+original_workflow_step: <optional original logical workflow command>
 adapted_command: <optional adapted command>
 cwd: <working directory>
 exit_code: <integer>
@@ -160,7 +160,7 @@ root cause requires it; explain any such edit in the final report.
 When `workflow_run_id` or `validation_budget` is present, this skill is running
 as a delegated repair worker for a long-running parent workflow:
 
-- Do not parse README, run the full discovery workflow, wipe `run_dir`, update
+- Do not parse operator docs, run the full discovery workflow, wipe `run_dir`, update
   the parent journal, launch other sub-agents, commit, push, stash, reset,
   checkout, or create a PR.
 - Treat the supplied `CommandFailureContext` and optional `command_log_path` as
@@ -449,7 +449,7 @@ simulator, graph/config, training, GPU smoke, docs hygiene). Do not stack the
 full regression suite unless diagnostics require it.
 
 When `validation_budget: parent_workflow_single_failure` is present, do not run
-the full README sequence or full parent `discover-workflow-once` loop. The
+the full discovery workflow or full parent `discover-workflow-once` loop. The
 parent will restart from a clean run directory after accepting the repair. Your
 local verification is:
 

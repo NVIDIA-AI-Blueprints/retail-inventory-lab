@@ -1,6 +1,4 @@
-import re
 import runpy
-import shlex
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -45,57 +43,6 @@ def _doc_check_targeted_workflow_validation_command() -> str:
 
 def _line_count(path: Path) -> int:
     return len(_text(path).splitlines())
-
-
-def _runnable_discovery_section() -> str:
-    return (
-        _text(README)
-        .split("### Runnable discovery workflow", maxsplit=1)[1]
-        .split(
-            "### Trainable checkpoint tier",
-            maxsplit=1,
-        )[0]
-    )
-
-
-def _automated_repair_block() -> str:
-    section = _runnable_discovery_section()
-    block_start = section.index("```bash") + len("```bash")
-    block_end = section.index("```", block_start)
-    return section[block_start:block_end].strip()
-
-
-def _logical_bash_commands(block: str) -> list[str]:
-    commands: list[str] = []
-    current: list[str] = []
-
-    for raw_line in block.splitlines():
-        line = raw_line.rstrip()
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if stripped.endswith("\\"):
-            current.append(stripped[:-1].strip())
-            continue
-        current.append(stripped)
-        commands.append(" ".join(current))
-        current = []
-
-    assert not current, "automated repair block ended during a line continuation"
-    return commands
-
-
-def _shell_tokens(command: str) -> list[str]:
-    lexer = shlex.shlex(command, posix=True, punctuation_chars="|&;()<>")
-    lexer.whitespace_split = True
-    return list(lexer)
-
-
-def _allowed_assignment(command: str) -> re.Match[str] | None:
-    return re.fullmatch(
-        r"(DISCOVERY_TASK_PACKET|DISCOVERY_FINALIST_CANDIDATE_REF|DISCOVERY_CANDIDATE_NODE_ID)=\$\((.+)\)",
-        command,
-    )
 
 
 def test_root_agent_files_are_short_stubs() -> None:
@@ -149,7 +96,6 @@ def test_deep_agents_migration_guardrails_reject_stale_authority_wording() -> No
     expected = {
         "docs/agent_governance.md": "planned agent runtime",
         "docs/agent_roles_and_routing.md": "agent workflows may use a retired runtime",
-        "README.md": "used by the planned candidate harness",
     }
 
     for relative, token in expected.items():
@@ -191,58 +137,6 @@ def test_repo_skills_reference_canonical_governance() -> None:
         assert "CLAUDE.md" not in content
         assert "AGENTS.md" not in content
         assert "docs/agent_governance.md" in content
-
-
-def test_readme_runnable_discovery_commands_avoid_placeholders() -> None:
-    block = _automated_repair_block()
-
-    assert "path/to/candidate.py" not in block
-    assert "task_packet_id" not in block
-    assert "candidate_node_id" not in block
-    assert "checkpoint_backed_candidate_ref" not in block
-    assert "<candidate_id>" not in block
-    assert "$(ls" not in _text(README)
-    assert "| head" not in _text(README)
-    assert "discover-workflow-once" in block
-    assert "discover-until-winner" in block
-    assert "configs/discovery/baseline.yaml" in block
-    assert PREFLIGHT_REPORT_PATH in _text(README)
-    assert "DISCOVERY_TASK_PACKET" not in block
-    assert "DISCOVERY_FINALIST_CANDIDATE_REF" not in block
-    assert "DISCOVERY_CANDIDATE_NODE_ID" not in block
-    assert "--max-candidates 100" not in block
-    assert "--max-candidates 101" not in block
-
-
-def test_readme_contract_preflight_precedes_candidate_and_evaluator_work() -> None:
-    commands = _logical_bash_commands(_automated_repair_block())
-    assert any("uv run inventory-lab discover-workflow-once" in command for command in commands)
-    assert any("uv run inventory-lab discover-until-winner" in command for command in commands)
-    readme = _text(README)
-    assert PREFLIGHT_REPORT_PATH in readme
-    assert "before any candidate generation or evaluator work" in readme
-
-
-def test_readme_automated_repair_block_is_shell_safe() -> None:
-    commands = _logical_bash_commands(_automated_repair_block())
-    joined = "\n".join(commands)
-    assignment_commands = {
-        command.split("=", maxsplit=1)[0]
-        for command in commands
-        if _allowed_assignment(command) is not None
-    }
-
-    assert "discover-workflow-once" in joined
-    assert "discover-until-winner" in joined
-    assert assignment_commands == set()
-
-    forbidden_tokens = {"|", "||", "&&", ";", "<", ">", ">>"}
-    for command in commands:
-        assignment = _allowed_assignment(command)
-        if "$(" in command:
-            assert assignment is not None, command
-        tokens = _shell_tokens(command if assignment is None else assignment.group(2))
-        assert not (forbidden_tokens & set(tokens)), command
 
 
 def test_discovery_workflow_docs_define_revised_10_nn_success_contract() -> None:
@@ -288,17 +182,16 @@ def test_discovery_workflow_docs_define_revised_10_nn_success_contract() -> None
 
 
 def test_discovery_contract_check_preflight_docs_are_consistent() -> None:
-    readme = _text(README)
     operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
     subsystem = _text(REPO_ROOT / "docs" / "algorithmic-discovery" / "discovery-subsystem.md")
 
-    for text in (readme, operations, subsystem):
+    for text in (operations, subsystem):
         assert "discover-contract-check" in text
         assert "offline" in text
         assert "diagnostic" in text
         assert "does not replace" in text
 
-    for text in (readme, operations, subsystem):
+    for text in (operations, subsystem):
         assert "--run-dir" in text
         assert "--output" in text
         assert "Exit" in text or "exit" in text
@@ -311,12 +204,11 @@ def test_discovery_contract_check_preflight_docs_are_consistent() -> None:
 
     assert "Default behavior is offline and cheap" in subsystem
     assert "stays static and offline" in operations
-    assert "offline check of README workflow parsing" in readme
-    assert "--format human|json" in readme
     assert "--format human|json" in operations
-    assert PREFLIGHT_REPORT_PATH in readme
     assert PREFLIGHT_REPORT_PATH in operations
     assert PREFLIGHT_REPORT_PATH in subsystem
+    assert "workflow_success_contract" in subsystem
+    assert "nn_study_progress_artifact_contract" in subsystem
     assert "Passing preflight example" in operations
     assert "Warning preflight example" in operations
     assert "Hard-error preflight example" in operations
@@ -352,8 +244,8 @@ def test_discovery_contract_diagnostic_schema_and_owner_map_are_documented() -> 
     assert "separate from `classification_impact`" in subsystem
 
     for surface in (
-        "README runnable workflow command parsing",
         "Discovery config target and configured NN count",
+        "Workflow success and preflight output path",
         "Prompt and task-packet expected outputs",
         "Runtime-neutral candidate workspace outputs",
         "TS2 pass-through artifacts",
@@ -507,7 +399,7 @@ def test_phase6_repair_workflow_contract_is_artifact_backed() -> None:
     assert "The parent owns the full clean workflow" in operations
 
     assert "targeted reproduction" in fix_skill
-    assert "do not run the full README sequence or full parent" in normalized_fix_skill
+    assert "do not run the full discovery workflow or full parent" in normalized_fix_skill
 
 
 def test_phase6_validator_precision_fix_gate_is_narrow() -> None:
