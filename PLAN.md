@@ -2,15 +2,13 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 6 - Repair Workflow Skills And Runbook
+**Current Phase:** None - all phases complete
 
-**Status:** pending
+**Status:** complete
 
 **Next Phase:** None
 
-**Approval Gate:** Waiting for explicit Phase 6 approval or parent
-`/implement-whole-plan` coordinator assignment. Do not start Phase 6 from Phase
-5 closeout.
+**Approval Gate:** No further roadmap phase.
 
 ## Required Reads For Every Phase
 
@@ -484,7 +482,7 @@ uv run python -m ruff check src/inventory_lab/discovery/contract_check.py src/in
 **Goal:** Align unattended repair-loop skills and operator docs with the
 artifact-backed workflow contract implemented in earlier phases.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

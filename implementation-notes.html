@@ -29,6 +29,42 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-01 - Repair workflow skills and runbook</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept the parent loop responsible for the
+            full clean <code>discover-workflow-once</code> rerun and final
+            artifact success audit. Repair workers now validate the failing
+            producer, validator, or contract with targeted reproductions and
+            regressions.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated the repair skills and operator
+            docs to require non-blocked final-report classification plus
+            satisfied persisted <code>NNStudyProgress</code> evidence before
+            declaring success. Added durable
+            <code>artifacts/run_single_loop/repair_attempt_&lt;n&gt;.json</code>
+            report guidance with heartbeat/deadline fields before long
+            validation starts.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Parent review still rejects broad
+            validator weakening, but allows narrow validator precision fixes
+            when they preserve simulator, seed, redaction, GPU, and
+            candidate-isolation boundaries and add both allowed-case and nearby
+            forbidden-case regressions. No simulator, graph/config, demand,
+            lead-time, reward, cost, KPI, rollout, or seed semantics changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Governance-doc tests and discovery-doc
+            checks cover the new repair report, artifact-backed success, repair
+            action, and validator precision wording.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-01 - Contract preflight precision</h2>
         <ul>
           <li>

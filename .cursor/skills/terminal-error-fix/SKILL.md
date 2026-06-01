@@ -45,11 +45,12 @@ failure_kind: <optional nonzero_exit | fatal_stderr | timeout | interrupted | in
 preflight_report_path: <optional JSON report path for discover-contract-check>
 preflight_diagnostic_count: <optional diagnostic count>
 preflight_hard_error: <optional true|false>
-preflight_next_action: <optional continue|delegate_repair|blocked_artifact_contract|blocked_environment>
+preflight_next_action: <optional continue|delegate_repair|clean_regenerate|blocked_environment|manual_review>
 preflight_diagnostics:
   - code: <stable diagnostic code>
     severity: <info|warning|error|fatal>
     classification_impact: <none|blocked_artifact_contract|blocked_environment>
+    repair_action: <continue|delegate_repair|clean_regenerate|blocked_environment|manual_review>
     missing_or_invalid_field: <field or null>
     producer: <redacted producer>
     consumer: <redacted consumer>
@@ -92,6 +93,13 @@ timeout_seconds: <optional timeout that fired>
 run_dir: <optional discovery run directory>
 attempt: <optional parent attempt number>
 repair_count: <optional parent repair count before this failure>
+final_report_path: <optional final findings report JSON path>
+final_report_classification: <optional winner_found|completed_no_winner|completed_no_ts1_passers|completed_no_ts2_passers|blocked_environment|blocked_artifact_contract>
+nn_target_evidence_path: <optional run_summary.json path>
+nn_target_satisfied: <optional true|false>
+completed_nn_candidates: <optional integer>
+target_nn_candidates: <optional integer>
+repair_report_path: <optional durable repair report JSON path>
 validation_budget: <optional parent workflow budget, e.g. parent_workflow_single_failure>
 git:
   mode: audit | checkpoint
@@ -160,10 +168,21 @@ as a delegated repair worker for a long-running parent workflow:
 - If the failing command is `discover-contract-check`, use
   `preflight_report_path` and the redacted `preflight_diagnostics` as the
   contract evidence. Repair only diagnostics with
-  `preflight_next_action=delegate_repair`; if the parent supplied
-  `preflight_next_action=blocked_artifact_contract` or
-  `preflight_next_action=blocked_environment`, report the blocker instead of
-  inventing a source fix.
+  `repair_action=delegate_repair` or report-level
+  `preflight_next_action=delegate_repair`. If the parent supplied
+  `preflight_next_action=clean_regenerate`, report stale generated artifacts
+  and let the parent clean the configured run directory instead of inventing a
+  source fix. If the parent supplied `preflight_next_action=blocked_environment`
+  or `preflight_next_action=manual_review`, report the blocker or manual-review
+  need instead of routing it to source repair. `classification_impact` is
+  final-report semantics, not repair routing.
+- If the parent failure is `artifact_success_contract`, use
+  `final_report_path`, `final_report_classification`,
+  `nn_target_evidence_path`, `completed_nn_candidates`,
+  `target_nn_candidates`, and `nn_target_satisfied` as the success-contract
+  evidence. A blocked final-report classification, missing final report, missing
+  run-summary target evidence, or unsatisfied NN target is the failure to
+  repair or report; do not treat CLI exit code `0` or stdout as success.
 - Keep the fix scoped to one root cause for the one failing command. If the
   evidence reveals a second independent failure, report it as a follow-up or a
   new parent failure rather than broadening the repair.
@@ -176,9 +195,17 @@ as a delegated repair worker for a long-running parent workflow:
   one-line `ROOT_CAUSE` naming the unresolved contract) so the parent can stop
   early instead of consuming more repair budget on a known dead end. Repeating a
   rejected or already-failed fix is itself a blocker, not a repair.
-- Use `validation_budget` to avoid duplicate long-running work. Rerun the exact
-  failing command and targeted regression checks; do not rerun the parent
-  workflow sequence.
+- Use `validation_budget` to avoid duplicate long-running work. Run a targeted
+  reproduction, deterministic probe, or regression for the failing step and
+  touched contract; do not rerun the parent workflow sequence. The parent
+  owns the clean `discover-workflow-once` rerun after accepting a repair.
+- Before starting long validation, write a durable repair report JSON to
+  `repair_report_path` when the parent supplied one, normally
+  `artifacts/run_single_loop/repair_attempt_<attempt>.json`. The initial report
+  must include root-cause hypothesis, evidence refs, files expected to change,
+  targeted validation plan, heartbeat timestamp, status, and any deadline or
+  partial-validation risk. Update the same report after edits and after
+  validation so the parent can recover if the worker final message is lost.
 - Return the structured report schema in Step 8 exactly so the parent can gate,
   journal, and restart without reading this worker's full transcript.
 
@@ -284,10 +311,14 @@ handoff, perform this audit before editing:
 6. Add a regression that would have failed at the original boundary mismatch,
    not only a test that the final command exits zero.
 
-Forbidden fixes for contract drift include widening allowlists, relaxing
-validators, accepting both old and new paths without a documented compatibility
+Forbidden fixes for contract drift include widening allowlists, broad validator
+weakening, accepting both old and new paths without a documented compatibility
 contract, editing generated artifacts in place, adding one-off path rewrites, or
 changing prompt text alone while leaving schemas and harness checks divergent.
+Narrow validator precision fixes are allowed only when the root cause is a
+documented false positive in an owning contract, the change preserves simulator,
+seed, redaction, GPU, and candidate-isolation boundaries, and nearby regressions
+prove both the newly allowed case and a forbidden adjacent case.
 
 If after a reasonable search the evidence is still ambiguous, stop and report
 what is known and what additional output would disambiguate it. Do not guess.
@@ -418,15 +449,25 @@ simulator, graph/config, training, GPU smoke, docs hygiene). Do not stack the
 full regression suite unless diagnostics require it.
 
 When `validation_budget: parent_workflow_single_failure` is present, do not run
-the full README sequence. The parent will restart from a clean run directory
-after accepting the repair. Your local verification is:
+the full README sequence or full parent `discover-workflow-once` loop. The
+parent will restart from a clean run directory after accepting the repair. Your
+local verification is:
 
-1. The exact failing command from `CommandFailureContext.command`.
+1. A targeted reproduction of the failing step, such as
+   `discover-contract-check` with the supplied report/run-dir, a public
+   artifact-contract probe, or the smallest deterministic command that exercises
+   the cited producer/consumer boundary.
 2. The regression or deterministic probe that proves the repaired producer,
-   validator, or contract.
+   validator, or contract. Validator precision fixes must include both an
+   allowed-case regression and a nearby forbidden-case regression.
 3. `uv run python -m pytest --collect-only -q` and
    `uv run python -m ruff check src/ tests/` when feasible, plus narrower
    targeted gates for touched surfaces.
+
+Update `repair_report_path` before starting any validation that may outlive a
+normal interaction deadline. Include a heartbeat timestamp, command currently
+running, expected next update, and whether the result would be partial if the
+deadline interrupts it.
 
 If the rerun still fails, the regression test does not fail without the fix,
 or a targeted test fails because of the fix, return to Step 3. Do not declare
@@ -470,12 +511,13 @@ ROOT_CAUSE: <one line, or ENVIRONMENT_BLOCKED if no code defect was found>
 FILES_CHANGED: <paths only, comma-separated, or none>
 REGRESSION: <test/probe added or updated, or none with reason>
 VALIDATION_COMMANDS: <commands run and exit codes>
-RERUN_RESULT: <exact failing command rerun exit code and short outcome>
+RERUN_RESULT: <targeted reproduction/probe exit code and short outcome; parent owns full workflow rerun>
 PARTIALLY_VALIDATED: yes|no
 STALE_GENERATED_ARTIFACT: yes|no; <paths and explanation when yes>
 ENVIRONMENT_BLOCKED: yes|no; <blocker when yes>
 PROTECTED_FILES_TOUCHED: yes|no; <paths and reason when yes>
 GIT_ACTIONS: none
+REPAIR_REPORT_PATH: <durable JSON report path, or none>
 ```
 
 If the user did not ask for a commit or PR, stop here.

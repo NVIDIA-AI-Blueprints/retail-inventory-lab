@@ -444,7 +444,11 @@ prompt, task-packet, schema, and evidence-pack artifacts, never repo-maintainer
 runbook paths or bodies. Forbidden non-fixes include widening allowlists,
 weakening validators, hard-coding runtime ratios, patching generated candidate
 artifacts in place, adding CPU rollout fallbacks, exposing hidden seeds or
-credentials, or treating CPU timing diagnostics as CUDA evidence.
+credentials, or treating CPU timing diagnostics as CUDA evidence. Narrow
+validator precision fixes are allowed only for documented false positives in an
+owning contract, with simulator, seed, redaction, GPU, and candidate-isolation
+boundaries preserved plus both an allowed-case regression and a nearby
+forbidden-case regression.
 
 ### Runnable discovery workflow
 
@@ -586,8 +590,17 @@ Unattended repair runs persist their parent journal under
 `artifacts/discovery/repair_workflows/`, outside the run directory that is wiped
 between attempts. Their success report must include git provenance, candidate
 count, TS1 status, TS2 status, final report path, result classification, and
-redaction status. If the optional one-candidate promotion-review selector has
-no eligible candidate, repair automation continues to
+redaction status. `run-single-loop` also keeps its redacted loop journal and
+per-attempt durable repair reports under `artifacts/run_single_loop/`; each
+`artifacts/run_single_loop/repair_attempt_<n>.json` is written before long validation starts
+and carries a heartbeat, root-cause evidence, targeted
+reproduction or regression, boundary notes, and final validation result. The
+parent declares success only after
+parsing `final_report/final_findings_report.json` and the persisted
+`NNStudyProgress` evidence in `run_summary.json`; CLI exit code `0` is not enough
+when classification is blocked or the 10-NN target evidence is missing
+or unsatisfied. If the optional one-candidate promotion-review selector has no
+eligible candidate, repair automation continues to
 `discover-final-report`; valid `completed_no_winner`,
 `completed_no_ts1_passers`, and `completed_no_ts2_passers` classifications do
 not invoke `terminal-error-fix`.

@@ -217,7 +217,11 @@ production Deep Agents harness consumes only owned prompt, task-packet, schema,
 and evidence-pack artifacts. Forbidden non-fixes are widening allowlists, weakening validators,
 hard-coding runtime budgets, patching generated artifacts in place, changing
 simulator or seed semantics, adding CPU rollout fallbacks, or treating CPU
-timing diagnostics as CUDA synchronization evidence.
+timing diagnostics as CUDA synchronization evidence. Narrow validator precision
+fixes are allowed only for owning-contract false positives that preserve
+simulator, seed, redaction, GPU, and candidate-isolation boundaries; the repair
+must add both an allowed-case regression and a nearby forbidden-case regression
+so the boundary remains fail-closed.
 
 ## Candidate Families
 
@@ -893,9 +897,15 @@ terminal errors when the report proves the workflow completed honestly.
 Parent repair workflows must make that distinction from artifacts, not stdout:
 they journal NN candidate count, TS1 completion, TS2 pass-through completion,
 final report path, result classification, redaction status, and git provenance
-before declaring success. One-candidate selector failures on optional promotion
-review paths may be valid no-winner/no-passer evidence only after the parent
-runs `discover-final-report` and validates a completed report classification.
+before declaring success. The parent success audit must parse
+`final_report/final_findings_report.json` and persisted `NNStudyProgress`
+target evidence from `run_summary.json`; a CLI exit code or printed final
+report path is not sufficient. Repair workers may run targeted reproductions,
+public contract probes, and regressions for the failing producer/validator, but
+the parent owns the full clean `discover-workflow-once` rerun after accepting a
+repair. One-candidate selector failures on optional promotion review paths may
+be valid no-winner/no-passer evidence only after the parent runs
+`discover-final-report` and validates a completed report classification.
 
 ### Operator Runbook Expectations
 
@@ -919,7 +929,13 @@ baseline outperformance. `completed_no_winner`, `completed_no_ts1_passers`, and
 `completed_no_ts2_passers` are complete negative research outcomes when the
 report proves TS1/TS2 status, configured-baseline and trivial-policy
 comparisons, KPI movement, hardware/runtime evidence, artifact citations, and
-redaction checks.
+redaction checks. Long unattended repair loops also preserve
+`artifacts/run_single_loop/journal.json` and
+`artifacts/run_single_loop/repair_attempt_<n>.json`; each repair attempt report
+is written before long validation starts and carries root-cause evidence,
+targeted validation, heartbeat/deadline status, boundary-preservation notes, and
+the final probe result so parent review does not depend on a transient agent
+transcript.
 
 ## First Target: TS1
 

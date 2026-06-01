@@ -327,10 +327,14 @@ manifest, run record, and workspace summary; pre-handoff static validation;
 then evaluator artifacts. The no-direct-skill-access boundary means Deep Agents
 receives only owned prompt, task-packet, schema, and evidence-pack artifacts,
 not repo-maintainer runbook paths or bodies. Forbidden non-fixes include
-widening allowlists, weakening validators, changing simulator
-or seed semantics, patching generated artifacts in place, hard-coding runtime
-budgets, adding CPU rollout fallbacks, hiding `.cpu()` or `.item()` calls, and
-treating CPU timing diagnostics as CUDA synchronization evidence.
+widening allowlists, broad validator weakening, changing simulator or seed
+semantics, patching generated artifacts in place, hard-coding runtime budgets,
+adding CPU rollout fallbacks, hiding `.cpu()` or `.item()` calls, and treating
+CPU timing diagnostics as CUDA synchronization evidence. Narrow validator
+precision fixes are allowed only for a documented false positive in an owning
+contract, and only when they preserve simulator, seed, redaction, GPU, and
+candidate-isolation boundaries while adding an allowed-case regression and a
+nearby forbidden-case regression.
 
 ### Audit And Runner Lifecycle
 
@@ -626,10 +630,16 @@ The unattended repair parent journals workflow state under
 `artifacts/discovery/repair_workflows/` and keeps that directory outside the
 configured run-directory wipe boundary. On success, its operator report includes git
 provenance, artifact-backed candidate count, TS1 status, TS2 pass-through
-status, final report path, result classification, and redaction status. An
-unavailable one-candidate promotion-review selection is not a repairable command
-defect by itself; the parent proceeds to `discover-final-report` and lets the
-report classify no-winner or no-passer outcomes from persisted artifacts.
+status, final report path, result classification, and redaction status. The
+`run-single-loop` parent also writes a redacted durable journal and
+`artifacts/run_single_loop/repair_attempt_<n>.json` reports; each repair worker
+must write the report before long validation starts, update its
+heartbeat/deadline fields while validation runs, and record targeted
+reproduction or regression evidence. The parent owns the full clean workflow
+rerun and declares success only from a non-blocked final-report classification
+plus satisfied `NNStudyProgress` target evidence in `run_summary.json`, not from
+stdout or exit code alone. An unavailable one-candidate promotion-review selection is not a repairable command defect by itself; the parent proceeds to `discover-final-report`
+and lets the report classify no-winner or no-passer outcomes from persisted artifacts.
 
 Promotion review is a separate optional long-running validation target. It uses
 the production hidden promotion seed bundle from

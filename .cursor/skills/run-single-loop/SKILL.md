@@ -6,7 +6,8 @@ disable-model-invocation: true
 
 # Run Single Loop
 
-Run one `discover-workflow-once` attempt. If it succeeds, stop. If it fails,
+Run one `discover-workflow-once` attempt. If it exits and the artifacts prove
+success, stop. If it fails or produces an incomplete success artifact contract,
 delegate exactly one repair pass to `terminal-error-fix`, clean generated
 discovery artifacts, and retry from the same CLI entry point. Stop after 10
 repair attempts and write `blockers.md`.
@@ -74,24 +75,42 @@ false hangs:
    context compaction across up to 10 repair passes. Write it to
    `artifacts/run_single_loop/journal.json` (gitignored, and outside the
    configured run-directory cleanup target). Mirror it in
-   memory. Each record holds: command, attempt number, exit code, redacted
-   stdout/stderr tails, a `failure_signature` (see Stagnation Guard), repair
-   summaries (root cause, files changed, rerun result), validation commands, and
-   blockers. Do not persist `.env` contents, credentials, hidden seed/stress
-   IDs, repo-local skill bodies, or generated artifact dumps. On (re)start, if a
-   journal from this same resolved command already exists, load it and continue
-   the loop from its `repair_count` instead of restarting the counter.
+   memory. Each record holds: command, attempt number, exit code, artifact
+   success audit, redacted stdout/stderr tails, a `failure_signature` (see
+   Stagnation Guard), durable repair report path, repair summaries (root cause,
+   files changed, rerun result), validation commands, and blockers. Do not
+   persist `.env` contents, credentials, hidden seed/stress IDs, repo-local skill
+   bodies, or generated artifact dumps. On (re)start, if a journal from this same
+   resolved command already exists, load it and continue the loop from its
+   `repair_count` instead of restarting the counter.
 
 ## Attempt Loop
 
 For each attempt:
 
 1. Run the resolved `discover-workflow-once` command exactly.
-2. If the command exits `0`, stop immediately and report success. Include the
-   final `git status --short`, artifact output directory, and any final report
-   path printed by the command.
-3. If the command fails, capture a structured `CommandFailureContext` for the
-   repair sub-agent, using the exact field shape that
+2. If the command exits `0`, audit artifacts before declaring success. Locate
+   the final report JSON, normally
+   `<run_dir>/final_report/final_findings_report.json`, and the persisted
+   `NNStudyProgress` evidence in `<run_dir>/run_summary.json`. Success requires:
+   - final-report classification is one of `winner_found`,
+     `completed_no_winner`, `completed_no_ts1_passers`, or
+     `completed_no_ts2_passers`
+   - final-report classification is not `blocked_environment` or
+     `blocked_artifact_contract`
+   - `NNStudyProgress.target_satisfied` is true for
+     `workflow.target_nn_candidates`
+   - redaction and required TS1/TS2 status evidence are present in the final
+     report
+   If any field is missing, invalid, blocked, or unsatisfied, treat the attempt
+   as a failed artifact success audit with
+   `failure_kind: artifact_success_contract`; capture the report path,
+   classification, run-summary path, target count, completed NN count, and
+   target-satisfied flag in the journal and continue to Step 3. Do not equate
+   CLI exit code `0` or stdout with workflow success.
+3. If the command exits non-zero or the artifact success audit fails, capture a
+   structured `CommandFailureContext` for the repair sub-agent, using the exact
+   field shape that
    `.cursor/skills/terminal-error-fix/SKILL.md` Step 1 consumes so the worker
    enters Parent Workflow Mode and does cheap, scoped, non-redundant repairs.
    Populate at minimum:
@@ -101,9 +120,16 @@ For each attempt:
    - `attempt` and `repair_count` (repairs used before this failure)
    - `stdout_tail`, `stderr_tail` (redacted)
    - `run_dir`, normally `artifacts/discovery/ts1_run`
-   - `validation_budget: parent_workflow_single_failure` so the worker reruns
-     only the failing command plus a targeted regression rather than full
-     suites on every one of up to 10 passes
+   - `final_report_path`, `final_report_classification`,
+     `nn_target_evidence_path`, `nn_target_satisfied`,
+     `completed_nn_candidates`, and `target_nn_candidates` when the attempt
+     reached final-report or run-summary artifacts
+   - `repair_report_path:
+     artifacts/run_single_loop/repair_attempt_<attempt>.json` so the worker
+     writes a durable report before long validation starts
+   - `validation_budget: parent_workflow_single_failure` so the worker runs a
+     targeted reproduction, deterministic probe, or regression for the failing
+     step rather than full suites on every one of up to 10 passes
    - `git:` block with `mode: audit`, `initial_status`, and
      `protected_initial_dirty_files` set to the dirty files recorded in
      "Before Running" Step 2
@@ -121,8 +147,10 @@ For each attempt:
    `reasoning_effort="xhigh"`, then wait for that agent before continuing.
 7. After the sub-agent returns, append its structured report to the journal,
    then run the parent review gate.
-8. If the parent review gate accepts the repair, delete `artifacts/discovery/`
-   and retry from Step 1 with `repair_count += 1`.
+8. If the parent review gate accepts the repair, clean the configured generated
+   output directory only and retry from Step 1 with `repair_count += 1`. The
+   parent owns the full clean `discover-workflow-once` rerun and the final
+   artifact success audit after every accepted repair.
 9. If the sub-agent reports an unfixable environment blocker
    (`ENVIRONMENT_BLOCKED: yes`) or the parent review gate rejects the repair,
    write `blockers.md` and stop.
@@ -175,14 +203,18 @@ failed command. Do not run the full parent loop, do not clean artifacts, do not
 launch sub-agents, and do not stage, commit, push, stash, reset, checkout, or
 create a PR.
 
-Honor `validation_budget: parent_workflow_single_failure`: rerun only the
-failing command plus a targeted regression, not full suites. Honor
+Honor `validation_budget: parent_workflow_single_failure`: run a targeted
+reproduction, deterministic probe, or regression for the failing step, not full
+suites and not the full parent workflow. The parent owns the clean
+`discover-workflow-once` rerun after accepting your repair. Honor
 `prior_repairs`: if your root cause matches one already attempted, do not repeat
 that fix; advance to a different cited root cause or report ENVIRONMENT_BLOCKED
 so the parent can stop early.
 
-After any fix, rerun exactly CommandFailureContext.command from the repo root.
-Do not replace it with a compound shell group or a different workflow command.
+Before any long validation, write an initial durable repair report JSON to
+`CommandFailureContext.repair_report_path` with root-cause hypothesis, files you
+expect to touch, targeted validation plan, heartbeat timestamp, and status. Keep
+that report current if validation runs long or the worker approaches a deadline.
 
 CommandFailureContext:
 [INSERT STRUCTURED CONTEXT]
@@ -198,6 +230,7 @@ STALE_GENERATED_ARTIFACT:
 ENVIRONMENT_BLOCKED:
 PROTECTED_FILES_TOUCHED:
 GIT_ACTIONS:
+REPAIR_REPORT_PATH:
 BLOCKERS:
 ```
 
@@ -213,15 +246,24 @@ After the repair sub-agent returns:
    the failing command's root cause.
 3. Confirm no protected initial dirty file was modified unless the repair
    report explains why that edit was necessary.
-4. Reject fixes that only edit generated discovery artifacts, relax validators,
-   widen allowlists, remove redaction checks, bypass GPU evidence, hard-code a
-   success path, or mask the failing command.
+4. Reject fixes that only edit generated discovery artifacts, broadly weaken
+   validators, widen allowlists, remove redaction checks, bypass GPU evidence,
+   hard-code a success path, or mask the failing command. A validator precision
+   fix is acceptable only when the repair report names the owning contract,
+   preserves simulator, seed, redaction, GPU, and candidate-isolation boundaries,
+   and adds both the allowed-case regression and a nearby forbidden-case regression
+   proving the boundary still fails closed.
 5. Accept `STALE_GENERATED_ARTIFACT: yes` only when the stale path is under
    the configured workflow output directory or another documented generated
    discovery artifact path, the repair changed the source producer or validator,
    and the clean retry will regenerate the artifact.
-6. If the report lacks `ROOT_CAUSE`, `FILES_CHANGED`, `VALIDATION_COMMANDS`, or
-   `RERUN_RESULT`, treat it as incomplete and write `blockers.md`.
+6. Require the durable repair report at
+   `artifacts/run_single_loop/repair_attempt_<attempt>.json`. It must include a
+   pre-validation heartbeat plus final root cause, files changed, validation,
+   rerun/probe result, boundary-preservation notes, and whether any validation
+   was partial. If the report or final machine-readable block lacks
+   `ROOT_CAUSE`, `FILES_CHANGED`, `VALIDATION_COMMANDS`, or `RERUN_RESULT`, treat
+   it as incomplete and write `blockers.md`.
 
 When accepted, clean generated artifacts from the configured workflow output
 directory only. The default `discover-workflow-once --no-resume` retry performs
@@ -296,6 +338,7 @@ On success, report:
 - repair count
 - final artifact output directory
 - final report path if printed or obvious under the run directory
+- final report classification and persisted NN target evidence summary
 - changed source/test/docs files, if any repair occurred
 - validation commands run by repair sub-agents
 - final `git status --short`
