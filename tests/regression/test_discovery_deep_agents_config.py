@@ -109,6 +109,37 @@ def test_plan_candidate_workflow_uses_typed_planning_tools() -> None:
     assert workflow.tools["write_task_packet"].output_model == "DeepAgentsTaskPacketOutput"
 
 
+def test_model_prompt_pins_read_redacted_artifact_output_id_for_analysis(
+    tmp_path: Path,
+) -> None:
+    workflow = load_deep_agents_workflow_config(DEEP_AGENTS_DIR / "analyze.yaml")
+    evidence_path = tmp_path / "analysis_evidence" / "analysis_evidence_pack.json"
+    evidence_path.parent.mkdir(parents=True)
+    evidence_path.write_text('{"evidence_pack_id": "pack"}\n', encoding="utf-8")
+
+    message = deep_agents_runner._model_workflow_user_message(
+        workflow,
+        run_dir=tmp_path,
+        input_artifact_ids=["analysis_evidence/analysis_evidence_pack.json"],
+        output_artifact_ids=[
+            "analysis/candidate_001/analysis_report.json",
+            "analysis/candidate_001/report.md",
+            "analysis_summary.json",
+            "solution_database.jsonl",
+            "solution_database_index.json",
+            "agent_trace",
+        ],
+        proposed_command_or_task="discover-analyze",
+        workflow_input={"candidate_ids": ["candidate_001"]},
+    )
+
+    assert (
+        "For every read_redacted_artifacts call, set output_artifact_ids exactly "
+        "to ['redacted_artifact_summary']."
+    ) in message
+    assert "redacted_summary" not in message
+
+
 def test_implement_candidate_workflow_owns_coding_timeout_budget() -> None:
     workflow = load_deep_agents_workflow_config(DEEP_AGENTS_DIR / "implement_candidate.yaml")
     profile = workflow.llms["candidate_implementation_agent"]
@@ -280,6 +311,21 @@ def test_deep_agents_tools_reject_unsafe_inputs(tmp_path: Path) -> None:
                 ],
             }
         )
+
+
+def test_read_redacted_artifacts_derives_canonical_output_id_when_omitted(
+    tmp_path: Path,
+) -> None:
+    evidence_hash = _write_baseline_evidence(tmp_path)
+    payload = _valid_read_payload(evidence_hash)
+    payload.pop("output_artifact_ids")
+
+    output = deep_agents_tools.read_redacted_artifacts(
+        payload,
+        context=_tool_context(tmp_path),
+    )
+
+    assert output.output_artifact_ids == ["redacted_artifact_summary"]
 
 
 def test_write_idea_record_allows_candidate_local_policy_change_near_baseline_cost(

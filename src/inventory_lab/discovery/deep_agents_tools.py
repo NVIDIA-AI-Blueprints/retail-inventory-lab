@@ -155,6 +155,7 @@ class DeepAgentsRedactedArtifactsOutput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     artifact_summaries: list[dict[str, Any]]
+    output_artifact_ids: list[str]
     redaction_status: AgentRedactionStatus = "passed"
 
 
@@ -633,6 +634,11 @@ def read_redacted_artifacts(
         )
     output = DeepAgentsRedactedArtifactsOutput(
         artifact_summaries=summaries,
+        output_artifact_ids=_declared_or_default_output_ids(
+            request.output_artifact_ids,
+            default_id="redacted_artifact_summary",
+            context=context,
+        ),
         redaction_status="passed",
     )
     return DeepAgentsRedactedArtifactsOutput.model_validate(output.model_dump(mode="json"))
@@ -890,7 +896,10 @@ def write_deep_agents_analysis_report(
     context: DeepAgentsToolContext,
 ) -> DeepAgentsAnalysisReportOutput:
     """Materialize Deep Agents analysis prose through repo-owned report writers."""
-    from .analysis import write_agent_analysis_report_artifacts
+    from .analysis import (
+        analysis_output_artifact_ids_for_candidate,
+        write_agent_analysis_report_artifacts,
+    )
 
     request = DeepAgentsAnalysisReportInput.model_validate(payload)
     _validate_common_payload(request, context=context, tool_name="write_analysis_report")
@@ -909,7 +918,7 @@ def write_deep_agents_analysis_report(
     )
     output_artifact_ids = _declared_or_default_output_ids(
         request.output_artifact_ids,
-        default_id=f"analysis/{_safe_output_fragment(report.candidate_id)}/analysis_report.json",
+        default_ids=analysis_output_artifact_ids_for_candidate(report.candidate_id),
         context=context,
     )
     output = DeepAgentsAnalysisReportOutput(
@@ -1173,14 +1182,30 @@ def _idea_source_from_artifacts(input_artifact_ids: list[str]) -> str:
 def _declared_or_default_output_ids(
     declared_ids: Sequence[str],
     *,
-    default_id: str,
+    default_id: str | None = None,
+    default_ids: Sequence[str] | None = None,
     context: DeepAgentsToolContext,
 ) -> list[str]:
+    if (default_id is None) == (default_ids is None):
+        raise ValueError("exactly one output artifact default form must be provided")
+    defaults = [default_id] if default_id is not None else list(default_ids or [])
     output_ids = list(dict.fromkeys(declared_ids))
-    if default_id in context.allowed_output_artifact_ids and default_id not in output_ids:
-        output_ids.append(default_id)
     if not output_ids:
-        raise ValueError(f"Deep Agents tool did not declare output artifact ID: {default_id}")
+        missing_defaults = [
+            output_id
+            for output_id in defaults
+            if output_id not in context.allowed_output_artifact_ids
+        ]
+        if missing_defaults:
+            raise ValueError(
+                "Deep Agents tool did not declare output artifact ID: "
+                f"{missing_defaults[0]}"
+            )
+        output_ids = list(dict.fromkeys(defaults))
+    else:
+        for output_id in defaults:
+            if output_id in context.allowed_output_artifact_ids and output_id not in output_ids:
+                output_ids.append(output_id)
     for output_id in output_ids:
         if output_id not in context.allowed_output_artifact_ids:
             raise ValueError(f"unknown Deep Agents output artifact ID: {output_id}")

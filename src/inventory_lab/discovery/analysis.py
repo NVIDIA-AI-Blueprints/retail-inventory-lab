@@ -230,16 +230,12 @@ def run_discover_analyze(
     workflow_config = resolve_agent_workflow_config_path(agent_workflow_config) or Path(
         "configs/discovery/deep_agents/analyze.yaml"
     )
-    trace_output_artifact_id = "agent_trace"
-    output_artifact_ids = [
-        "analysis/latest",
-        "analysis_summary.json",
-        "solution_database.jsonl",
-        "solution_database_index.json",
-        trace_output_artifact_id,
-    ]
     agent_results: list[AgentWorkflowExecutionResult] = []
     for node in selected_nodes:
+        output_artifact_ids = analysis_output_artifact_ids_for_candidate(
+            node.node_id,
+            include_agent_trace=True,
+        )
         agent_result = executor.run(
             workflow_config,
             run_dir=run_dir,
@@ -2145,6 +2141,24 @@ def _analysis_input_artifact_ids(
     return [analysis_evidence.evidence_pack_artifact_id]
 
 
+def analysis_output_artifact_ids_for_candidate(
+    candidate_id: str,
+    *,
+    include_agent_trace: bool = False,
+) -> list[str]:
+    relative_dir = Path("analysis") / _safe_path_id(candidate_id)
+    output_ids = [
+        (relative_dir / "analysis_report.json").as_posix(),
+        (relative_dir / "report.md").as_posix(),
+        "analysis_summary.json",
+        "solution_database.jsonl",
+        "solution_database_index.json",
+    ]
+    if include_agent_trace:
+        output_ids.append("agent_trace")
+    return output_ids
+
+
 def _analysis_evidence_pack(
     run_dir: Path,
     *,
@@ -2235,10 +2249,17 @@ def _merge_agent_analysis_results(
         raise ValueError("agent analysis produced no workflow results")
     first = agent_results[0]
     traces = [trace for result in agent_results for trace in result.traces]
+    output_artifact_ids = list(
+        dict.fromkeys(
+            artifact_id
+            for result in agent_results
+            for artifact_id in result.output_artifact_ids
+        )
+    )
     return AgentWorkflowExecutionResult(
         workflow_config_path=first.workflow_config_path,
         run_dir=first.run_dir,
-        output_artifact_ids=list(first.output_artifact_ids),
+        output_artifact_ids=output_artifact_ids,
         traces=traces,
         trace_path=agent_results[-1].trace_path,
         agent_runtime=first.agent_runtime,

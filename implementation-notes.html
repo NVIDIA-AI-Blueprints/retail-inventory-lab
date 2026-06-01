@@ -29,6 +29,43 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-05-31 - Analysis output artifact IDs</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated Deep Agents analysis outputs as
+            concrete per-candidate artifacts rather than the semantic
+            <code>analysis/latest</code> placeholder when constructing executor
+            output contracts.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added a shared analysis output-ID helper,
+            reused it in the Deep Agents analysis tool default path, and merged
+            per-candidate analysis outputs across multi-candidate runs. Also
+            made <code>read_redacted_artifacts</code> return its canonical
+            <code>redacted_artifact_summary</code> output ID and pinned that ID
+            in model workflow prompts that use the read tool.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The tool still fails closed for unknown
+            output IDs; this does not relax artifact validation or change
+            simulator, seed, graph, reward, cost, KPI, rollout, or candidate
+            policy semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added a regression covering an omitted
+            <code>output_artifact_ids</code> field on the Deep Agents analysis
+            tool call, a multi-candidate merge regression, a read-tool default
+            output regression, and a prompt regression for non-suggest analysis
+            workflows. Targeted tests and ruff passed; live
+            <code>discover-workflow-once</code> reruns cleared the output-ID
+            failures and later reached an unrelated generated-candidate
+            <code>invalid_interface</code> rejection.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-31 - Candidate workspace route-local writes</h2>
         <ul>
           <li>

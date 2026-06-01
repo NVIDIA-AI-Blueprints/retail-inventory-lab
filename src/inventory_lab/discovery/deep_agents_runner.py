@@ -421,8 +421,8 @@ def _execute_fixture_tool(
     context: DeepAgentsToolContext,
 ) -> list[str]:
     if tool_name == "read_redacted_artifacts":
-        read_redacted_artifacts(payload, context=context)
-        return list(payload.get("output_artifact_ids", []))
+        output = read_redacted_artifacts(payload, context=context)
+        return list(output.output_artifact_ids)
     if tool_name == "write_idea_record":
         output = write_deep_agents_idea_records(payload, context=context)
         return list(output.output_artifact_ids)
@@ -691,6 +691,11 @@ def _model_workflow_user_message(
         "hidden seeds, or raw archives.",
         "After all required output artifacts are materialized, return a concise status.",
     ]
+    if any(step.tool == "read_redacted_artifacts" for step in workflow.workflow.steps):
+        guidance.append(
+            "For every read_redacted_artifacts call, set output_artifact_ids exactly "
+            "to ['redacted_artifact_summary']."
+        )
     if workflow.purpose == "suggest":
         guidance.extend(
             [

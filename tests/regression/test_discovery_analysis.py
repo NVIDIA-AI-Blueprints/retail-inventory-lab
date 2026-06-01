@@ -174,6 +174,17 @@ def test_discover_analyze_live_single_report_executor_records_each_candidate(
     assert {record.candidate_id for record in records} == {"candidate_one", "candidate_two"}
     summary = json.loads(result.summary_path.read_text(encoding="utf-8"))
     assert summary["analyzed_candidate_ids"] == ["candidate_one", "candidate_two"]
+    assert result.agent_result is not None
+    assert {
+        "analysis/candidate_one/analysis_report.json",
+        "analysis/candidate_two/analysis_report.json",
+        "analysis/candidate_one/report.md",
+        "analysis/candidate_two/report.md",
+        "analysis_summary.json",
+        "solution_database.jsonl",
+        "solution_database_index.json",
+        "agent_trace",
+    } <= set(result.agent_result.output_artifact_ids)
 
 
 def test_discover_analyze_overrides_contradictory_agent_prose_with_score_status(
@@ -309,6 +320,39 @@ def test_discover_analyze_deep_agents_fixture_writes_reports_solution_memory_and
     )
 
 
+def test_discover_analyze_deep_agents_derives_concrete_outputs_when_tool_omits_ids(
+    tmp_path: Path,
+) -> None:
+    run_dir = _analysis_run(tmp_path)
+    candidate_id = "candidate_deep_agents"
+    _write_candidate_attempt(
+        run_dir,
+        candidate_id,
+        seed_split="search",
+        delta_mean_total_cost=2.0,
+        review_status="accepted",
+    )
+
+    result = run_discover_analyze(
+        run_dir,
+        candidate_ids=[candidate_id],
+        agent_executor=DeepAgentsAnalysisFixtureExecutor(mode="omitted_output_ids"),
+    )
+
+    expected_outputs = {
+        f"analysis/{candidate_id}/analysis_report.json",
+        f"analysis/{candidate_id}/report.md",
+        "analysis_summary.json",
+        "solution_database.jsonl",
+        "solution_database_index.json",
+    }
+    write_trace = next(
+        trace for trace in result.agent_result.traces if trace.tool_name == "write_analysis_report"
+    )
+    assert expected_outputs <= set(write_trace.output_artifact_ids)
+    assert expected_outputs <= set(result.agent_result.output_artifact_ids)
+
+
 def test_deep_agents_analysis_fixture_matches_agent_fixture_contract(
     tmp_path: Path,
 ) -> None:
@@ -427,10 +471,13 @@ class DeepAgentsAnalysisFixtureExecutor:
             analysis_report["prose_summary"] = "Deep Agents prose api_key=sk-abcdefghijklmnop"
         write_payload = {
             "input_artifacts": [artifact],
-            "output_artifact_ids": [item for item in output_artifact_ids if item != "agent_trace"],
             "hidden_seed_ids_redacted": True,
             "analysis_report": analysis_report,
         }
+        if self.mode != "omitted_output_ids":
+            write_payload["output_artifact_ids"] = [
+                item for item in output_artifact_ids if item != "agent_trace"
+            ]
         if self.mode == "missing_analysis_report":
             write_payload.pop("analysis_report")
         if self.mode == "missing_write_trace":
