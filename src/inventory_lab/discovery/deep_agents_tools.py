@@ -18,14 +18,16 @@ from inventory_lab.config.discovery import DeepAgentsToolConfig
 
 from .artifacts import DiscoveryArtifactStore
 from .constants import (
-    disallowed_mutation_surfaces,
-    forbidden_requested_mutation_surfaces,
+    CANDIDATE_LOCAL_MUTATION_SURFACE_OWNER_KEYS,
+    mutation_surface_labels,
+    validate_mutation_surface_contract,
 )
 from .models import (
     AgentRedactionStatus,
     AgentTraceRecord,
     DiscoveryContextPack,
     DiscoveryEvidencePack,
+    MutationSurfaceEntry,
 )
 from .seed_visibility import find_seed_id_leaks
 
@@ -72,7 +74,7 @@ _NEGATED_MUTATION_PREFIX_RE = re.compile(
     r"(?i)(?:\b(?:do\s+not|don't|must\s+not|should\s+not|may\s+not|"
     r"cannot|can't|never|without|not)\s+)$"
 )
-_CANDIDATE_LOCAL_IDEA_MUTATION_SURFACES = frozenset(("candidate_policy", "candidate_config"))
+_CANDIDATE_LOCAL_IDEA_MUTATION_SURFACES = frozenset(CANDIDATE_LOCAL_MUTATION_SURFACE_OWNER_KEYS)
 _RAW_ARCHIVE_SUFFIXES = (".zip", ".tar", ".tgz", ".tar.gz", ".tar.bz2", ".7z")
 _FORBIDDEN_PATH_MARKERS = (
     ".env",
@@ -299,8 +301,9 @@ class DeepAgentsTaskPacketInput(DeepAgentsPromptArtifactInput):
     prompt_hash: str | None = None
     created_at: str | None = None
     coding_agent_profile: str | None = None
+    materialization_key: str | None = None
 
-    @field_validator("prompt_id", "prompt_hash")
+    @field_validator("prompt_id", "prompt_hash", "materialization_key")
     @classmethod
     def prompt_fields_not_empty(cls, value: str | None) -> str | None:
         if value is not None and not value.strip():
@@ -330,7 +333,7 @@ class DeepAgentsIdeaProposal(BaseModel):
     expected_kpi_impact: dict[str, Any]
     novelty_diversity_tag: str
     risk: str
-    mutation_surface: list[str]
+    mutation_surface: list[str | MutationSurfaceEntry]
     evaluation_cost_estimate: dict[str, Any]
     state_features: list[str]
     action_mapping: str
@@ -351,7 +354,22 @@ class DeepAgentsIdeaProposal(BaseModel):
             raise ValueError("idea proposal text fields must not be empty")
         return value
 
-    @field_validator("mutation_surface", "state_features", "evaluation_plan")
+    @field_validator("mutation_surface")
+    @classmethod
+    def mutation_surface_contract_is_not_empty(
+        cls,
+        value: list[str | MutationSurfaceEntry],
+    ) -> list[str | MutationSurfaceEntry]:
+        if not value:
+            raise ValueError("idea proposal lists must not be empty")
+        for item in value:
+            if isinstance(item, str) and not item.strip():
+                raise ValueError("idea proposal list items must not be empty")
+            if not isinstance(item, str):
+                MutationSurfaceEntry.model_validate(item)
+        return value
+
+    @field_validator("state_features", "evaluation_plan")
     @classmethod
     def text_lists_are_not_empty(cls, value: list[str]) -> list[str]:
         if not value:
@@ -370,17 +388,13 @@ class DeepAgentsIdeaProposal(BaseModel):
 
     @model_validator(mode="after")
     def mutation_surfaces_are_candidate_local(self) -> DeepAgentsIdeaProposal:
-        forbidden = sorted(
-            {
-                *disallowed_mutation_surfaces(
-                    self.mutation_surface,
-                    allowed_mutation_surface=_CANDIDATE_LOCAL_IDEA_MUTATION_SURFACES,
-                ),
-                *forbidden_requested_mutation_surfaces(self.mutation_surface),
-            }
-        )
-        if forbidden:
-            raise ValueError(f"idea proposal uses forbidden mutation surface(s): {forbidden}")
+        try:
+            validate_mutation_surface_contract(
+                self.mutation_surface,
+                allowed_mutation_surface=_CANDIDATE_LOCAL_IDEA_MUTATION_SURFACES,
+            )
+        except ValueError as exc:
+            raise ValueError(f"idea proposal uses {exc}") from exc
         return self
 
 
@@ -815,6 +829,7 @@ def write_deep_agents_task_packet(
         baseline_pack_path=_optional_run_path(request.baseline_pack, context.run_dir),
         created_at=request.created_at,
         coding_agent_profile=request.coding_agent_profile,
+        materialization_key=request.materialization_key,
     )
     output_artifact_ids = _declared_or_default_output_ids(
         request.output_artifact_ids,
@@ -845,6 +860,11 @@ def write_deep_agents_idea_records(
     source = _idea_source_from_artifacts(input_artifact_ids)
     ideas = []
     for proposal in request.idea_records:
+        mutation_surface_contract = validate_mutation_surface_contract(
+            proposal.mutation_surface,
+            allowed_mutation_surface=_CANDIDATE_LOCAL_IDEA_MUTATION_SURFACES,
+        )
+        mutation_surface = mutation_surface_labels(proposal.mutation_surface)
         prior_evidence_artifact_ids = list(
             dict.fromkeys([*input_artifact_ids, *proposal.prior_evidence_artifact_ids])
         )
@@ -855,7 +875,8 @@ def write_deep_agents_idea_records(
                 expected_kpi_impact=proposal.expected_kpi_impact,
                 novelty_diversity_tag=proposal.novelty_diversity_tag,
                 risk=proposal.risk,
-                mutation_surface=proposal.mutation_surface,
+                mutation_surface=mutation_surface,
+                mutation_surface_contract=mutation_surface_contract,
                 evaluation_cost_estimate=proposal.evaluation_cost_estimate,
                 prior_evidence_artifact_ids=prior_evidence_artifact_ids,
                 parent_idea_ids=proposal.parent_idea_ids,
@@ -1198,8 +1219,7 @@ def _declared_or_default_output_ids(
         ]
         if missing_defaults:
             raise ValueError(
-                "Deep Agents tool did not declare output artifact ID: "
-                f"{missing_defaults[0]}"
+                f"Deep Agents tool did not declare output artifact ID: {missing_defaults[0]}"
             )
         output_ids = list(dict.fromkeys(defaults))
     else:

@@ -21,6 +21,7 @@ TARGETED_WORKFLOW_VALIDATION_COMMAND = (
     "tests/regression/test_discovery_candidate_harness.py::"
     "test_deep_agents_neural_candidate_reaches_runtime_hot_path_gate -q"
 )
+REPAIR_ATTEMPT_REPORT_TOKEN = "artifacts/run_single_loop/repair_attempt_<n>.json"
 # Docs drift checks should use TARGETED_WORKFLOW_VALIDATION_COMMAND above as
 # the single source for the expanded targeted workflow command.
 
@@ -82,6 +83,10 @@ REQUIRED_TOKENS = {
         "blocked_artifact_contract",
         "`(s,S)` outperformance is a reported",
         "repair automation continues to",
+        REPAIR_ATTEMPT_REPORT_TOKEN,
+        "CLI exit code `0` is not enough",
+        "before long validation starts",
+        "forbidden-case regression",
         "discover-contract-check",
         "Contract diagnostic preflight",
         "offline check of README workflow parsing",
@@ -155,6 +160,10 @@ REQUIRED_TOKENS = {
         "completed_no_winner",
         "`(s,S)` outperformance is a required reported metric",
         "unavailable one-candidate promotion-review selection is not a repairable command",
+        REPAIR_ATTEMPT_REPORT_TOKEN,
+        "heartbeat/deadline",
+        "The parent owns the full clean workflow",
+        "nearby forbidden-case regression",
         "discover-contract-check",
         "Contract Diagnostic Preflight",
         "stays static and offline",
@@ -207,6 +216,10 @@ REQUIRED_TOKENS = {
         "completed_no_winner",
         "uv run python scripts/check_discovery_docs.py",
         "they journal NN candidate count",
+        REPAIR_ATTEMPT_REPORT_TOKEN,
+        "targeted reproductions",
+        "parent owns the full clean `discover-workflow-once` rerun",
+        "nearby forbidden-case regression",
         "## Contract Diagnostic Preflight",
         "discover-contract-check",
         "Default behavior is offline and cheap",
@@ -245,9 +258,22 @@ REQUIRED_TOKENS = {
         "preflight_report_path",
         "preflight_diagnostics",
         "preflight_next_action",
+        "repair_action=delegate_repair",
+        "repair_report_path",
+        "artifact_success_contract",
         "discover-contract-check",
         "delegate_repair",
+        "clean_regenerate",
+        "manual_review",
         "blocked_artifact_contract",
+    ],
+    ".cursor/skills/run-single-loop/SKILL.md": [
+        "artifact success audit",
+        "final_report/final_findings_report.json",
+        "NNStudyProgress.target_satisfied",
+        "repair_report_path",
+        "validator precision",
+        "nearby forbidden-case regression",
     ],
     "src/inventory_lab/cli.py": [
         '@app.command("discover-contract-check")',

@@ -60,19 +60,28 @@ Optional arguments:
 The runnable README workflow writes the preflight report to
 `artifacts/discovery/contract_checks/ts1_contract_preflight.json` before any
 candidate generation or evaluator work. Unattended repair automation records
-`preflight_report_path`, diagnostic count, hard-error status, and next action
-in its durable journal. Hard `error` or `fatal` diagnostics stop long discovery work:
+`preflight_report_path`, diagnostic count, hard-error status, and the next action
+field (`next_action`) in its durable journal. Hard `error` or `fatal`
+diagnostics stop long discovery
+work. Diagnostic `repair_action` is separate from `classification_impact`:
 source/config/docs drift can be delegated as a concrete code or contract
-defect, while missing persisted producer/consumer evidence remains a
-`blocked_artifact_contract`. Diagnostics explain contract blockers and do not
+defect, stale generated run-directory artifacts route to clean regeneration,
+true environment blockers remain fail-closed, and ambiguous or sensitive cases
+route to manual review. `classification_impact` remains final-report semantics:
+it says how the unresolved issue affects report classification, not what a
+repair worker should do. Diagnostics explain contract blockers and do not
 replace final report evidence.
 
 Default behavior is offline and cheap. It may parse `README.md`, load
-`DiscoveryConfig`, compare shared contract constants, render dry-run prompt and
-task-packet contracts, and inspect repository files or the optional run
-directory. It must not perform live network calls, require credentials, reveal
-hidden seed IDs, reveal hidden stress details, print `.env` values, or expose
-credential-bearing output.
+`DiscoveryConfig`, inspect Typer command registrations, call small public
+artifact-contract probes, compare shared contract constants, render dry-run
+prompt and task-packet contracts, and inspect repository files or the optional
+run directory. CLI command availability is checked through the registered Typer
+app, not decorator-source text. TS2 pass-through and final-report artifact
+paths are checked through shared constants and public contract probes, not
+internal token-string scans. It must not perform live network calls, require
+credentials, reveal hidden seed IDs, reveal hidden stress details, print `.env`
+values, or expose credential-bearing output.
 
 Exit-code semantics:
 
@@ -92,7 +101,8 @@ Run dir: <run-dir or not provided>
 Offline: true
 Diagnostics: <error_count> errors, <warning_count> warnings, <info_count> info
 Highest severity: info|warning|error|fatal|none
-- <CODE> [<severity>] <owning_contract> <path_or_command>: <redacted remediation hint>
+Next action: continue|delegate_repair|clean_regenerate|blocked_environment|manual_review
+- <CODE> [<severity>] field=<field-or-n/a> repair_action=<repair_action> producer=<producer> consumer=<consumer> owner=<owner> contract=<owning_contract> path=<path_or_command>: <redacted remediation hint>
 ```
 
 JSON output must use this shape:
@@ -102,6 +112,7 @@ JSON output must use this shape:
   "schema_version": 1,
   "command": "discover-contract-check",
   "status": "passed",
+  "next_action": "continue",
   "discovery_config_path": "configs/discovery/baseline.yaml",
   "run_dir": null,
   "offline": true,
@@ -127,13 +138,34 @@ Every diagnostic entry must include these shared fields:
 | --- | --- |
 | `code` | Stable machine-readable diagnostic code, for example `README_WORKFLOW_COMMAND_DRIFT`. |
 | `severity` | One of `info`, `warning`, `error`, or `fatal`. |
-| `classification_impact` | One of `none`, `blocked_artifact_contract`, or `blocked_environment`; this names how the issue would affect final-report or repair classification if unresolved. |
+| `classification_impact` | One of `none`, `blocked_artifact_contract`, or `blocked_environment`; this names how the unresolved issue would affect final-report classification. |
+| `repair_action` | One of `continue`, `delegate_repair`, `clean_regenerate`, `blocked_environment`, or `manual_review`; this names the repair route and is separate from `classification_impact`. |
 | `missing_or_invalid_field` | Exact missing or invalid field when applicable, such as `workflow.target_nn_candidates`, `expected_outputs.candidate_file`, or `redaction_audit.credentials_absent`; otherwise `null`. |
 | `producer` | File, command, helper, or artifact expected to produce the contract value. |
 | `consumer` | File, command, helper, or artifact expected to consume the contract value. |
 | `owning_contract` | Single owning file, model, helper, or documented section that must be fixed first. |
 | `path_or_command` | Relevant relative path or command, redacted when it would expose hidden seeds, hidden stress details, or credentials. |
 | `redacted_remediation_hint` | Operator-safe hint that names the contract to fix without printing hidden seed IDs, hidden stress details, credentials, or unredacted generated telemetry. |
+
+The report-level `next_action` aggregates diagnostic `repair_action` values.
+`continue` means the preflight found no hard blocker. `delegate_repair` means a
+source, config, or docs contract owner should be repaired before retrying.
+`clean_regenerate` means stale generated artifacts under the inspected run
+directory should be removed and regenerated through the owning producer.
+`blocked_environment` means an external runtime, credential, package, hardware,
+or environment contract is unavailable and must not be routed to source repair.
+`manual_review` means the checker found an ambiguous operator/input or
+sensitive contract state that should not be repaired automatically.
+
+Run-directory planning-artifact scans are visibility-aware. Candidate-visible
+prompt markdown, agent-visible context/selector artifacts, maintainer-only
+metadata, and task-packet contracts receive distinct marker diagnostics and
+owner/consumer routing. Candidate-visible prompt path leaks remain hard
+artifact-contract errors. Maintainer-only metadata drift is still routed to the
+owning producer precisely instead of being reported as a generic prompt or task
+packet leak. Hidden promotion seed IDs, hidden stress details, `.env` paths,
+and credential-like values remain hard fail-closed diagnostics on every
+visibility surface.
 
 ### Contract Ownership Map
 
@@ -185,7 +217,11 @@ production Deep Agents harness consumes only owned prompt, task-packet, schema,
 and evidence-pack artifacts. Forbidden non-fixes are widening allowlists, weakening validators,
 hard-coding runtime budgets, patching generated artifacts in place, changing
 simulator or seed semantics, adding CPU rollout fallbacks, or treating CPU
-timing diagnostics as CUDA synchronization evidence.
+timing diagnostics as CUDA synchronization evidence. Narrow validator precision
+fixes are allowed only for owning-contract false positives that preserve
+simulator, seed, redaction, GPU, and candidate-isolation boundaries; the repair
+must add both an allowed-case regression and a nearby forbidden-case regression
+so the boundary remains fail-closed.
 
 ## Candidate Families
 
@@ -861,9 +897,15 @@ terminal errors when the report proves the workflow completed honestly.
 Parent repair workflows must make that distinction from artifacts, not stdout:
 they journal NN candidate count, TS1 completion, TS2 pass-through completion,
 final report path, result classification, redaction status, and git provenance
-before declaring success. One-candidate selector failures on optional promotion
-review paths may be valid no-winner/no-passer evidence only after the parent
-runs `discover-final-report` and validates a completed report classification.
+before declaring success. The parent success audit must parse
+`final_report/final_findings_report.json` and persisted `NNStudyProgress`
+target evidence from `run_summary.json`; a CLI exit code or printed final
+report path is not sufficient. Repair workers may run targeted reproductions,
+public contract probes, and regressions for the failing producer/validator, but
+the parent owns the full clean `discover-workflow-once` rerun after accepting a
+repair. One-candidate selector failures on optional promotion review paths may
+be valid no-winner/no-passer evidence only after the parent runs
+`discover-final-report` and validates a completed report classification.
 
 ### Operator Runbook Expectations
 
@@ -887,7 +929,13 @@ baseline outperformance. `completed_no_winner`, `completed_no_ts1_passers`, and
 `completed_no_ts2_passers` are complete negative research outcomes when the
 report proves TS1/TS2 status, configured-baseline and trivial-policy
 comparisons, KPI movement, hardware/runtime evidence, artifact citations, and
-redaction checks.
+redaction checks. Long unattended repair loops also preserve
+`artifacts/run_single_loop/journal.json` and
+`artifacts/run_single_loop/repair_attempt_<n>.json`; each repair attempt report
+is written before long validation starts and carries root-cause evidence,
+targeted validation, heartbeat/deadline status, boundary-preservation notes, and
+the final probe result so parent review does not depend on a transient agent
+transcript.
 
 ## First Target: TS1
 

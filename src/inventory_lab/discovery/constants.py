@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 from .candidate_workspace_contract import (
     CANDIDATE_WORKSPACE_REQUIRED_METADATA_FIELDS,
@@ -51,6 +51,41 @@ CANDIDATE_LOCAL_MUTATION_SURFACE_OWNERS = {
     "representation": "candidate_policy",
     "shared_weight_config": "candidate_config",
     "torch_module": "candidate_config",
+}
+CANDIDATE_LOCAL_MUTATION_SURFACE_OWNER_KEYS = ("candidate_policy", "candidate_config")
+CANDIDATE_LOCAL_MUTATION_SURFACE_OWNER_ALIASES = {
+    "candidate_config": "candidate_config",
+    "candidate_configuration": "candidate_config",
+    "candidate_policy": "candidate_policy",
+    "candidate_policy_code": "candidate_policy",
+}
+CANDIDATE_LOCAL_MUTATION_SURFACE_DESCRIPTIONS = {
+    "action_clipping_config": "Candidate-local action clipping parameters after policy output.",
+    "action_representation": "Candidate-local action representation or decoder choice.",
+    "aggregation_type": "Candidate-local feature aggregation setting.",
+    "bias_floor_parameters": "Candidate-local output bias or floor parameters.",
+    "candidate_policy": "Candidate-local policy implementation surface.",
+    "candidate_config": "Candidate-local policy configuration surface.",
+    "candidate_visible_adjacency_usage": (
+        "Candidate-local use of candidate-visible adjacency features."
+    ),
+    "demand_ema_alpha": (
+        "Candidate-local EMA coefficient for already candidate-visible demand history features."
+    ),
+    "feature_normalization_config": "Candidate-local feature normalization configuration.",
+    "graph_feature_normalization": (
+        "Candidate-local normalization of candidate-visible graph features."
+    ),
+    "group_scale_parameters": "Candidate-local grouped output scale parameters.",
+    "implementation_mechanism": "Candidate-local implementation mechanism selection.",
+    "index_embedding_dim": "Candidate-local index embedding dimension.",
+    "message_passing_depth": "Candidate-local message-passing depth.",
+    "order_clamp_config": "Candidate-local order clamp configuration.",
+    "output_head_config": "Candidate-local output head configuration.",
+    "policy_search_representation": "Candidate-local policy-search representation label.",
+    "representation": "Candidate-local representation label.",
+    "shared_weight_config": "Candidate-local shared-weight configuration.",
+    "torch_module": "Candidate-local torch module architecture setting.",
 }
 FORBIDDEN_MUTATION_SURFACE_BROAD_WORD_ROOTS = (
     "baseline",
@@ -168,6 +203,7 @@ TS2_PASS_THROUGH_RESULT_PATH = "ts2_pass_through_result.json"
 FINAL_REPORT_DIR = "final_report"
 FINAL_FINDINGS_REPORT_JSON = "final_findings_report.json"
 FINAL_FINDINGS_REPORT_MD = "final_findings_report.md"
+FINAL_REPORT_MISSING_TS2_MANIFEST_CODE = "missing_ts2_pass_through_manifest"
 
 
 def forbidden_mutation_surfaces() -> list[str]:
@@ -180,12 +216,135 @@ def candidate_local_mutation_surface_owners() -> dict[str, str]:
     return dict(CANDIDATE_LOCAL_MUTATION_SURFACE_OWNERS)
 
 
+def candidate_local_mutation_surface_contract() -> list[dict[str, object]]:
+    """Return the canonical structured candidate-local mutation surface contract."""
+    entries = [
+        _mutation_surface_entry_payload(
+            owner=owner,
+            surface_key=owner,
+            description=CANDIDATE_LOCAL_MUTATION_SURFACE_DESCRIPTIONS[owner],
+        )
+        for owner in CANDIDATE_LOCAL_MUTATION_SURFACE_OWNER_KEYS
+    ]
+    entries.extend(
+        _mutation_surface_entry_payload(
+            owner=owner,
+            surface_key=surface_key,
+            description=CANDIDATE_LOCAL_MUTATION_SURFACE_DESCRIPTIONS.get(
+                surface_key,
+                f"Candidate-local {owner} surface {surface_key}.",
+            ),
+        )
+        for surface_key, owner in sorted(CANDIDATE_LOCAL_MUTATION_SURFACE_OWNERS.items())
+    )
+    return entries
+
+
+def canonical_mutation_surface_owner(owner: str) -> str | None:
+    """Return the canonical owner key for a candidate-local owner label."""
+    token = _normalize_mutation_surface_key(owner)
+    return CANDIDATE_LOCAL_MUTATION_SURFACE_OWNER_ALIASES.get(token)
+
+
+def canonical_mutation_surface_entry(surface: object) -> dict[str, object]:
+    """Return one normalized structured mutation-surface entry.
+
+    Legacy string labels are converted to structured candidate-local descriptors
+    when possible. Structured inputs must explicitly carry
+    ``mdp_semantic_change: false`` so simulator-semantic requests fail closed
+    at the producer boundary instead of being inferred later from free text.
+    """
+    if isinstance(surface, str):
+        label = surface.strip()
+        if not label:
+            raise ValueError("mutation surface labels must not be empty")
+        owner = mutation_surface_owner(label)
+        if owner is None:
+            owner = _mutation_surface_owner_token(label)
+        surface_key = _surface_key_from_label(label, owner=owner)
+        return _mutation_surface_entry_payload(
+            owner=owner,
+            surface_key=surface_key,
+            description=CANDIDATE_LOCAL_MUTATION_SURFACE_DESCRIPTIONS.get(surface_key, label),
+        )
+
+    raw = _surface_mapping(surface)
+    missing = [
+        field
+        for field in ("owner", "surface_key", "description", "mdp_semantic_change")
+        if field not in raw
+    ]
+    if missing:
+        raise ValueError(
+            "structured mutation surface entry missing explicit field(s): " + ", ".join(missing)
+        )
+    if raw["mdp_semantic_change"] is not False:
+        raise ValueError("structured mutation surface entries must set mdp_semantic_change=false")
+    owner = str(raw["owner"]).strip()
+    surface_key = str(raw["surface_key"]).strip()
+    description = str(raw["description"]).strip()
+    if not owner or not surface_key or not description:
+        raise ValueError("structured mutation surface entry fields must not be empty")
+    canonical_owner = canonical_mutation_surface_owner(owner) or _normalize_mutation_surface_key(
+        owner
+    )
+    return _mutation_surface_entry_payload(
+        owner=canonical_owner,
+        surface_key=_normalize_mutation_surface_key(surface_key),
+        description=description,
+    )
+
+
+def mutation_surface_contract_entries(surfaces: Iterable[object]) -> list[dict[str, object]]:
+    """Return structured mutation-surface entries for legacy or structured inputs."""
+    entries = [canonical_mutation_surface_entry(surface) for surface in surfaces]
+    if not entries:
+        raise ValueError("mutation surface contract must not be empty")
+    return entries
+
+
+def mutation_surface_labels(surfaces: Iterable[object]) -> list[str]:
+    """Return stable legacy labels for mutation-surface entries."""
+    labels: list[str] = []
+    for surface in surfaces:
+        if isinstance(surface, str):
+            label = surface.strip()
+        else:
+            entry = canonical_mutation_surface_entry(surface)
+            label = f"{entry['owner']}.{entry['surface_key']}"
+        if not label:
+            raise ValueError("mutation surface labels must not be empty")
+        labels.append(label)
+    return labels
+
+
+def validate_mutation_surface_contract(
+    surfaces: Iterable[object],
+    *,
+    allowed_mutation_surface: Iterable[str],
+) -> list[dict[str, object]]:
+    """Validate mutation surfaces against the shared fail-closed contract."""
+    entries = mutation_surface_contract_entries(surfaces)
+    disallowed = sorted(
+        {
+            *disallowed_mutation_surfaces(
+                entries,
+                allowed_mutation_surface=allowed_mutation_surface,
+            ),
+            *forbidden_requested_mutation_surfaces(entries),
+        }
+    )
+    if disallowed:
+        raise ValueError(f"forbidden mutation surface(s): {disallowed}")
+    return entries
+
+
 def mutation_surface_is_within_allowed(
-    surface: str,
+    surface: object,
     allowed_mutation_surface: Iterable[str],
 ) -> bool:
     """Return whether ``surface`` is an allowed owner or child surface."""
-    candidate = surface.strip()
+    candidate = mutation_surface_label(surface)
     owner = mutation_surface_owner(candidate)
     if owner is None:
         return False
@@ -203,11 +362,16 @@ def mutation_surface_is_within_allowed(
     return False
 
 
-def mutation_surface_owner(surface: str) -> str | None:
+def mutation_surface_owner(surface: object) -> str | None:
     """Return the configured owner root for a mutation surface label."""
-    candidate = surface.strip()
+    candidate = mutation_surface_label(surface)
     if not candidate:
         return None
+    structured = _maybe_structured_surface_entry(surface)
+    if structured is not None:
+        owner = str(structured["owner"])
+        canonical_owner = canonical_mutation_surface_owner(owner)
+        return canonical_owner or owner
     semantic_owner = _candidate_local_semantic_surface_owner(candidate)
     if semantic_owner is not None:
         return semantic_owner
@@ -218,7 +382,7 @@ def mutation_surface_owner(surface: str) -> str | None:
 
 
 def disallowed_mutation_surfaces(
-    surfaces: Iterable[str],
+    surfaces: Iterable[object],
     *,
     allowed_mutation_surface: Iterable[str],
 ) -> list[str]:
@@ -226,22 +390,24 @@ def disallowed_mutation_surfaces(
     allowed = tuple(allowed_mutation_surface)
     return sorted(
         {
-            surface
+            mutation_surface_label(surface)
             for surface in surfaces
-            if _surface_mentions_forbidden_owner(surface)
+            if _surface_requests_mdp_semantic_change(surface)
+            or _surface_mentions_forbidden_owner(surface)
             or not mutation_surface_is_within_allowed(surface, allowed)
         }
     )
 
 
-def forbidden_requested_mutation_surfaces(surfaces: Iterable[str]) -> list[str]:
+def forbidden_requested_mutation_surfaces(surfaces: Iterable[object]) -> list[str]:
     """Return surfaces that target forbidden simulator-semantic owners."""
     forbidden = tuple(forbidden_mutation_surfaces())
     return sorted(
         {
-            surface
+            mutation_surface_label(surface)
             for surface in surfaces
-            if _surface_mentions_forbidden_owner(surface)
+            if _surface_requests_mdp_semantic_change(surface)
+            or _surface_mentions_forbidden_owner(surface)
             or mutation_surface_is_within_allowed(surface, forbidden)
         }
     )
@@ -257,14 +423,84 @@ def _candidate_local_semantic_surface_owner(surface: str) -> str | None:
     return CANDIDATE_LOCAL_MUTATION_SURFACE_OWNERS.get(key)
 
 
+def _mutation_surface_entry_payload(
+    *,
+    owner: str,
+    surface_key: str,
+    description: str,
+) -> dict[str, object]:
+    return {
+        "owner": _normalize_mutation_surface_key(owner),
+        "surface_key": _normalize_mutation_surface_key(surface_key),
+        "description": description.strip(),
+        "mdp_semantic_change": False,
+    }
+
+
+def mutation_surface_label(surface: object) -> str:
+    """Return a stable label for string or structured mutation-surface input."""
+    if isinstance(surface, str):
+        return surface.strip()
+    structured = _maybe_structured_surface_entry(surface)
+    if structured is not None:
+        return f"{structured['owner']}.{structured['surface_key']}"
+    return str(surface).strip()
+
+
+def _surface_mapping(surface: object) -> Mapping[str, object]:
+    if isinstance(surface, Mapping):
+        return surface
+    if hasattr(surface, "model_dump"):
+        dumped = surface.model_dump(mode="json")  # type: ignore[attr-defined]
+        if isinstance(dumped, Mapping):
+            return dumped
+    raise ValueError("mutation surfaces must be strings or structured entries")
+
+
+def _maybe_structured_surface_entry(surface: object) -> dict[str, object] | None:
+    if isinstance(surface, str):
+        return None
+    try:
+        return canonical_mutation_surface_entry(surface)
+    except ValueError:
+        return None
+
+
+def _surface_key_from_label(label: str, *, owner: str) -> str:
+    token = _mutation_surface_owner_token(label)
+    if token in CANDIDATE_LOCAL_MUTATION_SURFACE_OWNERS:
+        return token
+    owner_token = _normalize_mutation_surface_key(owner)
+    normalized = label.strip()
+    lower = normalized.lower()
+    for separator in (".", ":"):
+        prefix = f"{owner_token}{separator}"
+        if lower.startswith(prefix):
+            return _normalize_mutation_surface_key(normalized[len(prefix) :])
+    if lower.startswith(f"{owner_token} "):
+        return _normalize_mutation_surface_key(normalized[len(owner_token) + 1 :])
+    return _normalize_mutation_surface_key(token)
+
+
+def _normalize_mutation_surface_key(value: str) -> str:
+    normalized = value.strip().lower().replace("-", "_")
+    chars = [char if char.isalnum() or char == "_" else "_" for char in normalized]
+    key = "_".join(part for part in "".join(chars).split("_") if part)
+    return key
+
+
 def _mutation_surface_owner_token(surface: str) -> str:
     before_colon = surface.split(":", 1)[0]
     before_dot = before_colon.split(".", 1)[0]
-    return before_dot.split(None, 1)[0].strip()
+    return _normalize_mutation_surface_key(before_dot.split(None, 1)[0])
 
 
-def _surface_mentions_forbidden_owner(surface: str) -> bool:
-    tokens = _mutation_surface_text_tokens(surface)
+def _surface_mentions_forbidden_owner(surface: object) -> bool:
+    structured = _maybe_structured_surface_entry(surface)
+    if structured is not None:
+        return _structured_surface_mentions_forbidden_owner(structured)
+    text = _mutation_surface_search_text(surface)
+    tokens = _mutation_surface_text_tokens(text)
     searchable_tokens = tuple(
         token for token in tokens if token not in CANDIDATE_LOCAL_MUTATION_SURFACE_OWNERS
     )
@@ -273,8 +509,7 @@ def _surface_mentions_forbidden_owner(surface: str) -> bool:
         normalized = forbidden.lower()
         forbidden_words = _mutation_surface_text_words(forbidden)
         if normalized in searchable_tokens or (
-            len(forbidden_words) > 1
-            and _contains_word_sequence(searchable_words, forbidden_words)
+            len(forbidden_words) > 1 and _contains_word_sequence(searchable_words, forbidden_words)
         ):
             return True
     for root in FORBIDDEN_MUTATION_SURFACE_BROAD_WORD_ROOTS:
@@ -284,9 +519,37 @@ def _surface_mentions_forbidden_owner(surface: str) -> bool:
         if root in searchable_words and any(word in searchable_words for word in context_words):
             return True
     return any(
-        token in searchable_tokens
-        for token in ("simulator", "evaluator", "baseline", "source")
+        token in searchable_tokens for token in ("simulator", "evaluator", "baseline", "source")
     )
+
+
+def _structured_surface_mentions_forbidden_owner(surface: Mapping[str, object]) -> bool:
+    key_text = f"{surface['owner']} {surface['surface_key']}"
+    key_tokens = tuple(
+        token
+        for token in _mutation_surface_text_tokens(key_text)
+        if token not in CANDIDATE_LOCAL_MUTATION_SURFACE_OWNERS
+    )
+    key_words = _mutation_surface_words_from_tokens(key_tokens)
+    description_words = _mutation_surface_text_words(str(surface["description"]))
+    combined_words = (*key_words, *description_words)
+    for forbidden in FORBIDDEN_MUTATION_SURFACES:
+        normalized = forbidden.lower()
+        forbidden_words = _mutation_surface_text_words(forbidden)
+        if normalized in key_tokens:
+            return True
+        if len(forbidden_words) > 1 and (
+            _contains_word_sequence(key_words, forbidden_words)
+            or _contains_word_sequence(description_words, forbidden_words)
+        ):
+            return True
+    for root in FORBIDDEN_MUTATION_SURFACE_BROAD_WORD_ROOTS:
+        if root in key_words or root in description_words:
+            return True
+    for root, context_words in FORBIDDEN_MUTATION_SURFACE_COMPOUND_CONTEXT.items():
+        if root in combined_words and any(word in combined_words for word in context_words):
+            return True
+    return any(token in key_tokens for token in ("simulator", "evaluator", "baseline", "source"))
 
 
 def _mutation_surface_text_tokens(surface: str) -> tuple[str, ...]:
@@ -303,6 +566,25 @@ def _mutation_surface_text_words(surface: str) -> tuple[str, ...]:
 
 def _mutation_surface_words_from_tokens(tokens: Iterable[str]) -> tuple[str, ...]:
     return tuple(word for token in tokens for word in _mutation_surface_text_words(token))
+
+
+def _mutation_surface_search_text(surface: object) -> str:
+    if isinstance(surface, str):
+        return surface
+    entry = _maybe_structured_surface_entry(surface)
+    if entry is None:
+        return str(surface)
+    return " ".join(str(entry[field]) for field in ("owner", "surface_key", "description"))
+
+
+def _surface_requests_mdp_semantic_change(surface: object) -> bool:
+    if isinstance(surface, str):
+        return False
+    try:
+        raw = _surface_mapping(surface)
+    except ValueError:
+        return True
+    return raw.get("mdp_semantic_change") is not False
 
 
 def _contains_word_sequence(words: tuple[str, ...], sequence: tuple[str, ...]) -> bool:
@@ -346,12 +628,24 @@ def ts2_pass_through_candidate_result_relative_path(node_id: str) -> str:
     return f"{TS2_PASS_THROUGH_OUTPUT_DIR}/{node_id}/{TS2_PASS_THROUGH_RESULT_PATH}"
 
 
+def final_findings_report_json_relative_path() -> str:
+    """Return the canonical run-dir-relative final report JSON path."""
+    return f"{FINAL_REPORT_DIR}/{FINAL_FINDINGS_REPORT_JSON}"
+
+
+def final_findings_report_markdown_relative_path() -> str:
+    """Return the canonical run-dir-relative final report markdown path."""
+    return f"{FINAL_REPORT_DIR}/{FINAL_FINDINGS_REPORT_MD}"
+
+
 __all__ = [
     "CANDIDATE_FORBIDDEN_CALLS",
+    "CANDIDATE_LOCAL_MUTATION_SURFACE_OWNER_KEYS",
     "DEFAULT_AGENT_MODEL_PROFILE",
     "FINAL_FINDINGS_REPORT_JSON",
     "FINAL_FINDINGS_REPORT_MD",
     "FINAL_REPORT_DIR",
+    "FINAL_REPORT_MISSING_TS2_MANIFEST_CODE",
     "FORBIDDEN_MUTATION_SURFACES",
     "REQUIRED_REVIEW_AGENT_PROFILE",
     "RUNTIME_HOT_PATH_BUDGET_SOURCE",
@@ -379,14 +673,23 @@ __all__ = [
     "TS2_PASS_THROUGH_SUMMARY_KEY",
     "candidate_artifact_output_dir",
     "candidate_forbidden_calls",
+    "candidate_local_mutation_surface_contract",
     "candidate_local_mutation_surface_owners",
+    "canonical_mutation_surface_entry",
+    "canonical_mutation_surface_owner",
     "disallowed_mutation_surfaces",
+    "final_findings_report_json_relative_path",
+    "final_findings_report_markdown_relative_path",
     "forbidden_mutation_surfaces",
     "forbidden_requested_mutation_surfaces",
+    "mutation_surface_contract_entries",
     "mutation_surface_is_within_allowed",
+    "mutation_surface_label",
+    "mutation_surface_labels",
     "mutation_surface_owner",
     "task_packet_expected_outputs",
     "task_packet_required_metadata_fields",
     "ts2_pass_through_candidate_result_relative_path",
     "ts2_pass_through_manifest_relative_path",
+    "validate_mutation_surface_contract",
 ]

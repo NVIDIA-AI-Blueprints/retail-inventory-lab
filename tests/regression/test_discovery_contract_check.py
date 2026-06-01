@@ -29,6 +29,7 @@ from inventory_lab.discovery.deep_agents_runner import (
     DeepAgentsWorkflowExecutionError,
     DeepAgentsWorkflowExecutor,
 )
+from inventory_lab.discovery.prompts import stable_hash
 from inventory_lab.run import run_discover_plan_candidates
 from tests.regression.test_discovery_deep_agents_config import _PlanningFixtureExecutor
 from tests.regression.test_discovery_task_packets import (
@@ -49,6 +50,7 @@ def test_clean_repository_contract_passes_without_artifacts(tmp_path: Path) -> N
     report = run_discovery_contract_check(DISCOVERY_CONFIG)
 
     assert report.status == "passed"
+    assert report.next_action == "continue"
     assert report.summary.diagnostic_count == 0
     assert report.diagnostics == []
     assert report.redaction.hidden_seed_ids_absent is True
@@ -65,6 +67,7 @@ def test_contract_check_human_output_stays_static_for_targeted_validation() -> N
 
     assert report.status == "passed"
     assert "discover-contract-check: passed" in human
+    assert "Next action: continue" in human
     assert "Diagnostics: 0 errors, 0 warnings, 0 info" in human
     assert "999991" not in payload
     assert "999992" not in payload
@@ -89,9 +92,11 @@ def test_json_report_has_stable_repair_fields_for_config_drift(tmp_path: Path) -
     payload = json.loads(report_to_json(run_discovery_contract_check(config_path)))
 
     assert payload["status"] == "failed"
+    assert payload["next_action"] == "delegate_repair"
     diagnostic = _diagnostic(payload, "CONFIG_WORKFLOW_TARGET_DRIFT")
     assert diagnostic["severity"] == "error"
     assert diagnostic["classification_impact"] == "blocked_artifact_contract"
+    assert diagnostic["repair_action"] == "delegate_repair"
     assert diagnostic["missing_or_invalid_field"] == "workflow.target_nn_candidates"
     assert diagnostic["producer"]
     assert diagnostic["consumer"]
@@ -101,6 +106,7 @@ def test_json_report_has_stable_repair_fields_for_config_drift(tmp_path: Path) -
     assert diagnostic["redacted_remediation_hint"]
     human = report_to_human(run_discovery_contract_check(config_path))
     assert "field=workflow.target_nn_candidates" in human
+    assert "repair_action=delegate_repair" in human
     assert "producer=" in human
     assert "consumer=" in human
     assert "owner=" in human
@@ -170,7 +176,9 @@ def test_missing_deep_agents_runtime_package_classifies_blocked_environment(
         item for item in report.diagnostics if item.code == "DEEP_AGENTS_RUNTIME_MISSING"
     )
     assert diagnostic.classification_impact == "blocked_environment"
+    assert diagnostic.repair_action == "blocked_environment"
     assert diagnostic.missing_or_invalid_field == "python_packages"
+    assert report.next_action == "blocked_environment"
     assert report_exit_code(report) == 1
 
 
@@ -223,6 +231,12 @@ def test_planning_artifact_hash_drift_produces_diagnostic(tmp_path: Path) -> Non
 
     assert "TASK_PACKET_HASH_DRIFT" in _codes(report)
     assert "PROMPT_TASK_PACKET_HASH_DRIFT" in _codes(report)
+    assert report.next_action == "clean_regenerate"
+    assert {
+        item.repair_action
+        for item in report.diagnostics
+        if item.code in {"TASK_PACKET_HASH_DRIFT", "PROMPT_TASK_PACKET_HASH_DRIFT"}
+    } == {"clean_regenerate"}
     assert report_exit_code(report) == 1
 
 
@@ -253,8 +267,104 @@ def test_planning_artifact_redaction_failures_produce_diagnostics(tmp_path: Path
     report = run_discovery_contract_check(DISCOVERY_CONFIG, run_dir=run_dir)
 
     assert "PLANNING_ARTIFACT_HIDDEN_SEED_LEAK" in _codes(report)
-    assert "PLANNING_ARTIFACT_FORBIDDEN_MARKER_EXPOSURE" in _codes(report)
+    assert "PLANNING_ARTIFACT_CANDIDATE_PROMPT_MARKER_EXPOSURE" in _codes(report)
     assert "PLANNING_ARTIFACT_CANDIDATE_INVISIBLE_PATH_EXPOSURE" in _codes(report)
+    assert report_exit_code(report) == 1
+
+
+def test_maintainer_metadata_marker_drift_is_precisely_routed(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    metadata_path = run_dir / "prompts" / "prompt_metadata.json"
+    metadata_path.parent.mkdir(parents=True)
+    markdown = "# Candidate prompt\n"
+    prompt_hash = stable_hash({"markdown": markdown.rstrip("\n")})
+    (run_dir / "prompts" / "prompt_metadata.md").write_text(markdown, encoding="utf-8")
+    metadata_path.write_text(
+        json.dumps(
+            {
+                "prompt_id": "prompt_metadata",
+                "prompt_hash": prompt_hash,
+                "context_pack_ref": {"context_pack_hash": "metadata-only"},
+                "maintainer_note": "See docs/internal.md",
+            },
+            sort_keys=True,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG, run_dir=run_dir)
+
+    diagnostic = next(
+        item
+        for item in report.diagnostics
+        if item.code == "PLANNING_ARTIFACT_MAINTAINER_METADATA_MARKER_DRIFT"
+    )
+    assert diagnostic.severity == "error"
+    assert diagnostic.classification_impact == "blocked_artifact_contract"
+    assert diagnostic.repair_action == "delegate_repair"
+    assert diagnostic.owner == "Maintainer-only planning metadata"
+    assert report.status == "failed"
+    assert report_exit_code(report) == 1
+
+
+def test_planning_artifact_credentials_fail_closed_on_metadata_surface(
+    tmp_path: Path,
+) -> None:
+    run_dir = tmp_path / "run"
+    metadata_path = run_dir / "prompts" / "prompt_metadata.json"
+    metadata_path.parent.mkdir(parents=True)
+    markdown = "# Candidate prompt\n"
+    prompt_hash = stable_hash({"markdown": markdown.rstrip("\n")})
+    (run_dir / "prompts" / "prompt_metadata.md").write_text(markdown, encoding="utf-8")
+    metadata_path.write_text(
+        json.dumps(
+            {
+                "prompt_id": "prompt_metadata",
+                "prompt_hash": prompt_hash,
+                "context_pack_ref": {"context_pack_hash": "metadata-only"},
+                "bad_secret": "nvapi-this-must-not-enter-artifacts",
+            },
+            sort_keys=True,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG, run_dir=run_dir)
+    payload = report_to_json(report)
+
+    diagnostic = next(
+        item for item in report.diagnostics if item.code == "PLANNING_ARTIFACT_CREDENTIAL_LEAK"
+    )
+    assert diagnostic.severity == "error"
+    assert diagnostic.classification_impact == "blocked_artifact_contract"
+    assert diagnostic.repair_action == "manual_review"
+    assert "nvapi-this-must-not-enter-artifacts" not in payload
+    assert report.redaction.credentials_absent is True
+    assert report_exit_code(report) == 1
+
+
+def test_planning_artifact_hidden_stress_details_fail_closed_on_context_surface(
+    tmp_path: Path,
+) -> None:
+    run_dir, _task_packet_path = _deep_agents_planning_run(tmp_path)
+    context_path = run_dir / "context" / "context_pack.json"
+    context = json.loads(context_path.read_text(encoding="utf-8"))
+    context["unsafe_hidden_stress_path"] = "configs/discovery/seeds/hidden_stress_case.yaml"
+    context_path.write_text(json.dumps(context, sort_keys=True, indent=2) + "\n")
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG, run_dir=run_dir)
+
+    diagnostic = next(
+        item for item in report.diagnostics if item.code == "PLANNING_ARTIFACT_HIDDEN_STRESS_LEAK"
+    )
+    assert diagnostic.severity == "error"
+    assert diagnostic.classification_impact == "blocked_artifact_contract"
+    assert diagnostic.repair_action == "clean_regenerate"
+    assert diagnostic.owner == "Agent-visible planning context artifacts"
     assert report_exit_code(report) == 1
 
 
@@ -264,10 +374,25 @@ def test_missing_optional_run_dir_warns_and_exits_zero(tmp_path: Path) -> None:
     report = run_discovery_contract_check(DISCOVERY_CONFIG, run_dir=missing_run_dir)
 
     assert report.status == "passed"
+    assert report.next_action == "continue"
     assert report.summary.warning_count == 1
     assert _codes(report) == {"RUN_DIR_NOT_PRESENT"}
+    assert report.diagnostics[0].repair_action == "continue"
     assert report_exit_code(report) == 0
     assert not missing_run_dir.exists()
+
+
+def test_run_dir_file_routes_to_manual_review(tmp_path: Path) -> None:
+    run_dir_file = tmp_path / "not_a_directory"
+    run_dir_file.write_text("not a run directory\n", encoding="utf-8")
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG, run_dir=run_dir_file)
+
+    diagnostic = next(item for item in report.diagnostics if item.code == "RUN_DIR_NOT_DIRECTORY")
+    assert diagnostic.classification_impact == "blocked_artifact_contract"
+    assert diagnostic.repair_action == "manual_review"
+    assert report.next_action == "manual_review"
+    assert report_exit_code(report) == 1
 
 
 def test_readme_shell_shape_drift_produces_diagnostic(tmp_path: Path) -> None:
@@ -421,9 +546,27 @@ def test_final_report_command_drift_produces_diagnostic(tmp_path: Path) -> None:
         if item.code == "CLI_DISCOVERY_COMMAND_MISSING"
         and item.missing_or_invalid_field == "discover-final-report"
     )
-    assert diagnostic.producer == "src/inventory_lab/cli.py"
+    assert diagnostic.producer == "src/inventory_lab/cli.py Typer app"
     assert diagnostic.consumer == "README workflow and repair automation"
     assert report_exit_code(report) == 1
+
+
+def test_cli_command_probe_ignores_harmless_decorator_formatting(tmp_path: Path) -> None:
+    cli_path = tmp_path / "cli.py"
+    cli_path.write_text(
+        CLI.read_text(encoding="utf-8").replace(
+            '@app.command("discover-final-report")',
+            '@app.command(\n    "discover-final-report"\n)',
+            1,
+        ),
+        encoding="utf-8",
+    )
+
+    report = run_discovery_contract_check(DISCOVERY_CONFIG, cli_path=cli_path)
+
+    assert "CLI_DISCOVERY_COMMAND_MISSING" not in _codes(report)
+    assert report.status == "passed"
+    assert report_exit_code(report) == 0
 
 
 def _mutated_config(tmp_path: Path, mutate: Callable[[dict], None]) -> Path:

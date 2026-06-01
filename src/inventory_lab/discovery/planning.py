@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +45,7 @@ class DiscoveryPlanCandidatesResult:
     combination_plan_path: Path | None
     task_packet_bundle: TaskPacketArtifactBundle | None
     agent_result: AgentWorkflowExecutionResult
+    task_packet_bundles: list[TaskPacketArtifactBundle] = field(default_factory=list)
     interactive_selection_path: Path | None = None
     idea_catalog_budget_report: dict[str, Any] | None = None
     candidate_evidence_pack_path: Path | None = None
@@ -71,7 +72,12 @@ def run_discover_plan_candidates(
     agent_workflow_config: Path | None = None,
     agent_executor: AgentWorkflowExecutorProtocol | None = None,
 ) -> DiscoveryPlanCandidatesResult:
-    """Run the agent workflow and read selector, prompt, and task-packet artifacts."""
+    """Run the agent workflow and read selector, prompt, and task-packet artifacts.
+
+    ``candidate_budget`` is the requested task-packet materialization count for
+    this planning slice. Runner candidate evaluation budgets remain owned by
+    ``discover-run``.
+    """
     if idea_budget <= 0 or candidate_budget <= 0:
         raise ValueError("idea_budget and candidate_budget must be positive")
 
@@ -103,6 +109,7 @@ def run_discover_plan_candidates(
     workflow_config = resolve_agent_workflow_config_path(agent_workflow_config) or Path(
         "configs/discovery/deep_agents/plan_candidates.yaml"
     )
+    previous_task_packet_paths = _existing_task_packet_paths(run_dir)
     agent_result = executor.run(
         workflow_config,
         run_dir=run_dir,
@@ -124,6 +131,7 @@ def run_discover_plan_candidates(
             "idea_ids": [entry.idea_id for entry in context_pack.context_pack.idea_catalog],
             "idea_budget": idea_budget,
             "candidate_budget": candidate_budget,
+            "task_packet_materialization_count": candidate_budget,
             "combine": combine,
             "interactive": interactive,
             "user_preference_tags": user_preference_tags or [],
@@ -155,7 +163,12 @@ def run_discover_plan_candidates(
         if interactive
         else None
     )
-    task_packet_bundle = _load_latest_task_packet_bundle(run_dir)
+    task_packet_bundles = _load_materialized_task_packet_bundles(
+        run_dir,
+        previous_paths=previous_task_packet_paths,
+        max_count=candidate_budget,
+    )
+    task_packet_bundle = task_packet_bundles[-1] if task_packet_bundles else None
     return DiscoveryPlanCandidatesResult(
         run_dir=run_dir,
         ideas=ideas,
@@ -164,6 +177,7 @@ def run_discover_plan_candidates(
         combination_plan=combination_plan,
         combination_plan_path=combination_plan_path,
         task_packet_bundle=task_packet_bundle,
+        task_packet_bundles=task_packet_bundles,
         interactive_selection_path=interactive_selection_path,
         idea_catalog_budget_report=idea_selection.budget_report,
         agent_result=agent_result,
@@ -378,15 +392,39 @@ def _combination_plan_path(
     return path if path.exists() else None
 
 
+def _existing_task_packet_paths(run_dir: Path) -> set[Path]:
+    return {path.resolve() for path in (run_dir / "task_packets").glob("task_*.json")}
+
+
 def _load_latest_task_packet_bundle(run_dir: Path) -> TaskPacketArtifactBundle:
+    return _load_materialized_task_packet_bundles(
+        run_dir,
+        previous_paths=set(),
+        max_count=1,
+    )[-1]
+
+
+def _load_materialized_task_packet_bundles(
+    run_dir: Path,
+    *,
+    previous_paths: set[Path],
+    max_count: int,
+) -> list[TaskPacketArtifactBundle]:
     task_packet_dir = run_dir / "task_packets"
     task_packet_paths = sorted(task_packet_dir.glob("task_*.json"))
     if not task_packet_paths:
         raise ValueError("agent plan workflow succeeded without a CodingTaskPacket")
-    task_packet_path = max(
-        task_packet_paths,
+    new_paths = [path for path in task_packet_paths if path.resolve() not in previous_paths]
+    selected_paths = new_paths if new_paths else task_packet_paths
+    selected_paths = sorted(
+        selected_paths,
         key=lambda path: (path.stat().st_mtime_ns, path.name),
     )
+    selected_paths = selected_paths[-max_count:]
+    return [_load_task_packet_bundle(run_dir, path) for path in selected_paths]
+
+
+def _load_task_packet_bundle(run_dir: Path, task_packet_path: Path) -> TaskPacketArtifactBundle:
     task_packet = read_json_artifact(task_packet_path, CodingTaskPacket)
     prompt_path = run_dir / "prompts" / f"{task_packet.prompt_id}.md"
     prompt_metadata_path = run_dir / "prompts" / f"{task_packet.prompt_id}.json"

@@ -14,6 +14,7 @@ TARGETED_WORKFLOW_VALIDATION_COMMAND = (
     "tests/regression/test_discovery_candidate_harness.py::"
     "test_deep_agents_neural_candidate_reaches_runtime_hot_path_gate -q"
 )
+REPAIR_ATTEMPT_REPORT_TOKEN = "artifacts/run_single_loop/repair_attempt_<n>.json"
 
 
 def _skill(name: str) -> Path:
@@ -328,6 +329,7 @@ def test_discovery_contract_diagnostic_schema_and_owner_map_are_documented() -> 
         "`code`",
         "`severity`",
         "`classification_impact`",
+        "`repair_action`",
         "`missing_or_invalid_field`",
         "`producer`",
         "`consumer`",
@@ -336,6 +338,18 @@ def test_discovery_contract_diagnostic_schema_and_owner_map_are_documented() -> 
         "`redacted_remediation_hint`",
     ):
         assert field in subsystem
+
+    for action in (
+        "`continue`",
+        "`delegate_repair`",
+        "`clean_regenerate`",
+        "`blocked_environment`",
+        "`manual_review`",
+    ):
+        assert action in subsystem
+
+    assert "`next_action`" in subsystem
+    assert "separate from `classification_impact`" in subsystem
 
     for surface in (
         "README runnable workflow command parsing",
@@ -398,6 +412,10 @@ def test_discovery_repair_skills_share_structured_failure_context_contract() -> 
     assert "CommandFailureContext" in run_skill
     assert "validation_budget: parent_workflow_single_failure" in run_skill
     assert "prior_repairs" in run_skill
+    assert "repair_report_path" in run_skill
+    assert "artifact success audit" in run_skill
+    assert "final_report/final_findings_report.json" in run_skill
+    assert "NNStudyProgress.target_satisfied" in run_skill
 
     assert "CommandFailureContext" in fix_skill
     assert "Prefer `CommandFailureContext` when present" in fix_skill
@@ -405,6 +423,10 @@ def test_discovery_repair_skills_share_structured_failure_context_contract() -> 
     assert "command_log_path" in fix_skill
     assert "preflight_diagnostics" in fix_skill
     assert "preflight_next_action" in fix_skill
+    assert "repair_action=delegate_repair" in fix_skill
+    assert "clean_regenerate" in fix_skill
+    assert "manual_review" in fix_skill
+    assert "artifact_success_contract" in fix_skill
     assert "do not scan Cursor terminals" in fix_skill
     assert "ROOT_CAUSE:" in fix_skill
     assert "GIT_ACTIONS: none" in fix_skill
@@ -451,6 +473,60 @@ def test_discovery_repair_skills_have_long_running_journal_contract() -> None:
     assert "do not rerun the parent" in fix_skill
     assert "read only the" in fix_skill
     assert "tool/session limit" in fix_skill
+    assert "artifacts/run_single_loop/repair_attempt_" in run_skill
+    assert "durable repair report" in run_skill
+    assert "heartbeat" in run_skill
+    assert "deadline" in fix_skill
+    normalized_fix_skill = " ".join(fix_skill.split())
+    assert "parent owns the clean `discover-workflow-once` rerun" in normalized_fix_skill
+
+
+def test_phase6_repair_workflow_contract_is_artifact_backed() -> None:
+    run_skill = _text(WORKFLOW_SKILLS["run-single-loop"])
+    fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
+    readme = _text(README)
+    operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
+    subsystem = _text(REPO_ROOT / "docs" / "algorithmic-discovery" / "discovery-subsystem.md")
+    normalized_run_skill = " ".join(run_skill.split())
+    normalized_fix_skill = " ".join(fix_skill.split())
+
+    for text in (run_skill, readme, operations, subsystem):
+        assert "final_report/final_findings_report.json" in text
+        assert "NNStudyProgress" in text
+        assert "blocked_environment" in text
+        assert "blocked_artifact_contract" in text
+
+    for text in (readme, operations, subsystem):
+        assert REPAIR_ATTEMPT_REPORT_TOKEN in text
+        assert "before long validation starts" in text
+        assert "heartbeat" in text
+        assert "targeted" in text
+
+    assert "CLI exit code `0` is not enough" in readme
+    assert "Do not equate CLI exit code `0` or stdout with workflow success" in normalized_run_skill
+    assert "The parent owns the full clean workflow" in operations
+
+    assert "targeted reproduction" in fix_skill
+    assert "do not run the full README sequence or full parent" in normalized_fix_skill
+
+
+def test_phase6_validator_precision_fix_gate_is_narrow() -> None:
+    run_skill = _text(WORKFLOW_SKILLS["run-single-loop"])
+    fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
+    readme = _text(README)
+    operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
+    subsystem = _text(REPO_ROOT / "docs" / "algorithmic-discovery" / "discovery-subsystem.md")
+
+    for text in (run_skill, fix_skill, readme, operations, subsystem):
+        normalized = " ".join(text.split())
+        assert "validator precision" in normalized
+        assert "owning contract" in normalized
+        assert "simulator, seed, redaction, GPU, and candidate-isolation boundaries" in normalized
+        assert "allowed-case regression" in normalized
+        assert "nearby forbidden-case regression" in normalized
+
+    assert "broadly weaken\n   validators" in run_skill
+    assert "broad validator\nweakening" in fix_skill
 
 
 def test_run_single_loop_bounds_sub_agent_usage() -> None:
@@ -467,12 +543,14 @@ def test_run_single_loop_cleanup_never_deletes_durable_journal() -> None:
     skill = _text(WORKFLOW_SKILLS["run-single-loop"])
 
     # Cleanup is scoped to the generated run output only.
-    assert "The generated artifact cleanup target is `artifacts/discovery/`." in skill
-    assert "or paths outside `artifacts/discovery/`." in skill
+    assert "The generated artifact cleanup target is the configured workflow output" in skill
+    assert "normally `artifacts/discovery/ts1_run`" in skill
+    assert "`artifacts/discovery/repair_workflows/`" in skill
+    assert "paths outside\nthe configured workflow output directory" in skill
     # The durable journal lives outside that target so repeated cleanup cannot
     # destroy long-running loop state across up to 10 passes.
     assert "artifacts/run_single_loop/journal.json" in skill
-    assert "`rm -rf artifacts/discovery` never deletes it" in skill
+    assert "configured run-directory cleanup target" in skill
 
 
 def test_run_single_loop_stops_early_on_stagnation() -> None:

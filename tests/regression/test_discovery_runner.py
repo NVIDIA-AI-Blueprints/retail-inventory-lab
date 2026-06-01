@@ -945,6 +945,68 @@ def test_runner_resumed_promotion_gate_ignores_search_budget_count(
     assert len(promotion_nodes) == 1
 
 
+def test_runner_no_resume_promotion_gate_ignores_stale_promotion_score(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path, include_promotion_gate=True)
+    run_dir = tmp_path / "clean_promotion_runner"
+    evaluator = _GateModeAwareFakeEvaluator()
+
+    search = run_discovery_runner(
+        config,
+        output=run_dir,
+        max_candidates=1,
+        gate_name="tiny_invariant_rollout",
+        gate_execution_mode="single_gate",
+        evaluate_fn=evaluator,
+        agent_executor=MockAgentExecutor(),
+    )
+    assert len(search.nodes) == 1
+    search_candidate_ref = search.nodes[0].candidate_ref
+
+    promoted = run_discovery_runner(
+        config,
+        output=run_dir,
+        max_candidates=1,
+        gate_name="held_out_promotion",
+        gate_execution_mode="single_gate",
+        evaluate_fn=evaluator,
+        agent_executor=MockAgentExecutor(),
+    )
+    stale_score_path = _run_artifact_path(promoted.run_dir, promoted.nodes[0].score_path)
+    stale_score = json.loads(stale_score_path.read_text(encoding="utf-8"))
+    assert stale_score["seed_split"] == "promotion"
+    assert stale_score["candidate_id"] == "eval_0001"
+
+    before_clean_calls = len(evaluator.calls)
+    clean = run_discovery_runner(
+        config,
+        output=run_dir,
+        max_candidates=1,
+        gate_name="held_out_promotion",
+        gate_execution_mode="single_gate",
+        resume=False,
+        evaluate_fn=evaluator,
+        agent_executor=MockAgentExecutor(),
+    )
+
+    assert len(evaluator.calls) == before_clean_calls + 1
+    assert evaluator.calls[-1] == search_candidate_ref
+    refreshed_score = json.loads(stale_score_path.read_text(encoding="utf-8"))
+    assert refreshed_score["seed_split"] == "promotion"
+    assert refreshed_score["candidate_id"] == "eval_0002"
+    summary = json.loads(clean.summary_path.read_text(encoding="utf-8"))
+    controller = json.loads(clean.search_controller_path.read_text(encoding="utf-8"))
+    assert summary["clean_promotion_gate_resume"] is True
+    assert (
+        summary["search_controller"]["promotion_resume_policy"][
+            "ignore_existing_promotion_evidence"
+        ]
+        is True
+    )
+    assert controller["promotion_resume_policy"]["ignore_existing_promotion_evidence"] is True
+
+
 def test_runner_default_gate_execution_mode_remains_cascade(tmp_path: Path) -> None:
     evaluator = _GateModeAwareFakeEvaluator()
 
@@ -1280,6 +1342,51 @@ def test_runner_blocks_non_smoke_ts1_template_generation(tmp_path: Path) -> None
             evaluate_fn=_FakeEvaluator(),
             agent_executor=MockAgentExecutor(),
         )
+
+
+def test_runner_consumes_multiple_agent_candidate_handoffs_before_templates(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(
+        tmp_path,
+        scenario="test_structure_1",
+        experiment="configs/experiments/ts1_experiment.yaml",
+        action_shape="(B, 375)",
+        candidate={
+            "family": "direct_policy",
+            "representations": ["centralized_mlp"],
+            "policy_search_representations": ["centralized_mlp"],
+            "implementation_mechanisms": ["agent_candidate"],
+            "action_formats": ["raw_representation"],
+            "action_shape": "(B, 375)",
+            "allowed_imports": ["torch"],
+            "mutation_scope": ["candidate_policy", "candidate_config"],
+        },
+    )
+    run_dir = tmp_path / "agent_handoff_runner"
+    candidate_paths = [
+        _write_agent_candidate_handoff_source(run_dir, f"agent_candidate_{index}")
+        for index in range(2)
+    ]
+    evaluator = _FakeEvaluator()
+
+    result = run_discovery_runner(
+        config,
+        output=run_dir,
+        max_candidates=2,
+        gate_name="tiny_invariant_rollout",
+        evaluate_fn=evaluator,
+        agent_executor=MockAgentExecutor(),
+    )
+
+    assert evaluator.calls == [str(path) for path in candidate_paths]
+    assert [node.source_kind for node in result.nodes] == ["agent_candidate", "agent_candidate"]
+    assert [node.candidate_ref for node in result.nodes] == [str(path) for path in candidate_paths]
+    summary = json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))
+    assert summary["nn_study_progress"]["completed_count"] == 0
+    assert set(summary["nn_study_progress"]["non_counting_node_ids"]) == {
+        node.node_id for node in result.nodes
+    }
 
 
 def test_runner_schedules_trainable_checkpoint_workflow_handoff(tmp_path: Path) -> None:
@@ -2023,6 +2130,63 @@ def _write_ts1_nn_candidate_artifacts(
         json.dumps(existing, indent=2, sort_keys=True),
         encoding="utf-8",
     )
+
+
+def _write_agent_candidate_handoff_source(run_dir: Path, node_id: str) -> Path:
+    candidate_path = run_dir / "candidates" / f"{node_id}.py"
+    manifest_path = run_dir / "deep_agents" / "jobs" / f"{node_id}_manifest.json"
+    run_record_path = run_dir / "deep_agents" / "runs" / f"{node_id}_run.json"
+    output_summary_path = run_dir / "deep_agents" / "runs" / f"{node_id}_outputs.json"
+    review_path = run_dir / "reviews" / f"review_{node_id}.json"
+    for path in (candidate_path, manifest_path, run_record_path, output_summary_path, review_path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+    for path in (manifest_path, run_record_path, output_summary_path, review_path):
+        path.write_text(
+            json.dumps({"schema_version": 1, "artifact_id": path.stem}, sort_keys=True),
+            encoding="utf-8",
+        )
+    output_summary_hash = _sha256_bytes(output_summary_path.read_bytes())
+    metadata = {
+        "family": "direct_policy",
+        "representation": "centralized_mlp",
+        "policy_search_representation": "centralized_mlp",
+        "implementation_mechanism": "agent_candidate",
+        "action_format": "raw_representation",
+        "hypothesis": "accepted agent handoff fixture",
+        "lineage": {"mutation_kind": "llm_edit"},
+        "idea_ids": ["idea_agent_handoff"],
+        "implementation_provenance": {
+            "task_packet_hash": "task_hash",
+            "prompt_hash": "prompt_hash",
+            "source_diff_hash": f"diff_hash_{node_id}",
+            "output_summary_hash": output_summary_hash,
+            "review_status": "accepted",
+        },
+    }
+    candidate_path.write_text(
+        f"CANDIDATE_METADATA = {metadata!r}\n",
+        encoding="utf-8",
+    )
+    handoff = {
+        "schema_version": 1,
+        "implementation_id": f"implement_{node_id}",
+        "task_packet_id": f"task_{node_id}",
+        "candidate_path": str(candidate_path),
+        "candidate_harness": {
+            "status": "succeeded",
+            "manifest_path": str(manifest_path),
+            "run_record_path": str(run_record_path),
+            "output_summary_path": str(output_summary_path),
+        },
+        "review": {
+            "status": "accepted",
+            "review_path": str(review_path),
+        },
+    }
+    handoff_path = run_dir / "implementation" / f"implement_{node_id}.json"
+    handoff_path.parent.mkdir(parents=True, exist_ok=True)
+    handoff_path.write_text(json.dumps(handoff, sort_keys=True), encoding="utf-8")
+    return candidate_path
 
 
 def _write_agent_candidate_harness_fixture(

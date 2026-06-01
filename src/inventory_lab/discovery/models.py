@@ -23,6 +23,8 @@ from .constants import (
     TS1_NEURAL_IMPLEMENTATION_CONTRACT_NAME,
     TS1_NEURAL_IMPLEMENTATION_CONTRACT_SOURCE,
     TS1_NEURAL_POLICY_REPRESENTATIONS,
+    canonical_mutation_surface_entry,
+    mutation_surface_contract_entries,
 )
 
 FailureCategory = Literal[
@@ -66,6 +68,13 @@ ContractDiagnosticClassificationImpact = Literal[
     "none",
     "blocked_artifact_contract",
     "blocked_environment",
+]
+ContractRepairAction = Literal[
+    "continue",
+    "delegate_repair",
+    "clean_regenerate",
+    "blocked_environment",
+    "manual_review",
 ]
 ContractCheckStatus = Literal["passed", "failed", "invalid", "error"]
 PromotionPackageReportStatus = Literal[
@@ -880,6 +889,7 @@ class ContractDiagnostic(BaseModel):
     code: str
     severity: ContractDiagnosticSeverity
     classification_impact: ContractDiagnosticClassificationImpact
+    repair_action: ContractRepairAction = "manual_review"
     missing_or_invalid_field: str | None = None
     producer: str
     consumer: str
@@ -892,6 +902,7 @@ class ContractDiagnostic(BaseModel):
         "code",
         "severity",
         "classification_impact",
+        "repair_action",
         "missing_or_invalid_field",
         "producer",
         "consumer",
@@ -911,6 +922,7 @@ class ContractDiagnostic(BaseModel):
             self.code,
             self.severity,
             self.classification_impact,
+            self.repair_action,
             self.producer,
             self.consumer,
             self.owner,
@@ -927,6 +939,7 @@ def contract_diagnostic(
     code: str,
     severity: ContractDiagnosticSeverity,
     classification_impact: ContractDiagnosticClassificationImpact,
+    repair_action: ContractRepairAction | None = None,
     missing_or_invalid_field: str | None,
     producer: str,
     consumer: str,
@@ -937,10 +950,15 @@ def contract_diagnostic(
     hidden_seed_ids: list[int] | None = None,
 ) -> ContractDiagnostic:
     """Build a redacted diagnostic with the shared discovery contract fields."""
+    resolved_repair_action = repair_action or _default_repair_action(
+        severity=severity,
+        classification_impact=classification_impact,
+    )
     return ContractDiagnostic(
         code=_redact_diagnostic_text(code, hidden_seed_ids),
         severity=severity,
         classification_impact=classification_impact,
+        repair_action=resolved_repair_action,
         missing_or_invalid_field=(
             _redact_diagnostic_text(missing_or_invalid_field, hidden_seed_ids)
             if missing_or_invalid_field is not None
@@ -958,6 +976,18 @@ def contract_diagnostic(
     )
 
 
+def _default_repair_action(
+    *,
+    severity: ContractDiagnosticSeverity,
+    classification_impact: ContractDiagnosticClassificationImpact,
+) -> ContractRepairAction:
+    if classification_impact == "blocked_environment":
+        return "blocked_environment"
+    if classification_impact == "none" or severity in {"info", "warning"}:
+        return "continue"
+    return "manual_review"
+
+
 def redact_contract_diagnostic(
     diagnostic: ContractDiagnostic,
     *,
@@ -968,6 +998,7 @@ def redact_contract_diagnostic(
         code=diagnostic.code,
         severity=diagnostic.severity,
         classification_impact=diagnostic.classification_impact,
+        repair_action=diagnostic.repair_action,
         missing_or_invalid_field=diagnostic.missing_or_invalid_field,
         producer=diagnostic.producer,
         consumer=diagnostic.consumer,
@@ -1321,6 +1352,7 @@ class ContractCheckReport(BaseModel):
     run_dir: str | None = None
     offline: Literal[True] = True
     summary: ContractCheckSummary
+    next_action: ContractRepairAction = "continue"
     diagnostics: list[ContractCheckDiagnostic] = Field(default_factory=list)
     redaction: ContractCheckRedaction
 
@@ -1341,6 +1373,10 @@ class ContractCheckReport(BaseModel):
             raise ValueError("passed contract-check reports cannot include error diagnostics")
         if self.status == "failed" and not has_hard_diagnostic:
             raise ValueError("failed contract-check reports require error diagnostics")
+        if self.status == "passed" and self.next_action != "continue":
+            raise ValueError("passed contract-check reports must have next_action=continue")
+        if self.status == "failed" and self.next_action == "continue":
+            raise ValueError("failed contract-check reports require a blocking next_action")
         return self
 
 
@@ -1753,6 +1789,28 @@ class DiscoveryContextPack(BaseModel):
         return self
 
 
+class MutationSurfaceEntry(BaseModel):
+    """Structured candidate-local mutation surface contract entry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    owner: str
+    surface_key: str
+    description: str
+    mdp_semantic_change: Literal[False]
+
+    @model_validator(mode="before")
+    @classmethod
+    def canonicalize_entry(cls, value: Any) -> dict[str, object]:
+        return canonical_mutation_surface_entry(value)
+
+    @model_validator(mode="after")
+    def fields_are_explicit(self) -> MutationSurfaceEntry:
+        for value in (self.owner, self.surface_key, self.description):
+            _non_empty_text(value)
+        return self
+
+
 class IdeaMdpGrounding(BaseModel):
     """MDP-specific grounding for an idea proposed before implementation."""
 
@@ -1790,6 +1848,7 @@ class IdeaRecord(BaseModel):
     novelty_diversity_tag: str
     risk: str
     mutation_surface: list[str]
+    mutation_surface_contract: list[MutationSurfaceEntry] = Field(default_factory=list)
     prior_evidence_artifact_ids: list[str] = Field(default_factory=list)
     evaluation_cost_estimate: dict[str, Any]
     status: IdeaStatus
@@ -1816,6 +1875,11 @@ class IdeaRecord(BaseModel):
             _non_empty_text(value)
         if not self.mutation_surface:
             raise ValueError("mutation_surface must not be empty")
+        if not self.mutation_surface_contract:
+            self.mutation_surface_contract = [
+                MutationSurfaceEntry.model_validate(entry)
+                for entry in mutation_surface_contract_entries(self.mutation_surface)
+            ]
         return self
 
 
@@ -1832,6 +1896,7 @@ class CodingTaskPacket(BaseModel):
     selector_decision_id: str
     baseline_pack_id: str
     allowed_mutation_surface: list[str]
+    allowed_mutation_surface_contract: list[MutationSurfaceEntry] = Field(default_factory=list)
     candidate_api_contract: dict[str, Any]
     candidate_metadata_template: dict[str, Any]
     expected_outputs: dict[str, Any]
@@ -1871,6 +1936,11 @@ class CodingTaskPacket(BaseModel):
             raise ValueError("idea_ids must not be empty")
         if not self.allowed_mutation_surface:
             raise ValueError("allowed_mutation_surface must not be empty")
+        if not self.allowed_mutation_surface_contract:
+            self.allowed_mutation_surface_contract = [
+                MutationSurfaceEntry.model_validate(entry)
+                for entry in mutation_surface_contract_entries(self.allowed_mutation_surface)
+            ]
         _non_empty_string_map(self.input_artifact_hashes, "input_artifact_hashes")
         if self.context_pack_ref:
             context_artifact_id = self.context_pack_ref.get("context_pack_artifact_id")
@@ -2825,6 +2895,7 @@ __all__ = [
     "ContractDiagnostic",
     "ContractDiagnosticClassificationImpact",
     "ContractDiagnosticSeverity",
+    "ContractRepairAction",
     "DiscoveryCandidateEvidenceRef",
     "DiscoveryConsumerContract",
     "DiscoveryContextBudgetReport",

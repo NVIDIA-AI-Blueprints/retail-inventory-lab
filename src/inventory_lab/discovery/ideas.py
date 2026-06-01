@@ -28,6 +28,11 @@ from .artifacts import (
     json_ready,
     write_json_artifact,
 )
+from .constants import (
+    forbidden_requested_mutation_surfaces,
+    mutation_surface_contract_entries,
+    mutation_surface_labels,
+)
 from .deep_agents_runner import DeepAgentsWorkflowExecutor
 from .evaluator import load_discovery_config, load_seed_bundle
 from .models import CatalogVisibility, IdeaRecord, IdeaStatus
@@ -57,6 +62,7 @@ _IDEA_INDEX_REQUIRED_FIELDS = {
     "supersedes_idea_ids",
 }
 _IDEA_INDEX_ALLOWED_FIELDS = set(_IDEA_INDEX_REQUIRED_FIELDS)
+_IDEA_INDEX_ALLOWED_FIELDS.add("mutation_surface_contract")
 _COMPACT_SUMMARY_HASH_FIELD = "compact_summary_hash"
 
 
@@ -325,7 +331,8 @@ def create_idea_record(
     expected_kpi_impact: dict[str, Any],
     novelty_diversity_tag: str,
     risk: str,
-    mutation_surface: Sequence[str],
+    mutation_surface: Sequence[object],
+    mutation_surface_contract: Sequence[object] | None = None,
     evaluation_cost_estimate: dict[str, Any],
     prior_evidence_artifact_ids: Sequence[str] = (),
     parent_idea_ids: Sequence[str] = (),
@@ -348,7 +355,10 @@ def create_idea_record(
         "expected_kpi_impact": expected_kpi_impact,
         "novelty_diversity_tag": novelty_diversity_tag,
         "risk": risk,
-        "mutation_surface": list(mutation_surface),
+        "mutation_surface": mutation_surface_labels(mutation_surface),
+        "mutation_surface_contract": mutation_surface_contract_entries(
+            mutation_surface_contract if mutation_surface_contract is not None else mutation_surface
+        ),
         "prior_evidence_artifact_ids": list(prior_evidence_artifact_ids),
         "evaluation_cost_estimate": evaluation_cost_estimate,
         "status": status,
@@ -378,6 +388,7 @@ def write_idea_record(
     hidden_seed_ids: Iterable[int] = (),
 ) -> Path:
     """Write one idea and append its compact index entry."""
+    _validate_idea_mutation_surface_contract([idea])
     relative_path = idea_record_path(idea)
     path = _write_immutable_idea_json(
         store,
@@ -402,6 +413,7 @@ def write_idea_records(
     hidden_seed_ids: Iterable[int] = (),
 ) -> list[Path]:
     """Write ideas and refresh the run-local idea index."""
+    _validate_idea_mutation_surface_contract(ideas)
     paths: list[Path] = []
     relative_paths: list[Path] = []
     for idea in ideas:
@@ -470,6 +482,9 @@ def idea_index_entry(
         "novelty_diversity_tag": idea.novelty_diversity_tag,
         "risk": idea.risk,
         "mutation_surface": list(idea.mutation_surface),
+        "mutation_surface_contract": [
+            entry.model_dump(mode="json") for entry in idea.mutation_surface_contract
+        ],
         "prior_evidence_artifact_ids": list(idea.prior_evidence_artifact_ids),
         "idea_hash": idea.idea_hash,
         "path": str(path),
@@ -647,6 +662,13 @@ def _validate_index_entry_shape(
             raise ValueError(f"{index_path}:{line_number} field {field!r} must be text list")
     if not raw["mutation_surface"]:
         raise ValueError(f"{index_path}:{line_number} mutation_surface must not be empty")
+    if "mutation_surface_contract" in raw:
+        try:
+            mutation_surface_contract_entries(raw["mutation_surface_contract"])
+        except ValueError as exc:
+            raise ValueError(
+                f"{index_path}:{line_number} malformed mutation_surface_contract"
+            ) from exc
     replacement = raw["replacement_idea_id"]
     if replacement is not None and (not isinstance(replacement, str) or not replacement.strip()):
         raise ValueError(f"{index_path}:{line_number} replacement_idea_id must be text or null")
@@ -760,6 +782,9 @@ def _catalog_context_summary_text(entry: IdeaCatalogEntry) -> str:
         "novelty_diversity_tag": entry.idea.novelty_diversity_tag,
         "risk": entry.idea.risk,
         "mutation_surface": list(entry.idea.mutation_surface),
+        "mutation_surface_contract": [
+            surface.model_dump(mode="json") for surface in entry.idea.mutation_surface_contract
+        ],
         "full_record_path": entry.relative_path.as_posix(),
         "full_record_hash": entry.full_record_hash,
         "compact_summary_hash": entry.compact_summary_hash,
@@ -791,6 +816,16 @@ def _write_immutable_idea_json(
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(serialized, encoding="utf-8")
     return path
+
+
+def _validate_idea_mutation_surface_contract(ideas: Sequence[IdeaRecord]) -> None:
+    for idea in ideas:
+        surfaces = idea.mutation_surface_contract or idea.mutation_surface
+        forbidden = forbidden_requested_mutation_surfaces(surfaces)
+        if forbidden:
+            raise ValueError(
+                f"idea {idea.idea_id} requests simulator-semantic mutation surface(s): {forbidden}"
+            )
 
 
 def _default_inclusion_reason(

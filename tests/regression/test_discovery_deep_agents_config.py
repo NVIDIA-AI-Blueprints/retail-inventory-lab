@@ -352,6 +352,113 @@ def test_write_idea_record_allows_candidate_local_policy_change_near_baseline_co
     assert (tmp_path / "ideas" / "index.jsonl").exists()
 
 
+def test_write_idea_record_persists_structured_candidate_local_mutation_contract(
+    tmp_path: Path,
+) -> None:
+    evidence_hash = _write_baseline_evidence(tmp_path)
+    context = _tool_context(tmp_path)
+    payload = _valid_idea_payload(evidence_hash)
+    payload["idea_records"][0]["mutation_surface"] = [
+        {
+            "owner": "candidate_config",
+            "surface_key": "demand_ema_alpha",
+            "description": (
+                "Candidate-local EMA coefficient for already visible demand history features."
+            ),
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_policy",
+            "surface_key": "graph_aware_threshold_head",
+            "description": (
+                "Candidate-local graph-aware threshold head using visible adjacency features."
+            ),
+            "mdp_semantic_change": False,
+        },
+    ]
+
+    output = deep_agents_tools.write_deep_agents_idea_records(payload, context=context)
+
+    idea_path = next((tmp_path / "ideas").glob("idea_*.json"))
+    idea = json.loads(idea_path.read_text(encoding="utf-8"))
+    assert output.idea_ids == [idea["idea_id"]]
+    assert idea["mutation_surface"] == [
+        "candidate_config.demand_ema_alpha",
+        "candidate_policy.graph_aware_threshold_head",
+    ]
+    assert idea["mutation_surface_contract"] == payload["idea_records"][0]["mutation_surface"]
+    index_entry = json.loads((tmp_path / "ideas" / "index.jsonl").read_text(encoding="utf-8"))
+    assert index_entry["mutation_surface_contract"] == idea["mutation_surface_contract"]
+
+
+@pytest.mark.parametrize(
+    "surface",
+    [
+        {
+            "owner": "candidate_config",
+            "surface_key": "demand_process",
+            "description": "Change the demand process sampler.",
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_config",
+            "surface_key": "graph_topology_schema",
+            "description": "Change graph topology schema semantics.",
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_policy",
+            "surface_key": "simulator_transition",
+            "description": "Change simulator transition order.",
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_policy",
+            "surface_key": "reward_formula",
+            "description": "Change reward semantics.",
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_config",
+            "surface_key": "cost_weight",
+            "description": "Change cost accounting.",
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_config",
+            "surface_key": "kpi_scoring",
+            "description": "Change KPI scoring.",
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_policy",
+            "surface_key": "evaluator_scoring",
+            "description": "Change evaluator scoring.",
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_policy",
+            "surface_key": "candidate_local_policy",
+            "description": "Candidate-local policy edit.",
+            "mdp_semantic_change": True,
+        },
+    ],
+)
+def test_write_idea_record_rejects_structured_forbidden_surfaces_before_persistence(
+    tmp_path: Path,
+    surface: dict[str, object],
+) -> None:
+    evidence_hash = _write_baseline_evidence(tmp_path)
+    context = _tool_context(tmp_path)
+    payload = _valid_idea_payload(evidence_hash)
+    payload["idea_records"][0]["mutation_surface"] = [surface]
+
+    with pytest.raises(ValidationError, match="mutation surface"):
+        deep_agents_tools.write_deep_agents_idea_records(payload, context=context)
+
+    assert not (tmp_path / "ideas").exists()
+
+
 def test_write_idea_record_derives_source_and_rejects_forbidden_surfaces(
     tmp_path: Path,
 ) -> None:
@@ -681,9 +788,9 @@ def test_model_plan_executor_invokes_deep_agents_graph_for_planning_tools(
         "write_task_packet",
     ]
     assert result.agent_result.traces[0].telemetry["execution_mode"] == "model"
-    assert {
-        trace.telemetry["execution_mode"] for trace in result.agent_result.traces[1:]
-    } == {"model_materialized"}
+    assert {trace.telemetry["execution_mode"] for trace in result.agent_result.traces[1:]} == {
+        "model_materialized"
+    }
     assert result.selector_decision_path.exists()
     assert result.task_packet_bundle is not None
     assert result.task_packet_bundle.prompt_path.exists()
@@ -691,6 +798,70 @@ def test_model_plan_executor_invokes_deep_agents_graph_for_planning_tools(
     assert result.task_packet_bundle.task_packet.selector_decision_id == (
         result.selector_decision.selector_decision_id
     )
+
+
+def test_model_plan_executor_materializes_multiple_task_packets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir = tmp_path / "deep_agents_model_multi_plan_run"
+    baseline_path = _write_baseline_pack(run_dir)
+    ideas, _decision = _write_ideas_and_selector(run_dir)
+    for selector_path in (run_dir / "selector").glob("selector_*.json"):
+        selector_path.unlink()
+    monkeypatch.setenv("inf_key", "unit-test-inf-key")
+
+    def _fake_build_deep_agent_graph(**_kwargs: object) -> object:
+        class _FakeGraph:
+            def invoke(self, payload: dict[str, object]) -> dict[str, object]:
+                packet = _workflow_packet(payload)
+                assert packet["workflow_input"]["candidate_budget"] == 2
+                assert packet["workflow_input"]["task_packet_materialization_count"] == 2
+                return {
+                    "messages": [],
+                    "thread_id": "plan-thread",
+                    "run_id": "plan-run",
+                }
+
+        return _FakeGraph()
+
+    monkeypatch.setattr(
+        deep_agents_runner,
+        "build_deep_agent_graph",
+        _fake_build_deep_agent_graph,
+    )
+
+    result = run_discover_plan_candidates(
+        config,
+        run_dir=run_dir,
+        idea_ids=[idea.idea_id for idea in ideas],
+        idea_budget=2,
+        candidate_budget=2,
+        combine=True,
+        baseline_pack=baseline_path,
+    )
+
+    assert [trace.tool_name for trace in result.agent_result.traces] == [
+        "create_deep_agent",
+        "read_redacted_artifacts",
+        "select_hypotheses",
+        "write_prompt_artifact",
+        "write_task_packet",
+        "select_hypotheses",
+        "write_prompt_artifact",
+        "write_task_packet",
+    ]
+    assert len(result.task_packet_bundles) == 2
+    packet_ids = [bundle.task_packet.task_packet_id for bundle in result.task_packet_bundles]
+    assert len(set(packet_ids)) == 2
+    assert [
+        bundle.task_packet.candidate_metadata_template.get("task_packet_materialization_key")
+        for bundle in result.task_packet_bundles
+    ] == [
+        "task_packet_materialization_0001_of_0002",
+        "task_packet_materialization_0002_of_0002",
+    ]
 
 
 def test_model_plan_packet_keeps_step_kinds_out_of_tool_input_artifacts(
@@ -714,9 +885,7 @@ def test_model_plan_packet_keeps_step_kinds_out_of_tool_input_artifacts(
                 packet = _workflow_packet(payload)
                 observed["packet"] = packet
                 select_step = next(
-                    step
-                    for step in packet["required_steps"]
-                    if step["tool"] == "select_hypotheses"
+                    step for step in packet["required_steps"] if step["tool"] == "select_hypotheses"
                 )
                 if "input_artifacts" in select_step:
                     first_ref = packet["input_artifacts"][0]
@@ -742,9 +911,7 @@ def test_model_plan_packet_keeps_step_kinds_out_of_tool_input_artifacts(
                         "output_artifact_ids": ["selector/latest"],
                         "hidden_seed_ids_redacted": True,
                         "discovery_config_path": workflow_input["discovery_config_path"],
-                        "context_pack_artifact_id": workflow_input[
-                            "context_pack_artifact_id"
-                        ],
+                        "context_pack_artifact_id": workflow_input["context_pack_artifact_id"],
                         "context_pack_hash": workflow_input["context_pack_hash"],
                         "idea_ids": workflow_input["idea_ids"],
                         "idea_budget": workflow_input["idea_budget"],
@@ -780,9 +947,9 @@ def test_model_plan_packet_keeps_step_kinds_out_of_tool_input_artifacts(
     )
 
     packet = observed["packet"]
-    assert [
-        ref["artifact_id"] for ref in packet["input_artifacts"]
-    ] == ["context/context_pack.json"]
+    assert [ref["artifact_id"] for ref in packet["input_artifacts"]] == [
+        "context/context_pack.json"
+    ]
     assert observed["model_tool_input_artifact_ids"] == ["context/context_pack.json"]
     for step in packet["required_steps"]:
         assert "input_artifacts" not in step

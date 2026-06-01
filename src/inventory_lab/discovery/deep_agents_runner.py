@@ -493,7 +493,17 @@ def _materialize_model_workflow_outputs(
         ),
         "context_pack_hash": _required_workflow_text(workflow_input, "context_pack_hash"),
     }
-    tool_calls = [
+    candidate_budget = _workflow_positive_int(
+        workflow_input,
+        "candidate_budget",
+    )
+    materialization_count = (
+        _workflow_positive_int(workflow_input, "task_packet_materialization_count")
+        if "task_packet_materialization_count" in workflow_input
+        else candidate_budget
+    )
+    base_preference_tags = _workflow_text_list(workflow_input.get("user_preference_tags"))
+    tool_calls: list[tuple[str, dict[str, Any]]] = [
         (
             "read_redacted_artifacts",
             {
@@ -503,41 +513,57 @@ def _materialize_model_workflow_outputs(
                 "preview_bytes": 4096,
             },
         ),
-        (
-            "select_hypotheses",
-            {
-                **common_payload,
-                "output_artifact_ids": ["selector/latest"],
-                "idea_ids": _workflow_text_list(workflow_input.get("idea_ids")),
-                "idea_budget": _workflow_positive_int(workflow_input, "idea_budget"),
-                "candidate_budget": _workflow_positive_int(
-                    workflow_input,
-                    "candidate_budget",
-                ),
-                "combine": bool(workflow_input.get("combine", True)),
-                "interactive": bool(workflow_input.get("interactive", False)),
-                "user_preference_tags": _workflow_text_list(
-                    workflow_input.get("user_preference_tags"),
-                ),
-            },
-        ),
-        (
-            "write_prompt_artifact",
-            {
-                **common_payload,
-                "output_artifact_ids": ["prompts/latest"],
-                "baseline_pack": _optional_workflow_text(workflow_input.get("baseline_pack")),
-            },
-        ),
-        (
-            "write_task_packet",
-            {
-                **common_payload,
-                "output_artifact_ids": ["task_packets/latest"],
-                "baseline_pack": _optional_workflow_text(workflow_input.get("baseline_pack")),
-            },
-        ),
     ]
+    for slot_index in range(materialization_count):
+        materialization_key = _task_packet_materialization_key(
+            slot_index,
+            materialization_count,
+        )
+        slot_preference_tags = list(base_preference_tags)
+        if materialization_count > 1:
+            slot_preference_tags.append(materialization_key)
+        tool_calls.extend(
+            [
+                (
+                    "select_hypotheses",
+                    {
+                        **common_payload,
+                        "output_artifact_ids": ["selector/latest"],
+                        "idea_ids": _workflow_text_list(workflow_input.get("idea_ids")),
+                        "idea_budget": _workflow_positive_int(workflow_input, "idea_budget"),
+                        "candidate_budget": candidate_budget,
+                        "combine": bool(workflow_input.get("combine", True)),
+                        "interactive": bool(workflow_input.get("interactive", False)),
+                        "user_preference_tags": slot_preference_tags,
+                    },
+                ),
+                (
+                    "write_prompt_artifact",
+                    {
+                        **common_payload,
+                        "output_artifact_ids": ["prompts/latest"],
+                        "baseline_pack": _optional_workflow_text(
+                            workflow_input.get("baseline_pack")
+                        ),
+                    },
+                ),
+                (
+                    "write_task_packet",
+                    {
+                        **common_payload,
+                        "output_artifact_ids": ["task_packets/latest"],
+                        "baseline_pack": _optional_workflow_text(
+                            workflow_input.get("baseline_pack")
+                        ),
+                        **(
+                            {"materialization_key": materialization_key}
+                            if materialization_count > 1
+                            else {}
+                        ),
+                    },
+                ),
+            ]
+        )
     traces: list[AgentTraceRecord] = []
     for index, (tool_name, payload) in enumerate(tool_calls):
         step = _step_for_tool(workflow, tool_name)
@@ -559,19 +585,13 @@ def _materialize_model_workflow_outputs(
                 thread_id=None,
                 run_id=None,
                 tool_name=tool_name,
-                input_artifact_ids=[
-                    artifact.artifact_id for artifact in _input_artifacts(payload)
-                ],
+                input_artifact_ids=[artifact.artifact_id for artifact in _input_artifacts(payload)],
                 output_artifact_ids=output_ids,
                 permissions=_permissions_for_tool(workflow, tool_name),
                 backend_routes_hash=context.backend_routes_hash,
                 status="succeeded",
-                prompt_hash=_stable_hash(
-                    {"task": proposed_command_or_task, "tool": tool_name}
-                ),
-                response_hash=_stable_hash(
-                    {"model_materialized_output_ids": output_ids}
-                ),
+                prompt_hash=_stable_hash({"task": proposed_command_or_task, "tool": tool_name}),
+                response_hash=_stable_hash({"model_materialized_output_ids": output_ids}),
                 tool_payload=payload,
                 telemetry={
                     "execution_mode": "model_materialized",
@@ -648,16 +668,12 @@ def _materialize_model_analyze_outputs(
                 thread_id=_metadata_text(model_result, "thread_id"),
                 run_id=_metadata_text(model_result, "run_id"),
                 tool_name=tool_name,
-                input_artifact_ids=[
-                    artifact.artifact_id for artifact in _input_artifacts(payload)
-                ],
+                input_artifact_ids=[artifact.artifact_id for artifact in _input_artifacts(payload)],
                 output_artifact_ids=output_ids,
                 permissions=_permissions_for_tool(workflow, tool_name),
                 backend_routes_hash=context.backend_routes_hash,
                 status="succeeded",
-                prompt_hash=_stable_hash(
-                    {"task": proposed_command_or_task, "tool": tool_name}
-                ),
+                prompt_hash=_stable_hash({"task": proposed_command_or_task, "tool": tool_name}),
                 response_hash=_stable_hash(
                     {
                         "model_materialized_output_ids": output_ids,
@@ -783,6 +799,10 @@ def _optional_workflow_text(value: Any) -> str | None:
     return value
 
 
+def _task_packet_materialization_key(slot_index: int, materialization_count: int) -> str:
+    return f"task_packet_materialization_{slot_index + 1:04d}_of_{materialization_count:04d}"
+
+
 def _workflow_text_list(value: Any) -> list[str]:
     if value is None:
         return []
@@ -893,6 +913,19 @@ def _model_workflow_user_message(
                 "Use preservation wording for authority boundaries: preserve "
                 "simulator, evaluator, baseline, graph/config, reward, cost, KPI, "
                 "rollout, source, and seed semantics.",
+            ]
+        )
+    if workflow.purpose == "plan_candidates":
+        guidance.extend(
+            [
+                "For the plan_candidates workflow, materialize exactly "
+                "workflow_input.task_packet_materialization_count task packets when "
+                "that field is present; otherwise materialize workflow_input.candidate_budget "
+                "task packets.",
+                "Each task packet must be written through write_task_packet with a distinct "
+                "materialization_key when more than one packet is requested.",
+                "The candidate_budget value in this workflow is a task-packet "
+                "materialization count, not permission to synthesize runner candidates.",
             ]
         )
     return "\n".join(

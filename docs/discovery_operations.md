@@ -61,23 +61,41 @@ It executes the same sequence that used to be hand-driven from the README:
 
 1. `scripts/check_discovery_docs.py`
 2. `discover-contract-check` writing
-   `artifacts/discovery/contract_checks/ts1_contract_preflight.json`
-3. `discover-review` and `discover-evaluate --gate baseline_smoke --single-gate`
+   `artifacts/discovery/contract_checks/ts1_contract_preflight.json`; when the
+   configured output directory already exists, the workflow passes it as
+   `--run-dir` so prompt, context-pack, task-packet, trace, and other generated
+   artifact drift is detected before candidate generation or evaluator work.
+3. if `--no-resume` is set, preserve the preflight JSON under the parent-safe
+   `<run-dir-parent>/repair_workflows/contract_checks/` journal path, then
+   remove only known generated discovery artifacts from the configured run
+   directory before attempt work starts. Source/config/environment diagnostics
+   still block instead of being cleaned.
+4. `discover-review` and `discover-evaluate --gate baseline_smoke --single-gate`
    for `builtin:no_order`
-4. `discover-baseline --gate ts1_search_ranking`
-5. `discover-suggest`
-6. non-interactive `discover-plan-candidates` using the first active idea unless
-   explicit `--idea-id` values are supplied
-7. `discover-implement-candidate --gate ts1_search_ranking`
-8. `discover-trainable-checkpoint` with the compute-aware trainable stage
-9. `discover-run --max-candidates 10 --max-workers 1 --resume`
-10. `discover-analyze --all-evaluated`
-11. `discover-ts2-pass-through`
-12. optional `discover-run --gate held_out_promotion --single-gate --resume`,
-    analysis refresh, `discover-select-candidate`, and
-    `discover-promote --allow-blocked` when the resolver finds an eligible
-    promotion-reviewed candidate
-13. `discover-final-report --output <run-dir>/final_report`
+5. `discover-baseline --gate ts1_search_ranking`
+6. `discover-suggest`
+7. a bounded candidate-production loop: non-interactive
+   `discover-plan-candidates` using the first active idea unless explicit
+   `--idea-id` values are supplied; in this step `--candidate-budget` is the
+   number of task packets to materialize for implementation handoff
+8. `discover-implement-candidate --gate ts1_search_ranking` for every
+   materialized task packet in the current planning slice
+9. `discover-trainable-checkpoint` with the compute-aware trainable stage
+10. `discover-run --max-workers 1 --resume`, using the config
+   `automation.candidate_budget` unless an explicit total evaluated-candidate
+   budget is supplied; the workflow re-enters steps 7-10 until persisted
+   `NNStudyProgress` satisfies `workflow.target_nn_candidates` or a typed
+   runner budget, environment, or artifact blocker stops progress
+11. `discover-analyze --all-evaluated`
+12. `discover-ts2-pass-through`
+13. optional `discover-run --gate held_out_promotion --single-gate` using the
+    parent workflow resume policy. With `--no-resume`, the runner retains the
+    current search candidate pool but ignores any existing promotion-split
+    scores, forcing fresh held-out evidence instead of silently counting stale
+    promotion artifacts. Then it runs analysis refresh,
+    `discover-select-candidate`, and `discover-promote --allow-blocked` when
+    the resolver finds an eligible promotion-reviewed candidate
+14. `discover-final-report --output <run-dir>/final_report`
 
 The omitted `--training-experiment` default is compute-aware. CUDA runtimes
 keep the 8-GPU TS1 trainable checkpoint profile, while `compute.device: cpu`
@@ -85,6 +103,15 @@ selects the explicit `ts1_trainable_cpu_diagnostic_experiment.yaml` and
 `trainable.ts1_ranking_training_cpu_diagnostic` profile so a CPU diagnostic run
 still invokes the real TS1 PPO trainer and checkpoint loader without using the
 production multi-GPU batch shape.
+The workflow `--candidate-budget` option controls task-packet materialization
+per planning slice. The runner `--max-candidates` option remains the total
+evaluated-candidate budget and defaults to `automation.candidate_budget` from
+the discovery config. Neither option is the 10-NN target; that target is
+`workflow.target_nn_candidates` and is accepted only from persisted
+`NNStudyProgress` in `run_summary.json`. `discover-workflow-once` exits
+non-zero when the final report classification is `blocked_environment` or
+`blocked_artifact_contract`, or when the persisted NN target evidence is
+missing, invalid, or unsatisfied.
 
 `discover-until-winner` repeats full attempts under numbered attempt
 directories until a candidate both beats the configured TS1 `(s, S)` baseline
@@ -184,14 +211,19 @@ uv run inventory-lab discover-contract-check \
 The command requires `<discovery-yaml>` and accepts optional `--run-dir <path>`,
 `--output <path>`, and `--format human|json`. With no `--run-dir`, the command
 stays static and offline: parse the README runnable workflow contract, load the
-validated discovery config, compare shared prompt/task-packet/candidate
-workspace constants, and dry-run the TS2 and final-report contract surfaces. With
+validated discovery config, inspect the registered Typer command surface,
+compare shared prompt/task-packet/candidate workspace constants, and call small
+public probes for the TS2 and final-report artifact path contracts. With
 `--run-dir`, it may inspect existing artifacts for missing or invalid
 producer/consumer fields. `--output` writes a JSON report; the runnable README
 workflow uses
 `artifacts/discovery/contract_checks/ts1_contract_preflight.json` before any
 candidate generation or evaluator work. Stdout defaults to a short human
 summary unless `--format json` is selected.
+`discover-workflow-once` also copies the JSON report to
+`<run-dir-parent>/repair_workflows/contract_checks/` before no-resume cleanup,
+so operator or parent-loop journals retain the exact pre-cleanup diagnostics
+even when the report output path is inside the run directory.
 
 This command is not a success substitute. It does not replace evaluator
 evidence, TS2 pass-through, promotion review, or final findings report
@@ -204,9 +236,24 @@ Exit codes are: `0` for no `error` or `fatal` diagnostics, `1` for contract
 diagnostics found, `2` for invalid invocation or unreadable required input, and
 `3` for a checker failure before a valid report is produced. Each diagnostic
 must name `code`, `severity`, `classification_impact`,
-`missing_or_invalid_field`, `producer`, `consumer`, `owning_contract`,
-`path_or_command`, and `redacted_remediation_hint`. The remediation hint and
-paths must preserve hidden-seed, hidden-stress, and credential redaction.
+`repair_action`, `missing_or_invalid_field`, `producer`, `consumer`,
+`owning_contract`, `path_or_command`, and `redacted_remediation_hint`. The
+report also includes a `next_action` aggregate. `repair_action` is separate
+from `classification_impact`: source/config/docs drift routes to
+`delegate_repair`, stale generated run-directory artifacts route to
+`clean_regenerate`, true environment blockers route to `blocked_environment`,
+non-blocking diagnostics route to `continue`, and ambiguous or sensitive cases
+route to `manual_review`. The remediation hint and paths must preserve
+hidden-seed, hidden-stress, and credential redaction.
+
+Run-directory marker scans are split by visibility surface:
+candidate-visible prompt markdown, agent-visible context/selector artifacts,
+maintainer-only metadata, and task-packet contracts. Candidate-visible prompt
+path leaks remain hard errors. Maintainer-only metadata marker drift is routed
+to the metadata producer instead of being collapsed into a generic prompt or
+task-packet blocker. Hidden promotion seed IDs, hidden stress details, `.env`
+paths, and credential-like values remain hard fail-closed diagnostics on every
+surface.
 
 Passing preflight example:
 
@@ -214,6 +261,7 @@ Passing preflight example:
 discover-contract-check: passed
 Diagnostics: 0 errors, 0 warnings, 0 info
 Highest severity: none
+Next action: continue
 ```
 
 Warning preflight example:
@@ -222,6 +270,7 @@ Warning preflight example:
 discover-contract-check: passed
 Diagnostics: 0 errors, 1 warnings, 0 info
 Highest severity: warning
+Next action: continue
 - RUN_DIR_NOT_PRESENT [warning] ... Run-dir artifact inspection was skipped ...
 ```
 
@@ -231,17 +280,20 @@ Hard-error preflight example:
 discover-contract-check: failed
 Diagnostics: 1 errors, 0 warnings, 0 info
 Highest severity: error
+Next action: delegate_repair
 - README_WORKFLOW_SHELL_SHAPE_DRIFT [error] ... Remove shell chaining, pipes, and redirection ...
 ```
 
 Warnings are triage context and may coexist with a passing preflight. Hard
 `error` or `fatal` diagnostics stop unattended repair before candidate
 generation or evaluator work. Source/config/docs drift diagnostics should be
-delegated as concrete code or contract defects. Diagnostics that identify
-missing persisted producer/consumer evidence remain
-`blocked_artifact_contract` until the owning producer artifact is regenerated
-or restored. In all cases, diagnostics explain contract blockers and do not
-replace final report evidence.
+delegated as concrete code or contract defects. Diagnostics that identify stale
+generated run-directory artifacts remain `blocked_artifact_contract` for final
+report semantics but use `clean_regenerate` for repair routing. Environment
+diagnostics remain fail-closed and must not route to source repair. In all
+cases, diagnostics explain contract blockers and do not replace final report
+evidence.
+The preflight diagnostics explain blockers; they do not replace final report evidence.
 
 The owner map for diagnostic surfaces lives in
 [`docs/algorithmic-discovery/discovery-subsystem.md`](algorithmic-discovery/discovery-subsystem.md#contract-ownership-map).
@@ -275,10 +327,14 @@ manifest, run record, and workspace summary; pre-handoff static validation;
 then evaluator artifacts. The no-direct-skill-access boundary means Deep Agents
 receives only owned prompt, task-packet, schema, and evidence-pack artifacts,
 not repo-maintainer runbook paths or bodies. Forbidden non-fixes include
-widening allowlists, weakening validators, changing simulator
-or seed semantics, patching generated artifacts in place, hard-coding runtime
-budgets, adding CPU rollout fallbacks, hiding `.cpu()` or `.item()` calls, and
-treating CPU timing diagnostics as CUDA synchronization evidence.
+widening allowlists, broad validator weakening, changing simulator or seed
+semantics, patching generated artifacts in place, hard-coding runtime budgets,
+adding CPU rollout fallbacks, hiding `.cpu()` or `.item()` calls, and treating
+CPU timing diagnostics as CUDA synchronization evidence. Narrow validator
+precision fixes are allowed only for a documented false positive in an owning
+contract, and only when they preserve simulator, seed, redaction, GPU, and
+candidate-isolation boundaries while adding an allowed-case regression and a
+nearby forbidden-case regression.
 
 ### Audit And Runner Lifecycle
 
@@ -393,9 +449,14 @@ Do not feed `baseline_smoke` packs into TS1 planning; generate the baseline
 pack with `--gate ts1_search_ranking`.
 
 The artifact resolver distinguishes the 10 completed NN candidates from smoke
-probes, built-ins, failed candidate-harness attempts, failed manifest preparations, and
-untrained placeholders. `--max-candidates 10` is only a runner budget knob; it
-is not itself proof that the 10-NN study contract was satisfied.
+probes, built-ins, runner-generated smoke templates, failed candidate-harness
+attempts, failed manifest preparations, and untrained placeholders.
+`discover-plan-candidates --candidate-budget` materializes task packets only;
+`discover-run --max-candidates` is the total evaluated-candidate runner budget.
+Neither value is itself proof that the 10-NN study contract was satisfied.
+Completed no-winner and no-passer outcomes are valid only after
+`NNStudyProgress.target_satisfied` is true and the final report cites internally
+complete artifact evidence.
 
 When a selected idea targets `centralized_mlp`, `decentralized_mlp`, or
 `gnn_policy`, use the repo-local
@@ -433,7 +494,6 @@ uv run inventory-lab discover-implement-candidate configs/discovery/baseline.yam
 
 uv run inventory-lab discover-run configs/discovery/baseline.yaml \
   --output artifacts/discovery/<run_id> \
-  --max-candidates 10 \
   --max-workers 1 \
   --resume
 
@@ -568,12 +628,18 @@ report generation.
 
 The unattended repair parent journals workflow state under
 `artifacts/discovery/repair_workflows/` and keeps that directory outside the
-run-directory wipe boundary. On success, its operator report includes git
+configured run-directory wipe boundary. On success, its operator report includes git
 provenance, artifact-backed candidate count, TS1 status, TS2 pass-through
-status, final report path, result classification, and redaction status. An
-unavailable one-candidate promotion-review selection is not a repairable command
-defect by itself; the parent proceeds to `discover-final-report` and lets the
-report classify no-winner or no-passer outcomes from persisted artifacts.
+status, final report path, result classification, and redaction status. The
+`run-single-loop` parent also writes a redacted durable journal and
+`artifacts/run_single_loop/repair_attempt_<n>.json` reports; each repair worker
+must write the report before long validation starts, update its
+heartbeat/deadline fields while validation runs, and record targeted
+reproduction or regression evidence. The parent owns the full clean workflow
+rerun and declares success only from a non-blocked final-report classification
+plus satisfied `NNStudyProgress` target evidence in `run_summary.json`, not from
+stdout or exit code alone. An unavailable one-candidate promotion-review selection is not a repairable command defect by itself; the parent proceeds to `discover-final-report`
+and lets the report classify no-winner or no-passer outcomes from persisted artifacts.
 
 Promotion review is a separate optional long-running validation target. It uses
 the production hidden promotion seed bundle from
@@ -586,7 +652,7 @@ promotion budgets to make this tier fast.
 ```bash
 uv run inventory-lab discover-run configs/discovery/baseline.yaml \
   --output artifacts/discovery/<run_id> \
-  --max-candidates 10 \
+  --candidate-budget 100 \
   --max-workers 1 \
   --gate held_out_promotion \
   --single-gate \
@@ -634,7 +700,7 @@ history:
 ```bash
 uv run inventory-lab discover-run configs/discovery/baseline.yaml \
   --output artifacts/discovery/<run_id> \
-  --max-candidates 10 \
+  --candidate-budget 100 \
   --max-workers 1
 ```
 

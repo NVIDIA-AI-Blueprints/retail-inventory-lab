@@ -25,9 +25,10 @@ from .candidate_workspace_contract import (
 )
 from .constants import (
     RUNTIME_NEUTRAL_CODING_PROFILE,
-    disallowed_mutation_surfaces,
     forbidden_mutation_surfaces,
     forbidden_requested_mutation_surfaces,
+    mutation_surface_contract_entries,
+    validate_mutation_surface_contract,
 )
 from .context_pack import assert_context_pack_redacted, validate_context_pack_hash
 from .evaluator import load_discovery_config, load_seed_bundle
@@ -109,6 +110,7 @@ def write_task_packet_for_selector_decision(
     baseline_pack_path: Path | None = None,
     created_at: str | None = None,
     coding_agent_profile: str | None = RUNTIME_NEUTRAL_CODING_PROFILE,
+    materialization_key: str | None = None,
 ) -> TaskPacketArtifactBundle:
     """Write one prompt and ``CodingTaskPacket`` for a selector decision."""
     context = _task_packet_build_context(
@@ -146,6 +148,7 @@ def write_task_packet_for_selector_decision(
         context_pack_budget_report=context.context_pack_budget_report,
         created_at=created_at,
         coding_agent_profile=coding_agent_profile,
+        materialization_key=materialization_key,
     )
     task_packet_path = context.store.write_json(
         Path("task_packets") / f"{task_packet.task_packet_id}.json",
@@ -211,6 +214,7 @@ def write_task_packet_for_existing_prompt(
     baseline_pack_path: Path | None = None,
     created_at: str | None = None,
     coding_agent_profile: str | None = RUNTIME_NEUTRAL_CODING_PROFILE,
+    materialization_key: str | None = None,
 ) -> tuple[CodingTaskPacket, Path]:
     """Write one task packet after the prompt artifact has been materialized."""
     if not prompt_id.strip() or not prompt_hash.strip():
@@ -240,6 +244,7 @@ def write_task_packet_for_existing_prompt(
         context_pack_budget_report=context.context_pack_budget_report,
         created_at=created_at,
         coding_agent_profile=coding_agent_profile,
+        materialization_key=materialization_key,
     )
     task_packet_path = context.store.write_json(
         Path("task_packets") / f"{task_packet.task_packet_id}.json",
@@ -263,22 +268,25 @@ def build_coding_task_packet(
     context_pack_budget_report: Mapping[str, Any] | None = None,
     created_at: str | None = None,
     coding_agent_profile: str | None = RUNTIME_NEUTRAL_CODING_PROFILE,
+    materialization_key: str | None = None,
 ) -> CodingTaskPacket:
     """Build one validated ``CodingTaskPacket`` from seed-redacted inputs."""
     if not ideas:
         raise ValueError("at least one selected idea is required")
+    normalized_materialization_key = _normalize_materialization_key(materialization_key)
     created = created_at or datetime.now(UTC).isoformat()
     baseline_pack_id = (
         baseline_pack.baseline_pack_id if baseline_pack is not None else "baseline_pack_pending"
     )
-    id_hash = stable_hash(
-        {
-            "prompt_id": prompt_id,
-            "idea_ids": [idea.idea_id for idea in ideas],
-            "selector_decision_id": selector_decision.selector_decision_id,
-            "baseline_pack_id": baseline_pack_id,
-        }
-    )
+    id_hash_payload: dict[str, Any] = {
+        "prompt_id": prompt_id,
+        "idea_ids": [idea.idea_id for idea in ideas],
+        "selector_decision_id": selector_decision.selector_decision_id,
+        "baseline_pack_id": baseline_pack_id,
+    }
+    if normalized_materialization_key is not None:
+        id_hash_payload["materialization_key"] = normalized_materialization_key
+    id_hash = stable_hash(id_hash_payload)
     task_packet_id = f"task_{id_hash[:12]}"
     api_contract = candidate_api_contract(discovery_config)
     constraints = governance_constraints(discovery_config)
@@ -297,6 +305,8 @@ def build_coding_task_packet(
             "artifact_output_dir": candidate_artifact_output_dir(task_packet_id),
         }
     )
+    if normalized_materialization_key is not None:
+        candidate_metadata["task_packet_materialization_key"] = normalized_materialization_key
     payload: dict[str, Any] = {
         "task_packet_id": task_packet_id,
         "created_at": created,
@@ -305,6 +315,9 @@ def build_coding_task_packet(
         "selector_decision_id": selector_decision.selector_decision_id,
         "baseline_pack_id": baseline_pack_id,
         "allowed_mutation_surface": list(discovery_config.candidate.mutation_scope),
+        "allowed_mutation_surface_contract": mutation_surface_contract_entries(
+            discovery_config.candidate.mutation_scope
+        ),
         "candidate_api_contract": api_contract,
         "candidate_metadata_template": candidate_metadata,
         "expected_outputs": _expected_outputs(task_packet_id),
@@ -330,6 +343,15 @@ def build_coding_task_packet(
         budget=discovery_config.context_budgets.get("task_packet", _DEFAULT_TASK_PACKET_BUDGET),
     )
     return CodingTaskPacket.model_validate(payload)
+
+
+def _normalize_materialization_key(value: str | None) -> str | None:
+    if value is None:
+        return None
+    normalized = value.strip()
+    if not normalized:
+        raise ValueError("task-packet materialization key must not be empty")
+    return normalized
 
 
 def _task_packet_build_context(
@@ -427,21 +449,16 @@ def _validate_candidate_local_boundary(
             f"discovery config allows simulator-semantic mutation surface(s): {config_forbidden}"
         )
     for idea in ideas:
-        idea_surfaces = tuple(idea.mutation_surface)
-        disallowed = disallowed_mutation_surfaces(
-            idea_surfaces,
-            allowed_mutation_surface=allowed,
-        )
-        if disallowed:
-            raise TaskPacketBoundaryError(
-                f"idea {idea.idea_id} uses disallowed mutation surface(s): {disallowed}"
+        idea_surfaces = tuple(idea.mutation_surface_contract or idea.mutation_surface)
+        try:
+            validate_mutation_surface_contract(
+                idea_surfaces,
+                allowed_mutation_surface=allowed,
             )
-        forbidden_idea_surfaces = forbidden_requested_mutation_surfaces(idea_surfaces)
-        if forbidden_idea_surfaces:
+        except ValueError as exc:
             raise TaskPacketBoundaryError(
-                f"idea {idea.idea_id} requests simulator-semantic mutation surface(s): "
-                f"{forbidden_idea_surfaces}"
-            )
+                f"idea {idea.idea_id} uses disallowed mutation surface(s): {exc}"
+            ) from exc
 
 
 def governance_constraints_stub() -> dict[str, Any]:

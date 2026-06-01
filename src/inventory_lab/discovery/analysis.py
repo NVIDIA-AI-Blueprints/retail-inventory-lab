@@ -35,6 +35,9 @@ from inventory_lab.discovery.constants import (
     FINAL_FINDINGS_REPORT_JSON,
     FINAL_FINDINGS_REPORT_MD,
     FINAL_REPORT_DIR,
+    FINAL_REPORT_MISSING_TS2_MANIFEST_CODE,
+    final_findings_report_json_relative_path,
+    final_findings_report_markdown_relative_path,
     ts2_pass_through_manifest_relative_path,
 )
 from inventory_lab.discovery.deep_agents_runner import DeepAgentsWorkflowExecutor
@@ -337,7 +340,7 @@ def generate_final_findings_report(
         blockers.append(
             _report_blocker(
                 "artifact_contract",
-                "missing_ts2_pass_through_manifest",
+                FINAL_REPORT_MISSING_TS2_MANIFEST_CODE,
                 "TS1-passing candidates require TS2 pass-through result or exclusion evidence.",
                 ts2_pass_through_manifest_relative_path(),
             )
@@ -454,6 +457,20 @@ def generate_final_findings_report(
         markdown_path=markdown_path,
         report=report,
     )
+
+
+def final_findings_report_artifact_contract() -> dict[str, str]:
+    """Return the public final findings report artifact path contract."""
+    return {
+        "report_dir": FINAL_REPORT_DIR,
+        "json_filename": FINAL_FINDINGS_REPORT_JSON,
+        "markdown_filename": FINAL_FINDINGS_REPORT_MD,
+        "json_relative_path": final_findings_report_json_relative_path(),
+        "markdown_relative_path": final_findings_report_markdown_relative_path(),
+        "ts2_manifest_relative_path": ts2_pass_through_manifest_relative_path(),
+        "missing_ts2_manifest_blocker": FINAL_REPORT_MISSING_TS2_MANIFEST_CODE,
+        "artifact_blocked_classification": "blocked_artifact_contract",
+    }
 
 
 def _load_runner_nodes_for_report(
@@ -1459,7 +1476,7 @@ def _report_blocker_field(category: str) -> str:
         "malformed_candidate_store": "candidate_store.json",
         "invalid_candidate_store_node": "candidate_store[]",
         "invalid_nn_study_progress": "NNStudyProgress",
-        "missing_ts2_pass_through_manifest": "ts2_stress/ts2_pass_through_manifest.json",
+        FINAL_REPORT_MISSING_TS2_MANIFEST_CODE: ts2_pass_through_manifest_relative_path(),
         "malformed_ts2_pass_through_manifest": "TS2PassThroughManifest",
         "redaction_audit_failed": "redaction_audit",
     }
@@ -1503,7 +1520,7 @@ def _report_blocker_hint(category: str, kind: str) -> str:
             "Regenerate candidate_store.json with valid RunnerNode entries."
         ),
         "invalid_nn_study_progress": "Repair candidate artifacts so NNStudyProgress can be built.",
-        "missing_ts2_pass_through_manifest": (
+        FINAL_REPORT_MISSING_TS2_MANIFEST_CODE: (
             "Run discover-ts2-pass-through or restore its manifest and result artifacts."
         ),
         "malformed_ts2_pass_through_manifest": (
@@ -2251,9 +2268,7 @@ def _merge_agent_analysis_results(
     traces = [trace for result in agent_results for trace in result.traces]
     output_artifact_ids = list(
         dict.fromkeys(
-            artifact_id
-            for result in agent_results
-            for artifact_id in result.output_artifact_ids
+            artifact_id for result in agent_results for artifact_id in result.output_artifact_ids
         )
     )
     return AgentWorkflowExecutionResult(
@@ -3563,6 +3578,7 @@ def _iter_string_values(value: Any) -> Iterable[str]:
 __all__ = [
     "DiscoveryAnalysisCandidateResult",
     "DiscoveryAnalysisResult",
+    "final_findings_report_artifact_contract",
     "generate_final_findings_report",
     "run_discover_analyze",
 ]

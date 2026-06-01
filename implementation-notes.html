@@ -29,6 +29,282 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-01 - Regression gate root-cause fixes</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the failures as owning-contract
+            drift rather than downstream test expectations: static scanning must
+            reject tensor-to-Python conversions in candidate hot paths, and every
+            shipped experiment must keep the reference tracking backends wired.
+          </li>
+          <li>
+            <strong>Changes:</strong> Split Python conversion call detection from
+            forbidden-call detection so <code>int(observation.sum())</code> and
+            nearby tensor-derived conversions are rejected, while scalar
+            conversions on Python object values remain allowed. Restored the
+            TS1 CPU diagnostic experiment to
+            <code>configs/tracking/mlflow.yaml</code> instead of inline-disabled
+            tracking.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The static-scan fix remains scoped to
+            direct Python conversion builtins and tensor-derived arguments. It
+            does not alter simulator, graph/config, demand, lead-time, reward,
+            cost, KPI, rollout, or seed semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted evaluator and tracking
+            regression tests cover the two reproduced failures; broader
+            validation evidence is recorded in the commit/PR workflow.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-01 - Repair workflow skills and runbook</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept the parent loop responsible for the
+            full clean <code>discover-workflow-once</code> rerun and final
+            artifact success audit. Repair workers now validate the failing
+            producer, validator, or contract with targeted reproductions and
+            regressions.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated the repair skills and operator
+            docs to require non-blocked final-report classification plus
+            satisfied persisted <code>NNStudyProgress</code> evidence before
+            declaring success. Added durable
+            <code>artifacts/run_single_loop/repair_attempt_&lt;n&gt;.json</code>
+            report guidance with heartbeat/deadline fields before long
+            validation starts.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Parent review still rejects broad
+            validator weakening, but allows narrow validator precision fixes
+            when they preserve simulator, seed, redaction, GPU, and
+            candidate-isolation boundaries and add both allowed-case and nearby
+            forbidden-case regressions. No simulator, graph/config, demand,
+            lead-time, reward, cost, KPI, rollout, or seed semantics changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Governance-doc tests and discovery-doc
+            checks cover the new repair report, artifact-backed success, repair
+            action, and validator precision wording.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-01 - Contract preflight precision</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Replaced decorator/source-token contract
+            sentinels with executable Typer command inspection and public
+            artifact-path probes for TS2 pass-through and final-report outputs.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added shared final-report path helpers,
+            public runner/analysis contract probes, visibility-specific
+            planning-artifact marker diagnostics, and regressions for harmless
+            CLI formatting, missing commands, candidate-visible path leaks,
+            maintainer metadata drift, hidden stress details, and credentials.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Maintainer-only metadata marker drift
+            still blocks the preflight when it violates the artifact contract,
+            but now routes to the metadata producer with
+            <code>delegate_repair</code> instead of a generic prompt/task-packet
+            blocker. No simulator, graph/config, demand, lead-time, reward,
+            cost, KPI, rollout, or seed semantics changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted contract-check regressions
+            and the offline JSON preflight passed after the change.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-01 - Run-dir preflight and no-resume isolation</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated stale run-directory planning
+            artifacts as a <code>clean_regenerate</code> repair route when
+            <code>discover-workflow-once --no-resume</code> is in effect, while
+            preserving source/config/environment diagnostics as blockers.
+          </li>
+          <li>
+            <strong>Changes:</strong> The workflow now preflights existing run
+            directories, journals the preflight JSON outside the run-dir cleanup
+            boundary, and removes only whitelisted generated discovery
+            artifacts before attempt work starts. Promotion-gate
+            <code>resume=False</code> runner calls retain the current candidate
+            pool but ignore old promotion-split scores.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Cleanup is scoped to known generated
+            artifact names instead of deleting arbitrary run-directory contents,
+            so operator notes and unknown files are preserved for review. No
+            simulator, graph/config, demand, lead-time, reward, cost, KPI,
+            rollout, or seed semantics changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added regressions for first-attempt
+            no-resume cleanup, run-dir preflight preservation, and stale
+            promotion-split score isolation.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-01 - Agentic candidate production loop</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept candidate production inside the
+            existing plan, implementation, trainable-checkpoint, and runner
+            commands. The workflow now uses persisted
+            <code>NNStudyProgress</code> after each runner pass as the only
+            loop-progress contract for the 10-NN target.
+          </li>
+          <li>
+            <strong>Changes:</strong> Clarified
+            <code>discover-plan-candidates --candidate-budget</code> as a
+            task-packet materialization count, added materialization keys for
+            multiple task packets, and made <code>discover-workflow-once</code>
+            re-enter candidate production until the artifact-backed target is
+            satisfied or a typed runner stop condition blocks progress.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The runner still refuses to synthesize
+            non-smoke neural candidates; completed NN progress is counted only
+            from evaluator-owned accepted agent/trainable artifacts. No
+            simulator, graph/config, demand, lead-time, reward, cost, KPI,
+            rollout, or seed semantics changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added fixture-backed regressions for
+            multi-packet planning, repeated workflow production slices, and
+            runner consumption of multiple accepted agent handoffs before any
+            template path.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-01 - Workflow budget and success contract</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated workflow
+            <code>--candidate-budget</code>/<code>--max-candidates</code> as a
+            total evaluated-candidate override for
+            <code>automation.candidate_budget</code>. The completed NN target
+            remains <code>workflow.target_nn_candidates</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added a workflow target-count summary
+            loaded from persisted <code>run_summary.json</code>
+            <code>NNStudyProgress</code>, and made workflow CLI success require
+            a non-blocked final report plus satisfied artifact-backed target
+            evidence.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The final report generator still
+            classifies persisted artifacts independently; the workflow CLI owns
+            the stricter process-exit contract for unattended loop success. No
+            simulator, graph/config, demand, lead-time, reward, cost, KPI,
+            rollout, or seed semantics changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added CLI and workflow regressions for
+            config-driven budget defaults, blocked classifications, missing
+            target evidence, and unsatisfied NN progress.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-01 - Structured mutation surface contract</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept legacy
+            <code>mutation_surface</code> labels for compatibility while adding
+            a structured <code>mutation_surface_contract</code> with
+            <code>owner</code>, <code>surface_key</code>,
+            <code>description</code>, and explicit
+            <code>mdp_semantic_change=false</code> entries. The shared owner
+            table lives in discovery constants and is consumed by Deep Agents
+            idea materialization, selector diversity accounting, combination
+            planning, and task-packet boundary checks.
+          </li>
+          <li>
+            <strong>Changes:</strong> Deep Agents idea proposals now accept
+            structured candidate-local policy/config descriptors and validate
+            them through the shared checker before any idea artifacts are
+            written. Structured and legacy surfaces both preserve hard
+            rejection for simulator transition, demand-process, graph topology,
+            reward, cost, KPI, rollout, seed, and evaluator-scoring requests.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Existing archived records can still be
+            loaded from legacy string labels, but newly written idea records,
+            idea indexes, and task packets include the structured contract.
+            This phase did not change simulator graph/config, demand,
+            lead-time, transition, reward, cost, KPI, rollout, seed, evaluator,
+            or candidate action semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added regressions for candidate-local
+            demand EMA and graph-aware policy descriptors, plus nearby
+            forbidden demand-process, graph-topology, simulator-transition,
+            reward, cost, KPI, evaluator-scoring, and explicit MDP semantic
+            change requests.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-01 - Contract repair routing schema</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept final-report
+            <code>classification_impact</code> semantics separate from repair
+            routing. Contract-check diagnostics now carry a typed
+            <code>repair_action</code>, and reports aggregate those values into
+            <code>next_action</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Source, config, and docs drift routes to
+            <code>delegate_repair</code>; generated run-directory artifact drift
+            routes to <code>clean_regenerate</code>; unavailable runtime
+            contracts route to <code>blocked_environment</code>; ambiguous
+            operator path issues route to <code>manual_review</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The shared diagnostic model gives
+            legacy artifacts a conservative manual-review default, while new
+            contract-check builders set precise actions. No simulator, seed,
+            demand, lead-time, reward, cost, KPI, rollout, graph/config, or
+            candidate policy semantics changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added focused regressions for
+            delegated config repair, clean regeneration for stale planning
+            artifacts, blocked environment routing, and manual-review run-dir
+            ambiguity.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-01 - Run-single-loop contract review update</h2>
         <ul>
           <li>

@@ -2092,6 +2092,13 @@ def _diversity_coverage(
 ) -> dict[str, Any]:
     return {
         "idea_tags": dict(Counter(idea.novelty_diversity_tag for idea in selected_ideas)),
+        "mutation_surface_owners": dict(
+            Counter(
+                surface.owner
+                for idea in selected_ideas
+                for surface in idea.mutation_surface_contract
+            )
+        ),
         "candidate_niches": dict(
             Counter(
                 candidate.diversity_niche or candidate.representation for candidate in candidates

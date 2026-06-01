@@ -408,9 +408,9 @@ def test_discover_analyze_model_executor_materializes_report_from_model_text(
         "read_redacted_artifacts",
         "write_analysis_report",
     ]
-    assert {
-        trace.telemetry["execution_mode"] for trace in result.agent_result.traces[1:]
-    } == {"model_materialized"}
+    assert {trace.telemetry["execution_mode"] for trace in result.agent_result.traces[1:]} == {
+        "model_materialized"
+    }
     expected_outputs = {
         f"analysis/{candidate_id}/analysis_report.json",
         f"analysis/{candidate_id}/report.md",

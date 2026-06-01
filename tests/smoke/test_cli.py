@@ -32,6 +32,26 @@ DISCOVERY_YAML = CONFIGS_DIR / "discovery" / "baseline.yaml"
 runner = CliRunner()
 
 
+def _workflow_target_summary(
+    *,
+    completed: int = 10,
+    target: int = 10,
+    artifact_backed: bool = True,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        source_path=Path("artifacts/discovery/ts1_run/run_summary.json"),
+        artifact_backed=artifact_backed,
+        target_nn_candidates=target,
+        completed_nn_candidates=completed,
+        attempted_nn_candidates=completed,
+        failed_attempt_count=0,
+        remaining_nn_candidates=max(0, target - completed),
+        non_counting_candidates=0,
+        target_nn_candidates_satisfied=artifact_backed and completed >= target,
+        error=None if artifact_backed else "fixture missing NNStudyProgress",
+    )
+
+
 # ---------------------------------------------------------------------------
 # CLI help / structure
 # ---------------------------------------------------------------------------
@@ -287,10 +307,14 @@ class TestCLIHelp:
 
     def test_discover_workflow_once_help(self) -> None:
         result = runner.invoke(app, ["discover-workflow-once", "--help"])
+        help_text = " ".join(result.stdout.lower().split())
         assert result.exit_code == 0
-        assert "max-candidates" in result.stdout.lower()
-        assert "contract-check-output" in result.stdout.lower()
-        assert "skip-docs-check" in result.stdout.lower()
+        assert "candidate-budget" in help_text
+        assert "max-candidates" in help_text
+        assert "total evaluated candidates" in help_text
+        assert "completed ts1 neural-network candidate target" not in help_text
+        assert "contract-check-output" in help_text
+        assert "skip-docs-check" in help_text
 
     def test_discover_until_winner_help(self) -> None:
         result = runner.invoke(app, ["discover-until-winner", "--help"])
@@ -306,6 +330,7 @@ class TestCLIHelp:
             winner_found=False,
             winner_candidate_ids=[],
             steps=[],
+            target_count_summary=_workflow_target_summary(),
         )
         with patch(
             "inventory_lab.run.run_discovery_workflow_once",
@@ -341,6 +366,106 @@ class TestCLIHelp:
         assert mock_run.call_args.kwargs["resume"] is False
         assert "No candidate beat" in result.stdout
 
+    def test_discover_workflow_once_uses_config_candidate_budget_by_default(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        workflow_result = SimpleNamespace(
+            final_report_path=tmp_path / "run" / "final_report" / "final_findings_report.json",
+            markdown_report_path=tmp_path / "run" / "final_report" / "final_findings_report.md",
+            classification="completed_no_winner",
+            winner_found=False,
+            winner_candidate_ids=[],
+            steps=[],
+            target_count_summary=_workflow_target_summary(),
+        )
+        with patch(
+            "inventory_lab.run.run_discovery_workflow_once",
+            return_value=workflow_result,
+        ) as mock_run:
+            result = runner.invoke(
+                app,
+                [
+                    "discover-workflow-once",
+                    str(DISCOVERY_YAML),
+                    "--output",
+                    str(tmp_path / "run"),
+                    "--skip-docs-check",
+                ],
+            )
+
+        assert result.exit_code == 0
+        assert mock_run.call_args.kwargs["max_candidates"] is None
+
+    @pytest.mark.parametrize(
+        "classification",
+        ["blocked_environment", "blocked_artifact_contract"],
+    )
+    def test_discover_workflow_once_exits_nonzero_for_blocked_final_report(
+        self,
+        tmp_path: Path,
+        classification: str,
+    ) -> None:
+        workflow_result = SimpleNamespace(
+            final_report_path=tmp_path / "run" / "final_report" / "final_findings_report.json",
+            markdown_report_path=tmp_path / "run" / "final_report" / "final_findings_report.md",
+            classification=classification,
+            winner_found=False,
+            winner_candidate_ids=[],
+            steps=[],
+            target_count_summary=_workflow_target_summary(),
+        )
+        with patch(
+            "inventory_lab.run.run_discovery_workflow_once",
+            return_value=workflow_result,
+        ):
+            result = runner.invoke(
+                app,
+                [
+                    "discover-workflow-once",
+                    str(DISCOVERY_YAML),
+                    "--output",
+                    str(tmp_path / "run"),
+                    "--skip-docs-check",
+                ],
+            )
+
+        assert result.exit_code == 1
+        assert "success contract unsatisfied" in result.stdout.lower()
+        assert classification in result.stdout
+
+    def test_discover_workflow_once_exits_nonzero_when_nn_target_unsatisfied(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        workflow_result = SimpleNamespace(
+            final_report_path=tmp_path / "run" / "final_report" / "final_findings_report.json",
+            markdown_report_path=tmp_path / "run" / "final_report" / "final_findings_report.md",
+            classification="completed_no_winner",
+            winner_found=False,
+            winner_candidate_ids=[],
+            steps=[],
+            target_count_summary=_workflow_target_summary(completed=9),
+        )
+        with patch(
+            "inventory_lab.run.run_discovery_workflow_once",
+            return_value=workflow_result,
+        ):
+            result = runner.invoke(
+                app,
+                [
+                    "discover-workflow-once",
+                    str(DISCOVERY_YAML),
+                    "--output",
+                    str(tmp_path / "run"),
+                    "--skip-docs-check",
+                ],
+            )
+
+        assert result.exit_code == 1
+        assert "9/10 completed" in result.stdout
+        assert "success contract unsatisfied" in result.stdout.lower()
+
     def test_discover_until_winner_returns_nonzero_when_bounded_without_winner(
         self,
         tmp_path: Path,
@@ -361,6 +486,7 @@ class TestCLIHelp:
                     winner_found=False,
                     winner_candidate_ids=[],
                     steps=[],
+                    target_count_summary=_workflow_target_summary(),
                 )
             ],
             winner_candidate_ids=[],

@@ -2,14 +2,13 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 0 - Contract Repair Routing Schema
+**Current Phase:** None - all phases complete
 
-**Status:** pending
+**Status:** complete
 
-**Next Phase:** Phase 1 - Structured Mutation Surface Contract
+**Next Phase:** None
 
-**Approval Gate:** User has approved this generated phased plan only when they
-ask to run `/implement-whole-plan`.
+**Approval Gate:** No further roadmap phase.
 
 ## Required Reads For Every Phase
 
@@ -31,7 +30,7 @@ ask to run `/implement-whole-plan`.
 without weakening final-report classification, simulator, seed, redaction, GPU,
 or candidate-isolation gates.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -47,6 +46,8 @@ or candidate-isolation gates.
 - `src/inventory_lab/discovery/models.py`
 - `src/inventory_lab/discovery/contract_check.py`
 - `src/inventory_lab/discovery/analysis.py`
+- `src/inventory_lab/config/discovery.py`
+- `configs/discovery/seeds/`
 - `docs/algorithmic-discovery/discovery-subsystem.md`
 - `docs/discovery_operations.md`
 - `.cursor/skills/terminal-error-fix/SKILL.md`
@@ -98,7 +99,7 @@ uv run python -m ruff check src/inventory_lab/discovery/models.py src/inventory_
 structured candidate-local mutation contract that still rejects simulator
 semantic changes fail-closed.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -173,7 +174,7 @@ uv run python -m ruff check src/inventory_lab/discovery/constants.py src/invento
 budget from the 10-NN artifact target and report success from artifacts rather
 than exit code alone.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -251,7 +252,7 @@ uv run python -m ruff check src/inventory_lab/cli.py src/inventory_lab/run.py sr
 agent/trainable candidate artifacts to satisfy the 10-NN target, without using
 smoke templates as NN discovery substitutes.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -281,6 +282,7 @@ smoke templates as NN discovery substitutes.
 
 - `PLAN.md`
 - `implementation-notes.html`
+- `src/inventory_lab/cli.py`
 - `src/inventory_lab/discovery/workflow.py`
 - `src/inventory_lab/discovery/planning.py`
 - `src/inventory_lab/discovery/implementation.py`
@@ -333,7 +335,7 @@ uv run python -m ruff check src/inventory_lab/discovery/workflow.py src/inventor
 artifacts and prevent stale run-dir or promotion evidence from being consumed
 silently.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -353,6 +355,7 @@ silently.
 - `src/inventory_lab/discovery/analysis.py`
 - `.cursor/skills/run-single-loop/SKILL.md`
 - `docs/discovery_operations.md`
+- `tests/regression/test_agent_governance_docs.py`
 - `tests/regression/test_discovery_workflow.py`
 - `tests/regression/test_discovery_contract_check.py`
 - `tests/regression/test_discovery_runner.py`
@@ -367,6 +370,7 @@ silently.
 - `src/inventory_lab/discovery/analysis.py`
 - `.cursor/skills/run-single-loop/SKILL.md`
 - `docs/discovery_operations.md`
+- `tests/regression/test_agent_governance_docs.py`
 - `tests/regression/test_discovery_workflow.py`
 - `tests/regression/test_discovery_contract_check.py`
 - `tests/regression/test_discovery_runner.py`
@@ -404,7 +408,7 @@ uv run python -m ruff check src/inventory_lab/discovery/workflow.py src/inventor
 source-text and raw-artifact scans with visibility-aware, API-backed contract
 checks where possible.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -478,7 +482,7 @@ uv run python -m ruff check src/inventory_lab/discovery/contract_check.py src/in
 **Goal:** Align unattended repair-loop skills and operator docs with the
 artifact-backed workflow contract implemented in earlier phases.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
