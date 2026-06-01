@@ -29,6 +29,37 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-01 - Format validation parity</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treat Ruff formatter drift as a repair
+            loop repo-gate failure instead of leaving it for phase closeout.
+            Repair workers now run the formatter check alongside collection and
+            lint gates.
+          </li>
+          <li>
+            <strong>Changes:</strong> Applied <code>ruff format</code> to the
+            existing contract-check drift, added
+            <code>ruff format --check</code> to
+            <code>terminal-error-fix</code> repo gates, and documented
+            in-loop format-check handling in <code>run-single-loop</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This phase changes formatting and
+            workflow documentation only. It does not alter simulator,
+            graph/config, demand, lead-time, reward, cost, KPI, rollout,
+            evaluator, candidate, or seed semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Phase validation covers the formatter
+            check, targeted contract-check lint, discovery doc hygiene, and the
+            governance-doc regression that pins the updated gate list.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-01 - README contract surface decoupling</h2>
         <ul>
           <li>

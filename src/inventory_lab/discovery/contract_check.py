@@ -246,6 +246,7 @@ _TASK_PACKET_SURFACE = _PlanningArtifactSurface(
     source_shape_is_hard_error=True,
 )
 
+
 def run_discovery_contract_check(
     discovery_config_path: Path,
     *,
@@ -292,8 +293,7 @@ def run_discovery_contract_check(
 
     _check_static_source_contracts(
         cli_path=cli_path or root / "src" / "inventory_lab" / "cli.py",
-        workflow_path=workflow_path
-        or root / "src" / "inventory_lab" / "discovery" / "workflow.py",
+        workflow_path=workflow_path or root / "src" / "inventory_lab" / "discovery" / "workflow.py",
         runner_path=runner_path or root / "src" / "inventory_lab" / "discovery" / "runner.py",
         analysis_path=analysis_path or root / "src" / "inventory_lab" / "discovery" / "analysis.py",
         diagnostics=diagnostics,
@@ -515,9 +515,7 @@ def _check_raw_discovery_config(
     diagnostics: list[ContractCheckDiagnostic],
 ) -> None:
     workflow = raw.get("workflow")
-    if workflow is None or (
-        isinstance(workflow, dict) and "target_nn_candidates" not in workflow
-    ):
+    if workflow is None or (isinstance(workflow, dict) and "target_nn_candidates" not in workflow):
         return
     target_nn_candidates = (
         workflow.get("target_nn_candidates") if isinstance(workflow, dict) else None
@@ -1589,10 +1587,7 @@ def _check_workflow_success_behavior(
     checks = (
         (blocker(_Result()) is None and exit_code(_Result()) == 0),
         (blocker(_BlockedResult()) is not None and exit_code(_BlockedResult()) == 1),
-        (
-            blocker(_UnsatisfiedResult()) is not None
-            and exit_code(_UnsatisfiedResult()) == 1
-        ),
+        (blocker(_UnsatisfiedResult()) is not None and exit_code(_UnsatisfiedResult()) == 1),
     )
     if not all(checks):
         diagnostics.append(
@@ -1705,8 +1700,7 @@ def _check_nn_study_progress_public_contract(
                 owning_contract=_NN_STUDY_PROGRESS_CONTRACT,
                 path_or_command="nn_study_progress_artifact_contract",
                 hint=(
-                    "Repair the NNStudyProgress contract probe; "
-                    f"error type: {type(exc).__name__}."
+                    f"Repair the NNStudyProgress contract probe; error type: {type(exc).__name__}."
                 ),
             )
         )
@@ -2609,7 +2603,7 @@ def _check_task_packet_artifact(
         task_packet,
         task_packet_path=task_packet_path,
         diagnostics=diagnostics,
-        )
+    )
 
 
 def _task_packet_requests_simulator_semantic_mutation(payload: object) -> bool:
@@ -2965,9 +2959,7 @@ def _aggregate_next_action(
     diagnostics: Sequence[ContractCheckDiagnostic],
 ) -> ContractRepairAction:
     hard_diagnostics = [
-        diagnostic
-        for diagnostic in diagnostics
-        if diagnostic.severity in {"error", "fatal"}
+        diagnostic for diagnostic in diagnostics if diagnostic.severity in {"error", "fatal"}
     ]
     if not hard_diagnostics:
         return "continue"

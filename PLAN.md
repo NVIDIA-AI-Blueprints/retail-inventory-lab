@@ -2,11 +2,11 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 3 - Format Validation Parity
+**Current Phase:** Phase 4 - Repair Report JSON-First Contract
 
 **Status:** pending
 
-**Next Phase:** Phase 4 - Repair Report JSON-First Contract
+**Next Phase:** Phase 5 - Agent Governance Repair Gate Parity
 
 **Approval Gate:** Approved for the parent `/implement-whole-plan` coordinator;
 phase workers must wait for an explicit assigned phase before implementation.
@@ -306,7 +306,7 @@ uv run python -m ruff check src/inventory_lab/discovery/contract_check.py src/in
 **Goal:** Align the repair loop with review/closeout formatting gates so format
 drift is detected and self-healed in-loop instead of blocking later validation.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

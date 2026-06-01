@@ -442,6 +442,7 @@ Step 5:
 ```
 uv run python -m pytest --collect-only -q
 uv run python -m ruff check src/ tests/
+uv run python -m ruff format --check src/ tests/
 ```
 
 Plus targeted tests for whatever surface the fix touched (discovery,
@@ -460,9 +461,10 @@ local verification is:
 2. The regression or deterministic probe that proves the repaired producer,
    validator, or contract. Validator precision fixes must include both an
    allowed-case regression and a nearby forbidden-case regression.
-3. `uv run python -m pytest --collect-only -q` and
-   `uv run python -m ruff check src/ tests/` when feasible, plus narrower
-   targeted gates for touched surfaces.
+3. `uv run python -m pytest --collect-only -q`,
+   `uv run python -m ruff check src/ tests/`, and
+   `uv run python -m ruff format --check src/ tests/` when feasible, plus
+   narrower targeted gates for touched surfaces.
 
 Update `repair_report_path` before starting any validation that may outlive a
 normal interaction deadline. Include a heartbeat timestamp, command currently

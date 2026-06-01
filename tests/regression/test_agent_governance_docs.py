@@ -12,6 +12,7 @@ TARGETED_WORKFLOW_VALIDATION_COMMAND = (
     "tests/regression/test_discovery_candidate_harness.py::"
     "test_deep_agents_neural_candidate_reaches_runtime_hot_path_gate -q"
 )
+FORMAT_CHECK_COMMAND = "uv run python -m ruff format --check src/ tests/"
 REPAIR_ATTEMPT_REPORT_TOKEN = "artifacts/run_single_loop/repair_attempt_<n>.json"
 
 
@@ -322,6 +323,21 @@ def test_discovery_repair_skills_share_structured_failure_context_contract() -> 
     assert "do not scan Cursor terminals" in fix_skill
     assert "ROOT_CAUSE:" in fix_skill
     assert "GIT_ACTIONS: none" in fix_skill
+
+
+def test_discovery_repair_worker_repo_gates_include_format_check() -> None:
+    run_skill = _text(WORKFLOW_SKILLS["run-single-loop"])
+    fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
+
+    for command in (
+        "uv run python -m pytest --collect-only -q",
+        "uv run python -m ruff check src/ tests/",
+        FORMAT_CHECK_COMMAND,
+    ):
+        assert command in fix_skill
+
+    assert FORMAT_CHECK_COMMAND in run_skill
+    assert "format-check failures\n   are in-loop repairable repo-gate failures" in run_skill
 
 
 def test_discovery_repair_context_exposes_redacted_phase4_evidence() -> None:

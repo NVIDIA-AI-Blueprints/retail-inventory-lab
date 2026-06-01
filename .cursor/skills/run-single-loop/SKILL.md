@@ -241,7 +241,10 @@ BLOCKERS:
 After the repair sub-agent returns:
 
 1. Run `git status --short`, `git diff --name-only`, `git diff --stat`, and
-   `git diff --check`.
+   `git diff --check`. When the failure class, changed files, or worker
+   validation includes formatting or repo-gate drift, also run
+   `uv run python -m ruff format --check src/ tests/`; format-check failures
+   are in-loop repairable repo-gate failures, not closeout-only blockers.
 2. Confirm the changed files match the reported `FILES_CHANGED` and are tied to
    the failing command's root cause.
 3. Confirm no protected initial dirty file was modified unless the repair

@@ -561,14 +561,10 @@ def test_runtime_hot_path_budget_field_missing_produces_diagnostic(tmp_path: Pat
     report = run_discovery_contract_check(config_path)
 
     budget_diagnostic = next(
-        item
-        for item in report.diagnostics
-        if item.code == "RUNTIME_HOT_PATH_BUDGET_FIELD_MISSING"
+        item for item in report.diagnostics if item.code == "RUNTIME_HOT_PATH_BUDGET_FIELD_MISSING"
     )
     contract_diagnostic_item = next(
-        item
-        for item in report.diagnostics
-        if item.code == "RUNTIME_HOT_PATH_CONTRACT_INVALID"
+        item for item in report.diagnostics if item.code == "RUNTIME_HOT_PATH_CONTRACT_INVALID"
     )
     assert budget_diagnostic.classification_impact == "blocked_artifact_contract"
     assert contract_diagnostic_item.classification_impact == "blocked_artifact_contract"
