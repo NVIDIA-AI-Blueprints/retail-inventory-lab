@@ -110,6 +110,7 @@ def write_task_packet_for_selector_decision(
     baseline_pack_path: Path | None = None,
     created_at: str | None = None,
     coding_agent_profile: str | None = RUNTIME_NEUTRAL_CODING_PROFILE,
+    materialization_key: str | None = None,
 ) -> TaskPacketArtifactBundle:
     """Write one prompt and ``CodingTaskPacket`` for a selector decision."""
     context = _task_packet_build_context(
@@ -147,6 +148,7 @@ def write_task_packet_for_selector_decision(
         context_pack_budget_report=context.context_pack_budget_report,
         created_at=created_at,
         coding_agent_profile=coding_agent_profile,
+        materialization_key=materialization_key,
     )
     task_packet_path = context.store.write_json(
         Path("task_packets") / f"{task_packet.task_packet_id}.json",
@@ -212,6 +214,7 @@ def write_task_packet_for_existing_prompt(
     baseline_pack_path: Path | None = None,
     created_at: str | None = None,
     coding_agent_profile: str | None = RUNTIME_NEUTRAL_CODING_PROFILE,
+    materialization_key: str | None = None,
 ) -> tuple[CodingTaskPacket, Path]:
     """Write one task packet after the prompt artifact has been materialized."""
     if not prompt_id.strip() or not prompt_hash.strip():
@@ -241,6 +244,7 @@ def write_task_packet_for_existing_prompt(
         context_pack_budget_report=context.context_pack_budget_report,
         created_at=created_at,
         coding_agent_profile=coding_agent_profile,
+        materialization_key=materialization_key,
     )
     task_packet_path = context.store.write_json(
         Path("task_packets") / f"{task_packet.task_packet_id}.json",
@@ -264,22 +268,25 @@ def build_coding_task_packet(
     context_pack_budget_report: Mapping[str, Any] | None = None,
     created_at: str | None = None,
     coding_agent_profile: str | None = RUNTIME_NEUTRAL_CODING_PROFILE,
+    materialization_key: str | None = None,
 ) -> CodingTaskPacket:
     """Build one validated ``CodingTaskPacket`` from seed-redacted inputs."""
     if not ideas:
         raise ValueError("at least one selected idea is required")
+    normalized_materialization_key = _normalize_materialization_key(materialization_key)
     created = created_at or datetime.now(UTC).isoformat()
     baseline_pack_id = (
         baseline_pack.baseline_pack_id if baseline_pack is not None else "baseline_pack_pending"
     )
-    id_hash = stable_hash(
-        {
-            "prompt_id": prompt_id,
-            "idea_ids": [idea.idea_id for idea in ideas],
-            "selector_decision_id": selector_decision.selector_decision_id,
-            "baseline_pack_id": baseline_pack_id,
-        }
-    )
+    id_hash_payload: dict[str, Any] = {
+        "prompt_id": prompt_id,
+        "idea_ids": [idea.idea_id for idea in ideas],
+        "selector_decision_id": selector_decision.selector_decision_id,
+        "baseline_pack_id": baseline_pack_id,
+    }
+    if normalized_materialization_key is not None:
+        id_hash_payload["materialization_key"] = normalized_materialization_key
+    id_hash = stable_hash(id_hash_payload)
     task_packet_id = f"task_{id_hash[:12]}"
     api_contract = candidate_api_contract(discovery_config)
     constraints = governance_constraints(discovery_config)
@@ -298,6 +305,8 @@ def build_coding_task_packet(
             "artifact_output_dir": candidate_artifact_output_dir(task_packet_id),
         }
     )
+    if normalized_materialization_key is not None:
+        candidate_metadata["task_packet_materialization_key"] = normalized_materialization_key
     payload: dict[str, Any] = {
         "task_packet_id": task_packet_id,
         "created_at": created,
@@ -334,6 +343,15 @@ def build_coding_task_packet(
         budget=discovery_config.context_budgets.get("task_packet", _DEFAULT_TASK_PACKET_BUDGET),
     )
     return CodingTaskPacket.model_validate(payload)
+
+
+def _normalize_materialization_key(value: str | None) -> str | None:
+    if value is None:
+        return None
+    normalized = value.strip()
+    if not normalized:
+        raise ValueError("task-packet materialization key must not be empty")
+    return normalized
 
 
 def _task_packet_build_context(

@@ -301,8 +301,9 @@ class DeepAgentsTaskPacketInput(DeepAgentsPromptArtifactInput):
     prompt_hash: str | None = None
     created_at: str | None = None
     coding_agent_profile: str | None = None
+    materialization_key: str | None = None
 
-    @field_validator("prompt_id", "prompt_hash")
+    @field_validator("prompt_id", "prompt_hash", "materialization_key")
     @classmethod
     def prompt_fields_not_empty(cls, value: str | None) -> str | None:
         if value is not None and not value.strip():
@@ -828,6 +829,7 @@ def write_deep_agents_task_packet(
         baseline_pack_path=_optional_run_path(request.baseline_pack, context.run_dir),
         created_at=request.created_at,
         coding_agent_profile=request.coding_agent_profile,
+        materialization_key=request.materialization_key,
     )
     output_artifact_ids = _declared_or_default_output_ids(
         request.output_artifact_ids,

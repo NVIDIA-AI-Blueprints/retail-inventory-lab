@@ -2,15 +2,15 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 3 - Agentic Candidate Production Loop
+**Current Phase:** Phase 4 - Run-Dir Preflight And No-Resume Isolation
 
 **Status:** pending
 
-**Next Phase:** Phase 4 - Run-Dir Preflight And No-Resume Isolation
+**Next Phase:** Phase 5 - Contract Preflight Precision
 
-**Approval Gate:** Waiting for explicit Phase 3 approval or parent
-`/implement-whole-plan` coordinator assignment. Do not start Phase 3 from Phase
-2 closeout.
+**Approval Gate:** Waiting for explicit Phase 4 approval or parent
+`/implement-whole-plan` coordinator assignment. Do not start Phase 4 from Phase
+3 closeout.
 
 ## Required Reads For Every Phase
 
@@ -254,7 +254,7 @@ uv run python -m ruff check src/inventory_lab/cli.py src/inventory_lab/run.py sr
 agent/trainable candidate artifacts to satisfy the 10-NN target, without using
 smoke templates as NN discovery substitutes.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -284,6 +284,7 @@ smoke templates as NN discovery substitutes.
 
 - `PLAN.md`
 - `implementation-notes.html`
+- `src/inventory_lab/cli.py`
 - `src/inventory_lab/discovery/workflow.py`
 - `src/inventory_lab/discovery/planning.py`
 - `src/inventory_lab/discovery/implementation.py`

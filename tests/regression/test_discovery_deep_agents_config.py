@@ -800,6 +800,70 @@ def test_model_plan_executor_invokes_deep_agents_graph_for_planning_tools(
     )
 
 
+def test_model_plan_executor_materializes_multiple_task_packets(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir = tmp_path / "deep_agents_model_multi_plan_run"
+    baseline_path = _write_baseline_pack(run_dir)
+    ideas, _decision = _write_ideas_and_selector(run_dir)
+    for selector_path in (run_dir / "selector").glob("selector_*.json"):
+        selector_path.unlink()
+    monkeypatch.setenv("inf_key", "unit-test-inf-key")
+
+    def _fake_build_deep_agent_graph(**_kwargs: object) -> object:
+        class _FakeGraph:
+            def invoke(self, payload: dict[str, object]) -> dict[str, object]:
+                packet = _workflow_packet(payload)
+                assert packet["workflow_input"]["candidate_budget"] == 2
+                assert packet["workflow_input"]["task_packet_materialization_count"] == 2
+                return {
+                    "messages": [],
+                    "thread_id": "plan-thread",
+                    "run_id": "plan-run",
+                }
+
+        return _FakeGraph()
+
+    monkeypatch.setattr(
+        deep_agents_runner,
+        "build_deep_agent_graph",
+        _fake_build_deep_agent_graph,
+    )
+
+    result = run_discover_plan_candidates(
+        config,
+        run_dir=run_dir,
+        idea_ids=[idea.idea_id for idea in ideas],
+        idea_budget=2,
+        candidate_budget=2,
+        combine=True,
+        baseline_pack=baseline_path,
+    )
+
+    assert [trace.tool_name for trace in result.agent_result.traces] == [
+        "create_deep_agent",
+        "read_redacted_artifacts",
+        "select_hypotheses",
+        "write_prompt_artifact",
+        "write_task_packet",
+        "select_hypotheses",
+        "write_prompt_artifact",
+        "write_task_packet",
+    ]
+    assert len(result.task_packet_bundles) == 2
+    packet_ids = [bundle.task_packet.task_packet_id for bundle in result.task_packet_bundles]
+    assert len(set(packet_ids)) == 2
+    assert [
+        bundle.task_packet.candidate_metadata_template.get("task_packet_materialization_key")
+        for bundle in result.task_packet_bundles
+    ] == [
+        "task_packet_materialization_0001_of_0002",
+        "task_packet_materialization_0002_of_0002",
+    ]
+
+
 def test_model_plan_packet_keeps_step_kinds_out_of_tool_input_artifacts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

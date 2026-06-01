@@ -66,13 +66,18 @@ It executes the same sequence that used to be hand-driven from the README:
    for `builtin:no_order`
 4. `discover-baseline --gate ts1_search_ranking`
 5. `discover-suggest`
-6. non-interactive `discover-plan-candidates` using the first active idea unless
-   explicit `--idea-id` values are supplied
-7. `discover-implement-candidate --gate ts1_search_ranking`
+6. a bounded candidate-production loop: non-interactive
+   `discover-plan-candidates` using the first active idea unless explicit
+   `--idea-id` values are supplied; in this step `--candidate-budget` is the
+   number of task packets to materialize for implementation handoff
+7. `discover-implement-candidate --gate ts1_search_ranking` for every
+   materialized task packet in the current planning slice
 8. `discover-trainable-checkpoint` with the compute-aware trainable stage
 9. `discover-run --max-workers 1 --resume`, using the config
    `automation.candidate_budget` unless an explicit total evaluated-candidate
-   budget is supplied
+   budget is supplied; the workflow re-enters steps 6-9 until persisted
+   `NNStudyProgress` satisfies `workflow.target_nn_candidates` or a typed
+   runner budget, environment, or artifact blocker stops progress
 10. `discover-analyze --all-evaluated`
 11. `discover-ts2-pass-through`
 12. optional `discover-run --gate held_out_promotion --single-gate --resume`,
@@ -87,9 +92,10 @@ selects the explicit `ts1_trainable_cpu_diagnostic_experiment.yaml` and
 `trainable.ts1_ranking_training_cpu_diagnostic` profile so a CPU diagnostic run
 still invokes the real TS1 PPO trainer and checkpoint loader without using the
 production multi-GPU batch shape.
-The workflow `--candidate-budget`/`--max-candidates` option is a runner budget
-for total evaluated candidates and defaults to `automation.candidate_budget`
-from the discovery config. It is not the 10-NN target; that target is
+The workflow `--candidate-budget` option controls task-packet materialization
+per planning slice. The runner `--max-candidates` option remains the total
+evaluated-candidate budget and defaults to `automation.candidate_budget` from
+the discovery config. Neither option is the 10-NN target; that target is
 `workflow.target_nn_candidates` and is accepted only from persisted
 `NNStudyProgress` in `run_summary.json`. `discover-workflow-once` exits
 non-zero when the final report classification is `blocked_environment` or
@@ -414,12 +420,14 @@ Do not feed `baseline_smoke` packs into TS1 planning; generate the baseline
 pack with `--gate ts1_search_ranking`.
 
 The artifact resolver distinguishes the 10 completed NN candidates from smoke
-probes, built-ins, failed candidate-harness attempts, failed manifest preparations, and
-untrained placeholders. `--candidate-budget`/`--max-candidates` is only a total
-evaluated-candidate runner budget knob; it is not itself proof that the 10-NN
-study contract was satisfied. Completed no-winner and no-passer outcomes are
-valid only after `NNStudyProgress.target_satisfied` is true and the final report
-cites internally complete artifact evidence.
+probes, built-ins, runner-generated smoke templates, failed candidate-harness
+attempts, failed manifest preparations, and untrained placeholders.
+`discover-plan-candidates --candidate-budget` materializes task packets only;
+`discover-run --max-candidates` is the total evaluated-candidate runner budget.
+Neither value is itself proof that the 10-NN study contract was satisfied.
+Completed no-winner and no-passer outcomes are valid only after
+`NNStudyProgress.target_satisfied` is true and the final report cites internally
+complete artifact evidence.
 
 When a selected idea targets `centralized_mlp`, `decentralized_mlp`, or
 `gnn_policy`, use the repo-local

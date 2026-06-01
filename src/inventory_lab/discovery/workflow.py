@@ -33,6 +33,17 @@ DEFAULT_SUGGEST_WORKFLOW_CONFIG = Path("configs/discovery/deep_agents/suggest.ya
 DEFAULT_PLAN_WORKFLOW_CONFIG = Path("configs/discovery/deep_agents/plan_candidates.yaml")
 DEFAULT_ANALYZE_WORKFLOW_CONFIG = Path("configs/discovery/deep_agents/analyze.yaml")
 DEFAULT_PROMOTE_WORKFLOW_CONFIG = Path("configs/discovery/deep_agents/promote.yaml")
+NN_PRODUCTION_TERMINAL_STOP_REASONS = {
+    "target_nn_candidates_satisfied",
+    "target_nn_candidates_scheduled",
+    "candidate_budget_reached",
+    "gate_candidate_pool_exhausted",
+    "wall_clock_budget_reached",
+    "gpu_hour_budget_reached",
+    "max_failure_rate_exceeded",
+    "max_repeated_failures_exceeded",
+    "max_no_improvement_batches_exceeded",
+}
 
 WorkflowStepStatus = Literal["passed", "skipped"]
 UntilWinnerStatus = Literal["winner_found", "max_attempts_exhausted"]
@@ -153,6 +164,8 @@ def run_discovery_workflow_once(
     artifacts before callers treat the workflow as successful.
     """
 
+    if idea_budget <= 0 or candidate_budget <= 0:
+        raise ValueError("idea_budget and candidate_budget must be positive")
     run_dir = Path(output)
     steps: list[DiscoveryWorkflowStepResult] = []
     root = Path.cwd() if repo_root is None else Path(repo_root)
@@ -239,57 +252,23 @@ def run_discovery_workflow_once(
         ),
     )
     selected_idea_ids = list(idea_ids or _first_active_idea_id(run_dir))
-    plan_result = _run_required_step(
-        steps,
-        "plan_candidates",
-        lambda: run_discover_plan_candidates(
-            discovery_yaml,
-            run_dir=run_dir,
-            idea_ids=selected_idea_ids,
-            idea_budget=idea_budget,
-            candidate_budget=candidate_budget,
-            combine=True,
-            baseline_pack=baseline_result.baseline_pack_path,
-            interactive=False,
-            agent_workflow_config=plan_agent_workflow_config,
-        ),
-    )
-    if plan_result.task_packet_bundle is None:
-        raise DiscoveryWorkflowError(
-            "plan_candidates",
-            ValueError("candidate planning did not produce a task packet"),
-        )
-    _run_required_step(
-        steps,
-        "implement_candidate",
-        lambda: run_discover_implement_candidate(
-            discovery_yaml,
-            run_dir=run_dir,
-            task_packet=plan_result.task_packet_bundle.task_packet_path.name,
-            gate="ts1_search_ranking",
-        ),
-    )
-    _run_required_step(
-        steps,
-        "trainable_checkpoint",
-        lambda: run_discover_trainable_checkpoint(
-            discovery_yaml,
-            run_dir=run_dir,
-            training_experiment=trainable_profile.training_experiment,
-            stage=trainable_profile.stage,
-            resume=resume,
-        ),
-    )
-    _run_required_step(
-        steps,
-        "run_ts1_discovery",
-        lambda: run_discovery_runner(
-            discovery_yaml,
-            output=run_dir,
-            max_candidates=max_candidates,
-            max_workers=max_workers,
-            resume=resume,
-        ),
+    _run_nn_candidate_production_loop(
+        discovery_yaml=discovery_yaml,
+        run_dir=run_dir,
+        steps=steps,
+        selected_idea_ids=selected_idea_ids,
+        idea_budget=idea_budget,
+        candidate_budget=candidate_budget,
+        baseline_pack_path=baseline_result.baseline_pack_path,
+        plan_agent_workflow_config=plan_agent_workflow_config,
+        trainable_profile=trainable_profile,
+        training_resume=resume,
+        runner_max_candidates=max_candidates,
+        max_workers=max_workers,
+        run_discover_plan_candidates=run_discover_plan_candidates,
+        run_discover_implement_candidate=run_discover_implement_candidate,
+        run_discover_trainable_checkpoint=run_discover_trainable_checkpoint,
+        run_discovery_runner=run_discovery_runner,
     )
     _run_required_step(
         steps,
@@ -374,6 +353,175 @@ def run_discovery_workflow_once(
         report=final_report_result.report,
         target_count_summary=target_count_summary,
     )
+
+
+def _run_nn_candidate_production_loop(
+    *,
+    discovery_yaml: Path,
+    run_dir: Path,
+    steps: list[DiscoveryWorkflowStepResult],
+    selected_idea_ids: list[str],
+    idea_budget: int,
+    candidate_budget: int,
+    baseline_pack_path: Path,
+    plan_agent_workflow_config: Path | None,
+    trainable_profile: TrainableCheckpointWorkflowProfile,
+    training_resume: bool,
+    runner_max_candidates: int | None,
+    max_workers: int,
+    run_discover_plan_candidates: Any,
+    run_discover_implement_candidate: Any,
+    run_discover_trainable_checkpoint: Any,
+    run_discovery_runner: Any,
+) -> WorkflowTargetCountSummary:
+    target_nn_candidates = _target_nn_candidate_count(discovery_yaml)
+    iteration_limit = max(target_nn_candidates, 1)
+    previous_summary = _load_workflow_target_count_summary(run_dir)
+    previous_progress = _target_progress_value(previous_summary)
+
+    for iteration_index in range(1, iteration_limit + 1):
+        if previous_summary.target_nn_candidates_satisfied:
+            return previous_summary
+        remaining = previous_summary.remaining_nn_candidates
+        materialization_count = (
+            min(candidate_budget, max(1, remaining))
+            if previous_summary.artifact_backed and remaining is not None and remaining > 0
+            else candidate_budget
+        )
+        plan_result = _run_required_step(
+            steps,
+            f"plan_candidates_{iteration_index:02d}",
+            lambda materialization_count=materialization_count: run_discover_plan_candidates(
+                discovery_yaml,
+                run_dir=run_dir,
+                idea_ids=selected_idea_ids,
+                idea_budget=idea_budget,
+                candidate_budget=materialization_count,
+                combine=True,
+                baseline_pack=baseline_pack_path,
+                interactive=False,
+                agent_workflow_config=plan_agent_workflow_config,
+            ),
+        )
+        task_packet_bundles = _task_packet_bundles_for_plan_result(plan_result)
+        if not task_packet_bundles:
+            raise DiscoveryWorkflowError(
+                f"plan_candidates_{iteration_index:02d}",
+                ValueError("candidate planning did not produce any task packets"),
+            )
+        for task_index, bundle in enumerate(task_packet_bundles, start=1):
+            _run_required_step(
+                steps,
+                f"implement_candidate_{iteration_index:02d}_{task_index:02d}",
+                lambda bundle=bundle: run_discover_implement_candidate(
+                    discovery_yaml,
+                    run_dir=run_dir,
+                    task_packet=bundle.task_packet_path.name,
+                    gate="ts1_search_ranking",
+                ),
+            )
+        _run_required_step(
+            steps,
+            f"trainable_checkpoint_{iteration_index:02d}",
+            lambda: run_discover_trainable_checkpoint(
+                discovery_yaml,
+                run_dir=run_dir,
+                training_experiment=trainable_profile.training_experiment,
+                stage=trainable_profile.stage,
+                resume=training_resume,
+            ),
+        )
+        runner_result = _run_required_step(
+            steps,
+            f"run_ts1_discovery_{iteration_index:02d}",
+            lambda: run_discovery_runner(
+                discovery_yaml,
+                output=run_dir,
+                max_candidates=runner_max_candidates,
+                max_workers=max_workers,
+                resume=training_resume,
+            ),
+        )
+        current_summary = _load_workflow_target_count_summary(run_dir)
+        if current_summary.target_nn_candidates_satisfied:
+            return current_summary
+        stop_reason = _runner_stop_reason(runner_result, run_dir)
+        if stop_reason in NN_PRODUCTION_TERMINAL_STOP_REASONS:
+            return current_summary
+        current_progress = _target_progress_value(current_summary)
+        if current_progress <= previous_progress:
+            raise DiscoveryWorkflowError(
+                f"run_ts1_discovery_{iteration_index:02d}",
+                RuntimeError(
+                    "NN candidate production made no artifact-backed progress; "
+                    "repair accepted agent/trainable candidate artifacts or typed "
+                    "runner blockers before continuing"
+                ),
+            )
+        previous_summary = current_summary
+        previous_progress = current_progress
+
+    raise DiscoveryWorkflowError(
+        "agentic_candidate_production_loop",
+        RuntimeError(
+            "NN candidate production iteration budget exhausted before persisted "
+            "NNStudyProgress satisfied the workflow target"
+        ),
+    )
+
+
+def _task_packet_bundles_for_plan_result(result: Any) -> list[Any]:
+    bundles = getattr(result, "task_packet_bundles", None)
+    if isinstance(bundles, list) and bundles:
+        return list(bundles)
+    bundle = getattr(result, "task_packet_bundle", None)
+    return [bundle] if bundle is not None else []
+
+
+def _target_nn_candidate_count(discovery_yaml: Path) -> int:
+    try:
+        from inventory_lab.discovery.evaluator import load_discovery_config
+
+        return int(load_discovery_config(discovery_yaml).workflow.target_nn_candidates)
+    except Exception:
+        return 10
+
+
+def _target_progress_value(summary: WorkflowTargetCountSummary) -> int:
+    completed = summary.completed_nn_candidates or 0
+    attempted = summary.attempted_nn_candidates or 0
+    return max(completed, attempted)
+
+
+def _runner_stop_reason(result: Any, run_dir: Path) -> str | None:
+    for candidate in (
+        getattr(result, "search_controller_path", None),
+        run_dir / "search_controller.json",
+    ):
+        path = Path(candidate) if candidate is not None else None
+        if path is None or not path.is_file():
+            continue
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            continue
+        reason = payload.get("stop_decision", {}).get("reason")
+        if isinstance(reason, str) and reason:
+            return reason
+    summary_path = getattr(result, "summary_path", None) or (run_dir / "run_summary.json")
+    path = Path(summary_path)
+    if not path.is_file():
+        return None
+    try:
+        summary = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return None
+    reason = (
+        summary.get("automation_controls", {})
+        .get("stop_conditions", {})
+        .get("controller_stop_reason")
+    )
+    return reason if isinstance(reason, str) and reason else None
 
 
 def run_discovery_until_winner(

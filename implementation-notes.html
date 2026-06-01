@@ -29,6 +29,41 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-01 - Agentic candidate production loop</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept candidate production inside the
+            existing plan, implementation, trainable-checkpoint, and runner
+            commands. The workflow now uses persisted
+            <code>NNStudyProgress</code> after each runner pass as the only
+            loop-progress contract for the 10-NN target.
+          </li>
+          <li>
+            <strong>Changes:</strong> Clarified
+            <code>discover-plan-candidates --candidate-budget</code> as a
+            task-packet materialization count, added materialization keys for
+            multiple task packets, and made <code>discover-workflow-once</code>
+            re-enter candidate production until the artifact-backed target is
+            satisfied or a typed runner stop condition blocks progress.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The runner still refuses to synthesize
+            non-smoke neural candidates; completed NN progress is counted only
+            from evaluator-owned accepted agent/trainable artifacts. No
+            simulator, graph/config, demand, lead-time, reward, cost, KPI,
+            rollout, or seed semantics changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added fixture-backed regressions for
+            multi-packet planning, repeated workflow production slices, and
+            runner consumption of multiple accepted agent handoffs before any
+            template path.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-01 - Workflow budget and success contract</h2>
         <ul>
           <li>

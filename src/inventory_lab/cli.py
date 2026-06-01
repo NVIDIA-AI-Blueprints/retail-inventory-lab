@@ -819,7 +819,10 @@ def discover_plan_candidates(
     ] = 4,
     candidate_budget: Annotated[
         int,
-        typer.Option("--candidate-budget", help="Maximum selected candidate IDs."),
+        typer.Option(
+            "--candidate-budget",
+            help="Number of task packets to materialize for implementation handoff.",
+        ),
     ] = 4,
     combine: Annotated[
         bool,
@@ -876,6 +879,10 @@ def discover_plan_candidates(
         if result.task_packet_bundle is not None:
             console.print(f"Prompt: {result.task_packet_bundle.prompt_path}")
             console.print(f"Task packet: {result.task_packet_bundle.task_packet_path}")
+        if len(getattr(result, "task_packet_bundles", [])) > 1:
+            console.print("Task packets:")
+            for bundle in result.task_packet_bundles:
+                console.print(f"- {bundle.task_packet_path}")
         if result.interactive_selection_path is not None:
             console.print(f"Interactive selection: {result.interactive_selection_path}")
     except Exception as exc:
