@@ -289,3 +289,160 @@ def test_workflow_iterates_agentic_candidate_production_to_nn_target(
     assert result.target_nn_candidates_satisfied is True
     assert result.target_count_summary.completed_nn_candidates == 10
     assert any(step.name == "plan_candidates_02" for step in result.steps)
+
+
+def test_no_resume_preflights_preserves_report_and_cleans_generated_run_artifacts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run_dir = tmp_path / "workflow_run"
+    stale_prompt_dir = run_dir / "prompts"
+    stale_context_dir = run_dir / "context"
+    stale_task_dir = run_dir / "task_packets"
+    stale_trace_dir = run_dir / "deep_agents" / "traces"
+    stale_promotion_dir = run_dir / "evaluations" / "candidate_a"
+    for path in (
+        stale_prompt_dir,
+        stale_context_dir,
+        stale_task_dir,
+        stale_trace_dir,
+        stale_promotion_dir,
+    ):
+        path.mkdir(parents=True)
+    (stale_prompt_dir / "prompt_stale.md").write_text(
+        "stale prompt exposes .cursor/skills and hidden seed 999991\n",
+        encoding="utf-8",
+    )
+    (stale_context_dir / "context_pack.json").write_text('{"stale": true}\n', encoding="utf-8")
+    (stale_task_dir / "task_stale.json").write_text('{"stale": true}\n', encoding="utf-8")
+    (stale_trace_dir / "bad.jsonl").write_text("{}\n", encoding="utf-8")
+    (stale_promotion_dir / "score.json").write_text(
+        json.dumps({"schema_version": 1, "seed_split": "promotion"}),
+        encoding="utf-8",
+    )
+    protected_note = run_dir / "operator_note.txt"
+    protected_note.write_text("keep this operator note\n", encoding="utf-8")
+    contract_output = run_dir / "contract_checks" / "preflight.json"
+    training_experiment = tmp_path / "training.yaml"
+    training_experiment.write_text("name: fixture_training\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        workflow_module,
+        "_run_optional_selection_step",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(run_module, "run_discover_review", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(run_module, "run_discover_evaluate", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        run_module,
+        "run_discover_baseline",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            baseline_pack_path=run_dir / "baseline" / "baseline_evidence_pack.json"
+        ),
+    )
+    monkeypatch.setattr(run_module, "run_discover_suggest", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        run_module,
+        "run_discover_plan_candidates",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            task_packet_bundle=SimpleNamespace(
+                task_packet_path=run_dir / "task_packets" / "task_new.json"
+            ),
+            task_packet_bundles=[
+                SimpleNamespace(task_packet_path=run_dir / "task_packets" / "task_new.json")
+            ],
+        ),
+    )
+    monkeypatch.setattr(
+        run_module,
+        "run_discover_implement_candidate",
+        lambda *_args, **_kwargs: SimpleNamespace(),
+    )
+    monkeypatch.setattr(
+        run_module,
+        "run_discover_trainable_checkpoint",
+        lambda *_args, **_kwargs: SimpleNamespace(),
+    )
+
+    def _fake_runner(*_args, **_kwargs):
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "run_summary.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "nn_study_progress": {
+                        "schema_version": 1,
+                        "target_nn_candidates": 10,
+                        "completed_count": 10,
+                        "attempted_count": 10,
+                        "failed_attempt_count": 0,
+                        "remaining_count": 0,
+                        "target_satisfied": True,
+                        "completed_node_ids": [f"agent_candidate_{index}" for index in range(10)],
+                        "attempted_failed_node_ids": [],
+                        "non_counting_node_ids": [],
+                        "candidates": [],
+                    },
+                    "automation_controls": {
+                        "stop_conditions": {
+                            "controller_stop_reason": "target_nn_candidates_satisfied"
+                        }
+                    },
+                },
+                sort_keys=True,
+            ),
+            encoding="utf-8",
+        )
+        (run_dir / "search_controller.json").write_text(
+            '{"stop_decision": {"reason": "target_nn_candidates_satisfied"}}\n',
+            encoding="utf-8",
+        )
+        return SimpleNamespace(
+            summary_path=run_dir / "run_summary.json",
+            search_controller_path=run_dir / "search_controller.json",
+        )
+
+    monkeypatch.setattr(run_module, "run_discovery_runner", _fake_runner)
+    monkeypatch.setattr(run_module, "run_discover_analyze", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(runner_module, "run_ts2_pass_through", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        run_module,
+        "run_discover_final_report",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            report_path=run_dir / "final_report" / "final_report.json",
+            markdown_path=run_dir / "final_report" / "final_report.md",
+            report=SimpleNamespace(classification="completed_no_winner", candidates=[]),
+        ),
+    )
+
+    result = run_discovery_workflow_once(
+        REPO_ROOT / "configs/discovery/baseline.yaml",
+        output=run_dir,
+        contract_check_output=contract_output,
+        run_docs_check=False,
+        resume=False,
+        idea_ids=["idea_a"],
+        candidate_budget=1,
+        training_experiment=training_experiment,
+    )
+
+    journal_report = (
+        run_dir.parent / "repair_workflows" / "contract_checks" / "workflow_run_preflight.json"
+    )
+    preflight_payload = json.loads(journal_report.read_text(encoding="utf-8"))
+    cleanup_step = next(step for step in result.steps if step.name == "clean_no_resume_run_dir")
+
+    assert preflight_payload["run_dir"] == str(run_dir)
+    assert preflight_payload["next_action"] == "clean_regenerate"
+    assert "PLANNING_ARTIFACT_FORBIDDEN_MARKER_EXPOSURE" in {
+        item["code"] for item in preflight_payload["diagnostics"]
+    }
+    assert journal_report.exists()
+    assert not contract_output.exists()
+    assert not stale_prompt_dir.exists()
+    assert not stale_context_dir.exists()
+    assert not stale_task_dir.exists()
+    assert not stale_trace_dir.exists()
+    assert not stale_promotion_dir.exists()
+    assert protected_note.read_text(encoding="utf-8") == "keep this operator note\n"
+    assert "operator_note.txt" in cleanup_step.details["preserved"]

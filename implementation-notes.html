@@ -29,6 +29,39 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-01 - Run-dir preflight and no-resume isolation</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated stale run-directory planning
+            artifacts as a <code>clean_regenerate</code> repair route when
+            <code>discover-workflow-once --no-resume</code> is in effect, while
+            preserving source/config/environment diagnostics as blockers.
+          </li>
+          <li>
+            <strong>Changes:</strong> The workflow now preflights existing run
+            directories, journals the preflight JSON outside the run-dir cleanup
+            boundary, and removes only whitelisted generated discovery
+            artifacts before attempt work starts. Promotion-gate
+            <code>resume=False</code> runner calls retain the current candidate
+            pool but ignore old promotion-split scores.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Cleanup is scoped to known generated
+            artifact names instead of deleting arbitrary run-directory contents,
+            so operator notes and unknown files are preserved for review. No
+            simulator, graph/config, demand, lead-time, reward, cost, KPI,
+            rollout, or seed semantics changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added regressions for first-attempt
+            no-resume cleanup, run-dir preflight preservation, and stale
+            promotion-split score isolation.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-01 - Agentic candidate production loop</h2>
         <ul>
           <li>

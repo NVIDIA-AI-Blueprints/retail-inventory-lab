@@ -7,6 +7,7 @@ simulator, evaluator, cost, reward, KPI, seed, or promotion semantics.
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -23,6 +24,7 @@ DEFAULT_WINNER_SEARCH_DIR = Path("artifacts/discovery/winner_search")
 DEFAULT_CONTRACT_CHECK_OUTPUT = Path(
     "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
 )
+DEFAULT_PARENT_SAFE_PREFLIGHT_DIRNAME = Path("repair_workflows/contract_checks")
 DEFAULT_TRAINING_EXPERIMENT = Path("configs/experiments/ts1_multigpu_fast_experiment.yaml")
 DEFAULT_TRAINING_STAGE = "ts1_ranking_training"
 CPU_DIAGNOSTIC_TRAINING_EXPERIMENT = Path(
@@ -44,6 +46,47 @@ NN_PRODUCTION_TERMINAL_STOP_REASONS = {
     "max_repeated_failures_exceeded",
     "max_no_improvement_batches_exceeded",
 }
+GENERATED_DISCOVERY_RUN_ENTRIES = (
+    "analysis",
+    "analysis_evidence",
+    "baseline",
+    "candidate_evidence",
+    "candidates",
+    "context",
+    "contract_checks",
+    "deep_agents",
+    "evaluations",
+    "final_report",
+    "human_decisions",
+    "ideas",
+    "implementation",
+    "prompts",
+    "selector",
+    "task_packets",
+    "trainable_checkpoints",
+    "ts2_stress",
+    "ui_launches",
+)
+GENERATED_DISCOVERY_RUN_FILES = (
+    "analysis_summary.json",
+    "automated_review.json",
+    "candidate_store.json",
+    "discovery_gate_catalog.json",
+    "experiment_tree.json",
+    "journal.jsonl",
+    "manifest.json",
+    "run_summary.json",
+    "search_controller.json",
+    "solution_database.jsonl",
+    "solution_database_index.json",
+    "throughput_summary.json",
+)
+GENERATED_PROMOTION_PACKAGE_FILES = (
+    "champion_review.json",
+    "champion_pr.md",
+    "promotion_deterministic_state.json",
+    "promotion_draft.json",
+)
 
 WorkflowStepStatus = Literal["passed", "skipped"]
 UntilWinnerStatus = Literal["winner_found", "max_attempts_exhausted"]
@@ -181,11 +224,27 @@ def run_discovery_workflow_once(
             lambda: _run_discovery_docs_check(root),
         )
 
+    preflight_run_dir = run_dir if run_dir.exists() else None
     _run_required_step(
         steps,
         "contract_preflight",
-        lambda: _run_contract_preflight(discovery_yaml, contract_check_output),
+        lambda: _run_contract_preflight(
+            discovery_yaml,
+            contract_check_output,
+            run_dir=preflight_run_dir,
+            allow_clean_regenerate=not resume,
+            parent_safe_journal_path=_parent_safe_preflight_report_path(
+                run_dir,
+                contract_check_output,
+            ),
+        ),
     )
+    if not resume:
+        _run_required_step(
+            steps,
+            "clean_no_resume_run_dir",
+            lambda: clean_generated_discovery_run_artifacts(run_dir),
+        )
 
     from inventory_lab.discovery.runner import run_ts2_pass_through
     from inventory_lab.run import (
@@ -301,7 +360,7 @@ def run_discovery_workflow_once(
                 max_workers=max_workers,
                 gate="held_out_promotion",
                 gate_execution_mode="single_gate",
-                resume=True,
+                resume=resume,
             ),
         )
         _run_required_step(
@@ -835,7 +894,14 @@ def _run_discovery_docs_check(repo_root: Path) -> dict[str, str]:
     return {"stdout": completed.stdout.strip()}
 
 
-def _run_contract_preflight(discovery_yaml: Path, output: Path) -> Any:
+def _run_contract_preflight(
+    discovery_yaml: Path,
+    output: Path,
+    *,
+    run_dir: Path | None = None,
+    allow_clean_regenerate: bool = False,
+    parent_safe_journal_path: Path | None = None,
+) -> Any:
     from inventory_lab.discovery.contract_check import (
         report_exit_code,
         report_to_human,
@@ -843,13 +909,108 @@ def _run_contract_preflight(discovery_yaml: Path, output: Path) -> Any:
         run_discovery_contract_check,
     )
 
-    report = run_discovery_contract_check(discovery_yaml)
+    report = run_discovery_contract_check(discovery_yaml, run_dir=run_dir)
+    payload = report_to_json(report) + "\n"
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(report_to_json(report) + "\n", encoding="utf-8")
+    output.write_text(payload, encoding="utf-8")
+    if parent_safe_journal_path is not None:
+        parent_safe_journal_path.parent.mkdir(parents=True, exist_ok=True)
+        parent_safe_journal_path.write_text(payload, encoding="utf-8")
     exit_code = report_exit_code(report)
     if exit_code != 0:
+        if allow_clean_regenerate and _report_allows_clean_regenerate(report):
+            return report
         raise RuntimeError(report_to_human(report))
     return report
+
+
+def _report_allows_clean_regenerate(report: Any) -> bool:
+    if getattr(report, "next_action", None) != "clean_regenerate":
+        return False
+    hard_diagnostics = [
+        diagnostic
+        for diagnostic in getattr(report, "diagnostics", [])
+        if getattr(diagnostic, "severity", None) in {"error", "fatal"}
+    ]
+    return bool(hard_diagnostics) and all(
+        getattr(diagnostic, "repair_action", None) == "clean_regenerate"
+        for diagnostic in hard_diagnostics
+    )
+
+
+def _parent_safe_preflight_report_path(run_dir: Path, report_output: Path) -> Path:
+    safe_run_name = _safe_artifact_name(run_dir.name or "run")
+    safe_report_name = _safe_artifact_name(report_output.name or "preflight.json")
+    return run_dir.parent / DEFAULT_PARENT_SAFE_PREFLIGHT_DIRNAME / (
+        f"{safe_run_name}_{safe_report_name}"
+    )
+
+
+def _safe_artifact_name(value: str) -> str:
+    safe = "".join(char if char.isalnum() or char in {"-", "_", "."} else "_" for char in value)
+    return safe.strip("._") or "artifact"
+
+
+def clean_generated_discovery_run_artifacts(run_dir: Path) -> dict[str, Any]:
+    """Remove only generated discovery artifacts from one configured run directory."""
+
+    run_dir = Path(run_dir)
+    removed: list[str] = []
+    preserved: list[str] = []
+    if not run_dir.exists():
+        return {"run_dir": str(run_dir), "removed": removed, "preserved": preserved}
+    if not run_dir.is_dir():
+        raise ValueError(f"configured discovery output is not a directory: {run_dir}")
+    for name in GENERATED_DISCOVERY_RUN_ENTRIES:
+        _remove_generated_path(run_dir, run_dir / name, removed=removed)
+    for name in GENERATED_DISCOVERY_RUN_FILES:
+        _remove_generated_path(run_dir, run_dir / name, removed=removed)
+    for review_path in sorted(run_dir.glob("*/champion_review.json")):
+        package_dir = review_path.parent
+        for name in GENERATED_PROMOTION_PACKAGE_FILES:
+            _remove_generated_path(run_dir, package_dir / name, removed=removed)
+        _remove_empty_generated_dir(run_dir, package_dir, removed=removed)
+    for child in sorted(run_dir.iterdir()):
+        if child.exists():
+            preserved.append(_run_relative_artifact_path(run_dir, child))
+    return {"run_dir": str(run_dir), "removed": removed, "preserved": preserved}
+
+
+def _remove_generated_path(run_dir: Path, path: Path, *, removed: list[str]) -> None:
+    if not path.exists():
+        return
+    _assert_cleanup_path_inside_run_dir(run_dir, path)
+    relative = _run_relative_artifact_path(run_dir, path)
+    if path.is_dir():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+    removed.append(relative)
+
+
+def _remove_empty_generated_dir(run_dir: Path, path: Path, *, removed: list[str]) -> None:
+    if not path.exists() or not path.is_dir():
+        return
+    _assert_cleanup_path_inside_run_dir(run_dir, path)
+    try:
+        next(path.iterdir())
+    except StopIteration:
+        path.rmdir()
+        removed.append(_run_relative_artifact_path(run_dir, path))
+
+
+def _assert_cleanup_path_inside_run_dir(run_dir: Path, path: Path) -> None:
+    try:
+        path.resolve().relative_to(run_dir.resolve())
+    except ValueError as exc:
+        raise ValueError(f"refusing to clean path outside discovery run dir: {path}") from exc
+
+
+def _run_relative_artifact_path(run_dir: Path, path: Path) -> str:
+    try:
+        return path.resolve().relative_to(run_dir.resolve()).as_posix()
+    except ValueError:
+        return path.as_posix()
 
 
 def _first_active_idea_id(run_dir: Path) -> list[str]:
@@ -887,6 +1048,8 @@ def _artifact_paths_for_result(result: Any) -> dict[str, str]:
 
 
 def _details_for_result(result: Any) -> dict[str, Any]:
+    if isinstance(result, dict):
+        return dict(result)
     details: dict[str, Any] = {}
     if hasattr(result, "status"):
         details["status"] = str(result.status)

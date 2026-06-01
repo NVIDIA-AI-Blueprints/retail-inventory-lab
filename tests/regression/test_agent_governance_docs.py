@@ -480,12 +480,14 @@ def test_run_single_loop_cleanup_never_deletes_durable_journal() -> None:
     skill = _text(WORKFLOW_SKILLS["run-single-loop"])
 
     # Cleanup is scoped to the generated run output only.
-    assert "The generated artifact cleanup target is `artifacts/discovery/`." in skill
-    assert "or paths outside `artifacts/discovery/`." in skill
+    assert "The generated artifact cleanup target is the configured workflow output" in skill
+    assert "normally `artifacts/discovery/ts1_run`" in skill
+    assert "`artifacts/discovery/repair_workflows/`" in skill
+    assert "paths outside\nthe configured workflow output directory" in skill
     # The durable journal lives outside that target so repeated cleanup cannot
     # destroy long-running loop state across up to 10 passes.
     assert "artifacts/run_single_loop/journal.json" in skill
-    assert "`rm -rf artifacts/discovery` never deletes it" in skill
+    assert "configured run-directory cleanup target" in skill
 
 
 def test_run_single_loop_stops_early_on_stagnation() -> None:

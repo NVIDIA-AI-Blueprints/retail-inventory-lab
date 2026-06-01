@@ -61,30 +61,41 @@ It executes the same sequence that used to be hand-driven from the README:
 
 1. `scripts/check_discovery_docs.py`
 2. `discover-contract-check` writing
-   `artifacts/discovery/contract_checks/ts1_contract_preflight.json`
-3. `discover-review` and `discover-evaluate --gate baseline_smoke --single-gate`
+   `artifacts/discovery/contract_checks/ts1_contract_preflight.json`; when the
+   configured output directory already exists, the workflow passes it as
+   `--run-dir` so prompt, context-pack, task-packet, trace, and other generated
+   artifact drift is detected before candidate generation or evaluator work.
+3. if `--no-resume` is set, preserve the preflight JSON under the parent-safe
+   `<run-dir-parent>/repair_workflows/contract_checks/` journal path, then
+   remove only known generated discovery artifacts from the configured run
+   directory before attempt work starts. Source/config/environment diagnostics
+   still block instead of being cleaned.
+4. `discover-review` and `discover-evaluate --gate baseline_smoke --single-gate`
    for `builtin:no_order`
-4. `discover-baseline --gate ts1_search_ranking`
-5. `discover-suggest`
-6. a bounded candidate-production loop: non-interactive
+5. `discover-baseline --gate ts1_search_ranking`
+6. `discover-suggest`
+7. a bounded candidate-production loop: non-interactive
    `discover-plan-candidates` using the first active idea unless explicit
    `--idea-id` values are supplied; in this step `--candidate-budget` is the
    number of task packets to materialize for implementation handoff
-7. `discover-implement-candidate --gate ts1_search_ranking` for every
+8. `discover-implement-candidate --gate ts1_search_ranking` for every
    materialized task packet in the current planning slice
-8. `discover-trainable-checkpoint` with the compute-aware trainable stage
-9. `discover-run --max-workers 1 --resume`, using the config
+9. `discover-trainable-checkpoint` with the compute-aware trainable stage
+10. `discover-run --max-workers 1 --resume`, using the config
    `automation.candidate_budget` unless an explicit total evaluated-candidate
-   budget is supplied; the workflow re-enters steps 6-9 until persisted
+   budget is supplied; the workflow re-enters steps 7-10 until persisted
    `NNStudyProgress` satisfies `workflow.target_nn_candidates` or a typed
    runner budget, environment, or artifact blocker stops progress
-10. `discover-analyze --all-evaluated`
-11. `discover-ts2-pass-through`
-12. optional `discover-run --gate held_out_promotion --single-gate --resume`,
-    analysis refresh, `discover-select-candidate`, and
-    `discover-promote --allow-blocked` when the resolver finds an eligible
-    promotion-reviewed candidate
-13. `discover-final-report --output <run-dir>/final_report`
+11. `discover-analyze --all-evaluated`
+12. `discover-ts2-pass-through`
+13. optional `discover-run --gate held_out_promotion --single-gate` using the
+    parent workflow resume policy. With `--no-resume`, the runner retains the
+    current search candidate pool but ignores any existing promotion-split
+    scores, forcing fresh held-out evidence instead of silently counting stale
+    promotion artifacts. Then it runs analysis refresh,
+    `discover-select-candidate`, and `discover-promote --allow-blocked` when
+    the resolver finds an eligible promotion-reviewed candidate
+14. `discover-final-report --output <run-dir>/final_report`
 
 The omitted `--training-experiment` default is compute-aware. CUDA runtimes
 keep the 8-GPU TS1 trainable checkpoint profile, while `compute.device: cpu`
@@ -208,6 +219,10 @@ workflow uses
 `artifacts/discovery/contract_checks/ts1_contract_preflight.json` before any
 candidate generation or evaluator work. Stdout defaults to a short human
 summary unless `--format json` is selected.
+`discover-workflow-once` also copies the JSON report to
+`<run-dir-parent>/repair_workflows/contract_checks/` before no-resume cleanup,
+so operator or parent-loop journals retain the exact pre-cleanup diagnostics
+even when the report output path is inside the run directory.
 
 This command is not a success substitute. It does not replace evaluator
 evidence, TS2 pass-through, promotion review, or final findings report
@@ -599,7 +614,7 @@ report generation.
 
 The unattended repair parent journals workflow state under
 `artifacts/discovery/repair_workflows/` and keeps that directory outside the
-run-directory wipe boundary. On success, its operator report includes git
+configured run-directory wipe boundary. On success, its operator report includes git
 provenance, artifact-backed candidate count, TS1 status, TS2 pass-through
 status, final report path, result classification, and redaction status. An
 unavailable one-candidate promotion-review selection is not a repairable command

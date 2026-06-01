@@ -475,6 +475,7 @@ class DeterministicSearchController:
         gate_execution_mode: GateExecutionMode,
         started_at: float,
         use_existing_promotion_candidate_pool: bool = False,
+        ignore_existing_promotion_evidence: bool = False,
     ) -> None:
         self.discovery_config = discovery_config
         self.automation_policy = automation_policy
@@ -482,6 +483,7 @@ class DeterministicSearchController:
         self.gate_execution_mode = gate_execution_mode
         self.started_at = started_at
         self.use_existing_promotion_candidate_pool = use_existing_promotion_candidate_pool
+        self.ignore_existing_promotion_evidence = ignore_existing_promotion_evidence
         self.batch_plans: list[SearchBatchPlan] = []
         self.candidate_decisions: list[SearchCandidateDecision] = []
         self.stop_events: list[SearchStopDecision] = []
@@ -588,6 +590,13 @@ class DeterministicSearchController:
     def _budget_evaluated_count(self, store: CandidateStore) -> int:
         if not self._uses_existing_promotion_candidate_pool(store):
             return store.evaluated_count()
+        if self.ignore_existing_promotion_evidence:
+            return sum(
+                1
+                for decision in self.candidate_decisions
+                if decision.gate_decision.requested_gate == self.gate_name
+                and not decision.pending_candidate
+            )
         return sum(
             1
             for node in store.nodes
@@ -597,7 +606,11 @@ class DeterministicSearchController:
     def _gate_candidate_pool_exhausted(self, store: CandidateStore) -> bool:
         if not self._uses_existing_promotion_candidate_pool(store):
             return False
-        return not _promotion_gate_reevaluation_candidates(store.nodes, scheduled_ids=set())
+        return not _promotion_gate_reevaluation_candidates(
+            store.nodes,
+            scheduled_ids=set(),
+            ignore_existing_promotion_evidence=self.ignore_existing_promotion_evidence,
+        )
 
     def _uses_existing_promotion_candidate_pool(self, store: CandidateStore) -> bool:
         del store
@@ -787,6 +800,7 @@ class DeterministicSearchController:
             "stop_decision": stop_decision.model_dump(mode="json"),
             "nn_study_progress": nn_study_progress.model_dump(mode="json"),
             "promotion_blocking": self._promotion_blocking_summary(),
+            "promotion_resume_policy": self._promotion_resume_policy_summary(),
         }
 
     def artifact_payload(
@@ -822,6 +836,7 @@ class DeterministicSearchController:
             "nn_study_progress": nn_study_progress.model_dump(mode="json"),
             "selected_node_ids": [node.node_id for node in selected],
             "promotion_blocking": self._promotion_blocking_summary(),
+            "promotion_resume_policy": self._promotion_resume_policy_summary(),
             "seed_visibility": {
                 "candidate_visible_splits": self.discovery_config.seeds.candidate_visible_splits,
                 "hidden_promotion_policy": (
@@ -864,6 +879,18 @@ class DeterministicSearchController:
             "allow_champion_status": self.automation_policy.allow_champion_status,
             "allow_human_decision_synthesis": (
                 self.automation_policy.allow_human_decision_synthesis
+            ),
+        }
+
+    def _promotion_resume_policy_summary(self) -> dict[str, Any]:
+        return {
+            "use_existing_promotion_candidate_pool": self.use_existing_promotion_candidate_pool,
+            "ignore_existing_promotion_evidence": self.ignore_existing_promotion_evidence,
+            "policy": (
+                "existing search-candidate pool retained but prior promotion-split "
+                "scores ignored"
+                if self.ignore_existing_promotion_evidence
+                else "default resume semantics"
             ),
         }
 
@@ -1354,7 +1381,16 @@ def run_discovery_runner(
         cascade=cascade,
     )
     candidate_budget = automation_policy.candidate_budget
-    store = CandidateStore(output, resume=resume)
+    clean_promotion_gate_resume = (
+        not resume
+        and gate_name is not None
+        and _gate_seed_split_for_name(discovery_config, gate_name) == "promotion"
+        and (output / "candidate_store.json").exists()
+    )
+    store = CandidateStore(
+        output,
+        resume=True if clean_promotion_gate_resume else resume,
+    )
     journal = DiscoveryJournal(output / "journal.jsonl")
     active_selector = selector or DiversitySelector()
     active_mutation_engine = mutation_engine or StubMutationEngine()
@@ -1365,6 +1401,7 @@ def run_discovery_runner(
         gate_execution_mode=resolved_gate_execution_mode,
         started_at=start,
         use_existing_promotion_candidate_pool=bool(store.nodes),
+        ignore_existing_promotion_evidence=clean_promotion_gate_resume,
     )
     existing_evaluated = store.evaluated_count()
     gpu_visibility = _gpu_visibility_metadata()
@@ -1378,6 +1415,7 @@ def run_discovery_runner(
             "gate_execution_mode": resolved_gate_execution_mode,
             "cascade": legacy_cascade_override,
             "resume": resume,
+            "clean_promotion_gate_resume": clean_promotion_gate_resume,
             "max_workers": max_workers,
             "existing_evaluated": existing_evaluated,
             "gpu_visibility": gpu_visibility,
@@ -1498,6 +1536,7 @@ def run_discovery_runner(
         "max_candidates": candidate_budget,
         "automation_policy": automation_policy.model_dump(mode="json"),
         "gate_execution_mode": resolved_gate_execution_mode,
+        "clean_promotion_gate_resume": clean_promotion_gate_resume,
         "evaluated_count": store.evaluated_count(),
         "passed_count": sum(1 for node in store.nodes if node.status == "passed"),
         "failed_count": sum(1 for node in store.nodes if node.status == "failed"),
@@ -3684,6 +3723,7 @@ def _next_promotion_gate_reevaluation_node(
     candidates = _promotion_gate_reevaluation_candidates(
         store.nodes,
         scheduled_ids=scheduled_ids,
+        ignore_existing_promotion_evidence=search_controller.ignore_existing_promotion_evidence,
     )
     if not candidates:
         return None
@@ -3705,13 +3745,17 @@ def _promotion_gate_reevaluation_candidates(
     nodes: list[RunnerNode],
     *,
     scheduled_ids: set[str],
+    ignore_existing_promotion_evidence: bool = False,
 ) -> list[RunnerNode]:
     return [
         node
         for node in nodes
         if node.node_id not in scheduled_ids
         and node.status == "passed"
-        and _node_score_seed_split(node) != "promotion"
+        and (
+            ignore_existing_promotion_evidence
+            or _node_score_seed_split(node) != "promotion"
+        )
     ]
 
 

@@ -2,15 +2,15 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 4 - Run-Dir Preflight And No-Resume Isolation
+**Current Phase:** Phase 5 - Contract Preflight Precision
 
 **Status:** pending
 
-**Next Phase:** Phase 5 - Contract Preflight Precision
+**Next Phase:** Phase 6 - Repair Workflow Skills And Runbook
 
-**Approval Gate:** Waiting for explicit Phase 4 approval or parent
-`/implement-whole-plan` coordinator assignment. Do not start Phase 4 from Phase
-3 closeout.
+**Approval Gate:** Waiting for explicit Phase 5 approval or parent
+`/implement-whole-plan` coordinator assignment. Do not start Phase 5 from Phase
+4 closeout.
 
 ## Required Reads For Every Phase
 
@@ -337,7 +337,7 @@ uv run python -m ruff check src/inventory_lab/discovery/workflow.py src/inventor
 artifacts and prevent stale run-dir or promotion evidence from being consumed
 silently.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -357,6 +357,7 @@ silently.
 - `src/inventory_lab/discovery/analysis.py`
 - `.cursor/skills/run-single-loop/SKILL.md`
 - `docs/discovery_operations.md`
+- `tests/regression/test_agent_governance_docs.py`
 - `tests/regression/test_discovery_workflow.py`
 - `tests/regression/test_discovery_contract_check.py`
 - `tests/regression/test_discovery_runner.py`

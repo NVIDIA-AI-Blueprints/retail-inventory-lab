@@ -945,6 +945,65 @@ def test_runner_resumed_promotion_gate_ignores_search_budget_count(
     assert len(promotion_nodes) == 1
 
 
+def test_runner_no_resume_promotion_gate_ignores_stale_promotion_score(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path, include_promotion_gate=True)
+    run_dir = tmp_path / "clean_promotion_runner"
+    evaluator = _GateModeAwareFakeEvaluator()
+
+    search = run_discovery_runner(
+        config,
+        output=run_dir,
+        max_candidates=1,
+        gate_name="tiny_invariant_rollout",
+        gate_execution_mode="single_gate",
+        evaluate_fn=evaluator,
+        agent_executor=MockAgentExecutor(),
+    )
+    assert len(search.nodes) == 1
+    search_candidate_ref = search.nodes[0].candidate_ref
+
+    promoted = run_discovery_runner(
+        config,
+        output=run_dir,
+        max_candidates=1,
+        gate_name="held_out_promotion",
+        gate_execution_mode="single_gate",
+        evaluate_fn=evaluator,
+        agent_executor=MockAgentExecutor(),
+    )
+    stale_score_path = _run_artifact_path(promoted.run_dir, promoted.nodes[0].score_path)
+    stale_score = json.loads(stale_score_path.read_text(encoding="utf-8"))
+    assert stale_score["seed_split"] == "promotion"
+    assert stale_score["candidate_id"] == "eval_0001"
+
+    before_clean_calls = len(evaluator.calls)
+    clean = run_discovery_runner(
+        config,
+        output=run_dir,
+        max_candidates=1,
+        gate_name="held_out_promotion",
+        gate_execution_mode="single_gate",
+        resume=False,
+        evaluate_fn=evaluator,
+        agent_executor=MockAgentExecutor(),
+    )
+
+    assert len(evaluator.calls) == before_clean_calls + 1
+    assert evaluator.calls[-1] == search_candidate_ref
+    refreshed_score = json.loads(stale_score_path.read_text(encoding="utf-8"))
+    assert refreshed_score["seed_split"] == "promotion"
+    assert refreshed_score["candidate_id"] == "eval_0002"
+    summary = json.loads(clean.summary_path.read_text(encoding="utf-8"))
+    controller = json.loads(clean.search_controller_path.read_text(encoding="utf-8"))
+    assert summary["clean_promotion_gate_resume"] is True
+    assert summary["search_controller"]["promotion_resume_policy"][
+        "ignore_existing_promotion_evidence"
+    ] is True
+    assert controller["promotion_resume_policy"]["ignore_existing_promotion_evidence"] is True
+
+
 def test_runner_default_gate_execution_mode_remains_cascade(tmp_path: Path) -> None:
     evaluator = _GateModeAwareFakeEvaluator()
 

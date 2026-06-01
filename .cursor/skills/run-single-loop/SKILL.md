@@ -23,10 +23,12 @@ Unless the user supplies different arguments, run from the repo root:
 uv run inventory-lab discover-workflow-once configs/discovery/baseline.yaml --output artifacts/discovery/ts1_run --no-resume
 ```
 
-The generated artifact cleanup target is `artifacts/discovery/`. A direct
-invocation of this skill is approval to delete that generated directory between
-attempts. Never delete source files, configs, tests, `.env`, `.venv`, git data,
-or paths outside `artifacts/discovery/`.
+The generated artifact cleanup target is the configured workflow output
+directory, normally `artifacts/discovery/ts1_run`. A direct invocation of this
+skill is approval to delete generated discovery artifacts inside that run
+directory between attempts. Never delete source files, configs, tests, `.env`,
+`.venv`, git data, `artifacts/discovery/repair_workflows/`, or paths outside
+the configured workflow output directory.
 
 Hard limits:
 
@@ -70,8 +72,8 @@ false hangs:
    - If the command cannot be resolved without guessing, ask before running.
 4. Initialize a durable, redacted journal so this long-running loop survives
    context compaction across up to 10 repair passes. Write it to
-   `artifacts/run_single_loop/journal.json` (gitignored, and a sibling of the
-   cleanup target so `rm -rf artifacts/discovery` never deletes it). Mirror it in
+   `artifacts/run_single_loop/journal.json` (gitignored, and outside the
+   configured run-directory cleanup target). Mirror it in
    memory. Each record holds: command, attempt number, exit code, redacted
    stdout/stderr tails, a `failure_signature` (see Stagnation Guard), repair
    summaries (root cause, files changed, rerun result), validation commands, and
@@ -215,18 +217,19 @@ After the repair sub-agent returns:
    widen allowlists, remove redaction checks, bypass GPU evidence, hard-code a
    success path, or mask the failing command.
 5. Accept `STALE_GENERATED_ARTIFACT: yes` only when the stale path is under
-   `artifacts/discovery/`, the repair changed the source producer or validator,
+   the configured workflow output directory or another documented generated
+   discovery artifact path, the repair changed the source producer or validator,
    and the clean retry will regenerate the artifact.
 6. If the report lacks `ROOT_CAUSE`, `FILES_CHANGED`, `VALIDATION_COMMANDS`, or
    `RERUN_RESULT`, treat it as incomplete and write `blockers.md`.
 
-When accepted, clean generated artifacts:
-
-```bash
-rm -rf artifacts/discovery
-```
-
-Then rerun the resolved `discover-workflow-once` command from scratch.
+When accepted, clean generated artifacts from the configured workflow output
+directory only. The default `discover-workflow-once --no-resume` retry performs
+that scoped cleanup itself after preserving the preflight JSON under
+`artifacts/discovery/repair_workflows/contract_checks/`; if manual cleanup is
+needed, remove only the run directory such as `artifacts/discovery/ts1_run`,
+not the whole `artifacts/discovery/` tree. Then rerun the resolved
+`discover-workflow-once` command from scratch.
 
 ## Writing `blockers.md`
 
