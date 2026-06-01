@@ -61,6 +61,11 @@ REQUIRED_TOKENS = {
         "Shell and MCP tools are not production discovery tools",
         "scripts/smoke_deep_agents.py",
         "scripts/run_live_deep_agents_candidate_harness_smoke.py",
+        "validator precision",
+        "owning contract",
+        "simulator, seed, redaction, GPU, and candidate-isolation boundaries",
+        "allowed-case regression",
+        "nearby forbidden-case regression",
     ],
     "docs/agent_roles_and_routing.md": [
         "configured agent runtime",

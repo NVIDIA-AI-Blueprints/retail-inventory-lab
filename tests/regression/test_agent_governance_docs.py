@@ -465,13 +465,14 @@ def test_phase6_repair_workflow_contract_is_artifact_backed() -> None:
 
 
 def test_phase6_validator_precision_fix_gate_is_narrow() -> None:
+    governance = _text(GOVERNANCE_DOC)
     run_skill = _text(WORKFLOW_SKILLS["run-single-loop"])
     fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
     readme = _text(README)
     operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
     subsystem = _text(REPO_ROOT / "docs" / "algorithmic-discovery" / "discovery-subsystem.md")
 
-    for text in (run_skill, fix_skill, readme, operations, subsystem):
+    for text in (governance, run_skill, fix_skill, readme, operations, subsystem):
         normalized = " ".join(text.split())
         assert "validator precision" in normalized
         assert "owning contract" in normalized
@@ -479,6 +480,9 @@ def test_phase6_validator_precision_fix_gate_is_narrow() -> None:
         assert "allowed-case regression" in normalized
         assert "nearby forbidden-case regression" in normalized
 
+    assert "widen allowlists" in governance
+    assert "broadly weaken validators" in governance
+    assert "patch generated artifacts in place" in governance
     assert "broadly weaken\n   validators" in run_skill
     assert "broad validator\nweakening" in fix_skill
 

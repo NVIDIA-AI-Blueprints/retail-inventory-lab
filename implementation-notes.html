@@ -29,6 +29,36 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-01 - Agent governance repair gate parity</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Top-level governance now mirrors the
+            repair-loop validator precision exception: only documented false
+            positives in an owning contract may narrow a validator.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added the narrow exception to
+            <code>docs/agent_governance.md</code>, extended the governance
+            regression to include that surface, and added doc-check tokens so
+            the parity language stays present.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The rule keeps broad validator
+            weakening, allowlist widening, generated-artifact patching, and
+            one-off translation paths forbidden. It does not alter simulator,
+            graph/config, demand, lead-time, reward, cost, KPI, rollout,
+            evaluator, candidate, GPU, redaction, or seed semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Phase validation covers the discovery
+            docs hygiene script, the governance-doc regression, and Ruff checks
+            for the touched script and test.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-01 - Repair report JSON-first contract</h2>
         <ul>
           <li>
