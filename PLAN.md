@@ -2,15 +2,15 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 1 - Structured Mutation Surface Contract
+**Current Phase:** Phase 2 - Workflow Budget And Success Contract
 
 **Status:** pending
 
-**Next Phase:** Phase 2 - Workflow Budget And Success Contract
+**Next Phase:** Phase 3 - Agentic Candidate Production Loop
 
-**Approval Gate:** Waiting for explicit Phase 1 approval or parent
-`/implement-whole-plan` coordinator assignment. Do not start Phase 1 from Phase
-0 closeout.
+**Approval Gate:** Waiting for explicit Phase 2 approval or parent
+`/implement-whole-plan` coordinator assignment. Do not start Phase 2 from Phase
+1 closeout.
 
 ## Required Reads For Every Phase
 
@@ -101,7 +101,7 @@ uv run python -m ruff check src/inventory_lab/discovery/models.py src/inventory_
 structured candidate-local mutation contract that still rejects simulator
 semantic changes fail-closed.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

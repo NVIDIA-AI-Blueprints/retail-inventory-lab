@@ -23,6 +23,8 @@ from .constants import (
     TS1_NEURAL_IMPLEMENTATION_CONTRACT_NAME,
     TS1_NEURAL_IMPLEMENTATION_CONTRACT_SOURCE,
     TS1_NEURAL_POLICY_REPRESENTATIONS,
+    canonical_mutation_surface_entry,
+    mutation_surface_contract_entries,
 )
 
 FailureCategory = Literal[
@@ -1787,6 +1789,28 @@ class DiscoveryContextPack(BaseModel):
         return self
 
 
+class MutationSurfaceEntry(BaseModel):
+    """Structured candidate-local mutation surface contract entry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    owner: str
+    surface_key: str
+    description: str
+    mdp_semantic_change: Literal[False]
+
+    @model_validator(mode="before")
+    @classmethod
+    def canonicalize_entry(cls, value: Any) -> dict[str, object]:
+        return canonical_mutation_surface_entry(value)
+
+    @model_validator(mode="after")
+    def fields_are_explicit(self) -> MutationSurfaceEntry:
+        for value in (self.owner, self.surface_key, self.description):
+            _non_empty_text(value)
+        return self
+
+
 class IdeaMdpGrounding(BaseModel):
     """MDP-specific grounding for an idea proposed before implementation."""
 
@@ -1824,6 +1848,7 @@ class IdeaRecord(BaseModel):
     novelty_diversity_tag: str
     risk: str
     mutation_surface: list[str]
+    mutation_surface_contract: list[MutationSurfaceEntry] = Field(default_factory=list)
     prior_evidence_artifact_ids: list[str] = Field(default_factory=list)
     evaluation_cost_estimate: dict[str, Any]
     status: IdeaStatus
@@ -1850,6 +1875,11 @@ class IdeaRecord(BaseModel):
             _non_empty_text(value)
         if not self.mutation_surface:
             raise ValueError("mutation_surface must not be empty")
+        if not self.mutation_surface_contract:
+            self.mutation_surface_contract = [
+                MutationSurfaceEntry.model_validate(entry)
+                for entry in mutation_surface_contract_entries(self.mutation_surface)
+            ]
         return self
 
 
@@ -1866,6 +1896,7 @@ class CodingTaskPacket(BaseModel):
     selector_decision_id: str
     baseline_pack_id: str
     allowed_mutation_surface: list[str]
+    allowed_mutation_surface_contract: list[MutationSurfaceEntry] = Field(default_factory=list)
     candidate_api_contract: dict[str, Any]
     candidate_metadata_template: dict[str, Any]
     expected_outputs: dict[str, Any]
@@ -1905,6 +1936,11 @@ class CodingTaskPacket(BaseModel):
             raise ValueError("idea_ids must not be empty")
         if not self.allowed_mutation_surface:
             raise ValueError("allowed_mutation_surface must not be empty")
+        if not self.allowed_mutation_surface_contract:
+            self.allowed_mutation_surface_contract = [
+                MutationSurfaceEntry.model_validate(entry)
+                for entry in mutation_surface_contract_entries(self.allowed_mutation_surface)
+            ]
         _non_empty_string_map(self.input_artifact_hashes, "input_artifact_hashes")
         if self.context_pack_ref:
             context_artifact_id = self.context_pack_ref.get("context_pack_artifact_id")

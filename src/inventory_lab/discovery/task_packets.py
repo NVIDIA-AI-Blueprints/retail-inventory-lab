@@ -25,9 +25,10 @@ from .candidate_workspace_contract import (
 )
 from .constants import (
     RUNTIME_NEUTRAL_CODING_PROFILE,
-    disallowed_mutation_surfaces,
     forbidden_mutation_surfaces,
     forbidden_requested_mutation_surfaces,
+    mutation_surface_contract_entries,
+    validate_mutation_surface_contract,
 )
 from .context_pack import assert_context_pack_redacted, validate_context_pack_hash
 from .evaluator import load_discovery_config, load_seed_bundle
@@ -305,6 +306,9 @@ def build_coding_task_packet(
         "selector_decision_id": selector_decision.selector_decision_id,
         "baseline_pack_id": baseline_pack_id,
         "allowed_mutation_surface": list(discovery_config.candidate.mutation_scope),
+        "allowed_mutation_surface_contract": mutation_surface_contract_entries(
+            discovery_config.candidate.mutation_scope
+        ),
         "candidate_api_contract": api_contract,
         "candidate_metadata_template": candidate_metadata,
         "expected_outputs": _expected_outputs(task_packet_id),
@@ -427,21 +431,16 @@ def _validate_candidate_local_boundary(
             f"discovery config allows simulator-semantic mutation surface(s): {config_forbidden}"
         )
     for idea in ideas:
-        idea_surfaces = tuple(idea.mutation_surface)
-        disallowed = disallowed_mutation_surfaces(
-            idea_surfaces,
-            allowed_mutation_surface=allowed,
-        )
-        if disallowed:
-            raise TaskPacketBoundaryError(
-                f"idea {idea.idea_id} uses disallowed mutation surface(s): {disallowed}"
+        idea_surfaces = tuple(idea.mutation_surface_contract or idea.mutation_surface)
+        try:
+            validate_mutation_surface_contract(
+                idea_surfaces,
+                allowed_mutation_surface=allowed,
             )
-        forbidden_idea_surfaces = forbidden_requested_mutation_surfaces(idea_surfaces)
-        if forbidden_idea_surfaces:
+        except ValueError as exc:
             raise TaskPacketBoundaryError(
-                f"idea {idea.idea_id} requests simulator-semantic mutation surface(s): "
-                f"{forbidden_idea_surfaces}"
-            )
+                f"idea {idea.idea_id} uses disallowed mutation surface(s): {exc}"
+            ) from exc
 
 
 def governance_constraints_stub() -> dict[str, Any]:

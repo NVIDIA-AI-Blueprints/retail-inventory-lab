@@ -485,6 +485,63 @@ def test_combination_accepts_candidate_local_demand_ema_without_demand_semantic_
         )
 
 
+def test_combination_uses_structured_mutation_surface_contract() -> None:
+    ideas = [
+        _idea(
+            "idea_structured_policy",
+            tag="gnn_policy",
+            mutation_surface=[
+                {
+                    "owner": "candidate_policy",
+                    "surface_key": "graph_aware_threshold_head",
+                    "description": (
+                        "Candidate-local graph-aware threshold head using visible adjacency."
+                    ),
+                    "mdp_semantic_change": False,
+                }
+            ],
+        ),
+        _idea(
+            "idea_structured_config",
+            tag="dynamic_threshold",
+            mutation_surface=[
+                {
+                    "owner": "candidate_config",
+                    "surface_key": "demand_ema_alpha",
+                    "description": "Candidate-local EMA of visible demand history.",
+                    "mdp_semantic_change": False,
+                }
+            ],
+        ),
+    ]
+
+    plan = plan_idea_combination(
+        ideas,
+        allowed_mutation_surface=["candidate_policy", "candidate_config"],
+        created_at=NOW,
+    )
+    decision = EvidenceBackedSelector(idea_budget=2).select(
+        ideas=ideas,
+        input_artifact_ids=["ideas/index.jsonl"],
+        combination_plan_id=plan.combination_plan_id,
+        created_at=NOW,
+    )
+
+    assert plan.conflict_checks["allowed_mutation_surface"] == [
+        "candidate_config",
+        "candidate_policy",
+    ]
+    assert plan.conflict_checks["disallowed_mutation_surface"] == []
+    assert plan.mutation_surface == [
+        "candidate_config.demand_ema_alpha",
+        "candidate_policy.graph_aware_threshold_head",
+    ]
+    assert decision.diversity_coverage["mutation_surface_owners"] == {
+        "candidate_config": 1,
+        "candidate_policy": 1,
+    }
+
+
 def test_discover_suggest_and_plan_candidates_write_planning_artifacts(tmp_path: Path) -> None:
     config = _discovery_config(tmp_path)
     run_dir = tmp_path / "planning_cli_run"

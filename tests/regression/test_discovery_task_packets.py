@@ -515,10 +515,106 @@ def test_task_packet_accepts_candidate_local_nested_mutation_surfaces(tmp_path: 
     ]
 
 
+def test_task_packet_records_structured_allowed_mutation_surface_contract(
+    tmp_path: Path,
+) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir = tmp_path / "structured_surface_run"
+    idea = _idea(
+        "idea_structured_policy",
+        mutation_surface=[
+            {
+                "owner": "candidate_policy",
+                "surface_key": "graph_aware_threshold_head",
+                "description": (
+                    "Candidate-local graph-aware threshold head using visible adjacency."
+                ),
+                "mdp_semantic_change": False,
+            },
+            {
+                "owner": "candidate_config",
+                "surface_key": "demand_ema_alpha",
+                "description": "Candidate-local EMA of visible demand history.",
+                "mdp_semantic_change": False,
+            },
+        ],
+    )
+    decision = EvidenceBackedSelector(idea_budget=1).select(
+        ideas=[idea],
+        input_artifact_ids=["idea_structured_policy"],
+        created_at=NOW,
+    )
+
+    bundle = write_task_packet_for_selector_decision(
+        config,
+        run_dir=run_dir,
+        ideas=[idea],
+        selector_decision=decision,
+        created_at=NOW,
+    )
+
+    assert [entry.owner for entry in idea.mutation_surface_contract] == [
+        "candidate_policy",
+        "candidate_config",
+    ]
+    assert [
+        entry.model_dump(mode="json")
+        for entry in bundle.task_packet.allowed_mutation_surface_contract
+    ] == [
+        {
+            "owner": "candidate_policy",
+            "surface_key": "candidate_policy",
+            "description": "Candidate-local policy implementation surface.",
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_config",
+            "surface_key": "candidate_config",
+            "description": "Candidate-local policy configuration surface.",
+            "mdp_semantic_change": False,
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    "surface",
+    [
+        "candidate_config.demand_process",
+        "candidate_config.graph_topology_schema",
+        "candidate_policy.simulator_transition",
+        "candidate_policy.reward_formula",
+        "candidate_config.cost_weight",
+        "candidate_config.kpi_scoring",
+        "candidate_policy.evaluator_scoring",
+    ],
+)
+def test_task_packet_rejects_nearby_simulator_semantic_surfaces(
+    tmp_path: Path,
+    surface: str,
+) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir = tmp_path / "structured_forbidden_surface_run"
+    idea = _idea("idea_forbidden_surface", mutation_surface=[surface])
+    decision = EvidenceBackedSelector(idea_budget=1).select(
+        ideas=[idea],
+        input_artifact_ids=["idea_forbidden_surface"],
+        created_at=NOW,
+    )
+
+    with pytest.raises(TaskPacketBoundaryError, match="disallowed mutation surface"):
+        write_task_packet_for_selector_decision(
+            config,
+            run_dir=run_dir,
+            ideas=[idea],
+            selector_decision=decision,
+            created_at=NOW,
+        )
+
+
 def _idea(
     idea_id: str,
     *,
-    mutation_surface: list[str] | None = None,
+    mutation_surface: list[object] | None = None,
     mechanism: str | None = None,
     tag: str = "direct_policy",
     state_features: list[str] | None = None,

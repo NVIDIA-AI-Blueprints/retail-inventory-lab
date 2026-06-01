@@ -29,6 +29,47 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-01 - Structured mutation surface contract</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept legacy
+            <code>mutation_surface</code> labels for compatibility while adding
+            a structured <code>mutation_surface_contract</code> with
+            <code>owner</code>, <code>surface_key</code>,
+            <code>description</code>, and explicit
+            <code>mdp_semantic_change=false</code> entries. The shared owner
+            table lives in discovery constants and is consumed by Deep Agents
+            idea materialization, selector diversity accounting, combination
+            planning, and task-packet boundary checks.
+          </li>
+          <li>
+            <strong>Changes:</strong> Deep Agents idea proposals now accept
+            structured candidate-local policy/config descriptors and validate
+            them through the shared checker before any idea artifacts are
+            written. Structured and legacy surfaces both preserve hard
+            rejection for simulator transition, demand-process, graph topology,
+            reward, cost, KPI, rollout, seed, and evaluator-scoring requests.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Existing archived records can still be
+            loaded from legacy string labels, but newly written idea records,
+            idea indexes, and task packets include the structured contract.
+            This phase did not change simulator graph/config, demand,
+            lead-time, transition, reward, cost, KPI, rollout, seed, evaluator,
+            or candidate action semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added regressions for candidate-local
+            demand EMA and graph-aware policy descriptors, plus nearby
+            forbidden demand-process, graph-topology, simulator-transition,
+            reward, cost, KPI, evaluator-scoring, and explicit MDP semantic
+            change requests.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-01 - Contract repair routing schema</h2>
         <ul>
           <li>

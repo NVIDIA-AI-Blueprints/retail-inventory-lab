@@ -352,6 +352,113 @@ def test_write_idea_record_allows_candidate_local_policy_change_near_baseline_co
     assert (tmp_path / "ideas" / "index.jsonl").exists()
 
 
+def test_write_idea_record_persists_structured_candidate_local_mutation_contract(
+    tmp_path: Path,
+) -> None:
+    evidence_hash = _write_baseline_evidence(tmp_path)
+    context = _tool_context(tmp_path)
+    payload = _valid_idea_payload(evidence_hash)
+    payload["idea_records"][0]["mutation_surface"] = [
+        {
+            "owner": "candidate_config",
+            "surface_key": "demand_ema_alpha",
+            "description": (
+                "Candidate-local EMA coefficient for already visible demand history features."
+            ),
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_policy",
+            "surface_key": "graph_aware_threshold_head",
+            "description": (
+                "Candidate-local graph-aware threshold head using visible adjacency features."
+            ),
+            "mdp_semantic_change": False,
+        },
+    ]
+
+    output = deep_agents_tools.write_deep_agents_idea_records(payload, context=context)
+
+    idea_path = next((tmp_path / "ideas").glob("idea_*.json"))
+    idea = json.loads(idea_path.read_text(encoding="utf-8"))
+    assert output.idea_ids == [idea["idea_id"]]
+    assert idea["mutation_surface"] == [
+        "candidate_config.demand_ema_alpha",
+        "candidate_policy.graph_aware_threshold_head",
+    ]
+    assert idea["mutation_surface_contract"] == payload["idea_records"][0]["mutation_surface"]
+    index_entry = json.loads((tmp_path / "ideas" / "index.jsonl").read_text(encoding="utf-8"))
+    assert index_entry["mutation_surface_contract"] == idea["mutation_surface_contract"]
+
+
+@pytest.mark.parametrize(
+    "surface",
+    [
+        {
+            "owner": "candidate_config",
+            "surface_key": "demand_process",
+            "description": "Change the demand process sampler.",
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_config",
+            "surface_key": "graph_topology_schema",
+            "description": "Change graph topology schema semantics.",
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_policy",
+            "surface_key": "simulator_transition",
+            "description": "Change simulator transition order.",
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_policy",
+            "surface_key": "reward_formula",
+            "description": "Change reward semantics.",
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_config",
+            "surface_key": "cost_weight",
+            "description": "Change cost accounting.",
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_config",
+            "surface_key": "kpi_scoring",
+            "description": "Change KPI scoring.",
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_policy",
+            "surface_key": "evaluator_scoring",
+            "description": "Change evaluator scoring.",
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_policy",
+            "surface_key": "candidate_local_policy",
+            "description": "Candidate-local policy edit.",
+            "mdp_semantic_change": True,
+        },
+    ],
+)
+def test_write_idea_record_rejects_structured_forbidden_surfaces_before_persistence(
+    tmp_path: Path,
+    surface: dict[str, object],
+) -> None:
+    evidence_hash = _write_baseline_evidence(tmp_path)
+    context = _tool_context(tmp_path)
+    payload = _valid_idea_payload(evidence_hash)
+    payload["idea_records"][0]["mutation_surface"] = [surface]
+
+    with pytest.raises(ValidationError, match="mutation surface"):
+        deep_agents_tools.write_deep_agents_idea_records(payload, context=context)
+
+    assert not (tmp_path / "ideas").exists()
+
+
 def test_write_idea_record_derives_source_and_rejects_forbidden_surfaces(
     tmp_path: Path,
 ) -> None:
