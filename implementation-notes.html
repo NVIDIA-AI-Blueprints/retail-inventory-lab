@@ -29,6 +29,39 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-01 - Regression gate root-cause fixes</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the failures as owning-contract
+            drift rather than downstream test expectations: static scanning must
+            reject tensor-to-Python conversions in candidate hot paths, and every
+            shipped experiment must keep the reference tracking backends wired.
+          </li>
+          <li>
+            <strong>Changes:</strong> Split Python conversion call detection from
+            forbidden-call detection so <code>int(observation.sum())</code> and
+            nearby tensor-derived conversions are rejected, while scalar
+            conversions on Python object values remain allowed. Restored the
+            TS1 CPU diagnostic experiment to
+            <code>configs/tracking/mlflow.yaml</code> instead of inline-disabled
+            tracking.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The static-scan fix remains scoped to
+            direct Python conversion builtins and tensor-derived arguments. It
+            does not alter simulator, graph/config, demand, lead-time, reward,
+            cost, KPI, rollout, or seed semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted evaluator and tracking
+            regression tests cover the two reproduced failures; broader
+            validation evidence is recorded in the commit/PR workflow.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-01 - Repair workflow skills and runbook</h2>
         <ul>
           <li>

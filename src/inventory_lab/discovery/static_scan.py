@@ -250,7 +250,8 @@ def scan_candidate_source(
                         line=node.lineno,
                     )
                 )
-            elif name in _TENSOR_TO_PYTHON_NAMES and any(
+            conversion_name = _tensor_to_python_call_name(node.func)
+            if conversion_name is not None and any(
                 _is_tensor_expression(arg, tensor_context) for arg in node.args
             ):
                 findings.append(
@@ -258,7 +259,7 @@ def scan_candidate_source(
                         category="static_check_failed",
                         message=(
                             "static host-synchronization risk: potential tensor-to-Python "
-                            f"conversion '{name}()' referenced"
+                            f"conversion '{conversion_name}()' referenced"
                         ),
                         line=node.lineno,
                     )
@@ -1678,6 +1679,12 @@ def _forbidden_call_name(func: ast.expr) -> str | None:
         if _is_self_rooted_module_eval_call(func):
             return None
         return func.attr if func.attr in _FORBIDDEN_CALL_NAMES else None
+    return None
+
+
+def _tensor_to_python_call_name(func: ast.expr) -> str | None:
+    if isinstance(func, ast.Name) and func.id in _TENSOR_TO_PYTHON_NAMES:
+        return func.id
     return None
 
 
