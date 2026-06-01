@@ -70,7 +70,9 @@ It executes the same sequence that used to be hand-driven from the README:
    explicit `--idea-id` values are supplied
 7. `discover-implement-candidate --gate ts1_search_ranking`
 8. `discover-trainable-checkpoint` with the compute-aware trainable stage
-9. `discover-run --max-candidates 10 --max-workers 1 --resume`
+9. `discover-run --max-workers 1 --resume`, using the config
+   `automation.candidate_budget` unless an explicit total evaluated-candidate
+   budget is supplied
 10. `discover-analyze --all-evaluated`
 11. `discover-ts2-pass-through`
 12. optional `discover-run --gate held_out_promotion --single-gate --resume`,
@@ -85,6 +87,14 @@ selects the explicit `ts1_trainable_cpu_diagnostic_experiment.yaml` and
 `trainable.ts1_ranking_training_cpu_diagnostic` profile so a CPU diagnostic run
 still invokes the real TS1 PPO trainer and checkpoint loader without using the
 production multi-GPU batch shape.
+The workflow `--candidate-budget`/`--max-candidates` option is a runner budget
+for total evaluated candidates and defaults to `automation.candidate_budget`
+from the discovery config. It is not the 10-NN target; that target is
+`workflow.target_nn_candidates` and is accepted only from persisted
+`NNStudyProgress` in `run_summary.json`. `discover-workflow-once` exits
+non-zero when the final report classification is `blocked_environment` or
+`blocked_artifact_contract`, or when the persisted NN target evidence is
+missing, invalid, or unsatisfied.
 
 `discover-until-winner` repeats full attempts under numbered attempt
 directories until a candidate both beats the configured TS1 `(s, S)` baseline
@@ -405,8 +415,11 @@ pack with `--gate ts1_search_ranking`.
 
 The artifact resolver distinguishes the 10 completed NN candidates from smoke
 probes, built-ins, failed candidate-harness attempts, failed manifest preparations, and
-untrained placeholders. `--max-candidates 10` is only a runner budget knob; it
-is not itself proof that the 10-NN study contract was satisfied.
+untrained placeholders. `--candidate-budget`/`--max-candidates` is only a total
+evaluated-candidate runner budget knob; it is not itself proof that the 10-NN
+study contract was satisfied. Completed no-winner and no-passer outcomes are
+valid only after `NNStudyProgress.target_satisfied` is true and the final report
+cites internally complete artifact evidence.
 
 When a selected idea targets `centralized_mlp`, `decentralized_mlp`, or
 `gnn_policy`, use the repo-local
@@ -444,7 +457,6 @@ uv run inventory-lab discover-implement-candidate configs/discovery/baseline.yam
 
 uv run inventory-lab discover-run configs/discovery/baseline.yaml \
   --output artifacts/discovery/<run_id> \
-  --max-candidates 10 \
   --max-workers 1 \
   --resume
 
@@ -597,7 +609,7 @@ promotion budgets to make this tier fast.
 ```bash
 uv run inventory-lab discover-run configs/discovery/baseline.yaml \
   --output artifacts/discovery/<run_id> \
-  --max-candidates 10 \
+  --candidate-budget 100 \
   --max-workers 1 \
   --gate held_out_promotion \
   --single-gate \
@@ -645,7 +657,7 @@ history:
 ```bash
 uv run inventory-lab discover-run configs/discovery/baseline.yaml \
   --output artifacts/discovery/<run_id> \
-  --max-candidates 10 \
+  --candidate-budget 100 \
   --max-workers 1
 ```
 

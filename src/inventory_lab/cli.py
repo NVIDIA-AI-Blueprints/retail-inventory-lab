@@ -193,10 +193,15 @@ WorkflowContractCheckOutputOpt = Annotated[
     ),
 ]
 WorkflowMaxCandidatesOpt = Annotated[
-    int,
+    int | None,
     typer.Option(
+        "--candidate-budget",
         "--max-candidates",
-        help="Completed TS1 neural-network candidate target for each full workflow attempt.",
+        help=(
+            "Override automation.candidate_budget; total evaluated candidates for "
+            "workflow runner steps. Omit to use the discovery config default. "
+            "This is not the completed-NN target; workflow.target_nn_candidates is."
+        ),
     ),
 ]
 WorkflowMaxWorkersOpt = Annotated[
@@ -1534,7 +1539,7 @@ def discover_workflow_once(
     contract_check_output: WorkflowContractCheckOutputOpt = Path(
         "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
     ),
-    max_candidates: WorkflowMaxCandidatesOpt = 10,
+    max_candidates: WorkflowMaxCandidatesOpt = None,
     max_workers: WorkflowMaxWorkersOpt = 1,
     idea_id: WorkflowIdeaIdOpt = None,
     training_experiment: WorkflowTrainingExperimentOpt = None,
@@ -1544,7 +1549,10 @@ def discover_workflow_once(
 ) -> None:
     """Run the full discovery workflow once and generate the final report."""
     _setup_logging(verbose)
-    from inventory_lab.discovery.workflow import DiscoveryWorkflowError
+    from inventory_lab.discovery.workflow import (
+        DiscoveryWorkflowError,
+        workflow_result_success_blocker,
+    )
     from inventory_lab.run import run_discovery_workflow_once
 
     try:
@@ -1560,6 +1568,12 @@ def discover_workflow_once(
             resume=resume,
         )
         _print_workflow_once_result(result)
+        success_blocker = workflow_result_success_blocker(result)
+        if success_blocker is not None:
+            console.print(f"[red]Workflow success contract unsatisfied:[/red] {success_blocker}")
+            raise typer.Exit(code=1)
+    except typer.Exit:
+        raise
     except DiscoveryWorkflowError as exc:
         _exit_with_error(
             f"[red]Discovery workflow failed at {exc.step_name}:[/red]",
@@ -1578,7 +1592,7 @@ def discover_until_winner(
         "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
     ),
     max_attempts: WorkflowMaxAttemptsOpt = None,
-    max_candidates: WorkflowMaxCandidatesOpt = 10,
+    max_candidates: WorkflowMaxCandidatesOpt = None,
     max_workers: WorkflowMaxWorkersOpt = 1,
     idea_id: WorkflowIdeaIdOpt = None,
     training_experiment: WorkflowTrainingExperimentOpt = None,
@@ -1588,7 +1602,10 @@ def discover_until_winner(
 ) -> None:
     """Run full discovery workflow attempts until a TS1+TS2 baseline winner exists."""
     _setup_logging(verbose)
-    from inventory_lab.discovery.workflow import DiscoveryWorkflowError
+    from inventory_lab.discovery.workflow import (
+        DiscoveryWorkflowError,
+        workflow_result_success_blocker,
+    )
     from inventory_lab.run import run_discovery_until_winner
 
     try:
@@ -1606,6 +1623,10 @@ def discover_until_winner(
         )
         final_attempt = result.final_attempt
         _print_workflow_once_result(final_attempt)
+        success_blocker = workflow_result_success_blocker(final_attempt)
+        if success_blocker is not None:
+            console.print(f"[red]Workflow success contract unsatisfied:[/red] {success_blocker}")
+            raise typer.Exit(code=1)
         if result.status == "winner_found":
             console.print(
                 "[green]TS1+TS2 baseline winner found:[/green] "
@@ -1632,6 +1653,17 @@ def _print_workflow_once_result(result: object) -> None:
     console.print(f"[green]Final findings report written:[/green] {result.final_report_path}")
     console.print(f"Markdown report: {result.markdown_report_path}")
     console.print(f"Classification: {result.classification}")
+    target_summary = getattr(result, "target_count_summary", None)
+    if target_summary is not None:
+        completed = _target_summary_value(target_summary, "completed_nn_candidates")
+        target = _target_summary_value(target_summary, "target_nn_candidates")
+        satisfied = _target_summary_value(target_summary, "target_nn_candidates_satisfied")
+        source_path = _target_summary_value(target_summary, "source_path")
+        console.print(
+            "NN target evidence: "
+            f"{completed}/{target} completed TS1 neural candidates; "
+            f"satisfied={satisfied}; source={source_path}"
+        )
     if result.winner_found:
         console.print(
             "[green]TS1+TS2 baseline winner candidates:[/green] "
@@ -1640,6 +1672,12 @@ def _print_workflow_once_result(result: object) -> None:
     else:
         console.print("[yellow]No candidate beat the TS1 baseline and passed TS2.[/yellow]")
     console.print(f"Workflow steps: {len(result.steps)}")
+
+
+def _target_summary_value(summary: object, key: str) -> object:
+    if isinstance(summary, dict):
+        return summary.get(key)
+    return getattr(summary, key, None)
 
 
 # ---------------------------------------------------------------------------

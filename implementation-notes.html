@@ -29,6 +29,39 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-01 - Workflow budget and success contract</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated workflow
+            <code>--candidate-budget</code>/<code>--max-candidates</code> as a
+            total evaluated-candidate override for
+            <code>automation.candidate_budget</code>. The completed NN target
+            remains <code>workflow.target_nn_candidates</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added a workflow target-count summary
+            loaded from persisted <code>run_summary.json</code>
+            <code>NNStudyProgress</code>, and made workflow CLI success require
+            a non-blocked final report plus satisfied artifact-backed target
+            evidence.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The final report generator still
+            classifies persisted artifacts independently; the workflow CLI owns
+            the stricter process-exit contract for unattended loop success. No
+            simulator, graph/config, demand, lead-time, reward, cost, KPI,
+            rollout, or seed semantics changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added CLI and workflow regressions for
+            config-driven budget defaults, blocked classifications, missing
+            target evidence, and unsatisfied NN progress.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-01 - Structured mutation surface contract</h2>
         <ul>
           <li>

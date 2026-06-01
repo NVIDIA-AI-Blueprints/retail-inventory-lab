@@ -2,15 +2,15 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 2 - Workflow Budget And Success Contract
+**Current Phase:** Phase 3 - Agentic Candidate Production Loop
 
 **Status:** pending
 
-**Next Phase:** Phase 3 - Agentic Candidate Production Loop
+**Next Phase:** Phase 4 - Run-Dir Preflight And No-Resume Isolation
 
-**Approval Gate:** Waiting for explicit Phase 2 approval or parent
-`/implement-whole-plan` coordinator assignment. Do not start Phase 2 from Phase
-1 closeout.
+**Approval Gate:** Waiting for explicit Phase 3 approval or parent
+`/implement-whole-plan` coordinator assignment. Do not start Phase 3 from Phase
+2 closeout.
 
 ## Required Reads For Every Phase
 
@@ -176,7 +176,7 @@ uv run python -m ruff check src/inventory_lab/discovery/constants.py src/invento
 budget from the 10-NN artifact target and report success from artifacts rather
 than exit code alone.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

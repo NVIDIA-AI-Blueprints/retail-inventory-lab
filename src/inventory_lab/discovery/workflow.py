@@ -6,6 +6,7 @@ simulator, evaluator, cost, reward, KPI, seed, or promotion semantics.
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import time
@@ -58,6 +59,22 @@ class DiscoveryWorkflowStepResult:
 
 
 @dataclass(frozen=True)
+class WorkflowTargetCountSummary:
+    """Workflow-level view of persisted 10-NN target evidence."""
+
+    source_path: Path
+    artifact_backed: bool
+    target_nn_candidates: int | None
+    completed_nn_candidates: int | None
+    attempted_nn_candidates: int | None
+    failed_attempt_count: int | None
+    remaining_nn_candidates: int | None
+    non_counting_candidates: int | None
+    target_nn_candidates_satisfied: bool
+    error: str | None = None
+
+
+@dataclass(frozen=True)
 class DiscoveryWorkflowOnceResult:
     """Result from one full discovery workflow pass."""
 
@@ -68,12 +85,19 @@ class DiscoveryWorkflowOnceResult:
     winner_candidate_ids: list[str]
     steps: list[DiscoveryWorkflowStepResult]
     report: FinalFindingsReport
+    target_count_summary: WorkflowTargetCountSummary
 
     @property
     def winner_found(self) -> bool:
         """Whether one candidate beat TS1 baseline and passed TS2."""
 
         return bool(self.winner_candidate_ids)
+
+    @property
+    def target_nn_candidates_satisfied(self) -> bool:
+        """Whether persisted NN target evidence satisfies the workflow target."""
+
+        return self.target_count_summary.target_nn_candidates_satisfied
 
 
 @dataclass(frozen=True)
@@ -107,7 +131,7 @@ def run_discovery_workflow_once(
     *,
     output: Path = DEFAULT_DISCOVERY_RUN_DIR,
     contract_check_output: Path = DEFAULT_CONTRACT_CHECK_OUTPUT,
-    max_candidates: int = 10,
+    max_candidates: int | None = None,
     max_workers: int = 1,
     resume: bool = True,
     idea_budget: int = 4,
@@ -121,7 +145,13 @@ def run_discovery_workflow_once(
     analyze_agent_workflow_config: Path | None = DEFAULT_ANALYZE_WORKFLOW_CONFIG,
     promote_agent_workflow_config: Path | None = DEFAULT_PROMOTE_WORKFLOW_CONFIG,
 ) -> DiscoveryWorkflowOnceResult:
-    """Run the full documented discovery workflow once."""
+    """Run the full documented discovery workflow once.
+
+    ``max_candidates`` overrides ``automation.candidate_budget`` for total
+    evaluated runner candidates. The completed NN target remains
+    ``workflow.target_nn_candidates`` and is checked from persisted runner
+    artifacts before callers treat the workflow as successful.
+    """
 
     run_dir = Path(output)
     steps: list[DiscoveryWorkflowStepResult] = []
@@ -333,6 +363,7 @@ def run_discovery_workflow_once(
         ),
     )
     winner_candidate_ids = ts1_ts2_winner_candidate_ids(final_report_result.report)
+    target_count_summary = _load_workflow_target_count_summary(run_dir)
     return DiscoveryWorkflowOnceResult(
         run_dir=run_dir,
         final_report_path=final_report_result.report_path,
@@ -341,6 +372,7 @@ def run_discovery_workflow_once(
         winner_candidate_ids=winner_candidate_ids,
         steps=steps,
         report=final_report_result.report,
+        target_count_summary=target_count_summary,
     )
 
 
@@ -365,6 +397,12 @@ def run_discovery_until_winner(
             **workflow_kwargs,
         )
         attempts.append(result)
+        success_blocker = workflow_result_success_blocker(result)
+        if success_blocker is not None:
+            raise DiscoveryWorkflowError(
+                f"attempt_{attempt_index:03d}",
+                RuntimeError(success_blocker),
+            )
         if result.winner_found:
             return DiscoveryUntilWinnerResult(
                 status="winner_found",
@@ -435,6 +473,92 @@ def ts1_ts2_winner_candidate_ids(report: FinalFindingsReport) -> list[str]:
         ):
             winners.append(candidate.node_id)
     return winners
+
+
+def workflow_result_success_blocker(result: Any) -> str | None:
+    """Return the reason a workflow result must not be treated as success."""
+
+    classification = str(getattr(result, "classification", ""))
+    if classification in {"blocked_environment", "blocked_artifact_contract"}:
+        return f"workflow final report classification is {classification}"
+    summary = getattr(result, "target_count_summary", None)
+    if summary is None:
+        return "workflow result is missing artifact-backed NN target count evidence"
+    artifact_backed = _summary_value(summary, "artifact_backed")
+    satisfied = _summary_value(summary, "target_nn_candidates_satisfied")
+    if artifact_backed is not True:
+        error = _summary_value(summary, "error")
+        suffix = f": {error}" if error else ""
+        return f"workflow NN target count evidence is not artifact-backed{suffix}"
+    if satisfied is not True:
+        completed = _summary_value(summary, "completed_nn_candidates")
+        target = _summary_value(summary, "target_nn_candidates")
+        return (
+            "workflow NN target count is unsatisfied "
+            f"({completed}/{target} completed TS1 neural candidates)"
+        )
+    return None
+
+
+def workflow_result_exit_code(result: Any) -> int:
+    """Return CLI exit code for the artifact-backed workflow success contract."""
+
+    return 1 if workflow_result_success_blocker(result) is not None else 0
+
+
+def _summary_value(summary: Any, key: str) -> Any:
+    if isinstance(summary, dict):
+        return summary.get(key)
+    return getattr(summary, key, None)
+
+
+def _load_workflow_target_count_summary(run_dir: Path) -> WorkflowTargetCountSummary:
+    source_path = run_dir / "run_summary.json"
+    if not source_path.is_file():
+        return WorkflowTargetCountSummary(
+            source_path=source_path,
+            artifact_backed=False,
+            target_nn_candidates=None,
+            completed_nn_candidates=None,
+            attempted_nn_candidates=None,
+            failed_attempt_count=None,
+            remaining_nn_candidates=None,
+            non_counting_candidates=None,
+            target_nn_candidates_satisfied=False,
+            error="run_summary.json missing",
+        )
+    try:
+        raw = json.loads(source_path.read_text(encoding="utf-8"))
+        progress_payload = raw.get("nn_study_progress")
+        if not isinstance(progress_payload, dict):
+            raise ValueError("run_summary.json missing nn_study_progress object")
+        from inventory_lab.discovery.runner import NNStudyProgress
+
+        progress = NNStudyProgress.model_validate(progress_payload)
+    except Exception as exc:
+        return WorkflowTargetCountSummary(
+            source_path=source_path,
+            artifact_backed=False,
+            target_nn_candidates=None,
+            completed_nn_candidates=None,
+            attempted_nn_candidates=None,
+            failed_attempt_count=None,
+            remaining_nn_candidates=None,
+            non_counting_candidates=None,
+            target_nn_candidates_satisfied=False,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+    return WorkflowTargetCountSummary(
+        source_path=source_path,
+        artifact_backed=True,
+        target_nn_candidates=progress.target_nn_candidates,
+        completed_nn_candidates=progress.completed_count,
+        attempted_nn_candidates=progress.attempted_count,
+        failed_attempt_count=progress.failed_attempt_count,
+        remaining_nn_candidates=progress.remaining_count,
+        non_counting_candidates=len(progress.non_counting_node_ids),
+        target_nn_candidates_satisfied=progress.target_satisfied,
+    )
 
 
 def _run_required_step(
@@ -639,7 +763,10 @@ __all__ = [
     "DiscoveryWorkflowError",
     "DiscoveryWorkflowOnceResult",
     "DiscoveryWorkflowStepResult",
+    "WorkflowTargetCountSummary",
     "run_discovery_until_winner",
     "run_discovery_workflow_once",
     "ts1_ts2_winner_candidate_ids",
+    "workflow_result_exit_code",
+    "workflow_result_success_blocker",
 ]

@@ -468,7 +468,14 @@ active idea non-interactively unless `--idea-id` is supplied, and stops with a f
 findings report. When `configs/runtime/compute.yaml` selects `cpu`, the
 workflow uses the explicit TS1 trainable CPU diagnostic profile instead of the
 8-GPU trainable checkpoint budget; pass `--training-experiment` only when the
-matching runtime budget is available. `discover-until-winner` repeats complete attempts until one
+matching runtime budget is available. Leave `--candidate-budget`/`--max-candidates`
+unset to use `automation.candidate_budget`; when set, it is the total evaluated
+candidate budget for runner steps, not the completed-NN target. The 10-NN target
+comes from `workflow.target_nn_candidates` and is accepted only from persisted
+`NNStudyProgress` in `run_summary.json`. `discover-workflow-once` exits non-zero
+when the final report is blocked or that target evidence is missing or
+unsatisfied; no-winner and no-passer outcomes are successful only when the
+artifact-backed target count is complete. `discover-until-winner` repeats complete attempts until one
 candidate both beats the configured TS1 `(s, S)` baseline and passes TS2
 pass-through. Use `--max-attempts` to bound the repeated search.
 
