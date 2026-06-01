@@ -17,7 +17,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from inventory_lab.config.discovery import DeepAgentsToolConfig
 
 from .artifacts import DiscoveryArtifactStore
-from .constants import forbidden_mutation_surfaces, mutation_surface_is_within_allowed
+from .constants import (
+    disallowed_mutation_surfaces,
+    forbidden_requested_mutation_surfaces,
+)
 from .models import (
     AgentRedactionStatus,
     AgentTraceRecord,
@@ -69,9 +72,7 @@ _NEGATED_MUTATION_PREFIX_RE = re.compile(
     r"(?i)(?:\b(?:do\s+not|don't|must\s+not|should\s+not|may\s+not|"
     r"cannot|can't|never|without|not)\s+)$"
 )
-_FORBIDDEN_IDEA_MUTATION_SURFACES = frozenset(
-    (*forbidden_mutation_surfaces(), "simulator", "evaluator", "baseline", "source")
-)
+_CANDIDATE_LOCAL_IDEA_MUTATION_SURFACES = frozenset(("candidate_policy", "candidate_config"))
 _RAW_ARCHIVE_SUFFIXES = (".zip", ".tar", ".tgz", ".tar.gz", ".tar.bz2", ".7z")
 _FORBIDDEN_PATH_MARKERS = (
     ".env",
@@ -371,12 +372,11 @@ class DeepAgentsIdeaProposal(BaseModel):
     def mutation_surfaces_are_candidate_local(self) -> DeepAgentsIdeaProposal:
         forbidden = sorted(
             {
-                surface
-                for surface in self.mutation_surface
-                if mutation_surface_is_within_allowed(
-                    surface,
-                    _FORBIDDEN_IDEA_MUTATION_SURFACES,
-                )
+                *disallowed_mutation_surfaces(
+                    self.mutation_surface,
+                    allowed_mutation_surface=_CANDIDATE_LOCAL_IDEA_MUTATION_SURFACES,
+                ),
+                *forbidden_requested_mutation_surfaces(self.mutation_surface),
             }
         )
         if forbidden:

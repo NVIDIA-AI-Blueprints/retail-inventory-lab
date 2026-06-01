@@ -38,6 +38,7 @@ CANDIDATE_LOCAL_MUTATION_SURFACE_OWNERS = {
     "aggregation_type": "candidate_config",
     "bias_floor_parameters": "candidate_config",
     "candidate_visible_adjacency_usage": "candidate_policy",
+    "demand_ema_alpha": "candidate_config",
     "feature_normalization_config": "candidate_config",
     "graph_feature_normalization": "candidate_config",
     "group_scale_parameters": "candidate_config",
@@ -50,6 +51,34 @@ CANDIDATE_LOCAL_MUTATION_SURFACE_OWNERS = {
     "representation": "candidate_policy",
     "shared_weight_config": "candidate_config",
     "torch_module": "candidate_config",
+}
+FORBIDDEN_MUTATION_SURFACE_BROAD_WORD_ROOTS = (
+    "baseline",
+    "cost",
+    "evaluator",
+    "kpi",
+    "reward",
+    "rollout",
+    "simulator",
+    "source",
+)
+FORBIDDEN_MUTATION_SURFACE_COMPOUND_CONTEXT = {
+    "demand": (
+        "configuration",
+        "distribution",
+        "generation",
+        "generator",
+        "model",
+        "process",
+        "sampler",
+    ),
+    "graph": (
+        "configuration",
+        "schema",
+        "semantic",
+        "semantics",
+        "topology",
+    ),
 }
 CANDIDATE_FORBIDDEN_CALLS = (
     "open",
@@ -239,10 +268,20 @@ def _surface_mentions_forbidden_owner(surface: str) -> bool:
     searchable_tokens = tuple(
         token for token in tokens if token not in CANDIDATE_LOCAL_MUTATION_SURFACE_OWNERS
     )
-    joined = " ".join(searchable_tokens)
+    searchable_words = _mutation_surface_words_from_tokens(searchable_tokens)
     for forbidden in FORBIDDEN_MUTATION_SURFACES:
         normalized = forbidden.lower()
-        if normalized in searchable_tokens or normalized.replace("_", " ") in joined:
+        forbidden_words = _mutation_surface_text_words(forbidden)
+        if normalized in searchable_tokens or (
+            len(forbidden_words) > 1
+            and _contains_word_sequence(searchable_words, forbidden_words)
+        ):
+            return True
+    for root in FORBIDDEN_MUTATION_SURFACE_BROAD_WORD_ROOTS:
+        if root in searchable_words:
+            return True
+    for root, context_words in FORBIDDEN_MUTATION_SURFACE_COMPOUND_CONTEXT.items():
+        if root in searchable_words and any(word in searchable_words for word in context_words):
             return True
     return any(
         token in searchable_tokens
@@ -254,6 +293,23 @@ def _mutation_surface_text_tokens(surface: str) -> tuple[str, ...]:
     normalized = surface.lower().replace("-", "_")
     token_chars = [char if char.isalnum() or char == "_" else " " for char in normalized]
     return tuple("".join(token_chars).split())
+
+
+def _mutation_surface_text_words(surface: str) -> tuple[str, ...]:
+    normalized = surface.lower()
+    word_chars = [char if char.isalnum() else " " for char in normalized]
+    return tuple("".join(word_chars).split())
+
+
+def _mutation_surface_words_from_tokens(tokens: Iterable[str]) -> tuple[str, ...]:
+    return tuple(word for token in tokens for word in _mutation_surface_text_words(token))
+
+
+def _contains_word_sequence(words: tuple[str, ...], sequence: tuple[str, ...]) -> bool:
+    if not sequence or len(sequence) > len(words):
+        return False
+    width = len(sequence)
+    return any(words[index : index + width] == sequence for index in range(len(words) - width + 1))
 
 
 def _is_mutation_surface_root(surface: str) -> bool:

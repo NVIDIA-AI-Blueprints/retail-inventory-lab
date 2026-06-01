@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 import yaml
 
+from inventory_lab.discovery import deep_agents_runner
 from inventory_lab.discovery.agent_runtime import AgentWorkflowExecutionResult
 from inventory_lab.discovery.analysis import (
     generate_final_findings_report,
@@ -351,6 +352,74 @@ def test_discover_analyze_deep_agents_derives_concrete_outputs_when_tool_omits_i
     )
     assert expected_outputs <= set(write_trace.output_artifact_ids)
     assert expected_outputs <= set(result.agent_result.output_artifact_ids)
+
+
+def test_discover_analyze_model_executor_materializes_report_from_model_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run_dir = _analysis_run(tmp_path)
+    candidate_id = "candidate_model_analysis"
+    _write_candidate_attempt(
+        run_dir,
+        candidate_id,
+        seed_split="search",
+        delta_mean_total_cost=2.0,
+        review_status="accepted",
+    )
+    monkeypatch.setenv("inf_key", "unit-test-inf-key")
+    model_text = "Model-authored analysis cites the bounded simulator evidence."
+    observed: dict[str, object] = {}
+
+    def _fake_build_deep_agent_graph(**kwargs: object) -> object:
+        observed["built"] = True
+
+        class _FakeGraph:
+            def invoke(self, payload: dict[str, object]) -> dict[str, object]:
+                observed["invoked"] = True
+                observed["payload"] = payload
+                return {
+                    "messages": [{"role": "assistant", "content": model_text}],
+                    "thread_id": "analysis-thread",
+                    "run_id": "analysis-run",
+                }
+
+        return _FakeGraph()
+
+    monkeypatch.setattr(
+        deep_agents_runner,
+        "build_deep_agent_graph",
+        _fake_build_deep_agent_graph,
+    )
+
+    result = run_discover_analyze(run_dir, candidate_ids=[candidate_id])
+
+    assert observed["built"] is True
+    assert observed["invoked"] is True
+    assert result.analysis_report_paths == [
+        run_dir / "analysis" / candidate_id / "analysis_report.json"
+    ]
+    assert (run_dir / "analysis" / candidate_id / "report.md").exists()
+    report = result.candidate_results[0].report
+    assert report.agent_analysis_notes is not None
+    assert report.agent_analysis_notes["prose_summary"] == model_text
+    assert [trace.tool_name for trace in result.agent_result.traces] == [
+        "create_deep_agent",
+        "read_redacted_artifacts",
+        "write_analysis_report",
+    ]
+    assert {
+        trace.telemetry["execution_mode"] for trace in result.agent_result.traces[1:]
+    } == {"model_materialized"}
+    expected_outputs = {
+        f"analysis/{candidate_id}/analysis_report.json",
+        f"analysis/{candidate_id}/report.md",
+        "analysis_summary.json",
+        "solution_database.jsonl",
+        "solution_database_index.json",
+    }
+    write_trace = result.agent_result.traces[-1]
+    assert expected_outputs <= set(write_trace.output_artifact_ids)
 
 
 def test_deep_agents_analysis_fixture_matches_agent_fixture_contract(

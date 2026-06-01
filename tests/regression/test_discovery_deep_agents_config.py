@@ -338,6 +338,10 @@ def test_write_idea_record_allows_candidate_local_policy_change_near_baseline_co
     proposal["mechanism"] = (
         "Modify candidate policy thresholds to reduce mean_total_cost versus baseline."
     )
+    proposal["mutation_surface"] = [
+        "candidate_policy: gnn_policy or graph-smoothed threshold adapter",
+        "candidate_config.demand_ema_alpha",
+    ]
     proposal["evaluation_plan"] = [
         "Compare the candidate-local policy update against the configured baseline on search seeds."
     ]
@@ -364,6 +368,16 @@ def test_write_idea_record_derives_source_and_rejects_forbidden_surfaces(
 
     with pytest.raises(ValidationError, match="forbidden mutation surface"):
         deep_agents_tools.write_deep_agents_idea_records(payload, context=context)
+
+    for forbidden_surface in (
+        "candidate_policy: graph topology semantics",
+        "candidate_config.demand_model",
+    ):
+        payload = _valid_idea_payload(evidence_hash)
+        payload["idea_records"][0]["mutation_surface"] = [forbidden_surface]
+
+        with pytest.raises(ValidationError, match="forbidden mutation surface"):
+            deep_agents_tools.write_deep_agents_idea_records(payload, context=context)
 
 
 def test_fixture_executor_writes_native_agent_trace(tmp_path: Path) -> None:

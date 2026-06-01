@@ -399,6 +399,92 @@ def test_combination_accepts_graph_feature_normalization_without_graph_semantic_
             )
 
 
+def test_combination_accepts_graph_smoothed_policy_descriptor() -> None:
+    ideas = [
+        _idea(
+            "idea_graph_smoothed_policy",
+            tag="gnn_policy",
+            mutation_surface=[
+                "candidate_policy: gnn_policy or graph-smoothed threshold adapter",
+                "candidate_policy: graph-aware inventory threshold head",
+            ],
+        ),
+        _idea(
+            "idea_smoothing_config",
+            tag="graph_smoothing_config",
+            mutation_surface=["candidate_config.smoothing_alpha"],
+        ),
+    ]
+
+    plan = plan_idea_combination(
+        ideas,
+        allowed_mutation_surface=["candidate_policy", "candidate_config"],
+        created_at=NOW,
+    )
+
+    assert plan.conflict_checks["disallowed_mutation_surface"] == []
+    assert (
+        "candidate_policy: gnn_policy or graph-smoothed threshold adapter"
+        in plan.mutation_surface
+    )
+    assert "candidate_policy: graph-aware inventory threshold head" in plan.mutation_surface
+
+    protected_graph_mutation = [
+        _idea("idea_policy", tag="centralized_mlp"),
+        _idea(
+            "idea_graph_modeling",
+            tag="modeling",
+            mutation_surface=["candidate_policy: graph topology semantics"],
+        ),
+    ]
+    with pytest.raises(CombinationConflictError, match="disallowed mutation surface"):
+        plan_idea_combination(
+            protected_graph_mutation,
+            allowed_mutation_surface=["candidate_policy", "candidate_config"],
+        )
+
+
+def test_combination_accepts_candidate_local_demand_ema_without_demand_semantic_mutation() -> None:
+    ideas = [
+        _idea(
+            "idea_dynamic_policy",
+            tag="dynamic_threshold",
+            mutation_surface=[
+                "candidate_policy.dynamic_threshold_formula",
+                "candidate_config.demand_ema_alpha",
+            ],
+        ),
+        _idea(
+            "idea_pipeline_config",
+            tag="pipeline_gain",
+            mutation_surface=["candidate_config.pipeline_gain"],
+        ),
+    ]
+
+    plan = plan_idea_combination(
+        ideas,
+        allowed_mutation_surface=["candidate_policy", "candidate_config"],
+        created_at=NOW,
+    )
+
+    assert plan.conflict_checks["disallowed_mutation_surface"] == []
+    assert "candidate_config.demand_ema_alpha" in plan.mutation_surface
+
+    protected_demand_mutation = [
+        _idea("idea_policy", tag="centralized_mlp"),
+        _idea(
+            "idea_demand_modeling",
+            tag="modeling",
+            mutation_surface=["candidate_config.demand_model"],
+        ),
+    ]
+    with pytest.raises(CombinationConflictError, match="disallowed mutation surface"):
+        plan_idea_combination(
+            protected_demand_mutation,
+            allowed_mutation_surface=["candidate_policy", "candidate_config"],
+        )
+
+
 def test_discover_suggest_and_plan_candidates_write_planning_artifacts(tmp_path: Path) -> None:
     config = _discovery_config(tmp_path)
     run_dir = tmp_path / "planning_cli_run"

@@ -29,6 +29,145 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-01 - Run-single-loop contract review update</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept simulator, seed, redaction, GPU,
+            candidate isolation, TS1/TS2, and promotion evidence contracts
+            fail-closed. Classified the useful loop changes as contract
+            precision and repair routing, not simulator-contract relaxation.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated <code>loop-review.md</code> with
+            additional high and medium findings for the one-candidate
+            materialization bottleneck, held-out promotion resume semantics,
+            source-text preflight sentinels, and visibility-aware planning
+            artifact repair routing.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This was a review/documentation change
+            only. It did not alter validators, simulator behavior, evaluator
+            gates, generated artifacts, or runtime configuration.
+          </li>
+          <li>
+            <strong>Validation:</strong> Inspected the relevant workflow,
+            runner, contract-check, planning, implementation, config, and
+            operator-doc paths. No test suite was run because no executable code
+            changed.
+          </li>
+          <li><strong>Follow-up:</strong> Implement the review findings in
+          source with focused regressions before rerunning the long loop.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-01 - Graph-smoothed policy mutation surface</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the blocker as a shared
+            mutation-surface classifier defect: read-only graph-aware policy
+            descriptors must not be rejected merely because a compound word
+            contains <code>graph</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Reworked protected-surface scanning to use
+            owner-token, word-sequence, and simulator-semantic compound checks
+            instead of substring matching. Combination planning, task packets,
+            review, evaluator guards, and Deep Agents idea materialization now
+            share the same boundary behavior without adding one-off
+            policy-descriptor allowlist entries.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The graph-semantic guard remains
+            fail-closed for graph topology or schema mutation requests, and the
+            demand guard remains fail-closed for demand-process/model labels.
+            This does not change simulator graph/config, transition, reward,
+            cost, KPI, rollout, evaluator, baseline, source, or seed semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added a combination-planner regression
+            that accepts the exact graph-smoothed policy label plus a second
+            graph-aware descriptor not present in the owner map, while still
+            rejecting graph topology semantics. Added Deep Agents idea-writer
+            coverage for the same accepted and rejected surfaces. The exact
+            live workflow rerun advanced past the previous mutation-surface
+            blocker and reached a later independent candidate-harness
+            side-effect rejection for <code>loop-review.md</code>.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> The candidate-harness side-effect
+            rejection is a separate live-agent behavior, not a recurrence of
+            the mutation-surface blocker.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-01 - Candidate-local demand EMA surface</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Classified
+            <code>candidate_config.demand_ema_alpha</code> as a candidate-local
+            policy configuration knob for smoothing already candidate-visible
+            demand features, not as simulator demand-process mutation.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added the knob to the shared
+            candidate-local mutation surface owner map so combination planning,
+            task packets, review, and evaluator guards use the same
+            classification.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The simulator-demand guard remains
+            fail-closed for unowned labels such as
+            <code>candidate_config.demand_model</code>; this does not change
+            demand generation, transition, reward, cost, KPI, rollout, graph,
+            baseline, or seed semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added a combination-planner regression
+            that accepts the candidate-local EMA knob and still rejects demand
+            modeling labels.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-01 - Deep Agents analysis materialization</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated live model analysis prose as the
+            agent-authored input to repo-owned analysis writers when a
+            <code>create_deep_agent</code> result returns without direct tool
+            side effects, matching the existing materialized trace pattern for
+            planning workflows.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added an analyze-specific model
+            materializer that writes the exact requested candidate's
+            <code>analysis_report.json</code>, markdown report, analysis
+            summary, and solution database artifacts through
+            <code>write_analysis_report</code>. The generic model trace helper
+            no longer declares concrete output paths that do not exist.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The path still fails closed when the
+            model returns no prose, cites no analysis evidence pack, or the
+            writer detects hidden seed or credential leakage. It does not relax
+            artifact validation or alter simulator, evaluator, seed, graph,
+            reward, cost, KPI, rollout, or candidate policy semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added a regression for a model analyze
+            run that returns prose but no direct tool artifacts; live and
+            targeted validation are recorded in the repair report.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-05-31 - Analysis output artifact IDs</h2>
         <ul>
           <li>

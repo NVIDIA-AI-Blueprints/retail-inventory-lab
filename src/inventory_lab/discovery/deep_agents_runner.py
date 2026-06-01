@@ -370,7 +370,9 @@ class DeepAgentsWorkflowExecutor:
             context=context,
             proposed_command_or_task=proposed_command_or_task,
             input_artifact_ids=input_artifact_ids,
+            output_artifact_ids=output_artifact_ids,
             workflow_input=workflow_input,
+            model_result=result,
         )
         profile_key = workflow.supervisor.llm
         profile = workflow.llms[profile_key]
@@ -454,8 +456,22 @@ def _materialize_model_workflow_outputs(
     context: DeepAgentsToolContext,
     proposed_command_or_task: str,
     input_artifact_ids: list[str],
+    output_artifact_ids: list[str],
     workflow_input: Mapping[str, Any],
+    model_result: Mapping[str, Any],
 ) -> list[AgentTraceRecord]:
+    if workflow.purpose == "analyze":
+        return _materialize_model_analyze_outputs(
+            workflow_path=workflow_path,
+            run_dir=run_dir,
+            workflow=workflow,
+            context=context,
+            proposed_command_or_task=proposed_command_or_task,
+            input_artifact_ids=input_artifact_ids,
+            output_artifact_ids=output_artifact_ids,
+            workflow_input=workflow_input,
+            model_result=model_result,
+        )
     if workflow.purpose != "plan_candidates":
         return []
     artifact_refs = _model_input_artifact_refs(
@@ -566,6 +582,173 @@ def _materialize_model_workflow_outputs(
             )
         )
     return traces
+
+
+def _materialize_model_analyze_outputs(
+    *,
+    workflow_path: Path,
+    run_dir: Path,
+    workflow,
+    context: DeepAgentsToolContext,
+    proposed_command_or_task: str,
+    input_artifact_ids: list[str],
+    output_artifact_ids: list[str],
+    workflow_input: Mapping[str, Any],
+    model_result: Mapping[str, Any],
+) -> list[AgentTraceRecord]:
+    artifact_refs = _model_input_artifact_refs(
+        run_dir,
+        input_artifact_ids=input_artifact_ids,
+        workflow_input_artifacts=workflow.input_artifacts,
+    )
+    evidence_ref = _analysis_evidence_artifact_ref(artifact_refs)
+    candidate_id = _single_analysis_candidate_id(workflow_input)
+    analysis_text = _model_analysis_response_text(model_result)
+    read_payload = {
+        "input_artifacts": [evidence_ref],
+        "output_artifact_ids": ["redacted_artifact_summary"],
+        "hidden_seed_ids_redacted": True,
+        "preview_bytes": 4096,
+    }
+    write_payload = {
+        "input_artifacts": [evidence_ref],
+        "output_artifact_ids": [
+            artifact_id for artifact_id in output_artifact_ids if artifact_id != "agent_trace"
+        ],
+        "hidden_seed_ids_redacted": True,
+        "analysis_report": {
+            "candidate_id": candidate_id,
+            "prose_summary": analysis_text,
+            "mechanism_interpretation": analysis_text,
+            "risk_wording": [],
+        },
+    }
+    tool_calls = [
+        ("read_redacted_artifacts", read_payload),
+        ("write_analysis_report", write_payload),
+    ]
+    traces: list[AgentTraceRecord] = []
+    for index, (tool_name, payload) in enumerate(tool_calls):
+        step = _step_for_tool(workflow, tool_name)
+        output_ids = _execute_fixture_tool(tool_name, payload, context)
+        llm_key = step.llm or workflow.supervisor.llm
+        profile = workflow.llms[llm_key]
+        traces.append(
+            create_agent_trace_record(
+                trace_id=(
+                    f"deep_agents_trace_model_materialized_{index:04d}_"
+                    f"{_stable_hash({'tool': tool_name, 'payload': payload})[:12]}"
+                ),
+                agent_role=step.agent_role,
+                model_profile=llm_key,
+                model_name=profile.model_name,
+                endpoint_class=profile.endpoint_class,
+                workflow_config_path=workflow_path.as_posix(),
+                graph_id=workflow.workflow.graph_id,
+                thread_id=_metadata_text(model_result, "thread_id"),
+                run_id=_metadata_text(model_result, "run_id"),
+                tool_name=tool_name,
+                input_artifact_ids=[
+                    artifact.artifact_id for artifact in _input_artifacts(payload)
+                ],
+                output_artifact_ids=output_ids,
+                permissions=_permissions_for_tool(workflow, tool_name),
+                backend_routes_hash=context.backend_routes_hash,
+                status="succeeded",
+                prompt_hash=_stable_hash(
+                    {"task": proposed_command_or_task, "tool": tool_name}
+                ),
+                response_hash=_stable_hash(
+                    {
+                        "model_materialized_output_ids": output_ids,
+                        "model_response_hash": _stable_hash(model_result),
+                    }
+                ),
+                tool_payload=payload,
+                telemetry={
+                    "execution_mode": "model_materialized",
+                    "workflow": workflow.name,
+                    "backend_routes_hash": context.backend_routes_hash,
+                    **_workflow_input_telemetry(workflow_input),
+                },
+            )
+        )
+    return traces
+
+
+def _analysis_evidence_artifact_ref(
+    artifact_refs: list[dict[str, Any]],
+) -> dict[str, Any]:
+    for ref in artifact_refs:
+        artifact_id = str(ref.get("artifact_id") or "")
+        path = str(ref.get("path") or artifact_id)
+        if ref.get("artifact_kind") == "analysis_evidence_pack" or Path(path).name == (
+            "analysis_evidence_pack.json"
+        ):
+            return ref
+    raise DeepAgentsWorkflowExecutionError(
+        "Deep Agents analyze workflow missing analysis evidence artifact ref"
+    )
+
+
+def _single_analysis_candidate_id(workflow_input: Mapping[str, Any]) -> str:
+    candidate_ids = workflow_input.get("candidate_ids")
+    if (
+        not isinstance(candidate_ids, list)
+        or len(candidate_ids) != 1
+        or not isinstance(candidate_ids[0], str)
+        or not candidate_ids[0].strip()
+    ):
+        raise DeepAgentsWorkflowExecutionError(
+            "Deep Agents analyze workflow requires exactly one workflow_input.candidate_ids item"
+        )
+    return candidate_ids[0]
+
+
+def _model_analysis_response_text(model_result: Mapping[str, Any]) -> str:
+    messages = model_result.get("messages")
+    if isinstance(messages, list):
+        for message in reversed(messages):
+            role = _message_role(message)
+            if role in {"human", "user", "system", "tool"}:
+                continue
+            text = _content_text(_message_content(message))
+            if text:
+                return text
+    for key in ("content", "output", "response", "text"):
+        text = _content_text(model_result.get(key))
+        if text:
+            return text
+    raise DeepAgentsWorkflowExecutionError(
+        "Deep Agents analyze workflow returned no model prose to materialize"
+    )
+
+
+def _message_role(message: Any) -> str:
+    if isinstance(message, Mapping):
+        return str(message.get("role") or message.get("type") or "").lower()
+    return str(getattr(message, "role", None) or getattr(message, "type", "")).lower()
+
+
+def _message_content(message: Any) -> Any:
+    if isinstance(message, Mapping):
+        return message.get("content")
+    return getattr(message, "content", None)
+
+
+def _content_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, Mapping):
+        for key in ("text", "content", "output"):
+            text = _content_text(content.get(key))
+            if text:
+                return text
+        return ""
+    if isinstance(content, list):
+        parts = [_content_text(item) for item in content]
+        return "\n".join(part for part in parts if part).strip()
+    return ""
 
 
 def _plan_context_artifact_ref(
@@ -1130,9 +1313,7 @@ def _materialized_output_artifact_ids(
             continue
         if (run_dir / artifact_id).exists():
             materialized.append(artifact_id)
-    return materialized or [
-        artifact_id for artifact_id in output_artifact_ids if artifact_id != "agent_trace"
-    ]
+    return materialized
 
 
 def _workflow_input_telemetry(workflow_input: Mapping[str, Any]) -> dict[str, Any]:
