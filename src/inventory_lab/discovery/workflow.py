@@ -972,6 +972,7 @@ def _report_allows_clean_regenerate(report: Any) -> bool:
     ]
     return bool(hard_diagnostics) and all(
         getattr(diagnostic, "repair_action", None) == "clean_regenerate"
+        and getattr(diagnostic, "classification_impact", None) == "none"
         for diagnostic in hard_diagnostics
     )
 

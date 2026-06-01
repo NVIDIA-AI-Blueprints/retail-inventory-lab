@@ -93,6 +93,7 @@ from .models import (
     DiscoveryContextPack,
     RuntimeHotPathContract,
     Ts1NeuralImplementationContract,
+    _default_repair_action,
     contract_diagnostic,
     redact_contract_diagnostic,
     redact_contract_diagnostic_text,
@@ -710,6 +711,7 @@ def _check_raw_runtime_hot_path_budget(
                 owning_contract=_RUNTIME_HOT_PATH_CONTRACT,
                 path_or_command=_safe_path(config_path),
                 hint="Restore the runtime_gpu_hot_path gate before rendering candidate contracts.",
+                impact="blocked_artifact_contract",
             )
         )
         return
@@ -980,6 +982,7 @@ def _check_validated_ts1_neural_implementation_contract(
                     "Do not expose repo-local skill paths or file bodies to candidate "
                     "implementation agents."
                 ),
+                impact="blocked_artifact_contract",
             )
         )
 
@@ -1015,6 +1018,7 @@ def _check_candidate_workspace_task_packet_contract(
                 owning_contract=_CANDIDATE_REQUIRED_OUTPUTS_CONTRACT,
                 path_or_command=_CANDIDATE_WORKSPACE_PATH,
                 hint="Keep candidate workspace output keys aligned with the harness manifest.",
+                impact="blocked_artifact_contract",
             )
         )
     if required_outputs != expected_required_outputs:
@@ -1032,6 +1036,7 @@ def _check_candidate_workspace_task_packet_contract(
                     "Restore the canonical candidate workspace output names before "
                     "launching the candidate harness."
                 ),
+                impact="blocked_artifact_contract",
             )
         )
     for output_path in required_outputs.values():
@@ -1047,6 +1052,7 @@ def _check_candidate_workspace_task_packet_contract(
                     owning_contract=_CANDIDATE_ALLOWED_OUTPUTS_CONTRACT,
                     path_or_command=output_path,
                     hint="Every required candidate workspace output must be allowlisted.",
+                    impact="blocked_artifact_contract",
                 )
             )
     if CANDIDATE_NOTES_PATH not in allowed_outputs:
@@ -1082,6 +1088,7 @@ def _check_candidate_workspace_task_packet_contract(
                     "Make task-packet candidate_file match the candidate "
                     "workspace-root candidate module path."
                 ),
+                impact="blocked_artifact_contract",
             )
         )
     if expected_outputs.get("candidate_metadata_file") != required_outputs.get(
@@ -1101,6 +1108,7 @@ def _check_candidate_workspace_task_packet_contract(
                     "Make task-packet candidate_metadata_file match the canonical "
                     "workspace metadata path."
                 ),
+                impact="blocked_artifact_contract",
             )
         )
     if expected_outputs.get("accepted_artifact_output_dir") != artifact_dir:
@@ -1117,6 +1125,7 @@ def _check_candidate_workspace_task_packet_contract(
                 hint=(
                     "Keep accepted artifact output directories under candidates/<task_packet_id>."
                 ),
+                impact="blocked_artifact_contract",
             )
         )
     required_metadata_fields = expected_outputs.get("required_metadata_fields")
@@ -1138,6 +1147,7 @@ def _check_candidate_workspace_task_packet_contract(
                 hint="Restore required task-packet metadata fields: "
                 + ", ".join(missing_metadata)
                 + ".",
+                impact="blocked_artifact_contract",
             )
         )
 
@@ -1281,6 +1291,7 @@ def _check_ts2_gate_contract(
                 owning_contract=_TS2_PASS_THROUGH_CONTRACT,
                 path_or_command=TS2_PASS_THROUGH_GATE_NAME,
                 hint=(f"Restore the {TS2_PASS_THROUGH_GATE_NAME} gate before TS2 pass-through."),
+                impact="blocked_artifact_contract",
             )
         )
         return
@@ -1335,6 +1346,7 @@ def _check_ts2_gate_contract(
                 owning_contract=_TS2_PASS_THROUGH_CONTRACT,
                 path_or_command=expected_manifest_path,
                 hint="Keep TS2 manifest path helpers aligned with the shared artifact names.",
+                impact="blocked_artifact_contract",
             )
         )
     if "/" in TS2_PASS_THROUGH_RESOLUTION_PATH or "/" in TS2_PASS_THROUGH_RESULT_PATH:
@@ -1349,6 +1361,7 @@ def _check_ts2_gate_contract(
                 owning_contract=_TS2_PASS_THROUGH_CONTRACT,
                 path_or_command=_DISCOVERY_CONSTANTS_PATH,
                 hint="Keep TS2 pass-through artifact filenames workspace-local.",
+                impact="blocked_artifact_contract",
             )
         )
 
@@ -2436,6 +2449,18 @@ def _check_task_packet_artifact(
 ) -> None:
     try:
         payload = json.loads(task_packet_path.read_text(encoding="utf-8"))
+        if _task_packet_requests_simulator_semantic_mutation(payload):
+            diagnostics.append(
+                _planning_artifact_diag(
+                    "TASK_PACKET_SIMULATOR_SEMANTIC_MUTATION",
+                    "allowed_mutation_surface_contract.mdp_semantic_change",
+                    task_packet_path,
+                    "Task packets must not request simulator-semantic mutation.",
+                    impact="blocked_artifact_contract",
+                    repair_action="manual_review",
+                )
+            )
+            return
         task_packet = CodingTaskPacket.model_validate(payload)
     except Exception as exc:
         diagnostics.append(
@@ -2470,6 +2495,18 @@ def _check_task_packet_artifact(
         task_packet,
         task_packet_path=task_packet_path,
         diagnostics=diagnostics,
+        )
+
+
+def _task_packet_requests_simulator_semantic_mutation(payload: object) -> bool:
+    if not isinstance(payload, Mapping):
+        return False
+    contract = payload.get("allowed_mutation_surface_contract")
+    if not isinstance(contract, Sequence) or isinstance(contract, (str, bytes)):
+        return False
+    return any(
+        isinstance(entry, Mapping) and entry.get("mdp_semantic_change") is not False
+        for entry in contract
     )
 
 
@@ -2578,6 +2615,7 @@ def _check_task_packet_runtime_hot_path(
                 f"evaluation_plan.{RUNTIME_HOT_PATH_CONTRACT_FIELD}",
                 task_packet_path,
                 "Task packets must render the runtime hot-path contract.",
+                impact="blocked_artifact_contract",
             )
         )
         return
@@ -2589,6 +2627,7 @@ def _check_task_packet_runtime_hot_path(
                 f"evaluation_plan.{RUNTIME_HOT_PATH_CONTRACT_FIELD}",
                 task_packet_path,
                 "Restore runtime hot-path field(s): " + ", ".join(missing_fields) + ".",
+                impact="blocked_artifact_contract",
             )
         )
     if hot_path.get("budget_source") != RUNTIME_HOT_PATH_BUDGET_SOURCE:
@@ -2598,6 +2637,7 @@ def _check_task_packet_runtime_hot_path(
                 f"evaluation_plan.{RUNTIME_HOT_PATH_CONTRACT_FIELD}.budget_source",
                 task_packet_path,
                 "Render runtime hot-path budgets from the validated DiscoveryConfig source.",
+                impact="blocked_artifact_contract",
             )
         )
     try:
@@ -2612,6 +2652,7 @@ def _check_task_packet_runtime_hot_path(
                     "Repair runtime hot-path contract shape; validation error type: "
                     f"{type(exc).__name__}."
                 ),
+                impact="blocked_artifact_contract",
             )
         )
 
@@ -2633,6 +2674,7 @@ def _check_task_packet_ts1_contract(
                 f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
                 task_packet_path,
                 "Do not expose repo-local skill paths in candidate-visible contracts.",
+                impact="blocked_artifact_contract",
             )
         )
     try:
@@ -2701,6 +2743,7 @@ def _scan_planning_artifact_text(
                     "hidden promotion seed IDs must stay absent on every surface."
                 ),
                 surface=surface,
+                impact="blocked_artifact_contract",
                 repair_action="clean_regenerate",
             )
         )
@@ -2717,6 +2760,7 @@ def _scan_planning_artifact_text(
                     "must stay absent on every surface."
                 ),
                 surface=surface,
+                impact="blocked_artifact_contract",
                 repair_action="clean_regenerate",
             )
         )
@@ -2733,6 +2777,7 @@ def _scan_planning_artifact_text(
                     f"{surface.label} before retrying."
                 ),
                 surface=surface,
+                impact="blocked_artifact_contract",
                 repair_action="manual_review",
             )
         )
@@ -2755,6 +2800,7 @@ def _scan_planning_artifact_text(
                     path,
                     "Prompt markdown must not expose candidate-invisible run artifacts.",
                     surface=surface,
+                    impact="blocked_artifact_contract",
                     repair_action="clean_regenerate",
                 )
             )
@@ -2974,6 +3020,7 @@ def _ts2_gate_diag(field: str, hint: str) -> ContractCheckDiagnostic:
         owning_contract=_TS2_PASS_THROUGH_CONTRACT,
         path_or_command=TS2_PASS_THROUGH_GATE_NAME,
         hint=hint,
+        impact="blocked_artifact_contract",
     )
 
 
@@ -2996,6 +3043,7 @@ def _runtime_hot_path_diag(
         owning_contract=_RUNTIME_HOT_PATH_CONTRACT,
         path_or_command=RUNTIME_HOT_PATH_CONTRACT_NAME,
         hint=hint,
+        impact="blocked_artifact_contract",
     )
 
 
@@ -3068,6 +3116,7 @@ def _planning_artifact_diag(
     hint: str,
     *,
     surface: _PlanningArtifactSurface | None = None,
+    impact: ContractDiagnosticClassificationImpact | None = None,
     repair_action: ContractRepairAction | None = None,
 ) -> ContractCheckDiagnostic:
     resolved_surface = surface or _TASK_PACKET_SURFACE
@@ -3081,6 +3130,7 @@ def _planning_artifact_diag(
         owning_contract=_PLANNING_ARTIFACT_CONTRACT,
         path_or_command=_safe_path(path),
         hint=hint,
+        impact=impact,
         repair_action=repair_action or resolved_surface.repair_action,
     )
 
@@ -3125,13 +3175,9 @@ def _diagnostic(
     impact: ContractDiagnosticClassificationImpact | None = None,
     repair_action: ContractRepairAction | None = None,
 ) -> ContractCheckDiagnostic:
-    resolved_impact: ContractDiagnosticClassificationImpact
-    if impact is not None:
-        resolved_impact = impact
-    elif severity in {"error", "fatal"}:
-        resolved_impact = "blocked_artifact_contract"
-    else:
-        resolved_impact = "none"
+    resolved_impact: ContractDiagnosticClassificationImpact = (
+        impact if impact is not None else "none"
+    )
     resolved_repair_action = repair_action or _default_repair_action(
         severity=severity,
         classification_impact=resolved_impact,
@@ -3151,18 +3197,6 @@ def _diagnostic(
             redacted_remediation_hint=hint,
         ).model_dump(mode="json")
     )
-
-
-def _default_repair_action(
-    *,
-    severity: ContractDiagnosticSeverity,
-    classification_impact: ContractDiagnosticClassificationImpact,
-) -> ContractRepairAction:
-    if classification_impact == "blocked_environment":
-        return "blocked_environment"
-    if classification_impact == "none" or severity in {"info", "warning"}:
-        return "continue"
-    return "delegate_repair"
 
 
 __all__ = [

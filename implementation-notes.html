@@ -29,6 +29,42 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-01 - Contract diagnostic routing defaults</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Contract-check diagnostics now treat
+            unspecified hard diagnostics as repairable drift with
+            <code>classification_impact="none"</code>. Governance-critical
+            leak, simulator-semantic mutation, candidate-isolation,
+            runtime-hot-path, and TS2/promotion separation checks must opt into
+            <code>blocked_artifact_contract</code> explicitly.
+          </li>
+          <li>
+            <strong>Changes:</strong> Consolidated
+            <code>_default_repair_action</code> in
+            <code>models.py</code>, removed the duplicate contract-check owner,
+            and made unclassified hard diagnostics route to
+            <code>delegate_repair</code> by default.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Source, config, docs, and CLI drift
+            still fail preflight through hard severity and
+            <code>next_action="delegate_repair"</code>, but they no longer
+            imply final-report artifact distrust unless a builder names that
+            impact explicitly.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added regressions covering config,
+            README, CLI, seed leak, credential leak, simulator-semantic
+            mutation, candidate isolation, runtime hot-path, TS2 gate routing,
+            workflow preflight blocking, and the single repair-action default
+            owner.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-01 - Structured mutation-surface authority</h2>
         <ul>
           <li>

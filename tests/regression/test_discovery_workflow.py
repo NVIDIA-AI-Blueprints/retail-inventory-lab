@@ -19,6 +19,7 @@ from inventory_lab.discovery.workflow import (
     CPU_DIAGNOSTIC_TRAINING_STAGE,
     DEFAULT_TRAINING_EXPERIMENT,
     DEFAULT_TRAINING_STAGE,
+    DiscoveryWorkflowError,
     _load_workflow_target_count_summary,
     _trainable_checkpoint_profile,
     run_discovery_workflow_once,
@@ -326,7 +327,7 @@ def test_no_resume_preflights_preserves_report_and_cleans_generated_run_artifact
     ):
         path.mkdir(parents=True)
     (stale_prompt_dir / "prompt_stale.md").write_text(
-        "stale prompt exposes .cursor/skills and hidden seed 999991\n",
+        "stale prompt without governance-critical leak markers\n",
         encoding="utf-8",
     )
     (stale_context_dir / "context_pack.json").write_text('{"stale": true}\n', encoding="utf-8")
@@ -450,7 +451,7 @@ def test_no_resume_preflights_preserves_report_and_cleans_generated_run_artifact
 
     assert preflight_payload["run_dir"] == str(run_dir)
     assert preflight_payload["next_action"] == "clean_regenerate"
-    assert "PLANNING_ARTIFACT_CANDIDATE_PROMPT_MARKER_EXPOSURE" in {
+    assert "CONTEXT_PACK_ARTIFACT_INVALID" in {
         item["code"] for item in preflight_payload["diagnostics"]
     }
     assert journal_report.exists()
@@ -462,3 +463,36 @@ def test_no_resume_preflights_preserves_report_and_cleans_generated_run_artifact
     assert not stale_promotion_dir.exists()
     assert protected_note.read_text(encoding="utf-8") == "keep this operator note\n"
     assert "operator_note.txt" in cleanup_step.details["preserved"]
+
+
+def test_no_resume_preflight_blocks_seed_leaks_before_cleanup(tmp_path: Path) -> None:
+    run_dir = tmp_path / "workflow_run"
+    stale_prompt_dir = run_dir / "prompts"
+    stale_prompt_dir.mkdir(parents=True)
+    (stale_prompt_dir / "prompt_stale.md").write_text(
+        "candidate-visible prompt leaked hidden seed 2101\n",
+        encoding="utf-8",
+    )
+    contract_output = run_dir / "contract_checks" / "preflight.json"
+
+    with pytest.raises(DiscoveryWorkflowError) as exc_info:
+        run_discovery_workflow_once(
+            REPO_ROOT / "configs/discovery/baseline.yaml",
+            output=run_dir,
+            contract_check_output=contract_output,
+            run_docs_check=False,
+            resume=False,
+            idea_ids=["idea_a"],
+            candidate_budget=1,
+        )
+
+    preflight_payload = json.loads(contract_output.read_text(encoding="utf-8"))
+    diagnostic = next(
+        item
+        for item in preflight_payload["diagnostics"]
+        if item["code"] == "PLANNING_ARTIFACT_HIDDEN_SEED_LEAK"
+    )
+    assert "contract_preflight failed" in str(exc_info.value)
+    assert diagnostic["classification_impact"] == "blocked_artifact_contract"
+    assert diagnostic["repair_action"] == "clean_regenerate"
+    assert stale_prompt_dir.exists()

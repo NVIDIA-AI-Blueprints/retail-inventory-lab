@@ -983,9 +983,9 @@ def _default_repair_action(
 ) -> ContractRepairAction:
     if classification_impact == "blocked_environment":
         return "blocked_environment"
-    if classification_impact == "none" or severity in {"info", "warning"}:
+    if severity in {"info", "warning"}:
         return "continue"
-    return "manual_review"
+    return "delegate_repair"
 
 
 def redact_contract_diagnostic(
