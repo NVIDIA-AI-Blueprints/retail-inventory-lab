@@ -635,10 +635,16 @@ status, final report path, result classification, and redaction status. The
 `artifacts/run_single_loop/repair_attempt_<n>.json` reports; each repair worker
 must write the report before long validation starts, update its
 heartbeat/deadline fields while validation runs, and record targeted
-reproduction or regression evidence. The parent owns the full clean workflow
-rerun and declares success only from a non-blocked final-report classification
-plus satisfied `NNStudyProgress` target evidence in `run_summary.json`, not from
-stdout or exit code alone. An unavailable one-candidate promotion-review selection is not a repairable command defect by itself; the parent proceeds to `discover-final-report`
+reproduction or regression evidence as `TARGETED_REPRODUCTION_RESULT`. The
+durable JSON repair report is the authoritative machine-parseable source for
+root cause, files changed, validation commands, targeted reproduction outcome,
+and partial-validation status. The chat-text machine-readable block is advisory
+only; a single missing, malformed, or misnamed advisory field receives one
+bounded recovery request instead of immediate loop termination when the JSON
+report is valid. The parent owns the full clean workflow rerun and declares
+success only from a non-blocked final-report classification plus satisfied
+`NNStudyProgress` target evidence in `run_summary.json`, not from stdout or exit
+code alone. An unavailable one-candidate promotion-review selection is not a repairable command defect by itself; the parent proceeds to `discover-final-report`
 and lets the report classify no-winner or no-passer outcomes from persisted artifacts.
 
 Promotion review is a separate optional long-running validation target. It uses

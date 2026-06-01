@@ -14,6 +14,7 @@ TARGETED_WORKFLOW_VALIDATION_COMMAND = (
 )
 FORMAT_CHECK_COMMAND = "uv run python -m ruff format --check src/ tests/"
 REPAIR_ATTEMPT_REPORT_TOKEN = "artifacts/run_single_loop/repair_attempt_<n>.json"
+TARGETED_REPRODUCTION_RESULT = "TARGETED_REPRODUCTION_RESULT"
 
 
 def _skill(name: str) -> Path:
@@ -338,6 +339,51 @@ def test_discovery_repair_worker_repo_gates_include_format_check() -> None:
 
     assert FORMAT_CHECK_COMMAND in run_skill
     assert "format-check failures\n   are in-loop repairable repo-gate failures" in run_skill
+
+
+def test_repair_report_json_first_contract_is_documented() -> None:
+    run_skill = _text(WORKFLOW_SKILLS["run-single-loop"])
+    fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
+    operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
+    doc_check_namespace = runpy.run_path(str(REPO_ROOT / "scripts" / "check_discovery_docs.py"))
+    normalized_run_skill = " ".join(run_skill.split())
+    normalized_fix_skill = " ".join(fix_skill.split())
+    normalized_operations = " ".join(operations.split())
+
+    assert doc_check_namespace["TARGETED_REPRODUCTION_RESULT_TOKEN"] == (
+        TARGETED_REPRODUCTION_RESULT
+    )
+
+    assert "Parse the durable JSON repair report first" in normalized_run_skill
+    assert "authoritative for `ROOT_CAUSE`, `FILES_CHANGED`" in normalized_run_skill
+    assert "chat-text machine-readable block as advisory output only" in normalized_run_skill
+    assert "allow one bounded recovery or re-emit request" in normalized_run_skill
+
+    assert "durable repair report JSON is the authoritative" in normalized_fix_skill
+    assert "chat-text machine-readable block is advisory" in normalized_fix_skill
+
+    assert "durable JSON repair report is the authoritative" in normalized_operations
+    assert "chat-text machine-readable block is advisory" in normalized_operations
+    assert "one bounded recovery request" in normalized_operations
+
+
+def test_repair_worker_reports_targeted_reproduction_not_full_parent_rerun() -> None:
+    run_skill = _text(WORKFLOW_SKILLS["run-single-loop"])
+    fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
+    operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
+    normalized_run_skill = " ".join(run_skill.split())
+    normalized_fix_skill = " ".join(fix_skill.split())
+    normalized_operations = " ".join(operations.split())
+
+    for content in (run_skill, fix_skill, operations):
+        assert TARGETED_REPRODUCTION_RESULT in content
+        assert "RERUN_RESULT" not in content
+
+    assert "run a targeted reproduction" in normalized_fix_skill.lower()
+    assert "do not run the full discovery workflow or full parent" in normalized_fix_skill
+    assert "parent owns the full clean `discover-workflow-once` rerun" in (normalized_fix_skill)
+    assert "parent owns the full clean `discover-workflow-once` rerun" in (normalized_run_skill)
+    assert "The parent owns the full clean workflow rerun" in normalized_operations
 
 
 def test_discovery_repair_context_exposes_redacted_phase4_evidence() -> None:

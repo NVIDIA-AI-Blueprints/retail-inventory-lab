@@ -206,6 +206,11 @@ as a delegated repair worker for a long-running parent workflow:
   targeted validation plan, heartbeat timestamp, status, and any deadline or
   partial-validation risk. Update the same report after edits and after
   validation so the parent can recover if the worker final message is lost.
+  The durable repair report JSON is the authoritative machine-parseable contract
+  for `ROOT_CAUSE`, `FILES_CHANGED`, `VALIDATION_COMMANDS`,
+  `TARGETED_REPRODUCTION_RESULT`, and partial-validation status. The final
+  chat-text machine-readable block is advisory; keep it aligned with the JSON
+  report for operator readability, but do not make it the only durable source.
 - Return the structured report schema in Step 8 exactly so the parent can gate,
   journal, and restart without reading this worker's full transcript.
 
@@ -499,7 +504,7 @@ Print to the user:
 - Failing command, exit code, and one-line symptom.
 - Root cause and the contract it violated.
 - Files changed (paths only, no diffs unless asked).
-- Verification: rerun result and regression test name(s).
+- Verification: targeted reproduction result and regression test name(s).
 - Any deferred follow-ups, blast-radius concerns, or risks (e.g. "this fix
   exposes a related bug in module X; recommend a follow-up").
 - Whether anything was left as `PARTIALLY VALIDATED` and what evidence is
@@ -513,7 +518,7 @@ ROOT_CAUSE: <one line, or ENVIRONMENT_BLOCKED if no code defect was found>
 FILES_CHANGED: <paths only, comma-separated, or none>
 REGRESSION: <test/probe added or updated, or none with reason>
 VALIDATION_COMMANDS: <commands run and exit codes>
-RERUN_RESULT: <targeted reproduction/probe exit code and short outcome; parent owns full workflow rerun>
+TARGETED_REPRODUCTION_RESULT: <targeted reproduction/probe exit code and short outcome; parent owns the full clean `discover-workflow-once` rerun>
 PARTIALLY_VALIDATED: yes|no
 STALE_GENERATED_ARTIFACT: yes|no; <paths and explanation when yes>
 ENVIRONMENT_BLOCKED: yes|no; <blocker when yes>

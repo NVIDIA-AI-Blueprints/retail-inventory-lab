@@ -22,6 +22,7 @@ TARGETED_WORKFLOW_VALIDATION_COMMAND = (
     "test_deep_agents_neural_candidate_reaches_runtime_hot_path_gate -q"
 )
 REPAIR_ATTEMPT_REPORT_TOKEN = "artifacts/run_single_loop/repair_attempt_<n>.json"
+TARGETED_REPRODUCTION_RESULT_TOKEN = "TARGETED_REPRODUCTION_RESULT"
 # Docs drift checks should use TARGETED_WORKFLOW_VALIDATION_COMMAND above as
 # the single source for the expanded targeted workflow command.
 
@@ -102,6 +103,10 @@ REQUIRED_TOKENS = {
         "`(s,S)` outperformance is a required reported metric",
         "unavailable one-candidate promotion-review selection is not a repairable command",
         REPAIR_ATTEMPT_REPORT_TOKEN,
+        TARGETED_REPRODUCTION_RESULT_TOKEN,
+        "durable JSON repair report is the authoritative",
+        "chat-text machine-readable block is advisory",
+        "bounded recovery request",
         "heartbeat/deadline",
         "The parent owns the full clean workflow",
         "nearby forbidden-case regression",
@@ -201,6 +206,9 @@ REQUIRED_TOKENS = {
         "preflight_next_action",
         "repair_action=delegate_repair",
         "repair_report_path",
+        TARGETED_REPRODUCTION_RESULT_TOKEN,
+        "durable repair report JSON is the authoritative",
+        "chat-text machine-readable block is advisory",
         "artifact_success_contract",
         "discover-contract-check",
         "delegate_repair",
@@ -213,6 +221,10 @@ REQUIRED_TOKENS = {
         "final_report/final_findings_report.json",
         "NNStudyProgress.target_satisfied",
         "repair_report_path",
+        TARGETED_REPRODUCTION_RESULT_TOKEN,
+        "Parse the durable\n   JSON repair report first",
+        "chat-text machine-readable block as advisory",
+        "one\n   bounded recovery",
         "validator precision",
         "nearby forbidden-case regression",
     ],
@@ -281,6 +293,13 @@ FORBIDDEN_WORKFLOW_DRIFT = {
         "--max-candidates 101",
         "One selected eligible finalist",
         "TS2 finalist stress",
+        "RERUN_RESULT",
+    ],
+    ".cursor/skills/run-single-loop/SKILL.md": [
+        "RERUN_RESULT",
+    ],
+    ".cursor/skills/terminal-error-fix/SKILL.md": [
+        "RERUN_RESULT",
     ],
     ".claude/commands/run-discovery-workflow-and-resolve-errors.md": [
         "completes green",
@@ -329,6 +348,7 @@ CONTRACT_DIAGNOSTIC_FIELD_TOKENS = [
     "path_or_command",
     "redacted_remediation_hint",
 ]
+
 
 def _read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")

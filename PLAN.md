@@ -2,11 +2,11 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 4 - Repair Report JSON-First Contract
+**Current Phase:** Phase 5 - Agent Governance Repair Gate Parity
 
 **Status:** pending
 
-**Next Phase:** Phase 5 - Agent Governance Repair Gate Parity
+**Next Phase:** None
 
 **Approval Gate:** Approved for the parent `/implement-whole-plan` coordinator;
 phase workers must wait for an explicit assigned phase before implementation.
@@ -368,7 +368,7 @@ uv run python -m pytest tests/regression/test_agent_governance_docs.py -q
 formatting by making the durable JSON repair report authoritative and resolving
 the `RERUN_RESULT` scope contradiction.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
