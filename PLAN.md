@@ -2,505 +2,395 @@
 
 ## Current Phase
 
-**Current Phase:** None - all phases complete
+**Current Phase:** Phase 0 - Mutation Surface Authority
 
-**Status:** complete
+**Status:** pending
 
-**Next Phase:** None
+**Next Phase:** Phase 1 - Contract Diagnostic Routing Defaults
 
-**Approval Gate:** No further roadmap phase.
+**Approval Gate:** User has approved this generated phased plan only when they
+ask to run `/implement-whole-plan`.
 
 ## Required Reads For Every Phase
 
 - `docs/agent_governance.md`
+- `contract-review.md`
 - `.cursor/skills/start-phase/SKILL.md`
 - `.cursor/skills/finish-phase/SKILL.md`
-- `loop-review.md`
-- `contract-review.md`
 - `docs/algorithmic-discovery/discovery-subsystem.md`
 - `docs/discovery_operations.md`
 - `docs/agent_roles_and_routing.md`
 - `docs/multi-agent-architecture.md`
-- `docs/config_schema.md`
-- `docs/training_rules.md`
 
-## Phase 0 - Contract Repair Routing Schema
+## Phase 0 - Mutation Surface Authority
 
-**Goal:** Add machine-readable repair routing to discovery contract diagnostics
-without weakening final-report classification, simulator, seed, redaction, GPU,
-or candidate-isolation gates.
+**Goal:** Stop hard-rejecting legal candidate-local mutation surfaces because of
+free-text `description` prose while keeping forbidden-owner and MDP-semantic
+checks fail-closed on structured `owner` and `surface_key`.
 
-**Status:** complete
+**Status:** pending
 
 **Scope:**
 
-- Add diagnostic-level repair action fields for `continue`, `delegate_repair`,
-  `clean_regenerate`, `blocked_environment`, and `manual_review`.
-- Add report-level next-action aggregation for `discover-contract-check`.
-- Keep `classification_impact` as final-report semantics, not repair routing.
-- Update contract-check docs and tests so source/config drift, stale generated
-  artifacts, and true environment blockers route differently.
-
-**Phase-specific reads:**
-
-- `src/inventory_lab/discovery/models.py`
-- `src/inventory_lab/discovery/contract_check.py`
-- `src/inventory_lab/discovery/analysis.py`
-- `src/inventory_lab/config/discovery.py`
-- `configs/discovery/seeds/`
-- `docs/algorithmic-discovery/discovery-subsystem.md`
-- `docs/discovery_operations.md`
-- `.cursor/skills/terminal-error-fix/SKILL.md`
-- `.cursor/skills/run-single-loop/SKILL.md`
-
-**Expected write surfaces:**
-
-- `PLAN.md`
-- `implementation-notes.html`
-- `src/inventory_lab/discovery/models.py`
-- `src/inventory_lab/discovery/contract_check.py`
-- `docs/algorithmic-discovery/discovery-subsystem.md`
-- `docs/discovery_operations.md`
-- `tests/regression/test_discovery_contract_check.py`
-- `tests/regression/test_agent_governance_docs.py`
-
-**Implementation order:**
-
-1. Extend the shared contract diagnostic models with a redacted repair action
-   field and report-level next action.
-2. Update `contract_check.py` diagnostic builders and summary aggregation to
-   assign precise actions without broadening any blocked classification.
-3. Add regressions for delegate-repair source/config drift, clean-regenerate
-   stale run-dir artifacts, and blocked environment diagnostics.
-4. Update docs to define the new fields and clarify that repair action is
-   separate from final-report classification.
-5. Add implementation notes for the changed diagnostic contract.
-
-**Validation commands:**
-
-```bash
-uv run inventory-lab discover-contract-check configs/discovery/baseline.yaml --format json
-uv run python -m pytest tests/regression/test_discovery_contract_check.py tests/regression/test_agent_governance_docs.py -q
-uv run python -m ruff check src/inventory_lab/discovery/models.py src/inventory_lab/discovery/contract_check.py tests/regression/test_discovery_contract_check.py tests/regression/test_agent_governance_docs.py
-```
-
-**Acceptance checks:**
-
-- Contract-check JSON includes diagnostic repair actions and a report-level
-  next action.
-- Existing final-report classifications remain unchanged for the same blockers.
-- Stale generated artifacts route to clean regeneration instead of generic
-  source repair.
-- Environment blockers remain fail-closed and do not route to source repair.
-
-## Phase 1 - Structured Mutation Surface Contract
-
-**Goal:** Replace late free-text mutation-surface rejection with a shared,
-structured candidate-local mutation contract that still rejects simulator
-semantic changes fail-closed.
-
-**Status:** complete
-
-**Scope:**
-
-- Introduce structured mutation surface entries with owner, surface key,
-  description, and explicit `mdp_semantic_change: false` semantics.
-- Canonicalize candidate-local owner keys in one shared contract.
-- Validate Deep Agents idea proposals before persistence, not only during
-  combination or task-packet creation.
-- Preserve hard rejection for graph/demand/transition/reward/cost/KPI
-  semantic mutation requests.
+- Make `owner` and `surface_key` the only authoritative inputs to forbidden
+  mutation-surface detection in the structured path.
+- Remove description-word scanning from `_structured_surface_mentions_forbidden_owner`
+  and related broad-word/compound-context checks.
+- Preserve fail-closed rejection for forbidden owners, omitted
+  `mdp_semantic_change: false`, and genuine simulator-semantic mutation requests.
+- Add allowed-case and nearby forbidden-case regressions at idea, combination, and
+  task-packet boundaries.
 
 **Phase-specific reads:**
 
 - `src/inventory_lab/discovery/constants.py`
-- `src/inventory_lab/discovery/models.py`
-- `src/inventory_lab/discovery/deep_agents_tools.py`
 - `src/inventory_lab/discovery/ideas.py`
+- `src/inventory_lab/discovery/combination.py`
 - `src/inventory_lab/discovery/task_packets.py`
-- `src/inventory_lab/discovery/selector.py`
-- `tests/regression/test_discovery_deep_agents_config.py`
+- `code-review-2.md`
+- `loop-review.md`
 - `tests/regression/test_discovery_ideas_selector.py`
 - `tests/regression/test_discovery_task_packets.py`
+- `tests/regression/test_discovery_deep_agents_config.py`
 
 **Expected write surfaces:**
 
 - `PLAN.md`
 - `implementation-notes.html`
 - `src/inventory_lab/discovery/constants.py`
-- `src/inventory_lab/discovery/models.py`
-- `src/inventory_lab/discovery/deep_agents_tools.py`
-- `src/inventory_lab/discovery/ideas.py`
-- `src/inventory_lab/discovery/task_packets.py`
-- `src/inventory_lab/discovery/selector.py`
-- `tests/regression/test_discovery_deep_agents_config.py`
 - `tests/regression/test_discovery_ideas_selector.py`
 - `tests/regression/test_discovery_task_packets.py`
+- `tests/regression/test_discovery_deep_agents_config.py`
 
 **Implementation order:**
 
-1. Add the structured mutation-surface model and canonical owner/key helpers.
-2. Teach existing idea, selector, combination, and task-packet code to consume
-   the structured contract while preserving compatibility only where an explicit
-   producer migration is needed.
-3. Validate Deep Agents idea records through the shared checker before writing
-   idea artifacts.
-4. Add allowed-case regressions for candidate-local demand EMA and
-   graph-aware policy descriptors.
-5. Add nearby forbidden-case regressions for demand-process, graph topology,
-   simulator transition, reward, cost, KPI, and evaluator-scoring requests.
+1. Restrict structured forbidden-surface matching to `owner` and `surface_key`
+   tokens only; stop scanning `description` for broad roots, compound context,
+   and forbidden-owner phrases.
+2. Verify idea-write, combination, and task-packet boundaries still call the
+   shared checker without adding parallel prose scans.
+3. Add an allowed regression where a legal candidate-local surface passes even
+   when its description mentions words such as "baseline", "cost", or "reward".
+4. Add forbidden regressions where forbidden `owner`/`surface_key` values and
+   omitted `mdp_semantic_change: false` still fail closed.
+5. Add implementation notes for the narrowed mutation-surface authority contract.
 
 **Validation commands:**
 
 ```bash
-uv run python -m pytest tests/regression/test_discovery_deep_agents_config.py tests/regression/test_discovery_ideas_selector.py tests/regression/test_discovery_task_packets.py -q
+uv run python -m pytest tests/regression/test_discovery_ideas_selector.py tests/regression/test_discovery_task_packets.py tests/regression/test_discovery_deep_agents_config.py -q
 uv run inventory-lab discover-contract-check configs/discovery/baseline.yaml --format json
-uv run python -m ruff check src/inventory_lab/discovery/constants.py src/inventory_lab/discovery/models.py src/inventory_lab/discovery/deep_agents_tools.py src/inventory_lab/discovery/ideas.py src/inventory_lab/discovery/task_packets.py src/inventory_lab/discovery/selector.py tests/regression/test_discovery_deep_agents_config.py tests/regression/test_discovery_ideas_selector.py tests/regression/test_discovery_task_packets.py
+uv run python -m ruff check src/inventory_lab/discovery/constants.py tests/regression/test_discovery_ideas_selector.py tests/regression/test_discovery_task_packets.py tests/regression/test_discovery_deep_agents_config.py
 ```
 
 **Acceptance checks:**
 
-- Candidate-local policy/config descriptors validate before downstream
-  artifacts are produced.
-- Forbidden simulator-semantic mutation requests still fail before persistence.
-- Combination planning and task-packet generation use the same surface owner
-  table as Deep Agents idea materialization.
+- A candidate-local surface with allowed `owner`/`surface_key` passes even when
+  its description contains ordinary English words such as "baseline" or "cost".
+- Forbidden owners, forbidden surface keys, and omitted `mdp_semantic_change:
+  false` still hard-fail at idea, combination, and task-packet boundaries.
 - No simulator graph, demand, transition, reward, cost, KPI, rollout, seed, or
   evaluator semantics change.
 
-## Phase 2 - Workflow Budget And Success Contract
+## Phase 1 - Contract Diagnostic Routing Defaults
 
-**Goal:** Make `discover-workflow-once` distinguish total evaluated-candidate
-budget from the 10-NN artifact target and report success from artifacts rather
-than exit code alone.
+**Goal:** Make contract-check blocking and repair routing explicit so
+source/config/docs drift is agent-repairable while governance-critical leaks and
+environment blockers remain fail-closed.
 
-**Status:** complete
+**Status:** pending
 
 **Scope:**
 
-- Align `discover-workflow-once --max-candidates` help/default behavior with
-  `automation.candidate_budget` semantics.
-- Keep `workflow.target_nn_candidates` as the completed-NN target.
-- Make blocked final-report classifications return non-zero from
-  `discover-workflow-once`.
-- Require artifact-backed target-count evidence before the loop declares
-  research workflow success.
+- Change the default `classification_impact` for unspecified `error`/`fatal`
+  diagnostics to `none` instead of implicitly promoting every error to
+  `blocked_artifact_contract`.
+- Require governance-critical checks (seed leak, credential leak,
+  candidate-visible exposure, simulator-semantic mutation, GPU hot-path sync,
+  candidate isolation, TS2/promotion seed separation) to pass
+  `impact="blocked_artifact_contract"` explicitly.
+- Consolidate `_default_repair_action` into one owner in `models.py` and default
+  unclassified hard diagnostics to `delegate_repair` instead of `manual_review`.
+- Remove the duplicate `_default_repair_action` from `contract_check.py`.
+- Add regressions proving doc/source-shape drift no longer blocks artifact trust
+  while seed/credential leaks still do.
 
 **Phase-specific reads:**
 
-- `src/inventory_lab/cli.py`
+- `src/inventory_lab/discovery/models.py`
+- `src/inventory_lab/discovery/contract_check.py`
 - `src/inventory_lab/discovery/workflow.py`
-- `src/inventory_lab/discovery/runner.py`
-- `src/inventory_lab/discovery/analysis.py`
-- `src/inventory_lab/run.py`
-- `configs/discovery/baseline.yaml`
-- `tests/smoke/test_cli.py`
+- `code-review.md`
+- `code-review-2.md`
+- `loop-review.md`
+- `tests/regression/test_discovery_contract_check.py`
 - `tests/regression/test_discovery_workflow.py`
-- `tests/regression/test_discovery_runner.py`
-- `tests/regression/test_discovery_analysis.py`
 
 **Expected write surfaces:**
 
 - `PLAN.md`
 - `implementation-notes.html`
-- `src/inventory_lab/cli.py`
-- `src/inventory_lab/discovery/workflow.py`
-- `src/inventory_lab/discovery/runner.py`
-- `src/inventory_lab/discovery/analysis.py`
-- `src/inventory_lab/run.py`
-- `docs/discovery_operations.md`
-- `README.md`
-- `tests/smoke/test_cli.py`
+- `src/inventory_lab/discovery/models.py`
+- `src/inventory_lab/discovery/contract_check.py`
+- `tests/regression/test_discovery_contract_check.py`
 - `tests/regression/test_discovery_workflow.py`
-- `tests/regression/test_discovery_runner.py`
-- `tests/regression/test_discovery_analysis.py`
 
 **Implementation order:**
 
-1. Rename or clarify the workflow candidate-budget option so it no longer
-   describes the 10-NN target.
-2. Default workflow candidate budget to config-driven `automation.candidate_budget`
-   unless explicitly overridden.
-3. Add a workflow result target-count summary sourced from persisted
-   `NNStudyProgress`.
-4. Make blocked final-report classifications and unsatisfied 10-NN targets
-   produce non-zero CLI exit behavior for `discover-workflow-once`.
-5. Update docs and tests to describe the artifact-backed success contract.
+1. Flip the `_diagnostic` default impact for unspecified `error`/`fatal`
+   diagnostics to `none` and audit every existing builder for explicit
+   `impact="blocked_artifact_contract"` on governance-critical checks.
+2. Reconcile `_default_repair_action` in `models.py` to return
+   `delegate_repair` for agent-repairable hard diagnostics; delete the duplicate
+   helper from `contract_check.py` and import the shared owner.
+3. Update any builders that genuinely require human-only handling to pass
+   `repair_action="manual_review"` explicitly.
+4. Add regressions for doc/source-shape drift reporting `impact="none"` and
+   `repair_action="delegate_repair"` while seed/credential leaks still report
+   `blocked_artifact_contract` and fail the workflow preflight.
+5. Add implementation notes for the explicit blocking/repair-routing contract.
 
 **Validation commands:**
 
 ```bash
-uv run python -m pytest tests/smoke/test_cli.py tests/regression/test_discovery_workflow.py tests/regression/test_discovery_runner.py tests/regression/test_discovery_analysis.py -q
 uv run inventory-lab discover-contract-check configs/discovery/baseline.yaml --format json
-uv run python -m ruff check src/inventory_lab/cli.py src/inventory_lab/run.py src/inventory_lab/discovery/workflow.py src/inventory_lab/discovery/runner.py src/inventory_lab/discovery/analysis.py tests/smoke/test_cli.py tests/regression/test_discovery_workflow.py tests/regression/test_discovery_runner.py tests/regression/test_discovery_analysis.py
+uv run python -m pytest tests/regression/test_discovery_contract_check.py tests/regression/test_discovery_workflow.py -q
+uv run python -m ruff check src/inventory_lab/discovery/models.py src/inventory_lab/discovery/contract_check.py tests/regression/test_discovery_contract_check.py tests/regression/test_discovery_workflow.py
 ```
 
 **Acceptance checks:**
 
-- `--max-candidates` or its replacement is documented as total evaluated
-  candidate budget, not completed NN target.
-- A run with non-counting candidates does not succeed before
-  `target_nn_candidates_satisfied` is true.
-- `blocked_environment` and `blocked_artifact_contract` final reports produce
-  non-zero workflow CLI exits.
-- Completed no-winner/no-passer outcomes remain valid only when artifact
-  evidence is internally complete.
+- Unspecified source/config/docs drift diagnostics no longer default to
+  `blocked_artifact_contract`.
+- Seed-id, credential, candidate-isolation, simulator-semantic, GPU hot-path,
+  and promotion-seed checks still fail closed with explicit
+  `blocked_artifact_contract`.
+- Config and CLI drift diagnostics report `repair_action="delegate_repair"` and
+  aggregate to `next_action="delegate_repair"` unless explicitly overridden.
+- Environment blockers still report `repair_action="blocked_environment"`.
+- Only one `_default_repair_action` implementation remains in the repo.
 
-## Phase 3 - Agentic Candidate Production Loop
+## Phase 2 - Remove README Contract Surfaces And Fix Maintainer Metadata
 
-**Goal:** Make one workflow attempt capable of producing enough real
-agent/trainable candidate artifacts to satisfy the 10-NN target, without using
-smoke templates as NN discovery substitutes.
+**Goal:** Remove every README path from discovery contract preflight, doc-check
+parsing, skills, and tests; strengthen API/config probes for workflow semantics
+previously enforced through README; and route maintainer-only planning metadata
+drift to repair without hard-blocking the workflow.
 
-**Status:** complete
-
-**Scope:**
-
-- Iterate plan, implement, trainable-checkpoint, and runner slices until
-  artifact-backed NN progress is satisfied or a typed budget/environment blocker
-  is reached.
-- Clarify `discover-plan-candidates candidate_budget` as task-packet
-  materialization count or rename it.
-- Keep the runner's refusal to synthesize non-smoke neural candidates strict.
-- Preserve Deep Agents candidate-harness isolation and evaluator-owned scoring.
-
-**Phase-specific reads:**
-
-- `src/inventory_lab/discovery/workflow.py`
-- `src/inventory_lab/discovery/planning.py`
-- `src/inventory_lab/discovery/implementation.py`
-- `src/inventory_lab/discovery/trainable_checkpoint.py`
-- `src/inventory_lab/discovery/runner.py`
-- `src/inventory_lab/discovery/deep_agents_runner.py`
-- `src/inventory_lab/discovery/deep_agents_tools.py`
-- `src/inventory_lab/discovery/task_packets.py`
-- `tests/regression/test_discovery_workflow.py`
-- `tests/regression/test_discovery_runner.py`
-- `tests/regression/test_discovery_deep_agents_config.py`
-
-**Expected write surfaces:**
-
-- `PLAN.md`
-- `implementation-notes.html`
-- `src/inventory_lab/cli.py`
-- `src/inventory_lab/discovery/workflow.py`
-- `src/inventory_lab/discovery/planning.py`
-- `src/inventory_lab/discovery/implementation.py`
-- `src/inventory_lab/discovery/trainable_checkpoint.py`
-- `src/inventory_lab/discovery/runner.py`
-- `src/inventory_lab/discovery/deep_agents_runner.py`
-- `src/inventory_lab/discovery/deep_agents_tools.py`
-- `src/inventory_lab/discovery/task_packets.py`
-- `docs/discovery_operations.md`
-- `tests/regression/test_discovery_workflow.py`
-- `tests/regression/test_discovery_runner.py`
-- `tests/regression/test_discovery_deep_agents_config.py`
-
-**Implementation order:**
-
-1. Define a workflow-internal iteration contract around persisted
-   `NNStudyProgress`.
-2. Materialize multiple candidate task packets and implementation handoffs
-   through repo-owned Deep Agents tools and candidate harness boundaries.
-3. Re-enter runner/training slices only through existing evaluator and
-   trainable-checkpoint APIs.
-4. Stop on typed budget, environment, or artifact blockers with repair routing
-   from Phase 0.
-5. Add deterministic fixture-backed regressions proving that multiple NN
-   candidate artifacts can be produced and counted without using smoke-only
-   renderer fallback.
-
-**Validation commands:**
-
-```bash
-uv run python -m pytest tests/regression/test_discovery_workflow.py tests/regression/test_discovery_runner.py tests/regression/test_discovery_deep_agents_config.py -q
-uv run inventory-lab discover-contract-check configs/discovery/baseline.yaml --format json
-uv run python -m ruff check src/inventory_lab/discovery/workflow.py src/inventory_lab/discovery/planning.py src/inventory_lab/discovery/implementation.py src/inventory_lab/discovery/trainable_checkpoint.py src/inventory_lab/discovery/runner.py src/inventory_lab/discovery/deep_agents_runner.py src/inventory_lab/discovery/deep_agents_tools.py src/inventory_lab/discovery/task_packets.py tests/regression/test_discovery_workflow.py tests/regression/test_discovery_runner.py tests/regression/test_discovery_deep_agents_config.py
-```
-
-**Acceptance checks:**
-
-- A fixture-backed workflow can iterate candidate production beyond one task
-  packet.
-- Completed NN target progress is counted only from accepted agent/trainable
-  candidate artifacts with valid TS1 evidence.
-- Smoke-only candidates and built-ins remain non-counting for the 10-NN target.
-- No candidate code, agent, wrapper, or runner path defines simulator
-  transition, reward, cost, KPI, graph/config, demand, lead-time, or seed
-  semantics.
-
-## Phase 4 - Run-Dir Preflight And No-Resume Isolation
-
-**Goal:** Make clean workflow attempts actually clean generated discovery
-artifacts and prevent stale run-dir or promotion evidence from being consumed
-silently.
-
-**Status:** complete
+**Status:** pending
 
 **Scope:**
 
-- Pass existing run directories into contract preflight when artifact
-  inspection is relevant.
-- Clean the configured output directory before attempt 1 when running
-  `--no-resume`.
-- Preserve the preflight JSON in a parent-safe journal path before cleanup.
-- Apply clean-run semantics or a fresh sub-run to held-out promotion evidence
-  when the parent workflow uses `resume=False`.
-
-**Phase-specific reads:**
-
-- `src/inventory_lab/discovery/workflow.py`
-- `src/inventory_lab/discovery/contract_check.py`
-- `src/inventory_lab/discovery/runner.py`
-- `src/inventory_lab/discovery/analysis.py`
-- `.cursor/skills/run-single-loop/SKILL.md`
-- `docs/discovery_operations.md`
-- `tests/regression/test_agent_governance_docs.py`
-- `tests/regression/test_discovery_workflow.py`
-- `tests/regression/test_discovery_contract_check.py`
-- `tests/regression/test_discovery_runner.py`
-
-**Expected write surfaces:**
-
-- `PLAN.md`
-- `implementation-notes.html`
-- `src/inventory_lab/discovery/workflow.py`
-- `src/inventory_lab/discovery/contract_check.py`
-- `src/inventory_lab/discovery/runner.py`
-- `src/inventory_lab/discovery/analysis.py`
-- `.cursor/skills/run-single-loop/SKILL.md`
-- `docs/discovery_operations.md`
-- `tests/regression/test_agent_governance_docs.py`
-- `tests/regression/test_discovery_workflow.py`
-- `tests/regression/test_discovery_contract_check.py`
-- `tests/regression/test_discovery_runner.py`
-
-**Implementation order:**
-
-1. Add workflow preflight support for optional `run_dir` artifact inspection.
-2. Add safe `--no-resume` cleanup behavior scoped to generated discovery
-   artifacts and preserving preflight evidence.
-3. Route stale run-dir artifacts through the Phase 0 clean-regenerate action.
-4. Fix held-out promotion runner resume semantics for clean workflow attempts.
-5. Add regressions for first-attempt cleanup, run-dir preflight diagnostics,
-   and stale promotion-split score isolation.
-
-**Validation commands:**
-
-```bash
-uv run python -m pytest tests/regression/test_discovery_workflow.py tests/regression/test_discovery_contract_check.py tests/regression/test_discovery_runner.py -q
-uv run inventory-lab discover-contract-check configs/discovery/baseline.yaml --format json
-uv run python -m ruff check src/inventory_lab/discovery/workflow.py src/inventory_lab/discovery/contract_check.py src/inventory_lab/discovery/runner.py src/inventory_lab/discovery/analysis.py tests/regression/test_discovery_workflow.py tests/regression/test_discovery_contract_check.py tests/regression/test_discovery_runner.py
-```
-
-**Acceptance checks:**
-
-- `--no-resume` does not consume stale prompt, context, task-packet, trace, or
-  promotion-split score artifacts from a previous attempt.
-- Existing generated-artifact drift is detected before candidate generation or
-  evaluator work when a run directory exists.
-- Cleanup remains confined to generated discovery artifacts.
-- Hidden promotion seed IDs and hidden stress details remain redacted.
-
-## Phase 5 - Contract Preflight Precision
-
-**Goal:** Reduce false agent-loop contract blockers by replacing brittle
-source-text and raw-artifact scans with visibility-aware, API-backed contract
-checks where possible.
-
-**Status:** complete
-
-**Scope:**
-
-- Replace raw source-text command sentinels with Typer/API-level command checks.
-- Replace internal token-string checks with imports or small public-contract
-  probes for TS2 and final-report artifact paths.
-- Split planning-artifact marker diagnostics by visibility surface.
-- Keep hidden seed/stress and credential leaks hard fail-closed on every
-  surface.
+- Delete README workflow parsing from `discover-contract-check`: remove
+  `_check_readme_workflow`, all `README_*` diagnostic codes/helpers, and the
+  `readme_path` parameter from `run_discovery_contract_check` and any CLI wiring.
+- Remove README parsing, prose-token scans, and runnable-workflow block checks
+  from `scripts/check_discovery_docs.py` for all README paths (`README.md`,
+  `docs/README.md`, `configs/networks/*/README.md`, and any other README
+  referenced as a contract surface).
+- Keep root `README.md` discovery content as informal human documentation only;
+  remove language that claims contract-check or skills parse or gate on README.
+- Add or strengthen API/config probes for semantics previously README-gated:
+  - `workflow.target_nn_candidates` and related `DiscoveryConfig` fields via
+    config load/validation (not README prose).
+  - `NNStudyProgress` completed-NN target fields via a public runner probe.
+  - Workflow success/blocker semantics via a public workflow probe or shared
+    constants (artifact-backed NN target satisfaction, non-blocked final-report
+    classification).
+  - Canonical contract-preflight output path via shared constants in
+    `workflow.py` / `cli.py` (not README text presence).
+  - Required discovery CLI commands via the existing Typer API probe (retain and
+    verify after README removal).
+  - TS2 pass-through and final-report artifact contracts via existing public
+    probes (retain and verify after README removal).
+- Set `_MAINTAINER_METADATA_SURFACE.source_shape_is_hard_error=False` so
+  maintainer-only marker drift routes to repair without `blocked_artifact_contract`.
+- Keep candidate-visible prompt, agent-visible context, and task-packet surfaces
+  hard fail-closed.
+- Remove README-as-contract references from docs, skills, and tests; replace with
+  API/config/workflow ownership language where needed.
 
 **Phase-specific reads:**
 
 - `src/inventory_lab/discovery/contract_check.py`
-- `src/inventory_lab/cli.py`
-- `src/inventory_lab/discovery/constants.py`
-- `src/inventory_lab/discovery/analysis.py`
+- `src/inventory_lab/discovery/workflow.py`
 - `src/inventory_lab/discovery/runner.py`
-- `src/inventory_lab/discovery/task_packets.py`
-- `src/inventory_lab/discovery/context_pack.py`
-- `src/inventory_lab/discovery/prompts.py`
-- `tests/regression/test_discovery_contract_check.py`
-
-**Expected write surfaces:**
-
-- `PLAN.md`
-- `implementation-notes.html`
-- `src/inventory_lab/discovery/contract_check.py`
+- `src/inventory_lab/config/discovery.py`
 - `src/inventory_lab/cli.py`
-- `src/inventory_lab/discovery/constants.py`
-- `src/inventory_lab/discovery/analysis.py`
-- `src/inventory_lab/discovery/runner.py`
-- `src/inventory_lab/discovery/task_packets.py`
-- `src/inventory_lab/discovery/context_pack.py`
-- `src/inventory_lab/discovery/prompts.py`
+- `scripts/check_discovery_docs.py`
 - `docs/algorithmic-discovery/discovery-subsystem.md`
 - `docs/discovery_operations.md`
+- `README.md`
+- `.cursor/skills/discovery-evidence-curator/SKILL.md`
+- `code-review.md`
+- `code-review-2.md`
+- `loop-review.md`
 - `tests/regression/test_discovery_contract_check.py`
+- `tests/regression/test_discovery_workflow.py`
+- `tests/regression/test_agent_governance_docs.py`
+
+**Expected write surfaces:**
+
+- `PLAN.md`
+- `implementation-notes.html`
+- `src/inventory_lab/discovery/contract_check.py`
+- `src/inventory_lab/discovery/workflow.py`
+- `src/inventory_lab/discovery/runner.py`
+- `src/inventory_lab/config/discovery.py`
+- `src/inventory_lab/cli.py`
+- `scripts/check_discovery_docs.py`
+- `docs/algorithmic-discovery/discovery-subsystem.md`
+- `docs/discovery_operations.md`
+- `README.md`
+- `.cursor/skills/discovery-evidence-curator/SKILL.md`
+- `tests/regression/test_discovery_contract_check.py`
+- `tests/regression/test_discovery_workflow.py`
+- `tests/regression/test_agent_governance_docs.py`
 
 **Implementation order:**
 
-1. Add API-level contract probes for CLI command availability and shared
-   artifact path constants.
-2. Replace source-text sentinels that are covered by those probes.
-3. Classify pure source-shape drift with repair-action metadata instead of
-   generic hard artifact blockers.
-4. Split planning-artifact scans into candidate-visible prompt, agent-visible
-   context, maintainer-only metadata, and task-packet surfaces.
-5. Add regressions that harmless source formatting does not block, while actual
-   missing commands, hidden seed/stress leaks, credentials, and forbidden
-   candidate-visible paths still fail.
+1. Inventory README contract touchpoints across contract-check, doc-check,
+   docs, skills, tests, and CLI; delete README parsing helpers and `README_*`
+   diagnostics rather than downgrading them.
+2. Drop `readme_path` from the contract-check public API and remove any CLI flag
+   or test fixture that passes a custom README into preflight.
+3. Add or strengthen public API/config probes for NN target config,
+   `NNStudyProgress`, workflow success blockers, and canonical preflight output
+   paths; wire them into `_check_static_source_contracts` or adjacent preflight
+   builders.
+4. Set `_MAINTAINER_METADATA_SURFACE.source_shape_is_hard_error=False` and
+   verify candidate-visible, agent-visible, and task-packet surfaces remain hard
+   fail-closed.
+5. Remove README workflow parsing and prose-token requirements from
+   `check_discovery_docs.py`; update the contract ownership map and operator
+   docs to drop README rows and "README workflow parsing" language.
+6. Update skills (including `discovery-evidence-curator`) and root `README.md`
+   so nothing claims skills or preflight execute against README; keep informal
+   workflow examples if useful for humans.
+7. Replace README contract regressions with API-probe regressions: allowed cases
+   for valid config/CLI/workflow contracts; forbidden cases for missing CLI
+   commands, seed leaks, and candidate-visible marker exposure.
+8. Add implementation notes for the README decoupling and new probe owners.
 
 **Validation commands:**
 
 ```bash
-uv run python -m pytest tests/regression/test_discovery_contract_check.py -q
 uv run inventory-lab discover-contract-check configs/discovery/baseline.yaml --format json
-uv run python -m ruff check src/inventory_lab/discovery/contract_check.py src/inventory_lab/cli.py src/inventory_lab/discovery/constants.py src/inventory_lab/discovery/analysis.py src/inventory_lab/discovery/runner.py src/inventory_lab/discovery/task_packets.py src/inventory_lab/discovery/context_pack.py src/inventory_lab/discovery/prompts.py tests/regression/test_discovery_contract_check.py
+uv run python -m pytest tests/regression/test_discovery_contract_check.py tests/regression/test_discovery_workflow.py tests/regression/test_agent_governance_docs.py -q
+uv run python scripts/check_discovery_docs.py
+uv run python -m ruff check src/inventory_lab/discovery/contract_check.py src/inventory_lab/discovery/workflow.py src/inventory_lab/discovery/runner.py src/inventory_lab/cli.py scripts/check_discovery_docs.py tests/regression/test_discovery_contract_check.py tests/regression/test_discovery_workflow.py tests/regression/test_agent_governance_docs.py
 ```
 
 **Acceptance checks:**
 
-- Public command and artifact contracts are verified through executable APIs or
-  shared constants, not fragile text-shape assumptions.
-- Candidate-visible prompt leaks remain hard errors.
-- Maintainer-only metadata drift receives precise repair routing.
-- Hidden seed/stress details and credentials are never downgraded from
-  fail-closed diagnostics.
+- No `discover-contract-check`, skill, or doc-check path reads or parses any
+  README file as a contract surface.
+- `readme_path` and all `README_*` diagnostic codes are removed from the
+  contract-check API and regressions.
+- `check_discovery_docs.py` passes without parsing README runnable-workflow
+  blocks or scanning README prose tokens.
+- New or strengthened API/config probes fail closed for missing CLI commands,
+  invalid `workflow.target_nn_candidates`, and broken workflow/NN-progress
+  contracts without consulting README text.
+- Maintainer-only metadata drift receives precise repair routing without
+  `blocked_artifact_contract`.
+- Candidate-visible prompt leaks and missing CLI command probes still hard-fail.
+- Root `README.md` may retain informal discovery examples but must not describe
+  itself as a parsed contract input.
 
-## Phase 6 - Repair Workflow Skills And Runbook
+## Phase 3 - Format Validation Parity
 
-**Goal:** Align unattended repair-loop skills and operator docs with the
-artifact-backed workflow contract implemented in earlier phases.
+**Goal:** Align the repair loop with review/closeout formatting gates so format
+drift is detected and self-healed in-loop instead of blocking later validation.
 
-**Status:** complete
+**Status:** pending
 
 **Scope:**
 
-- Let repair workers run targeted reproductions and regressions while the parent
-  owns the full clean workflow rerun.
-- Require a durable repair report before long validation starts.
-- Reword parent review gates to reject broad validator weakening while allowing
-  narrow, tested validator precision fixes.
-- Make `run-single-loop` parse artifact classification and NN target evidence
-  before declaring success.
+- Fix the committed `ruff format` drift in `contract_check.py`.
+- Add `ruff format --check` to the repair worker repo gates in
+  `terminal-error-fix`.
+- Optionally mirror the format gate in the `run-single-loop` parent review audit
+  when formatting is in scope for the failure class.
+- Do not silence formatting with `# fmt: off` or exclude files from the check.
+
+**Phase-specific reads:**
+
+- `src/inventory_lab/discovery/contract_check.py`
+- `.cursor/skills/terminal-error-fix/SKILL.md`
+- `.cursor/skills/run-single-loop/SKILL.md`
+- `code-review.md`
+- `code-review-2.md`
+- `tests/regression/test_agent_governance_docs.py`
+
+**Expected write surfaces:**
+
+- `PLAN.md`
+- `implementation-notes.html`
+- `src/inventory_lab/discovery/contract_check.py`
+- `.cursor/skills/terminal-error-fix/SKILL.md`
+- `.cursor/skills/run-single-loop/SKILL.md`
+- `tests/regression/test_agent_governance_docs.py`
+
+**Implementation order:**
+
+1. Run `ruff format` on the drifted condition in `contract_check.py`.
+2. Add `uv run python -m ruff format --check src/ tests/` to the repair worker
+   targeted gates in `terminal-error-fix`.
+3. Update `run-single-loop` parent review guidance to treat format-check failures
+   as in-loop repairable when repo gates are red.
+4. Update governance doc tests or skill-doc checks if they assert the old gate
+   list.
+5. Add implementation notes for the format-gate parity change.
+
+**Validation commands:**
+
+```bash
+uv run python -m ruff format --check src/ tests/
+uv run python -m ruff check src/inventory_lab/discovery/contract_check.py
+uv run python scripts/check_discovery_docs.py
+uv run python -m pytest tests/regression/test_agent_governance_docs.py -q
+```
+
+**Acceptance checks:**
+
+- `uv run python -m ruff format --check src/ tests/` passes on the branch.
+- The repair worker skill lists `ruff format --check` alongside `ruff check` and
+  `pytest --collect-only`.
+- Skill docs and governance doc tests agree with the updated gate list.
+
+## Phase 4 - Repair Report JSON-First Contract
+
+**Goal:** Stop aborting the 10-pass repair loop on brittle free-text report
+formatting by making the durable JSON repair report authoritative and resolving
+the `RERUN_RESULT` scope contradiction.
+
+**Status:** pending
+
+**Scope:**
+
+- Treat `artifacts/run_single_loop/repair_attempt_<n>.json` as the authoritative
+  machine-parseable repair report for `ROOT_CAUSE`, `FILES_CHANGED`,
+  `VALIDATION_COMMANDS`, and targeted reproduction outcome.
+- Update Parent Review Gate step 6 in `run-single-loop` to parse the durable JSON
+  report first; treat the chat-text machine-readable block as advisory only.
+- Allow one bounded re-emit or JSON parse recovery before escalating to
+  `blockers.md` when an advisory chat-text field is missing or misnamed.
+- Rename `RERUN_RESULT` to `TARGETED_REPRODUCTION_RESULT` (or equivalent) in
+  `run-single-loop`, `terminal-error-fix` Step 8, and operator docs; state
+  explicitly that the parent owns the full `discover-workflow-once` rerun.
+- Keep worker targeted-reproduction and pre-validation heartbeat behavior aligned
+  with the parent-owned full rerun (no scope contradiction).
+- Keep protected-file reconciliation, git-action restrictions, and bandaid
+  rejection rules unchanged.
 
 **Phase-specific reads:**
 
 - `.cursor/skills/run-single-loop/SKILL.md`
 - `.cursor/skills/terminal-error-fix/SKILL.md`
 - `docs/discovery_operations.md`
-- `docs/algorithmic-discovery/discovery-subsystem.md`
-- `README.md`
+- `code-review-2.md`
+- `loop-review.md`
 - `tests/regression/test_agent_governance_docs.py`
 - `scripts/check_discovery_docs.py`
 
@@ -511,21 +401,23 @@ artifact-backed workflow contract implemented in earlier phases.
 - `.cursor/skills/run-single-loop/SKILL.md`
 - `.cursor/skills/terminal-error-fix/SKILL.md`
 - `docs/discovery_operations.md`
-- `docs/algorithmic-discovery/discovery-subsystem.md`
-- `README.md`
 - `tests/regression/test_agent_governance_docs.py`
 - `scripts/check_discovery_docs.py`
 
 **Implementation order:**
 
-1. Update `terminal-error-fix` Parent Workflow Mode to use Phase 0 repair
-   actions and targeted validation rules.
-2. Update `run-single-loop` to require final-report classification and
-   artifact-backed NN target evidence, not just CLI exit code.
-3. Add durable repair-report and heartbeat/deadline guidance.
-4. Reword validator-review guidance to allow narrow precision fixes with
-   nearby forbidden-case regressions.
-5. Update operator docs and governance doc tests for the new repair workflow.
+1. Document the durable JSON repair report as the authoritative parse source in
+   both skills; demote the chat-text machine-readable block to advisory output.
+2. Rewrite Parent Review Gate step 6 to parse
+   `artifacts/run_single_loop/repair_attempt_<n>.json` first and allow one
+   bounded re-emit/recovery attempt before writing `blockers.md`.
+3. Rename `RERUN_RESULT` to `TARGETED_REPRODUCTION_RESULT` in the parent template,
+   worker Step 8 schema, and operator docs; state explicitly that the parent owns
+   the full `discover-workflow-once` rerun.
+4. Add or extend governance/doc-check regressions proving JSON-first authority and
+   targeted-reproduction scope (no full parent rerun required from the worker).
+5. Update operator docs and discovery doc checks for the JSON-first review flow.
+6. Add implementation notes for the repair-report contract change.
 
 **Validation commands:**
 
@@ -537,11 +429,80 @@ uv run python -m ruff check scripts/check_discovery_docs.py tests/regression/tes
 
 **Acceptance checks:**
 
-- Repair workers are no longer instructed to run the full parent workflow as
-  their only validation path.
-- The parent loop declares success only from non-blocked final-report
-  classification plus satisfied NN target evidence.
-- Validator precision fixes are allowed only when they preserve simulator,
-  seed, redaction, GPU, and candidate-isolation boundaries and add forbidden
-  nearby-case regressions.
-- Runbook and skill docs agree with the machine-readable contract-check fields.
+- Parent Review Gate step 6 parses the durable JSON repair report before requiring
+  exact chat-text field labels.
+- A single missing/malformed advisory field triggers one bounded recovery attempt
+  instead of immediate loop termination.
+- Worker scope no longer requires a full parent rerun in
+  `TARGETED_REPRODUCTION_RESULT`.
+- Governance doc tests and `check_discovery_docs.py` assert JSON-first repair
+  report authority and targeted-reproduction scope.
+- Protected-file, git-action, and bandaid rejection rules remain unchanged in the
+  parent review gate.
+
+## Phase 5 - Agent Governance Repair Gate Parity
+
+**Goal:** Align top-level agent governance with the run-single-loop validator
+precision exception so repair workers do not self-block on allowed
+contract-precision fixes.
+
+**Status:** pending
+
+**Scope:**
+
+- Extend `docs/agent_governance.md` rule 9 with the same narrow validator
+  precision exception already present in `run-single-loop`, `terminal-error-fix`,
+  `README.md`, `docs/discovery_operations.md`, and
+  `docs/algorithmic-discovery/discovery-subsystem.md`.
+- Extend `test_agent_governance_docs.py` so the validator-precision gate includes
+  `docs/agent_governance.md`.
+- Update `scripts/check_discovery_docs.py` token requirements for
+  `docs/agent_governance.md` when needed.
+- Do not weaken simulator, seed, redaction, GPU, or candidate-isolation
+  boundaries.
+
+**Phase-specific reads:**
+
+- `docs/agent_governance.md`
+- `contract-review.md`
+- `loop-review.md`
+- `.cursor/skills/run-single-loop/SKILL.md`
+- `.cursor/skills/terminal-error-fix/SKILL.md`
+- `tests/regression/test_agent_governance_docs.py`
+- `scripts/check_discovery_docs.py`
+
+**Expected write surfaces:**
+
+- `PLAN.md`
+- `implementation-notes.html`
+- `docs/agent_governance.md`
+- `tests/regression/test_agent_governance_docs.py`
+- `scripts/check_discovery_docs.py`
+
+**Implementation order:**
+
+1. Add narrow validator precision exception language to `docs/agent_governance.md`
+   rule 9, mirroring Parent Review Gate step 4 in `run-single-loop`.
+2. Extend `test_phase6_validator_precision_fix_gate_is_narrow` (or equivalent) to
+   include `docs/agent_governance.md`.
+3. Update `scripts/check_discovery_docs.py` required tokens for
+   `docs/agent_governance.md` if the doc-check script gates on that surface.
+4. Add implementation notes for the governance/repair-gate parity change.
+
+**Validation commands:**
+
+```bash
+uv run python scripts/check_discovery_docs.py
+uv run python -m pytest tests/regression/test_agent_governance_docs.py -q
+uv run python -m ruff check docs/agent_governance.md tests/regression/test_agent_governance_docs.py scripts/check_discovery_docs.py
+```
+
+**Acceptance checks:**
+
+- `docs/agent_governance.md` documents narrow validator precision fixes with
+  owning contract, simulator/seed/redaction/GPU/candidate-isolation boundary
+  preservation, and both allowed-case and nearby forbidden-case regressions.
+- `test_agent_governance_docs.py` includes `docs/agent_governance.md` in the
+  validator-precision gate and passes.
+- Broad validator weakening, allowlist widening, and generated-artifact patching
+  remain forbidden in top-level governance language.
