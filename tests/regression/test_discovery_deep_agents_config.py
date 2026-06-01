@@ -140,6 +140,12 @@ def test_model_prompt_pins_read_redacted_artifact_output_id_for_analysis(
     assert "redacted_summary" not in message
 
 
+def test_analyze_profile_has_completion_budget_for_reasoning_model() -> None:
+    workflow = load_deep_agents_workflow_config(DEEP_AGENTS_DIR / "analyze.yaml")
+
+    assert workflow.llms["analysis_agent"].max_tokens == 4096
+
+
 def test_implement_candidate_workflow_owns_coding_timeout_budget() -> None:
     workflow = load_deep_agents_workflow_config(DEEP_AGENTS_DIR / "implement_candidate.yaml")
     profile = workflow.llms["candidate_implementation_agent"]

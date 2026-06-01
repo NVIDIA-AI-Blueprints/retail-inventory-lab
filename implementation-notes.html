@@ -29,6 +29,73 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-01 - Deep Agents analyze completion budget</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the repeated analyzer blocker as
+            a model-profile budget defect after the live NVIDIA response
+            reported <code>finish_reason=length</code>, zero final content, no
+            tool calls, and all completion tokens consumed by reasoning output.
+          </li>
+          <li>
+            <strong>Changes:</strong> The Deep Agents analyze profile now sets
+            <code>max_tokens: 4096</code> so the reasoning model has completion
+            budget left to emit final prose or a typed
+            <code>write_analysis_report</code> call.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The materializer still refuses to treat
+            provider reasoning text as report prose. Analysis artifacts remain
+            repo-owned and the change does not alter simulator, evaluator, seed,
+            KPI, cost, reward, graph/config, or promotion semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added focused regression coverage for
+            the analyze completion-budget config while preserving the existing
+            tool-call materialization and fail-closed candidate-mismatch tests.
+            A single-candidate live <code>discover-analyze</code> run completed
+            with the configured NVIDIA profile after the budget change.
+          </li>
+          <li>
+            <strong>Follow-up:</strong> Parent repair automation owns the next
+            live <code>discover-workflow-once</code> rerun.
+          </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-01 - Deep Agents no-change wording</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated the live
+            <code>discover-workflow-once</code> failure as a narrow
+            tool-payload validator false positive: immediate "no change" and
+            "zero change" preservation clauses should be accepted as negated
+            authority-boundary wording.
+          </li>
+          <li>
+            <strong>Changes:</strong> Extended the Deep Agents protected-target
+            text scanner's negated-prefix recognizer for immediate
+            <code>no</code> and <code>zero</code> wording, and covered that
+            suggest path in regression.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Affirmative simulator, evaluator,
+            baseline, source, graph/config, reward, cost, KPI, rollout, seed,
+            transition, and objective mutation requests remain denied. The
+            structured mutation-surface validator, candidate permissions,
+            simulator semantics, and generated artifacts are unchanged.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted Deep Agents suggest
+            regressions cover allowed preservation wording and the existing
+            forbidden source-mutation case.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-01 - Agent governance repair gate parity</h2>
         <ul>
           <li>
@@ -1435,6 +1502,69 @@
             finding as a separate candidate-generation contract failure if the
             parent delegates another repair.
           </li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-01 - Discovery Monte Carlo summary-mode retention</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Added explicit Monte Carlo result
+            retention controls so summary-only consumers can avoid keeping raw
+            rollout results and per-node/SKU detail records alive after
+            aggregation.
+          </li>
+          <li>
+            <strong>Changes:</strong> Discovery rollout ranking gates now request
+            summary-oriented Monte Carlo results for candidate, baseline, and
+            trivial policy comparisons while preserving the existing detailed
+            defaults for direct evaluation/reporting callers.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This reduces TS1 CPU ranking memory
+            pressure without changing simulator transitions, seeds, scoring
+            metrics, baseline comparison semantics, or persisted discovery
+            summary artifacts.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added focused regressions for the
+            Monte Carlo summary mode and discovery evaluator call-site, plus
+            collect-only and ruff checks.
+          </li>
+          <li><strong>Follow-up:</strong> Parent workflow owns the clean
+            <code>discover-workflow-once</code> rerun.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-01 - Deep Agents analyze tool-call materialization</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treated
+            <code>write_analysis_report</code> tool-call arguments as the
+            primary model-authored analysis contract for live Deep Agents
+            analyze runs, with final assistant prose retained only as a
+            compatibility path for older executor result shapes.
+          </li>
+          <li>
+            <strong>Changes:</strong> The analyze materializer now extracts the
+            typed report payload from model tool calls, validates the candidate
+            ID against workflow input, and still writes artifacts through the
+            repo-owned analysis report tool.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This keeps artifact paths, seed
+            redaction, simulator authority, and analysis deterministic fields
+            owned by inventory-lab instead of trusting model-selected output
+            paths or fabricating placeholder prose.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added an allowed regression for empty
+            assistant prose with a valid analysis tool-call payload and a
+            fail-closed regression for mismatched tool-call candidate IDs.
+          </li>
+          <li><strong>Follow-up:</strong> Parent workflow owns the clean
+            <code>discover-workflow-once</code> rerun.</li>
         </ul>
       </article>
 

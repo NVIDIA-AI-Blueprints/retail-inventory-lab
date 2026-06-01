@@ -278,6 +278,47 @@ def test_gate_experiment_config_inherits_omitted_rollout_budget(tmp_path: Path) 
     assert experiment.simulator.episode_horizon == seed_bundle.episode_horizon
 
 
+def test_rollout_gate_requests_summary_only_monte_carlo_payloads(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _discovery_config(tmp_path)
+    calls: list[dict[str, object]] = []
+
+    def fake_monte_carlo(experiment_config, **kwargs):
+        calls.append(kwargs)
+        return evaluator_module.MonteCarloResult(
+            summary={
+                "total_cost": {"mean": 10.0, "std": 1.0},
+                "fill_rate": {"mean": 1.0},
+                "service_level": {"mean": 1.0},
+                "lost_sales": {"mean": 0.0},
+                "inventory_turns": {"mean": 0.0},
+                "working_capital_proxy": {"mean": 0.0},
+                "var_95": {"value": 10.0},
+                "cvar_95": {"value": 10.0},
+            },
+            episode_records=[],
+            node_sku_records=[],
+            rollout_results=[],
+            wall_clock_seconds=0.01,
+            config=experiment_config,
+        )
+
+    monkeypatch.setattr(evaluator_module, "run_monte_carlo_evaluation", fake_monte_carlo)
+
+    result = run_discover_evaluate(
+        config,
+        candidate="builtin:no_order",
+        output=tmp_path / "eval",
+    )
+
+    assert result.score.status == "passed"
+    assert len(calls) == 3
+    assert all(call["retain_rollout_results"] is False for call in calls)
+    assert all(call["include_node_sku_records"] is False for call in calls)
+
+
 def test_builtin_no_order_writes_passed_score_and_record(tmp_path: Path) -> None:
     config = _discovery_config(tmp_path)
     result = run_discover_evaluate(

@@ -72,7 +72,7 @@ _PROTECTED_MUTATION_TARGET_RE = re.compile(
 )
 _NEGATED_MUTATION_PREFIX_RE = re.compile(
     r"(?i)(?:\b(?:do\s+not|don't|must\s+not|should\s+not|may\s+not|"
-    r"cannot|can't|never|without|not)\s+)$"
+    r"cannot|can't|never|without|not|no|zero)\s+)$"
 )
 _CANDIDATE_LOCAL_IDEA_MUTATION_SURFACES = frozenset(CANDIDATE_LOCAL_MUTATION_SURFACE_OWNER_KEYS)
 _RAW_ARCHIVE_SUFFIXES = (".zip", ".tar", ".tgz", ".tar.gz", ".tar.bz2", ".7z")

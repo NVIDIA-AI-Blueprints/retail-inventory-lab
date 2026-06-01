@@ -100,6 +100,8 @@ def run_monte_carlo_evaluation(
     device: str | None = None,
     num_envs_override: int | None = None,
     dist_info: DistInfo | None = None,
+    retain_rollout_results: bool = True,
+    include_node_sku_records: bool = True,
 ) -> MonteCarloResult:
     """Run Monte Carlo evaluation across multiple seeds.
 
@@ -127,6 +129,13 @@ def run_monte_carlo_evaluation(
     dist_info:
         Distributed runtime metadata. When ``world_size > 1``, episodes are
         sharded across ranks and rank 0 aggregates gathered records.
+    retain_rollout_results:
+        Whether to retain raw per-seed :class:`RolloutResult` objects in the
+        returned result. Summary-only consumers can disable this to avoid
+        keeping rollout KPI tensors alive after aggregation.
+    include_node_sku_records:
+        Whether to materialize per-episode node/SKU detail records. Summary-only
+        consumers can disable this when only aggregate metrics are needed.
 
     Returns
     -------
@@ -253,7 +262,8 @@ def run_monte_carlo_evaluation(
             store_trajectories=store_trajectories,
             initial_inventory_fn=initial_inv_fn,
         )
-        all_rollout_results.append(result)
+        if retain_rollout_results:
+            all_rollout_results.append(result)
 
         # Extract per-episode flat records
         for _i, kpis in enumerate(result.episode_kpis):
@@ -265,9 +275,13 @@ def run_monte_carlo_evaluation(
             )
             all_episode_records.append(rec)
 
-            # Node-SKU breakdowns
-            node_sku_recs = _extract_node_sku_records(kpis, episode_id=spec.episode_id, graph=graph)
-            all_node_sku_records.extend(node_sku_recs)
+            if include_node_sku_records:
+                node_sku_recs = _extract_node_sku_records(
+                    kpis,
+                    episode_id=spec.episode_id,
+                    graph=graph,
+                )
+                all_node_sku_records.extend(node_sku_recs)
 
     wall_end = time.perf_counter()
     local_wall_clock = wall_end - wall_start
@@ -292,10 +306,11 @@ def run_monte_carlo_evaluation(
             all_episode_records,
             key=lambda r: int(r["episode_id"]),
         )[:num_episodes]
-        all_node_sku_records = sorted(
-            all_node_sku_records,
-            key=lambda r: int(r["episode_id"]),
-        )
+        if include_node_sku_records:
+            all_node_sku_records = sorted(
+                all_node_sku_records,
+                key=lambda r: int(r["episode_id"]),
+            )
 
     # --- Aggregate ---
     summary = _aggregate_summary(all_episode_records, eval_cfg)

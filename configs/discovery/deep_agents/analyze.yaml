@@ -11,6 +11,7 @@ llms:
     credential_env: inf_key
     timeout_sec: 240
     retries: 1
+    max_tokens: 4096
     structured_output: guided_json
     provider_package: langchain-nvidia-ai-endpoints
     provider_class: ChatNVIDIA

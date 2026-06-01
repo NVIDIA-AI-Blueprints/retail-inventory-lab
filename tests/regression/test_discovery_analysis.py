@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 import yaml
+from langchain_core.messages import AIMessage
 
 from inventory_lab.discovery import deep_agents_runner
 from inventory_lab.discovery.agent_runtime import AgentWorkflowExecutionResult
@@ -420,6 +421,128 @@ def test_discover_analyze_model_executor_materializes_report_from_model_text(
     }
     write_trace = result.agent_result.traces[-1]
     assert expected_outputs <= set(write_trace.output_artifact_ids)
+
+
+def test_discover_analyze_model_executor_materializes_report_from_tool_call_payload(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run_dir = _analysis_run(tmp_path)
+    candidate_id = "candidate_model_tool_call_analysis"
+    _write_candidate_attempt(
+        run_dir,
+        candidate_id,
+        seed_split="search",
+        delta_mean_total_cost=2.0,
+        review_status="accepted",
+    )
+    monkeypatch.setenv("inf_key", "unit-test-inf-key")
+
+    def _fake_build_deep_agent_graph(**_kwargs: object) -> object:
+        class _FakeGraph:
+            def invoke(self, _payload: dict[str, object]) -> dict[str, object]:
+                return {
+                    "messages": [
+                        AIMessage(
+                            content="",
+                            tool_calls=[
+                                {
+                                    "name": "write_analysis_report",
+                                    "args": {
+                                        "analysis_report": {
+                                            "candidate_id": candidate_id,
+                                            "prose_summary": "Typed tool-call analysis.",
+                                            "mechanism_interpretation": (
+                                                "Typed tool-call mechanism."
+                                            ),
+                                            "risk_wording": ["search split only"],
+                                        }
+                                    },
+                                    "id": "analysis-call",
+                                }
+                            ],
+                        )
+                    ],
+                    "thread_id": "analysis-thread",
+                    "run_id": "analysis-run",
+                }
+
+        return _FakeGraph()
+
+    monkeypatch.setattr(
+        deep_agents_runner,
+        "build_deep_agent_graph",
+        _fake_build_deep_agent_graph,
+    )
+
+    result = run_discover_analyze(run_dir, candidate_ids=[candidate_id])
+
+    report = result.candidate_results[0].report
+    assert report.agent_analysis_notes is not None
+    assert report.agent_analysis_notes["prose_summary"] == "Typed tool-call analysis."
+    assert report.agent_analysis_notes["mechanism_interpretation"] == ("Typed tool-call mechanism.")
+    assert report.agent_analysis_notes["risk_wording"] == ["search split only"]
+    assert [trace.tool_name for trace in result.agent_result.traces] == [
+        "create_deep_agent",
+        "read_redacted_artifacts",
+        "write_analysis_report",
+    ]
+
+
+def test_discover_analyze_model_tool_call_candidate_mismatch_fails_closed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run_dir = _analysis_run(tmp_path)
+    candidate_id = "candidate_model_tool_call_mismatch"
+    _write_candidate_attempt(
+        run_dir,
+        candidate_id,
+        seed_split="search",
+        delta_mean_total_cost=2.0,
+        review_status="accepted",
+    )
+    monkeypatch.setenv("inf_key", "unit-test-inf-key")
+
+    def _fake_build_deep_agent_graph(**_kwargs: object) -> object:
+        class _FakeGraph:
+            def invoke(self, _payload: dict[str, object]) -> dict[str, object]:
+                return {
+                    "messages": [
+                        AIMessage(
+                            content="",
+                            tool_calls=[
+                                {
+                                    "name": "write_analysis_report",
+                                    "args": {
+                                        "analysis_report": {
+                                            "candidate_id": "other_candidate",
+                                            "prose_summary": "Typed tool-call analysis.",
+                                            "mechanism_interpretation": (
+                                                "Typed tool-call mechanism."
+                                            ),
+                                            "risk_wording": [],
+                                        }
+                                    },
+                                    "id": "analysis-call",
+                                }
+                            ],
+                        )
+                    ],
+                    "thread_id": "analysis-thread",
+                    "run_id": "analysis-run",
+                }
+
+        return _FakeGraph()
+
+    monkeypatch.setattr(
+        deep_agents_runner,
+        "build_deep_agent_graph",
+        _fake_build_deep_agent_graph,
+    )
+
+    with pytest.raises(DeepAgentsWorkflowExecutionError, match="different candidate"):
+        run_discover_analyze(run_dir, candidate_ids=[candidate_id])
 
 
 def test_deep_agents_analysis_fixture_matches_agent_fixture_contract(

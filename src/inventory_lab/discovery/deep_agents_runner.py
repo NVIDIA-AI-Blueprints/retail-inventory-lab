@@ -623,7 +623,15 @@ def _materialize_model_analyze_outputs(
     )
     evidence_ref = _analysis_evidence_artifact_ref(artifact_refs)
     candidate_id = _single_analysis_candidate_id(workflow_input)
-    analysis_text = _model_analysis_response_text(model_result)
+    analysis_report = _model_analysis_report_payload(model_result, candidate_id=candidate_id)
+    if analysis_report is None:
+        analysis_text = _model_analysis_response_text(model_result)
+        analysis_report = {
+            "candidate_id": candidate_id,
+            "prose_summary": analysis_text,
+            "mechanism_interpretation": analysis_text,
+            "risk_wording": [],
+        }
     read_payload = {
         "input_artifacts": [evidence_ref],
         "output_artifact_ids": ["redacted_artifact_summary"],
@@ -636,12 +644,7 @@ def _materialize_model_analyze_outputs(
             artifact_id for artifact_id in output_artifact_ids if artifact_id != "agent_trace"
         ],
         "hidden_seed_ids_redacted": True,
-        "analysis_report": {
-            "candidate_id": candidate_id,
-            "prose_summary": analysis_text,
-            "mechanism_interpretation": analysis_text,
-            "risk_wording": [],
-        },
+        "analysis_report": analysis_report,
     }
     tool_calls = [
         ("read_redacted_artifacts", read_payload),
@@ -737,6 +740,95 @@ def _model_analysis_response_text(model_result: Mapping[str, Any]) -> str:
             return text
     raise DeepAgentsWorkflowExecutionError(
         "Deep Agents analyze workflow returned no model prose to materialize"
+    )
+
+
+def _model_analysis_report_payload(
+    model_result: Mapping[str, Any],
+    *,
+    candidate_id: str,
+) -> dict[str, Any] | None:
+    for call in reversed(_model_tool_calls(model_result)):
+        if _tool_call_name(call) != "write_analysis_report":
+            continue
+        args = _tool_call_args(call, tool_name="write_analysis_report")
+        report = args.get("analysis_report")
+        if not isinstance(report, Mapping):
+            raise DeepAgentsWorkflowExecutionError(
+                "Deep Agents analyze write_analysis_report tool call omitted analysis_report"
+            )
+        payload = dict(report)
+        if payload.get("candidate_id") != candidate_id:
+            raise DeepAgentsWorkflowExecutionError(
+                "Deep Agents analyze tool call referenced a different candidate"
+            )
+        return payload
+    return None
+
+
+def _model_tool_calls(model_result: Mapping[str, Any]) -> list[Any]:
+    messages = model_result.get("messages")
+    if not isinstance(messages, list):
+        return []
+    calls: list[Any] = []
+    for message in messages:
+        calls.extend(_message_tool_calls(message))
+    return calls
+
+
+def _message_tool_calls(message: Any) -> list[Any]:
+    tool_calls = getattr(message, "tool_calls", None)
+    if not tool_calls and isinstance(message, Mapping):
+        tool_calls = message.get("tool_calls")
+    if not tool_calls:
+        additional_kwargs = (
+            message.get("additional_kwargs")
+            if isinstance(message, Mapping)
+            else getattr(message, "additional_kwargs", None)
+        )
+        if isinstance(additional_kwargs, Mapping):
+            tool_calls = additional_kwargs.get("tool_calls")
+    return list(tool_calls) if isinstance(tool_calls, list) else []
+
+
+def _tool_call_name(call: Any) -> str | None:
+    if not isinstance(call, Mapping):
+        return str(getattr(call, "name", "") or "") or None
+    name = call.get("name")
+    if isinstance(name, str) and name.strip():
+        return name
+    function = call.get("function")
+    if isinstance(function, Mapping):
+        function_name = function.get("name")
+        if isinstance(function_name, str) and function_name.strip():
+            return function_name
+    return None
+
+
+def _tool_call_args(call: Any, *, tool_name: str) -> Mapping[str, Any]:
+    raw_args: Any
+    if isinstance(call, Mapping):
+        function = call.get("function")
+        raw_args = call.get("args")
+        if raw_args is None:
+            raw_args = call.get("arguments")
+        if raw_args is None and isinstance(function, Mapping):
+            raw_args = function.get("arguments")
+    else:
+        raw_args = getattr(call, "args", None)
+    if isinstance(raw_args, Mapping):
+        return raw_args
+    if isinstance(raw_args, str):
+        try:
+            parsed = json.loads(raw_args)
+        except json.JSONDecodeError as exc:
+            raise DeepAgentsWorkflowExecutionError(
+                f"Deep Agents {tool_name} tool call arguments were not valid JSON"
+            ) from exc
+        if isinstance(parsed, Mapping):
+            return parsed
+    raise DeepAgentsWorkflowExecutionError(
+        f"Deep Agents {tool_name} tool call arguments were not a mapping"
     )
 
 
@@ -1504,17 +1596,10 @@ def _candidate_output_path(path: str) -> str | None:
 
 def _tool_names_from_result(result: Mapping[str, Any]) -> tuple[str, ...]:
     names: list[str] = []
-    messages = result.get("messages")
-    if isinstance(messages, list):
-        for message in messages:
-            tool_calls = getattr(message, "tool_calls", None)
-            if not tool_calls and isinstance(message, Mapping):
-                tool_calls = message.get("tool_calls")
-            if not isinstance(tool_calls, list):
-                continue
-            for call in tool_calls:
-                if isinstance(call, Mapping) and isinstance(call.get("name"), str):
-                    names.append(call["name"])
+    for call in _model_tool_calls(result):
+        name = _tool_call_name(call)
+        if name is not None:
+            names.append(name)
     return tuple(names)
 
 

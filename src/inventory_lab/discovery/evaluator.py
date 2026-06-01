@@ -2268,6 +2268,8 @@ def _run_rollout_gate(
                 policy=candidate_policy,
                 graph=graph,
                 device=context.device,
+                retain_rollout_results=False,
+                include_node_sku_records=False,
             )
         else:
             adapter = CandidateRolloutAdapter(
@@ -2289,6 +2291,8 @@ def _run_rollout_gate(
                     policy=adapter,
                     graph=graph,
                     device=context.device,
+                    retain_rollout_results=False,
+                    include_node_sku_records=False,
                 )
             adapter.raise_if_action_invariants_failed()
         baseline_result = run_monte_carlo_evaluation(
@@ -2296,12 +2300,16 @@ def _run_rollout_gate(
             policy=baseline_policy,
             graph=graph,
             device=context.device,
+            retain_rollout_results=False,
+            include_node_sku_records=False,
         )
         trivial_result = run_monte_carlo_evaluation(
             experiment_config,
             policy=NoOrderRolloutPolicy(graph.num_actions),
             graph=graph,
             device=context.device,
+            retain_rollout_results=False,
+            include_node_sku_records=False,
         )
     peak_memory = _peak_memory_bytes(context.device, peak_start)
     if gate.budget.memory_bytes > 0 and peak_memory > gate.budget.memory_bytes:

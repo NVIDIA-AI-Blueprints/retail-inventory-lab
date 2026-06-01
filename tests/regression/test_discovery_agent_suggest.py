@@ -171,8 +171,25 @@ def test_deep_agents_suggest_fixture_fail_closed_cases(
         )
 
 
+@pytest.mark.parametrize(
+    ("mechanism", "evaluation_plan"),
+    [
+        (
+            "Candidate-local policy feature idea. Do not change source semantics; "
+            "implement only policy/config choices.",
+            "Do not change source, simulator, evaluator, or baseline semantics.",
+        ),
+        (
+            "Candidate-local policy feature idea with no change source/evaluator semantics; "
+            "implement only policy/config choices.",
+            "Zero change source, simulator, evaluator, or baseline semantics.",
+        ),
+    ],
+)
 def test_deep_agents_suggest_allows_protective_source_boundary_wording(
     tmp_path: Path,
+    mechanism: str,
+    evaluation_plan: str,
 ) -> None:
     config = _discovery_config(tmp_path)
     run_dir = tmp_path / "deep_suggest"
@@ -185,13 +202,8 @@ def test_deep_agents_suggest_allows_protective_source_boundary_wording(
         idea_budget=1,
         agent_executor=DeepAgentsSuggestFixtureExecutor(
             proposal_patch={
-                "mechanism": (
-                    "Candidate-local policy feature idea. Do not change source semantics; "
-                    "implement only policy/config choices."
-                ),
-                "evaluation_plan": [
-                    "Do not change source, simulator, evaluator, or baseline semantics."
-                ],
+                "mechanism": mechanism,
+                "evaluation_plan": [evaluation_plan],
             }
         ),
     )

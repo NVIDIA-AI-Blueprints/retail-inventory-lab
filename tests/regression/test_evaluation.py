@@ -221,6 +221,21 @@ class TestMonteCarloIntegration:
         assert "cumulative_lost_sales" in rec
         assert "cumulative_demand" in rec
 
+    def test_detail_payloads_can_be_suppressed_for_summary_consumers(self):
+        """Summary-only callers can avoid retaining rollout and node/SKU payloads."""
+        config = _small_experiment_config("cpu")
+
+        result = run_monte_carlo_evaluation(
+            config,
+            retain_rollout_results=False,
+            include_node_sku_records=False,
+        )
+
+        assert len(result.episode_records) == 16
+        assert result.summary["total_cost"]["mean"] >= 0.0
+        assert result.node_sku_records == []
+        assert result.rollout_results == []
+
     def test_node_sku_records_values_sensible(self, result):
         """Node-SKU KPI values are in sensible ranges."""
         for rec in result.node_sku_records:
