@@ -49,7 +49,7 @@ Optional arguments:
 
 - `--run-dir <path>` inspects an existing or planned discovery run directory
   for artifact-contract parity. When omitted, the command performs only static
-  offline checks against repository files, documented workflow commands,
+  offline checks against repository files, registered CLI workflow commands,
   validated discovery config, shared prompt/task-packet/candidate-workspace constants, and
   dry-run artifact contracts.
 - `--output <path>` writes the machine-readable JSON report. Human-readable
@@ -57,7 +57,7 @@ Optional arguments:
   artifacts, generate candidates, invoke agent runtimes or candidate harnesses, run evaluators, execute
   TS1/TS2 workloads, select candidates, or generate the final report.
 
-The runnable README workflow writes the preflight report to
+The workflow default writes the preflight report to
 `artifacts/discovery/contract_checks/ts1_contract_preflight.json` before any
 candidate generation or evaluator work. Unattended repair automation records
 `preflight_report_path`, diagnostic count, hard-error status, and the next action
@@ -72,16 +72,16 @@ it says how the unresolved issue affects report classification, not what a
 repair worker should do. Diagnostics explain contract blockers and do not
 replace final report evidence.
 
-Default behavior is offline and cheap. It may parse `README.md`, load
-`DiscoveryConfig`, inspect Typer command registrations, call small public
-artifact-contract probes, compare shared contract constants, render dry-run
-prompt and task-packet contracts, and inspect repository files or the optional
-run directory. CLI command availability is checked through the registered Typer
-app, not decorator-source text. TS2 pass-through and final-report artifact
-paths are checked through shared constants and public contract probes, not
-internal token-string scans. It must not perform live network calls, require
-credentials, reveal hidden seed IDs, reveal hidden stress details, print `.env`
-values, or expose credential-bearing output.
+Default behavior is offline and cheap. It may load `DiscoveryConfig`, inspect
+Typer command registrations, call small public workflow, runner, TS2, and
+final-report artifact-contract probes, compare shared contract constants, render
+dry-run prompt and task-packet contracts, and inspect repository files or the
+optional run directory. CLI command availability is checked through the
+registered Typer app, not decorator-source text. TS2 pass-through and
+final-report artifact paths are checked through shared constants and public
+contract probes, not internal token-string scans. It must not perform live
+network calls, require credentials, reveal hidden seed IDs, reveal hidden stress
+details, print `.env` values, or expose credential-bearing output.
 
 Exit-code semantics:
 
@@ -136,7 +136,7 @@ Every diagnostic entry must include these shared fields:
 
 | Field | Contract |
 | --- | --- |
-| `code` | Stable machine-readable diagnostic code, for example `README_WORKFLOW_COMMAND_DRIFT`. |
+| `code` | Stable machine-readable diagnostic code, for example `WORKFLOW_SUCCESS_CONTRACT_DRIFT`. |
 | `severity` | One of `info`, `warning`, `error`, or `fatal`. |
 | `classification_impact` | One of `none`, `blocked_artifact_contract`, or `blocked_environment`; this names how the unresolved issue would affect final-report classification. |
 | `repair_action` | One of `continue`, `delegate_repair`, `clean_regenerate`, `blocked_environment`, or `manual_review`; this names the repair route and is separate from `classification_impact`. |
@@ -147,9 +147,11 @@ Every diagnostic entry must include these shared fields:
 | `path_or_command` | Relevant relative path or command, redacted when it would expose hidden seeds, hidden stress details, or credentials. |
 | `redacted_remediation_hint` | Operator-safe hint that names the contract to fix without printing hidden seed IDs, hidden stress details, credentials, or unredacted generated telemetry. |
 
-The report-level `next_action` aggregates diagnostic `repair_action` values.
-`continue` means the preflight found no hard blocker. `delegate_repair` means a
-source, config, or docs contract owner should be repaired before retrying.
+The report-level `next_action` aggregates hard diagnostic `repair_action`
+values. `continue` means the preflight found no hard blocker; warnings may
+still include diagnostic-level repair routing for operator triage.
+`delegate_repair` means a source, config, or docs contract owner should be
+repaired before retrying.
 `clean_regenerate` means stale generated artifacts under the inspected run
 directory should be removed and regenerated through the owning producer.
 `blocked_environment` means an external runtime, credential, package, hardware,
@@ -176,8 +178,8 @@ one-off translation paths.
 
 | Contract surface | Producer | Consumer | Owning contract | Validation surface |
 | --- | --- | --- | --- | --- |
-| README runnable workflow command parsing | `README.md` `### Runnable discovery workflow` bash block | `.cursor/skills/run-single-loop/SKILL.md` bounded discovery loop and repair workflow | `README.md` workflow block plus the shell-shape rules in the repair skill | `tests/regression/test_agent_governance_docs.py` and `scripts/check_discovery_docs.py` |
-| Discovery config target and configured NN count | `configs/discovery/baseline.yaml` `target`, `candidate.action_shape`, and `workflow.target_nn_candidates` | `load_discovery_config`, evaluator gates, `build_nn_study_progress`, runner manifests, and final report summaries | `src/inventory_lab/config/discovery.py` `DiscoveryConfig` and `DiscoveryWorkflowConfig` | discovery config validators, runner regressions, and docs drift checks |
+| Discovery config target and configured NN count | `configs/discovery/baseline.yaml` `target`, `candidate.action_shape`, and `workflow.target_nn_candidates` | `load_discovery_config`, evaluator gates, `build_nn_study_progress`, `nn_study_progress_artifact_contract()`, runner manifests, and final report summaries | `src/inventory_lab/config/discovery.py` `DiscoveryConfig` and `DiscoveryWorkflowConfig`, plus `src/inventory_lab/discovery/runner.py` `NNStudyProgress` | discovery config validators, runner regressions, and docs drift checks |
+| Workflow success and preflight output path | `src/inventory_lab/discovery/workflow.py` `workflow_success_contract()` and shared workflow constants | `inventory-lab discover-workflow-once`, `inventory-lab discover-until-winner`, repair journals, and CLI exit semantics | `src/inventory_lab/discovery/workflow.py` `DEFAULT_CONTRACT_CHECK_OUTPUT`, `WorkflowTargetCountSummary`, and `workflow_result_success_blocker()` | `tests/regression/test_discovery_contract_check.py`, `tests/regression/test_discovery_workflow.py`, and docs drift checks |
 | Prompt and task-packet expected outputs | `src/inventory_lab/discovery/prompts.py` and `src/inventory_lab/discovery/task_packets.py` | configured agent workflow, candidate workspace, review, and evaluator handoff | `src/inventory_lab/discovery/candidate_workspace_contract.py` `task_packet_expected_outputs()` and prompt contract token helpers | `tests/regression/test_discovery_task_packets.py`, `tests/regression/test_discovery_candidate_harness.py`, and docs drift checks |
 | TS1 neural implementation contract | `src/inventory_lab/discovery/prompts.py` `ts1_neural_implementation_contract()` rendered inside `candidate_api_contract` when a neural policy-search representation is configured | Deep Agents candidate-harness prompt/task-packet inputs, runtime-neutral preflight, static scan, and candidate metadata validation | `src/inventory_lab/discovery/models.py` `Ts1NeuralImplementationContract` plus `src/inventory_lab/discovery/constants.py` TS1 neural prompt tokens | `tests/regression/test_discovery_task_packets.py`, `tests/regression/test_discovery_candidate_harness.py`, `tests/regression/test_discovery_contract_check.py`, and `tests/regression/test_discovery_implement_candidate.py` |
 | Runtime-neutral candidate workspace outputs | candidate-harness manifest preparation, prompt artifacts, and controlled workspace setup | Deep Agents candidate harness prelaunch, boundary, output, metadata, redaction, and source-tree validators | `src/inventory_lab/discovery/candidate_workspace_contract.py` required/allowed output helpers and `CANDIDATE_WORKSPACE_PROMPT_REQUIRED_TOKENS` | `tests/regression/test_discovery_candidate_harness.py`, candidate-harness regressions, and prompt-contract checks |
@@ -1125,8 +1127,8 @@ Phase 0 is complete only when:
 - `docs/agent_roles_and_routing.md` describes the Deep Agents candidate harness
   as an artifact producer, not a simulator or evaluator authority.
 - This spec documents the candidate workspace and artifact handoff contract.
-- `README.md`, `docs/README.md`, and `docs/config_schema.md` mention the
-  discovery subsystem paths, CLI, artifact root, and config expectations.
+- Operator docs and `docs/config_schema.md` mention the discovery subsystem
+  paths, CLI, artifact root, and config expectations.
 - References to deleted or retired docs are either restored as compatibility
   pointers or removed.
 - Retired namespace strings such as `configs/evolution/`,

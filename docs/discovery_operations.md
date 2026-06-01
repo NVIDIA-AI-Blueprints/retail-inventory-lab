@@ -57,7 +57,7 @@ uv run inventory-lab discover-workflow-once \
   --output artifacts/discovery/ts1_run
 ```
 
-It executes the same sequence that used to be hand-driven from the README:
+It executes the same sequence that used to be hand-driven step by step:
 
 1. `scripts/check_discovery_docs.py`
 2. `discover-contract-check` writing
@@ -210,15 +210,14 @@ uv run inventory-lab discover-contract-check \
 
 The command requires `<discovery-yaml>` and accepts optional `--run-dir <path>`,
 `--output <path>`, and `--format human|json`. With no `--run-dir`, the command
-stays static and offline: parse the README runnable workflow contract, load the
-validated discovery config, inspect the registered Typer command surface,
-compare shared prompt/task-packet/candidate workspace constants, and call small
-public probes for the TS2 and final-report artifact path contracts. With
-`--run-dir`, it may inspect existing artifacts for missing or invalid
-producer/consumer fields. `--output` writes a JSON report; the runnable README
-workflow uses
-`artifacts/discovery/contract_checks/ts1_contract_preflight.json` before any
-candidate generation or evaluator work. Stdout defaults to a short human
+stays static and offline: load the validated discovery config, inspect the
+registered Typer command surface, compare shared prompt/task-packet/candidate
+workspace constants, and call small public probes for workflow success,
+`NNStudyProgress`, TS2 pass-through, and final-report artifact path contracts.
+With `--run-dir`, it may inspect existing artifacts for missing or invalid
+producer/consumer fields. `--output` writes a JSON report; the workflow default
+uses `artifacts/discovery/contract_checks/ts1_contract_preflight.json` before
+any candidate generation or evaluator work. Stdout defaults to a short human
 summary unless `--format json` is selected.
 `discover-workflow-once` also copies the JSON report to
 `<run-dir-parent>/repair_workflows/contract_checks/` before no-resume cleanup,
@@ -238,8 +237,9 @@ diagnostics found, `2` for invalid invocation or unreadable required input, and
 must name `code`, `severity`, `classification_impact`,
 `repair_action`, `missing_or_invalid_field`, `producer`, `consumer`,
 `owning_contract`, `path_or_command`, and `redacted_remediation_hint`. The
-report also includes a `next_action` aggregate. `repair_action` is separate
-from `classification_impact`: source/config/docs drift routes to
+report also includes a hard-diagnostic `next_action` aggregate; warnings may
+carry diagnostic-level repair routing while the report remains runnable.
+`repair_action` is separate from `classification_impact`: source/config/docs drift routes to
 `delegate_repair`, stale generated run-directory artifacts route to
 `clean_regenerate`, true environment blockers route to `blocked_environment`,
 non-blocking diagnostics route to `continue`, and ambiguous or sensitive cases
@@ -281,7 +281,7 @@ discover-contract-check: failed
 Diagnostics: 1 errors, 0 warnings, 0 info
 Highest severity: error
 Next action: delegate_repair
-- README_WORKFLOW_SHELL_SHAPE_DRIFT [error] ... Remove shell chaining, pipes, and redirection ...
+- WORKFLOW_SUCCESS_CONTRACT_DRIFT [error] ... Restore workflow success and preflight path constants ...
 ```
 
 Warnings are triage context and may coexist with a passing preflight. Hard
@@ -297,8 +297,8 @@ The preflight diagnostics explain blockers; they do not replace final report evi
 
 The owner map for diagnostic surfaces lives in
 [`docs/algorithmic-discovery/discovery-subsystem.md`](algorithmic-discovery/discovery-subsystem.md#contract-ownership-map).
-It covers README workflow parsing, discovery config target count,
-prompt/task-packet expected outputs, runtime-neutral candidate workspace
+It covers discovery config target count, workflow success and preflight output
+paths, prompt/task-packet expected outputs, runtime-neutral candidate workspace
 contracts, TS2 pass-through artifacts, final report blocked inputs, and blocked
 classification diagnostics.
 
@@ -635,10 +635,16 @@ status, final report path, result classification, and redaction status. The
 `artifacts/run_single_loop/repair_attempt_<n>.json` reports; each repair worker
 must write the report before long validation starts, update its
 heartbeat/deadline fields while validation runs, and record targeted
-reproduction or regression evidence. The parent owns the full clean workflow
-rerun and declares success only from a non-blocked final-report classification
-plus satisfied `NNStudyProgress` target evidence in `run_summary.json`, not from
-stdout or exit code alone. An unavailable one-candidate promotion-review selection is not a repairable command defect by itself; the parent proceeds to `discover-final-report`
+reproduction or regression evidence as `TARGETED_REPRODUCTION_RESULT`. The
+durable JSON repair report is the authoritative machine-parseable source for
+root cause, files changed, validation commands, targeted reproduction outcome,
+and partial-validation status. The chat-text machine-readable block is advisory
+only; a single missing, malformed, or misnamed advisory field receives one
+bounded recovery request instead of immediate loop termination when the JSON
+report is valid. The parent owns the full clean workflow rerun and declares
+success only from a non-blocked final-report classification plus satisfied
+`NNStudyProgress` target evidence in `run_summary.json`, not from stdout or exit
+code alone. An unavailable one-candidate promotion-review selection is not a repairable command defect by itself; the parent proceeds to `discover-final-report`
 and lets the report classify no-winner or no-passer outcomes from persisted artifacts.
 
 Promotion review is a separate optional long-running validation target. It uses

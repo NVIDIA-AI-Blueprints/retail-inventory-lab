@@ -2,14 +2,13 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 0 - Mutation Surface Authority
+**Current Phase:** None - all phases complete
 
-**Status:** pending
+**Status:** complete
 
-**Next Phase:** Phase 1 - Contract Diagnostic Routing Defaults
+**Next Phase:** None
 
-**Approval Gate:** User has approved this generated phased plan only when they
-ask to run `/implement-whole-plan`.
+**Approval Gate:** No further roadmap phase
 
 ## Required Reads For Every Phase
 
@@ -22,13 +21,16 @@ ask to run `/implement-whole-plan`.
 - `docs/agent_roles_and_routing.md`
 - `docs/multi-agent-architecture.md`
 
+Seed bundle paths remain under `configs/discovery/seeds/`; phases must not
+expose hidden promotion seed IDs in candidate-visible or agent-visible context.
+
 ## Phase 0 - Mutation Surface Authority
 
 **Goal:** Stop hard-rejecting legal candidate-local mutation surfaces because of
 free-text `description` prose while keeping forbidden-owner and MDP-semantic
 checks fail-closed on structured `owner` and `surface_key`.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -98,7 +100,7 @@ uv run python -m ruff check src/inventory_lab/discovery/constants.py tests/regre
 source/config/docs drift is agent-repairable while governance-critical leaks and
 environment blockers remain fail-closed.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -177,7 +179,7 @@ parsing, skills, and tests; strengthen API/config probes for workflow semantics
 previously enforced through README; and route maintainer-only planning metadata
 drift to repair without hard-blocking the workflow.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -303,7 +305,7 @@ uv run python -m ruff check src/inventory_lab/discovery/contract_check.py src/in
 **Goal:** Align the repair loop with review/closeout formatting gates so format
 drift is detected and self-healed in-loop instead of blocking later validation.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -365,7 +367,7 @@ uv run python -m pytest tests/regression/test_agent_governance_docs.py -q
 formatting by making the durable JSON repair report authoritative and resolving
 the `RERUN_RESULT` scope contradiction.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -446,7 +448,7 @@ uv run python -m ruff check scripts/check_discovery_docs.py tests/regression/tes
 precision exception so repair workers do not self-block on allowed
 contract-precision fixes.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 

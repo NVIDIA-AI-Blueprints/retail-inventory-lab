@@ -43,6 +43,12 @@ import typer
 from rich.console import Console
 from rich.logging import RichHandler
 
+from inventory_lab.discovery.workflow import (
+    DEFAULT_CONTRACT_CHECK_OUTPUT,
+    DEFAULT_DISCOVERY_RUN_DIR,
+    DEFAULT_WINNER_SEARCH_DIR,
+)
+
 app = typer.Typer(
     name="inventory-lab",
     help="GPU-native tensorized simulator for multi-echelon inventory control.",
@@ -1542,10 +1548,8 @@ def discover_final_report(
 @app.command("discover-workflow-once")
 def discover_workflow_once(
     discovery_yaml: DiscoveryArg,
-    output: WorkflowOutputOpt = Path("artifacts/discovery/ts1_run"),
-    contract_check_output: WorkflowContractCheckOutputOpt = Path(
-        "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
-    ),
+    output: WorkflowOutputOpt = DEFAULT_DISCOVERY_RUN_DIR,
+    contract_check_output: WorkflowContractCheckOutputOpt = DEFAULT_CONTRACT_CHECK_OUTPUT,
     max_candidates: WorkflowMaxCandidatesOpt = None,
     max_workers: WorkflowMaxWorkersOpt = 1,
     idea_id: WorkflowIdeaIdOpt = None,
@@ -1594,10 +1598,8 @@ def discover_workflow_once(
 @app.command("discover-until-winner")
 def discover_until_winner(
     discovery_yaml: DiscoveryArg,
-    output_root: WorkflowOutputRootOpt = Path("artifacts/discovery/winner_search"),
-    contract_check_output: WorkflowContractCheckOutputOpt = Path(
-        "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
-    ),
+    output_root: WorkflowOutputRootOpt = DEFAULT_WINNER_SEARCH_DIR,
+    contract_check_output: WorkflowContractCheckOutputOpt = DEFAULT_CONTRACT_CHECK_OUTPUT,
     max_attempts: WorkflowMaxAttemptsOpt = None,
     max_candidates: WorkflowMaxCandidatesOpt = None,
     max_workers: WorkflowMaxWorkersOpt = 1,

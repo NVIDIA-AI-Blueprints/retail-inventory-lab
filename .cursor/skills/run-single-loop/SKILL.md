@@ -78,7 +78,7 @@ false hangs:
    memory. Each record holds: command, attempt number, exit code, artifact
    success audit, redacted stdout/stderr tails, a `failure_signature` (see
    Stagnation Guard), durable repair report path, repair summaries (root cause,
-   files changed, rerun result), validation commands, and blockers. Do not
+   files changed, targeted reproduction result), validation commands, and blockers. Do not
    persist `.env` contents, credentials, hidden seed/stress IDs, repo-local skill
    bodies, or generated artifact dumps. On (re)start, if a journal from this same
    resolved command already exists, load it and continue the loop from its
@@ -215,6 +215,10 @@ Before any long validation, write an initial durable repair report JSON to
 `CommandFailureContext.repair_report_path` with root-cause hypothesis, files you
 expect to touch, targeted validation plan, heartbeat timestamp, and status. Keep
 that report current if validation runs long or the worker approaches a deadline.
+The durable repair report JSON is the authoritative parse source for
+`ROOT_CAUSE`, `FILES_CHANGED`, `VALIDATION_COMMANDS`,
+`TARGETED_REPRODUCTION_RESULT`, and partial-validation status. The chat-text
+machine-readable block is advisory for transcript readability.
 
 CommandFailureContext:
 [INSERT STRUCTURED CONTEXT]
@@ -224,7 +228,7 @@ ROOT_CAUSE:
 FILES_CHANGED:
 REGRESSION:
 VALIDATION_COMMANDS:
-RERUN_RESULT:
+TARGETED_REPRODUCTION_RESULT:
 PARTIALLY_VALIDATED:
 STALE_GENERATED_ARTIFACT:
 ENVIRONMENT_BLOCKED:
@@ -241,7 +245,10 @@ BLOCKERS:
 After the repair sub-agent returns:
 
 1. Run `git status --short`, `git diff --name-only`, `git diff --stat`, and
-   `git diff --check`.
+   `git diff --check`. When the failure class, changed files, or worker
+   validation includes formatting or repo-gate drift, also run
+   `uv run python -m ruff format --check src/ tests/`; format-check failures
+   are in-loop repairable repo-gate failures, not closeout-only blockers.
 2. Confirm the changed files match the reported `FILES_CHANGED` and are tied to
    the failing command's root cause.
 3. Confirm no protected initial dirty file was modified unless the repair
@@ -258,12 +265,18 @@ After the repair sub-agent returns:
    discovery artifact path, the repair changed the source producer or validator,
    and the clean retry will regenerate the artifact.
 6. Require the durable repair report at
-   `artifacts/run_single_loop/repair_attempt_<attempt>.json`. It must include a
-   pre-validation heartbeat plus final root cause, files changed, validation,
-   rerun/probe result, boundary-preservation notes, and whether any validation
-   was partial. If the report or final machine-readable block lacks
-   `ROOT_CAUSE`, `FILES_CHANGED`, `VALIDATION_COMMANDS`, or `RERUN_RESULT`, treat
-   it as incomplete and write `blockers.md`.
+   `artifacts/run_single_loop/repair_attempt_<attempt>.json`. Parse the durable
+   JSON repair report first and treat it as authoritative for `ROOT_CAUSE`,
+   `FILES_CHANGED`, `VALIDATION_COMMANDS`, `TARGETED_REPRODUCTION_RESULT`, and
+   partial-validation status. It must include a pre-validation heartbeat plus
+   final root cause, files changed, validation, targeted reproduction or probe
+   result, boundary-preservation notes, and whether any validation was partial.
+   Treat the chat-text machine-readable block as advisory output only. If the
+   advisory block is missing, malformed, or uses a misnamed field, allow one
+   bounded recovery or re-emit request and then continue from the durable JSON
+   values when the JSON report is valid. If the JSON report is absent,
+   malformed, or still lacks an authoritative field after one bounded JSON parse
+   recovery attempt, treat the repair as incomplete and write `blockers.md`.
 
 When accepted, clean generated artifacts from the configured workflow output
 directory only. The default `discover-workflow-once --no-resume` retry performs

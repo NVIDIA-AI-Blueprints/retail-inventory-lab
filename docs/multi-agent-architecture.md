@@ -9,14 +9,15 @@ promotion evidence.
 
 Normative agent policy, model routing, and fail-closed rules live in
 `docs/agent_roles_and_routing.md` and `docs/agent_governance.md`. The runnable
-discovery command sequence lives in `README.md` under "Discovery Workflow".
-`PLAN.md` tracks development status.
+discovery command sequence is owned by `discover-workflow-once` and the
+workflow constants in `src/inventory_lab/discovery/workflow.py`; `README.md`
+may show informal operator examples. `PLAN.md` tracks development status.
 
 Repo anchors:
 
-- `README.md` "Discovery Workflow" is the operator-facing runnable command
-  sequence and is consumed by
-  `.cursor/skills/run-single-loop/SKILL.md`.
+- `src/inventory_lab/discovery/workflow.py` owns the runnable workflow sequence
+  and canonical contract-preflight output path consumed by CLI and repair
+  workflows.
 - `docs/agent_roles_and_routing.md` is the canonical roster of runtime
   discovery agents.
 - `docs/algorithmic-discovery/discovery-subsystem.md` is the canonical
@@ -142,7 +143,7 @@ aggregate summaries; raw hidden-seed traces never enter agent inputs.
 
 This section maps each discovery CLI command to the production workflow and
 agents it invokes. The runnable command order itself is the fenced bash block in
-`README.md`; this section explains what runs inside each command.
+`discover-workflow-once`; this section explains what runs inside each command.
 
 ### Discovery Smoke Tier
 

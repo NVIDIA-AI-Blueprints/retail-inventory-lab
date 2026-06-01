@@ -33,11 +33,11 @@ The expected shape is:
 ```yaml
 workflow_run_id: <optional parent workflow id>
 workflow_journal: <optional parent journal path>
-readme_block_hash: <optional parent README block hash>
+workflow_plan_hash: <optional parent workflow plan hash>
 step_index: <optional 1-based parent step index>
 step_count: <optional parent step count>
 command: <exact command as executed>
-original_readme_step: <optional original logical README command>
+original_workflow_step: <optional original logical workflow command>
 adapted_command: <optional adapted command>
 cwd: <working directory>
 exit_code: <integer>
@@ -160,7 +160,7 @@ root cause requires it; explain any such edit in the final report.
 When `workflow_run_id` or `validation_budget` is present, this skill is running
 as a delegated repair worker for a long-running parent workflow:
 
-- Do not parse README, run the full discovery workflow, wipe `run_dir`, update
+- Do not parse operator docs, run the full discovery workflow, wipe `run_dir`, update
   the parent journal, launch other sub-agents, commit, push, stash, reset,
   checkout, or create a PR.
 - Treat the supplied `CommandFailureContext` and optional `command_log_path` as
@@ -206,6 +206,11 @@ as a delegated repair worker for a long-running parent workflow:
   targeted validation plan, heartbeat timestamp, status, and any deadline or
   partial-validation risk. Update the same report after edits and after
   validation so the parent can recover if the worker final message is lost.
+  The durable repair report JSON is the authoritative machine-parseable contract
+  for `ROOT_CAUSE`, `FILES_CHANGED`, `VALIDATION_COMMANDS`,
+  `TARGETED_REPRODUCTION_RESULT`, and partial-validation status. The final
+  chat-text machine-readable block is advisory; keep it aligned with the JSON
+  report for operator readability, but do not make it the only durable source.
 - Return the structured report schema in Step 8 exactly so the parent can gate,
   journal, and restart without reading this worker's full transcript.
 
@@ -442,6 +447,7 @@ Step 5:
 ```
 uv run python -m pytest --collect-only -q
 uv run python -m ruff check src/ tests/
+uv run python -m ruff format --check src/ tests/
 ```
 
 Plus targeted tests for whatever surface the fix touched (discovery,
@@ -449,7 +455,7 @@ simulator, graph/config, training, GPU smoke, docs hygiene). Do not stack the
 full regression suite unless diagnostics require it.
 
 When `validation_budget: parent_workflow_single_failure` is present, do not run
-the full README sequence or full parent `discover-workflow-once` loop. The
+the full discovery workflow or full parent `discover-workflow-once` loop. The
 parent will restart from a clean run directory after accepting the repair. Your
 local verification is:
 
@@ -460,9 +466,10 @@ local verification is:
 2. The regression or deterministic probe that proves the repaired producer,
    validator, or contract. Validator precision fixes must include both an
    allowed-case regression and a nearby forbidden-case regression.
-3. `uv run python -m pytest --collect-only -q` and
-   `uv run python -m ruff check src/ tests/` when feasible, plus narrower
-   targeted gates for touched surfaces.
+3. `uv run python -m pytest --collect-only -q`,
+   `uv run python -m ruff check src/ tests/`, and
+   `uv run python -m ruff format --check src/ tests/` when feasible, plus
+   narrower targeted gates for touched surfaces.
 
 Update `repair_report_path` before starting any validation that may outlive a
 normal interaction deadline. Include a heartbeat timestamp, command currently
@@ -497,7 +504,7 @@ Print to the user:
 - Failing command, exit code, and one-line symptom.
 - Root cause and the contract it violated.
 - Files changed (paths only, no diffs unless asked).
-- Verification: rerun result and regression test name(s).
+- Verification: targeted reproduction result and regression test name(s).
 - Any deferred follow-ups, blast-radius concerns, or risks (e.g. "this fix
   exposes a related bug in module X; recommend a follow-up").
 - Whether anything was left as `PARTIALLY VALIDATED` and what evidence is
@@ -511,7 +518,7 @@ ROOT_CAUSE: <one line, or ENVIRONMENT_BLOCKED if no code defect was found>
 FILES_CHANGED: <paths only, comma-separated, or none>
 REGRESSION: <test/probe added or updated, or none with reason>
 VALIDATION_COMMANDS: <commands run and exit codes>
-RERUN_RESULT: <targeted reproduction/probe exit code and short outcome; parent owns full workflow rerun>
+TARGETED_REPRODUCTION_RESULT: <targeted reproduction/probe exit code and short outcome; parent owns the full clean `discover-workflow-once` rerun>
 PARTIALLY_VALIDATED: yes|no
 STALE_GENERATED_ARTIFACT: yes|no; <paths and explanation when yes>
 ENVIRONMENT_BLOCKED: yes|no; <blocker when yes>

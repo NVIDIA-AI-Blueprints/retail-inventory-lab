@@ -3834,6 +3834,19 @@ def build_nn_study_progress(
     )
 
 
+def nn_study_progress_artifact_contract() -> dict[str, str]:
+    """Public probe for the configured-NN progress artifact contract."""
+
+    return {
+        "model": "NNStudyProgress",
+        "target_field": "target_nn_candidates",
+        "completed_field": "completed_count",
+        "target_satisfied_field": "target_satisfied",
+        "target_satisfied_rule": "completed_count >= target_nn_candidates",
+        "candidate_completed_status": "completed",
+    }
+
+
 def _nn_candidate_artifact_evidence(
     node: RunnerNode,
     *,
@@ -5041,6 +5054,7 @@ __all__ = [
     "build_experiment_tree_from_runner",
     "build_nn_study_progress",
     "build_prompt_context",
+    "nn_study_progress_artifact_contract",
     "record_evaluation_result",
     "record_ts2_pass_through_experiment_tree",
     "run_discovery_runner",

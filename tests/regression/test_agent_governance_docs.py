@@ -1,6 +1,4 @@
-import re
 import runpy
-import shlex
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -14,7 +12,9 @@ TARGETED_WORKFLOW_VALIDATION_COMMAND = (
     "tests/regression/test_discovery_candidate_harness.py::"
     "test_deep_agents_neural_candidate_reaches_runtime_hot_path_gate -q"
 )
+FORMAT_CHECK_COMMAND = "uv run python -m ruff format --check src/ tests/"
 REPAIR_ATTEMPT_REPORT_TOKEN = "artifacts/run_single_loop/repair_attempt_<n>.json"
+TARGETED_REPRODUCTION_RESULT = "TARGETED_REPRODUCTION_RESULT"
 
 
 def _skill(name: str) -> Path:
@@ -45,57 +45,6 @@ def _doc_check_targeted_workflow_validation_command() -> str:
 
 def _line_count(path: Path) -> int:
     return len(_text(path).splitlines())
-
-
-def _runnable_discovery_section() -> str:
-    return (
-        _text(README)
-        .split("### Runnable discovery workflow", maxsplit=1)[1]
-        .split(
-            "### Trainable checkpoint tier",
-            maxsplit=1,
-        )[0]
-    )
-
-
-def _automated_repair_block() -> str:
-    section = _runnable_discovery_section()
-    block_start = section.index("```bash") + len("```bash")
-    block_end = section.index("```", block_start)
-    return section[block_start:block_end].strip()
-
-
-def _logical_bash_commands(block: str) -> list[str]:
-    commands: list[str] = []
-    current: list[str] = []
-
-    for raw_line in block.splitlines():
-        line = raw_line.rstrip()
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if stripped.endswith("\\"):
-            current.append(stripped[:-1].strip())
-            continue
-        current.append(stripped)
-        commands.append(" ".join(current))
-        current = []
-
-    assert not current, "automated repair block ended during a line continuation"
-    return commands
-
-
-def _shell_tokens(command: str) -> list[str]:
-    lexer = shlex.shlex(command, posix=True, punctuation_chars="|&;()<>")
-    lexer.whitespace_split = True
-    return list(lexer)
-
-
-def _allowed_assignment(command: str) -> re.Match[str] | None:
-    return re.fullmatch(
-        r"(DISCOVERY_TASK_PACKET|DISCOVERY_FINALIST_CANDIDATE_REF|DISCOVERY_CANDIDATE_NODE_ID)=\$\((.+)\)",
-        command,
-    )
 
 
 def test_root_agent_files_are_short_stubs() -> None:
@@ -149,7 +98,6 @@ def test_deep_agents_migration_guardrails_reject_stale_authority_wording() -> No
     expected = {
         "docs/agent_governance.md": "planned agent runtime",
         "docs/agent_roles_and_routing.md": "agent workflows may use a retired runtime",
-        "README.md": "used by the planned candidate harness",
     }
 
     for relative, token in expected.items():
@@ -191,58 +139,6 @@ def test_repo_skills_reference_canonical_governance() -> None:
         assert "CLAUDE.md" not in content
         assert "AGENTS.md" not in content
         assert "docs/agent_governance.md" in content
-
-
-def test_readme_runnable_discovery_commands_avoid_placeholders() -> None:
-    block = _automated_repair_block()
-
-    assert "path/to/candidate.py" not in block
-    assert "task_packet_id" not in block
-    assert "candidate_node_id" not in block
-    assert "checkpoint_backed_candidate_ref" not in block
-    assert "<candidate_id>" not in block
-    assert "$(ls" not in _text(README)
-    assert "| head" not in _text(README)
-    assert "discover-workflow-once" in block
-    assert "discover-until-winner" in block
-    assert "configs/discovery/baseline.yaml" in block
-    assert PREFLIGHT_REPORT_PATH in _text(README)
-    assert "DISCOVERY_TASK_PACKET" not in block
-    assert "DISCOVERY_FINALIST_CANDIDATE_REF" not in block
-    assert "DISCOVERY_CANDIDATE_NODE_ID" not in block
-    assert "--max-candidates 100" not in block
-    assert "--max-candidates 101" not in block
-
-
-def test_readme_contract_preflight_precedes_candidate_and_evaluator_work() -> None:
-    commands = _logical_bash_commands(_automated_repair_block())
-    assert any("uv run inventory-lab discover-workflow-once" in command for command in commands)
-    assert any("uv run inventory-lab discover-until-winner" in command for command in commands)
-    readme = _text(README)
-    assert PREFLIGHT_REPORT_PATH in readme
-    assert "before any candidate generation or evaluator work" in readme
-
-
-def test_readme_automated_repair_block_is_shell_safe() -> None:
-    commands = _logical_bash_commands(_automated_repair_block())
-    joined = "\n".join(commands)
-    assignment_commands = {
-        command.split("=", maxsplit=1)[0]
-        for command in commands
-        if _allowed_assignment(command) is not None
-    }
-
-    assert "discover-workflow-once" in joined
-    assert "discover-until-winner" in joined
-    assert assignment_commands == set()
-
-    forbidden_tokens = {"|", "||", "&&", ";", "<", ">", ">>"}
-    for command in commands:
-        assignment = _allowed_assignment(command)
-        if "$(" in command:
-            assert assignment is not None, command
-        tokens = _shell_tokens(command if assignment is None else assignment.group(2))
-        assert not (forbidden_tokens & set(tokens)), command
 
 
 def test_discovery_workflow_docs_define_revised_10_nn_success_contract() -> None:
@@ -288,17 +184,16 @@ def test_discovery_workflow_docs_define_revised_10_nn_success_contract() -> None
 
 
 def test_discovery_contract_check_preflight_docs_are_consistent() -> None:
-    readme = _text(README)
     operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
     subsystem = _text(REPO_ROOT / "docs" / "algorithmic-discovery" / "discovery-subsystem.md")
 
-    for text in (readme, operations, subsystem):
+    for text in (operations, subsystem):
         assert "discover-contract-check" in text
         assert "offline" in text
         assert "diagnostic" in text
         assert "does not replace" in text
 
-    for text in (readme, operations, subsystem):
+    for text in (operations, subsystem):
         assert "--run-dir" in text
         assert "--output" in text
         assert "Exit" in text or "exit" in text
@@ -311,12 +206,11 @@ def test_discovery_contract_check_preflight_docs_are_consistent() -> None:
 
     assert "Default behavior is offline and cheap" in subsystem
     assert "stays static and offline" in operations
-    assert "offline check of README workflow parsing" in readme
-    assert "--format human|json" in readme
     assert "--format human|json" in operations
-    assert PREFLIGHT_REPORT_PATH in readme
     assert PREFLIGHT_REPORT_PATH in operations
     assert PREFLIGHT_REPORT_PATH in subsystem
+    assert "workflow_success_contract" in subsystem
+    assert "nn_study_progress_artifact_contract" in subsystem
     assert "Passing preflight example" in operations
     assert "Warning preflight example" in operations
     assert "Hard-error preflight example" in operations
@@ -352,8 +246,8 @@ def test_discovery_contract_diagnostic_schema_and_owner_map_are_documented() -> 
     assert "separate from `classification_impact`" in subsystem
 
     for surface in (
-        "README runnable workflow command parsing",
         "Discovery config target and configured NN count",
+        "Workflow success and preflight output path",
         "Prompt and task-packet expected outputs",
         "Runtime-neutral candidate workspace outputs",
         "TS2 pass-through artifacts",
@@ -370,7 +264,7 @@ def test_discovery_contract_diagnostic_schema_and_owner_map_are_documented() -> 
     assert "credentials" in subsystem
 
 
-def test_phase6_operator_runbook_documents_targeted_workflow_validation() -> None:
+def test_operator_runbook_documents_targeted_workflow_validation() -> None:
     readme = _text(README)
     operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
     subsystem = _text(REPO_ROOT / "docs" / "algorithmic-discovery" / "discovery-subsystem.md")
@@ -432,6 +326,66 @@ def test_discovery_repair_skills_share_structured_failure_context_contract() -> 
     assert "GIT_ACTIONS: none" in fix_skill
 
 
+def test_discovery_repair_worker_repo_gates_include_format_check() -> None:
+    run_skill = _text(WORKFLOW_SKILLS["run-single-loop"])
+    fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
+
+    for command in (
+        "uv run python -m pytest --collect-only -q",
+        "uv run python -m ruff check src/ tests/",
+        FORMAT_CHECK_COMMAND,
+    ):
+        assert command in fix_skill
+
+    assert FORMAT_CHECK_COMMAND in run_skill
+    assert "format-check failures\n   are in-loop repairable repo-gate failures" in run_skill
+
+
+def test_repair_report_json_first_contract_is_documented() -> None:
+    run_skill = _text(WORKFLOW_SKILLS["run-single-loop"])
+    fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
+    operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
+    doc_check_namespace = runpy.run_path(str(REPO_ROOT / "scripts" / "check_discovery_docs.py"))
+    normalized_run_skill = " ".join(run_skill.split())
+    normalized_fix_skill = " ".join(fix_skill.split())
+    normalized_operations = " ".join(operations.split())
+
+    assert doc_check_namespace["TARGETED_REPRODUCTION_RESULT_TOKEN"] == (
+        TARGETED_REPRODUCTION_RESULT
+    )
+
+    assert "Parse the durable JSON repair report first" in normalized_run_skill
+    assert "authoritative for `ROOT_CAUSE`, `FILES_CHANGED`" in normalized_run_skill
+    assert "chat-text machine-readable block as advisory output only" in normalized_run_skill
+    assert "allow one bounded recovery or re-emit request" in normalized_run_skill
+
+    assert "durable repair report JSON is the authoritative" in normalized_fix_skill
+    assert "chat-text machine-readable block is advisory" in normalized_fix_skill
+
+    assert "durable JSON repair report is the authoritative" in normalized_operations
+    assert "chat-text machine-readable block is advisory" in normalized_operations
+    assert "one bounded recovery request" in normalized_operations
+
+
+def test_repair_worker_reports_targeted_reproduction_not_full_parent_rerun() -> None:
+    run_skill = _text(WORKFLOW_SKILLS["run-single-loop"])
+    fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
+    operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
+    normalized_run_skill = " ".join(run_skill.split())
+    normalized_fix_skill = " ".join(fix_skill.split())
+    normalized_operations = " ".join(operations.split())
+
+    for content in (run_skill, fix_skill, operations):
+        assert TARGETED_REPRODUCTION_RESULT in content
+        assert "RERUN_RESULT" not in content
+
+    assert "run a targeted reproduction" in normalized_fix_skill.lower()
+    assert "do not run the full discovery workflow or full parent" in normalized_fix_skill
+    assert "parent owns the full clean `discover-workflow-once` rerun" in (normalized_fix_skill)
+    assert "parent owns the full clean `discover-workflow-once` rerun" in (normalized_run_skill)
+    assert "The parent owns the full clean workflow rerun" in normalized_operations
+
+
 def test_discovery_repair_context_exposes_redacted_phase4_evidence() -> None:
     fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
     operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
@@ -481,7 +435,7 @@ def test_discovery_repair_skills_have_long_running_journal_contract() -> None:
     assert "parent owns the clean `discover-workflow-once` rerun" in normalized_fix_skill
 
 
-def test_phase6_repair_workflow_contract_is_artifact_backed() -> None:
+def test_repair_workflow_contract_is_artifact_backed() -> None:
     run_skill = _text(WORKFLOW_SKILLS["run-single-loop"])
     fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
     readme = _text(README)
@@ -507,17 +461,18 @@ def test_phase6_repair_workflow_contract_is_artifact_backed() -> None:
     assert "The parent owns the full clean workflow" in operations
 
     assert "targeted reproduction" in fix_skill
-    assert "do not run the full README sequence or full parent" in normalized_fix_skill
+    assert "do not run the full discovery workflow or full parent" in normalized_fix_skill
 
 
-def test_phase6_validator_precision_fix_gate_is_narrow() -> None:
+def test_validator_precision_fix_gate_is_narrow() -> None:
+    governance = _text(GOVERNANCE_DOC)
     run_skill = _text(WORKFLOW_SKILLS["run-single-loop"])
     fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
     readme = _text(README)
     operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
     subsystem = _text(REPO_ROOT / "docs" / "algorithmic-discovery" / "discovery-subsystem.md")
 
-    for text in (run_skill, fix_skill, readme, operations, subsystem):
+    for text in (governance, run_skill, fix_skill, readme, operations, subsystem):
         normalized = " ".join(text.split())
         assert "validator precision" in normalized
         assert "owning contract" in normalized
@@ -525,6 +480,9 @@ def test_phase6_validator_precision_fix_gate_is_narrow() -> None:
         assert "allowed-case regression" in normalized
         assert "nearby forbidden-case regression" in normalized
 
+    assert "widen allowlists" in governance
+    assert "broadly weaken validators" in governance
+    assert "patch generated artifacts in place" in governance
     assert "broadly weaken\n   validators" in run_skill
     assert "broad validator\nweakening" in fix_skill
 

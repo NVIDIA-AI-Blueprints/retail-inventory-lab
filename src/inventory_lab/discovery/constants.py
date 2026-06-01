@@ -524,6 +524,7 @@ def _surface_mentions_forbidden_owner(surface: object) -> bool:
 
 
 def _structured_surface_mentions_forbidden_owner(surface: Mapping[str, object]) -> bool:
+    """Return whether structured owner/surface_key targets protected semantics."""
     key_text = f"{surface['owner']} {surface['surface_key']}"
     key_tokens = tuple(
         token
@@ -531,23 +532,18 @@ def _structured_surface_mentions_forbidden_owner(surface: Mapping[str, object]) 
         if token not in CANDIDATE_LOCAL_MUTATION_SURFACE_OWNERS
     )
     key_words = _mutation_surface_words_from_tokens(key_tokens)
-    description_words = _mutation_surface_text_words(str(surface["description"]))
-    combined_words = (*key_words, *description_words)
     for forbidden in FORBIDDEN_MUTATION_SURFACES:
         normalized = forbidden.lower()
         forbidden_words = _mutation_surface_text_words(forbidden)
         if normalized in key_tokens:
             return True
-        if len(forbidden_words) > 1 and (
-            _contains_word_sequence(key_words, forbidden_words)
-            or _contains_word_sequence(description_words, forbidden_words)
-        ):
+        if len(forbidden_words) > 1 and _contains_word_sequence(key_words, forbidden_words):
             return True
     for root in FORBIDDEN_MUTATION_SURFACE_BROAD_WORD_ROOTS:
-        if root in key_words or root in description_words:
+        if root in key_words:
             return True
     for root, context_words in FORBIDDEN_MUTATION_SURFACE_COMPOUND_CONTEXT.items():
-        if root in combined_words and any(word in combined_words for word in context_words):
+        if root in key_words and any(word in key_words for word in context_words):
             return True
     return any(token in key_tokens for token in ("simulator", "evaluator", "baseline", "source"))
 
@@ -574,7 +570,7 @@ def _mutation_surface_search_text(surface: object) -> str:
     entry = _maybe_structured_surface_entry(surface)
     if entry is None:
         return str(surface)
-    return " ".join(str(entry[field]) for field in ("owner", "surface_key", "description"))
+    return " ".join(str(entry[field]) for field in ("owner", "surface_key"))
 
 
 def _surface_requests_mdp_semantic_change(surface: object) -> bool:

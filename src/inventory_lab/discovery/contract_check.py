@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import inspect
 import json
 import re
-import shlex
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -93,6 +93,7 @@ from .models import (
     DiscoveryContextPack,
     RuntimeHotPathContract,
     Ts1NeuralImplementationContract,
+    _default_repair_action,
     contract_diagnostic,
     redact_contract_diagnostic,
     redact_contract_diagnostic_text,
@@ -110,13 +111,6 @@ from .prompts import (
 from .reproducibility import gate_action_shape, gate_kind, gate_target
 from .seed_visibility import find_seed_id_leaks
 
-_README_WORKFLOW_HEADING = "### Runnable discovery workflow"
-_README_WORKFLOW_END_HEADING = "### Trainable checkpoint tier"
-_ALLOWED_ASSIGNMENT_RE = re.compile(
-    r"(?P<name>DISCOVERY_TASK_PACKET|DISCOVERY_FINALIST_CANDIDATE_REF|"
-    r"DISCOVERY_CANDIDATE_NODE_ID)=\$\((?P<body>.+)\)"
-)
-_FORBIDDEN_SHELL_TOKENS = {"|", "||", "&&", ";", "<", ">", ">>"}
 _DISCOVERY_CONFIG_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryConfig"
 _DISCOVERY_TARGET_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryTargetConfig"
 _DISCOVERY_WORKFLOW_CONTRACT = "src/inventory_lab/config/discovery.py DiscoveryWorkflowConfig"
@@ -167,7 +161,8 @@ _TS1_NEURAL_IMPLEMENTATION_CONTRACT = (
 )
 _TS2_PASS_THROUGH_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} TS2_PASS_THROUGH_*"
 _FINAL_REPORT_CONTRACT = f"{_DISCOVERY_CONSTANTS_PATH} FINAL_REPORT_*"
-_REPAIR_SKILL_CONTRACT = ".cursor/skills/run-single-loop/SKILL.md"
+_NN_STUDY_PROGRESS_CONTRACT = "src/inventory_lab/discovery/runner.py NNStudyProgress"
+_WORKFLOW_CONTRACT = "src/inventory_lab/discovery/workflow.py workflow_success_contract"
 _RUN_DIR_OPTION_CONTRACT = (
     "docs/algorithmic-discovery/discovery-subsystem.md Contract Diagnostic Preflight"
 )
@@ -239,7 +234,7 @@ _MAINTAINER_METADATA_SURFACE = _PlanningArtifactSurface(
     owner="Maintainer-only planning metadata",
     consumer="contract preflight and operator repair routing",
     repair_action="delegate_repair",
-    source_shape_is_hard_error=True,
+    source_shape_is_hard_error=False,
 )
 _TASK_PACKET_SURFACE = _PlanningArtifactSurface(
     key="task_packet_contract",
@@ -251,27 +246,14 @@ _TASK_PACKET_SURFACE = _PlanningArtifactSurface(
     source_shape_is_hard_error=True,
 )
 
-_REQUIRED_README_COMMANDS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
-    (
-        "README_WORKFLOW_ONCE_MISSING",
-        "discover-workflow-once command",
-        ("uv run inventory-lab discover-workflow-once", "configs/discovery/baseline.yaml"),
-    ),
-    (
-        "README_WORKFLOW_UNTIL_WINNER_MISSING",
-        "discover-until-winner command",
-        ("uv run inventory-lab discover-until-winner", "configs/discovery/baseline.yaml"),
-    ),
-)
-
 
 def run_discovery_contract_check(
     discovery_config_path: Path,
     *,
     run_dir: Path | None = None,
     repo_root: Path | None = None,
-    readme_path: Path | None = None,
     cli_path: Path | None = None,
+    workflow_path: Path | None = None,
     runner_path: Path | None = None,
     analysis_path: Path | None = None,
 ) -> ContractCheckReport:
@@ -309,12 +291,9 @@ def run_discovery_contract_check(
         )
         _check_ts2_gate_contract(discovery_config, diagnostics=diagnostics)
 
-    _check_readme_workflow(
-        readme_path or root / "README.md",
-        diagnostics=diagnostics,
-    )
     _check_static_source_contracts(
         cli_path=cli_path or root / "src" / "inventory_lab" / "cli.py",
+        workflow_path=workflow_path or root / "src" / "inventory_lab" / "discovery" / "workflow.py",
         runner_path=runner_path or root / "src" / "inventory_lab" / "discovery" / "runner.py",
         analysis_path=analysis_path or root / "src" / "inventory_lab" / "discovery" / "analysis.py",
         diagnostics=diagnostics,
@@ -536,9 +515,7 @@ def _check_raw_discovery_config(
     diagnostics: list[ContractCheckDiagnostic],
 ) -> None:
     workflow = raw.get("workflow")
-    if workflow is None or (
-        isinstance(workflow, dict) and "target_nn_candidates" not in workflow
-    ):
+    if workflow is None or (isinstance(workflow, dict) and "target_nn_candidates" not in workflow):
         return
     target_nn_candidates = (
         workflow.get("target_nn_candidates") if isinstance(workflow, dict) else None
@@ -710,6 +687,7 @@ def _check_raw_runtime_hot_path_budget(
                 owning_contract=_RUNTIME_HOT_PATH_CONTRACT,
                 path_or_command=_safe_path(config_path),
                 hint="Restore the runtime_gpu_hot_path gate before rendering candidate contracts.",
+                impact="blocked_artifact_contract",
             )
         )
         return
@@ -980,6 +958,7 @@ def _check_validated_ts1_neural_implementation_contract(
                     "Do not expose repo-local skill paths or file bodies to candidate "
                     "implementation agents."
                 ),
+                impact="blocked_artifact_contract",
             )
         )
 
@@ -1015,6 +994,7 @@ def _check_candidate_workspace_task_packet_contract(
                 owning_contract=_CANDIDATE_REQUIRED_OUTPUTS_CONTRACT,
                 path_or_command=_CANDIDATE_WORKSPACE_PATH,
                 hint="Keep candidate workspace output keys aligned with the harness manifest.",
+                impact="blocked_artifact_contract",
             )
         )
     if required_outputs != expected_required_outputs:
@@ -1032,6 +1012,7 @@ def _check_candidate_workspace_task_packet_contract(
                     "Restore the canonical candidate workspace output names before "
                     "launching the candidate harness."
                 ),
+                impact="blocked_artifact_contract",
             )
         )
     for output_path in required_outputs.values():
@@ -1047,6 +1028,7 @@ def _check_candidate_workspace_task_packet_contract(
                     owning_contract=_CANDIDATE_ALLOWED_OUTPUTS_CONTRACT,
                     path_or_command=output_path,
                     hint="Every required candidate workspace output must be allowlisted.",
+                    impact="blocked_artifact_contract",
                 )
             )
     if CANDIDATE_NOTES_PATH not in allowed_outputs:
@@ -1082,6 +1064,7 @@ def _check_candidate_workspace_task_packet_contract(
                     "Make task-packet candidate_file match the candidate "
                     "workspace-root candidate module path."
                 ),
+                impact="blocked_artifact_contract",
             )
         )
     if expected_outputs.get("candidate_metadata_file") != required_outputs.get(
@@ -1101,6 +1084,7 @@ def _check_candidate_workspace_task_packet_contract(
                     "Make task-packet candidate_metadata_file match the canonical "
                     "workspace metadata path."
                 ),
+                impact="blocked_artifact_contract",
             )
         )
     if expected_outputs.get("accepted_artifact_output_dir") != artifact_dir:
@@ -1117,6 +1101,7 @@ def _check_candidate_workspace_task_packet_contract(
                 hint=(
                     "Keep accepted artifact output directories under candidates/<task_packet_id>."
                 ),
+                impact="blocked_artifact_contract",
             )
         )
     required_metadata_fields = expected_outputs.get("required_metadata_fields")
@@ -1138,6 +1123,7 @@ def _check_candidate_workspace_task_packet_contract(
                 hint="Restore required task-packet metadata fields: "
                 + ", ".join(missing_metadata)
                 + ".",
+                impact="blocked_artifact_contract",
             )
         )
 
@@ -1281,6 +1267,7 @@ def _check_ts2_gate_contract(
                 owning_contract=_TS2_PASS_THROUGH_CONTRACT,
                 path_or_command=TS2_PASS_THROUGH_GATE_NAME,
                 hint=(f"Restore the {TS2_PASS_THROUGH_GATE_NAME} gate before TS2 pass-through."),
+                impact="blocked_artifact_contract",
             )
         )
         return
@@ -1335,6 +1322,7 @@ def _check_ts2_gate_contract(
                 owning_contract=_TS2_PASS_THROUGH_CONTRACT,
                 path_or_command=expected_manifest_path,
                 hint="Keep TS2 manifest path helpers aligned with the shared artifact names.",
+                impact="blocked_artifact_contract",
             )
         )
     if "/" in TS2_PASS_THROUGH_RESOLUTION_PATH or "/" in TS2_PASS_THROUGH_RESULT_PATH:
@@ -1349,205 +1337,22 @@ def _check_ts2_gate_contract(
                 owning_contract=_TS2_PASS_THROUGH_CONTRACT,
                 path_or_command=_DISCOVERY_CONSTANTS_PATH,
                 hint="Keep TS2 pass-through artifact filenames workspace-local.",
+                impact="blocked_artifact_contract",
             )
         )
-
-
-def _check_readme_workflow(
-    readme_path: Path,
-    *,
-    diagnostics: list[ContractCheckDiagnostic],
-) -> None:
-    try:
-        readme = readme_path.read_text(encoding="utf-8")
-    except OSError as exc:
-        diagnostics.append(
-            _diagnostic(
-                code="README_UNREADABLE",
-                severity="error",
-                field="README.md",
-                producer=_safe_path(readme_path),
-                consumer=_REPAIR_SKILL_CONTRACT,
-                owner="README workflow",
-                owning_contract="README.md ### Runnable discovery workflow",
-                path_or_command=_safe_path(readme_path),
-                hint=f"Make README.md readable; parser error type: {type(exc).__name__}.",
-            )
-        )
-        return
-    try:
-        block = _extract_readme_bash_block(readme)
-    except ValueError as exc:
-        diagnostics.append(
-            _diagnostic(
-                code="README_WORKFLOW_BLOCK_MISSING",
-                severity="error",
-                field="README.md###Runnable discovery workflow",
-                producer=_safe_path(readme_path),
-                consumer=_REPAIR_SKILL_CONTRACT,
-                owner="README workflow",
-                owning_contract="README.md ### Runnable discovery workflow",
-                path_or_command="README.md",
-                hint=(
-                    "Restore the fenced bash block under Runnable discovery "
-                    f"workflow; parser error type: {type(exc).__name__}."
-                ),
-            )
-        )
-        return
-
-    try:
-        commands = _logical_bash_commands(block)
-    except ValueError as exc:
-        diagnostics.append(
-            _diagnostic(
-                code="README_WORKFLOW_SHELL_SHAPE_DRIFT",
-                severity="error",
-                field="README.md bash block command shape",
-                producer="README.md",
-                consumer=_REPAIR_SKILL_CONTRACT,
-                owner="README workflow shell shape",
-                owning_contract=_REPAIR_SKILL_CONTRACT,
-                path_or_command="README.md runnable workflow",
-                hint=(
-                    "Repair the runnable workflow bash block so every logical "
-                    f"command parses cleanly; parser error type: {type(exc).__name__}."
-                ),
-            )
-        )
-        return
-    _check_readme_shell_shape(commands, diagnostics=diagnostics)
-    normalized_commands = [_normalize_command(command) for command in commands]
-    for code, description, required_parts in _REQUIRED_README_COMMANDS:
-        if not _has_command_with_parts(normalized_commands, required_parts):
-            diagnostics.append(
-                _diagnostic(
-                    code=code,
-                    severity="error",
-                    field="README.md runnable workflow command",
-                    producer="README.md",
-                    consumer=_REPAIR_SKILL_CONTRACT,
-                    owner="README workflow",
-                    owning_contract="README.md ### Runnable discovery workflow",
-                    path_or_command=description,
-                    hint=f"Restore the documented {description} in the runnable workflow block.",
-                )
-            )
-    assignments = {
-        match.group("name")
-        for command in commands
-        if (match := _ALLOWED_ASSIGNMENT_RE.fullmatch(command)) is not None
-    }
-    if assignments:
-        diagnostics.append(
-            _diagnostic(
-                code="README_WORKFLOW_ASSIGNMENT_DRIFT",
-                severity="error",
-                field="README.md durable assignment commands",
-                producer="README.md",
-                consumer=_REPAIR_SKILL_CONTRACT,
-                owner="README workflow",
-                owning_contract="README.md ### Runnable discovery workflow",
-                path_or_command="README.md durable assignments",
-                hint=(
-                    "The README runnable workflow should use the single workflow "
-                    "commands rather than shell assignments."
-                ),
-            )
-        )
-    for token in (
-        "configured completed NN candidates",
-        "TS2 pass-through",
-        "final findings report",
-        "blocked_artifact_contract",
-    ):
-        if token not in readme:
-            diagnostics.append(
-                _diagnostic(
-                    code="README_NN_TARGET_CONTRACT_TEXT_MISSING",
-                    severity="error",
-                    field=token,
-                    producer="README.md",
-                    consumer="operators and repair workflow",
-                    owner="README workflow",
-                    owning_contract="README.md ## Discovery Workflow",
-                    path_or_command="README.md",
-                    hint="Restore the documented configured-NN workflow contract text.",
-                )
-            )
-
-
-def _check_readme_shell_shape(
-    commands: Sequence[str],
-    *,
-    diagnostics: list[ContractCheckDiagnostic],
-) -> None:
-    for command in commands:
-        assignment = _ALLOWED_ASSIGNMENT_RE.fullmatch(command)
-        command_for_tokens = assignment.group("body") if assignment is not None else command
-        if "$(" in command and assignment is None:
-            diagnostics.append(
-                _diagnostic(
-                    code="README_WORKFLOW_UNAPPROVED_ASSIGNMENT",
-                    severity="error",
-                    field="README.md command substitution",
-                    producer="README.md",
-                    consumer=_REPAIR_SKILL_CONTRACT,
-                    owner="README workflow shell shape",
-                    owning_contract=_REPAIR_SKILL_CONTRACT,
-                    path_or_command=_truncate_command(command),
-                    hint="Use only the approved durable command-substitution assignment forms.",
-                )
-            )
-            continue
-        try:
-            tokens = _shell_tokens(command_for_tokens)
-        except ValueError as exc:
-            diagnostics.append(
-                _diagnostic(
-                    code="README_WORKFLOW_SHELL_SHAPE_DRIFT",
-                    severity="error",
-                    field="README.md shell command parse",
-                    producer="README.md",
-                    consumer=_REPAIR_SKILL_CONTRACT,
-                    owner="README workflow shell shape",
-                    owning_contract=_REPAIR_SKILL_CONTRACT,
-                    path_or_command=_truncate_command(command),
-                    hint=(
-                        "Repair the README command so the shell parser can "
-                        f"inspect it; parser error type: {type(exc).__name__}."
-                    ),
-                )
-            )
-            continue
-        forbidden = sorted(_FORBIDDEN_SHELL_TOKENS.intersection(tokens))
-        if forbidden:
-            diagnostics.append(
-                _diagnostic(
-                    code="README_WORKFLOW_SHELL_SHAPE_DRIFT",
-                    severity="error",
-                    field="README.md shell control operator",
-                    producer="README.md",
-                    consumer=_REPAIR_SKILL_CONTRACT,
-                    owner="README workflow shell shape",
-                    owning_contract=_REPAIR_SKILL_CONTRACT,
-                    path_or_command=_truncate_command(command),
-                    hint=(
-                        "Remove shell chaining, pipes, and redirection so each "
-                        "README step has one failure envelope."
-                    ),
-                )
-            )
 
 
 def _check_static_source_contracts(
     *,
     cli_path: Path,
+    workflow_path: Path,
     runner_path: Path,
     analysis_path: Path,
     diagnostics: list[ContractCheckDiagnostic],
 ) -> None:
     _check_cli_command_contract(cli_path, diagnostics=diagnostics)
+    _check_workflow_public_contract(workflow_path, diagnostics=diagnostics)
+    _check_nn_study_progress_public_contract(runner_path, diagnostics=diagnostics)
     _check_ts2_pass_through_public_contract(runner_path, diagnostics=diagnostics)
     _check_final_report_public_contract(analysis_path, diagnostics=diagnostics)
 
@@ -1565,7 +1370,7 @@ def _check_cli_command_contract(
         code="CLI_API_PROBE_FAILED",
         field="inventory_lab.cli.app",
         producer="src/inventory_lab/cli.py",
-        consumer="README workflow and repair automation",
+        consumer="workflow preflight and repair automation",
         owner="CLI command surface",
         owning_contract="src/inventory_lab/cli.py Typer app",
         hint="Keep the inventory-lab Typer app importable for command preflight.",
@@ -1581,7 +1386,7 @@ def _check_cli_command_contract(
                 severity="error",
                 field="app.registered_commands",
                 producer="src/inventory_lab/cli.py Typer app",
-                consumer="README workflow and repair automation",
+                consumer="workflow preflight and repair automation",
                 owner="CLI command surface",
                 owning_contract="src/inventory_lab/cli.py Typer app",
                 path_or_command="inventory-lab",
@@ -1597,13 +1402,329 @@ def _check_cli_command_contract(
                     severity="error",
                     field=command_name,
                     producer="src/inventory_lab/cli.py Typer app",
-                    consumer="README workflow and repair automation",
+                    consumer="workflow preflight and repair automation",
                     owner="CLI command surface",
                     owning_contract="src/inventory_lab/cli.py Typer app",
                     path_or_command=f"inventory-lab {command_name}",
                     hint=f"Register inventory-lab {command_name} on the Typer app.",
                 )
             )
+    _check_cli_workflow_preflight_defaults(module, diagnostics=diagnostics)
+
+
+def _check_cli_workflow_preflight_defaults(
+    module: Any,
+    *,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    from inventory_lab.discovery.workflow import DEFAULT_CONTRACT_CHECK_OUTPUT
+
+    for function_name in ("discover_workflow_once", "discover_until_winner"):
+        callback = getattr(module, function_name, None)
+        if not callable(callback):
+            continue
+        try:
+            parameter = inspect.signature(callback).parameters["contract_check_output"]
+        except (KeyError, TypeError, ValueError):
+            diagnostics.append(
+                _diagnostic(
+                    code="CLI_WORKFLOW_PREFLIGHT_DEFAULT_DRIFT",
+                    severity="error",
+                    field=f"{function_name}.contract_check_output",
+                    producer="src/inventory_lab/cli.py",
+                    consumer="discover-workflow-once and discover-until-winner",
+                    owner="Workflow contract preflight output",
+                    owning_contract=_WORKFLOW_CONTRACT,
+                    path_or_command=function_name,
+                    hint="Keep workflow CLI preflight defaults wired to shared workflow constants.",
+                )
+            )
+            continue
+        default = parameter.default
+        if default is inspect.Signature.empty or Path(default) != DEFAULT_CONTRACT_CHECK_OUTPUT:
+            diagnostics.append(
+                _diagnostic(
+                    code="CLI_WORKFLOW_PREFLIGHT_DEFAULT_DRIFT",
+                    severity="error",
+                    field=f"{function_name}.contract_check_output",
+                    producer="src/inventory_lab/cli.py",
+                    consumer="discover-workflow-once and discover-until-winner",
+                    owner="Workflow contract preflight output",
+                    owning_contract=_WORKFLOW_CONTRACT,
+                    path_or_command=function_name,
+                    hint=(
+                        "Use DEFAULT_CONTRACT_CHECK_OUTPUT for the workflow contract "
+                        "preflight JSON path."
+                    ),
+                )
+            )
+
+
+def _check_workflow_public_contract(
+    workflow_path: Path,
+    *,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    module = _load_public_contract_module(
+        workflow_path,
+        module_name="inventory_lab.discovery._contract_workflow_probe",
+        default_module_name="inventory_lab.discovery.workflow",
+        diagnostics=diagnostics,
+        code="WORKFLOW_API_PROBE_FAILED",
+        field="workflow_success_contract",
+        producer="src/inventory_lab/discovery/workflow.py",
+        consumer="discover-workflow-once and repair automation",
+        owner="Workflow success contract",
+        owning_contract=_WORKFLOW_CONTRACT,
+        hint="Keep the workflow public contract probe importable.",
+    )
+    if module is None:
+        return
+    probe = getattr(module, "workflow_success_contract", None)
+    if not callable(probe):
+        diagnostics.append(
+            _diagnostic(
+                code="WORKFLOW_API_PROBE_MISSING",
+                severity="error",
+                field="workflow_success_contract",
+                producer="src/inventory_lab/discovery/workflow.py",
+                consumer="discover-workflow-once and repair automation",
+                owner="Workflow success contract",
+                owning_contract=_WORKFLOW_CONTRACT,
+                path_or_command="workflow_success_contract",
+                hint="Expose workflow_success_contract() for preflight.",
+            )
+        )
+        return
+    try:
+        contract = dict(probe())
+    except Exception as exc:
+        diagnostics.append(
+            _diagnostic(
+                code="WORKFLOW_API_PROBE_FAILED",
+                severity="error",
+                field="workflow_success_contract",
+                producer="src/inventory_lab/discovery/workflow.py",
+                consumer="discover-workflow-once and repair automation",
+                owner="Workflow success contract",
+                owning_contract=_WORKFLOW_CONTRACT,
+                path_or_command="workflow_success_contract",
+                hint=f"Repair the workflow contract probe; error type: {type(exc).__name__}.",
+            )
+        )
+        return
+    expected = {
+        "contract_preflight_output": (
+            "artifacts/discovery/contract_checks/ts1_contract_preflight.json"
+        ),
+        "parent_safe_preflight_dirname": "repair_workflows/contract_checks",
+        "artifact_backed_field": "artifact_backed",
+        "target_satisfied_field": "target_nn_candidates_satisfied",
+        "blocked_final_report_classifications": (
+            "blocked_artifact_contract",
+            "blocked_environment",
+        ),
+    }
+    _check_public_contract_mapping(
+        contract,
+        expected,
+        code="WORKFLOW_SUCCESS_CONTRACT_DRIFT",
+        producer="src/inventory_lab/discovery/workflow.py workflow_success_contract",
+        consumer="discover-workflow-once and repair automation",
+        owner="Workflow success contract",
+        owning_contract=_WORKFLOW_CONTRACT,
+        path_or_command="workflow_success_contract",
+        hint="Keep workflow success and preflight path semantics aligned to shared constants.",
+        diagnostics=diagnostics,
+    )
+    _check_workflow_success_behavior(module, diagnostics=diagnostics)
+
+
+def _check_workflow_success_behavior(
+    module: Any,
+    *,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    blocker = getattr(module, "workflow_result_success_blocker", None)
+    exit_code = getattr(module, "workflow_result_exit_code", None)
+    if not callable(blocker) or not callable(exit_code):
+        diagnostics.append(
+            _diagnostic(
+                code="WORKFLOW_API_PROBE_MISSING",
+                severity="error",
+                field="workflow_result_success_blocker",
+                producer="src/inventory_lab/discovery/workflow.py",
+                consumer="discover-workflow-once CLI exit semantics",
+                owner="Workflow success contract",
+                owning_contract=_WORKFLOW_CONTRACT,
+                path_or_command="workflow_result_success_blocker",
+                hint="Expose workflow_result_success_blocker() and workflow_result_exit_code().",
+            )
+        )
+        return
+
+    class _Summary:
+        artifact_backed = True
+        target_nn_candidates_satisfied = True
+        completed_nn_candidates = 5
+        target_nn_candidates = 5
+        error = None
+
+    class _Result:
+        classification = "completed_no_winner"
+        target_count_summary = _Summary()
+
+    class _BlockedResult(_Result):
+        classification = "blocked_artifact_contract"
+
+    class _UnsatisfiedSummary(_Summary):
+        target_nn_candidates_satisfied = False
+        completed_nn_candidates = 4
+
+    class _UnsatisfiedResult(_Result):
+        target_count_summary = _UnsatisfiedSummary()
+
+    checks = (
+        (blocker(_Result()) is None and exit_code(_Result()) == 0),
+        (blocker(_BlockedResult()) is not None and exit_code(_BlockedResult()) == 1),
+        (blocker(_UnsatisfiedResult()) is not None and exit_code(_UnsatisfiedResult()) == 1),
+    )
+    if not all(checks):
+        diagnostics.append(
+            _diagnostic(
+                code="WORKFLOW_SUCCESS_CONTRACT_DRIFT",
+                severity="error",
+                field="workflow_result_success_blocker",
+                producer="src/inventory_lab/discovery/workflow.py",
+                consumer="discover-workflow-once CLI exit semantics",
+                owner="Workflow success contract",
+                owning_contract=_WORKFLOW_CONTRACT,
+                path_or_command="workflow_result_success_blocker",
+                hint=(
+                    "Require artifact-backed NN target satisfaction and block final "
+                    "reports classified as blocked_environment or blocked_artifact_contract."
+                ),
+            )
+        )
+
+
+def _check_nn_study_progress_public_contract(
+    runner_path: Path,
+    *,
+    diagnostics: list[ContractCheckDiagnostic],
+) -> None:
+    module = _load_public_contract_module(
+        runner_path,
+        module_name="inventory_lab.discovery._contract_runner_probe",
+        default_module_name="inventory_lab.discovery.runner",
+        diagnostics=diagnostics,
+        code="NN_STUDY_PROGRESS_API_PROBE_FAILED",
+        field="nn_study_progress_artifact_contract",
+        producer="src/inventory_lab/discovery/runner.py",
+        consumer="discover-run and discover-final-report",
+        owner="configured-NN progress artifact contract",
+        owning_contract=_NN_STUDY_PROGRESS_CONTRACT,
+        hint="Keep the NNStudyProgress public contract probe importable.",
+    )
+    if module is None:
+        return
+    if not callable(getattr(module, "build_nn_study_progress", None)):
+        diagnostics.append(
+            _diagnostic(
+                code="NN_STUDY_PROGRESS_API_PROBE_MISSING",
+                severity="error",
+                field="build_nn_study_progress",
+                producer="src/inventory_lab/discovery/runner.py",
+                consumer="discover-run and discover-final-report",
+                owner="configured-NN progress artifact contract",
+                owning_contract=_NN_STUDY_PROGRESS_CONTRACT,
+                path_or_command="build_nn_study_progress",
+                hint="Expose build_nn_study_progress() for runner progress summaries.",
+            )
+        )
+    model = getattr(module, "NNStudyProgress", None)
+    model_fields = getattr(model, "model_fields", {}) if model is not None else {}
+    required_model_fields = {
+        "target_nn_candidates",
+        "completed_count",
+        "attempted_count",
+        "failed_attempt_count",
+        "remaining_count",
+        "target_satisfied",
+        "completed_node_ids",
+        "attempted_failed_node_ids",
+        "non_counting_node_ids",
+        "candidates",
+    }
+    if not required_model_fields.issubset(set(model_fields)):
+        diagnostics.append(
+            _diagnostic(
+                code="NN_STUDY_PROGRESS_API_PROBE_MISSING",
+                severity="error",
+                field="NNStudyProgress.model_fields",
+                producer="src/inventory_lab/discovery/runner.py",
+                consumer="discover-run and discover-final-report",
+                owner="configured-NN progress artifact contract",
+                owning_contract=_NN_STUDY_PROGRESS_CONTRACT,
+                path_or_command="NNStudyProgress",
+                hint="Keep NNStudyProgress target, completion, and candidate fields present.",
+            )
+        )
+    probe = getattr(module, "nn_study_progress_artifact_contract", None)
+    if not callable(probe):
+        diagnostics.append(
+            _diagnostic(
+                code="NN_STUDY_PROGRESS_API_PROBE_MISSING",
+                severity="error",
+                field="nn_study_progress_artifact_contract",
+                producer="src/inventory_lab/discovery/runner.py",
+                consumer="discover-run and discover-final-report",
+                owner="configured-NN progress artifact contract",
+                owning_contract=_NN_STUDY_PROGRESS_CONTRACT,
+                path_or_command="nn_study_progress_artifact_contract",
+                hint="Expose nn_study_progress_artifact_contract() for preflight.",
+            )
+        )
+        return
+    try:
+        contract = dict(probe())
+    except Exception as exc:
+        diagnostics.append(
+            _diagnostic(
+                code="NN_STUDY_PROGRESS_API_PROBE_FAILED",
+                severity="error",
+                field="nn_study_progress_artifact_contract",
+                producer="src/inventory_lab/discovery/runner.py",
+                consumer="discover-run and discover-final-report",
+                owner="configured-NN progress artifact contract",
+                owning_contract=_NN_STUDY_PROGRESS_CONTRACT,
+                path_or_command="nn_study_progress_artifact_contract",
+                hint=(
+                    f"Repair the NNStudyProgress contract probe; error type: {type(exc).__name__}."
+                ),
+            )
+        )
+        return
+    expected = {
+        "model": "NNStudyProgress",
+        "target_field": "target_nn_candidates",
+        "completed_field": "completed_count",
+        "target_satisfied_field": "target_satisfied",
+        "target_satisfied_rule": "completed_count >= target_nn_candidates",
+        "candidate_completed_status": "completed",
+    }
+    _check_public_contract_mapping(
+        contract,
+        expected,
+        code="NN_STUDY_PROGRESS_CONTRACT_DRIFT",
+        producer="src/inventory_lab/discovery/runner.py nn_study_progress_artifact_contract",
+        consumer="discover-run and discover-final-report",
+        owner="configured-NN progress artifact contract",
+        owning_contract=_NN_STUDY_PROGRESS_CONTRACT,
+        path_or_command="nn_study_progress_artifact_contract",
+        hint="Keep NNStudyProgress target and completion semantics artifact-backed.",
+        diagnostics=diagnostics,
+    )
 
 
 def _check_ts2_pass_through_public_contract(
@@ -1891,7 +2012,7 @@ def _typer_command_names(typer_app: Any) -> set[str]:
 
 def _check_public_contract_mapping(
     contract: Mapping[str, Any],
-    expected: Mapping[str, str],
+    expected: Mapping[str, Any],
     *,
     code: str,
     producer: str,
@@ -2436,6 +2557,18 @@ def _check_task_packet_artifact(
 ) -> None:
     try:
         payload = json.loads(task_packet_path.read_text(encoding="utf-8"))
+        if _task_packet_requests_simulator_semantic_mutation(payload):
+            diagnostics.append(
+                _planning_artifact_diag(
+                    "TASK_PACKET_SIMULATOR_SEMANTIC_MUTATION",
+                    "allowed_mutation_surface_contract.mdp_semantic_change",
+                    task_packet_path,
+                    "Task packets must not request simulator-semantic mutation.",
+                    impact="blocked_artifact_contract",
+                    repair_action="manual_review",
+                )
+            )
+            return
         task_packet = CodingTaskPacket.model_validate(payload)
     except Exception as exc:
         diagnostics.append(
@@ -2470,6 +2603,18 @@ def _check_task_packet_artifact(
         task_packet,
         task_packet_path=task_packet_path,
         diagnostics=diagnostics,
+    )
+
+
+def _task_packet_requests_simulator_semantic_mutation(payload: object) -> bool:
+    if not isinstance(payload, Mapping):
+        return False
+    contract = payload.get("allowed_mutation_surface_contract")
+    if not isinstance(contract, Sequence) or isinstance(contract, (str, bytes)):
+        return False
+    return any(
+        isinstance(entry, Mapping) and entry.get("mdp_semantic_change") is not False
+        for entry in contract
     )
 
 
@@ -2578,6 +2723,7 @@ def _check_task_packet_runtime_hot_path(
                 f"evaluation_plan.{RUNTIME_HOT_PATH_CONTRACT_FIELD}",
                 task_packet_path,
                 "Task packets must render the runtime hot-path contract.",
+                impact="blocked_artifact_contract",
             )
         )
         return
@@ -2589,6 +2735,7 @@ def _check_task_packet_runtime_hot_path(
                 f"evaluation_plan.{RUNTIME_HOT_PATH_CONTRACT_FIELD}",
                 task_packet_path,
                 "Restore runtime hot-path field(s): " + ", ".join(missing_fields) + ".",
+                impact="blocked_artifact_contract",
             )
         )
     if hot_path.get("budget_source") != RUNTIME_HOT_PATH_BUDGET_SOURCE:
@@ -2598,6 +2745,7 @@ def _check_task_packet_runtime_hot_path(
                 f"evaluation_plan.{RUNTIME_HOT_PATH_CONTRACT_FIELD}.budget_source",
                 task_packet_path,
                 "Render runtime hot-path budgets from the validated DiscoveryConfig source.",
+                impact="blocked_artifact_contract",
             )
         )
     try:
@@ -2612,6 +2760,7 @@ def _check_task_packet_runtime_hot_path(
                     "Repair runtime hot-path contract shape; validation error type: "
                     f"{type(exc).__name__}."
                 ),
+                impact="blocked_artifact_contract",
             )
         )
 
@@ -2633,6 +2782,7 @@ def _check_task_packet_ts1_contract(
                 f"candidate_api_contract.{TS1_NEURAL_IMPLEMENTATION_CONTRACT_FIELD}",
                 task_packet_path,
                 "Do not expose repo-local skill paths in candidate-visible contracts.",
+                impact="blocked_artifact_contract",
             )
         )
     try:
@@ -2701,6 +2851,7 @@ def _scan_planning_artifact_text(
                     "hidden promotion seed IDs must stay absent on every surface."
                 ),
                 surface=surface,
+                impact="blocked_artifact_contract",
                 repair_action="clean_regenerate",
             )
         )
@@ -2717,6 +2868,7 @@ def _scan_planning_artifact_text(
                     "must stay absent on every surface."
                 ),
                 surface=surface,
+                impact="blocked_artifact_contract",
                 repair_action="clean_regenerate",
             )
         )
@@ -2733,6 +2885,7 @@ def _scan_planning_artifact_text(
                     f"{surface.label} before retrying."
                 ),
                 surface=surface,
+                impact="blocked_artifact_contract",
                 repair_action="manual_review",
             )
         )
@@ -2755,6 +2908,7 @@ def _scan_planning_artifact_text(
                     path,
                     "Prompt markdown must not expose candidate-invisible run artifacts.",
                     surface=surface,
+                    impact="blocked_artifact_contract",
                     repair_action="clean_regenerate",
                 )
             )
@@ -2768,50 +2922,6 @@ def _hidden_detail_markers(lowered_text: str) -> list[str]:
             if marker not in _PLANNING_ARTIFACT_ALLOWED_HIDDEN_MARKERS
         }
     )
-
-
-def _extract_readme_bash_block(readme_text: str) -> str:
-    if _README_WORKFLOW_HEADING not in readme_text:
-        raise ValueError("missing Runnable discovery workflow heading")
-    section = readme_text.split(_README_WORKFLOW_HEADING, maxsplit=1)[1]
-    if _README_WORKFLOW_END_HEADING in section:
-        section = section.split(_README_WORKFLOW_END_HEADING, maxsplit=1)[0]
-    block_start = section.index("```bash") + len("```bash")
-    block_end = section.index("```", block_start)
-    return section[block_start:block_end].strip()
-
-
-def _logical_bash_commands(block: str) -> list[str]:
-    commands: list[str] = []
-    current: list[str] = []
-    for raw_line in block.splitlines():
-        line = raw_line.rstrip()
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if stripped.endswith("\\"):
-            current.append(stripped[:-1].strip())
-            continue
-        current.append(stripped)
-        commands.append(" ".join(current))
-        current = []
-    if current:
-        raise ValueError("bash block ended during a line continuation")
-    return commands
-
-
-def _shell_tokens(command: str) -> list[str]:
-    lexer = shlex.shlex(command, posix=True, punctuation_chars="|&;()<>")
-    lexer.whitespace_split = True
-    return list(lexer)
-
-
-def _normalize_command(command: str) -> str:
-    return " ".join(command.split())
-
-
-def _has_command_with_parts(commands: Sequence[str], parts: Sequence[str]) -> bool:
-    return any(all(part in command for part in parts) for command in commands)
 
 
 def _gate_budgets_with_sentinel(raw: Mapping[str, Any]) -> list[tuple[str, dict[str, Any]]]:
@@ -2848,7 +2958,10 @@ def _build_summary(diagnostics: Sequence[ContractCheckDiagnostic]) -> ContractCh
 def _aggregate_next_action(
     diagnostics: Sequence[ContractCheckDiagnostic],
 ) -> ContractRepairAction:
-    if not diagnostics:
+    hard_diagnostics = [
+        diagnostic for diagnostic in diagnostics if diagnostic.severity in {"error", "fatal"}
+    ]
+    if not hard_diagnostics:
         return "continue"
     action_rank: dict[ContractRepairAction, int] = {
         "continue": 0,
@@ -2858,7 +2971,7 @@ def _aggregate_next_action(
         "blocked_environment": 40,
     }
     return max(
-        (diagnostic.repair_action for diagnostic in diagnostics),
+        (diagnostic.repair_action for diagnostic in hard_diagnostics),
         key=lambda action: action_rank[action],
     )
 
@@ -2956,13 +3069,6 @@ def _safe_path(path: Path | None) -> str:
     return redact_contract_diagnostic_text(path.as_posix())
 
 
-def _truncate_command(command: str) -> str:
-    normalized = _normalize_command(command)
-    if len(normalized) <= 180:
-        return normalized
-    return normalized[:177].rstrip() + "..."
-
-
 def _ts2_gate_diag(field: str, hint: str) -> ContractCheckDiagnostic:
     return _diagnostic(
         code="TS2_GATE_WIRING_DRIFT",
@@ -2974,6 +3080,7 @@ def _ts2_gate_diag(field: str, hint: str) -> ContractCheckDiagnostic:
         owning_contract=_TS2_PASS_THROUGH_CONTRACT,
         path_or_command=TS2_PASS_THROUGH_GATE_NAME,
         hint=hint,
+        impact="blocked_artifact_contract",
     )
 
 
@@ -2996,6 +3103,7 @@ def _runtime_hot_path_diag(
         owning_contract=_RUNTIME_HOT_PATH_CONTRACT,
         path_or_command=RUNTIME_HOT_PATH_CONTRACT_NAME,
         hint=hint,
+        impact="blocked_artifact_contract",
     )
 
 
@@ -3068,6 +3176,7 @@ def _planning_artifact_diag(
     hint: str,
     *,
     surface: _PlanningArtifactSurface | None = None,
+    impact: ContractDiagnosticClassificationImpact | None = None,
     repair_action: ContractRepairAction | None = None,
 ) -> ContractCheckDiagnostic:
     resolved_surface = surface or _TASK_PACKET_SURFACE
@@ -3081,6 +3190,7 @@ def _planning_artifact_diag(
         owning_contract=_PLANNING_ARTIFACT_CONTRACT,
         path_or_command=_safe_path(path),
         hint=hint,
+        impact=impact,
         repair_action=repair_action or resolved_surface.repair_action,
     )
 
@@ -3125,13 +3235,9 @@ def _diagnostic(
     impact: ContractDiagnosticClassificationImpact | None = None,
     repair_action: ContractRepairAction | None = None,
 ) -> ContractCheckDiagnostic:
-    resolved_impact: ContractDiagnosticClassificationImpact
-    if impact is not None:
-        resolved_impact = impact
-    elif severity in {"error", "fatal"}:
-        resolved_impact = "blocked_artifact_contract"
-    else:
-        resolved_impact = "none"
+    resolved_impact: ContractDiagnosticClassificationImpact = (
+        impact if impact is not None else "none"
+    )
     resolved_repair_action = repair_action or _default_repair_action(
         severity=severity,
         classification_impact=resolved_impact,
@@ -3151,18 +3257,6 @@ def _diagnostic(
             redacted_remediation_hint=hint,
         ).model_dump(mode="json")
     )
-
-
-def _default_repair_action(
-    *,
-    severity: ContractDiagnosticSeverity,
-    classification_impact: ContractDiagnosticClassificationImpact,
-) -> ContractRepairAction:
-    if classification_impact == "blocked_environment":
-        return "blocked_environment"
-    if classification_impact == "none" or severity in {"info", "warning"}:
-        return "continue"
-    return "delegate_repair"
 
 
 __all__ = [

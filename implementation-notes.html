@@ -29,6 +29,203 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-01 - Agent governance repair gate parity</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Top-level governance now mirrors the
+            repair-loop validator precision exception: only documented false
+            positives in an owning contract may narrow a validator.
+          </li>
+          <li>
+            <strong>Changes:</strong> Added the narrow exception to
+            <code>docs/agent_governance.md</code>, extended the governance
+            regression to include that surface, and added doc-check tokens so
+            the parity language stays present.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The rule keeps broad validator
+            weakening, allowlist widening, generated-artifact patching, and
+            one-off translation paths forbidden. It does not alter simulator,
+            graph/config, demand, lead-time, reward, cost, KPI, rollout,
+            evaluator, candidate, GPU, redaction, or seed semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Phase validation covers the discovery
+            docs hygiene script, the governance-doc regression, and Ruff checks
+            for the touched script and test.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-01 - Repair report JSON-first contract</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> The durable
+            <code>artifacts/run_single_loop/repair_attempt_&lt;n&gt;.json</code>
+            report is now the authoritative parent-loop parse source for root
+            cause, files changed, validation commands, targeted reproduction
+            result, and partial-validation status. The chat-text
+            machine-readable block is advisory output only.
+          </li>
+          <li>
+            <strong>Changes:</strong> Updated <code>run-single-loop</code>,
+            <code>terminal-error-fix</code>, and operator docs to use
+            <code>TARGETED_REPRODUCTION_RESULT</code>. Parent review now parses
+            JSON first and allows one bounded recovery when an advisory field is
+            missing or malformed.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This changes repair-loop reporting
+            contracts only. It does not alter simulator, graph/config, demand,
+            lead-time, reward, cost, KPI, rollout, evaluator, candidate, or seed
+            semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added governance and docs hygiene
+            checks for JSON-first repair report authority and worker targeted
+            reproduction scope.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-01 - Format validation parity</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Treat Ruff formatter drift as a repair
+            loop repo-gate failure instead of leaving it for phase closeout.
+            Repair workers now run the formatter check alongside collection and
+            lint gates.
+          </li>
+          <li>
+            <strong>Changes:</strong> Applied <code>ruff format</code> to the
+            existing contract-check drift, added
+            <code>ruff format --check</code> to
+            <code>terminal-error-fix</code> repo gates, and documented
+            in-loop format-check handling in <code>run-single-loop</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> This phase changes formatting and
+            workflow documentation only. It does not alter simulator,
+            graph/config, demand, lead-time, reward, cost, KPI, rollout,
+            evaluator, candidate, or seed semantics.
+          </li>
+          <li>
+            <strong>Validation:</strong> Phase validation covers the formatter
+            check, targeted contract-check lint, discovery doc hygiene, and the
+            governance-doc regression that pins the updated gate list.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-01 - README contract surface decoupling</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Discovery contract preflight no longer
+            reads or parses README files. Workflow command availability,
+            canonical preflight output paths, configured-NN target satisfaction,
+            TS2 pass-through, and final-report contracts are now owned by
+            validated config plus public CLI, workflow, runner, TS2, and
+            final-report probes.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed README diagnostic codes and the
+            <code>readme_path</code> preflight parameter, added
+            <code>workflow_success_contract()</code> and
+            <code>nn_study_progress_artifact_contract()</code>, and stopped the
+            docs hygiene script from reading README paths as contract surfaces.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Root README discovery examples remain
+            informal operator documentation. Candidate-visible prompts,
+            agent-visible context, and task-packet marker leaks still hard-fail,
+            while maintainer-only metadata marker drift now routes to
+            <code>delegate_repair</code> without
+            <code>blocked_artifact_contract</code>.
+          </li>
+          <li>
+            <strong>Validation:</strong> Phase validation covered
+            <code>discover-contract-check</code>, targeted discovery workflow
+            regressions, discovery docs hygiene, and ruff checks.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-01 - Contract diagnostic routing defaults</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Contract-check diagnostics now treat
+            unspecified hard diagnostics as repairable drift with
+            <code>classification_impact="none"</code>. Governance-critical
+            leak, simulator-semantic mutation, candidate-isolation,
+            runtime-hot-path, and TS2/promotion separation checks must opt into
+            <code>blocked_artifact_contract</code> explicitly.
+          </li>
+          <li>
+            <strong>Changes:</strong> Consolidated
+            <code>_default_repair_action</code> in
+            <code>models.py</code>, removed the duplicate contract-check owner,
+            and made unclassified hard diagnostics route to
+            <code>delegate_repair</code> by default.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Source, config, docs, and CLI drift
+            still fail preflight through hard severity and
+            <code>next_action="delegate_repair"</code>, but they no longer
+            imply final-report artifact distrust unless a builder names that
+            impact explicitly.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added regressions covering config,
+            README, CLI, seed leak, credential leak, simulator-semantic
+            mutation, candidate isolation, runtime hot-path, TS2 gate routing,
+            workflow preflight blocking, and the single repair-action default
+            owner.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
+        <h2>2026-06-01 - Structured mutation-surface authority</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Structured mutation-surface entries now
+            use only <code>owner</code> and <code>surface_key</code> for
+            forbidden owner/key detection. <code>description</code> remains
+            required human-readable context, but it is not authoritative for
+            structured simulator-semantic rejection.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed structured description token
+            scanning from the forbidden mutation-surface path and added
+            regressions at idea, combination, and task-packet boundaries for
+            legal candidate-local descriptions that mention ordinary baseline,
+            cost, and reward wording.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Legacy string mutation-surface labels
+            still use the existing broad-word and compound-context guards, so
+            unstructured prose-like requests remain conservative. Structured
+            forbidden owners, forbidden surface keys, and omitted or non-false
+            <code>mdp_semantic_change</code> still fail closed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted idea, task-packet, and Deep
+            Agents discovery regressions passed after the change.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-01 - Config-owned NN workflow target</h2>
         <ul>
           <li>

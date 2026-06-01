@@ -89,8 +89,12 @@ Before implementation work:
    candidate-visible prompt, manifest/schema, runner, harness, or evaluator
    disagree about paths, fields, permissions, hashes, or output semantics, fix
    the owning contract and every producer/consumer boundary together. Do not
-   widen allowlists, weaken validators, patch generated artifacts in place, or
-   add one-off translation paths to make a downstream command pass.
+   widen allowlists, broadly weaken validators, patch generated artifacts in place,
+   or add one-off translation paths to make a downstream command pass. A
+   validator precision fix is allowed only for a documented false positive in the
+   owning contract. It must preserve simulator, seed, redaction, GPU, and candidate-isolation boundaries,
+   add an allowed-case regression, and add a nearby forbidden-case regression
+   proving the boundary still fails closed.
 
 ## Implementation Requirements
 

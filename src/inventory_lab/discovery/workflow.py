@@ -751,6 +751,21 @@ def workflow_result_exit_code(result: Any) -> int:
     return 1 if workflow_result_success_blocker(result) is not None else 0
 
 
+def workflow_success_contract() -> dict[str, Any]:
+    """Public probe for workflow success and contract-preflight path semantics."""
+
+    return {
+        "contract_preflight_output": DEFAULT_CONTRACT_CHECK_OUTPUT.as_posix(),
+        "parent_safe_preflight_dirname": DEFAULT_PARENT_SAFE_PREFLIGHT_DIRNAME.as_posix(),
+        "artifact_backed_field": "artifact_backed",
+        "target_satisfied_field": "target_nn_candidates_satisfied",
+        "blocked_final_report_classifications": (
+            "blocked_artifact_contract",
+            "blocked_environment",
+        ),
+    }
+
+
 def _summary_value(summary: Any, key: str) -> Any:
     if isinstance(summary, dict):
         return summary.get(key)
@@ -972,6 +987,7 @@ def _report_allows_clean_regenerate(report: Any) -> bool:
     ]
     return bool(hard_diagnostics) and all(
         getattr(diagnostic, "repair_action", None) == "clean_regenerate"
+        and getattr(diagnostic, "classification_impact", None) == "none"
         for diagnostic in hard_diagnostics
     )
 
@@ -1120,4 +1136,5 @@ __all__ = [
     "ts1_ts2_winner_candidate_ids",
     "workflow_result_exit_code",
     "workflow_result_success_blocker",
+    "workflow_success_contract",
 ]
