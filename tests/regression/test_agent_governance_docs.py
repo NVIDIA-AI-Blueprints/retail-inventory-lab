@@ -328,6 +328,7 @@ def test_discovery_contract_diagnostic_schema_and_owner_map_are_documented() -> 
         "`code`",
         "`severity`",
         "`classification_impact`",
+        "`repair_action`",
         "`missing_or_invalid_field`",
         "`producer`",
         "`consumer`",
@@ -336,6 +337,18 @@ def test_discovery_contract_diagnostic_schema_and_owner_map_are_documented() -> 
         "`redacted_remediation_hint`",
     ):
         assert field in subsystem
+
+    for action in (
+        "`continue`",
+        "`delegate_repair`",
+        "`clean_regenerate`",
+        "`blocked_environment`",
+        "`manual_review`",
+    ):
+        assert action in subsystem
+
+    assert "`next_action`" in subsystem
+    assert "separate from `classification_impact`" in subsystem
 
     for surface in (
         "README runnable workflow command parsing",

@@ -204,9 +204,15 @@ Exit codes are: `0` for no `error` or `fatal` diagnostics, `1` for contract
 diagnostics found, `2` for invalid invocation or unreadable required input, and
 `3` for a checker failure before a valid report is produced. Each diagnostic
 must name `code`, `severity`, `classification_impact`,
-`missing_or_invalid_field`, `producer`, `consumer`, `owning_contract`,
-`path_or_command`, and `redacted_remediation_hint`. The remediation hint and
-paths must preserve hidden-seed, hidden-stress, and credential redaction.
+`repair_action`, `missing_or_invalid_field`, `producer`, `consumer`,
+`owning_contract`, `path_or_command`, and `redacted_remediation_hint`. The
+report also includes a `next_action` aggregate. `repair_action` is separate
+from `classification_impact`: source/config/docs drift routes to
+`delegate_repair`, stale generated run-directory artifacts route to
+`clean_regenerate`, true environment blockers route to `blocked_environment`,
+non-blocking diagnostics route to `continue`, and ambiguous or sensitive cases
+route to `manual_review`. The remediation hint and paths must preserve
+hidden-seed, hidden-stress, and credential redaction.
 
 Passing preflight example:
 
@@ -214,6 +220,7 @@ Passing preflight example:
 discover-contract-check: passed
 Diagnostics: 0 errors, 0 warnings, 0 info
 Highest severity: none
+Next action: continue
 ```
 
 Warning preflight example:
@@ -222,6 +229,7 @@ Warning preflight example:
 discover-contract-check: passed
 Diagnostics: 0 errors, 1 warnings, 0 info
 Highest severity: warning
+Next action: continue
 - RUN_DIR_NOT_PRESENT [warning] ... Run-dir artifact inspection was skipped ...
 ```
 
@@ -231,17 +239,20 @@ Hard-error preflight example:
 discover-contract-check: failed
 Diagnostics: 1 errors, 0 warnings, 0 info
 Highest severity: error
+Next action: delegate_repair
 - README_WORKFLOW_SHELL_SHAPE_DRIFT [error] ... Remove shell chaining, pipes, and redirection ...
 ```
 
 Warnings are triage context and may coexist with a passing preflight. Hard
 `error` or `fatal` diagnostics stop unattended repair before candidate
 generation or evaluator work. Source/config/docs drift diagnostics should be
-delegated as concrete code or contract defects. Diagnostics that identify
-missing persisted producer/consumer evidence remain
-`blocked_artifact_contract` until the owning producer artifact is regenerated
-or restored. In all cases, diagnostics explain contract blockers and do not
-replace final report evidence.
+delegated as concrete code or contract defects. Diagnostics that identify stale
+generated run-directory artifacts remain `blocked_artifact_contract` for final
+report semantics but use `clean_regenerate` for repair routing. Environment
+diagnostics remain fail-closed and must not route to source repair. In all
+cases, diagnostics explain contract blockers and do not replace final report
+evidence.
+The preflight diagnostics explain blockers; they do not replace final report evidence.
 
 The owner map for diagnostic surfaces lives in
 [`docs/algorithmic-discovery/discovery-subsystem.md`](algorithmic-discovery/discovery-subsystem.md#contract-ownership-map).

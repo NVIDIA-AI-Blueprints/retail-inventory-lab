@@ -67,6 +67,13 @@ ContractDiagnosticClassificationImpact = Literal[
     "blocked_artifact_contract",
     "blocked_environment",
 ]
+ContractRepairAction = Literal[
+    "continue",
+    "delegate_repair",
+    "clean_regenerate",
+    "blocked_environment",
+    "manual_review",
+]
 ContractCheckStatus = Literal["passed", "failed", "invalid", "error"]
 PromotionPackageReportStatus = Literal[
     "ready",
@@ -880,6 +887,7 @@ class ContractDiagnostic(BaseModel):
     code: str
     severity: ContractDiagnosticSeverity
     classification_impact: ContractDiagnosticClassificationImpact
+    repair_action: ContractRepairAction = "manual_review"
     missing_or_invalid_field: str | None = None
     producer: str
     consumer: str
@@ -892,6 +900,7 @@ class ContractDiagnostic(BaseModel):
         "code",
         "severity",
         "classification_impact",
+        "repair_action",
         "missing_or_invalid_field",
         "producer",
         "consumer",
@@ -911,6 +920,7 @@ class ContractDiagnostic(BaseModel):
             self.code,
             self.severity,
             self.classification_impact,
+            self.repair_action,
             self.producer,
             self.consumer,
             self.owner,
@@ -927,6 +937,7 @@ def contract_diagnostic(
     code: str,
     severity: ContractDiagnosticSeverity,
     classification_impact: ContractDiagnosticClassificationImpact,
+    repair_action: ContractRepairAction | None = None,
     missing_or_invalid_field: str | None,
     producer: str,
     consumer: str,
@@ -937,10 +948,15 @@ def contract_diagnostic(
     hidden_seed_ids: list[int] | None = None,
 ) -> ContractDiagnostic:
     """Build a redacted diagnostic with the shared discovery contract fields."""
+    resolved_repair_action = repair_action or _default_repair_action(
+        severity=severity,
+        classification_impact=classification_impact,
+    )
     return ContractDiagnostic(
         code=_redact_diagnostic_text(code, hidden_seed_ids),
         severity=severity,
         classification_impact=classification_impact,
+        repair_action=resolved_repair_action,
         missing_or_invalid_field=(
             _redact_diagnostic_text(missing_or_invalid_field, hidden_seed_ids)
             if missing_or_invalid_field is not None
@@ -958,6 +974,18 @@ def contract_diagnostic(
     )
 
 
+def _default_repair_action(
+    *,
+    severity: ContractDiagnosticSeverity,
+    classification_impact: ContractDiagnosticClassificationImpact,
+) -> ContractRepairAction:
+    if classification_impact == "blocked_environment":
+        return "blocked_environment"
+    if classification_impact == "none" or severity in {"info", "warning"}:
+        return "continue"
+    return "manual_review"
+
+
 def redact_contract_diagnostic(
     diagnostic: ContractDiagnostic,
     *,
@@ -968,6 +996,7 @@ def redact_contract_diagnostic(
         code=diagnostic.code,
         severity=diagnostic.severity,
         classification_impact=diagnostic.classification_impact,
+        repair_action=diagnostic.repair_action,
         missing_or_invalid_field=diagnostic.missing_or_invalid_field,
         producer=diagnostic.producer,
         consumer=diagnostic.consumer,
@@ -1321,6 +1350,7 @@ class ContractCheckReport(BaseModel):
     run_dir: str | None = None
     offline: Literal[True] = True
     summary: ContractCheckSummary
+    next_action: ContractRepairAction = "continue"
     diagnostics: list[ContractCheckDiagnostic] = Field(default_factory=list)
     redaction: ContractCheckRedaction
 
@@ -1341,6 +1371,10 @@ class ContractCheckReport(BaseModel):
             raise ValueError("passed contract-check reports cannot include error diagnostics")
         if self.status == "failed" and not has_hard_diagnostic:
             raise ValueError("failed contract-check reports require error diagnostics")
+        if self.status == "passed" and self.next_action != "continue":
+            raise ValueError("passed contract-check reports must have next_action=continue")
+        if self.status == "failed" and self.next_action == "continue":
+            raise ValueError("failed contract-check reports require a blocking next_action")
         return self
 
 
@@ -2825,6 +2859,7 @@ __all__ = [
     "ContractDiagnostic",
     "ContractDiagnosticClassificationImpact",
     "ContractDiagnosticSeverity",
+    "ContractRepairAction",
     "DiscoveryCandidateEvidenceRef",
     "DiscoveryConsumerContract",
     "DiscoveryContextBudgetReport",

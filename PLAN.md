@@ -2,14 +2,15 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 0 - Contract Repair Routing Schema
+**Current Phase:** Phase 1 - Structured Mutation Surface Contract
 
 **Status:** pending
 
-**Next Phase:** Phase 1 - Structured Mutation Surface Contract
+**Next Phase:** Phase 2 - Workflow Budget And Success Contract
 
-**Approval Gate:** User has approved this generated phased plan only when they
-ask to run `/implement-whole-plan`.
+**Approval Gate:** Waiting for explicit Phase 1 approval or parent
+`/implement-whole-plan` coordinator assignment. Do not start Phase 1 from Phase
+0 closeout.
 
 ## Required Reads For Every Phase
 
@@ -31,7 +32,7 @@ ask to run `/implement-whole-plan`.
 without weakening final-report classification, simulator, seed, redaction, GPU,
 or candidate-isolation gates.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
@@ -47,6 +48,8 @@ or candidate-isolation gates.
 - `src/inventory_lab/discovery/models.py`
 - `src/inventory_lab/discovery/contract_check.py`
 - `src/inventory_lab/discovery/analysis.py`
+- `src/inventory_lab/config/discovery.py`
+- `configs/discovery/seeds/`
 - `docs/algorithmic-discovery/discovery-subsystem.md`
 - `docs/discovery_operations.md`
 - `.cursor/skills/terminal-error-fix/SKILL.md`

@@ -29,6 +29,40 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-01 - Contract repair routing schema</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Kept final-report
+            <code>classification_impact</code> semantics separate from repair
+            routing. Contract-check diagnostics now carry a typed
+            <code>repair_action</code>, and reports aggregate those values into
+            <code>next_action</code>.
+          </li>
+          <li>
+            <strong>Changes:</strong> Source, config, and docs drift routes to
+            <code>delegate_repair</code>; generated run-directory artifact drift
+            routes to <code>clean_regenerate</code>; unavailable runtime
+            contracts route to <code>blocked_environment</code>; ambiguous
+            operator path issues route to <code>manual_review</code>.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> The shared diagnostic model gives
+            legacy artifacts a conservative manual-review default, while new
+            contract-check builders set precise actions. No simulator, seed,
+            demand, lead-time, reward, cost, KPI, rollout, graph/config, or
+            candidate policy semantics changed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Added focused regressions for
+            delegated config repair, clean regeneration for stale planning
+            artifacts, blocked environment routing, and manual-review run-dir
+            ambiguity.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-01 - Run-single-loop contract review update</h2>
         <ul>
           <li>

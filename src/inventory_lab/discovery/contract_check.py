@@ -79,6 +79,7 @@ from .models import (
     ContractCheckSummary,
     ContractDiagnosticClassificationImpact,
     ContractDiagnosticSeverity,
+    ContractRepairAction,
     DiscoveryContextPack,
     RuntimeHotPathContract,
     Ts1NeuralImplementationContract,
@@ -254,6 +255,7 @@ def run_discovery_contract_check(
     )
     summary = _build_summary(diagnostics)
     status = "failed" if summary.error_count else "passed"
+    next_action = _aggregate_next_action(diagnostics)
     redaction = _redaction_for_report(
         config_path=config_path,
         raw_config=raw_config,
@@ -266,6 +268,7 @@ def run_discovery_contract_check(
         discovery_config_path=_safe_path(config_path),
         run_dir=_safe_path(run_dir) if run_dir is not None else None,
         summary=summary,
+        next_action=next_action,
         diagnostics=diagnostics,
         redaction=redaction,
     )
@@ -297,12 +300,14 @@ def report_to_human(report: ContractCheckReport) -> str:
             f"{report.summary.info_count} info"
         ),
         f"Highest severity: {report.summary.highest_severity}",
+        f"Next action: {report.next_action}",
     ]
     for diagnostic in report.diagnostics:
         lines.append(
             "- "
             f"{diagnostic.code} [{diagnostic.severity}] "
             f"field={diagnostic.missing_or_invalid_field or 'n/a'} "
+            f"repair_action={diagnostic.repair_action} "
             f"producer={diagnostic.producer} "
             f"consumer={diagnostic.consumer} "
             f"owner={diagnostic.owner} "
@@ -329,6 +334,7 @@ def _read_yaml_mapping(
                 owning_contract=_DISCOVERY_CONFIG_CONTRACT,
                 path_or_command=_safe_path(path),
                 hint="Provide a readable discovery YAML path.",
+                repair_action="manual_review",
             )
         )
         return None
@@ -347,6 +353,7 @@ def _read_yaml_mapping(
                 owning_contract=_DISCOVERY_CONFIG_CONTRACT,
                 path_or_command=_safe_path(path),
                 hint=f"Make the discovery YAML readable; parser error type: {type(exc).__name__}.",
+                repair_action="manual_review",
             )
         )
         return None
@@ -1858,6 +1865,7 @@ def _check_optional_run_dir(
                 owning_contract=_RUN_DIR_OPTION_CONTRACT,
                 path_or_command=_safe_path(run_dir),
                 hint="Provide a discovery run directory, not a file.",
+                repair_action="manual_review",
             )
         )
 
@@ -2424,6 +2432,24 @@ def _build_summary(diagnostics: Sequence[ContractCheckDiagnostic]) -> ContractCh
     )
 
 
+def _aggregate_next_action(
+    diagnostics: Sequence[ContractCheckDiagnostic],
+) -> ContractRepairAction:
+    if not diagnostics:
+        return "continue"
+    action_rank: dict[ContractRepairAction, int] = {
+        "continue": 0,
+        "clean_regenerate": 10,
+        "delegate_repair": 20,
+        "manual_review": 30,
+        "blocked_environment": 40,
+    }
+    return max(
+        (diagnostic.repair_action for diagnostic in diagnostics),
+        key=lambda action: action_rank[action],
+    )
+
+
 def _redaction_for_report(
     *,
     config_path: Path,
@@ -2586,6 +2612,7 @@ def _deep_agents_diag(
     hint: str,
     *,
     impact: ContractDiagnosticClassificationImpact | None = None,
+    repair_action: ContractRepairAction | None = None,
 ) -> ContractCheckDiagnostic:
     return _diagnostic(
         code=code,
@@ -2598,6 +2625,7 @@ def _deep_agents_diag(
         path_or_command=path_or_command,
         hint=hint,
         impact=impact,
+        repair_action=repair_action,
     )
 
 
@@ -2616,6 +2644,7 @@ def _deep_agents_trace_diag(
         owning_contract=_DEEP_AGENTS_TRACE_CONTRACT,
         path_or_command=_safe_path(path),
         hint=hint,
+        repair_action="clean_regenerate",
     )
 
 
@@ -2635,6 +2664,7 @@ def _planning_artifact_diag(
         owning_contract=_PLANNING_ARTIFACT_CONTRACT,
         path_or_command=_safe_path(path),
         hint=hint,
+        repair_action="clean_regenerate",
     )
 
 
@@ -2650,6 +2680,7 @@ def _diagnostic(
     path_or_command: str,
     hint: str,
     impact: ContractDiagnosticClassificationImpact | None = None,
+    repair_action: ContractRepairAction | None = None,
 ) -> ContractCheckDiagnostic:
     resolved_impact: ContractDiagnosticClassificationImpact
     if impact is not None:
@@ -2658,11 +2689,16 @@ def _diagnostic(
         resolved_impact = "blocked_artifact_contract"
     else:
         resolved_impact = "none"
+    resolved_repair_action = repair_action or _default_repair_action(
+        severity=severity,
+        classification_impact=resolved_impact,
+    )
     return ContractCheckDiagnostic(
         **contract_diagnostic(
             code=code,
             severity=severity,
             classification_impact=resolved_impact,
+            repair_action=resolved_repair_action,
             missing_or_invalid_field=field,
             producer=producer,
             consumer=consumer,
@@ -2672,6 +2708,18 @@ def _diagnostic(
             redacted_remediation_hint=hint,
         ).model_dump(mode="json")
     )
+
+
+def _default_repair_action(
+    *,
+    severity: ContractDiagnosticSeverity,
+    classification_impact: ContractDiagnosticClassificationImpact,
+) -> ContractRepairAction:
+    if classification_impact == "blocked_environment":
+        return "blocked_environment"
+    if classification_impact == "none" or severity in {"info", "warning"}:
+        return "continue"
+    return "delegate_repair"
 
 
 __all__ = [
