@@ -494,7 +494,8 @@ def test_combination_uses_structured_mutation_surface_contract() -> None:
                     "owner": "candidate_policy",
                     "surface_key": "graph_aware_threshold_head",
                     "description": (
-                        "Candidate-local graph-aware threshold head using visible adjacency."
+                        "Candidate-local graph-aware threshold head using visible adjacency "
+                        "near baseline cost and reward comparisons."
                     ),
                     "mdp_semantic_change": False,
                 }
@@ -507,7 +508,10 @@ def test_combination_uses_structured_mutation_surface_contract() -> None:
                 {
                     "owner": "candidate_config",
                     "surface_key": "demand_ema_alpha",
-                    "description": "Candidate-local EMA of visible demand history.",
+                    "description": (
+                        "Candidate-local EMA of visible demand history for baseline, cost, "
+                        "and reward feature context."
+                    ),
                     "mdp_semantic_change": False,
                 }
             ],
@@ -539,6 +543,43 @@ def test_combination_uses_structured_mutation_surface_contract() -> None:
         "candidate_config": 1,
         "candidate_policy": 1,
     }
+
+
+@pytest.mark.parametrize(
+    "surface",
+    [
+        {
+            "owner": "reward",
+            "surface_key": "candidate_local_policy",
+            "description": "Candidate-local policy edit.",
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_policy",
+            "surface_key": "reward_formula",
+            "description": "Candidate-local policy edit.",
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_policy",
+            "surface_key": "candidate_local_policy",
+            "description": "Candidate-local policy edit with omitted MDP semantic flag.",
+        },
+    ],
+)
+def test_combination_rejects_structured_forbidden_or_incomplete_mutation_contract(
+    surface: dict[str, object],
+) -> None:
+    malformed = _idea("idea_modeling", tag="modeling").model_copy(
+        update={"mutation_surface": [surface], "mutation_surface_contract": []}
+    )
+    ideas = [_idea("idea_policy", tag="centralized_mlp"), malformed]
+
+    with pytest.raises(CombinationConflictError, match="disallowed mutation surface"):
+        plan_idea_combination(
+            ideas,
+            allowed_mutation_surface=["candidate_policy", "candidate_config"],
+        )
 
 
 def test_discover_suggest_and_plan_candidates_write_planning_artifacts(tmp_path: Path) -> None:

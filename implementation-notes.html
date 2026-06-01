@@ -29,6 +29,38 @@
 
     <section id="entries" aria-label="Implementation note entries">
       <article>
+        <h2>2026-06-01 - Structured mutation-surface authority</h2>
+        <ul>
+          <li>
+            <strong>Decisions:</strong> Structured mutation-surface entries now
+            use only <code>owner</code> and <code>surface_key</code> for
+            forbidden owner/key detection. <code>description</code> remains
+            required human-readable context, but it is not authoritative for
+            structured simulator-semantic rejection.
+          </li>
+          <li>
+            <strong>Changes:</strong> Removed structured description token
+            scanning from the forbidden mutation-surface path and added
+            regressions at idea, combination, and task-packet boundaries for
+            legal candidate-local descriptions that mention ordinary baseline,
+            cost, and reward wording.
+          </li>
+          <li>
+            <strong>Tradeoffs:</strong> Legacy string mutation-surface labels
+            still use the existing broad-word and compound-context guards, so
+            unstructured prose-like requests remain conservative. Structured
+            forbidden owners, forbidden surface keys, and omitted or non-false
+            <code>mdp_semantic_change</code> still fail closed.
+          </li>
+          <li>
+            <strong>Validation:</strong> Targeted idea, task-packet, and Deep
+            Agents discovery regressions passed after the change.
+          </li>
+          <li><strong>Follow-up:</strong> None.</li>
+        </ul>
+      </article>
+
+      <article>
         <h2>2026-06-01 - Config-owned NN workflow target</h2>
         <ul>
           <li>

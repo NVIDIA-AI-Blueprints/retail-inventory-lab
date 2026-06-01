@@ -363,7 +363,8 @@ def test_write_idea_record_persists_structured_candidate_local_mutation_contract
             "owner": "candidate_config",
             "surface_key": "demand_ema_alpha",
             "description": (
-                "Candidate-local EMA coefficient for already visible demand history features."
+                "Candidate-local EMA coefficient for visible demand history used near "
+                "baseline, cost, and reward comparisons."
             ),
             "mdp_semantic_change": False,
         },
@@ -371,7 +372,8 @@ def test_write_idea_record_persists_structured_candidate_local_mutation_contract
             "owner": "candidate_policy",
             "surface_key": "graph_aware_threshold_head",
             "description": (
-                "Candidate-local graph-aware threshold head using visible adjacency features."
+                "Candidate-local graph-aware threshold head using visible adjacency features "
+                "while comparing baseline cost and reward signals."
             ),
             "mdp_semantic_change": False,
         },
@@ -394,6 +396,12 @@ def test_write_idea_record_persists_structured_candidate_local_mutation_contract
 @pytest.mark.parametrize(
     "surface",
     [
+        {
+            "owner": "reward",
+            "surface_key": "candidate_local_policy",
+            "description": "Candidate-local policy edit.",
+            "mdp_semantic_change": False,
+        },
         {
             "owner": "candidate_config",
             "surface_key": "demand_process",
@@ -441,6 +449,11 @@ def test_write_idea_record_persists_structured_candidate_local_mutation_contract
             "surface_key": "candidate_local_policy",
             "description": "Candidate-local policy edit.",
             "mdp_semantic_change": True,
+        },
+        {
+            "owner": "candidate_policy",
+            "surface_key": "candidate_local_policy",
+            "description": "Candidate-local policy edit with omitted MDP semantic flag.",
         },
     ],
 )

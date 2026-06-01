@@ -527,14 +527,18 @@ def test_task_packet_records_structured_allowed_mutation_surface_contract(
                 "owner": "candidate_policy",
                 "surface_key": "graph_aware_threshold_head",
                 "description": (
-                    "Candidate-local graph-aware threshold head using visible adjacency."
+                    "Candidate-local graph-aware threshold head using visible adjacency "
+                    "near baseline cost and reward comparisons."
                 ),
                 "mdp_semantic_change": False,
             },
             {
                 "owner": "candidate_config",
                 "surface_key": "demand_ema_alpha",
-                "description": "Candidate-local EMA of visible demand history.",
+                "description": (
+                    "Candidate-local EMA of visible demand history for baseline, cost, "
+                    "and reward feature context."
+                ),
                 "mdp_semantic_change": False,
             },
         ],
@@ -606,6 +610,54 @@ def test_task_packet_rejects_nearby_simulator_semantic_surfaces(
             config,
             run_dir=run_dir,
             ideas=[idea],
+            selector_decision=decision,
+            created_at=NOW,
+        )
+
+
+@pytest.mark.parametrize(
+    "surface",
+    [
+        {
+            "owner": "reward",
+            "surface_key": "candidate_local_policy",
+            "description": "Candidate-local policy edit.",
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_policy",
+            "surface_key": "reward_formula",
+            "description": "Candidate-local policy edit.",
+            "mdp_semantic_change": False,
+        },
+        {
+            "owner": "candidate_policy",
+            "surface_key": "candidate_local_policy",
+            "description": "Candidate-local policy edit with omitted MDP semantic flag.",
+        },
+    ],
+)
+def test_task_packet_rejects_structured_forbidden_or_incomplete_mutation_contract(
+    tmp_path: Path,
+    surface: dict[str, object],
+) -> None:
+    config = _discovery_config(tmp_path)
+    run_dir = tmp_path / "structured_forbidden_contract_run"
+    valid_idea = _idea("idea_forbidden_contract")
+    malformed_idea = valid_idea.model_copy(
+        update={"mutation_surface": [surface], "mutation_surface_contract": []}
+    )
+    decision = EvidenceBackedSelector(idea_budget=1).select(
+        ideas=[valid_idea],
+        input_artifact_ids=["idea_forbidden_contract"],
+        created_at=NOW,
+    )
+
+    with pytest.raises(TaskPacketBoundaryError, match="disallowed mutation surface"):
+        write_task_packet_for_selector_decision(
+            config,
+            run_dir=run_dir,
+            ideas=[malformed_idea],
             selector_decision=decision,
             created_at=NOW,
         )

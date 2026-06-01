@@ -2,14 +2,14 @@
 
 ## Current Phase
 
-**Current Phase:** Phase 0 - Mutation Surface Authority
+**Current Phase:** Phase 1 - Contract Diagnostic Routing Defaults
 
 **Status:** pending
 
-**Next Phase:** Phase 1 - Contract Diagnostic Routing Defaults
+**Next Phase:** Phase 2 - Remove README Contract Surfaces And Fix Maintainer Metadata
 
-**Approval Gate:** User has approved this generated phased plan only when they
-ask to run `/implement-whole-plan`.
+**Approval Gate:** Approved for the parent `/implement-whole-plan` coordinator;
+phase workers must wait for an explicit assigned phase before implementation.
 
 ## Required Reads For Every Phase
 
@@ -28,7 +28,7 @@ ask to run `/implement-whole-plan`.
 free-text `description` prose while keeping forbidden-owner and MDP-semantic
 checks fail-closed on structured `owner` and `surface_key`.
 
-**Status:** pending
+**Status:** complete
 
 **Scope:**
 
