@@ -264,7 +264,7 @@ def test_discovery_contract_diagnostic_schema_and_owner_map_are_documented() -> 
     assert "credentials" in subsystem
 
 
-def test_phase6_operator_runbook_documents_targeted_workflow_validation() -> None:
+def test_operator_runbook_documents_targeted_workflow_validation() -> None:
     readme = _text(README)
     operations = _text(REPO_ROOT / "docs" / "discovery_operations.md")
     subsystem = _text(REPO_ROOT / "docs" / "algorithmic-discovery" / "discovery-subsystem.md")
@@ -435,7 +435,7 @@ def test_discovery_repair_skills_have_long_running_journal_contract() -> None:
     assert "parent owns the clean `discover-workflow-once` rerun" in normalized_fix_skill
 
 
-def test_phase6_repair_workflow_contract_is_artifact_backed() -> None:
+def test_repair_workflow_contract_is_artifact_backed() -> None:
     run_skill = _text(WORKFLOW_SKILLS["run-single-loop"])
     fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
     readme = _text(README)
@@ -464,7 +464,7 @@ def test_phase6_repair_workflow_contract_is_artifact_backed() -> None:
     assert "do not run the full discovery workflow or full parent" in normalized_fix_skill
 
 
-def test_phase6_validator_precision_fix_gate_is_narrow() -> None:
+def test_validator_precision_fix_gate_is_narrow() -> None:
     governance = _text(GOVERNANCE_DOC)
     run_skill = _text(WORKFLOW_SKILLS["run-single-loop"])
     fix_skill = _text(WORKFLOW_SKILLS["terminal-error-fix"])
